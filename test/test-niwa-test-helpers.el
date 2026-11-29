@@ -579,5 +579,41 @@
     (should (eq body (ert-test-body test)))
     (should-not unread-command-events)))
 
+(niwa-deftest niwa-test--insert-transcript ()
+  ,test
+  (test)
+  :doc "recorded bounds address the text they describe after the drawer grows"
+  (with-temp-buffer
+    (let ((parts (cl-loop for i from 1 to 12
+                          append (list (cons nil (format "Prompt %d\n" i))
+                                       (cons 'response
+                                             (format "Answer %d\n" i)))))
+          (tool '((tool . "call-1")
+                  . "#+begin_tool (Read :file_path \"a\")\n(:name \"Read\" :args (:file_path \"a\"))\n\nresult\n#+end_tool")))
+      (niwa-test--insert-transcript (append parts (list tool '(nil . "\n"))))
+      (should (derived-mode-p 'org-mode))
+      (let ((bounds (read (org-entry-get (point-min) "GPTEL_BOUNDS"))))
+        (should (equal (mapcar (lambda (range)
+                                 (buffer-substring-no-properties
+                                  (car range) (cadr range)))
+                               (cdr (assq 'response bounds)))
+                       (mapcar #'cdr (seq-filter #'car parts))))
+        ;; The production writer canonicalizes a tool block: its marker
+        ;; lines become `ignore' around the identified tool body.
+        (pcase-let ((`((,start ,end ,id)) (cdr (assq 'tool bounds))))
+          (should (equal "call-1" id))
+          (should (string-search "result"
+                                 (buffer-substring-no-properties start end)))
+          (should (string-search (buffer-substring-no-properties start end)
+                                 (cdr tool)))))))
+
+  :doc "user text carries no gptel property and the buffer is replaced"
+  (with-temp-buffer
+    (insert "stale content")
+    (niwa-test--insert-transcript '((nil . "Only a prompt\n")))
+    (should-not (string-search "stale" (buffer-string)))
+    (should-not (text-property-not-all (point-min) (point-max) 'gptel nil))
+    (should-not (org-entry-get (point-min) "GPTEL_BOUNDS"))))
+
 (provide 'test-niwa-test-helpers)
 ;;; test-niwa-test-helpers.el ends here

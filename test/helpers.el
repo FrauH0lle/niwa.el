@@ -1078,6 +1078,28 @@ tests use the real measurement function, including images and clipping."
       (when props
         (put-text-property start (point) 'gptel props)))))
 
+(declare-function niwa-session-artifacts-stabilize-gptel-bounds
+                  "niwa-session-artifacts" ())
+
+(defun niwa-test--insert-transcript (parts)
+  "Replace the current buffer with an Org transcript of PARTS.
+PARTS is a list of (ROLE . TEXT), inserted in order after an empty
+property drawer.  A nil ROLE inserts user text; any other ROLE is the
+`gptel' property of TEXT, such as `response', `ignore' or (tool . ID).
+
+Writing `GPTEL_BOUNDS' grows the drawer and moves the text it
+describes, so the production writer
+`niwa-session-artifacts-stabilize-gptel-bounds' records the bounds
+until they settle.  The text keeps its properties; return the buffer."
+  (require 'niwa-session-artifacts)
+  (erase-buffer)
+  (org-mode)
+  (insert ":PROPERTIES:\n:END:\n\n")
+  (pcase-dolist (`(,role . ,text) parts)
+    (insert (if role (propertize text 'gptel role) text)))
+  (niwa-session-artifacts-stabilize-gptel-bounds)
+  (current-buffer))
+
 (defun niwa-view-test--count-substring (needle text)
   "Return the number of non-overlapping NEEDLE occurrences in TEXT."
   (let ((count 0)

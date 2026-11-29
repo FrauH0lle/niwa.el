@@ -896,23 +896,12 @@
     (unwind-protect
         (progn
           (with-temp-buffer
-            (org-mode)
-            (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
-            (insert "Before tail\n")
-            (insert (propertize "Answer before tail\n" 'gptel 'response))
-            (insert "First copied prompt\n")
-            (insert (propertize "Answer in tail\n" 'gptel 'response))
-            (insert "Second copied prompt\n")
-            (dotimes (_ 8)
-              (let (bounds)
-                (goto-char (point-min))
-                (dolist (answer '("Answer before tail" "Answer in tail"))
-                  (search-forward answer)
-                  (push (list 'response
-                              (list (match-beginning 0) (match-end 0)))
-                        bounds))
-                (org-entry-put (point-min) "GPTEL_BOUNDS"
-                               (prin1-to-string (nreverse bounds)))))
+            (niwa-test--insert-transcript
+             '((nil . "Before tail\n")
+               (response . "Answer before tail") (nil . "\n")
+               (nil . "First copied prompt\n")
+               (response . "Answer in tail") (nil . "\n")
+               (nil . "Second copied prompt\n")))
             (setf (niwa-session-prompt-index session)
                   (list (cons 1 (niwa-session-artifacts-collect-prompts
                                  (current-buffer)))))
@@ -2450,23 +2439,11 @@
     (unwind-protect
         (progn
           (with-temp-buffer
-            (org-mode)
-            (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
-            (insert "Real user prompt\n")
-            (insert (propertize "Answer\n" 'gptel 'response))
-            (insert niwa-pending-inputs--event-trigger "\n")
-            (insert (propertize "Answer to event\n" 'gptel 'response))
-            ;; Writing the bounds moves the text they describe; repeat
-            ;; until the recorded positions settle.
-            (dotimes (_ 4)
-              (let (bounds)
-                (goto-char (point-min))
-                (dolist (answer '("Answer\n" "Answer to event"))
-                  (search-forward answer)
-                  (push (list 'response (list (match-beginning 0) (match-end 0)))
-                        bounds))
-                (org-entry-put (point-min) "GPTEL_BOUNDS"
-                               (prin1-to-string (nreverse bounds)))))
+            (niwa-test--insert-transcript
+             `((nil . "Real user prompt\n")
+               (response . "Answer\n")
+               (nil . ,(concat niwa-pending-inputs--event-trigger "\n"))
+               (response . "Answer to event") (nil . "\n")))
             (let ((index (niwa-session-artifacts-collect-prompts (current-buffer))))
               (should (= 2 (length index)))
               (setf (niwa-session-prompt-index session)

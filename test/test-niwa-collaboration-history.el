@@ -95,22 +95,18 @@ The fixtures write segments directly instead of publishing generations."
           (make-directory (file-name-directory artifact) t)
           (write-region "<h1>Design</h1>" nil artifact nil 'silent)
           (with-temp-buffer
-            (org-mode)
-            (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\nMake a design\n"
+            (niwa-test--insert-transcript
+             `((nil . "Make a design\n")
+               ((tool . "old-patch")
+                . ,(concat
                     "#+begin_tool (ApplyPatch :patch \"patch\")\n"
                     "(:name \"ApplyPatch\" :args (:patch \"patch\"))\n\nApplied patch\n"
                     (niwa-tool-render-data-format
                      ;; Model-authored relative paths resolve against the artifact store.
                      '(:kind patch :files ((:kind add :path "design.html" :added 1 :deleted 0 :diff "")))
                      "old-patch")
-                    "#+end_tool\n")
-            (dotimes (_ 3)
-              (goto-char (point-min))
-              (search-forward "#+begin_tool")
-              (let ((start (match-beginning 0)))
-                (search-forward "#+end_tool")
-                (org-entry-put (point-min) "GPTEL_BOUNDS"
-                               (prin1-to-string `((tool (,start ,(point) "old-patch")))))))
+                    "#+end_tool"))
+               (nil . "\n")))
             (write-region (point-min) (point-max)
                           (niwa-session-artifacts-segment-path directory 1) nil 'silent))
           (with-current-buffer data (setq-local niwa--session session))

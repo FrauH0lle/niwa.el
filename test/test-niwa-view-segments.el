@@ -130,21 +130,12 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
 (defun niwa-view-segments-test--write-repeated (path session)
   "Write and publish two identical prompts with distinct bounds at SESSION PATH."
   (with-temp-buffer
-    (org-mode)
-    (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
-    (let (bounds positions)
-      (dotimes (index 2)
-        (insert "Same prompt\n")
-        (insert (format "Answer %d\n" index)))
-      (dotimes (_ 8)
-        (setq bounds nil)
-        (goto-char (point-min))
-        (dotimes (index 2)
-          (search-forward (format "Answer %d" index))
-          (push (list (match-beginning 0) (match-end 0)) bounds))
-        (org-entry-put (point-min) "GPTEL_BOUNDS"
-                       (prin1-to-string
-                        (list (cons 'response (nreverse bounds))))))
+    (niwa-test--insert-transcript
+     (cl-loop for index below 2
+              append `((nil . "Same prompt\n")
+                       (response . ,(format "Answer %d" index))
+                       (nil . "\n"))))
+    (let (positions)
       (write-region (point-min) (point-max) path nil 'silent)
       (niwa-view-segments-test--publish session path)
       (goto-char (point-min))
