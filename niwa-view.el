@@ -164,7 +164,7 @@
 (declare-function niwa-view-composer-kill "niwa-view-composer" ())
 (declare-function niwa-composer-refresh-transcript-position
                   "niwa-view-composer" (transcript start))
-(declare-function niwa-composer-invalidate-transcript-end
+(declare-function niwa-composer-note-transcript-end
                   "niwa-view-composer" (window))
 (declare-function niwa-view-pair-toggle-focus "niwa-view-pair" ())
 (declare-function niwa-view-transcript-window "niwa-view-pair" (&optional window))
@@ -797,8 +797,8 @@ and request progress row.  An editable view owns a separate composer buffer.
             #'niwa-view--resume-on-window-scroll nil t)
   (add-hook 'window-scroll-functions
             #'niwa-composer-refresh-transcript-position nil t)
-  ;; Overlay and font changes need not change the transcript's text tick.
-  (add-hook 'pre-redisplay-functions #'niwa-composer-invalidate-transcript-end nil t)
+  ;; The dock's header reads this answer; it must not measure itself.
+  (add-hook 'pre-redisplay-functions #'niwa-composer-note-transcript-end nil t)
   ;; Keep pixel scrolling a forced redisplay start would drop under the caret.
   (add-hook 'pre-redisplay-functions #'niwa-view--note-redisplay-vscroll nil t)
   ;; The pinned prompt header reads this answer; it must not measure itself.

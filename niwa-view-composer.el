@@ -581,22 +581,24 @@ the window start; edits below it cannot change the count."
     (when (> (window-start window) beg)
       (set-window-parameter window 'niwa-composer-hidden nil))))
 
-(defun niwa-composer-invalidate-transcript-end (window)
-  "Discard the header's view of WINDOW before native transcript redisplay."
-  (set-window-parameter window 'niwa-composer-transcript-end nil))
+(defun niwa-composer-note-transcript-end (window)
+  "Note whether transcript WINDOW shows its end, for its dock's header.
+Run before redisplay and after a scroll.  The header must not measure:
+`pos-visible-in-window-p' formats the window's header lines, and doing that
+while Emacs draws them can leave a header blank."
+  (when (and (window-live-p window) (niwa-view-composer-window window))
+    (set-window-parameter window 'niwa-composer-transcript-end
+                          (cons (window-buffer window)
+                                (niwa-view-transcript-end-visible-p window)))))
 
 (defun niwa-composer--transcript-end-visible-p (window)
-  "Reuse WINDOW's exact end visibility across header formats until it changes."
-  (with-current-buffer (window-buffer window)
-    (let* ((key (list (current-buffer) (buffer-modified-tick) (point-min) (point-max)
-                      (window-start window) (window-vscroll window t) (window-hscroll window)
-                      (window-body-width window t) (window-pixel-height window)))
-           (cached (window-parameter window 'niwa-composer-transcript-end)))
-      (if (equal key (car cached))
-          (cdr cached)
-        (let ((visible (niwa-view-transcript-end-visible-p window)))
-          (set-window-parameter window 'niwa-composer-transcript-end (cons key visible))
-          visible)))))
+  "Return WINDOW's end visibility from `niwa-composer-note-transcript-end'.
+Before the first note, or for a buffer the window no longer shows, the
+end counts as visible, so the header offers no jump."
+  (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
+    (if (eq (car-safe noted) (window-buffer window))
+        (cdr noted)
+      t)))
 
 (defun niwa-composer--top-line ()
   "Draw the separator and the buttons and counts for this window."
@@ -632,6 +634,8 @@ the window start; edits below it cannot change the count."
 (defun niwa-composer-refresh-transcript-position (transcript _start)
   "Refresh the dock's jump button after TRANSCRIPT scrolls."
   (when-let* ((dock (niwa-view-composer-window transcript)))
+    ;; Redisplay itself can scroll after the pre-redisplay note.
+    (niwa-composer-note-transcript-end transcript)
     (with-current-buffer (window-buffer dock)
       (force-mode-line-update))))
 
