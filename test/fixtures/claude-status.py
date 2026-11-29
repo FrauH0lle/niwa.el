@@ -54,10 +54,17 @@ elif sys.argv[1:2] == ["install"]:
             stream.write(sys.argv[2])
     sys.exit(1 if os.getenv("NIWA_TEST_INSTALL_FAIL") else 0)
 elif sys.argv[1:] == ["auth", "login", "--claudeai"]:
-    # The current CLI's output; the prompt line has no newline.
+    # The current CLI's output; the prompt line has no newline.  Without
+    # the full-link variable it prints a compact URL claude.ai rejects
+    # elsewhere, and the URL may arrive in more than one write.
     print("Opening browser to sign in...")
-    print("If the browser didn't open, visit: https://claude.com/cai/oauth/"
-          "authorize?code=true&response_type=code&state=fixture-state")
+    print("If the browser didn't open, visit: ", end="", flush=True)
+    if os.getenv("CLAUDE_CODE_FULL_SIGN_IN_LINK"):
+        print("https://claude.com/cai/oauth/authorize?code=true", end="", flush=True)
+        time.sleep(0.2)
+        print("&client_id=fixture-client&response_type=code&state=fixture-state")
+    else:
+        print("https://claude.ai/oauth/authorize?z-fixturecompact")
     print("Paste code here if prompted > ", end="", flush=True)
     code = sys.stdin.readline().strip()
     sys.exit(0 if code == "fixture-code#fixture-state" else 1)

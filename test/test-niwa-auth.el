@@ -96,6 +96,9 @@
 				      (set-file-modes niwa-claude-code-executable #o700)
 				      (niwa-auth-start backend)
 				      (await (lambda () (plist-get (niwa-auth-state backend) :url)))
+				      ;; The full link, never a compact or partly written one.
+				      (should (equal "https://claude.com/cai/oauth/authorize?code=true&client_id=fixture-client&response_type=code&state=fixture-state"
+						     (plist-get (niwa-auth-state backend) :url)))
 				      (should-error (niwa-auth-submit-code backend "stale" "fixture-code#fixture-state") :type 'user-error)
 				      (niwa-auth-submit-code backend (plist-get (niwa-auth-state backend) :id) "fixture-code#fixture-state")
 				      (await (lambda () (equal "ready" (plist-get (niwa-auth-state backend) :status))))

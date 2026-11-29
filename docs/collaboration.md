@@ -210,8 +210,9 @@ than through the command allowlist:
   provider login and, in Claude Code sessions, runtime update checks. Login
   challenges go only to owner peers viewing that provider's credential store;
   each owner keeps the provider it last selected. Codex uses device authorization
-  (URL and user code); Claude runs the CLI's login, shows its authorization URL,
-  takes the full returned code and then verifies the subscription. Codex tokens
+  (URL and user code); Claude runs the CLI's login, shows its full authorization
+  URL (claude.ai rejects the CLI's compact link opened on another device), takes
+  the full returned code and then verifies the subscription. Codex tokens
   also refresh asynchronously without a challenge. Tokens and subprocess output
   never enter shared transcript or recovery state. Owners see each recovery issue
   once, with the host's details; other readers see readiness and runtime issues

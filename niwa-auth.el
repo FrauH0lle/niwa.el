@@ -305,9 +305,11 @@ Begin asynchronous renewal; callers retain their ordinary failure lifecycle."
 
 (defconst niwa-auth--claude-login-url-regexp
   (concat "https://\\(?:claude\\.ai\\|platform\\.claude\\.com\\|claude\\.com/cai\\)"
-          "/oauth/authorize[^[:space:]\"\033]*")
+          "/oauth/authorize[^[:space:]\"\033\a]*")
   "The authorization URL `claude auth login' prints, in its known forms.
-Claude Code 2.1.295 prints it under `claude.com/cai'.")
+Claude Code 2.1.295 prints it under `claude.com/cai'.  Since 2.1.332 the
+CLI compacts it unless `CLAUDE_CODE_FULL_SIGN_IN_LINK' is set, and
+claude.ai rejects that compact form when opened on another device.")
 
 (defun niwa-auth--claude-login (backend)
   "Run Claude's supported login subprocess for BACKEND, keeping credentials local."
@@ -321,6 +323,8 @@ Claude Code 2.1.295 prints it under `claude.com/cai'.")
                           '("CLAUDE_CODE_OAUTH_REFRESH_TOKEN" "CLAUDE_CODE_OAUTH_SCOPES")))
       (setenv name nil))
     (setenv "BROWSER" "true")
+    ;; The link opens on the owner's browser, not where the CLI runs.
+    (setenv "CLAUDE_CODE_FULL_SIGN_IN_LINK" "1")
     (setq environment process-environment)
     (cl-labels ((stop ()
                   (setq stopped t output "")
@@ -341,7 +345,12 @@ Claude Code 2.1.295 prints it under `claude.com/cai'.")
                              (unless stopped
                                (setq output (concat output text))
                                (if (> (length output) 32768) (fail)
-                                 (when (string-match niwa-auth--claude-login-url-regexp output)
+                                 ;; Publish only a terminated URL: output may
+                                 ;; arrive split in the middle of it.
+                                 (when (and (string-match niwa-auth--claude-login-url-regexp output)
+                                            (< (match-end 0) (length output))
+                                            (not (equal (match-string 0 output)
+                                                        (plist-get (niwa-auth-state backend) :url))))
                                    (niwa-auth--publish backend "login" "Sign in to Claude, then paste the full returned code"
                                                           (match-string 0 output))))))
                    :sentinel (lambda (child _event)
