@@ -1217,18 +1217,18 @@ An unreadable or stale segment cannot supply a clickable prompt."
 The index numbers every user region, including the fixed prompt that
 starts a turn for reported background work.  That prompt never governs
 the conversation, so the pinned prompt looks past it.  A preview matches
-when it is the whole trigger, or visibly truncated and a long prefix of
-it; a user prompt that merely starts like the trigger is kept."
+when it is the whole trigger, or ends in `niwa-preview-ellipsis' after a
+long prefix of it; a user prompt that merely starts like the trigger is
+kept."
   (when-let* ((trigger (bound-and-true-p niwa-pending-inputs--event-trigger))
               (preview (plist-get entry :preview))
               ((stringp preview))
               (preview (string-trim preview)))
     (or (equal preview trigger)
-        (when-let* ((marker (cl-find-if (lambda (marker)
-                                          (string-suffix-p marker preview))
-                                        '("..." "…")))
+        (when-let* (((string-suffix-p niwa-preview-ellipsis preview))
                     (text (string-trim-right
-                           (string-remove-suffix marker preview))))
+                           (string-remove-suffix niwa-preview-ellipsis
+                                                 preview))))
           (and (>= (length text) (min 60 (length trigger)))
                (string-prefix-p text trigger))))))
 

@@ -414,8 +414,9 @@
   (let* ((text (concat (make-string 20000 ?x) " final"))
          (preview (niwa-view--prompt-preview text nil)))
     (should (= (length preview) 512))
-    (should (string-suffix-p "…" preview))
-    (should (equal (substring preview 0 511) (make-string 511 ?x)))
+    (should (string-suffix-p niwa-preview-ellipsis preview))
+    (let ((kept (- 512 (length niwa-preview-ellipsis))))
+      (should (equal (substring preview 0 kept) (make-string kept ?x))))
     (should (= (length text) 20006)))
 
   :doc "a mailbox before a long prompt is filtered before truncation"
@@ -424,7 +425,9 @@
                           (make-string 1000 ?a)
                           "\n</agent-message>\n" (make-string 1000 ?b)) nil)))
     (should (= (length preview) 512))
-    (should (string-prefix-p (make-string 511 ?b) preview))))
+    (should (equal preview (concat (make-string
+                                    (- 512 (length niwa-preview-ellipsis)) ?b)
+                                   niwa-preview-ellipsis)))))
 
 (provide 'test-niwa-view-responsiveness)
 ;;; test-niwa-view-responsiveness.el ends here

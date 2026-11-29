@@ -3621,7 +3621,8 @@ Use SHARED-DISPLAY text when it replaces the original prompt."
         ;; Header-line evaluation measures this string on every redisplay.
         ;; Retain the full prompt only in its source-backed transcript row.
         (if (> (length preview) 512)
-            (concat (substring preview 0 511) "…")
+            (concat (substring preview 0 (- 512 (length niwa-preview-ellipsis)))
+                    niwa-preview-ellipsis)
           preview)))))
 
 (defun niwa-view--insert-skill-disclosures (info)

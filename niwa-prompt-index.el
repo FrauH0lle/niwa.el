@@ -125,7 +125,8 @@ PREVIEW-LENGTH defaults to 80 display characters."
                         (push (niwa-session-artifacts--prompt-record
                                turn prompt-start
                                (niwa--truncate-display
-                                preview (or preview-length 80) "..."))
+                                preview (or preview-length 80)
+                                niwa-preview-ellipsis))
                               results)))))))
             (nreverse results)))))))
 
@@ -351,7 +352,8 @@ does not line up with the fresh segments, so the caller derives everything."
                             (- (nth 0 state) origin) (nth 1 state) (nth 2 state)
                             (and preview (- prompt-start origin))
                             (and preview
-                                 (niwa--truncate-display preview 80 "...")))
+                                 (niwa--truncate-display
+                                  preview 80 niwa-preview-ellipsis)))
                     units))))))
       (if remaining 'mismatch (nreverse units))))
     (if (eq result 'mismatch)

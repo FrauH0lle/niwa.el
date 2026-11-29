@@ -554,6 +554,12 @@ current would cost a redraw several times a second."
      ((< total 3600) (format "%dm %02ds" (/ total 60) (% total 60)))
      (t (format "%dh %02dm" (/ total 3600) (% (/ total 60) 60))))))
 
+(defconst niwa-preview-ellipsis "..."
+  "Marker ending a truncated prompt preview.
+Prompt-index previews are saved in session files and compared with
+previews recomputed from archived segments, so changing this marker is
+a session-format change that needs a migration step.")
+
 (defun niwa--truncate-display (text width &optional ellipsis)
   "Return TEXT truncated to WIDTH columns, ending with ELLIPSIS.
 

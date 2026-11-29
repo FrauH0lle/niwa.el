@@ -2422,7 +2422,11 @@
              (list :preview niwa-pending-inputs--event-trigger)))
     (should (niwa-view--background-trigger-entry-p
              (list :preview (concat (substring niwa-pending-inputs--event-trigger 0 75)
-                                    "..."))))
+                                    niwa-preview-ellipsis))))
+    ;; Previews have one truncation marker; another ellipsis is user text.
+    (should-not (niwa-view--background-trigger-entry-p
+                 (list :preview (concat (substring niwa-pending-inputs--event-trigger 0 75)
+                                        "…"))))
     (should-not (niwa-view--background-trigger-entry-p
                  (list :preview "Background work has reported; its messages follow.")))
     (should-not (niwa-view--background-trigger-entry-p
