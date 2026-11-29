@@ -92,6 +92,10 @@
                            (mapcar (lambda (option)
                                      (cdr (assoc "label" option)))
                                    (append (plist-get frame :options) nil))))
+            (should (equal '("allow" "deny")
+                           (mapcar (lambda (option)
+                                     (cdr (assoc "role" option)))
+                                   (append (plist-get frame :options) nil))))
             (should (eq t (plist-get frame :allowFeedback)))
             (should (= 1 (hash-table-count requests)))
             ;; An in-flight body-only update reuses the request and removes
@@ -475,6 +479,32 @@
         (should (equal (plist-get frame :notice) "Conflict: file changed."))
         (should (equal (plist-get frame :body) "+selected change"))
         (should (equal (plist-get frame :bodyKind) "diff"))))))
+
+(niwa-deftest niwa-collaboration--option-role
+  (:doc "names each option's role from its outcome or the producer, never its position")
+  (with-temp-buffer
+    (let ((overlay (make-overlay (point-min) (point-min)))
+          (accept (lambda () 'accepted)))
+      (overlay-put overlay 'niwa--remote
+                   `(:body "Choose"
+                     :options ((deny . "Deny")
+                               (allow-session . "Allow for this session")
+                               (,accept . "Accept")
+                               (approve . "Approve")
+                               (other . "Other"))
+                     :option-roles (nil nil "allow")))
+      (let ((options (append (plist-get (niwa-collaboration--ui-request-frame
+                                         7 overlay)
+                                        :options)
+                             nil)))
+        (should (equal '(0 1 2 3 4)
+                       (mapcar (lambda (option) (cdr (assoc "id" option)))
+                               options)))
+        (should (equal '("deny" "allow-wider" "allow" "allow" nil)
+                       (mapcar (lambda (option) (cdr (assoc "role" option)))
+                               options)))
+        ;; No role means no field, so older viewers see the frame unchanged.
+        (should-not (assoc "role" (nth 4 options)))))))
 
 (niwa-deftest niwa-collaboration-guest-permission-path
   (:doc "publishes the authored symlink and canonical target on one path line")

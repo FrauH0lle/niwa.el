@@ -1722,8 +1722,9 @@ frames — generic requests (approve/deny/feedback), permission prompts
 (one-shot allow-once/deny-once/feedback; session, workspace, and always
 authority is never mintable remotely), plan approval (accept with the
 host-configured axes; Worktree acceptance requires an owner link and an explicit
-branch name), ApplyPatch review (apply the staged selection or request a
-revision with whole-patch feedback; side-by-side editing stays in
+branch name), ApplyPatch review (apply the staged selection, reject the whole
+patch, or request a revision with whole-patch feedback; side-by-side editing
+stays in
 Emacs), and Ask questionnaires (the frame carries questions, option
 descriptions and samples, and current answers; the guest answers atomically,
 with a blank answer meaning no preference, or dismisses only the
@@ -1739,6 +1740,15 @@ transfer, save, file-restoring rewind, edit, Worktree forks, publication, and ex
 changes remain host operations. The owner-only `fork` frame above creates
 Conversation Forks only. Owner acceptance of a Worktree plan is the typed,
 host-validated exception, not a general browser Worktree Fork command.
+
+Each option in a `ui-request` frame carries its response `id` and `label`,
+and optionally a `role`. `allow` marks the narrowest acceptance (allow once,
+approve, accept or apply), `allow-wider` a broader-scope acceptance, and `deny`
+a refusal (deny or reject). Any other option has no `role`. The host derives
+the role from the option's settle outcome, or takes it from the descriptor's
+`:option-roles` when the outcome is a function. Guests choose prominent answers
+by role, never by position. Viewers that ignore the field show every option as
+before.
 
 Plan cards render Markdown with the full implementation instructions and
 read-only settings, without native keyboard hints that a browser cannot use.

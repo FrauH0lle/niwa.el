@@ -64,7 +64,7 @@
                          (plist-get operation :hunks)))))
 
 (niwa-deftest niwa-patch-review-start/remote
-  (:doc "declares the remote surface: diff body, Apply, and revision feedback")
+  (:doc "declares the remote surface: diff body, Apply, Reject, and revision feedback")
   (with-temp-buffer
     (pcase-let ((`(,overlay . ,proposal)
                  (niwa-test--remote-review-overlay)))
@@ -72,13 +72,25 @@
             submitted)
         (should (equal "diff" (plist-get remote :body-kind)))
         (should (string-match-p "\\+new line" (plist-get remote :body)))
-        (should (equal '("Apply 1 change in 1 file")
+        (should (equal '("Apply 1 change in 1 file" "Reject patch")
                        (mapcar #'cdr (plist-get remote :options))))
+        (should (equal '("allow" "deny") (plist-get remote :option-roles)))
         (cl-letf (((symbol-function 'niwa-patch-review--submit)
                    (lambda (p) (setq submitted p))))
           ;; Apply submits the staged selection unchanged.
           (funcall (car (car (plist-get remote :options))))
           (should (eq proposal submitted))
+          ;; Reject submits with nothing selected and no feedback, as the
+          ;; host's own Reject does.
+          (setq submitted nil)
+          (plist-put proposal :feedback "stale note")
+          (funcall (car (cadr (plist-get remote :options))))
+          (should (eq proposal submitted))
+          (should-not (plist-get proposal :feedback))
+          (should-not (cl-some (lambda (hunk) (plist-get hunk :selected))
+                               (plist-get (car (plist-get proposal
+                                                          :operations))
+                                          :hunks)))
           ;; Feedback becomes a whole-patch revision request: the text
           ;; lands on the proposal and nothing stays selected.
           (setq submitted nil)
@@ -140,8 +152,17 @@
           (niwa-patch-review--render proposal)
           (let ((remote (overlay-get overlay 'niwa--remote)))
             (should (string-empty-p (plist-get remote :body)))
-            (should (equal "Request revision · 1 comment"
-                           (cdar (plist-get remote :options)))))))))
+            (should (equal '("Request revision · 1 comment" "Reject patch")
+                           (mapcar #'cdr (plist-get remote :options))))
+            (should (equal '(nil "deny") (plist-get remote :option-roles))))
+          ;; With nothing selected or commented the primary is the refusal,
+          ;; so it is not offered twice.
+          (plist-put first :feedback nil)
+          (niwa-patch-review--render proposal)
+          (let ((remote (overlay-get overlay 'niwa--remote)))
+            (should (equal '("Reject patch")
+                           (mapcar #'cdr (plist-get remote :options))))
+            (should (equal "deny" (car (plist-get remote :option-roles)))))))))
 
   :doc "publishes failure and active-parent warnings on the existing request"
   (niwa-view-test--with-buffers

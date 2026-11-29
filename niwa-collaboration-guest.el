@@ -551,9 +551,24 @@ guest, the ordinary case."
   (niwa-collaboration--audience-peers-for
    room (plist-get (overlay-get overlay 'niwa--remote) :audience)))
 
+(defun niwa-collaboration--option-role (outcome role)
+  "Return the guest-facing role of an option settling with OUTCOME.
+
+ROLE, the producer's explicit `:option-roles' entry, wins; a function
+OUTCOME has no other source.  A settle symbol maps to \"allow\" for the
+narrowest acceptance, \"allow-wider\" for a broader-scope one and
+\"deny\" for a refusal.  Anything else has no role, and the guest then
+shows the option among the rest rather than guessing by position."
+  (or role
+      (pcase outcome
+        ((or 'allow-once 'approve) "allow")
+        ((or 'allow-session 'allow-always) "allow-wider")
+        ((or 'deny-once 'deny-session 'deny) "deny"))))
+
 (defun niwa-collaboration--ui-request-frame (request-id overlay)
   "Return the ui-request frame for OVERLAY under REQUEST-ID."
-  (let ((remote (overlay-get overlay 'niwa--remote)))
+  (let* ((remote (overlay-get overlay 'niwa--remote))
+         (roles (plist-get remote :option-roles)))
     (append
      (list :t "ui-request"
            :reqId request-id
@@ -561,9 +576,12 @@ guest, the ordinary case."
            :bodyKind (or (plist-get remote :body-kind) "text")
            :options
            (vconcat
-            (cl-loop for (_outcome . label) in (plist-get remote :options)
+            (cl-loop for (outcome . label) in (plist-get remote :options)
                      for index from 0
-                     collect `(("id" . ,index) ("label" . ,label))))
+                     for role = (niwa-collaboration--option-role
+                                 outcome (nth index roles))
+                     collect `(("id" . ,index) ("label" . ,label)
+                               ,@(when role `(("role" . ,role))))))
            :allowFeedback
            (if (plist-get remote :feedback) t :json-false))
      (when-let* ((notice (plist-get remote :notice)))

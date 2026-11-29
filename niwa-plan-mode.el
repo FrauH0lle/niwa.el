@@ -855,6 +855,7 @@ Unlike the compact native card this discloses all implementation instructions."
                                   (list (cons (lambda (&optional branch)
                                                 (accept branch t))
                                               "Accept plan")))
+                                :option-roles '("allow")
                                 :feedback
                                 (lambda (text)
                                   (settle (list :remote-feedback text))))

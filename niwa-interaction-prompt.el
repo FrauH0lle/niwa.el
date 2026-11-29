@@ -52,6 +52,10 @@ plist:
   :body-kind \"text\" (default) or \"diff\"
   :options   ordered list of (OUTCOME . LABEL); OUTCOME is a settle
              value or a zero-arg function
+  :option-roles
+             optional list parallel to :options naming each option's
+             role (\"allow\", \"allow-wider\" or \"deny\", or nil); a
+             function OUTCOME needs it, a settle symbol implies its own
   :feedback  non-nil allows free-text feedback -- t settles with
              (feedback . TEXT), a function receives TEXT and owns the
              whole flow

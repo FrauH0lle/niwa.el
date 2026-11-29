@@ -662,9 +662,21 @@ Foreign view redraws and feedback keystrokes do not call this function."
                (string-join (plist-get render-data :notes) "\n"))))
         (plist-put remote :body (bounded body 45000))
         (plist-put remote :notice (bounded notice 12000))
-        (plist-put remote :options
-                   (list (cons (caar (plist-get remote :options))
-                               (niwa-patch-review--primary-label proposal))))
+        ;; The primary action follows the staged state, so its role does
+        ;; too: it applies a selection, rejects an empty one, or only
+        ;; requests a revision.  Reject stays offered unless the primary
+        ;; already is it.
+        (let* ((stats (niwa-tool-patch-proposal-stats proposal))
+               (applies (> (plist-get stats :selected) 0))
+               (rejects (and (not applies) (= 0 (plist-get stats :comments)))))
+          (plist-put remote :options
+                     (cons (cons (caar (plist-get remote :options))
+                                 (niwa-patch-review--primary-label proposal))
+                           (unless rejects
+                             (list (cons (plist-get proposal :remote-reject)
+                                         "Reject patch")))))
+          (plist-put remote :option-roles
+                     (list (cond (applies "allow") (rejects "deny")) "deny")))
         (plist-put proposal :remote remote)
         (overlay-put overlay 'niwa--remote remote)
         (unless (or quiet (equal old remote))
@@ -725,10 +737,16 @@ DATA-BUFFER is the tool-calling buffer whose view owns the interaction."
       (overlay-put overlay 'niwa--callback
                    (lambda (outcome)
                      (niwa-patch-review--settle proposal outcome)))
-      ;; The remote surface gets the two whole-call decisions: apply the
-      ;; staged selection, or request a revision with whole-patch
-      ;; feedback.  Side-by-side editing and per-hunk feedback stay in
-      ;; Emacs.
+      ;; The remote surface gets the whole-call decisions: apply the
+      ;; staged selection, reject it all, or request a revision with
+      ;; whole-patch feedback.  Side-by-side editing and per-hunk feedback
+      ;; stay in Emacs.
+      (plist-put proposal :remote-reject
+                 (lambda ()
+                   (unless (memq (plist-get proposal :state)
+                                 '(submitting settled))
+                     (niwa-patch-review--reject-all proposal)
+                     (niwa-patch-review--submit proposal))))
       (let ((remote
              (list :body-kind "diff"
                    :options
@@ -757,6 +775,16 @@ Remote whole-patch feedback requests a revision instead of applying."
     (plist-put operation :selected nil)
     (dolist (hunk (plist-get operation :hunks))
       (plist-put hunk :selected nil))))
+
+(defun niwa-patch-review--reject-all (proposal)
+  "Deselect every change in PROPOSAL and drop all of its feedback."
+  (plist-put proposal :feedback nil)
+  (dolist (operation (plist-get proposal :operations))
+    (plist-put operation :selected nil)
+    (plist-put operation :feedback nil)
+    (dolist (hunk (plist-get operation :hunks))
+      (plist-put hunk :selected nil)
+      (plist-put hunk :feedback nil))))
 
 (defun niwa-patch-review-toggle-fold ()
   "Fold or unfold the patch file or hunk at point."
@@ -864,13 +892,7 @@ On an Update file row this toggles every hunk in the file at once."
                    'niwa-patch-proposal)))
     (unless proposal
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No patch review at point"))
-    (plist-put proposal :feedback nil)
-    (dolist (operation (plist-get proposal :operations))
-      (plist-put operation :selected nil)
-      (plist-put operation :feedback nil)
-      (dolist (hunk (plist-get operation :hunks))
-        (plist-put hunk :selected nil)
-        (plist-put hunk :feedback nil)))
+    (niwa-patch-review--reject-all proposal)
     (niwa-patch-review-submit)))
 
 (defun niwa-patch-review-feedback ()
