@@ -30,6 +30,7 @@
 (require 'niwa-utilities)
 (require 'niwa-view-animation)
 (require 'niwa-view-execution)
+(require 'niwa-view-viewport)
 (require 'niwa-view-zone)
 
 ;; `adaptive-wrap'
@@ -273,12 +274,6 @@
 ;; `niwa-view-tool-render'
 (declare-function niwa-view--refresh-tool-row
                   "niwa-view-tool-render" (data-buffer tool-use-id))
-
-;; `niwa-view-viewport'
-(declare-function niwa-view-transcript-tail-initialize
-                  "niwa-view-viewport" ())
-(declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
-(declare-function niwa-view-transcript-tail-marker "niwa-view-viewport" ())
 
 ;; `org'
 (declare-function org-mode "ext:org" ())
