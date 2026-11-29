@@ -400,6 +400,10 @@
       <dialog id="settings" class="sheet settings" aria-labelledby="settings-title">
         <form method="dialog" class="sheet-form">
           <h2 id="settings-title" class="sheet-title">Session settings</h2>
+          <!-- A sign-in in progress leads the sheet: the owner returns here
+               from the provider's page to finish it. -->
+          <section id="recovery-auth" class="recovery-auth" aria-live="polite"
+                   aria-label="Provider sign-in"></section>
           <section class="settings-group">
             <label class="settings-heading" for="settings-name">Session name</label>
             <div class="settings-row">
@@ -447,7 +451,6 @@
           <section id="settings-account" class="settings-group" hidden>
             <h3 id="settings-account-title" class="settings-heading">Account</h3>
             <div id="settings-account-actions" class="settings-actions"></div>
-            <div id="recovery-auth" aria-live="polite"></div>
             <p class="settings-help">Signing in changes the credentials this Emacs host uses.</p>
           </section>
           <menu class="sheet-actions">

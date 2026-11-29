@@ -1590,6 +1590,30 @@ async function main() {
   window.scrollY = 480;
   scroll();
   assert.equal(nodes['live-button'].hidden, true, 'clamping to a shorter page keeps following');
+  // Snaps wait until the reader's own scrolling settles: on a phone one
+  // would cancel the fling or bounce under their finger.
+  const resizeAll = () => window.listeners.resize.forEach(resize => resize());
+  const settle = () => new Promise(resolve => setTimeout(resolve, 160));
+  document.documentElement.scrollHeight = 520;
+  resizeAll();
+  // The scroll above has already deferred its snap, or this frame does.
+  animationFrames.shift()?.();
+  assert.equal(window.scrollY, 480, 'no snap while the reader is scrolling');
+  await settle();
+  timer();
+  animationFrames.shift()();
+  assert.equal(window.scrollY, 520, 'a settled page snaps to the live edge');
+  window.listeners.touchstart.forEach(callback => callback({touches: [{}]}));
+  document.documentElement.scrollHeight = 540;
+  resizeAll();
+  await settle();
+  animationFrames.shift()();
+  assert.equal(window.scrollY, 520, 'no snap under a resting finger');
+  window.listeners.touchend.forEach(callback => callback({touches: []}));
+  await settle();
+  timer();
+  animationFrames.shift()();
+  assert.equal(window.scrollY, 540, 'lifting the finger lets the snap land');
   document.documentElement.scrollHeight = 100;
   window.scrollY = 0;
   scroll();

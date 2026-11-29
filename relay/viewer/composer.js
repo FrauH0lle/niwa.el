@@ -5,8 +5,12 @@
   function viewport() {
     const height = window.visualViewport?.height || window.innerHeight;
     const top = window.visualViewport?.offsetTop || 0;
-    document.documentElement.style.setProperty('--input-viewport', `${height}px`);
-    document.documentElement.style.setProperty('--input-keyboard-inset', `${Math.max(0, window.innerHeight - height - top)}px`);
+    // A changed root property restyles the whole page, and Safari reports
+    // a resize on every scroll while its toolbars move.
+    const root = document.documentElement.style;
+    const set = (name, value) => { if (root.getPropertyValue(name) !== value) root.setProperty(name, value); };
+    set('--input-viewport', `${height}px`);
+    set('--input-keyboard-inset', `${Math.max(0, window.innerHeight - height - top)}px`);
     const header = document.querySelector('body > .topbar')?.getBoundingClientRect().bottom || top;
     document.querySelectorAll('.expandable-input.expanded').forEach(box => {
       const input = box.firstElementChild;

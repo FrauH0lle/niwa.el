@@ -109,6 +109,13 @@
   let followingLive = true;
   let liveFrame = null;
   let lastScrollY = window.scrollY;
+  // A programmatic scroll during a touch or its momentum fights the
+  // gesture: iOS cancels the fling or bounce and the page jumps. Snaps
+  // wait until the reader's own scrolling has settled.
+  const SCROLL_SETTLE_MS = 150;
+  let touching = false;
+  let lastUserScroll = -Infinity;
+  let settleTimer = null;
 
   function atLiveEdge(threshold = 40) {
     return document.documentElement.scrollHeight - window.scrollY
@@ -121,16 +128,26 @@
   }
 
   function scheduleLiveScroll() {
-    if (!followingLive || liveFrame !== null) return;
+    if (!followingLive || liveFrame !== null || settleTimer !== null) return;
     liveFrame = window.requestAnimationFrame(() => {
       liveFrame = null;
       // A user can scroll away between an update and this frame, and a
       // lobby shown since then is a list read from its top.
-      if (followingLive && !lobby.active()) scrollToLive();
+      if (!followingLive || lobby.active()) return;
+      const wait = touching ? SCROLL_SETTLE_MS
+        : lastUserScroll + SCROLL_SETTLE_MS - Date.now();
+      if (wait > 0) {
+        settleTimer = window.setTimeout(() => { settleTimer = null; scheduleLiveScroll(); }, wait);
+        return;
+      }
+      scrollToLive();
     });
   }
 
   function trackLiveScroll() {
+    // scrollToLive records its own position; only other movement is the
+    // reader's.
+    if (window.scrollY !== lastScrollY) lastUserScroll = Date.now();
     const movedUp = window.scrollY < lastScrollY;
     const movedDown = window.scrollY > lastScrollY;
     lastScrollY = window.scrollY;
@@ -753,28 +770,42 @@
   function renderRecoveryAuth(frame) {
     const auth = document.getElementById('recovery-auth');
     if (!auth) return;
-    const button = (parent, text, action) => settingsButton(parent, text, text, action);
+    const button = (text, action) => settingsButton(auth, text, text, action);
+    const status = frame.auth?.status;
+    const started = status === 'login' && frame.auth.id !== auth.dataset.operation;
+    auth.dataset.operation = status === 'login' ? frame.auth.id || '' : '';
     auth.replaceChildren();
+    auth.className = `recovery-auth${['login', 'refreshing'].includes(status) ? ' active' : ''}`;
     if (frame.auth) {
-      auth.append(el('p', '', frame.auth.message || ''));
+      // One step per row, in the order the owner takes them, with
+      // phone-sized targets: open the page, bring its code back, finish.
+      auth.append(el('p', 'auth-message', frame.auth.message || ''));
       if (frame.auth.url && /^https:\/\/(auth\.openai\.com|claude\.ai|claude\.com|platform\.claude\.com)\//.test(frame.auth.url)) {
-        const link = el('a', '', 'Open provider login');
+        const link = el('a', 'btn auth-open', 'Open sign-in page ↗');
         link.href = frame.auth.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; auth.append(link);
       }
-      if (frame.auth.code) auth.append(el('p', '', `One-time code: ${frame.auth.code}`));
-      else if (frame.auth.status === 'login' && frame.auth.url) {
+      if (frame.auth.code) {
+        auth.append(el('p', 'auth-hint', 'Enter this one-time code there:'),
+                    el('code', 'auth-code', frame.auth.code));
+      } else if (status === 'login' && frame.auth.url) {
+        const label = el('label', 'auth-hint', 'Then paste the code the page shows you:');
         const input = document.createElement('input');
-        input.type = 'password'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Full authorization code');
-        auth.append(input);
-        button(auth, 'Complete login', () => {
+        input.type = 'password'; input.autocomplete = 'off'; input.className = 'sheet-input';
+        input.id = 'recovery-auth-code'; label.htmlFor = input.id;
+        input.setAttribute('aria-label', 'Full authorization code');
+        input.setAttribute('autocapitalize', 'off'); input.spellcheck = false;
+        auth.append(label, input);
+        button('Complete sign-in', () => {
           const value = input.value.trim(); input.value = '';
           recoveryAction('login-code', value, {provider: frame.provider, id: frame.auth.id});
-        });
+        }).className = 'btn auth-complete';
       }
-      if (['login', 'refreshing'].includes(frame.auth.status)) {
-        button(auth, 'Cancel login', () => recoveryAction('cancel-login', null, {provider: frame.provider}));
+      if (['login', 'refreshing'].includes(status)) {
+        button('Cancel', () => recoveryAction('cancel-login', null, {provider: frame.provider}));
       }
     }
+    // Signing in starts at the sheet's foot; its steps lead the sheet.
+    if (started) auth.scrollIntoView?.({block: 'nearest'});
   }
 
 
@@ -1802,12 +1833,22 @@
 
   liveButton.addEventListener('click', () => {
     followingLive = true;
+    // An explicit jump is not a gesture to wait out.
+    lastUserScroll = -Infinity;
     document.body.removeAttribute('data-reading');
     scrollToLive();
     updateLiveAffordance();
     scheduleLiveScroll();
   });
   window.addEventListener('scroll', trackLiveScroll, {passive: true});
+  window.addEventListener('touchstart', () => { touching = true; }, {passive: true});
+  for (const type of ['touchend', 'touchcancel']) {
+    window.addEventListener(type, event => {
+      touching = event.touches.length > 0;
+      // Momentum scrolling, if any, starts after this; give it a moment.
+      lastUserScroll = Date.now();
+    }, {passive: true});
+  }
   // Images, status rows and the composer can resize between host records.
   const liveLayout = new ResizeObserver(scheduleLiveScroll);
   [document.body, transcript, dock].forEach(node => liveLayout.observe(node));

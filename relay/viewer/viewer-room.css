@@ -9,10 +9,14 @@ button,select,input { font:inherit; }
    dock order when closed and leaving full editor/artifact panels above it (30). */
 /* --column is the conversation column's outer width; its blocks use it less
    the ledger's 24px gutters, while prose keeps its own reading measure. */
-:root { --topbar-h:76px; --column:864px; }
+/* An installed app on a notched phone draws under the status bar
+   (viewport-fit=cover), where iOS keeps taps for itself: the header grows
+   by the inset and every offset from --topbar-h follows. */
+:root { --safe-top:env(safe-area-inset-top, 0px); --topbar-h:calc(76px + var(--safe-top)); --column:864px; }
 .topbar:has(details[open]) { z-index:21; }
 .topbar { display:flex; align-items:center; height:var(--topbar-h); min-height:0; padding:0 32px; gap:24px; border-bottom:2px solid var(--ink); flex-wrap:nowrap; background:var(--surface); overflow-x:clip; overflow-y:visible; }
 .viewer-panel > .topbar { position:relative; top:auto; flex:none; z-index:11; }
+:root .topbar { padding-top:var(--safe-top); }
 .wordmark { flex:none; display:inline-flex; align-items:center; gap:.3em; font:700 23px var(--font-mono); letter-spacing:-1.6px; color:var(--ink); text-transform:none; text-decoration:none; }
 /* The mark is a cloud-pruned garden tree (niwaki) in the theme's accent. */
 .wordmark::before { content:""; flex:none; width:1.25em; height:1.25em; background:var(--accent); -webkit-mask:var(--niwa-mark) center/contain no-repeat; mask:var(--niwa-mark) center/contain no-repeat;
@@ -279,7 +283,7 @@ body[data-editor-docked] .room-button { display:grid; }
   .dock { padding-top:12px; }
 }
 @media (max-width:640px) {
-  :root { --topbar-h:56px; }
+  :root { --topbar-h:calc(56px + var(--safe-top)); }
   .topbar { padding:0 12px; gap:8px; }
   .wordmark { font-size:19px; letter-spacing:-1.3px; }
   .room-heading { padding-left:10px; }

@@ -131,10 +131,17 @@ window.niwaEditingView = {
     const reserveLaunchTab = () => (wide.matches ? null : reserveTab());
     // Mobile keyboards resize the visual viewport, not necessarily the layout
     // viewport. Keep the complete editor above the keyboard, including in Safari.
+    // A hidden panel waits for show(): Safari reports viewport changes on
+    // every scroll while its toolbars move.
     function viewport() {
-      if (!window.visualViewport || docked) return;
+      if (!window.visualViewport || docked || panel.hidden) return;
       panel.style.height = `${window.visualViewport.height}px`;
       panel.style.top = `${window.visualViewport.offsetTop}px`;
+    }
+    function show() {
+      panel.hidden = false;
+      viewport();
+      onVisibility(true);
     }
     window.visualViewport?.addEventListener('resize', viewport);
     window.visualViewport?.addEventListener('scroll', viewport);
@@ -362,8 +369,7 @@ window.niwaEditingView = {
         window.history.replaceState(window.history.state, '', url);
       }
       if (current === id && frame && !committed) {
-        panel.hidden = false;
-        onVisibility(true);
+        show();
         retitle();
         return;
       }
@@ -383,8 +389,7 @@ window.niwaEditingView = {
       current = id;
       // The new editor's channel receives the conversation once it exists.
       rememberConversation(result);
-      panel.hidden = false;
-      onVisibility(true);
+      show();
       titleInput.value = result.title;
       titleInput.readOnly = state.readOnly || recoveryOnly;
       showState(recoveryOnly ? 'Local recovery' : '');
@@ -494,8 +499,7 @@ window.niwaEditingView = {
     }
     function pendingView(message, retry = false) {
       if (!requestedItem || current) return;
-      panel.hidden = false;
-      onVisibility(true);
+      show();
       titleInput.value = catalog.get(requestedItem)?.title || '';
       titleInput.readOnly = true;
       showState('');
