@@ -1075,8 +1075,11 @@ with `(interpreted-function-p (symbol-function 'niwa-transcript-segments))`.
   Move conflicting single-letter actions as the README's Evil table does
   (`g` -> `gr`, `h`/`j`/`k`/`l` -> uppercase). Tabulated cockpits set up through
   `niwa-cockpit-setup-tabulated-surface` get this automatically; register any
-  other new mode or user-facing map in `niwa-evil.el` and cover it in
-  `test/test-niwa-evil.el`.
+  other new mode in `niwa-evil--initial-states` and any user-facing map in
+  `niwa-evil--map-features`, and cover its keys in `test/test-niwa-evil.el`.
+  That file's `niwa-evil--map-features` test scans every top-level `niwa*.el`
+  for modes and keymap variables and fails on any that is neither covered nor
+  listed, with a one-line reason, in `niwa-evil-test--exemptions`.
 
 ## Loading and initialization
 

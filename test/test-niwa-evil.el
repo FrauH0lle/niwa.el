@@ -894,6 +894,182 @@ independently of the product's primitive change hooks."
   'char 'middle "c l"
   'char 'last "c l")
 
+
+;;;; Registry coverage
+
+(defconst niwa-evil-test--exemptions
+  '((niwa-buddy-mode . "binds no keys")
+    (niwa-buddy-global-mode . "global toggle that binds no keys")
+    (niwa-notes-global-mode . "global toggle that binds no keys")
+    (niwa-note-merge-mode . "editable merge buffer; its only keys are C-c ones Evil leaves alone")
+    (niwa-note-merge-mode-map . "only C-c C-c and C-c C-k, unbound in every Evil state")
+    (niwa-note-conversation-mode . "composer minor mode whose map holds only C-c keys")
+    (niwa-note-conversation-mode-map . "only C-c actions, unbound in every Evil state")
+    (niwa-note-actions-map . "source note overlay with modifier keys only; letters edit source")
+    (niwa-tool-task-status-keymap . "TAB, RET and mouse only; no Evil motion is shadowed")
+    (niwa-view--schedule-hint-map . "RET and mouse only")
+    (niwa-view--rail-attention-map . "mouse only")
+    (niwa-view--pinned-prompt-map . "header-line mouse only")
+    (niwa-composer--bottom-button . "mouse only")
+    (niwa-surface-mode-map . "no own bindings; niwa-surface-mode starts in insert state")
+    (niwa-composer-mode-map . "no bindings; composer keys live on niwa-view--composer-keymap")
+    (niwa-worktree-setup-mode-map . "no bindings"))
+  "Niwa modes and keymaps deliberately not registered in `niwa-evil.el'.")
+
+(defun niwa-evil-test--source-files ()
+  "Return the package's top-level Lisp sources, excluding tests and scratch."
+  (directory-files niwa-test--root t "\\`niwa.*\\.el\\'"))
+
+(defun niwa-evil-test--walk (function form)
+  "Call FUNCTION on FORM and on every cons below it, including list tails."
+  (while (consp form)
+    (funcall function form)
+    (niwa-evil-test--walk function (car form))
+    (setq form (cdr form))))
+
+(defun niwa-evil-test--inventory (files)
+  "Return (MODES . MAPS) defined statically in FILES, without loading them.
+MODES holds (NAME KIND PARENT COCKPIT-P KEYMAP) entries.  MAPS holds
+keymap variables: definitions built from keymap constructors, mode maps,
+and variables used as `keymap', `local-map' or `:keymap' values."
+  (let (modes maps variables property-symbols)
+    (dolist (file files)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (condition-case nil
+            (while t
+              (niwa-evil-test--walk
+               (lambda (form)
+                 (pcase form
+                   (`(define-derived-mode ,name ,parent . ,body)
+                    (let ((map (intern (format "%s-map" name))))
+                      (push (list name 'major parent
+                                  (memq 'niwa-cockpit-setup-tabulated-surface
+                                        (flatten-tree body))
+                                  map)
+                            modes)
+                      (push map maps)))
+                   (`(,(or 'define-minor-mode 'define-globalized-minor-mode)
+                      ,name . ,rest)
+                    (let* ((keymap (plist-get (cl-member-if #'keywordp rest)
+                                              :keymap))
+                           (implicit (intern (format "%s-map" name))))
+                      (when (eq (car-safe keymap) 'quote)
+                        (setq keymap (cadr keymap)))
+                      (when (and keymap (not (symbolp keymap)))
+                        (push implicit maps))
+                      (push (list name (car form) nil nil
+                                  (if (symbolp keymap) keymap implicit))
+                            modes)))
+                   (`(defvar-keymap ,name . ,_)
+                    (push name maps))
+                   (`(,(or 'defvar 'defconst 'defvar-local)
+                      ,(and (pred symbolp) name) ,init . ,_)
+                    (push name variables)
+                    (when (cl-intersection
+                           '(make-sparse-keymap make-keymap define-keymap
+                             make-composed-keymap copy-keymap)
+                           (flatten-tree init))
+                      (push name maps)))
+                   (`(,(or ''keymap ''local-map :keymap) ,value . ,_)
+                    (setq property-symbols
+                          (append (flatten-tree value) property-symbols)))))
+               (read (current-buffer))))
+          (end-of-file nil))))
+    (dolist (symbol property-symbols)
+      (when (and (memq symbol variables)
+                 (string-suffix-p "map" (symbol-name symbol)))
+        (push symbol maps)))
+    ;; A minor mode without :keymap uses NAME-map only when it exists.
+    (dolist (entry modes)
+      (unless (or (eq (nth 1 entry) 'major) (memq (nth 4 entry) maps))
+        (setf (nth 4 entry) nil)))
+    (cons modes (delete-dups maps))))
+
+(defun niwa-evil-test--coverage-gaps (inventory)
+  "Return niwa-evil registry gaps for INVENTORY as a plist.
+:uncovered lists modes and maps neither registered nor exempted,
+:stale-exemptions exemptions that are covered or no longer exist, and
+:unknown registrations the inventory does not define."
+  (let* ((modes (car inventory))
+         (maps (cdr inventory))
+         (registered (apply #'append (mapcar #'cdr niwa-evil--map-features)))
+         (exempt (mapcar #'car niwa-evil-test--exemptions))
+         uncovered)
+    (cl-labels ((covered-mode-p (name seen)
+                  (when-let* ((entry (assq name modes))
+                              ((not (memq name seen))))
+                    (or (assq name niwa-evil--initial-states)
+                        (nth 3 entry)
+                        (covered-mode-p (nth 2 entry) (cons name seen))))))
+      (dolist (entry modes)
+        (unless (if (eq (nth 1 entry) 'major)
+                    (covered-mode-p (car entry) nil)
+                  (or (assq (car entry) niwa-evil--initial-states)
+                      (memq (nth 4 entry) registered)))
+          (push (car entry) uncovered)))
+      (dolist (map maps)
+        (unless (or (memq map registered)
+                    (cl-find-if (lambda (entry)
+                                  (and (nth 3 entry) (eq (nth 4 entry) map)))
+                                modes))
+          (push map uncovered))))
+    (list :uncovered (cl-set-difference uncovered exempt)
+          :stale-exemptions (cl-set-difference exempt uncovered)
+          :unknown (cl-remove-if (lambda (name)
+                                   (or (memq name maps) (assq name modes)))
+                                 (append registered
+                                         (mapcar #'car niwa-evil--initial-states))))))
+
+(niwa-deftest niwa-evil--map-features ()
+  ,test
+  (test)
+  :doc "every niwa mode and keymap is registered in niwa-evil or exempted with a reason"
+  (should (equal (niwa-evil-test--coverage-gaps
+                  (niwa-evil-test--inventory (niwa-evil-test--source-files)))
+                 '(:uncovered nil :stale-exemptions nil :unknown nil)))
+  :doc "unregistered dummy modes and maps go red; covered descendants do not"
+  (let ((dir (make-temp-file "niwa-evil-registry" t)))
+    (unwind-protect
+        (let ((file (file-name-concat dir "niwa-dummy.el")))
+          (with-temp-file file
+            (dolist (form '((define-derived-mode niwa-dummy-mode special-mode "D")
+                            (define-derived-mode niwa-dummy-report-mode
+                              niwa-report-mode "DR")
+                            (define-derived-mode niwa-dummy-list-mode
+                              tabulated-list-mode "DL"
+                              (niwa-cockpit-setup-tabulated-surface nil))
+                            (defvar-keymap niwa-dummy-map "x" #'ignore)
+                            (define-minor-mode niwa-dummy-minor-mode "Doc."
+                              :keymap (define-keymap "y" #'ignore))
+                            (define-minor-mode niwa-dummy-bare-mode "Doc.")
+                            (defvar niwa-dummy-hint-map (niwa-dummy-hint))
+                            (defun niwa-dummy-insert ()
+                              (insert (propertize "x" 'keymap niwa-dummy-hint-map)))))
+              (prin1 form (current-buffer))
+              (insert "\n")))
+          (should-not
+           (cl-set-exclusive-or
+            (plist-get (niwa-evil-test--coverage-gaps
+                        (niwa-evil-test--inventory
+                         (cons file (niwa-evil-test--source-files))))
+                       :uncovered)
+            '(niwa-dummy-mode niwa-dummy-mode-map niwa-dummy-report-mode-map
+              niwa-dummy-map niwa-dummy-minor-mode niwa-dummy-minor-mode-map
+              niwa-dummy-bare-mode niwa-dummy-hint-map))))
+      (delete-directory dir t)))
+  :doc "a covered or missing exemption and an unknown registration are reported"
+  (let ((niwa-evil-test--exemptions
+         (append '((niwa-report-mode . "covered") (niwa-gone-mode . "removed"))
+                 niwa-evil-test--exemptions))
+        (niwa-evil--map-features
+         (cons '(niwa-gone niwa-gone-map) niwa-evil--map-features)))
+    (let ((gaps (niwa-evil-test--coverage-gaps
+                 (niwa-evil-test--inventory (niwa-evil-test--source-files)))))
+      (should-not (cl-set-exclusive-or (plist-get gaps :stale-exemptions)
+                                       '(niwa-report-mode niwa-gone-mode)))
+      (should (equal (plist-get gaps :unknown) '(niwa-gone-map))))))
+
 (niwa-deftest niwa-evil--cold-loading ()
   ,test
   (test)
