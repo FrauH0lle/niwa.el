@@ -219,14 +219,25 @@ def main():
                       help='run each selected file in its own fresh Emacs')
     lane.add_argument('--replay', type=Path, metavar='PARTITION.json',
                       help='replay a saved worker assignment in its original order')
-    lane.add_argument('--shuffle', nargs='?', const='random', type=int, metavar='SEED',
+    # argparse converts a string const with TYPE, so the bare flag's marker is
+    # an object; every given SEED goes through seed_type.
+    random_seed = object()
+
+    def seed_type(text):
+        try:
+            seed = int(text)
+        except ValueError:
+            seed = -1
+        if seed < 0:
+            raise argparse.ArgumentTypeError(f'SEED must be a nonnegative integer: {text!r}')
+        return seed
+
+    lane.add_argument('--shuffle', nargs='?', const=random_seed, type=seed_type, metavar='SEED',
                       help='deal cases to workers in a random order (seed printed; '
                            'pass it with the same --jobs to reproduce)')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
-    if isinstance(args.shuffle, int) and args.shuffle < 0:
-        parser.error('--shuffle SEED must be nonnegative')
     if args.replay and args.files:
         parser.error('--replay uses its saved file roster; do not pass files')
     if args.affected is not None and (args.files or args.replay):
@@ -309,7 +320,7 @@ def main():
         defining = dict(zip(names, discovered['files']))
     if not args.fresh_files and not replay:
         if args.shuffle is not None:
-            seed = random.randrange(2 ** 32) if args.shuffle == 'random' else args.shuffle
+            seed = random.randrange(2 ** 32) if args.shuffle is random_seed else args.shuffle
             groups = shuffle_tests(names, args.jobs, seed)
             print(f'Shuffle seed {seed}; reproduce with --shuffle {seed} --jobs {args.jobs}',
                   flush=True)
