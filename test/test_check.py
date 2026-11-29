@@ -89,6 +89,32 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 23 if fail_at else 0)
                 self.assertEqual(log.read_text().splitlines(), expected)
 
+    def test_compile_success_lines_are_dropped_but_diagnostics_kept(self):
+        for status in (0, 23):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                for name, content in (
+                    ('eask', '[ "$*" = "compile --strict" ] || exit 0\n'
+                             'echo "Compiling /x/a.el... done ✓"\n'
+                             'echo "Compiling /x/b.el... done ✓"\n'
+                             'echo "b.el:3:1: Warning: assignment to free variable" >&2\n'
+                             'echo\n'
+                             'echo "(Total of 2 files compiled, 0 skipped)"\n'
+                             f'exit {status}\n'),
+                    ('python3', 'exit 0\n'),
+                ):
+                    executable = directory / name
+                    executable.write_text('#!/bin/sh\n' + content)
+                    executable.chmod(0o755)
+                result = subprocess.run(
+                    ['sh', str(ROOT / 'scripts/check.sh')],
+                    env={**os.environ, 'PATH': f'{directory}:{os.environ["PATH"]}'},
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, status)
+                self.assertEqual(result.stdout.splitlines(), [
+                    'b.el:3:1: Warning: assignment to free variable',
+                    '(Total of 2 files compiled, 0 skipped)'])
+
     def test_hook_dispatch_and_exit_status(self):
         for command, arguments in (
             ('npx', '@emacs-eask/cli run script check -- --affected'),

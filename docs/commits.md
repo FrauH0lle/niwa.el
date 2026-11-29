@@ -59,6 +59,22 @@ Do not claim more than the checks establish.
 These names are illustrative. A commit description should make the change
 understandable without requiring the reader to reconstruct the conversation.
 
+## Checking a draft
+
+Check a drafted message before `git commit`, so a format error does not cost a
+rerun of the pre-commit tier:
+
+```bash
+python3 scripts/check-standards.py --commit-message MSG
+python3 scripts/check-standards.py --commit-message - < MSG
+git commit -F MSG
+```
+
+This runs only the commit-message rules the `commit-msg` hook applies (lines
+starting with `#` are ignored, as Git strips them). It prints nothing and exits
+0 for a valid message; otherwise it prints each `commit-message:` error and
+exits 1. It does not need a repository or run the other standards checks.
+
 ## Types
 
 | Type | Use |

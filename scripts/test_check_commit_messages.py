@@ -4,6 +4,8 @@ from contextlib import redirect_stdout, redirect_stderr
 import importlib.util
 import io
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -84,6 +86,25 @@ class CommitMessageTests(unittest.TestCase):
         merge_revert = ('Revert "Merge branch"\n\nThis reverts commit ' + 'a' * 40
                         + ', reversing\nchanges made to ' + 'b' * 40 + '.\n')
         self.assertEqual(standards.commit_message_errors(merge_revert), [])
+
+    def test_draft_message_cli_reads_a_file_or_stdin_without_checking_the_tree(self):
+        script = Path(__file__).with_name('check-standards.py')
+        good = 'fix: Change it\n\n# A comment Git strips.\n* file.el (f): Change it.\n'
+        bad = 'Change it\n\nNo entries.\n'
+        with tempfile.TemporaryDirectory() as directory:
+            draft = Path(directory) / 'MSG'
+            for message, code in ((good, 0), (bad, 1)):
+                draft.write_text(message)
+                for arguments, stdin in (([str(draft)], None), (['-'], message)):
+                    with self.subTest(message=message, arguments=arguments):
+                        # Outside any repository: only the message is checked.
+                        result = subprocess.run(
+                            [sys.executable, str(script), '--commit-message', *arguments],
+                            input=stdin, cwd=directory, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertEqual(bool(result.stderr), bool(code))
+                        if code:
+                            self.assertIn('commit-message: ', result.stderr)
 
     def test_history_checks_docs_and_side_commits_but_skips_merges_and_base(self):
         with tempfile.TemporaryDirectory() as directory:

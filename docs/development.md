@@ -183,6 +183,8 @@ runs the isolated ERT suite (or the affected tier) through the existing
 `test` script. The test runner cleans bytecode again before loading sources, so
 compiled files cannot shadow edits. Each failed step stops the check and returns
 a nonzero status. Dependency installation remains a separate setup step.
+Compilation prints its warnings and errors and Eask's
+`(Total of N files compiled, M skipped)` line, not a success line per file.
 
 #### Pre-commit hook
 
@@ -211,6 +213,8 @@ GitHub repository setting.
 The same hooks path enables `.githooks/commit-msg`, which rejects a message that
 breaks [commits.md](commits.md) before the commit exists
 (`scripts/check-standards.py --commit-message FILE`). Merge commits are exempt.
+The hook runs only after the pre-commit tier passes; check a draft with the same
+command first ([Checking a draft](commits.md#checking-a-draft)).
 
 #### Artifact-link acceptance
 

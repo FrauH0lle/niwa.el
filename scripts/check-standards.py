@@ -447,12 +447,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default=os.environ.get('CHECK_BASE', 'master'),
                         help='compare with merge-base(BASE, HEAD); default CHECK_BASE or master')
-    parser.add_argument('--commit-message', metavar='FILE', type=Path,
-                        help='check only the commit message in FILE (the commit-msg hook)')
+    parser.add_argument('--commit-message', metavar='FILE',
+                        help='check only the commit message in FILE, or stdin for "-" '
+                             '(the commit-msg hook, or a draft before committing)')
     args = parser.parse_args()
     if args.commit_message:
         # Git strips comment lines after the hook runs; GNU entries start with '*'.
-        message = ''.join(line for line in args.commit_message.read_text().splitlines(True)
+        text = (sys.stdin.read() if args.commit_message == '-'
+                else Path(args.commit_message).read_text())
+        message = ''.join(line for line in text.splitlines(True)
                           if not line.startswith('#'))
         errors = commit_message_errors(message.lstrip('\n'))
         for error in errors:

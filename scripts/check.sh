@@ -7,6 +7,13 @@ unset PKG_EXECPATH
 
 python3 scripts/check-standards.py
 eask clean elc
-eask compile --strict
+# Keep warnings, errors and Eask's one-line total; drop a per-file success line
+# for every library.
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+status=0
+eask compile --strict >"$log" 2>&1 || status=$?
+grep -v -e '^Compiling .*\.\.\. done' -e '^[[:space:]]*$' "$log" || true
+[ "$status" -eq 0 ] || exit "$status"
 # The existing runner cleans the compiled files before loading test sources.
 eask run script test -- "$@"
