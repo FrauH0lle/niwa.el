@@ -33,6 +33,7 @@
 (require 'niwa-permissions-list)
 (require 'niwa-plugin-ui)
 (require 'niwa-schedules-list)
+(require 'niwa-session-rewind)
 (require 'niwa-skills-ui)
 (require 'niwa-tools-list)
 (require 'niwa-worktree)
@@ -652,7 +653,21 @@ independently of the product's primitive change hooks."
                 ((symbol-function 'niwa-window-quit)
                  (lambda (&rest _) (interactive) (push 'quit calls))))
         (niwa-evil-test--keys "g r ? x q")
-        (should (equal (nreverse calls) '(refresh help done quit)))))))
+        (should (equal (nreverse calls) '(refresh help done quit))))))
+  :doc "rewind impact report keeps d for the file diff beside report keys"
+  (niwa-evil-test--buffer
+    (niwa-report-mode)
+    (use-local-map niwa-session-rewind--plan-buffer-map)
+    (evil-normal-state)
+    (let (calls)
+      (cl-letf (((symbol-function 'niwa-session-rewind--plan-row-diff)
+                 (lambda () (interactive) (push 'diff calls)))
+                ((symbol-function 'niwa-report-refresh)
+                 (lambda () (interactive) (push 'refresh calls)))
+                ((symbol-function 'niwa-report-quit)
+                 (lambda () (interactive) (push 'quit calls))))
+        (niwa-evil-test--keys "d g r q")
+        (should (equal (nreverse calls) '(diff refresh quit)))))))
 
 (niwa-deftest niwa-evil--replacement
   (:before-each (niwa-evil-test--setup)

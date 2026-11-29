@@ -45,6 +45,7 @@
     (niwa-subscription-usage niwa-subscription-usage-mode-map)
     (niwa-notes-list niwa-notes-list-mode-map)
     (niwa-collaboration-share niwa-collaboration--share-map)
+    (niwa-session-rewind niwa-session-rewind--plan-buffer-map)
     (niwa-view niwa-view-mode-map niwa-view--display-map)
     (niwa-view-agent niwa-view--agent-parent-map
                         niwa-view--agent-handle-map niwa-view--agent-label-map)
@@ -53,7 +54,8 @@
                           niwa-view--armed-session-fork-map)
     (niwa-view-control-transfer niwa-view--control-transfer-status-map
                                    niwa-view--control-transfer-map
-                                   niwa-view--control-transfer-request-map)
+                                   niwa-view--control-transfer-request-map
+                                   niwa-view--control-transfer-take-over-map)
     (niwa-view-execution niwa-view-execution--action-map)
     (niwa-view-interaction niwa-view--pending-plan-map)
     (niwa-view-segments niwa-view-segments--latest-map
@@ -63,7 +65,24 @@
                           niwa-patch-review-reject-map
                           niwa-patch-review-feedback-map)
     (niwa-pending-inputs niwa-view--pending-inputs-map))
-  "Feature boundaries and their user-facing maps.")
+  "Feature boundaries and their user-facing maps.
+`test/test-niwa-evil.el' checks that every niwa mode and keymap is
+registered here, in `niwa-evil--initial-states', or exempted there.")
+
+(defconst niwa-evil--local-maps
+  '(niwa-collaboration--share-map niwa-session-rewind--plan-buffer-map)
+  "Registered buffer-local maps not named after a mode.
+Other registered maps without a -mode-map suffix are overlay maps.")
+
+(defconst niwa-evil--initial-states
+  '((niwa-surface-mode . insert)
+    (niwa-view-mode . normal)
+    (niwa-composer-mode . normal)
+    (niwa-report-mode . normal)
+    (niwa-notes-list-mode . normal)
+    (niwa-worktree-setup-mode . normal))
+  "Major modes and their initial Evil state; derived modes inherit it.
+Tabulated cockpits get normal state from surface setup instead.")
 
 (defvar niwa-evil--installed nil
   "Non-nil after explicit integration setup.")
@@ -176,7 +195,7 @@ state the user chose for the mode is kept."
                        niwa-view--composer-keymap niwa-view--side-conversation-keymap))
         (niwa-evil--adapt-map (symbol-value symbol) t))
        ((or (string-suffix-p "-mode-map" (symbol-name symbol))
-            (eq symbol 'niwa-collaboration--share-map))
+            (memq symbol niwa-evil--local-maps))
         (niwa-evil--adapt-map (symbol-value symbol)))
        (t (niwa-evil--overlay-map (symbol-value symbol)))))))
 
@@ -248,11 +267,8 @@ is harmless.  No evil-collection dependency is needed."
   (unless niwa-evil--installed
     (require 'niwa-overlays)
     (setq niwa-evil--installed t)
-    (evil-set-initial-state 'niwa-surface-mode 'insert)
-    (dolist (mode '(niwa-view-mode niwa-composer-mode
-                    niwa-report-mode niwa-notes-list-mode
-                    niwa-worktree-setup-mode))
-      (evil-set-initial-state mode 'normal))
+    (pcase-dolist (`(,mode . ,state) niwa-evil--initial-states)
+      (evil-set-initial-state mode state))
     (dolist (entry niwa-evil--map-features)
       (eval-after-load (car entry)
         `(niwa-evil--feature-maps ',entry)))
