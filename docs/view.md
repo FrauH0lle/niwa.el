@@ -2237,6 +2237,14 @@ Attention gating is a redraw path like any other: a skipped tick or flush
 leaves buffer text, properties, and the composer byte-identical, and the
 resumed render runs through the same preserving wrappers.
 
+Header-line, tab-line and mode-line formatting only reads values computed
+before redisplay, in `pre-redisplay-functions` or a window hook. An `:eval`
+producer never calls `pos-visible-in-window-p`, `posn-at-point`,
+`window-text-pixel-size` with MODE-LINES, `redisplay` or
+`force-mode-line-update`: the measuring calls format the window's header
+lines while Emacs draws them, which can leave the row blank.
+`test/test-niwa-view-redisplay-purity.el` checks every producer.
+
 Every asynchronous writer outside zone reconciliation goes through one entry,
 `niwa-view-call-preserving-user-view-state`: live and settled stream
 updates, full and batched rerenders, latest-turn and tool-row refreshes,
