@@ -436,6 +436,19 @@ else:
         self.assertNotEqual(groups, run_tests.shuffle_tests(names, 3, 12))
         self.assertEqual(len(run_tests.shuffle_tests(['a', 'b'], 8, 1)), 2)
 
+    def test_shuffle_rejects_negative_seeds(self):
+        for seed in ('-1', '-5'):
+            stderr = io.StringIO()
+            with self.subTest(seed=seed), \
+                 patch.object(sys, 'argv', ['run_tests.py', '--shuffle', seed]), \
+                 patch.object(run_tests, 'yield_to_oom_killer'), \
+                 patch.object(run_tests, 'select_files',
+                              side_effect=ValueError('seed accepted')), \
+                 contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+                run_tests.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn('--shuffle SEED must be nonnegative', stderr.getvalue())
+
     def test_failure_excerpt_is_bounded(self):
         self.assertEqual(run_tests.failure_excerpt(None), [])
         self.assertEqual(run_tests.failure_excerpt('(void-function f)\n'), ['(void-function f)'])
