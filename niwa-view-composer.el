@@ -610,17 +610,6 @@ noticed at the next content, scroll or layout change."
         (cons nil (1+ last))
       (cons (niwa-view-transcript-end-visible-p window) (point-max)))))
 
-(defun niwa-composer--overlay-boundaries (start bound)
-  "Return a fixnum folding the overlay boundaries from START to BOUND.
-A new overlay, empty or not, adds a boundary; existing ones are compared
-through their snapshot.  Fixnum arithmetic allocates nothing."
-  (let ((pos (max (point-min) (1- start)))
-        (hash 0))
-    (while (< pos bound)
-      (setq pos (min (next-overlay-change pos) bound)
-            hash (logand (+ (* hash 31) pos) #x3fffffff)))
-    hash))
-
 (defun niwa-composer--overlay-snapshot (start bound)
   "Return a vector recording the overlays from START to BOUND.
 Each overlay takes `niwa-composer--end-overlay-stride' slots: the
@@ -643,35 +632,43 @@ included, so swapping one's string is seen."
       (setq i (+ i niwa-composer--end-overlay-stride)))
     snapshot))
 
-(defun niwa-composer--overlay-snapshot-holds-p (snapshot)
-  "Return non-nil when every overlay in SNAPSHOT is unchanged.
-Values are compared with `eq', so a property set to a new string counts
-as a change.  Reading allocates nothing."
-  (let ((i 0)
+(defun niwa-composer--overlay-snapshot-holds-p (snapshot start bound)
+  "Return non-nil when the overlays from START to BOUND match SNAPSHOT.
+The same overlays must be there, in the order `overlays-in' lists them,
+with the same ranges and the same values by `eq'.  So an overlay added
+where others already start or end counts, as does a property set to a
+new string.  No primitive enumerates overlays without consing: this
+allocates the one list `overlays-in' returns, a cons per overlay in the
+range and nothing when the range has none."
+  (let ((overlays (overlays-in start (min bound (point-max))))
+        (i 0)
         (size (length snapshot))
         (same t))
-    (while (and same (< i size))
-      (let ((overlay (aref snapshot i))
+    (while (and same overlays)
+      (let ((overlay (car overlays))
             (j (+ i 3))
             (properties niwa-composer--end-overlay-properties))
-        (setq same (and (eq (overlay-buffer overlay) (current-buffer))
+        (setq same (and (< i size)
+                        (eq overlay (aref snapshot i))
                         (eql (overlay-start overlay) (aref snapshot (+ i 1)))
                         (eql (overlay-end overlay) (aref snapshot (+ i 2)))))
         (while (and same properties)
           (setq same (eq (overlay-get overlay (car properties)) (aref snapshot j))
                 properties (cdr properties)
                 j (1+ j))))
-      (setq i (+ i niwa-composer--end-overlay-stride)))
-    same))
+      (setq overlays (cdr overlays)
+            i (+ i niwa-composer--end-overlay-stride)))
+    (and same (= i size))))
 
 (defun niwa-composer--transcript-end-noted-p (noted window)
   "Return non-nil when NOTED still answers for WINDOW and its current buffer.
 NOTED is the vector `niwa-composer-note-transcript-end' stores.  The
-comparison allocates nothing, so unchanged redisplays and animation
-frames cost no probe.  Overlays are checked only up to the noted bound,
-the part of the buffer that can change the answer."
+comparison measures nothing, so unchanged redisplays and animation
+frames cost no probe; it allocates only the overlay list described in
+`niwa-composer--overlay-snapshot-holds-p'.  Overlays are checked only up
+to the noted bound, the part of the buffer that can change the answer."
   (and (vectorp noted)
-       (= (length noted) 13)
+       (= (length noted) 12)
        (eq (aref noted 0) (current-buffer))
        (eql (aref noted 1) (niwa-view--content-tick))
        (eql (aref noted 3) (window-start window))
@@ -681,9 +678,8 @@ the part of the buffer that can change the answer."
        (eql (aref noted 7) (niwa-view-transcript-tail))
        (equal (aref noted 2) buffer-invisibility-spec)
        (niwa--window-text-layout-matches-p (aref noted 8) window)
-       (eql (aref noted 9) (niwa-composer--overlay-boundaries
-                            (aref noted 3) (aref noted 11)))
-       (niwa-composer--overlay-snapshot-holds-p (aref noted 12))))
+       (niwa-composer--overlay-snapshot-holds-p
+        (aref noted 11) (aref noted 3) (aref noted 10))))
 
 (defun niwa-composer-note-transcript-end (window)
   "Note whether transcript WINDOW shows its end, for its dock's header.
@@ -697,12 +693,12 @@ start, scrolling, text layout or overlays."
       (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
         (unless (or (niwa-composer--transcript-end-noted-p noted window)
                     (not (niwa-view-composer-window window)))
-          (let ((key (if (and (vectorp noted) (= (length noted) 13))
+          (let ((key (if (and (vectorp noted) (= (length noted) 12))
                          noted
-                       (make-vector 13 nil)))
+                       (make-vector 12 nil)))
                 (measured (niwa-composer--measure-transcript-end window)))
-            (aset key 10 (car measured))
-            (aset key 11 (cdr measured))
+            (aset key 9 (car measured))
+            (aset key 10 (cdr measured))
             (aset key 0 (current-buffer))
             (aset key 1 (niwa-view--content-tick))
             (aset key 2 (if (consp buffer-invisibility-spec)
@@ -714,10 +710,8 @@ start, scrolling, text layout or overlays."
             (aset key 6 (point-max))
             (aset key 7 (niwa-view-transcript-tail))
             (aset key 8 (niwa--window-text-layout window))
-            (aset key 9 (niwa-composer--overlay-boundaries
-                         (aref key 3) (aref key 11)))
-            (aset key 12 (niwa-composer--overlay-snapshot
-                          (aref key 3) (aref key 11)))
+            (aset key 11 (niwa-composer--overlay-snapshot
+                          (aref key 3) (aref key 10)))
             (set-window-parameter window 'niwa-composer-transcript-end key)))))))
 
 (defun niwa-composer--transcript-end-visible-p (window)
@@ -726,7 +720,7 @@ Before the first note, or for a buffer the window no longer shows, the
 end counts as visible, so the header offers no jump."
   (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
     (if (and (vectorp noted) (eq (aref noted 0) (window-buffer window)))
-        (aref noted 10)
+        (aref noted 9)
       t)))
 
 (defun niwa-composer--top-line ()

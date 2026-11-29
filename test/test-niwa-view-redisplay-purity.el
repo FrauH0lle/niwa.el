@@ -359,6 +359,21 @@ selected, BUFFER current, and a signal shows nothing."
                  (empty-overlay-string
                   . ,(lambda ()
                        (overlay-put empty 'after-string (concat "no" "te"))))
+                 ;; A second zero-length overlay at that same position moves
+                 ;; no boundary, but its lines can push the end off screen.
+                 (second-empty-overlay
+                  . ,(lambda ()
+                       (with-current-buffer view-buf
+                         (let ((at (overlay-start empty)))
+                           (overlay-put (make-overlay at at) 'after-string
+                                        "\n\n\n\n\n\n")))))
+                 ;; Likewise a second overlay over an existing overlay's range.
+                 (duplicate-overlay
+                  . ,(lambda ()
+                       (with-current-buffer view-buf
+                         (let ((start (window-start transcript)))
+                           (overlay-put (make-overlay start (+ start 5))
+                                        'before-string "\n\n\n")))))
                  (invisibility . ,(lambda ()
                                     (with-current-buffer view-buf
                                       (add-to-invisibility-spec
@@ -367,7 +382,7 @@ selected, BUFFER current, and a signal shows nothing."
             (should (equal (list label 1) (list label (funcall note 1))))
             (should (equal (list label 0) (list label (funcall note 5)))))))))
 
-  :doc "a reused answer allocates nothing once compiled"
+  :doc "a reused answer allocates only the on-screen overlay list once compiled"
   (let ((niwa-view-composer-graphical--allow-batch t))
     (niwa-view-composer-graphical--with-chat
       (let ((transcript (niwa-view-transcript-window (selected-window))))
@@ -385,8 +400,6 @@ selected, BUFFER current, and a signal shows nothing."
                     (funcall compile 'niwa-composer-note-transcript-end))
                    ((symbol-function 'niwa-composer--transcript-end-noted-p)
                     (funcall compile 'niwa-composer--transcript-end-noted-p))
-                   ((symbol-function 'niwa-composer--overlay-boundaries)
-                    (funcall compile 'niwa-composer--overlay-boundaries))
                    ((symbol-function 'niwa-composer--overlay-snapshot-holds-p)
                     (funcall compile 'niwa-composer--overlay-snapshot-holds-p))
                    ((symbol-function 'niwa--window-text-layout-matches-p)
@@ -407,12 +420,17 @@ selected, BUFFER current, and a signal shows nothing."
                                (funcall run transcript count)
                                (cl-mapcar #'- (memory-use-counts) before))))))
           (funcall run transcript 1)
-          (should (> (length (aref (window-parameter
-                                    transcript 'niwa-composer-transcript-end)
-                                   12))
-                     0))
-          ;; Reading the counters allocates the same with 0 or 100 runs.
-          (should (equal (funcall cost 0) (funcall cost 100))))))))
+          (let* ((snapshot (aref (window-parameter
+                                  transcript 'niwa-composer-transcript-end)
+                                 11))
+                 (overlays (/ (length snapshot) niwa-composer--end-overlay-stride))
+                 (base (funcall cost 0))
+                 (reused (funcall cost 100)))
+            (should (> overlays 1))
+            ;; Beyond reading the counters, 100 reuses cost one cons per
+            ;; listed overlay each and nothing else.
+            (should (equal (cons (* 100 overlays) (cdr base))
+                           (cons (- (car reused) (car base)) (cdr reused))))))))))
 
 (provide 'test-niwa-view-redisplay-purity)
 ;;; test-niwa-view-redisplay-purity.el ends here
