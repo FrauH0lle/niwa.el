@@ -216,7 +216,8 @@ if 'NIWA_TEST_PARTITION' not in os.environ:
 else:
     request = json.loads(pathlib.Path(os.environ['NIWA_TEST_PARTITION']).read_text())
     output.write_text(json.dumps(dict(ert_seconds=1, tests=[dict(
-        test=name, seconds=0.01, status='ert-test-failed', expected=False)
+        test=name, seconds=0.01, status='ert-test-failed', expected=False,
+        condition='(ert-test-failed\\n' + '\\n'.join(['x' * 500] * 50))
         for name in request['tests']])))
     print('native failure diagnostics')
     sys.exit(7)
@@ -229,8 +230,11 @@ else:
                 env={**os.environ, 'PATH': str(path)}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 7, result.stderr)
             self.assertEqual(result.stdout.count('FAIL: '), 20)
+            # Each shown failure carries a bounded excerpt of its condition.
+            self.assertEqual(result.stdout.count('    (ert-test-failed'), 20)
+            self.assertTrue(all(len(line) < 200 for line in result.stdout.splitlines()))
             self.assertIn('10 more', result.stdout)
-            self.assertLess(len(result.stdout.splitlines()), 30)
+            self.assertLess(len(result.stdout.splitlines()), 130)
             self.assertIn('native failure diagnostics', (output / '0.log').read_text())
             self.assertEqual(json.loads((output / 'summary.json').read_text())['unexpected'], 30)
 
@@ -256,8 +260,8 @@ else:
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     run_tests.read_replay(path)
 
-    def test_focused_fresh_and_replay_lanes_preserve_failures_and_history(self):
-        for lane in ('focused', 'fresh', 'replay'):
+    def test_focused_fresh_replay_and_shuffled_lanes_preserve_failures_and_history(self):
+        for lane in ('focused', 'fresh', 'replay', 'shuffled'):
             with self.subTest(lane=lane), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
                 output = path / 'reports'
@@ -270,6 +274,8 @@ else:
                 arguments = ['--replay', str(saved)] if lane == 'replay' else files
                 if lane == 'fresh':
                     arguments = ['--fresh-files', *files]
+                if lane == 'shuffled':
+                    arguments = [*files, '--shuffle', '5']
                 commands = []
 
                 def run(command, log, env=None):
@@ -291,7 +297,8 @@ else:
                         Path(env['NIWA_TEST_RESULTS']).write_text(json.dumps(dict(
                             inventory=['a', 'b'], ert_seconds=1,
                             tests=[dict(test=name, seconds=0.5, status='ert-test-failed',
-                                        expected=False) for name in names])))
+                                        expected=False, condition=f'(void-function {name}-fn)\n')
+                                   for name in names])))
                         return 7, 1
                     return 0, 1
 
@@ -305,6 +312,12 @@ else:
                     self.assertEqual(run_tests.main(), 7)
                 self.assertEqual(history.read_text(), 'previous timings\n')
                 self.assertIn('FAIL: b', console.getvalue())
+                self.assertIn('FAIL: b\n    (void-function b-fn)\n', console.getvalue())
+                if lane == 'shuffled':
+                    self.assertIn('Shuffle seed 5; reproduce with --shuffle 5 --jobs 1',
+                                  console.getvalue())
+                    self.assertEqual(json.loads((output / 'summary.json').read_text())['mode'],
+                                     'shuffled')
                 self.assertEqual(commands[0], run_tests.EASK + ['clean', 'elc'])
                 self.assertEqual(commands[-1][-1:], files)
                 self.assertEqual(json.loads((output / '0-partition.json').read_text())['files'], files)
@@ -412,6 +425,24 @@ else:
                                          (names, {'slow': float('nan')}, 2)]:
             with self.assertRaises(ValueError):
                 run_tests.partition_tests(inventory, weights, jobs)
+
+    def test_shuffle_is_seeded_complete_and_reorders(self):
+        names = [f't{i}' for i in range(40)]
+        groups = run_tests.shuffle_tests(names, 3, 11)
+        self.assertEqual(groups, run_tests.shuffle_tests(names, 3, 11))
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(sorted(sum(groups, [])), sorted(names))
+        self.assertNotEqual(sum(groups, []), names)
+        self.assertNotEqual(groups, run_tests.shuffle_tests(names, 3, 12))
+        self.assertEqual(len(run_tests.shuffle_tests(['a', 'b'], 8, 1)), 2)
+
+    def test_failure_excerpt_is_bounded(self):
+        self.assertEqual(run_tests.failure_excerpt(None), [])
+        self.assertEqual(run_tests.failure_excerpt('(void-function f)\n'), ['(void-function f)'])
+        excerpt = run_tests.failure_excerpt('\n'.join(['y' * 900] * 9))
+        self.assertEqual(len(excerpt), 5)
+        self.assertEqual(excerpt[-1], '...')
+        self.assertTrue(all(len(line) <= 160 for line in excerpt))
 
     def test_partition_keeps_files_and_deftests_on_one_worker_until_too_large(self):
         files = {'f/test@1': 'one.el', 'f/test@2': 'one.el', 'g/test': 'one.el',

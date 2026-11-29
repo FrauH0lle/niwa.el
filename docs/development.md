@@ -352,7 +352,9 @@ Use the runner for targeted runs by default. It accepts test files and quoted
 glob patterns, cleans stale bytecode through Eask itself, retains native logs,
 and returns a nonzero status when cleanup, loading, or a test fails. No output
 pipeline is needed: the console prints a bounded summary and up to 20 failing
-test names; reports retain every failure.
+test names, each with the first four lines of its ERT condition (at most 160
+characters per line); reports retain every failure, and the worker log has the
+full condition and backtrace.
 
 ```bash
 # Single file
@@ -363,6 +365,9 @@ python3 test/run_tests.py 'test/test-niwa-compact*.el'
 python3 test/run_tests.py --fresh-files 'test/test-niwa-compact*.el'
 # Replay exactly one worker's saved file roster and test sequence
 python3 test/run_tests.py --replay .scratch/test-suite-performance/RUN/0-partition.json
+# Deal cases to workers in a random, seeded order (files before the option)
+python3 test/run_tests.py 'test/test-niwa-view*.el' --shuffle
+python3 test/run_tests.py test/test-niwa-view.el --shuffle 2 --jobs 2
 # The pre-commit tier: files affected by changes since the merge base with master
 python3 test/run_tests.py --affected
 ```
@@ -428,6 +433,24 @@ rebalance or sort them. Inventory changes fail explicitly rather than silently
 changing the reproduction. Native logs and result reports remain available in
 the new run directory.
 
+`--shuffle [SEED]` is an occasional lane for order dependence, not a commit or
+merge gate. It shuffles the selected cases with SEED and deals them round-robin
+to the workers, ignoring files, deftests and timings, so each worker runs a
+random subset in a random order. A case that passes only because an earlier case
+in the same Emacs loaded a library or built a fixture fails when it lands first
+or before that case. Without SEED the runner picks one; it always prints
+`Shuffle seed N; reproduce with --shuffle N --jobs J`. The same seed, job count
+and file selection give the same assignment, and each worker's
+`N-partition.json` can be replayed with `--replay`. Run it after changing load
+boundaries or shared fixtures, over the touched area with several seeds and at
+least two workers: more workers mean more cold first cases per run. Before
+`niwa-view` required `niwa-view-viewport`, `test/test-niwa-view.el` passed in
+its default partition at `--jobs 2` while 7 of 32 shuffle seeds at `--jobs 2`
+failed with `(void-function niwa-view-transcript-tail)`. A library a test file
+loads at top level cannot be caught this way; the fresh-file lane covers files.
+Pass test files before the option (or write `--shuffle=SEED`), since a bare
+`--shuffle` would otherwise read the next argument as its seed.
+
 Reports go under `.scratch/test-suite-performance/` in a new timestamped
 directory (`--output DIRECTORY` chooses another new directory). Native worker
 logs retain failures; missing, duplicate, or extra results fail the run.
@@ -440,7 +463,7 @@ and teardown are included in individual case durations.
 
 A successful partitioned run of every test file updates `latest-durations.csv`,
 used to balance later runs; this includes an `--affected` run that fell back to
-the full suite. Focused, fresh-file, and replay runs never replace it.
+the full suite. Focused, fresh-file, replay, and shuffled runs never replace it.
 `--durations CSV` supplies another report; without timing history, all discovered
 cases are dealt round-robin, ungrouped. Timings below a millisecond count as one
 millisecond. No test is omitted because a timing is missing.

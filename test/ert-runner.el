@@ -20,6 +20,17 @@
                     "helpers")
   "Shared case guards, loaded after the selected test files for cold runs.")
 
+(defun niwa-test-runner--condition (test result)
+  "Return RESULT's ERT condition for TEST as bounded text, or nil.
+Only unexpected results carry one, so the runner's summary can show why a
+case failed without opening the worker log."
+  (when (and (ert-test-result-with-condition-p result)
+             (not (ert-test-result-expected-p test result)))
+    (let* ((print-length 12)
+           (print-level 6)
+           (text (pp-to-string (ert-test-result-with-condition-condition result))))
+      (if (> (length text) 2000) (substring text 0 2000) text))))
+
 (defun niwa-test-runner-dispatch (original &rest _args)
   "Discover tests or run a measured partition through ORIGINAL.
 Read paths from NIWA_TEST_PARTITION and NIWA_TEST_RESULTS.  Without a
@@ -63,11 +74,14 @@ NIWA_TEST_FRESH_FILE requests running that file's inventory immediately."
               rows)
           (cl-loop for test across (ert--stats-tests stats)
                    for result across (ert--stats-test-results stats)
-                   do (push (list :test (symbol-name (ert-test-name test))
-                                  :seconds (ert-test-result-duration result)
-                                  :status (symbol-name (type-of result))
-                                  :expected
-                                  (if (ert-test-result-expected-p test result) t :false))
+                   for condition = (niwa-test-runner--condition test result)
+                   do (push (append
+                             (list :test (symbol-name (ert-test-name test))
+                                   :seconds (ert-test-result-duration result)
+                                   :status (symbol-name (type-of result))
+                                   :expected
+                                   (if (ert-test-result-expected-p test result) t :false))
+                             (and condition (list :condition condition)))
                             rows))
           (with-temp-file output
             (insert (json-serialize

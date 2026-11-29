@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -111,6 +112,25 @@ def partition_tests(names, weights, jobs, files=None):
     return groups
 
 
+def shuffle_tests(names, jobs, seed):
+    """Deal NAMES in a SEED-determined random order to at most JOBS workers.
+
+    Each worker gets a random subset in a random order, so a case that passes
+    only because an earlier case loaded a library or built a fixture fails for
+    some seeds.  The same seed, inventory and JOBS give the same assignment."""
+    order = list(names)
+    random.Random(seed).shuffle(order)
+    return [order[index::jobs] for index in range(min(jobs, len(order)))]
+
+
+def failure_excerpt(condition, lines=4, width=160):
+    """Return the first LINES of an ERT CONDITION text, each at most WIDTH wide."""
+    if not isinstance(condition, str):
+        return []
+    text = [line[:width] for line in condition.strip().splitlines()]
+    return text[:lines] + (['...'] if len(text) > lines else [])
+
+
 def check_results(names, rows):
     """Reject missing, duplicate, and extra results, including crashed workers."""
     observed = [row['test'] for row in rows]
@@ -125,7 +145,7 @@ def write_durations(path, rows, wall_seconds):
     with path.open('w', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=[
             'test', 'seconds', 'cumulative_seconds', 'test_time_percent',
-            'wall_time_percent', 'status', 'expected'])
+            'wall_time_percent', 'status', 'expected'], extrasaction='ignore')
         writer.writeheader()
         for row in sorted(rows, key=lambda item: (-item['seconds'], item['test'])):
             cumulative += row['seconds']
@@ -199,9 +219,14 @@ def main():
                       help='run each selected file in its own fresh Emacs')
     lane.add_argument('--replay', type=Path, metavar='PARTITION.json',
                       help='replay a saved worker assignment in its original order')
+    lane.add_argument('--shuffle', nargs='?', const=-1, type=int, metavar='SEED',
+                      help='deal cases to workers in a random order (seed printed; '
+                           'pass it with the same --jobs to reproduce)')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
+    if args.shuffle is not None and args.shuffle < -1:
+        parser.error('--shuffle SEED must be nonnegative')
     if args.replay and args.files:
         parser.error('--replay uses its saved file roster; do not pass files')
     if args.affected is not None and (args.files or args.replay):
@@ -283,13 +308,21 @@ def main():
         names = discovered['inventory']
         defining = dict(zip(names, discovered['files']))
     if not args.fresh_files and not replay:
-        weights = {}
-        if args.durations.exists():
-            with args.durations.open() as stream:
-                weights = {row['test']: float(row['seconds']) for row in csv.DictReader(stream)}
-        groups = partition_tests(names, weights, args.jobs, defining)
+        if args.shuffle is not None:
+            seed = random.randrange(2 ** 32) if args.shuffle == -1 else args.shuffle
+            groups = shuffle_tests(names, args.jobs, seed)
+            print(f'Shuffle seed {seed}; reproduce with --shuffle {seed} --jobs {args.jobs}',
+                  flush=True)
+        else:
+            weights = {}
+            if args.durations.exists():
+                with args.durations.open() as stream:
+                    weights = {row['test']: float(row['seconds'])
+                               for row in csv.DictReader(stream)}
+            groups = partition_tests(names, weights, args.jobs, defining)
     jobs = min(args.jobs, len(groups))
-    mode = 'fresh-files' if args.fresh_files else 'replay' if replay else 'partitioned'
+    mode = ('fresh-files' if args.fresh_files else 'replay' if replay
+            else 'shuffled' if args.shuffle is not None else 'partitioned')
     print(f'{len(files)} files; {available_cpus} CPUs available; '
           f'{jobs} concurrent Eask workers; {mode}; reports: {output}', flush=True)
 
@@ -356,14 +389,16 @@ def main():
                    skipped=sum(row['status'] == 'ert-test-skipped' for row in rows))
     (output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
     write_durations(output / 'durations.csv', rows, seconds)
-    if not failed and complete and not args.fresh_files and not replay:
+    if not failed and complete and mode == 'partitioned':
         REPORTS.mkdir(parents=True, exist_ok=True)
         write_durations(REPORTS / 'latest-durations.csv', rows, seconds)
     print(f'{seconds:.2f}s; {len(rows)}/{expected_count if expected_count is not None else "?"} results; '
           f'{unexpected} unexpected; {summary["skipped"]} skipped', flush=True)
-    failures = [row['test'] for row in rows if not row['expected']]
-    for name in failures[:20]:
-        print(f'FAIL: {name}', flush=True)
+    failures = [row for row in rows if not row['expected']]
+    for row in failures[:20]:
+        print(f'FAIL: {row["test"]}', flush=True)
+        for line in failure_excerpt(row.get('condition')):
+            print(f'    {line}', flush=True)
     if len(failures) > 20:
         print(f'... {len(failures) - 20} more; all names in durations.csv', flush=True)
     broken = [worker for worker in workers if worker['exit_code'] or worker['error']]

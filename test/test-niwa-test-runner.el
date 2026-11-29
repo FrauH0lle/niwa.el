@@ -98,6 +98,10 @@
               (should (eq t (plist-get (car rows) :expected)))
               (should (eq :false (plist-get (cadr rows) :expected)))
               (should (equal "ert-test-failed" (plist-get (cadr rows) :status)))
+              ;; Only the unexpected result carries its condition for the summary.
+              (should-not (plist-member (car rows) :condition))
+              (should (string-match-p "(should nil)"
+                                      (plist-get (cadr rows) :condition)))
               (should (>= (plist-get data :ert_seconds) 0)))))
       (dolist (name '(niwa-test-runner--passing-fixture
                       niwa-test-runner--failing-fixture))
