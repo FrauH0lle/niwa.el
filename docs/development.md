@@ -560,6 +560,13 @@ imports; use compiled dependency copies when testing that boundary.
 
 ### Graphical view checks
 
+Redisplay behavior (header and mode lines, mouse highlight, glyph rows) is
+testable without the user's desktop: `niwa-test--run-wayland-fixture` in
+`test/helpers.el` runs a fixture from `test/fixtures/*-wayland.el` in a PGTK
+daemon on a nested KWin and returns its observations to ERT
+(`view-header-wayland.el` is a header-line example). Reach for it before
+concluding that a graphical claim cannot be verified.
+
 For view presentation changes, run the maintained graphical check from the
 checkout being tested, after the worktree bootstrap:
 

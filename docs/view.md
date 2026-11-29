@@ -2226,6 +2226,9 @@ marker insertion choreography.
 
 ## Redraw invariants
 
+To observe redisplay itself in a test, see
+[graphical view checks](development.md#graphical-view-checks).
+
 Redraw paths must treat the composer as user-owned text. Full rerenders,
 interaction rebuilds, status/task rows, spinner ticks, running tool rows,
 and targeted agent refreshes should preserve both composer text

@@ -133,6 +133,8 @@ The architecture track runs this skill unattended, with the overrides in
      models they want elsewhere;
    - the "Unsettled" items in DECISION-RULES.md, which include the previous
      sweep's disputed decisions.
+   - whether the close may fast-forward `master` once both merge-time gates
+     pass, without asking again (default: ask at the close).
    Fold their answers into DECISION-RULES.md and the ledger.
    Done when the ledger holds the intake answers.
 2. **Budget.** Follow [BUDGET.md](BUDGET.md): read the quota, write the window
@@ -203,7 +205,9 @@ The architecture track runs this skill unattended, with the overrides in
      commits ([commits.md](../../../docs/commits.md#merges-and-history)):
      combine related commits into coherent ones, check that the rebuilt tree
      equals the tested integration tip, and fast-forward once both merge-time
-     gates pass ([checks table](../../../docs/development.md#checks-before-committing));
+     gates pass ([checks table](../../../docs/development.md#checks-before-committing)).
+     Ask the user before the fast-forward unless the ledger records their
+     intake approval;
      preserve the user's uncommitted edits in the main checkout. Then commit
      this skill's updated DECISION-RULES.md and TEST-TRACK.md on `master`.
    - Loading the new `master` into the user's running Emacs is safe only when
