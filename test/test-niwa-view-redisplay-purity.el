@@ -283,7 +283,8 @@ selected, BUFFER current, and a signal shows nothing."
   :doc "unchanged runs and animation frames reuse the answer; changes probe once"
   (let ((niwa-view-composer-graphical--allow-batch t)
         (probes 0)
-        (original (symbol-function 'niwa-view-transcript-end-visible-p)))
+        (original (symbol-function 'niwa-composer--measure-transcript-end))
+        (empty nil))
     (niwa-view-composer-graphical--with-chat
       (let* ((transcript (niwa-view-transcript-window (selected-window)))
              (note (lambda (count)
@@ -300,10 +301,20 @@ selected, BUFFER current, and a signal shows nothing."
          'response)
         (with-current-buffer view-buf (niwa-view--full-rerender))
         (set-window-start transcript (with-current-buffer view-buf (point-min)) t)
-        (cl-letf (((symbol-function 'niwa-view-transcript-end-visible-p)
+        (cl-letf (((symbol-function 'niwa-composer--measure-transcript-end)
                    (lambda (window) (cl-incf probes) (funcall original window))))
           (should (= 1 (funcall note 1)))
           (should (= 0 (funcall note 10)))
+          ;; The end is off screen, so overlays below the window cannot
+          ;; change the answer and are not walked.
+          (should-not (niwa-composer--transcript-end-visible-p transcript))
+          (with-current-buffer view-buf
+            (save-excursion
+              (goto-char (point-min))
+              (forward-line 35)
+              (should-not (pos-visible-in-window-p (point) transcript))
+              (overlay-put (make-overlay (+ (point) 2) (+ (point) 6)) 'face 'bold)))
+          (should (= 0 (funcall note 1)))
           ;; Animation frames, including one at the window start where the
           ;; overlay walk begins, rewrite only a display property.
           (dotimes (frame 10)
@@ -338,6 +349,16 @@ selected, BUFFER current, and a signal shows nothing."
                          (dolist (overlay (overlays-in (point-min) (point-max)))
                            (when (overlay-get overlay 'invisible)
                              (overlay-put overlay 'invisible nil))))))
+                 (empty-overlay
+                  . ,(lambda ()
+                       (with-current-buffer view-buf
+                         (let ((at (+ (window-start transcript) 12)))
+                           (setq empty (make-overlay at at))
+                           (overlay-put empty 'after-string "note")))))
+                 ;; An equal but new string on the same zero-length overlay.
+                 (empty-overlay-string
+                  . ,(lambda ()
+                       (overlay-put empty 'after-string (concat "no" "te"))))
                  (invisibility . ,(lambda ()
                                     (with-current-buffer view-buf
                                       (add-to-invisibility-spec
@@ -351,6 +372,11 @@ selected, BUFFER current, and a signal shows nothing."
     (niwa-view-composer-graphical--with-chat
       (let ((transcript (niwa-view-transcript-window (selected-window))))
         (should transcript)
+        ;; On-screen overlays, one of them zero-length, fill the snapshot.
+        (with-current-buffer view-buf
+          (let ((start (window-start transcript)))
+            (overlay-put (make-overlay start (+ start 5)) 'face 'bold)
+            (overlay-put (make-overlay (+ start 3) (+ start 3)) 'after-string "·")))
         ;; Tests load sources, whose interpreter allocates on its own; the
         ;; package runs compiled.  Compile the reuse path for this case.
         (cl-letf* ((compile (lambda (function)
@@ -359,8 +385,10 @@ selected, BUFFER current, and a signal shows nothing."
                     (funcall compile 'niwa-composer-note-transcript-end))
                    ((symbol-function 'niwa-composer--transcript-end-noted-p)
                     (funcall compile 'niwa-composer--transcript-end-noted-p))
-                   ((symbol-function 'niwa-composer--overlay-state)
-                    (funcall compile 'niwa-composer--overlay-state))
+                   ((symbol-function 'niwa-composer--overlay-boundaries)
+                    (funcall compile 'niwa-composer--overlay-boundaries))
+                   ((symbol-function 'niwa-composer--overlay-snapshot-holds-p)
+                    (funcall compile 'niwa-composer--overlay-snapshot-holds-p))
                    ((symbol-function 'niwa--window-text-layout-matches-p)
                     (funcall compile 'niwa--window-text-layout-matches-p))
                    ((symbol-function 'niwa-view--content-tick)
@@ -379,6 +407,10 @@ selected, BUFFER current, and a signal shows nothing."
                                (funcall run transcript count)
                                (cl-mapcar #'- (memory-use-counts) before))))))
           (funcall run transcript 1)
+          (should (> (length (aref (window-parameter
+                                    transcript 'niwa-composer-transcript-end)
+                                   12))
+                     0))
           ;; Reading the counters allocates the same with 0 or 100 runs.
           (should (equal (funcall cost 0) (funcall cost 100))))))))
 

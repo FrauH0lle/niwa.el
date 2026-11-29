@@ -584,35 +584,94 @@ the window start; edits below it cannot change the count."
     (when (> (window-start window) beg)
       (set-window-parameter window 'niwa-composer-hidden nil))))
 
-(defun niwa-composer--overlay-state (window)
-  "Return a fixnum summarizing overlays that can move WINDOW's buffer end.
-Overlay edits leave the buffer's ticks alone, so walk the overlay
-boundaries from the window start and fold in each position and the
-overlay-supplied properties that hide, insert or resize text there.  A
-value that is the text property's own is left to the content tick, which
-discounts animation frames.  Fixnum arithmetic keeps this free of
-allocation.  Strings on zero-length overlays are not seen, only their
-positions."
-  (let ((pos (window-start window))
-        (end (point-max))
+(defconst niwa-composer--end-overlay-properties
+  '(invisible display before-string after-string face line-height
+              line-spacing priority window)
+  "Overlay properties that can move a transcript's end, compared by identity.")
+
+(defconst niwa-composer--end-overlay-stride
+  (+ 3 (length niwa-composer--end-overlay-properties))
+  "Slots per overlay in an end-answer snapshot: overlay, start, end, values.")
+
+(defun niwa-composer--measure-transcript-end (window)
+  "Return (VISIBLE . BOUND) for transcript WINDOW, measuring its display.
+VISIBLE says whether the buffer end is fully on screen.  BOUND is the
+last position whose overlays can change that: the end itself when it
+shows, otherwise the position at the window's bottom right, found from
+the window start as `posn-at-x-y' lays it out (unlike `window-end' with
+UPDATE, which does not recompute in batch Emacs).  Overlays below that
+bound are not tracked; one that hides the rest of the transcript is
+noticed at the next content, scroll or layout change."
+  (let* ((y (+ (window-tab-line-height window) (window-header-line-height window)
+               (max 0 (1- (window-body-height window t)))))
+         (x (max 0 (1- (window-body-width window t))))
+         (last (posn-point (posn-at-x-y x y window))))
+    (if (and (integerp last) (< last (point-max)))
+        (cons nil (1+ last))
+      (cons (niwa-view-transcript-end-visible-p window) (point-max)))))
+
+(defun niwa-composer--overlay-boundaries (start bound)
+  "Return a fixnum folding the overlay boundaries from START to BOUND.
+A new overlay, empty or not, adds a boundary; existing ones are compared
+through their snapshot.  Fixnum arithmetic allocates nothing."
+  (let ((pos (max (point-min) (1- start)))
         (hash 0))
-    (while (< pos end)
-      (dolist (property '(invisible display before-string after-string
-                                    face line-height))
-        (let ((value (get-char-property pos property window)))
-          (unless (eq value (get-text-property pos property))
-            (setq hash (logand (+ (* hash 31) (logand (sxhash-eq value) #x3fffffff))
-                               #x3fffffff)))))
-      (setq pos (next-overlay-change pos)
+    (while (< pos bound)
+      (setq pos (min (next-overlay-change pos) bound)
             hash (logand (+ (* hash 31) pos) #x3fffffff)))
     hash))
+
+(defun niwa-composer--overlay-snapshot (start bound)
+  "Return a vector recording the overlays from START to BOUND.
+Each overlay takes `niwa-composer--end-overlay-stride' slots: the
+overlay, its start and end, and its values of
+`niwa-composer--end-overlay-properties'.  Zero-length overlays are
+included, so swapping one's string is seen."
+  (let* ((overlays (overlays-in start (min bound (point-max))))
+         (snapshot (make-vector (* niwa-composer--end-overlay-stride
+                                   (length overlays))
+                                nil))
+         (i 0))
+    (dolist (overlay overlays)
+      (aset snapshot i overlay)
+      (aset snapshot (+ i 1) (overlay-start overlay))
+      (aset snapshot (+ i 2) (overlay-end overlay))
+      (let ((j (+ i 3)))
+        (dolist (property niwa-composer--end-overlay-properties)
+          (aset snapshot j (overlay-get overlay property))
+          (setq j (1+ j))))
+      (setq i (+ i niwa-composer--end-overlay-stride)))
+    snapshot))
+
+(defun niwa-composer--overlay-snapshot-holds-p (snapshot)
+  "Return non-nil when every overlay in SNAPSHOT is unchanged.
+Values are compared with `eq', so a property set to a new string counts
+as a change.  Reading allocates nothing."
+  (let ((i 0)
+        (size (length snapshot))
+        (same t))
+    (while (and same (< i size))
+      (let ((overlay (aref snapshot i))
+            (j (+ i 3))
+            (properties niwa-composer--end-overlay-properties))
+        (setq same (and (eq (overlay-buffer overlay) (current-buffer))
+                        (eql (overlay-start overlay) (aref snapshot (+ i 1)))
+                        (eql (overlay-end overlay) (aref snapshot (+ i 2)))))
+        (while (and same properties)
+          (setq same (eq (overlay-get overlay (car properties)) (aref snapshot j))
+                properties (cdr properties)
+                j (1+ j))))
+      (setq i (+ i niwa-composer--end-overlay-stride)))
+    same))
 
 (defun niwa-composer--transcript-end-noted-p (noted window)
   "Return non-nil when NOTED still answers for WINDOW and its current buffer.
 NOTED is the vector `niwa-composer-note-transcript-end' stores.  The
 comparison allocates nothing, so unchanged redisplays and animation
-frames cost no probe."
+frames cost no probe.  Overlays are checked only up to the noted bound,
+the part of the buffer that can change the answer."
   (and (vectorp noted)
+       (= (length noted) 13)
        (eq (aref noted 0) (current-buffer))
        (eql (aref noted 1) (niwa-view--content-tick))
        (eql (aref noted 3) (window-start window))
@@ -622,7 +681,9 @@ frames cost no probe."
        (eql (aref noted 7) (niwa-view-transcript-tail))
        (equal (aref noted 2) buffer-invisibility-spec)
        (niwa--window-text-layout-matches-p (aref noted 8) window)
-       (eql (aref noted 9) (niwa-composer--overlay-state window))))
+       (eql (aref noted 9) (niwa-composer--overlay-boundaries
+                            (aref noted 3) (aref noted 11)))
+       (niwa-composer--overlay-snapshot-holds-p (aref noted 12))))
 
 (defun niwa-composer-note-transcript-end (window)
   "Note whether transcript WINDOW shows its end, for its dock's header.
@@ -636,10 +697,12 @@ start, scrolling, text layout or overlays."
       (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
         (unless (or (niwa-composer--transcript-end-noted-p noted window)
                     (not (niwa-view-composer-window window)))
-          (let ((key (if (and (vectorp noted) (= (length noted) 11))
+          (let ((key (if (and (vectorp noted) (= (length noted) 13))
                          noted
-                       (make-vector 11 nil))))
-            (aset key 10 (niwa-view-transcript-end-visible-p window))
+                       (make-vector 13 nil)))
+                (measured (niwa-composer--measure-transcript-end window)))
+            (aset key 10 (car measured))
+            (aset key 11 (cdr measured))
             (aset key 0 (current-buffer))
             (aset key 1 (niwa-view--content-tick))
             (aset key 2 (if (consp buffer-invisibility-spec)
@@ -651,7 +714,10 @@ start, scrolling, text layout or overlays."
             (aset key 6 (point-max))
             (aset key 7 (niwa-view-transcript-tail))
             (aset key 8 (niwa--window-text-layout window))
-            (aset key 9 (niwa-composer--overlay-state window))
+            (aset key 9 (niwa-composer--overlay-boundaries
+                         (aref key 3) (aref key 11)))
+            (aset key 12 (niwa-composer--overlay-snapshot
+                          (aref key 3) (aref key 11)))
             (set-window-parameter window 'niwa-composer-transcript-end key)))))))
 
 (defun niwa-composer--transcript-end-visible-p (window)
