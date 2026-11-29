@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/viewer.css">
     <link rel="stylesheet" href="/attachments.css">
     <link rel="stylesheet" href="/viewer-session.css">
+    <link rel="stylesheet" href="/viewer-attention.css">
     <link rel="stylesheet" href="/viewer-panel.css">
     <link rel="stylesheet" href="/viewer-agent.css">
     <link rel="stylesheet" href="/viewer-background.css">
@@ -249,6 +250,7 @@
       <div id="own-queue" class="own-queue" role="region" aria-label="Your queued prompts" hidden></div>
       <div id="invites" class="own-queue" role="region" aria-label="Rooms you can join" hidden></div>
       <p id="notice" class="notice" role="status" hidden></p>
+      <section id="attention" aria-live="polite" aria-label="Needs attention" hidden></section>
       <p id="assistant-working" class="assistant-working" role="status" hidden>Assistant working…</p>
       <form id="composer" class="composer" autocomplete="off" hidden>
         <p id="queue-state" class="queue-state" role="status" hidden></p>
@@ -400,14 +402,10 @@
       <dialog id="settings" class="sheet settings" aria-labelledby="settings-title">
         <form method="dialog" class="sheet-form">
           <h2 id="settings-title" class="sheet-title">Session settings</h2>
-          <!-- A sign-in in progress leads the sheet: the owner returns here
-               from the provider's page to finish it. -->
-          <section id="recovery-auth" class="recovery-auth" aria-live="polite"
-                   aria-label="Provider sign-in"></section>
           <section class="settings-group">
-            <label class="settings-heading" for="settings-name">Session name</label>
+            <label class="settings-heading" for="settings-name"><span class="settings-wide">Session </span>name</label>
             <div class="settings-row">
-              <input id="settings-name" class="sheet-input" type="text"
+              <input id="settings-name" class="sheet-input" type="text" aria-label="Session name"
                      title="A manual name replaces automatic session titles">
               <button id="settings-rename" class="btn quiet" type="button">Rename</button>
             </div>
@@ -425,8 +423,8 @@
             <p class="settings-help">Used from the next turn. Agents keep their own models.</p>
           </section>
           <section id="settings-effort-group" class="settings-group" hidden>
-            <label class="settings-heading" for="settings-effort">Reasoning effort</label>
-            <select id="settings-effort" class="sheet-input" disabled
+            <label class="settings-heading" for="settings-effort"><span class="settings-wide">Reasoning </span>effort</label>
+            <select id="settings-effort" class="sheet-input" disabled aria-label="Reasoning effort"
                     title="Reasoning effort for this session's next turns"
                     aria-describedby="settings-effort-help"></select>
             <p id="settings-effort-help" class="settings-help">Used from the next turn. Default leaves the effort to the provider. Agents keep their own settings.</p>
@@ -438,23 +436,47 @@
             <p id="settings-mode-help" class="settings-help"></p>
             <p id="settings-plan" class="settings-help" hidden></p>
           </section>
-          <section class="settings-group">
+          <section id="settings-preset-group" class="settings-group">
             <label class="settings-heading" for="settings-preset">Preset</label>
             <div class="settings-row">
               <select id="settings-preset" class="sheet-input"
                       title="A host preset bundles a model, tools and agents"></select>
               <button id="settings-preset-apply" class="btn quiet" type="button"
-                      title="Replace this session's model, tools and agents with the preset's">Apply preset</button>
+                      title="Replace this session's model, tools and agents with the preset's">Apply<span class="settings-wide"> preset</span></button>
             </div>
             <p class="settings-help">Replaces the model, tools and agents. Permissions stay.</p>
           </section>
           <section id="settings-account" class="settings-group" hidden>
-            <h3 id="settings-account-title" class="settings-heading">Account</h3>
+            <h3 class="settings-heading">Account</h3>
             <div id="settings-account-actions" class="settings-actions"></div>
             <p class="settings-help">Signing in changes the credentials this Emacs host uses.</p>
           </section>
+          <!-- A phone has no room for a paragraph under every control: the
+               permission mode keeps its help and the rest shares this. -->
+          <details class="settings-what">
+            <summary>What these change</summary>
+            <p class="settings-help">Name: a manual name stays across clears; the session and its links stay the same. Model and effort: used from the next turn; Default leaves the effort to the provider, and agents keep their own. Preset: replaces the model, tools and agents; permissions stay. Account: signing in changes the credentials this Emacs host uses.</p>
+          </details>
           <menu class="sheet-actions">
             <button value="close" class="btn quiet" type="submit">Done</button>
+          </menu>
+        </form>
+      </dialog>
+      <!-- Signing in is its own short sheet: the owner returns here from
+           the provider's page to finish it. -->
+      <dialog id="signin" class="sheet signin" aria-labelledby="signin-title">
+        <form method="dialog" class="sheet-form">
+          <h2 id="signin-title" class="sheet-title">Sign in</h2>
+          <div id="signin-providers" class="signin-providers" role="group"
+               aria-label="Login provider" hidden></div>
+          <section id="recovery-auth" class="recovery-auth" aria-live="polite"
+                   aria-label="Provider sign-in"></section>
+          <div id="signin-actions" class="signin-actions"></div>
+          <p class="settings-help">Changes the credentials this Emacs host uses.</p>
+          <menu class="sheet-actions">
+            <button id="signin-cancel" class="btn quiet" type="button" hidden
+                    title="Stop this sign-in on the host">Cancel sign-in</button>
+            <button value="close" class="btn quiet" type="submit">Close</button>
           </menu>
         </form>
       </dialog>

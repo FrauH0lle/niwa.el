@@ -1947,6 +1947,135 @@ test('session reasoning effort follows host choices and confirmation on desktop 
   }
 });
 
+test('an expired login brings its fix on a phone and stays a paragraph on desktop', async () => {
+  const browser = await chromium.launch();
+  try {
+    const issue = {id: 'authentication', category: 'authentication', blocking: true,
+                   message: 'Claude Code login expired'};
+    const recovery = {t: 'recovery', model: 'opus', models: ['opus'], efforts: ['low', 'high'],
+      effort: null, presets: ['default'], providers: ['Claude Code', 'Codex'],
+      provider: 'Claude Code', runtime: {status: 'ready'}, paused: true, issues: [issue],
+      steering: [{id: 4, text: 'kept input'}]};
+    const queue = {t: 'queue', pending: 2, paused: true};
+    for (const viewport of [{width: 375, height: 629}, {width: 1200, height: 800}]) {
+      const phone = viewport.width <= 640;
+      const page = await open(browser, {viewport});
+      // Settings never ask in a native popup.
+      page.on('dialog', dialog => { dialog.dismiss(); assert.fail(`native ${dialog.type()}`); });
+      await page.goto(sessionRoom.link);
+      await page.waitForFunction(() => document.getElementById('session-label')
+        ?.textContent === 'Feature work');
+      const push = page.push[sessionRoom.id];
+      const sent = () => page.received.filter(({frame}) => frame.t === 'recovery')
+        .map(({frame}) => frame);
+      const sends = async expected => {
+        await assert.doesNotReject(async () => {
+          const deadline = Date.now() + 5000;
+          while (JSON.stringify(sent().at(-1)) !== JSON.stringify(expected)) {
+            if (Date.now() > deadline) throw new Error(`last sent ${JSON.stringify(sent().at(-1))}`);
+            await new Promise(resolve => setTimeout(resolve, 10));
+          }
+        });
+      };
+      await push({t: 'status', name: 'Feature work', busy: false, issues: [issue]});
+      await push(recovery);
+      await push(queue);
+      await push({t: 'notice', message: 'The turn failed.'});
+      const row = page.locator('#attention');
+      const paragraph = page.locator('#recovery-issues');
+      await page.locator('#queue-state:not([hidden])').waitFor({state: 'attached'});
+      if (!phone) {
+        // Wider layouts keep today's statements, and no row.
+        await paragraph.waitFor();
+        assert.equal(await row.isVisible(), false);
+        assert.equal(await page.locator('#queue-state').isVisible(), true);
+        await page.waitForTimeout(4500);
+        assert.equal(await page.locator('#notice').isVisible(), true);
+        assert.equal(await page.getByRole('button', {name: 'Needs attention'}).isVisible(), true);
+        await page.context().close();
+        continue;
+      }
+      // One row says it, above the composer, and carries the fix.
+      await row.waitFor();
+      assert.match(await row.innerText(), /Claude Code login expired\s+2 messages wait until you sign in\s+Sign in/);
+      assert.equal(await paragraph.isVisible(), false);
+      assert.equal(await page.locator('#queue-state').isVisible(), false);
+      const rowBox = await row.boundingBox();
+      const composerBox = await page.locator('#composer').boundingBox();
+      assert.ok(rowBox.y + rowBox.height <= composerBox.y, 'the row sits above the composer');
+      assert.ok(rowBox.height <= 64, `the row is one compact block, not ${rowBox.height}px`);
+      assert.ok((await row.getByRole('button').boundingBox()).height >= 44);
+      // The notice beside it says its piece and leaves.
+      await page.locator('#notice').waitFor({state: 'hidden', timeout: 6000});
+      await row.getByRole('button', {name: 'Sign in'}).click();
+      const sheet = page.getByRole('dialog', {name: 'Sign in'});
+      await sheet.waitFor();
+      await sends({t: 'recovery', action: 'login', value: null, provider: 'Claude Code'});
+      const login = {id: 'op', status: 'login', message: 'Sign in to Claude',
+                     url: 'https://claude.ai/oauth/authorize?state=s'};
+      await push({...recovery, auth: login});
+      // The primary button is the step that is next.
+      const primary = async locator => (await locator.getAttribute('class')).split(' ').includes('quiet') === false;
+      const openPage = sheet.getByRole('link', {name: /Open sign-in page/});
+      const complete = sheet.getByRole('button', {name: 'Complete sign-in'});
+      await openPage.waitFor();
+      assert.deepEqual(await sheet.locator('.auth-step').allTextContents(), ['1', '2', '3']);
+      assert.equal(await primary(openPage), true);
+      assert.equal(await complete.isDisabled(), true);
+      await sheet.getByLabel('Full authorization code').fill('code#state');
+      assert.equal(await primary(openPage), false);
+      assert.equal(await primary(complete), true);
+      for (const control of await sheet.locator('.recovery-auth :is(a, input, button)').all()) {
+        assert.ok((await control.boundingBox()).height >= 44, 'sign-in steps are phone-sized');
+      }
+      const sheetBox = await page.locator('#signin').boundingBox();
+      assert.ok(sheetBox.y >= 0 && sheetBox.y + sheetBox.height <= viewport.height,
+                'the sign-in sheet fits the screen');
+      assert.equal(await page.locator('#signin').evaluate(node => node.scrollHeight <= node.clientHeight), true);
+      await complete.click();
+      await sends({t: 'recovery', action: 'login-code', value: 'code#state', provider: 'Claude Code', id: 'op'});
+      // Success offers the queue; the row follows to the same fix.
+      await push({...recovery, issues: [], auth: {status: 'ready', message: 'Claude login ready'}});
+      await sheet.getByRole('button', {name: 'Resume queue (2)'}).click();
+      await sends({t: 'recovery', action: 'retry'});
+      await sheet.waitFor({state: 'hidden'});
+      assert.match(await row.innerText(), /Resume queue/);
+      // Settings: rows of at least 48px, one visible help text, and a
+      // sheet that needs no scrolling once nothing needs attention.
+      await page.getByRole('button', {name: 'Needs attention'}).click();
+      const settings = page.getByRole('dialog', {name: 'Session settings'});
+      await settings.getByRole('button', {name: 'Discard'}).click();
+      const confirm = settings.locator('.settings-confirm');
+      assert.match(await confirm.innerText(), /Discard “kept input” without sending it\?/);
+      assert.deepEqual(sent().at(-1), {t: 'recovery', action: 'retry'});
+      await confirm.getByRole('button', {name: 'Discard'}).click();
+      await sends({t: 'recovery', action: 'input-discard', value: 4});
+      await push({...recovery, paused: false, issues: [], steering: []});
+      await push({t: 'queue', pending: 0, paused: false});
+      await row.waitFor({state: 'hidden'});
+      const groups = await settings.locator('.settings-group:visible').all();
+      assert.equal(groups.length, 6);
+      for (const group of groups) {
+        assert.ok((await group.boundingBox()).height >= 48, 'settings rows are at least 48px');
+      }
+      assert.deepEqual(await settings.locator('.settings-group > .settings-help:visible')
+        .evaluateAll(nodes => nodes.map(node => node.id)), ['settings-mode-help']);
+      assert.equal(await page.locator('#settings').evaluate(node => node.scrollHeight <= node.clientHeight), true,
+                   'settings fit a 629px screen without scrolling');
+      await settings.getByText('What these change').click();
+      assert.match(await settings.locator('.settings-what p').innerText(), /Preset: replaces the model/);
+      // The Account row leads to the same sign-in sheet.
+      await settings.getByRole('button', {name: /Claude Code.*Sign in, updates/}).click();
+      await sheet.waitFor();
+      assert.equal(await settings.isVisible(), false);
+      assert.equal(await sheet.getByRole('button', {name: 'Check updates'}).isVisible(), true);
+      await page.context().close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test('writer and view links cannot open session effort settings', async () => {
   const browser = await chromium.launch();
   try {

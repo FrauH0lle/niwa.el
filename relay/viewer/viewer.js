@@ -6,6 +6,7 @@
   const emptyState = document.getElementById('empty-state');
   const connection = document.getElementById('connection');
   const notice = document.getElementById('notice');
+  const attention = document.getElementById('attention');
   const liveButton = document.getElementById('live-button');
   const dock = document.querySelector('.dock');
   const composer = document.getElementById('composer');
@@ -195,21 +196,30 @@
     emptyState.hidden = !state.connected || !!state.staging || state.records.size > 0;
   }
 
+  function compactLayout() {
+    return window.matchMedia?.('(max-width:640px)').matches === true;
+  }
   function showNotice(text) {
     notice.textContent = text || '';
     notice.hidden = !text;
+    // On a phone the attention row is the lasting statement of a problem:
+    // a notice beside it says its piece and leaves.
+    if (text && attention && !attention.hidden && compactLayout()) expireNotice(text);
   }
 
   // Transient acknowledgements clear themselves; a later persistent
   // notice is never erased by a stale flash timer.
   let flashTimer = null;
-  function flashNotice(text) {
-    showNotice(text);
+  function expireNotice(text) {
     if (flashTimer) clearTimeout(flashTimer);
     flashTimer = window.setTimeout(() => {
       flashTimer = null;
       if (notice.textContent === text) showNotice('');
     }, 4000);
+  }
+  function flashNotice(text) {
+    showNotice(text);
+    expireNotice(text);
   }
 
   // The dock's one menu. Commands, sub-agents, tasks, artifacts and room
@@ -556,6 +566,8 @@
   let recoverySignature = '';
   let recoveryAuthSignature = '';
   let recoveryProvider = '';
+  let readerIssues = [];
+  let confirmHistory = null;
   function recoveryAction(action, value, extra = {}) {
     send({t: 'recovery', action, value, ...extra});
   }
@@ -564,20 +576,106 @@
     node.type = 'button'; node.title = title; node.addEventListener('click', action); parent.append(node);
     return node;
   }
+  // A consequential action asks again where it was pressed, never in a
+  // native popup over the sheet.  BOX joins HOST until answered.
+  function confirmInSheet(host, trigger, question, label, action) {
+    const box = el('div', 'settings-confirm');
+    box.setAttribute('role', 'group');
+    const settle = () => { box.remove(); trigger.hidden = false; };
+    box.append(el('p', 'settings-confirm-text', question));
+    settingsButton(box, label, question, () => { settle(); action(); }).className = 'btn';
+    settingsButton(box, 'Cancel', 'Leave things as they are', settle);
+    trigger.hidden = true;
+    host.append(box);
+    box.scrollIntoView?.({block: 'nearest'});
+  }
   function needsAttention(frame) {
     return Boolean(frame && (frame.paused === true || frame.issues?.length
                              || frame.steering?.length || frame.histories?.length));
   }
+  function authActive(frame) {
+    return ['login', 'refreshing'].includes(frame?.auth?.status);
+  }
+  function signInNeeded(frame) {
+    const status = frame.auth?.status;
+    return Boolean(frame.provider || frame.providers?.length) && status !== 'ready'
+      && (status === 'required'
+          || (frame.issues || []).some(issue => issue.category === 'authentication'));
+  }
+  // The owner's choice survives re-renders; otherwise follow the host.
+  function chosenProvider(frame) {
+    const providers = frame.providers || [];
+    return providers.includes(recoveryProvider) ? recoveryProvider
+      : frame.provider || providers[0] || null;
+  }
+  function waiting(suffix) {
+    const count = state.pending;
+    return count ? `${count} message${count === 1 ? ' waits' : 's wait'} ${suffix}` : '';
+  }
+  // The one problem that leads, with its consequence and its fix.  The
+  // other actions stay in the settings sheet's attention group.
+  function leadingAttention() {
+    const frame = state.owner ? recoveryFrame : null;
+    const issues = (frame ? frame.issues : readerIssues) || [];
+    const message = issues.find(issue => typeof issue.message === 'string')?.message;
+    if (!frame) return message ? {title: message} : null;
+    if (authActive(frame)) {
+      return {title: `Signing in to ${frame.provider || 'the provider'}`,
+              detail: 'Finish the steps to continue', fix: 'Continue', act: () => openSignin()};
+    }
+    if (signInNeeded(frame)) {
+      const auth = issues.find(issue => issue.category === 'authentication');
+      return {title: auth?.message || message || 'Provider sign-in is required',
+              detail: waiting('until you sign in') || 'The session cannot continue until you sign in',
+              fix: 'Sign in', act: () => openSignin({start: true})};
+    }
+    if (frame.paused === true) {
+      return {title: message || 'Queue paused',
+              detail: waiting('for you to resume') || 'Nothing is sent until you resume',
+              fix: 'Resume queue', act: () => recoveryAction('retry')};
+    }
+    if (frame.histories?.length) {
+      return {title: message || 'Claude cannot resume its conversation',
+              detail: 'A new conversation can start from a transcript excerpt',
+              fix: 'Continue from transcript', act: () => openSettings({continueHistory: true})};
+    }
+    if (frame.steering?.length) {
+      const count = frame.steering.length;
+      return {title: `${count} message${count === 1 ? ' waits' : 's wait'} for review`,
+              detail: 'Queue again or discard', fix: 'Review', act: () => openSettings()};
+    }
+    return message ? {title: message, fix: 'Settings', act: () => openSettings()} : null;
+  }
+  function renderAttentionRow() {
+    if (!attention) return;
+    const lead = leadingAttention();
+    attention.replaceChildren();
+    attention.hidden = !lead;
+    if (!lead) return;
+    const text = el('div', 'attention-text');
+    text.append(el('b', 'attention-title', lead.title));
+    if (lead.detail) text.append(el('small', 'attention-detail', lead.detail));
+    attention.append(text);
+    if (lead.fix) settingsButton(attention, lead.fix, lead.title, lead.act).className = 'btn';
+    if (notice.textContent && compactLayout()) expireNotice(notice.textContent);
+  }
+  // Both name how many messages wait, so they follow the queue.
+  function renderQueueAttention() {
+    renderAttentionRow();
+    if (state.owner && recoveryFrame) renderAccount(recoveryFrame);
+  }
   function renderRecoveryIssues(issues) {
+    readerIssues = Array.isArray(issues) ? issues : [];
+    renderAttentionRow();
     const node = document.getElementById('recovery-issues');
     if (!node) return;
     node.replaceChildren();
-    for (const issue of Array.isArray(issues) ? issues : []) {
+    for (const issue of readerIssues) {
       if (typeof issue.message === 'string') node.append(el('p', 'recovery-issue', issue.message));
     }
     node.hidden = !node.children.length;
   }
-  function openSettings() {
+  function openSettings({continueHistory = false} = {}) {
     const dialog = document.getElementById('settings');
     if (!dialog || !recoveryFrame) return;
     renderModeChoices();
@@ -585,6 +683,19 @@
       document.getElementById('settings-name').value = state.sessionName || '';
       dialog.showModal();
     }
+    if (continueHistory) confirmHistory?.();
+  }
+  function openSignin({start = false} = {}) {
+    const dialog = document.getElementById('signin');
+    if (!dialog || !recoveryFrame) return;
+    const settings = document.getElementById('settings');
+    if (settings?.open) settings.close();
+    if (!dialog.open) dialog.showModal();
+    if (start) startSignin();
+  }
+  function startSignin() {
+    const provider = chosenProvider(recoveryFrame);
+    if (provider && !authActive(recoveryFrame)) recoveryAction('login', null, {provider});
   }
   function renderModeChoices() {
     const group = document.getElementById('settings-mode');
@@ -615,6 +726,7 @@
     if (!section || !issues || !actions) return;
     issues.replaceChildren();
     actions.replaceChildren();
+    confirmHistory = null;
     for (const issue of frame.issues || []) {
       if (typeof issue.message === 'string') issues.append(el('p', 'settings-issue', issue.message));
     }
@@ -625,19 +737,23 @@
     }
     for (const scope of frame.histories || []) {
       const what = scope === 'root' ? 'this session' : scope;
-      settingsButton(actions, scope === 'root' ? 'Continue from transcript' : `Continue ${scope} from transcript`,
+      const ask = () => {
+        if (!history.hidden) confirmInSheet(actions, history,
+          `Continue ${what} from a transcript excerpt in a new Claude conversation?`,
+          'Continue', () => recoveryAction('history', scope));
+      };
+      const history = settingsButton(actions, scope === 'root' ? 'Continue from transcript' : `Continue ${scope} from transcript`,
         'Claude cannot resume its own conversation. Start a new one from an excerpt of the transcript; what the excerpt leaves out is lost to Claude.',
-        () => {
-          if (window.confirm(`Continue ${what} from a transcript excerpt in a new Claude conversation?`)) recoveryAction('history', scope);
-        });
+        ask);
+      confirmHistory ||= ask;
     }
     for (const entry of frame.steering || []) {
       actions.append(el('p', 'settings-input', `Waiting for review: ${entry.text}`));
       settingsButton(actions, 'Queue again', 'Send this message again, as a new message.',
         () => recoveryAction('input-requeue', entry.id));
-      settingsButton(actions, 'Discard', 'Drop this message without sending it.', () => {
-        if (window.confirm('Discard this retained input?')) recoveryAction('input-discard', entry.id);
-      });
+      const discard = settingsButton(actions, 'Discard', 'Drop this message without sending it.',
+        () => confirmInSheet(actions, discard, `Discard “${entry.text}” without sending it?`,
+          'Discard', () => recoveryAction('input-discard', entry.id)));
     }
     section.hidden = !issues.children.length && !actions.children.length;
   }
@@ -673,59 +789,82 @@
     const select = document.getElementById('settings-preset');
     if (!select) return;
     const wanted = select.value;
-    const placeholder = el('option', '', 'Choose a preset…'); placeholder.value = '';
+    const placeholder = el('option', '', 'Choose…'); placeholder.value = '';
     select.replaceChildren(placeholder, ...(frame.presets || []).map(name => {
       const option = el('option', '', name); option.value = name; return option;
     }));
     select.value = (frame.presets || []).includes(wanted) ? wanted : '';
   }
+  // Settings keeps one Account row; the sign-in sheet it opens holds the
+  // provider choice, the steps and the runtime's update check.
   function renderAccount(frame) {
     const section = document.getElementById('settings-account');
-    const title = document.getElementById('settings-account-title');
-    const actions = document.getElementById('settings-account-actions');
-    if (!section || !title || !actions) return;
-    actions.replaceChildren();
+    const row = document.getElementById('settings-account-actions');
+    const switcher = document.getElementById('signin-providers');
+    const actions = document.getElementById('signin-actions');
+    const title = document.getElementById('signin-title');
+    if (!section || !row || !switcher || !actions || !title) return;
     const providers = frame.providers || [];
-    section.hidden = !frame.provider && !frame.runtime && providers.length === 0;
-    if (section.hidden) return;
-    title.textContent = frame.provider ? `Account · ${frame.provider}` : 'Account';
-    // The owner's choice survives re-renders; otherwise follow the host.
-    const chosen = providers.includes(recoveryProvider) ? recoveryProvider : frame.provider || providers[0];
-    let provider = null;
-    if (providers.length > 1 || (providers.length && !frame.provider)) {
-      provider = document.createElement('select');
-      provider.className = 'sheet-input';
-      provider.title = 'Provider to sign in to';
-      provider.setAttribute('aria-label', 'Login provider');
-      for (const name of providers) {
-        const option = el('option', '', name); option.value = name; provider.append(option);
-      }
-      if (chosen) provider.value = chosen;
-      provider.addEventListener('change', () => { recoveryProvider = provider.value; });
-      actions.append(provider);
-    }
-    if (frame.provider || provider) {
-      settingsButton(actions, 'Sign in',
+    const provider = chosenProvider(frame);
+    const active = authActive(frame);
+    row.replaceChildren();
+    section.hidden = !provider && !frame.runtime;
+    if (!section.hidden) {
+      const open = settingsButton(row, '',
         'Sign this Emacs host in to the provider, for example after its login expired.',
-        () => recoveryAction('login', null, {provider: provider ? provider.value : frame.provider}));
+        () => openSignin());
+      open.className = 'btn quiet settings-open';
+      open.append(el('span', 'settings-open-value', provider || 'Claude Code'),
+                  el('span', 'settings-open-hint',
+                     provider ? (frame.runtime ? 'Sign in, updates' : 'Sign in') : 'Updates'));
     }
-    if (frame.runtime) {
+    title.textContent = provider && providers.length < 2 ? `Sign in to ${provider}` : 'Sign in';
+    switcher.hidden = providers.length < 2;
+    switcher.replaceChildren(...(switcher.hidden ? [] : providers).map(name => {
+      const node = el('button', 'btn quiet option', name);
+      node.type = 'button'; node.title = `Sign in to ${name}`;
+      node.setAttribute('aria-pressed', String(name === provider));
+      // One sign-in at a time: cancel the running one to change provider.
+      node.disabled = active;
+      node.addEventListener('click', () => { recoveryProvider = name; renderAccount(recoveryFrame); });
+      return node;
+    }));
+    actions.replaceChildren();
+    const resumable = frame.paused === true && !active && !signInNeeded(frame);
+    if (resumable) {
+      settingsButton(actions, state.pending ? `Resume queue (${state.pending})` : 'Resume queue',
+        'Check the provider again and send the messages that waited after the failed turn.',
+        () => { recoveryAction('retry'); document.getElementById('signin')?.close(); }).className = 'btn';
+    }
+    if (provider && !active) {
+      settingsButton(actions, frame.auth?.status === 'ready' ? 'Sign in again' : 'Start sign-in',
+        'Sign this Emacs host in to the provider, for example after its login expired.',
+        startSignin).className = resumable ? 'btn quiet' : 'btn';
+    }
+    // While the steps are up they are the sheet; updates wait their turn.
+    if (frame.runtime && !active) {
       settingsButton(actions, 'Check updates', 'Check whether a newer Claude Code runtime is available.',
         () => recoveryAction('update'));
       if (frame.runtime.message) actions.append(el('p', 'settings-help', frame.runtime.message));
     }
+    const cancel = document.getElementById('signin-cancel');
+    if (cancel) cancel.hidden = !active;
   }
   function renderRecovery(frame) {
     if (!state.owner) return;
     recoveryFrame = frame;
     const {auth: login, ...rest} = frame;
     const authSignature = JSON.stringify([frame.provider, login]);
-    if (authSignature !== recoveryAuthSignature) {
+    const authChanged = authSignature !== recoveryAuthSignature;
+    if (authChanged) {
       recoveryAuthSignature = authSignature;
       renderRecoveryAuth(frame);
     }
     renderModeline();
     const signature = JSON.stringify(rest);
+    if (signature === recoverySignature && !authChanged) return;
+    renderAttentionRow();
+    renderAccount(frame);
     if (signature === recoverySignature) return;
     recoverySignature = signature;
     // Owners see the host's details in place of the status frame's
@@ -735,7 +874,6 @@
     renderModelChoices(frame);
     renderEffortChoices(frame);
     renderPresetChoices(frame);
-    renderAccount(frame);
   }
   function initSettings() {
     document.getElementById('settings-rename')?.addEventListener('click', () => {
@@ -762,50 +900,77 @@
     });
     apply?.addEventListener('click', () => {
       const name = preset.value;
-      if (name && window.confirm(`Apply preset ${name}? It replaces the model, tools and agents; permissions stay.`)) {
-        recoveryAction('preset', name);
+      if (name) {
+        confirmInSheet(document.getElementById('settings-preset-group'), apply,
+          `Apply preset ${name}? It replaces the model, tools and agents; permissions stay.`,
+          'Apply', () => recoveryAction('preset', name));
       }
+    });
+    document.getElementById('signin-cancel')?.addEventListener('click', () => {
+      recoveryAction('cancel-login', null, {provider: recoveryFrame?.provider});
     });
   }
   function renderRecoveryAuth(frame) {
     const auth = document.getElementById('recovery-auth');
     if (!auth) return;
-    const button = (text, action) => settingsButton(auth, text, text, action);
     const status = frame.auth?.status;
-    const started = status === 'login' && frame.auth.id !== auth.dataset.operation;
     auth.dataset.operation = status === 'login' ? frame.auth.id || '' : '';
     auth.replaceChildren();
-    auth.className = `recovery-auth${['login', 'refreshing'].includes(status) ? ' active' : ''}`;
-    if (frame.auth) {
-      // One step per row, in the order the owner takes them, with
-      // phone-sized targets: open the page, bring its code back, finish.
-      auth.append(el('p', 'auth-message', frame.auth.message || ''));
-      if (frame.auth.url && /^https:\/\/(auth\.openai\.com|claude\.ai|claude\.com|platform\.claude\.com)\//.test(frame.auth.url)) {
-        const link = el('a', 'btn auth-open', 'Open sign-in page ↗');
-        link.href = frame.auth.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; auth.append(link);
-      }
-      if (frame.auth.code) {
-        auth.append(el('p', 'auth-hint', 'Enter this one-time code there:'),
-                    el('code', 'auth-code', frame.auth.code));
-      } else if (status === 'login' && frame.auth.url) {
-        const label = el('label', 'auth-hint', 'Then paste the code the page shows you:');
-        const input = document.createElement('input');
-        input.type = 'password'; input.autocomplete = 'off'; input.className = 'sheet-input';
-        input.id = 'recovery-auth-code'; label.htmlFor = input.id;
-        input.setAttribute('aria-label', 'Full authorization code');
-        input.setAttribute('autocapitalize', 'off'); input.spellcheck = false;
-        auth.append(label, input);
-        button('Complete sign-in', () => {
-          const value = input.value.trim(); input.value = '';
-          recoveryAction('login-code', value, {provider: frame.provider, id: frame.auth.id});
-        }).className = 'btn auth-complete';
-      }
-      if (['login', 'refreshing'].includes(status)) {
-        button('Cancel', () => recoveryAction('cancel-login', null, {provider: frame.provider}));
-      }
+    auth.className = `recovery-auth${authActive(frame) ? ' active' : ''}`;
+    if (!frame.auth) return;
+    // One numbered step per row, in the order the owner takes them, with
+    // phone-sized targets: open the page, bring its code back, finish.
+    // The primary emphasis sits on the step that is next.
+    let steps = 0;
+    const step = (...nodes) => auth.append(el('i', 'auth-step', String(++steps)), ...nodes);
+    auth.append(el('p', 'auth-message', frame.auth.message || ''));
+    let link = null;
+    if (frame.auth.url && /^https:\/\/(auth\.openai\.com|claude\.ai|claude\.com|platform\.claude\.com)\//.test(frame.auth.url)) {
+      link = el('a', 'btn auth-open', 'Open sign-in page ↗');
+      link.href = frame.auth.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      link.addEventListener('click', () => { link.className = 'btn quiet auth-open'; });
+      step(link);
     }
-    // Signing in starts at the sheet's foot; its steps lead the sheet.
-    if (started) auth.scrollIntoView?.({block: 'nearest'});
+    if (frame.auth.code) {
+      const code = el('code', 'auth-code', frame.auth.code);
+      step(el('p', 'auth-hint', 'Enter this one-time code there:'));
+      auth.append(code);
+      if (navigator.clipboard?.writeText) {
+        const copy = settingsButton(auth, 'Copy', 'Copy the one-time code', () => {
+          navigator.clipboard.writeText(frame.auth.code).then(() => { copy.textContent = 'Copied'; }, () => {});
+        });
+        copy.className = 'btn quiet auth-aside';
+      }
+    } else if (status === 'login' && frame.auth.url) {
+      const label = el('label', 'auth-hint', 'Then paste the code the page shows you:');
+      const input = document.createElement('input');
+      input.type = 'password'; input.autocomplete = 'off'; input.className = 'sheet-input';
+      input.id = 'recovery-auth-code'; label.htmlFor = input.id;
+      input.placeholder = 'Paste the code it shows';
+      input.setAttribute('aria-label', 'Full authorization code');
+      input.setAttribute('autocapitalize', 'off'); input.spellcheck = false;
+      step(label);
+      auth.append(input);
+      const complete = el('button', 'btn quiet auth-complete', 'Complete sign-in');
+      complete.type = 'button'; complete.title = 'Complete sign-in'; complete.disabled = true;
+      const typed = () => {
+        const ready = Boolean(input.value.trim());
+        complete.disabled = !ready;
+        complete.className = `btn${ready ? '' : ' quiet'} auth-complete`;
+        if (ready && link) link.className = 'btn quiet auth-open';
+      };
+      input.addEventListener('input', typed);
+      if (navigator.clipboard?.readText) {
+        settingsButton(auth, 'Paste', 'Paste the code from the clipboard', () => {
+          navigator.clipboard.readText().then(text => { input.value = text.trim(); typed(); }, () => input.focus());
+        }).className = 'btn quiet auth-aside';
+      }
+      complete.addEventListener('click', () => {
+        const value = input.value.trim(); input.value = ''; typed();
+        if (value) recoveryAction('login-code', value, {provider: frame.provider, id: frame.auth.id});
+      });
+      step(complete);
+    }
   }
 
 
@@ -1355,6 +1520,7 @@
     state.paused = frame.paused === true;
     editing.conversation();
     renderModeline();
+    renderQueueAttention();
     if (!queueState) return;
     const pending = state.pending;
     queueState.hidden = pending === 0;

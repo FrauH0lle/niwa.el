@@ -1,0 +1,182 @@
+/* A problem brings its fix: the attention row above the composer, the
+   sign-in sheet it opens, and session settings as phone-sized rows. */
+
+/* Wider layouts keep the issue paragraph under the composer. */
+#attention { display: none; }
+
+/* A consequential settings action asks again in place. */
+.settings-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  flex-basis: 100%;
+  margin-top: .5rem;
+  padding: .7rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface-2);
+}
+.settings-confirm-text { flex-basis: 100%; margin: 0; font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; }
+.settings-confirm .btn { min-height: 40px; }
+
+/* The Account row opens the sign-in sheet. */
+.settings-open { display: flex; align-items: center; gap: .6rem; text-align: left; font-weight: 400; }
+.settings-open-value { font-weight: 600; }
+.settings-open-hint { color: var(--muted); }
+.settings-open::after { content: '›'; color: var(--muted); }
+.settings-what { display: none; }
+
+/* Sign-in: a provider switch, then one numbered step per row.  The
+   primary button is the step that is next; a settled result is one
+   quiet line. */
+.signin .sheet-form { gap: .7rem; }
+.signin-providers:not([hidden]) { display: flex; }
+.signin-providers .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 40px;
+  justify-content: center;
+  border-radius: 0;
+  margin-left: -1px;
+}
+.signin-providers .btn:first-child { margin-left: 0; border-radius: 4px 0 0 4px; }
+.signin-providers .btn:last-child { border-radius: 0 4px 4px 0; }
+.signin-providers .btn[aria-pressed="true"]:disabled { opacity: 1; }
+.signin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.signin-actions:empty { display: none; }
+.signin-actions .btn { min-height: 44px; }
+.signin-actions .btn:not(.quiet) { flex: 1 1 100%; justify-content: center; }
+.signin-actions .settings-help { flex-basis: 100%; margin: 0; }
+.signin .sheet-actions { margin-top: .2rem; }
+
+.recovery-auth:empty { display: none; }
+.recovery-auth {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .6rem;
+}
+.recovery-auth > * { grid-column: 2 / -1; margin: 0; }
+.recovery-auth .auth-message { grid-column: 1 / -1; font-size: .9rem; font-weight: 600; line-height: 1.4; }
+.recovery-auth .auth-step {
+  grid-column: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 700 12px/22px var(--font-ui);
+  text-align: center;
+}
+.recovery-auth .auth-hint { font-size: .85rem; color: var(--muted); }
+/* The code field's placeholder and accessible name say what its label does. */
+.recovery-auth label.auth-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.recovery-auth .btn { min-height: 44px; justify-content: center; text-align: center; }
+.recovery-auth .btn:disabled { opacity: .55; }
+.recovery-auth .auth-open { display: flex; align-items: center; text-decoration: none; }
+.recovery-auth .sheet-input { grid-column: 2; width: 100%; min-height: 44px; font-size: 16px; }
+.recovery-auth .sheet-input:last-child,
+.recovery-auth .sheet-input:has(+ .auth-step) { grid-column: 2 / -1; }
+.recovery-auth .auth-code {
+  grid-column: 2;
+  justify-self: start;
+  padding: .4rem .7rem;
+  font-size: 1.4rem;
+  letter-spacing: .12em;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  user-select: all;
+}
+.recovery-auth .auth-aside { grid-column: 3; }
+
+@media (max-width:640px) {
+  /* One fact, one fix. */
+  #attention:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 6px 6px 12px;
+    border: 1px solid var(--failed);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--failed) 11%, var(--surface));
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .attention-text { flex: 1; min-width: 0; }
+  .attention-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .attention-detail { display: block; color: var(--muted); font-size: 12px; }
+  #attention .btn { flex: none; min-height: 44px; }
+  /* The row says it once: no issue paragraph, no paused line beside it. */
+  #recovery-issues { display: none; }
+  .dock:has(#attention:not([hidden])) .queue-state { display: none; }
+
+  /* Settings: label-and-value rows. */
+  .settings .sheet-form { gap: 0; }
+  .settings .sheet-title { margin-bottom: 6px; }
+  .settings-wide { display: none; }
+  .settings .settings-group:not([hidden]) {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    min-height: 48px;
+    padding: 4px 0;
+  }
+  .settings .settings-group ~ .settings-group { border-top: 1px solid var(--line); }
+  .settings .settings-group > .settings-heading {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: capitalize;
+  }
+  .settings .settings-group > .settings-help { display: none; }
+  .settings .settings-group > #settings-mode-help,
+  .settings .settings-group > #settings-plan:not([hidden]) {
+    display: block;
+    grid-column: 1 / -1;
+    margin: 2px 0 6px;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .settings .settings-confirm { grid-column: 1 / -1; margin: 4px 0 6px; }
+  #settings-mode { flex-wrap: nowrap; gap: 0; }
+  #settings-mode .btn { flex: 1 1 auto; min-width: 0; min-height: 40px; padding: 0 6px; font-size: 14px; white-space: nowrap; justify-content: center; border-radius: 0; margin-left: -1px; }
+  #settings-mode .btn:first-child { margin-left: 0; border-radius: 4px 0 0 4px; }
+  #settings-mode .btn:last-child { border-radius: 0 4px 4px 0; }
+  .settings .settings-row { flex-wrap: nowrap; }
+  .settings .settings-group .sheet-input { flex: 1 1 0; min-width: 0; height: 40px; padding: 0 10px; font-size: 16px; border-radius: 4px; }
+  .settings .settings-row .btn { flex: none; min-height: 40px; }
+  .settings .settings-open {
+    width: 100%;
+    min-height: 40px;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 15px;
+  }
+  .settings .settings-open-value { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+  .settings .settings-open-hint { flex: 1 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; }
+  .settings-what { display: block; border-top: 1px solid var(--line); }
+  .settings-what > summary { display: flex; align-items: center; gap: 4px; min-height: 44px; list-style: none; cursor: pointer; font-size: 13px; color: var(--muted); }
+  .settings-what > summary::-webkit-details-marker { display: none; }
+  .settings-what > summary::after { content: '▾'; font-size: 11px; }
+  .settings-what[open] > summary::after { content: '▴'; }
+  .settings-what .settings-help { margin: 0 0 8px; font-size: 13px; line-height: 1.45; }
+  .settings .sheet-actions { margin-top: 6px; }
+  /* What needs a decision leads the sheet. */
+  .settings .sheet-title { order: -2; }
+  .settings .settings-attention { order: -1; margin: 0 0 6px; }
+  .settings .settings-attention .btn { min-height: 44px; }
+}

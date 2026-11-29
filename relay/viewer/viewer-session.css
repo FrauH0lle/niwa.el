@@ -103,30 +103,6 @@
 .settings-attention .settings-heading { color: var(--failed); }
 .settings-issue, .settings-input { margin: 0 0 .5rem; font-size: .85rem; }
 .settings-input { flex-basis: 100%; overflow-wrap: anywhere; }
-/* Provider sign-in: a short stack of full-width steps that leads the
-   sheet while it is in progress; a settled result is one quiet line. */
-.recovery-auth:empty { display: none; }
-.recovery-auth { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin: .4rem 0 .3rem; }
-.recovery-auth > * { grid-column: 1 / -1; margin: 0; }
-.recovery-auth.active {
-  padding: .9rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: .5rem;
-  background: var(--accent-soft);
-}
-.recovery-auth .auth-message { font-size: .9rem; font-weight: 600; line-height: 1.4; }
-.recovery-auth .auth-hint { font-size: .85rem; color: var(--muted); }
-.recovery-auth .btn { min-height: 44px; justify-content: center; text-align: center; }
-.recovery-auth .auth-open { display: flex; align-items: center; text-decoration: none; }
-.recovery-auth .sheet-input { width: 100%; font-size: 16px; }
-.recovery-auth .auth-code {
-  justify-self: start; padding: .4rem .7rem; font-size: 1.4rem; letter-spacing: .12em;
-  background: var(--surface); border: 1px solid var(--line); border-radius: .4rem;
-  user-select: all;
-}
-.recovery-auth .auth-complete + .btn { grid-column: auto; }
-.recovery-auth .auth-complete { grid-column: 1; }
-
 /* The sheets wear the panel idiom rather than inventing a second one:
    the same accent title, muted note, hairline, and rem sizes
    the rest of the dock uses. */

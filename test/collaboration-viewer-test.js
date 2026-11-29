@@ -1214,7 +1214,8 @@ async function main() {
                'settings-effort-group', 'settings-effort',
                'settings-mode-help', 'settings-plan', 'settings-name', 'settings-rename',
                'settings-preset', 'settings-preset-apply', 'settings-account',
-               'settings-account-title', 'settings-account-actions',
+               'settings-account-actions', 'settings-preset-group', 'attention',
+               'signin', 'signin-title', 'signin-providers', 'signin-actions', 'signin-cancel',
                'recovery-actions', 'recovery-auth', 'recovery-issues',
                'send-button', 'stop-button', 'filter', 'requests',
                'session-label', 'queue-state', 'attachments',
@@ -2590,31 +2591,79 @@ async function main() {
   nodes['composer-input'].value = '> retained\nmultiline';
   await deliver({t: 'status', busy: false, issues: [{id: 'authentication', message: 'Sign in to continue'}]});
   assert.match(textOf(nodes['recovery-issues']), /Sign in to continue/);
+  // The attention row states the problem to every reader; only an owner's
+  // recovery frame gives it a fix.
+  assert.equal(nodes.attention.hidden, false);
+  assert.deepEqual(nodes.attention.children.map(textOf), ['Sign in to continue']);
   assert.equal(nodes['composer-input'].value, '> retained\nmultiline');
   // Before the owner's recovery frame there is nothing to set.
   const settingsButton = () => nodes.modeline.children.find(
     child => child.className.startsWith('ml settings-button'));
   assert.equal(settingsButton(), undefined);
-  await deliver({t: 'recovery', models: ['Test:available'], presets: ['default'], providers: ['Codex'], provider: 'Codex',
-                 auth: {id: 'login-1', status: 'login', url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234'}});
-  assert.equal(nodes['settings-account'].hidden, false);
-  assert.equal(nodes['settings-account-title'].textContent, 'Account · Codex');
-  assert.match(textOf(nodes['recovery-auth']), /ABCD-1234/);
-  const signIn = nodes['settings-account-actions'].children.find(node => node.textContent === 'Sign in');
-  assert.match(signIn.title, /Sign this Emacs host in/);
+  const codexRecovery = {t: 'recovery', models: ['Test:available'], presets: ['default'], providers: ['Codex'], provider: 'Codex',
+                         issues: [{id: 'authentication', category: 'authentication', message: 'Codex login expired'}]};
+  await deliver(codexRecovery);
+  // An expired login leads the attention row, and its one button starts
+  // the sign-in in its own sheet.
+  await deliver({t: 'queue', pending: 2, paused: true});
+  const attentionRow = () => nodes.attention.children.map(textOf);
+  const attentionFix = () => nodes.attention.children.find(node => node.tagName === 'button');
+  assert.deepEqual(attentionRow(), ['Codex login expired2 messages wait until you sign in', 'Sign in']);
   const recoveryBefore = first.sent.length;
-  signIn.dispatch('click');
+  attentionFix().dispatch('click');
+  assert.equal(nodes.signin.open, true);
   await waitFor(() => first.sent.length === recoveryBefore + 1, 'sealed recovery action');
-  assert.equal((await unseal(key, first.sent.at(-1))).action, 'login');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)),
+                   {t: 'recovery', action: 'login', value: null, provider: 'Codex'});
+  nodes.signin.close('close');
+  await deliver({t: 'queue', pending: 0, paused: false});
+  // Settings keeps one Account row, which opens that sheet and sends
+  // nothing until the owner starts there.
+  assert.equal(nodes['settings-account'].hidden, false);
+  const accountRow = () => nodes['settings-account-actions'].children[0];
+  assert.match(textOf(accountRow()), /^CodexSign in$/);
+  assert.match(accountRow().title, /Sign this Emacs host in/);
+  nodes.settings.showModal();
+  accountRow().dispatch('click');
+  assert.equal(nodes.signin.open, true);
+  assert.equal(nodes.settings.open, false, 'one sheet at a time');
+  assert.equal(nodes['signin-title'].textContent, 'Sign in to Codex');
+  assert.equal(nodes['signin-providers'].hidden, true);
+  assert.equal(first.sent.length, recoveryBefore + 1);
+  const signinAction = text => nodes['signin-actions'].children.find(node => node.textContent === text);
+  signinAction('Start sign-in').dispatch('click');
+  await waitFor(() => first.sent.length === recoveryBefore + 2, 'sign-in started from the sheet');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)),
+                   {t: 'recovery', action: 'login', value: null, provider: 'Codex'});
+  assert.equal(nodes['signin-cancel'].hidden, true);
+  await deliver({...codexRecovery,
+                 auth: {id: 'login-1', status: 'login', url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234'}});
+  assert.match(textOf(nodes['recovery-auth']), /ABCD-1234/);
+  // The steps are numbered in the order the owner takes them.
+  assert.deepEqual(nodes['recovery-auth'].children.filter(node => node.className === 'auth-step').map(textOf),
+                   ['1', '2']);
+  // One sign-in at a time: the row returns to it and the sheet can stop it.
+  assert.deepEqual(attentionRow(), ['Signing in to CodexFinish the steps to continue', 'Continue']);
+  assert.equal(signinAction('Start sign-in'), undefined);
+  assert.equal(nodes['signin-cancel'].hidden, false);
+  nodes['signin-cancel'].dispatch('click');
+  await waitFor(() => first.sent.length === recoveryBefore + 3, 'sealed sign-in cancellation');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)),
+                   {t: 'recovery', action: 'cancel-login', value: null, provider: 'Codex'});
   // Runtime updates are offered only for sessions that report a runtime.
-  const hasButton = text => nodes['settings-account-actions'].children.some(node => node.textContent === text);
+  const hasButton = text => Boolean(signinAction(text));
   assert.equal(hasButton('Check updates'), false);
   // A partly typed authorization code survives unrelated recovery updates,
   // and owners see the host's issue details.
   const claudeLogin = {id: 'login-2', status: 'login', url: 'https://claude.ai/oauth/authorize'};
   await deliver({t: 'recovery', models: [], presets: [], providers: ['Claude Code'], provider: 'Claude Code',
-                 auth: claudeLogin, runtime: {status: 'ready'}});
+                 runtime: {status: 'ready'}});
   assert.equal(hasButton('Check updates'), true);
+  assert.match(textOf(accountRow()), /^Claude CodeSign in, updates$/);
+  // While the sign-in steps are up they are the sheet.
+  await deliver({t: 'recovery', models: [], presets: [], providers: ['Claude Code'], provider: 'Claude Code',
+                 auth: claudeLogin, runtime: {status: 'ready'}});
+  assert.equal(hasButton('Check updates'), false);
   // The provider's own login hosts get a link, in every form the CLI
   // prints; any other address does not.
   const loginLink = () => nodes['recovery-auth'].children.find(node => node.tagName === 'a');
@@ -2646,17 +2695,21 @@ async function main() {
   assert.match(textOf(nodes['recovery-issues']), /Install Claude Code first/);
   assert.doesNotMatch(textOf(nodes['recovery-issues']), /Claude is not ready/);
   // The chosen login provider survives unrelated recovery updates.
-  const loginProvider = () => nodes['settings-account-actions'].children.find(
-    node => node.attributes && node.attributes['aria-label'] === 'Login provider');
+  const loginProvider = () => nodes['signin-providers'].children.find(
+    node => node.attributes['aria-pressed'] === 'true')?.textContent;
   await deliver({t: 'recovery', models: [], presets: [], providers: ['Codex', 'Claude Code'], provider: 'Claude Code'});
-  assert.equal(loginProvider().value, 'Claude Code');
-  loginProvider().value = 'Codex';
-  loginProvider().dispatch('change');
+  assert.equal(nodes['signin-providers'].hidden, false);
+  assert.equal(nodes['signin-title'].textContent, 'Sign in');
+  assert.equal(loginProvider(), 'Claude Code');
+  nodes['signin-providers'].children.find(node => node.textContent === 'Codex').dispatch('click');
+  assert.equal(loginProvider(), 'Codex');
   await deliver({t: 'recovery', models: [], presets: [], providers: ['Codex', 'Claude Code'], provider: 'Claude Code',
                  issues: [{id: 'model', message: 'Select a model'}]});
-  assert.equal(loginProvider().value, 'Codex');
+  assert.equal(loginProvider(), 'Codex');
+  // A problem settings can fix leads the row to them.
+  assert.deepEqual(attentionRow(), ['Select a model', 'Settings']);
   const providerBefore = first.sent.length;
-  nodes['settings-account-actions'].children.find(node => node.textContent === 'Sign in').dispatch('click');
+  signinAction('Start sign-in').dispatch('click');
   await waitFor(() => first.sent.length === providerBefore + 1, 'sealed login with chosen provider');
   assert.equal((await unseal(key, first.sent.at(-1))).provider, 'Codex');
   await deliver({t: 'recovery', models: [], presets: [], providers: [], auth: {status: 'ready', message: 'Login ready'}});
@@ -2671,8 +2724,35 @@ async function main() {
   assert.ok(nodes['recovery-auth'].children.includes(queuedCodeInput), 'queue changes preserve the login field');
   assert.equal(queuedCodeInput.value, 'unfinished#code');
   assert.equal(nodes['composer-input'].value, '> retained\nmultiline');
-  await deliver({...loginFrame, auth: {status: 'ready', message: 'Login ready'}});
+  // The primary button moves down the steps: the page first, and
+  // completing only once there is a code to send.
+  const authNode = className => nodes['recovery-auth'].children.find(node => node.className === className);
+  assert.ok(authNode('btn auth-open'));
+  assert.equal(authNode('btn quiet auth-complete').disabled, true);
+  queuedCodeInput.dispatch('input');
+  assert.ok(authNode('btn quiet auth-open'));
+  assert.equal(authNode('btn auth-complete').disabled, false);
+  const codeBefore = first.sent.length;
+  authNode('btn auth-complete').dispatch('click');
+  await waitFor(() => first.sent.length === codeBefore + 1, 'sealed authorization code');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)),
+                   {t: 'recovery', action: 'login-code', value: 'unfinished#code', provider: 'Claude', id: 'login-2'});
+  assert.equal(queuedCodeInput.value, '');
+  assert.equal(authNode('btn quiet auth-complete').disabled, true);
+  queuedCodeInput.value = 'unfinished#code';
+  // After a sign-in succeeds its sheet offers to resume a paused queue.
+  await deliver({t: 'queue', pending: 2, paused: true});
+  await deliver({...loginFrame, paused: true});
+  assert.equal(signinAction('Resume queue (2)'), undefined, 'resuming cannot work before the sign-in');
+  await deliver({...loginFrame, paused: true, auth: {status: 'ready', message: 'Login ready'}});
   assert.ok(!nodes['recovery-auth'].children.includes(queuedCodeInput), 'settlement discards the login code');
+  nodes.signin.showModal();
+  const resumeBefore = first.sent.length;
+  signinAction('Resume queue (2)').dispatch('click');
+  await waitFor(() => first.sent.length === resumeBefore + 1, 'queue resumed from the sign-in sheet');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)), {t: 'recovery', action: 'retry'});
+  assert.equal(nodes.signin.open, false);
+  await deliver({t: 'queue', pending: 0, paused: false});
 
   // Owner link: the strip's Settings button, model and mode open the
   // session settings.  Mode and model apply on pick, and the sheet keeps
@@ -2762,14 +2842,58 @@ async function main() {
   assert.equal(nodes['settings-attention'].hidden, false);
   assert.deepEqual(attention(), ['Resume queue', 'Continue from transcript']);
   nodes.settings.close('close');
+  // The row leads with the fix that unblocks the most, and sends it.
+  assert.deepEqual(attentionRow(), ['Queue pausedNothing is sent until you resume', 'Resume queue']);
+  const rowRetryBefore = first.sent.length;
+  attentionFix().dispatch('click');
+  await waitFor(() => first.sent.length === rowRetryBefore + 1, 'queue resumed from the row');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)), {t: 'recovery', action: 'retry'});
+  // Consequential actions ask again inside the sheet, and send only on
+  // the second step.  The row's history fix opens the sheet at that step.
+  await deliver({...settled, histories: ['root'], steering: [{id: 4, text: 'kept input'}]});
+  assert.equal(attentionFix().textContent, 'Continue from transcript');
+  const confirmBefore = first.sent.length;
+  const confirmBox = host => nodes[host].children.find(node => node.className === 'settings-confirm');
+  const answer = (host, label) => confirmBox(host).children.find(node => node.textContent === label).dispatch('click');
+  attentionFix().dispatch('click');
+  assert.equal(nodes.settings.open, true);
+  assert.match(textOf(confirmBox('recovery-actions')), /Continue this session from a transcript excerpt/);
+  answer('recovery-actions', 'Cancel');
+  assert.equal(confirmBox('recovery-actions'), undefined);
+  const attentionAction = label => nodes['recovery-actions'].children.find(node => node.textContent === label);
+  assert.equal(attentionAction('Continue from transcript').hidden, false);
+  attentionAction('Discard').dispatch('click');
+  assert.match(textOf(confirmBox('recovery-actions')), /Discard “kept input”/);
+  assert.equal(attentionAction('Discard').hidden, true);
+  assert.equal(first.sent.length, confirmBefore, 'the first step sends nothing');
+  answer('recovery-actions', 'Discard');
+  await waitFor(() => first.sent.length === confirmBefore + 1, 'confirmed discard');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)), {t: 'recovery', action: 'input-discard', value: 4});
+  attentionAction('Continue from transcript').dispatch('click');
+  answer('recovery-actions', 'Continue');
+  await waitFor(() => first.sent.length === confirmBefore + 2, 'confirmed history recovery');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)), {t: 'recovery', action: 'history', value: 'root'});
+  nodes['settings-preset'].value = 'default';
+  nodes['settings-preset-apply'].dispatch('click');
+  assert.match(textOf(confirmBox('settings-preset-group')), /Apply preset default\?/);
+  answer('settings-preset-group', 'Cancel');
+  assert.equal(nodes['settings-preset-apply'].hidden, false);
+  nodes['settings-preset-apply'].dispatch('click');
+  assert.equal(first.sent.length, confirmBefore + 2);
+  answer('settings-preset-group', 'Apply');
+  await waitFor(() => first.sent.length === confirmBefore + 3, 'confirmed preset');
+  assert.deepEqual(await unseal(key, first.sent.at(-1)), {t: 'recovery', action: 'preset', value: 'default'});
+  nodes.settings.close('close');
+  await deliver(settled);
+  assert.equal(nodes.attention.hidden, true);
 
   // API-key sessions can sign in to an offered subscription provider without
   // changing their model first, including when there is just one provider.
   await deliver({...settled, providers: ['Claude Code']});
   assert.equal(nodes['settings-account'].hidden, false);
-  assert.equal(loginProvider().value, 'Claude Code');
+  assert.equal(nodes['signin-title'].textContent, 'Sign in to Claude Code');
   const accountBefore = first.sent.length;
-  nodes['settings-account-actions'].children.find(node => node.textContent === 'Sign in').dispatch('click');
+  signinAction('Start sign-in').dispatch('click');
   await waitFor(() => first.sent.length === accountBefore + 1, 'alternative provider login');
   assert.deepEqual(await unseal(key, first.sent[accountBefore]),
                    {t: 'recovery', action: 'login', value: null, provider: 'Claude Code'});

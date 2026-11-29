@@ -673,8 +673,10 @@ requests.
 A refusal that leaves a blocking recovery issue, such as an expired Codex
 login, holds the message in the queue instead. Its sender sees the issue's
 public reason ("Provider sign-in is required") and that the message will be
-sent once it is resolved; an owner signs in from Settings, and the queue
-resumes when readiness clears the issue.
+sent once it is resolved; an owner signs in from the sign-in sheet, which
+Settings' Account row opens and, on a phone, the attention row above the
+composer offers directly, and the queue resumes when readiness clears the
+issue.
 
 Owners can choose a replacement provider or preset, complete provider login,
 recover a root or child native history, or explicitly retry retained input.
