@@ -570,6 +570,20 @@ retain their labels and response IDs, with no implicit preferred answer.
 **Suggest a change** expands the feedback field when the host allows feedback.
 Repeated unchanged requests preserve the open card and draft feedback.
 
+On a phone (640 px wide or less) the card has a fixed shape, so a decision
+never clips its own answers. Several pending decisions page ("1 of 2") instead
+of stacking. The host's notice and the head of the request text, which names
+the requester and the command or path, stay visible. The card shows two
+answers, picked by their `role`: the `allow` answer and the `deny` answer.
+**More** holds the remaining answers, the rest of the request text and
+**Suggest a change**. When the roles do not name both answers, the card shows
+every answer and folds only the text. A diff shows its file, its size and its
+first hunk. **Review** opens the full diff in a bottom sheet with the answers
+pinned in its footer. A questionnaire is a one-line card that opens a sheet
+with one question per page. Closing the sheet keeps the draft answers. When
+another sheet is open, a one-line banner at its top closes it and shows the
+pending decision.
+
 ## Guest-requested sessions
 
 A guest supplies an optional name and an optional first prompt; the workspace

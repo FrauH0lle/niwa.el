@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/viewer-session.css">
     <link rel="stylesheet" href="/viewer-attention.css">
     <link rel="stylesheet" href="/viewer-panel.css">
+    <link rel="stylesheet" href="/viewer-decisions.css">
     <link rel="stylesheet" href="/viewer-agent.css">
     <link rel="stylesheet" href="/viewer-background.css">
     <link rel="stylesheet" href="/viewer-artifact.css">
@@ -274,6 +275,15 @@
         </div>
       </details>
       <div id="requests" class="requests" role="region" aria-label="Pending interactions"></div>
+      <dialog id="request-sheet" class="sheet request-sheet" aria-labelledby="request-sheet-title">
+        <div class="request-sheet-head">
+          <h2 id="request-sheet-title" class="sheet-title request-sheet-title"></h2>
+          <button class="request-sheet-close" type="button" aria-label="Answer later"
+                  title="Close; the decision stays pending">×</button>
+        </div>
+        <div class="request-sheet-body"></div>
+        <div class="request-sheet-foot"></div>
+      </dialog>
       <div id="own-queue" class="own-queue" role="region" aria-label="Your queued prompts" hidden></div>
       <div id="invites" class="own-queue" role="region" aria-label="Rooms you can join" hidden></div>
       <p id="notice" class="notice" role="status" hidden></p>

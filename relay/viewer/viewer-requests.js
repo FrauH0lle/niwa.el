@@ -2,14 +2,171 @@
 (() => {
   'use strict';
 
+  // A phone card offers the narrowest acceptance and the refusal, named by
+  // the host's option roles; position says nothing about either.
+  function roleAnswers(options) {
+    const primary = options.find(option => option.role === 'allow');
+    const refusal = options.find(option => option.role === 'deny');
+    return primary && refusal ? {primary, refusal} : null;
+  }
+
+  // File, size and first hunk of a review body: "KIND path" headers (or
+  // unified headers) followed by their diffs.
+  function diffSummary(text) {
+    const files = [];
+    const hunk = [];
+    let adds = 0;
+    let dels = 0;
+    let state = 'before';
+    const lines = String(text || '').split('\n');
+    for (const line of lines) {
+      const header = /^(?:ADD|UPDATE|MODIFY|DELETE|MOVE) (.+)$/.exec(line)
+        || /^\+\+\+ (?:b\/)?(.+)$/.exec(line) || /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
+      if (header) {
+        files.push(header[1]);
+        if (state === 'hunk') state = 'done';
+        continue;
+      }
+      if (/^(---|\*\*\*|diff |Index:)/.test(line)) continue;
+      if (/^\+/.test(line)) adds += 1;
+      else if (/^-/.test(line)) dels += 1;
+      if (/^@@/.test(line)) {
+        if (state === 'hunk') state = 'done';
+        else if (state !== 'done') { state = 'hunk'; hunk.length = 0; }
+      }
+      if (state === 'before' && files.length && line) state = 'hunk';
+      if (state === 'hunk' && hunk.length < 8) hunk.push(line);
+    }
+    // A bare diff without headers or hunk markers previews its head.
+    return {files, adds, dels, hunk: (hunk.length ? hunk : lines.slice(0, 8)).join('\n').trimEnd()};
+  }
+
   function create({requests, el, send, state}) {
+    const sheet = document.getElementById('request-sheet');
+    const sheetTitle = sheet?.querySelector('.request-sheet-title');
+    const sheetBody = sheet?.querySelector('.request-sheet-body');
+    const sheetFoot = sheet?.querySelector('.request-sheet-foot');
+    // The card whose parts the sheet holds, and where they came from.
+    let hosted = null;
+    // The phone shows one card at a time; desktop shows them all.
+    let current = null;
+    const cards = () => [...requests.children].filter(card => card.classList.contains('request-card'));
+
+    function unhost() {
+      if (!hosted) return;
+      hosted.moved.reverse().forEach(([node, parent, next]) => {
+        parent.insertBefore(node, next && next.parentNode === parent ? next : null);
+      });
+      sheetBody.replaceChildren();
+      sheetFoot.replaceChildren();
+      hosted = null;
+    }
+
+    // Lend a card's parts to the sheet. Moving the live nodes keeps every
+    // draft, selection and handler; closing gives them back.
+    function host(card) {
+      if (!sheet || !card.sheetParts) return;
+      unhost();
+      hosted = {card, moved: []};
+      const {title, body, foot} = card.sheetParts();
+      sheetTitle.textContent = title;
+      const move = target => node => {
+        if (!node) return;
+        if (node.parentNode) hosted.moved.push([node, node.parentNode, node.nextSibling]);
+        target.append(node);
+      };
+      body.forEach(move(sheetBody));
+      foot.forEach(move(sheetFoot));
+      if (!sheet.open) sheet.showModal();
+    }
+
+    if (sheet) {
+      // Escape also closes it; the close event that reports either is queued.
+      sheet.addEventListener('close', unhost);
+      sheet.querySelector('.request-sheet-close').addEventListener('click', () => {
+        unhost();
+        sheet.close();
+      });
+    }
+
+    // Another open sheet would hide a new decision behind its backdrop.
+    const banner = el('button', 'request-banner');
+    banner.type = 'button';
+    banner.addEventListener('click', () => {
+      banner.closest('dialog')?.close();
+      banner.remove();
+      const card = cards().find(c => c.dataset.reqId === current) || cards()[0];
+      if (!card) return;
+      card.scrollIntoView({block: 'nearest'});
+      const answer = [...card.querySelectorAll('.request-controls button')]
+        .find(button => button.offsetParent !== null && !button.disabled);
+      answer?.focus({preventScroll: true});
+    });
+
+    function updateBanner() {
+      const count = cards().length;
+      const open = count && [...document.querySelectorAll('dialog.sheet[open]')].find(d => d !== sheet);
+      if (!open) {
+        banner.remove();
+        return;
+      }
+      banner.textContent = count === 1 ? 'A decision is waiting · Show'
+        : `${count} decisions are waiting · Show`;
+      const target = open.querySelector('.sheet-form') || open;
+      if (target.firstElementChild !== banner) target.prepend(banner);
+    }
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(records => {
+        if (records.some(record => record.target.tagName === 'DIALOG')) updateBanner();
+      }).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['open']});
+    }
+
+    function page() {
+      const all = cards();
+      if (!all.some(card => card.dataset.reqId === current)) current = all[0]?.dataset.reqId ?? null;
+      all.forEach((card, index) => {
+        card.classList.toggle('request-current', card.dataset.reqId === current);
+        if (!card.pager) return;
+        card.pager.hidden = all.length < 2;
+        card.pager.label.textContent = `${index + 1} of ${all.length}`;
+        card.pager.previous.disabled = index === 0;
+        card.pager.next.disabled = index === all.length - 1;
+      });
+      updateBanner();
+    }
+
+    function pager(card) {
+      const box = el('span', 'request-pager');
+      const previous = el('button', '', '‹');
+      const next = el('button', '', '›');
+      const label = el('span', 'request-pager-label');
+      previous.setAttribute('aria-label', 'Previous decision');
+      next.setAttribute('aria-label', 'Next decision');
+      [[previous, -1], [next, 1]].forEach(([button, step]) => {
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          const all = cards();
+          current = all[all.indexOf(card) + step]?.dataset.reqId ?? current;
+          page();
+        });
+      });
+      box.append(previous, label, next);
+      Object.assign(box, {previous, next, label});
+      return box;
+    }
+
     function remove(reqId) {
       const card = [...requests.children].find(c => c.dataset.reqId === String(reqId));
       if (card) {
+        if (hosted?.card === card) {
+          unhost();
+          sheet.close();
+        }
         if (card.dispose) card.dispose();
         card.querySelectorAll('.expanded > textarea').forEach(input => window.niwaComposer.setExpanded(input, false));
         card.remove();
       }
+      page();
     }
 
     function questionnaire(card, frame, draft) {
@@ -37,6 +194,8 @@
 
       function show(index, focus = true) {
         open = index;
+        form.classList.toggle('reviewing', open === null);
+        if (hosted?.card === card) sheetTitle.textContent = card.sheetParts().title;
         rows.forEach((row, i) => {
           if (i !== open && row.custom.parentElement.classList.contains('expanded')) {
             window.niwaComposer.setExpanded(row.custom, false);
@@ -207,6 +366,13 @@
         submitRow.append(dismiss);
       }
       card.append(form, controls, submitRow);
+      // On a phone the questions open in the sheet, one per page.
+      card.sheetParts = () => ({
+        title: open === null ? 'Review answers' : `Question ${open + 1} of ${rows.length}`,
+        body: [form], foot: [controls, submitRow]});
+      // Focus is found among the parts, wherever the sheet has them.
+      const focusables = () => [form, controls, submitRow]
+        .flatMap(part => [...part.querySelectorAll('button,input,textarea')]);
       show(draft ? draft.open : 0, false);
       // Host answer updates merge into untouched questions only. Keep local
       // edits, navigation and focus until the atomic response settles.
@@ -215,7 +381,7 @@
         chosen: rows.map(row => [...row.chosen]),
         expanded: rows.map(row => row.custom.parentElement.classList.contains('expanded')),
         inspected: rows.map(row => row.inspected()),
-        focus: [...card.querySelectorAll('button,input,textarea')].indexOf(document.activeElement),
+        focus: focusables().indexOf(document.activeElement),
         scrollTop: document.activeElement?.scrollTop,
         selection: document.activeElement && document.activeElement.matches('input,textarea')
           ? [document.activeElement.selectionStart, document.activeElement.selectionEnd,
@@ -224,7 +390,7 @@
         rows.forEach((row, i) => {
           if (draft.expanded[i]) window.niwaComposer.setExpanded(row.custom, true);
         });
-        const node = card.querySelectorAll('button,input,textarea')[draft.focus];
+        const node = focusables()[draft.focus];
         if (!node) return;
         node.focus({preventScroll: true});
         if (draft.selection && node.matches('input,textarea')) node.setSelectionRange(...draft.selection);
@@ -240,6 +406,9 @@
         width = current;
         let closed = 0;
         let extra = 0;
+        // The sheet hides the summaries while a question is open; measure
+        // them anyway so its review page fits the same height.
+        form.classList.add('measuring');
         rows.forEach(row => {
           const hidden = row.heading.hidden;
           row.heading.hidden = false;
@@ -248,6 +417,7 @@
           extra = Math.max(extra, row.panel.getBoundingClientRect().height - height);
           row.heading.hidden = hidden;
         });
+        form.classList.remove('measuring');
         form.style.height = `${Math.ceil(closed + extra)}px`;
       });
       observer.observe(form);
@@ -269,13 +439,33 @@
       const card = el('section', 'request-card');
       card.frameKey = key;
       card.dataset.reqId = String(frame.reqId);
-      card.append(el('span', 'rhead', 'Needs your decision'));
+      const head = el('span', 'rhead');
+      card.pager = pager(card);
+      head.append(el('span', 'rhead-label', 'Needs your decision'), card.pager);
+      card.append(head);
       if (typeof frame.notice === 'string' && frame.notice) {
-        card.append(el('div', 'request-body request-notice', frame.notice));
+        card.noticeEl = el('div', 'request-body request-notice', frame.notice);
+        card.append(card.noticeEl);
       }
+      const isAsk = Array.isArray(frame.questions) && frame.questions.length > 0;
+      const isDiff = !isAsk && frame.bodyKind === 'diff';
+      card.classList.add(isAsk ? 'request-ask' : 'request-decision');
+      if (isDiff) card.classList.add('request-diff');
       if (frame.bodyKind === 'diff') {
         card.bodyEl = window.niwaTranscriptRenderer.renderDiff(frame.body || '');
+        card.bodyEl.classList.add('request-full-diff');
         card.append(card.bodyEl);
+        if (isDiff) {
+          // The phone card previews; Review lends the full diff to the sheet.
+          const summary = diffSummary(frame.body);
+          const preview = el('div', 'request-diff-summary');
+          const line = el('div', 'request-diff-file');
+          const more = summary.files.length > 1 ? ` and ${summary.files.length - 1} more` : '';
+          line.append(el('span', 'request-diff-path', (summary.files[0] || 'Changes') + more),
+            el('span', 'request-diff-size', `+${summary.adds} −${summary.dels}`));
+          preview.append(line, window.niwaTranscriptRenderer.renderDiff(summary.hunk));
+          card.append(preview);
+        }
       } else if (frame.bodyKind === 'markdown') {
         card.bodyEl = window.niwaTranscriptRenderer.renderMarkdown(frame.body || '');
         card.bodyEl.classList.add('request-body');
@@ -284,7 +474,13 @@
         card.bodyEl = el('div', 'request-body', typeof frame.body === 'string' ? frame.body : '');
         card.append(card.bodyEl);
       }
-      if (Array.isArray(frame.questions) && frame.questions.length) {
+      if (isAsk) {
+        const row = el('div', 'request-controls request-sheet-open');
+        const answer = el('button', 'btn', 'Answer');
+        answer.type = 'button';
+        answer.addEventListener('click', () => host(card));
+        row.append(answer);
+        card.append(row);
         questionnaire(card, frame, existing && existing.questionDraft && existing.questionDraft());
       } else {
         const controls = el('div', 'request-controls');
@@ -300,10 +496,16 @@
           label.append(input);
           controls.append(label);
         }
-        (mayChoose && Array.isArray(frame.options) ? frame.options : []).forEach(option => {
+        const options = mayChoose && Array.isArray(frame.options) ? frame.options : [];
+        const pair = roleAnswers(options);
+        const answers = options.map(option => {
           const button = el('button', 'btn', option.label);
           button.type = 'button';
           button.title = `Answer with "${option.label}"`;
+          if (pair) {
+            button.classList.add(option === pair.primary ? 'request-primary'
+              : option === pair.refusal ? 'request-refusal' : 'request-secondary');
+          }
           button.addEventListener('click', () => {
             const response = {t: 'ui-response', reqId: frame.reqId, option: option.id};
             if (card.optionInputEl) {
@@ -313,7 +515,30 @@
             send(response);
           });
           controls.append(button);
+          return button;
         });
+        if (isDiff) {
+          const review = el('button', 'btn quiet request-review', 'Review…');
+          review.type = 'button';
+          review.addEventListener('click', () => host(card));
+          controls.append(review);
+        }
+        // More folds what a phone card leaves out: other answers, the rest of
+        // the request text and feedback. A diff keeps those in its Review.
+        const folded = !isDiff && ((pair && options.length > 2) || frame.allowFeedback === true
+          || (typeof frame.body === 'string' && (frame.body.split('\n').length > 6 || frame.body.length > 320)));
+        if (folded) {
+          const more = el('button', 'btn quiet request-more', 'More');
+          more.type = 'button';
+          const expand = open => {
+            card.classList.toggle('request-more-open', open);
+            more.setAttribute('aria-expanded', String(open));
+            more.textContent = open ? 'Less' : 'More';
+          };
+          expand(Boolean(existing?.classList.contains('request-more-open')));
+          more.addEventListener('click', () => expand(!card.classList.contains('request-more-open')));
+          controls.append(more);
+        }
         card.append(controls);
         if (frame.allowFeedback === true) {
           const row = el('div', 'request-controls');
@@ -342,12 +567,33 @@
           disclosure.append(el('summary', '', 'Suggest a change'), row);
           card.append(disclosure);
         }
+        if (isDiff) {
+          card.sheetParts = () => ({title: 'Review changes',
+            body: [card.noticeEl, card.bodyEl, card.feedbackDisclosure],
+            // Answers stay pinned in the footer while the diff scrolls.
+            foot: answers.map(button => {
+              const copy = el('button', button.className, button.textContent);
+              copy.type = 'button';
+              copy.title = button.title;
+              // The refusal and other answers stay quiet beside the primary.
+              if (pair && !button.classList.contains('request-primary')) copy.classList.add('quiet');
+              copy.addEventListener('click', () => button.click());
+              return copy;
+            })});
+        }
       }
+      // A sheet closed since the last update hosts nothing, whether or not
+      // its queued close event has run yet.
+      if (hosted && !sheet.open) unhost();
+      const rehost = hosted && hosted.card === existing;
+      if (rehost) unhost();
       if (existing) {
         if (existing.dispose) existing.dispose();
         existing.querySelectorAll('.expanded > textarea').forEach(input => window.niwaComposer.setExpanded(input, false));
         existing.replaceWith(card);
       } else requests.append(card);
+      if (rehost) host(card);
+      page();
       if (feedbackExpanded && card.feedbackEl) window.niwaComposer.setExpanded(card.feedbackEl, true);
       if (card.restoreQuestionFocus) card.restoreQuestionFocus();
       if (scrolled && card.bodyEl) card.bodyEl.scrollTop = scrolled;

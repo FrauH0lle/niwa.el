@@ -81,6 +81,19 @@ async function header(page) {
   await page.evaluate(() => window.niwaHeader.create());
 }
 
+// A phone questionnaire is a one-line card whose Answer opens the sheet.
+async function openAsk(page) {
+  if (await page.evaluate(() => innerWidth <= 640)) {
+    await page.getByRole('button', {name: 'Answer', exact: true}).click();
+  }
+}
+
+// The questionnaire's box: its card on a desktop, its form in the phone sheet.
+function askBox(page, reqId) {
+  return page.evaluate(() => innerWidth <= 640).then(phone => phone
+    ? page.locator('#request-sheet .questionnaire') : page.locator(`[data-req-id="${reqId}"]`));
+}
+
 test('room composer starts at one line and grows and shrinks with its draft', async () => {
   const browser = await chromium.launch();
   try {
@@ -213,7 +226,8 @@ test('pending patch notices precede the diff and update safely in place', async 
       });
       const notice = page.locator('[data-req-id="1"] .request-notice');
       assert.match(await notice.innerText(), /parent request is still active/);
-      assert.ok((await notice.boundingBox()).y < (await page.locator('.diff').boundingBox()).y);
+      // A phone shows the diff's preview, a desktop the whole diff.
+      assert.ok((await notice.boundingBox()).y < (await page.locator('[data-req-id="1"] .diff:visible').boundingBox()).y);
       await page.evaluate(() => requestView.render({reqId: 1, bodyKind: 'diff',
         body: '+selected change', notice: '<img src=x onerror="alert(1)"> Conflict: file changed.', options: []}));
       assert.match(await notice.innerText(), /<img src=x.*Conflict: file changed/);
@@ -242,10 +256,12 @@ test('Ask focuses one question with inspectable samples and stable phone geometr
             {label: 'No sample'}]},
           {question: 'Which branch?', options: [{label: 'main'}]},
         ]}));
+      await openAsk(page);
       assert.equal(await page.locator('.question-panel:not([inert])').count(), 1);
       assert.equal(await page.getByText('Ship the smallest useful implementation.').isVisible(), true);
       await page.waitForFunction(() => document.querySelector('.questionnaire').style.height);
-      const height = () => page.locator('[data-req-id="3"]').evaluate(node => node.getBoundingClientRect().height);
+      const box = await askBox(page, 3);
+      const height = () => box.evaluate(node => node.getBoundingClientRect().height);
       const before = await height();
       await page.getByRole('button', {name: 'Long', exact: true}).focus();
       assert.match(await page.locator('.question-sample:visible').innerText(), /long wrapped/);
@@ -287,6 +303,7 @@ test('Ask custom answers expand, preserve multiline drafts on refresh and use th
         ]};
         requestView.render(askFrame);
       });
+      await openAsk(page);
       const custom = page.getByRole('textbox', {name: 'Custom answer 1'});
       assert.equal(await custom.evaluate(node => node.tagName), 'TEXTAREA');
       if (viewport.width === 375) {
@@ -368,8 +385,10 @@ test('multi-select keeps choices and custom text together without advancing or r
         {question: 'When?', options: [{label: 'Before shipping'}]},
         {question: 'Anything unknown?', multiSelect: true, answer: [], options: [{label: 'Uncertain'}]},
       ]}));
+      await openAsk(page);
       await page.waitForFunction(() => document.querySelector('.questionnaire').style.height);
-      const height = () => page.locator('[data-req-id="7"]').evaluate(node => node.getBoundingClientRect().height);
+      const box = await askBox(page, 7);
+      const height = () => box.evaluate(node => node.getBoundingClientRect().height);
       const before = await height();
       const phone = page.getByRole('button', {name: 'Phone', exact: true});
       const desktop = page.getByRole('button', {name: 'Desktop', exact: true});
@@ -414,6 +433,7 @@ test('Ask host updates preserve dirty answers and focused drafts but refresh unt
         ]};
         requestView.render(askFrame);
       });
+      await openAsk(page);
       await page.getByRole('button', {name: 'A', exact: true}).click();
       const custom = page.getByRole('textbox', {name: 'Custom answer 1'});
       await custom.fill('My local draft');
@@ -437,10 +457,14 @@ test('Ask host updates preserve dirty answers and focused drafts but refresh unt
       await page.getByRole('button', {name: 'Previous question', exact: true}).click();
       await page.getByRole('button', {name: 'A', exact: true}).click();
       await custom.fill('');
+      // The phone sheet is modal; the composer is reachable once it closes.
+      if (width <= 640) await page.getByRole('button', {name: 'Answer later'}).click();
       await page.locator('#composer-input').fill('Independent composer draft');
       await page.evaluate(() => requestView.render({...askFrame, questions: askFrame.questions.map(
         (q, i) => ({...q, answer: i === 0 ? ['B'] : 'Later'}))}));
       assert.equal(await page.locator('#composer-input').evaluate(node => document.activeElement === node), true);
+      assert.equal(await page.locator('#request-sheet').evaluate(node => node.open), false, 'an update opens no sheet');
+      await openAsk(page);
       await page.getByRole('button', {name: 'Submit answers', exact: true}).click();
       assert.deepEqual(await page.evaluate(() => requestSent.at(-1).answers), [[], '']);
       await custom.fill('Old question draft');
@@ -493,11 +517,215 @@ test('a long closed question keeps its answer visible on a phone', async () => {
       {question: 'A very long question '.repeat(20), options: [{label: 'Chosen answer'}]},
       {question: 'Second?', options: [{label: 'Next'}]},
     ]}));
+    await openAsk(page);
     await page.getByRole('button', {name: 'Chosen answer', exact: true}).click();
+    // The sheet pages one question at a time; the review page summarises.
+    await page.getByRole('button', {name: 'Next', exact: true}).click();
+    assert.equal(await page.locator('#request-sheet-title').innerText(), 'Review answers');
     const answer = page.locator('.question-summary-answer').first();
     assert.equal(await answer.isVisible(), true);
     assert.match(await answer.innerText(), /Chosen answer/);
     assert.ok((await answer.boundingBox()).width >= 100);
+  } finally { await browser.close(); }
+});
+
+// What a person sees of a card's buttons: visible labels in reading order.
+function visibleButtons(page, selector) {
+  return page.locator(`${selector} button:visible`).evaluateAll(buttons => buttons
+    .map(button => ({box: button.getBoundingClientRect(), label: button.textContent.trim()}))
+    .sort((a, b) => Math.round(a.box.top - b.box.top) || a.box.left - b.box.left)
+    .map(({label}) => label));
+}
+
+test('a phone decision shows the allow and deny answers by role and folds the rest', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [375, 1200]) {
+      const page = await room(browser);
+      await page.setViewportSize({width, height: 629});
+      await requestRenderer(page);
+      // Roles, not positions: the refusal comes first and the allow third.
+      await page.evaluate(() => requestView.render({reqId: 1, allowFeedback: true,
+        body: 'Permission Request\nRequested by /root/worker\n\nTool: Bash\nCommand: git push\n'
+          + 'Justification: publish\n\nApproval required: network authority is missing.\nmore prose',
+        options: [{id: 0, label: 'Deny', role: 'deny'},
+          {id: 1, label: 'Allow for this session', role: 'allow-wider'},
+          {id: 2, label: 'Allow once', role: 'allow'}, {id: 3, label: 'Ask later'}]}));
+      const card = '[data-req-id="1"]';
+      if (width <= 640) {
+        assert.deepEqual(await visibleButtons(page, card), ['Allow once', 'Deny', 'More']);
+        assert.equal(await page.getByText('Command: git push').isVisible(), true, 'the command stays visible');
+        assert.equal(await page.getByText('Suggest a change', {exact: true}).isVisible(), false);
+        for (const name of ['Allow once', 'Deny', 'More']) {
+          const box = await page.getByRole('button', {name, exact: true}).boundingBox();
+          assert.ok(box.height >= 44, `${name} is a 44px target: ${box.height}`);
+        }
+        await page.getByRole('button', {name: 'More', exact: true}).click();
+        assert.deepEqual(await visibleButtons(page, card),
+          ['Allow once', 'Deny', 'Less', 'Allow for this session', 'Ask later']);
+        assert.equal(await page.getByText('Suggest a change', {exact: true}).isVisible(), true);
+        // An update keeps More open.
+        await page.evaluate(() => requestView.render({reqId: 1, allowFeedback: true, body: 'Updated',
+          options: [{id: 0, label: 'Deny', role: 'deny'}, {id: 1, label: 'Allow once', role: 'allow'},
+            {id: 2, label: 'Ask later'}]}));
+        assert.deepEqual(await visibleButtons(page, card), ['Allow once', 'Deny', 'Less', 'Ask later']);
+      } else {
+        assert.deepEqual(await visibleButtons(page, card),
+          ['Deny', 'Allow for this session', 'Allow once', 'Ask later']);
+      }
+      await page.getByRole('button', {name: 'Allow once', exact: true}).click();
+      assert.deepEqual(await page.evaluate(() => requestSent.at(-1)),
+        {t: 'ui-response', reqId: 1, option: width <= 640 ? 1 : 2});
+      // Without both roles every answer stays on the card.
+      await page.evaluate(() => requestView.render({reqId: 2, body: 'Old host',
+        options: [{id: 0, label: 'Approve'}, {id: 1, label: 'Maybe'}, {id: 2, label: 'Deny'}]}));
+      await page.evaluate(() => requestView.remove(1));
+      assert.deepEqual(await visibleButtons(page, '[data-req-id="2"]'), ['Approve', 'Maybe', 'Deny']);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('several phone decisions page one at a time', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [375, 1200]) {
+      const page = await room(browser);
+      await page.setViewportSize({width, height: 629});
+      await requestRenderer(page);
+      await page.evaluate(() => {
+        requestView.render({reqId: 1, body: 'First', options: []});
+        requestView.render({reqId: 2, body: 'Second', options: []});
+      });
+      const shown = () => page.locator('.request-card:visible').evaluateAll(
+        cards => cards.map(card => card.dataset.reqId));
+      if (width > 640) {
+        assert.deepEqual(await shown(), ['1', '2']);
+        assert.equal(await page.locator('.request-pager:visible').count(), 0);
+        await page.close();
+        continue;
+      }
+      assert.deepEqual(await shown(), ['1']);
+      assert.equal(await page.locator('.request-pager-label:visible').innerText(), '1 of 2');
+      await page.getByRole('button', {name: 'Next decision'}).click();
+      assert.deepEqual(await shown(), ['2']);
+      assert.equal(await page.locator('.request-pager-label:visible').innerText(), '2 of 2');
+      // An arrival does not move the page; settling it moves to what remains.
+      await page.evaluate(() => requestView.render({reqId: 3, body: 'Third', options: []}));
+      assert.deepEqual(await shown(), ['2']);
+      await page.evaluate(() => requestView.remove(2));
+      assert.deepEqual(await shown(), ['1']);
+      await page.evaluate(() => requestView.remove(3));
+      assert.equal(await page.locator('.request-pager:visible').count(), 0, 'a lone decision has no pager');
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('a phone diff previews its first hunk and Review pins the answers under the full diff', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await room(browser);
+    await page.setViewportSize({width: 375, height: 629});
+    await page.addScriptTag({content: await readFile(resolve(root, 'relay/viewer/markdown.js'), 'utf8')});
+    await page.addScriptTag({content: await readFile(resolve(root, 'relay/viewer/renderer.js'), 'utf8')});
+    await requestRenderer(page);
+    await page.evaluate(() => requestView.render({reqId: 4, bodyKind: 'diff', allowFeedback: true,
+      notice: 'Current host selection.',
+      body: 'UPDATE relay/viewer/viewer.css\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n@@ -9 +10 @@\n-late\n+later\n\nADD two.txt\n+new',
+      options: [{id: 0, label: 'Apply 3 changes in 2 files', role: 'allow'}, {id: 1, label: 'Reject patch', role: 'deny'}]}));
+    const card = '[data-req-id="4"]';
+    assert.equal(await page.locator(`${card} .request-diff-path`).innerText(), 'relay/viewer/viewer.css and 1 more');
+    assert.equal(await page.locator(`${card} .request-diff-size`).innerText(), '+4 −2');
+    const preview = await page.locator(`${card} .request-diff-summary .diff`).innerText();
+    assert.match(preview, /@@ -1,2 \+1,3 @@/);
+    assert.doesNotMatch(preview, /later/, 'only the first hunk is previewed');
+    assert.deepEqual(await visibleButtons(page, card), ['Apply 3 changes in 2 files', 'Reject patch', 'Review…']);
+    await page.locator('#composer-input').fill('composer draft');
+    await page.getByRole('button', {name: 'Review…', exact: true}).click();
+    const sheet = page.locator('#request-sheet');
+    assert.equal(await sheet.evaluate(node => node.open), true);
+    assert.match(await sheet.locator('.request-sheet-body .diff').innerText(), /later[\s\S]*ADD two.txt/);
+    assert.equal(await sheet.getByText('Current host selection.').isVisible(), true);
+    await sheet.getByText('Suggest a change', {exact: true}).click();
+    await sheet.locator('.request-feedback').fill('keep b');
+    // A host update while reviewing keeps the sheet, its draft and its answers.
+    await page.evaluate(() => requestView.render({reqId: 4, bodyKind: 'diff', allowFeedback: true,
+      notice: 'Updated selection.', body: 'UPDATE one.txt\n@@ -1 +1 @@\n-b\n+c',
+      options: [{id: 0, label: 'Apply 1 change in 1 file', role: 'allow'}, {id: 1, label: 'Reject patch', role: 'deny'}]}));
+    assert.equal(await sheet.evaluate(node => node.open), true);
+    assert.equal(await sheet.locator('.request-feedback').inputValue(), 'keep b');
+    assert.deepEqual(await visibleButtons(page, '#request-sheet .request-sheet-foot'),
+      ['Apply 1 change in 1 file', 'Reject patch']);
+    const footer = await sheet.locator('.request-sheet-foot').boundingBox();
+    assert.ok(footer.y + footer.height <= 629, 'the answers stay on screen');
+    await sheet.getByRole('button', {name: 'Reject patch', exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => requestSent.at(-1)), {t: 'ui-response', reqId: 4, option: 1});
+    await page.evaluate(() => requestView.remove(4));
+    assert.equal(await sheet.evaluate(node => node.open), false, 'a settled decision closes its sheet');
+    assert.equal(await page.locator('#composer-input').inputValue(), 'composer draft');
+  } finally { await browser.close(); }
+});
+
+test('a phone questionnaire opens its sheet on request and keeps the draft when closed', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await room(browser);
+    await page.setViewportSize({width: 375, height: 629});
+    await requestRenderer(page);
+    await page.evaluate(() => requestView.render({reqId: 6, allowCancel: true, body: 'Ask · 2 questions',
+      questions: [{question: 'Which layout?', options: [{label: 'Single bar'}, {label: 'Two rows'}]},
+        {question: 'When?', options: [{label: 'Now'}]}]}));
+    const sheet = page.locator('#request-sheet');
+    assert.equal(await sheet.evaluate(node => node.open), false, 'no popup on arrival');
+    const card = await page.locator('[data-req-id="6"]').boundingBox();
+    assert.ok(card.height < 120, `the card is one line: ${card.height}`);
+    await page.getByRole('button', {name: 'Answer', exact: true}).click();
+    assert.equal(await page.locator('#request-sheet-title').innerText(), 'Question 1 of 2');
+    assert.equal(await page.getByText('When?', {exact: true}).isVisible(), false, 'one question per page');
+    await page.getByRole('button', {name: 'Two rows', exact: true}).click();
+    assert.equal(await page.locator('#request-sheet-title').innerText(), 'Question 2 of 2');
+    await page.getByRole('button', {name: 'Answer later'}).click();
+    assert.equal(await sheet.evaluate(node => node.open), false);
+    await page.getByRole('button', {name: 'Answer', exact: true}).click();
+    assert.equal(await page.locator('#request-sheet-title').innerText(), 'Question 2 of 2');
+    await page.getByRole('button', {name: 'Now', exact: true}).click();
+    await page.getByRole('button', {name: 'Submit answers', exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => requestSent.at(-1)),
+      {t: 'ui-response', reqId: 6, answers: ['Two rows', 'Now']});
+    await page.getByRole('button', {name: 'Dismiss', exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => requestSent.at(-1)), {t: 'ui-response', reqId: 6, cancel: true});
+  } finally { await browser.close(); }
+});
+
+test('an open sheet names a pending decision and closes to reveal it', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const width of [375, 1200]) {
+      const page = await room(browser);
+      await page.setViewportSize({width, height: 629});
+      await requestRenderer(page);
+      const settings = page.locator('#settings');
+      await settings.evaluate(node => node.showModal());
+      assert.equal(await page.locator('.request-banner').count(), 0, 'nothing pending, no banner');
+      await page.evaluate(() => requestView.render({reqId: 1, body: 'Run tests?',
+        options: [{id: 0, label: 'Allow once', role: 'allow'}, {id: 1, label: 'Deny', role: 'deny'}]}));
+      const banner = page.locator('#settings .request-banner');
+      assert.equal(await banner.innerText(), 'A decision is waiting · Show');
+      assert.equal(await reachable(page, '#settings .request-banner'), true);
+      await page.evaluate(() => requestView.render({reqId: 2, body: 'Second', options: []}));
+      assert.equal(await banner.innerText(), '2 decisions are waiting · Show');
+      await banner.click();
+      assert.equal(await settings.evaluate(node => node.open), false);
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Allow once');
+      // Reopening finds it again; settling everything removes it.
+      await settings.evaluate(node => node.showModal());
+      assert.equal(await banner.count(), 1);
+      await page.evaluate(() => { requestView.remove(1); requestView.remove(2); });
+      assert.equal(await page.locator('.request-banner').count(), 0);
+      await page.close();
+    }
   } finally { await browser.close(); }
 });
 

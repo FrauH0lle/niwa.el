@@ -1006,6 +1006,8 @@ test('Plan feedback supports multiline expansion, refresh continuity and shortcu
       await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
       const frame = {t: 'ui-request', reqId: 99, body: 'Review the implementation plan.', allowFeedback: true};
       await page.push[sessionRoom.id](frame);
+      // A phone decision card keeps feedback behind More.
+      if (viewport.width <= 640) await page.getByRole('button', {name: 'More', exact: true}).click();
       await page.getByText('Suggest a change', {exact: true}).click();
       const input = page.getByRole('textbox', {name: 'Feedback', exact: true});
       assert.equal(await input.evaluate(node => node.tagName), 'TEXTAREA');
