@@ -205,7 +205,6 @@ body[data-transcript-empty] #terminal-state:not([hidden]) ~ .dock { margin-top:0
 #artifacts .dock-chip { width:100%; background:none; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:12px 0; text-align:left; font-size:14px; }
 #artifacts .dock-chip-meta { display:none; }
 #session-box .activity { margin-bottom:24px; }
-.activity h2 { font-size:14px; font-weight:600; margin:0 0 12px; }
 #tasks-list { padding:0; }
 #tasks-list .task { border:0; padding:8px 0; font-size:13px; }
 /* The room-wide actions read as rows, like the section headings above them. */

@@ -516,7 +516,8 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
       const box = node.getBoundingClientRect();
       return box.left >= 0 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth;
     }), true);
-    const done = sheet.getByRole('button', {name: 'Done'});
+    // At phone width the sheet's one button is its close control.
+    const done = sheet.getByRole('button', {name: 'Close'});
     await done.focus();
     await send([second]);
     await sheet.getByText(first.time).waitFor({state: 'detached'});

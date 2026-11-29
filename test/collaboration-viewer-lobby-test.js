@@ -10,14 +10,15 @@ const {Element, element, load, textOf} = require('./collaboration-viewer-dom');
 const plain = value => JSON.parse(JSON.stringify(value));
 
 const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
-             'lobby-title', 'lobby-new', 'lobby-refresh', 'lobby-tabs',
+             'lobby-title', 'lobby-new', 'lobby-refresh', 'lobby-refresh-menu', 'lobby-tabs',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-list', 'lobby-schedule-empty'];
 
-function build({writable = true, owner = false, wanted = null} = {}) {
+function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
   nodes.lobby.hidden = true;
+  nodes['lobby-refresh-menu'].hidden = true;
   const body = new Element('body');
   const document = {
     body,
@@ -30,7 +31,8 @@ function build({writable = true, owner = false, wanted = null} = {}) {
     getElementById: id => nodes[id],
     createElement: tag => new Element(tag),
   };
-  const window = {prompt: () => 'Équipe alpha'};
+  const media = {matches: phone, addEventListener(type, callback) { this.changed = callback; }};
+  const window = {prompt: () => 'Équipe alpha', matchMedia: () => media};
   const context = {window, document, console, Date};
   load('relay/viewer/viewer-lobby.js', context);
   const sent = [];
@@ -65,7 +67,7 @@ function build({writable = true, owner = false, wanted = null} = {}) {
     confirm: text => { confirms.push(text); return confirmAnswer.value; },
   });
   return {lobby, nodes, body, document, sent, notices, followed, confirms, tabs,
-          confirmAnswer, remembered, newSession, filesCalls, storeCalls,
+          confirmAnswer, remembered, newSession, filesCalls, storeCalls, media,
           age: window.niwaLobbyView.age};
 }
 
@@ -170,7 +172,14 @@ function openButton(nodes, index) {
     build({writable: true, owner: true});
   lobby.show(listing);
   const row = nodes['lobby-list'].children[2];
-  const button = row.children[row.children.length - 1];
+  // Rename and Delete share the row's menu, which its ⋯ opens on a phone.
+  const [more, menu] = row.children.slice(-2);
+  assert.equal(textOf(more), '⋯');
+  assert.equal(more.attributes['aria-label'], 'More actions for old');
+  assert.equal(more.popoverTargetElement, menu);
+  assert.equal(menu.popover, 'auto');
+  assert.deepEqual(menu.children.map(textOf), ['Rename', 'Delete']);
+  const button = menu.children[1];
   assert.equal(textOf(button), 'Delete');
   confirmAnswer.value = false;
   button.dispatch('click');
@@ -194,7 +203,8 @@ function openButton(nodes, index) {
 {
   const {lobby, nodes, sent, notices} = build({owner: true});
   lobby.show(listing);
-  const button = nodes['lobby-list'].children[0].children.find(node => textOf(node) === 'Rename');
+  const button = nodes['lobby-list'].children[0].children.at(-1).children
+    .find(node => textOf(node) === 'Rename');
   assert.ok(button, 'owner row offers Rename');
   button.dispatch('click');
   assert.deepEqual(plain(sent), [{t: 'rename-session', reqId: 1, id: 'a', name: 'Équipe alpha'}]);
@@ -203,13 +213,16 @@ function openButton(nodes, index) {
   assert.deepEqual(notices, ['Session is busy']);
   const full = build();
   full.lobby.show(listing);
-  assert.ok(!full.nodes['lobby-list'].children[0].children.some(node => textOf(node) === 'Rename'));
+  assert.doesNotMatch(textOf(full.nodes['lobby-list'].children[0]), /Rename|Delete|⋯/);
 }
 
 // A pushed listing may change both lists while session actions await replies.
 {
   const {lobby, nodes, followed} = build({owner: true});
-  const buttons = () => nodes['lobby-list'].children.find(row => row.dataset.id === 'a').children.slice(1);
+  const buttons = () => {
+    const [, open, , menu] = nodes['lobby-list'].children.find(row => row.dataset.id === 'a').children;
+    return [open, ...menu.children];
+  };
   const jobs = [{id: 's-123456', status: 'active', name: 'Build'}];
   lobby.show(listing);
   buttons().forEach(button => button.dispatch('click')); // Open, Rename, Delete
@@ -249,6 +262,23 @@ function openButton(nodes, index) {
   assert.equal(nodes['lobby-empty'].hidden, true);
   assert.equal(nodes['lobby-omitted'].hidden, false);
   assert.equal(textOf(nodes['lobby-omitted']), '5 older sessions not shown.');
+}
+
+// On a phone Refresh moves to the header's menu, shown only in a lobby, and
+// follows the window across the phone width.
+{
+  const wide = build();
+  wide.lobby.show(listing);
+  assert.equal(wide.nodes['lobby-refresh-menu'].hidden, true);
+  const {lobby, nodes, sent, media} = build({phone: true});
+  assert.equal(nodes['lobby-refresh-menu'].hidden, true, 'no lobby yet');
+  lobby.show(listing);
+  assert.equal(nodes['lobby-refresh-menu'].hidden, false);
+  nodes['lobby-refresh-menu'].dispatch('click');
+  assert.deepEqual(plain(sent), [{t: 'lobby-refresh'}]);
+  media.matches = false;
+  media.changed();
+  assert.equal(nodes['lobby-refresh-menu'].hidden, true);
 }
 
 // Coming back to the foreground refreshes a lobby, and nothing else.

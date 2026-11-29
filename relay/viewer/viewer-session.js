@@ -538,10 +538,48 @@
         `Scan to join with ${tier.name} access: ${tier.what}.`;
     }
 
+    // On a phone the sheet holds one level at a time: its code and one
+    // button for its link. It opens on the least access the holder can
+    // give, so a code on screen never hands a camera more than was chosen.
+    function openInviteCompact(tiers) {
+      const levels = el('div', 'invite-levels');
+      levels.setAttribute('role', 'group');
+      levels.setAttribute('aria-label', 'Access');
+      const what = el('p', 'sheet-note');
+      const copy = el('div', 'invite-copy');
+      const choose = (tier, chosen) => {
+        Array.from(levels.children).forEach(other => {
+          other.setAttribute('aria-pressed', String(other === chosen));
+        });
+        what.textContent = `${tier.name[0].toUpperCase()}${tier.name.slice(1)}: ${tier.what}. `
+          + 'Each link is a bearer credential; you can hand out your own level or less.';
+        if (inviteQr && window.niwaQr) {
+          inviteQr.hidden = false;
+          inviteQr.querySelector('.invite-qr-code').innerHTML = window.niwaQr.svg(linkFor(tier.bytes));
+          inviteQr.querySelector('figcaption').textContent = `Scan to join with ${tier.name} access.`;
+        }
+        const button = copyButton(`Copy ${tier.name} link`, linkFor(tier.bytes));
+        button.className = 'btn';
+        copy.replaceChildren(button);
+      };
+      tiers.forEach(tier => {
+        const level = el('button', 'btn quiet', tier.name);
+        level.type = 'button';
+        level.addEventListener('click', () => choose(tier, level));
+        levels.append(level);
+      });
+      inviteTiers.append(levels, what, copy);
+      choose(tiers[0], levels.children[0]);
+    }
+
     function openInvite() {
       inviteTiers.replaceChildren();
       if (inviteQr) inviteQr.hidden = true;
-      TIERS.filter(tier => tier.bytes <= held()).forEach(tier => {
+      const tiers = TIERS.filter(tier => tier.bytes <= held());
+      const compact = window.matchMedia?.('(max-width:640px)').matches === true && tiers.length > 0;
+      inviteSheet.toggleAttribute?.('data-compact', compact);
+      if (compact) openInviteCompact(tiers);
+      else tiers.forEach(tier => {
         const row = el('div', 'invite-tier');
         row.append(el('span', 'invite-name', tier.name));
         row.append(el('span', 'invite-what', tier.what));

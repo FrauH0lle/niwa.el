@@ -1,0 +1,281 @@
+/* Phone sheets: the lobby's rows and menus, In this room as an accordion,
+ * Invite at one level, and dialogs as bottom sheets, beside the unchanged
+ * wide layouts.
+ *
+ * The real viewer runs with every script against a stand-in host that seals
+ * frames with the room's key.
+ *
+ * Run: node --test test/collaboration-viewer-sheets.browser.mjs
+ * Requires `npm ci --prefix shared-editing` and Playwright Chromium.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import {createServer} from 'node:http';
+import {resolve} from 'node:path';
+import {webcrypto as crypto} from 'node:crypto';
+
+const root = resolve(import.meta.dirname, '..');
+const require = createRequire(resolve(root, 'shared-editing/package.json'));
+const {chromium} = require('playwright');
+const TYPES = {html: 'text/html', css: 'text/css', js: 'text/javascript'};
+const viewer = createServer(async (request, response) => {
+  let path = new URL(request.url, 'http://localhost').pathname;
+  if (path === '/') path = '/index.html';
+  const type = TYPES[path.split('.').pop()];
+  try {
+    const body = type ? await readFile(resolve(root, 'relay/viewer', `.${path}`)) : '';
+    response.writeHead(type ? 200 : 204, type ? {'content-type': type} : {}).end(body);
+  } catch { response.writeHead(404).end(); }
+}).unref().listen(0, '127.0.0.1');
+await new Promise(done => viewer.once('listening', done));
+
+const PHONE = {width: 375, height: 629};
+const WIDE = {width: 1200, height: 800};
+const base64url = bytes => Buffer.from(bytes).toString('base64')
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// An owner link: key, write token, owner token.
+function makeRoom(id, seed) {
+  const secret = new Uint8Array(64).map((_, index) => (seed * 31 + index) % 256);
+  return {id, secret, link: `http://localhost:${viewer.address().port}/#${id}.${base64url(secret)}`};
+}
+const lobbyRoom = makeRoom('lobbylobbylobby1', 1);
+const sessionRoom = makeRoom('sessionsession01', 2);
+
+const sessions = ['Release prep', 'Phone audit', 'Reconnect bug', 'Docs sweep', 'Quota review', 'Import']
+  .map((name, index) => ({id: `s${index}`, name, updated: 1, preview: 'The quick brown fox jumps over the lazy dog. '.repeat(3),
+    ...(index ? {} : {wakeUp: {due: '2026-11-30T07:00:00Z', label: '30 Nov 07:00', count: 2}})}));
+const listing = {t: 'lobby', project: 'proj', workspace: 'ws', omitted: 0, sessions,
+  schedules: [{id: 'ci', name: 'Check CI', timing: 'daily', status: 'active'}]};
+const tasks = {t: 'tasks', total: 5, completed: 2, omitted: 0, omittedActive: 0, tasks: [
+  {id: 3, subject: 'Restructure the dock', status: 'in-progress', owner: '/root/worker-1'},
+  {id: 4, subject: 'Shorten the settings sheet', status: 'pending', blockedBy: [3]},
+  {id: 5, subject: 'Re-run the renders', status: 'pending'},
+  {id: 1, subject: 'Measure the screens', status: 'completed'},
+  {id: 2, subject: 'Draft the mockup', status: 'completed'}]};
+const commands = ['frontend', 'tdd', 'compact'].map(name => ({name, kind: 'skill'}));
+const answers = {
+  [lobbyRoom.id]: (frame, reply) => {
+    if (frame.t === 'hello' || frame.t === 'lobby-refresh') reply(listing);
+  },
+  [sessionRoom.id]: (frame, reply) => {
+    if (frame.t !== 'hello') return;
+    reply({t: 'welcome', proto: 5, readOnly: false, workspace: 'ws', project: 'proj', lobby: true, recordCount: 1, commands});
+    reply({t: 'snapshot-chunk', records: [{id: 'u', kind: 'user', text: 'Hello'}], final: true});
+    reply({t: 'status', name: 'Feature work', busy: false, mode: 'edits', model: 'm', turnCount: 1});
+    reply(tasks);
+  },
+};
+
+async function open(browser, viewport) {
+  const context = await browser.newContext({viewport, hasTouch: viewport === PHONE});
+  const page = await context.newPage();
+  const keys = {};
+  for (const room of [lobbyRoom, sessionRoom]) {
+    keys[room.id] = await crypto.subtle.importKey('raw', room.secret.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+  page.push = {};
+  await context.routeWebSocket(/\/r\//, socket => {
+    const id = new URL(socket.url()).pathname.split('/').pop();
+    // Crypto completion order is not wire order; queue both directions.
+    let inbound = Promise.resolve(), outbound = Promise.resolve(), last = 0;
+    const send = frame => (outbound = outbound.then(async () => {
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const sealed = new Uint8Array(await crypto.subtle.encrypt(
+        {name: 'AES-GCM', iv: nonce}, keys[id], new TextEncoder().encode(JSON.stringify(frame))));
+      const envelope = new Uint8Array(16 + sealed.length);
+      envelope.set(nonce, 4);
+      envelope.set(sealed, 16);
+      socket.send(Buffer.from(envelope));
+    }));
+    page.push[id] = send;
+    send({t: 'challenge', challenge: 'c'});
+    socket.onMessage(message => {
+      if (typeof message === 'string') return;
+      inbound = inbound.then(async () => {
+        const {challenge, seq, nonce, ...frame} = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(
+          {name: 'AES-GCM', iv: message.subarray(4, 16)}, keys[id], message.subarray(16))));
+        if (challenge !== 'c' || !(seq > last)) return;
+        last = seq;
+        page.emit('host-frame', frame);
+        answers[id](frame, response => send({...response, nonce}));
+      });
+    });
+  });
+  return page;
+}
+const sent = (page, type) => page.waitForEvent('host-frame', {predicate: frame => frame.t === type, timeout: 3000});
+const rect = locator => locator.evaluate(node => {
+  const {top, bottom, left, width, height} = node.getBoundingClientRect();
+  return {top, bottom, left, width, height};
+});
+
+test('a phone lobby row opens its session; Rename, Delete and Refresh wait in menus', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    const rows = page.locator('#lobby-list > li');
+    await rows.nth(5).waitFor();
+    // Tabs and New share one line, and six sessions fit the first screen.
+    const tab = await rect(page.locator('#lobby-tab-sessions')), create = await rect(page.locator('#lobby-new'));
+    assert.ok(create.top < tab.bottom && tab.top < create.bottom, 'New sits beside the tabs');
+    assert.equal(await page.locator('#lobby-new').innerText(), '+ New');
+    assert.equal(await page.locator('#lobby-new').getAttribute('aria-label'), 'New session');
+    assert.equal(await page.locator('#lobby-refresh').isVisible(), false);
+    assert.ok((await rect(rows.nth(0))).top <= 112, 'the first row leads the page');
+    for (let index = 0; index < 6; index++) assert.ok((await rect(rows.nth(index))).height <= 88, `row ${index} is compact`);
+    assert.ok((await rect(rows.nth(5))).bottom <= PHONE.height, 'six sessions fit');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // Rename and Delete appear only from the row's menu, which a pushed listing leaves open.
+    const rename = rows.nth(1).getByRole('button', {name: 'Rename Phone audit'});
+    assert.equal(await rename.isVisible(), false);
+    await rows.nth(1).getByRole('button', {name: 'More actions for Phone audit'}).tap();
+    await rename.waitFor();
+    assert.ok((await rect(rename)).height >= 44);
+    await rows.nth(1).evaluate(node => { node.dataset.stale = ''; });
+    await page.push[lobbyRoom.id](listing);
+    await page.waitForFunction(() => !('stale' in document.querySelector('#lobby-list > li:nth-child(2)').dataset));
+    await rename.waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    const [deleted] = await Promise.all([
+      sent(page, 'delete-session'), rows.nth(1).getByRole('button', {name: 'Delete Phone audit'}).tap()]);
+    assert.equal(deleted.id, 's1');
+    assert.equal(await page.locator('.lobby-row-menu:popover-open').count(), 0, 'a chosen action closes the menu');
+    // The header's menu refreshes.
+    await page.locator('body > .topbar .head-more > summary').tap();
+    await Promise.all([
+      sent(page, 'lobby-refresh'), page.locator('.head-more-body').getByRole('button', {name: 'Refresh'}).tap()]);
+    // A tap on the row, here over its name, opens its session.
+    const [opened] = await Promise.all([sent(page, 'open-session'), rows.nth(2).tap({position: {x: 60, y: 20}})]);
+    assert.equal(opened.id, 's2');
+    await rows.nth(2).getByText('Opening…').waitFor();
+
+    // Wider, the row keeps its three buttons and the lobby its Refresh.
+    const wide = await open(browser, WIDE);
+    await wide.goto(lobbyRoom.link);
+    const row = wide.locator('#lobby-list > li').first();
+    await row.waitFor();
+    for (const name of ['Open', 'Rename', 'Delete']) {
+      assert.equal(await row.getByRole('button', {name: `${name} Release prep`, exact: true}).isVisible(), true, name);
+    }
+    assert.equal(await row.locator('.lobby-more').isVisible(), false);
+    assert.equal(await wide.locator('#lobby-refresh').isVisible(), true);
+    assert.equal(await wide.locator('#lobby-refresh-menu').isVisible(), false);
+    assert.equal(await wide.locator('#lobby-new').innerText(), '+ New session');
+  } finally { await browser.close(); }
+});
+
+test('In this room is an accordion on a phone and the plain sidebar when wide', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(sessionRoom.link);
+    await page.locator('#room-button').tap();
+    const open_ = () => page.evaluate(() => [...document.querySelectorAll('#session-box .dock-disclosure-body > details')]
+      .filter(node => node.open && !node.hidden).map(node => node.id));
+    await page.locator('#tasks-list .task').first().waitFor();
+    assert.deepEqual(await open_(), ['activity']);
+    // Closed sections say what they hold; completed tasks fold to a count.
+    assert.equal(await page.locator('#tasks-count').innerText(), '2/5 tasks');
+    assert.equal(await page.locator('#commands-summary').innerText(), '3 commands');
+    assert.equal(await page.locator('#tasks-list .task:visible').count(), 3);
+    const fold = page.getByRole('button', {name: '✓ 2 completed'});
+    await fold.tap();
+    assert.equal(await page.locator('#tasks-list .task:visible').count(), 5);
+    await fold.tap();
+    // The sheet ends at the screen's bottom edge and shows the whole room.
+    const sheet = await rect(page.locator('#session-box'));
+    assert.equal(sheet.bottom, PHONE.height);
+    assert.ok(sheet.top >= 16);
+    assert.ok(await page.locator('#session-box').evaluate(node => node.scrollHeight <= node.clientHeight), 'nothing is below the fold');
+    for (const summary of await page.locator('#session-box .dock-disclosure-body summary:visible').all()) {
+      assert.ok((await rect(summary)).height >= 44);
+    }
+    // Opening a section closes the one that was open.
+    await page.locator('#commands-box > summary').tap();
+    await page.waitForFunction(() => !document.getElementById('activity').open);
+    assert.deepEqual(await open_(), ['commands-box']);
+    await page.locator('#privacy-box > summary').tap();
+    await page.waitForFunction(() => !document.getElementById('commands-box').open);
+    assert.deepEqual(await open_(), ['privacy-box']);
+
+    const wide = await open(browser, WIDE);
+    await wide.goto(sessionRoom.link);
+    await wide.locator('#tasks-list .task').nth(4).waitFor();
+    assert.equal(await wide.locator('#tasks-list .task:visible').count(), 5);
+    assert.equal(await wide.locator('.task-fold').isVisible(), false);
+    assert.equal(await wide.locator('#tasks-count').isVisible(), false);
+    // Sections keep their own state, and Progress cannot be collapsed.
+    await wide.locator('#commands-box > summary').click();
+    await wide.evaluate(() => document.querySelector('#activity > summary').click());
+    await wide.waitForTimeout(100);
+    assert.deepEqual(await wide.evaluate(() => ['activity', 'commands-box'].map(id => document.getElementById(id).open)), [true, true]);
+  } finally { await browser.close(); }
+});
+
+test('phone sheets rise from the bottom inside the safe areas; Invite shows one level', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(sessionRoom.link);
+    await page.locator('#tasks-list .task').first().waitFor({state: 'attached'});
+    await page.addStyleTag({content: ':root{--safe-top:47px;--safe-bottom:34px}'});
+    await page.evaluate(() => {
+      window.copied = [];
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async text => window.copied.push(text)}});
+    });
+    await page.locator('body > .topbar .head-more > summary').tap();
+    await page.locator('#invite-button').tap();
+    const invite = page.locator('#invite');
+    const box = await rect(invite);
+    assert.deepEqual([box.left, box.width, box.bottom], [0, PHONE.width, PHONE.height]);
+    assert.equal(await invite.locator('.sheet-title').evaluate(node => getComputedStyle(node).fontSize), '17px');
+    assert.equal(await invite.locator('.sheet-form').evaluate(node => getComputedStyle(node).paddingLeft), '16px');
+    assert.equal(await invite.locator('.sheet-form').evaluate(node => getComputedStyle(node).paddingBottom), '48px');
+    // The least access leads; its code is on screen without scrolling.
+    const levels = invite.getByRole('group', {name: 'Access'}).getByRole('button');
+    assert.deepEqual(await levels.allInnerTexts(), ['View', 'Full', 'Owner']);
+    assert.deepEqual(await levels.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-pressed'))), ['true', 'false', 'false']);
+    assert.ok(await invite.evaluate(node => node.scrollHeight <= node.clientHeight));
+    assert.ok((await rect(invite.locator('#invite-qr svg'))).bottom <= PHONE.height);
+    const code = () => invite.locator('#invite-qr svg').evaluate(node => node.outerHTML);
+    const viewCode = await code();
+    await levels.nth(1).tap();
+    assert.notEqual(await code(), viewCode);
+    assert.match(await invite.locator('#invite-tiers .sheet-note').innerText(), /^Full: prompt, interrupt, answer\. Each link is a bearer credential/);
+    // One button copies the chosen level's link: the key and write token.
+    const copy = invite.getByRole('button', {name: /^Cop/});
+    assert.deepEqual(await copy.allInnerTexts(), ['Copy full link']);
+    await copy.tap();
+    assert.deepEqual(await page.evaluate(() => window.copied),
+                     [`${sessionRoom.link.split('#')[0]}#${sessionRoom.id}.${base64url(sessionRoom.secret.slice(0, 48))}`]);
+    assert.equal(await invite.getByRole('button', {name: 'Done'}).isVisible(), false);
+    await invite.getByRole('button', {name: 'Close'}).tap();
+    assert.equal(await invite.evaluate(node => node.open), false);
+    // A sheet taller than the screen stops below the status bar and scrolls.
+    await page.evaluate(() => {
+      const sheet = document.getElementById('rooms');
+      sheet.querySelector('.sheet-note').append(...Array.from({length: 60}, () => document.createElement('br')));
+      sheet.showModal();
+    });
+    const tall = await rect(page.locator('#rooms'));
+    assert.deepEqual([tall.top, tall.bottom], [47 + 16, PHONE.height]);
+    await page.locator('#rooms').evaluate(node => { node.scrollTop = 400; });
+    const close = await rect(page.locator('#rooms .sheet-close'));
+    assert.ok(close.top >= tall.top && close.bottom <= tall.top + 60, 'the close control stays in reach');
+    assert.ok(close.width >= 44 && close.height >= 44);
+
+    // Wider, sheets stay centered dialogs and Invite lists every level.
+    const wide = await open(browser, WIDE);
+    await wide.goto(sessionRoom.link);
+    await wide.locator('#invite-button').click();
+    const dialog = await rect(wide.locator('#invite'));
+    assert.ok(dialog.left > 300 && dialog.bottom < WIDE.height && dialog.width <= 540);
+    assert.equal(await wide.locator('#invite .sheet-close').isVisible(), false);
+    assert.equal(await wide.locator('#invite .invite-tier').count(), 3);
+    assert.equal(await wide.locator('#invite-qr').isVisible(), false, 'a code shows only when asked for');
+    assert.equal(await wide.locator('#invite').getByRole('button', {name: 'Done'}).isVisible(), true);
+  } finally { await browser.close(); }
+});

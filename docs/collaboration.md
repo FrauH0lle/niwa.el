@@ -292,8 +292,11 @@ therefore involves neither the host nor the relay -- the Invite sheet
 builds the links in the page and copies them, or shows one as a QR code
 for a phone's camera. A code shows only when its tier's **QR code** button
 is pressed, because a code on screen hands its access to any camera that
-sees it. That is also why the tiers are a prefix chain rather than three
-unrelated tokens.
+sees it. On a phone (640px or narrower) the sheet holds one level at a time:
+a level picker, that level's code, and one button copying its link. It opens
+on the least access the holder can give, so the code on screen never offers
+more than was chosen. That is also why the tiers are a prefix chain rather
+than three unrelated tokens.
 
 The room header and the tab title name the shared session. The host's
 `status` frame carries the session's display name, which a joining guest
@@ -422,7 +425,12 @@ the navigation becomes a drawer opened by the header's **In this room**
 button. At smaller widths and increased browser zoom, it becomes
 a disclosure above the composer. On a phone (640px or narrower) that disclosure
 is one row with its counts, and it opens as a sheet over the room, closed by ×
-or a tap outside it. On a phone shorter than 700px, such as an iPhone mini in
+or a tap outside it. The sheet is an accordion: Progress leads and starts
+open, opening a section closes the others, closed sections show their counts,
+and completed tasks fold into one row that expands them. Every dialog is a
+bottom sheet there too, kept inside the screen and its safe areas, with a
+close control in its corner that stands in for a lone Done button.
+On a phone shorter than 700px, such as an iPhone mini in
 Safari, the row leaves the dock for an **In this room** button in the header,
 and the status line under the composer hides while it only says that the room
 is connected. The composer starts at one line, grows with its message up to
@@ -853,6 +861,12 @@ the session ID and room. Renaming a saved, closed session restores it into Emacs
 first, with the same lock checks and no-prompt rules as Open; it does not share
 the session. It refreshes all connected lobby listings, including when Emacs or
 a room's Settings performs the rename. Delete asks for confirmation first.
+On a phone (640px or narrower) a row is three lines (name, facts with any
+wake-up, preview) and a tap on it opens the session; Rename and Delete wait
+behind the row's ⋯ menu, Refresh moves to the header's ⋯ menu, and the tabs
+share a line with the shown tab's action. One line is kept for live patches:
+a late-delivery notice takes the preview's place, so a row never changes
+height under a finger.
 The lobby stores itself in the browser's room list, marked as the lobby, so
 every room it opens leads back to it
 ([navigation and history](#navigation-and-history)). An **Artifacts** tab beside

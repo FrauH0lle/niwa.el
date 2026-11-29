@@ -1231,7 +1231,8 @@ async function main() {
                'session-box', 'session-summary',
                'pending-schedules-button', 'pending-schedules', 'pending-wake-ups-list',
                'pending-workspace', 'pending-workspace-list',
-               'tasks-list', 'background-work', 'background-summary', 'background-collapse', 'background-list', 'background-more',
+               'tasks-list', 'tasks-count', 'editing-count', 'privacy-box',
+               'background-work', 'background-summary', 'background-collapse', 'background-list', 'background-more',
                'new-session-button', 'new-session', 'new-session-form', 'rewind-confirm', 'rewind-confirm-note',
                'new-session-result', 'new-session-name',
                'new-session-prompt', 'new-session-model',
@@ -2169,11 +2170,28 @@ async function main() {
   assert.equal(nodes['session-box'].hidden, false);
   assert.match(textOf(nodes['session-summary']), /1\/4 tasks/);
   assert.match(textOf(nodes['session-summary']), /1 omitted/);
-  assert.equal(nodes['tasks-list'].children.length, 3);
+  // The closed Progress section of the phone sheet carries the same count.
+  assert.equal(textOf(nodes['tasks-count']), '1/4 tasks · 1 omitted');
+  assert.equal(nodes['tasks-list'].children.length, 4);
   assert.match(textOf(nodes['tasks-list'].children[0]), /Fix propagation/);
   assert.match(textOf(nodes['tasks-list'].children[0]), /\/root\/worker-1/);
   assert.match(textOf(nodes['tasks-list'].children[1]), /blocked by #2/);
-  assert.match(textOf(nodes['tasks-list'].children[2]), /Trace the grant/);
+  // Completed tasks follow a row that folds them to a count on a phone;
+  // unfolding them survives the next task update.
+  const taskFold = () => nodes['tasks-list'].children[2];
+  assert.equal(taskFold().className, 'task-fold');
+  assert.equal(textOf(taskFold()), '✓ 1 completed');
+  assert.equal(taskFold().children[0].attributes['aria-expanded'], 'false');
+  assert.match(textOf(nodes['tasks-list'].children[3]), /Trace the grant/);
+  assert.equal(nodes['tasks-list'].children[3].className, 'task completed');
+  taskFold().children[0].dispatch('click');
+  assert.equal(taskFold().children[0].attributes['aria-expanded'], 'true');
+  await deliver({t: 'tasks', total: 2, completed: 1, omitted: 0, omittedActive: 0, tasks: [
+    {id: 3, subject: 'Regression test', status: 'pending'},
+    {id: 1, subject: 'Trace the grant', status: 'completed'},
+  ]});
+  assert.equal(nodes['tasks-list'].children[1].children[0].attributes['aria-expanded'], 'true');
+  nodes['tasks-list'].children[1].children[0].dispatch('click');
   // An omitted active task remains conspicuous even with no visible rows.
   await deliver({t: 'tasks', total: 1, completed: 0, omitted: 1,
     omittedActive: 1, tasks: []});

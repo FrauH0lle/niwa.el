@@ -40,6 +40,8 @@
     const uploadButton = document.getElementById('files-upload');
     const createButtons = document.getElementById('lobby-store-create');
     const refresh = document.getElementById('lobby-refresh');
+    const menuRefresh = document.getElementById('lobby-refresh-menu');
+    const phone = window.matchMedia?.('(max-width:640px)');
 
     let active = false;
     let tab = 'sessions';
@@ -51,6 +53,8 @@
     // How many browsers are in each live session, by session id.
     let here = new Map();
     let shown = [];
+    // The row menu open on a phone, kept open across pushed listings.
+    let shownMenu = null;
 
     // The header already names the project, and the tabs, when shown,
     // stand in for this heading on screen; it labels the section for
@@ -88,6 +92,11 @@
       if (tab === 'files') files.refresh();
       else if (tab === 'artifacts') store.refresh();
       else send({t: 'lobby-refresh'});
+    }
+
+    // On a phone Refresh sits in the header's ⋯ menu, not the lobby's head.
+    function placeRefresh() {
+      if (menuRefresh) menuRefresh.hidden = !(active && phone?.matches);
     }
 
     function open(row, button) {
@@ -141,18 +150,23 @@
       if (row.shared === true) meta.push('shared');
       else if (row.live === true) meta.push('open in Emacs');
       if (here.get(row.id)) meta.push(`${here.get(row.id)} here`);
-      main.append(el('span', 'lobby-meta', meta.filter(Boolean).join(' · ')));
+      // One line on a phone, the wake-up after the meta; grid rows when wider.
+      const facts = el('span', 'lobby-facts');
+      facts.append(el('span', 'lobby-meta', meta.filter(Boolean).join(' · ')));
+      main.append(facts);
       if (state.writable) {
         const wakeUp = el('span', 'lobby-meta lobby-wake-up');
         const lateDelivery = el('span', 'lobby-meta lobby-late-delivery');
         renderWakeUp(wakeUp, row.wakeUp);
         renderLateDelivery(lateDelivery, row.lateDelivery);
-        main.append(wakeUp, lateDelivery);
+        facts.append(wakeUp);
+        main.append(lateDelivery);
       }
       if (row.preview) main.append(el('p', 'lobby-preview', row.preview));
       item.append(main);
       if (state.writable) {
-        const button = el('button', 'btn quiet', 'Open');
+        // On a phone this button covers the row: a tap on the row opens it.
+        const button = el('button', 'btn quiet lobby-open', 'Open');
         button.type = 'button';
         button.setAttribute('aria-label', `Open ${row.name || 'session'}`);
         button.addEventListener('click', () => open(row, button));
@@ -171,14 +185,39 @@
           rename.disabled = true;
           send({t: 'rename-session', reqId, id: row.id, name: name.trim()});
         });
-        item.append(rename);
         restorePending(renaming, row.id, rename);
         const button = el('button', 'btn quiet danger', 'Delete');
         button.type = 'button';
         button.setAttribute('aria-label', `Delete ${row.name || 'session'}`);
         button.addEventListener('click', () => remove(row, button));
         restorePending(deleting, row.id, button);
-        item.append(button);
+        // Rename and Delete lie in the row, and on a phone behind its ⋯ as
+        // a popover placed beside it (viewer-sheets.css).
+        const more = el('button', 'btn quiet lobby-more', '⋯');
+        more.type = 'button';
+        more.setAttribute('aria-label', `More actions for ${row.name || 'session'}`);
+        const menu = el('span', 'lobby-row-menu');
+        menu.popover = 'auto';
+        more.popoverTargetElement = menu;
+        menu.addEventListener('beforetoggle', event => {
+          if (event.newState !== 'open') {
+            if (shownMenu === menu) shownMenu = null;
+            return;
+          }
+          shownMenu = menu;
+          const at = more.getBoundingClientRect?.();
+          if (!at) return;
+          // Below the trigger, or above it in the window's lower half.
+          const below = at.bottom < window.innerHeight / 2;
+          menu.style.top = below ? `${at.bottom + 4}px` : 'auto';
+          menu.style.bottom = below ? 'auto' : `${window.innerHeight - at.top + 4}px`;
+          menu.style.right = `${document.documentElement.clientWidth - at.right}px`;
+        });
+        menu.addEventListener('click', () => {
+          if (menu.matches?.(':popover-open')) menu.hidePopover();
+        });
+        menu.append(rename, button);
+        item.append(more, menu);
       }
       return item;
     }
@@ -227,18 +266,20 @@
     // A pushed listing must not drop keyboard focus or scroll a phone to the new button.
     function showRows(target, rows, render) {
       const focused = document.activeElement;
-      const row = focused?.parentElement;
+      const row = focused?.closest?.('li');
       const retain = row?.parentElement === target;
-      const index = retain ? Array.from(row.children).indexOf(focused) : -1;
+      const index = retain ? Array.from(row.querySelectorAll('button')).indexOf(focused) : -1;
+      const menuRow = shownMenu?.parentElement;
+      const reopen = menuRow?.parentElement === target ? menuRow.dataset.id : null;
       target.replaceChildren(...rows.map(data => {
         const item = render(data);
         item.dataset.id = data.id;
         return item;
       }));
-      if (retain) {
-        const replacement = Array.from(target.children).find(item => item.dataset.id === row.dataset.id);
-        replacement?.children[index]?.focus({preventScroll: true});
-      }
+      const replacing = id => Array.from(target.children).find(item => item.dataset.id === id);
+      // An open row menu opens again on its new row, before focus returns to it.
+      if (reopen) replacing(reopen)?.querySelector('.lobby-row-menu')?.showPopover();
+      if (retain) replacing(row.dataset.id)?.querySelectorAll('button')[index]?.focus({preventScroll: true});
     }
 
     function show(frame) {
@@ -249,6 +290,7 @@
         // The lobby is the way back from every room it opens, so it is
         // kept where those rooms list the others.
         sessions.rememberCurrent(`Lobby · ${frame.project || 'project'}`, true);
+        placeRefresh();
         const wanted = initialTab();
         if (wanted && wanted !== tab) select(wanted);
       }
@@ -330,6 +372,8 @@
       sessions.openNewSession('Starts a separate session in this project.');
     });
     refresh.addEventListener('click', reload);
+    menuRefresh?.addEventListener('click', reload);
+    phone?.addEventListener('change', placeRefresh);
     sessionsTab.addEventListener('click', () => select('sessions'));
     artifactsTab.addEventListener('click', () => select('artifacts'));
     filesTab.addEventListener('click', () => select('files'));

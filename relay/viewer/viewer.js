@@ -238,6 +238,9 @@
     sessionSummary.dataset.warning =
       Object.values(summaryWarnings).some(Boolean) ? 'true' : 'false';
     document.getElementById('activity').hidden = !summaryParts.agents && !summaryParts.tasks;
+    // The phone sheet's closed sections say what they hold.
+    if (key === 'tasks') document.getElementById('tasks-count').textContent = text || '';
+    if (key === 'editing') document.getElementById('editing-count').textContent = parseInt(text, 10) || '';
   }
   function plural(count, noun) {
     return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -1981,12 +1984,41 @@
   // screen opens it, and a tap outside closes it.
   const phone = window.matchMedia('(max-width:640px)');
   roomButton?.addEventListener('click', () => { sessionBox.open = !sessionBox.open; });
+  // The sheet is an accordion: Progress leads, and opening a section closes
+  // the others. Wider windows keep every section's own state, and Progress
+  // stays open there as the plain list it was.
+  const sections = ['activity', 'artifacts-box', 'editing-box', 'commands-box', 'privacy-box']
+    .map(id => document.getElementById(id));
+  const [progress, artifactsBox, editingBox] = sections;
+  const keepOne = keep => sections.forEach(section => { section.open = section === keep; });
+  const arrange = () => {
+    if (phone.matches) keepOne(progress);
+    else [progress, artifactsBox, editingBox].forEach(section => { section.open = true; });
+  };
+  sections.forEach(section => section.addEventListener('toggle', () => {
+    if (phone.matches && section.open) keepOne(section);
+    else if (section === progress && !phone.matches) section.open = true;
+  }));
+  phone.addEventListener('change', arrange);
+  if (phone.matches) arrange();
   sessionBox.addEventListener('toggle', () => {
     roomButton?.setAttribute('aria-expanded', String(sessionBox.open));
+    // An opened sheet shows something: the first section with content.
+    if (phone.matches && sessionBox.open && !sections.some(section => section.open && !section.hidden)) {
+      keepOne(sections.find(section => !section.hidden));
+    }
   });
   document.addEventListener('pointerdown', event => {
     if (phone.matches && sessionBox.open && !sessionBox.contains(event.target)
         && !roomButton?.contains(event.target)) sessionBox.open = false;
+  });
+  // Every sheet closes from its corner on a phone, where it is a bottom sheet.
+  document.querySelectorAll('dialog.sheet > form').forEach(form => {
+    const close = el('button', 'sheet-close', '×');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close');
+    close.addEventListener('click', () => form.parentElement.close('cancel'));
+    form.prepend(close);
   });
   skillSearch.addEventListener('input', renderSkillChips);
   initSettings();

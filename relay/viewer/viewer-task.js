@@ -6,6 +6,8 @@
 
   function create({el, summarize}) {
     const list = document.getElementById('tasks-list');
+    // Whether the phone sheet shows its completed tasks, across updates.
+    let doneShown = false;
 
     function show(frame) {
       const valid = frame && frame.t === 'tasks'
@@ -48,8 +50,13 @@
       }
       if (total === 0) return;
       if (!list) return;
+      let fold = null;
       tasks.forEach(task => {
         const status = task.status;
+        if (status === 'completed' && !fold) {
+          fold = foldRow(tasks.filter(each => each.status === 'completed').length);
+          list.append(fold);
+        }
         const item = el('li', `task ${status}`);
         const glyph = el('span', 'task-st', GLYPH[status]);
         glyph.setAttribute('aria-label', status);
@@ -65,6 +72,25 @@
         if (task.note) item.append(el('span', 'task-note', task.note));
         list.append(item);
       });
+    }
+
+    // On a phone the completed tasks, which come last, fold to this row
+    // (viewer-sheets.css); wider windows list them and hide the row.
+    function foldRow(count) {
+      const row = el('li', 'task-fold');
+      const toggle = el('button', '', `✓ ${count} completed`);
+      toggle.type = 'button';
+      const apply = () => {
+        list.toggleAttribute?.('data-done', doneShown);
+        toggle.setAttribute('aria-expanded', String(doneShown));
+      };
+      toggle.addEventListener('click', () => {
+        doneShown = !doneShown;
+        apply();
+      });
+      apply();
+      row.append(toggle);
+      return row;
     }
 
     return Object.freeze({show});

@@ -6,8 +6,9 @@
    room-wide controls, such as the Appearance menu. The header never wraps:
    actions that leave the heading too little room, or cut off its title while
    it holds less than half the header, fold into the head's ⋯ menu, lowest
-   data-fold first and the rightmost among equals; .keep actions, such as
-   presence, never fold. While a full-screen panel is open, the body carries
+   data-fold first and the rightmost among equals; data-fold="0" actions live
+   in the menu at any width, and .keep actions, such as presence, never fold.
+   While a full-screen panel is open, the body carries
    data-panel-open for the dock's styles. A body:has(...) rule would make
    every transcript change restyle the whole page. */
 (() => {
@@ -102,7 +103,7 @@
       const queue = placed.slice()
         .sort((a, b) => fold(a) - fold(b) || order(b) - order(a));
       const folded = [];
-      while (queue.length && cramped()) {
+      while (queue.length && (fold(queue[0]) === 0 || cramped())) {
         const node = queue.shift();
         folded.push(node);
         body.append(node);
