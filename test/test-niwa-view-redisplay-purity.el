@@ -27,8 +27,12 @@
 (require 'niwa-instruction-registry)
 (require 'niwa-note-frame)
 (require 'niwa-notes)
+(require 'niwa-utilities)
 (require 'niwa-view-agent)
+(require 'niwa-view-animation)
+(require 'niwa-view-composer)
 (require 'niwa-view-pair)
+(require 'niwa-view-viewport)
 
 (defconst test-niwa-redisplay-purity--root
   (file-name-directory
@@ -270,6 +274,113 @@ selected, BUFFER current, and a signal shows nothing."
         ;; Every placed producer was found by the scan and formatted.
         (should (equal (sort (mapcar #'car places) #'string<)
                        (sort (delete-dups formatted) #'string<)))))))
+
+(niwa-deftest niwa-composer-note-transcript-end
+  (:doc "the dock's noted end answer is reused until an input changes")
+  ,test
+  (test)
+
+  :doc "unchanged runs and animation frames reuse the answer; changes probe once"
+  (let ((niwa-view-composer-graphical--allow-batch t)
+        (probes 0)
+        (original (symbol-function 'niwa-view-transcript-end-visible-p)))
+    (niwa-view-composer-graphical--with-chat
+      (let* ((transcript (niwa-view-transcript-window (selected-window)))
+             (note (lambda (count)
+                     ;; COUNT pre-redisplay runs; return the probes they took.
+                     (let ((before probes))
+                       (dotimes (_ count)
+                         (with-current-buffer view-buf
+                           (niwa-composer-note-transcript-end transcript)))
+                       (- probes before))))
+             (inhibit-read-only t))
+        (should transcript)
+        (niwa-view-test--insert-data
+         data-buf (apply #'concat (make-list 40 "Another response line.\n"))
+         'response)
+        (with-current-buffer view-buf (niwa-view--full-rerender))
+        (set-window-start transcript (with-current-buffer view-buf (point-min)) t)
+        (cl-letf (((symbol-function 'niwa-view-transcript-end-visible-p)
+                   (lambda (window) (cl-incf probes) (funcall original window))))
+          (should (= 1 (funcall note 1)))
+          (should (= 0 (funcall note 10)))
+          ;; Animation frames, including one at the window start where the
+          ;; overlay walk begins, rewrite only a display property.
+          (dotimes (frame 10)
+            (with-current-buffer view-buf
+              (niwa-view--put-decorative-display
+               (point-min) (1+ (point-min)) (format "%d" frame)))
+            (should (= 0 (funcall note 1))))
+          (pcase-dolist
+              (`(,label . ,change)
+               `((scroll . ,(lambda ()
+                              (set-window-start
+                               transcript
+                               (with-current-buffer view-buf
+                                 (save-excursion (goto-char (point-min))
+                                                 (forward-line 2) (point)))
+                               t)))
+                 (content . ,(lambda ()
+                               (with-current-buffer view-buf
+                                 (save-excursion (goto-char (point-max))
+                                                 (insert "x")))))
+                 (layout . ,(lambda ()
+                              (with-current-buffer view-buf
+                                (text-scale-increase 1))))
+                 (overlay . ,(lambda ()
+                               (with-current-buffer view-buf
+                                 (let ((start (window-start transcript)))
+                                   (overlay-put (make-overlay start (+ start 5))
+                                                'invisible t)))))
+                 (overlay-property
+                  . ,(lambda ()
+                       (with-current-buffer view-buf
+                         (dolist (overlay (overlays-in (point-min) (point-max)))
+                           (when (overlay-get overlay 'invisible)
+                             (overlay-put overlay 'invisible nil))))))
+                 (invisibility . ,(lambda ()
+                                    (with-current-buffer view-buf
+                                      (add-to-invisibility-spec
+                                       'test-niwa-redisplay-purity))))))
+            (funcall change)
+            (should (equal (list label 1) (list label (funcall note 1))))
+            (should (equal (list label 0) (list label (funcall note 5)))))))))
+
+  :doc "a reused answer allocates nothing once compiled"
+  (let ((niwa-view-composer-graphical--allow-batch t))
+    (niwa-view-composer-graphical--with-chat
+      (let ((transcript (niwa-view-transcript-window (selected-window))))
+        (should transcript)
+        ;; Tests load sources, whose interpreter allocates on its own; the
+        ;; package runs compiled.  Compile the reuse path for this case.
+        (cl-letf* ((compile (lambda (function)
+                              (byte-compile (symbol-function function))))
+                   ((symbol-function 'niwa-composer-note-transcript-end)
+                    (funcall compile 'niwa-composer-note-transcript-end))
+                   ((symbol-function 'niwa-composer--transcript-end-noted-p)
+                    (funcall compile 'niwa-composer--transcript-end-noted-p))
+                   ((symbol-function 'niwa-composer--overlay-state)
+                    (funcall compile 'niwa-composer--overlay-state))
+                   ((symbol-function 'niwa--window-text-layout-matches-p)
+                    (funcall compile 'niwa--window-text-layout-matches-p))
+                   ((symbol-function 'niwa-view--content-tick)
+                    (funcall compile 'niwa-view--content-tick))
+                   ((symbol-function 'niwa-view-transcript-tail)
+                    (funcall compile 'niwa-view-transcript-tail))
+                   ((symbol-function 'niwa-view-transcript-tail-marker)
+                    (funcall compile 'niwa-view-transcript-tail-marker))
+                   (run (byte-compile
+                         (lambda (window count)
+                           (dotimes (_ count)
+                             (niwa-composer-note-transcript-end window)))))
+                   (cost (lambda (count)
+                           (with-current-buffer view-buf
+                             (let ((before (memory-use-counts)))
+                               (funcall run transcript count)
+                               (cl-mapcar #'- (memory-use-counts) before))))))
+          (funcall run transcript 1)
+          ;; Reading the counters allocates the same with 0 or 100 runs.
+          (should (equal (funcall cost 0) (funcall cost 100))))))))
 
 (provide 'test-niwa-view-redisplay-purity)
 ;;; test-niwa-view-redisplay-purity.el ends here

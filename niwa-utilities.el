@@ -1100,6 +1100,25 @@ key already covers."
         display-line-numbers tab-width
         (window-body-width window t) (window-body-height window t)))
 
+(defun niwa--window-text-layout-matches-p (layout window)
+  "Return non-nil when LAYOUT still describes WINDOW's text layout.
+LAYOUT is an earlier `niwa--window-text-layout' result.  Compare without
+building a new list, for keys checked before every redisplay.  Keep the
+fields in the order that function lists them."
+  (let ((frame (window-frame window)))
+    (and (equal (nth 0 layout) face-remapping-alist)
+         (equal (nth 1 layout) line-spacing)
+         (eql (nth 2 layout) (frame-char-width frame))
+         (eql (nth 3 layout) (frame-char-height frame))
+         (eq (nth 4 layout) truncate-lines)
+         (eq (nth 5 layout) word-wrap)
+         (eql (nth 6 layout) truncate-partial-width-windows)
+         (eq (nth 7 layout) display-line-numbers)
+         (eql (nth 8 layout) tab-width)
+         (eql (nth 9 layout) (window-body-width window t))
+         (eql (nth 10 layout) (window-body-height window t))
+         (null (nthcdr 11 layout)))))
+
 (defvar niwa--coalesced-timers nil
   "Timers whose due callbacks share a host wakeup.")
 (defvar niwa--coalesced-timer nil

@@ -288,6 +288,9 @@
 		  "niwa-view-audit"
 		  (event original submitted decision))
 
+;; `niwa-view-animation'
+(declare-function niwa-view--content-tick "niwa-view-animation" ())
+
 ;; `niwa-view-disclosure'
 (declare-function niwa-view-disclosure-source-range
                   "niwa-view-disclosure" (data-buffer start end))
@@ -581,23 +584,83 @@ the window start; edits below it cannot change the count."
     (when (> (window-start window) beg)
       (set-window-parameter window 'niwa-composer-hidden nil))))
 
+(defun niwa-composer--overlay-state (window)
+  "Return a fixnum summarizing overlays that can move WINDOW's buffer end.
+Overlay edits leave the buffer's ticks alone, so walk the overlay
+boundaries from the window start and fold in each position and the
+overlay-supplied properties that hide, insert or resize text there.  A
+value that is the text property's own is left to the content tick, which
+discounts animation frames.  Fixnum arithmetic keeps this free of
+allocation.  Strings on zero-length overlays are not seen, only their
+positions."
+  (let ((pos (window-start window))
+        (end (point-max))
+        (hash 0))
+    (while (< pos end)
+      (dolist (property '(invisible display before-string after-string
+                                    face line-height))
+        (let ((value (get-char-property pos property window)))
+          (unless (eq value (get-text-property pos property))
+            (setq hash (logand (+ (* hash 31) (logand (sxhash-eq value) #x3fffffff))
+                               #x3fffffff)))))
+      (setq pos (next-overlay-change pos)
+            hash (logand (+ (* hash 31) pos) #x3fffffff)))
+    hash))
+
+(defun niwa-composer--transcript-end-noted-p (noted window)
+  "Return non-nil when NOTED still answers for WINDOW and its current buffer.
+NOTED is the vector `niwa-composer-note-transcript-end' stores.  The
+comparison allocates nothing, so unchanged redisplays and animation
+frames cost no probe."
+  (and (vectorp noted)
+       (eq (aref noted 0) (current-buffer))
+       (eql (aref noted 1) (niwa-view--content-tick))
+       (eql (aref noted 3) (window-start window))
+       (eql (aref noted 4) (window-hscroll window))
+       (eql (aref noted 5) (window-vscroll window t))
+       (eql (aref noted 6) (point-max))
+       (eql (aref noted 7) (niwa-view-transcript-tail))
+       (equal (aref noted 2) buffer-invisibility-spec)
+       (niwa--window-text-layout-matches-p (aref noted 8) window)
+       (eql (aref noted 9) (niwa-composer--overlay-state window))))
+
 (defun niwa-composer-note-transcript-end (window)
   "Note whether transcript WINDOW shows its end, for its dock's header.
 Run before redisplay and after a scroll.  The header must not measure:
 `pos-visible-in-window-p' formats the window's header lines, and doing that
-while Emacs draws them can leave a header blank."
-  (when (and (window-live-p window) (niwa-view-composer-window window))
-    (set-window-parameter window 'niwa-composer-transcript-end
-                          (cons (window-buffer window)
-                                (niwa-view-transcript-end-visible-p window)))))
+while Emacs draws them can leave a header blank.  The answer is reused
+until an input of the end's position changes: the content, invisibility,
+start, scrolling, text layout or overlays."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
+        (unless (or (niwa-composer--transcript-end-noted-p noted window)
+                    (not (niwa-view-composer-window window)))
+          (let ((key (if (and (vectorp noted) (= (length noted) 11))
+                         noted
+                       (make-vector 11 nil))))
+            (aset key 10 (niwa-view-transcript-end-visible-p window))
+            (aset key 0 (current-buffer))
+            (aset key 1 (niwa-view--content-tick))
+            (aset key 2 (if (consp buffer-invisibility-spec)
+                            (copy-sequence buffer-invisibility-spec)
+                          buffer-invisibility-spec))
+            (aset key 3 (window-start window))
+            (aset key 4 (window-hscroll window))
+            (aset key 5 (window-vscroll window t))
+            (aset key 6 (point-max))
+            (aset key 7 (niwa-view-transcript-tail))
+            (aset key 8 (niwa--window-text-layout window))
+            (aset key 9 (niwa-composer--overlay-state window))
+            (set-window-parameter window 'niwa-composer-transcript-end key)))))))
 
 (defun niwa-composer--transcript-end-visible-p (window)
   "Return WINDOW's end visibility from `niwa-composer-note-transcript-end'.
 Before the first note, or for a buffer the window no longer shows, the
 end counts as visible, so the header offers no jump."
   (let ((noted (window-parameter window 'niwa-composer-transcript-end)))
-    (if (eq (car-safe noted) (window-buffer window))
-        (cdr noted)
+    (if (and (vectorp noted) (eq (aref noted 0) (window-buffer window)))
+        (aref noted 10)
       t)))
 
 (defun niwa-composer--top-line ()

@@ -1052,6 +1052,32 @@ every byte and error.  Other files are read normally."
           (should-not (equal layout (niwa--window-text-layout window)))
           (setq layout (niwa--window-text-layout window)))))))
 
+(niwa-deftest niwa--window-text-layout-matches-p
+  (:doc "Agrees with comparing a fresh layout, field by field.")
+  (save-window-excursion
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (let* ((window (selected-window))
+             (layout (niwa--window-text-layout window)))
+        (insert "text")
+        (should (niwa--window-text-layout-matches-p layout window))
+        ;; A layout of another shape never matches.
+        (should-not (niwa--window-text-layout-matches-p (butlast layout) window))
+        (should-not (niwa--window-text-layout-matches-p
+                     (append layout '(extra)) window))
+        (dolist (change (list (lambda () (setq-local truncate-lines t))
+                              (lambda () (setq-local word-wrap t))
+                              (lambda () (setq-local line-spacing 2))
+                              (lambda () (setq-local tab-width 4))
+                              (lambda () (setq-local display-line-numbers t))
+                              (lambda () (text-scale-set 1))
+                              ;; Rescaling edits the remapping list in place.
+                              (lambda () (text-scale-set 2))))
+          (funcall change)
+          (should-not (niwa--window-text-layout-matches-p layout window))
+          (setq layout (niwa--window-text-layout window))
+          (should (niwa--window-text-layout-matches-p layout window)))))))
+
 (niwa-deftest niwa--timer-pending-p ()
   ,test
   (test)
