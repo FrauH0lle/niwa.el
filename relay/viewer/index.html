@@ -19,6 +19,7 @@
     <link rel="stylesheet" href="/viewer-artifact.css">
     <link rel="stylesheet" href="/viewer-discussions.css">
     <link rel="stylesheet" href="/viewer-task.css">
+    <link rel="stylesheet" href="/viewer-dock.css">
     <link rel="stylesheet" href="/viewer-room.css">
     <link rel="stylesheet" href="/viewer-sheets.css">
     <link rel="manifest" href="/manifest.json">
@@ -182,12 +183,36 @@
         <button id="live-button" class="live-button" type="button" hidden
                 title="Jump to latest" aria-label="Jump to latest"><span aria-hidden="true">↓</span></button>
       </div>
-      <section id="background-work" class="background-work" hidden aria-label="Background work">
-        <header><span id="background-summary">Background work</span>
-          <button id="background-collapse" type="button" aria-label="Collapse background work" aria-expanded="true">−</button></header>
-        <ul id="background-list"></ul>
-        <button id="background-more" class="btn quiet" type="button" hidden>Show all</button>
-      </section>
+      <!-- A phone opens this as the Activity sheet from the status line;
+           a wider window shows the background work in the dock itself. -->
+      <div id="activity-sheet" class="activity-sheet">
+        <div id="activity-scrim" class="activity-scrim"></div>
+        <div class="activity-panel" aria-labelledby="activity-title">
+          <header class="activity-head"><h2 id="activity-title">Activity</h2>
+            <button id="activity-close" type="button" aria-label="Close activity">×</button></header>
+          <h3 class="activity-label activity-running">Running</h3>
+          <section id="background-work" class="background-work" hidden aria-label="Background work">
+            <header><span id="background-summary">Background work</span>
+              <button id="background-collapse" type="button" aria-label="Collapse background work" aria-expanded="true">−</button></header>
+            <ul id="background-list"></ul>
+            <button id="background-more" class="btn quiet" type="button" hidden>Show all</button>
+          </section>
+          <section id="activity-queue" hidden aria-labelledby="activity-queue-title">
+            <h3 id="activity-queue-title" class="activity-label">Queued</h3>
+            <p id="activity-queue-note" class="activity-note" hidden></p>
+            <ul id="activity-queue-list" class="activity-list"></ul>
+          </section>
+          <section id="activity-later" hidden aria-labelledby="activity-later-title">
+            <h3 id="activity-later-title" class="activity-label">Scheduled and goal</h3>
+            <ul class="activity-list">
+              <li hidden><div id="activity-late" class="activity-row"><span class="activity-glyph" aria-hidden="true">!</span><small></small><span class="activity-text"></span></div></li>
+              <li hidden><button id="activity-schedules" class="activity-row" type="button" aria-haspopup="dialog" aria-controls="pending-schedules"><span class="activity-glyph" aria-hidden="true">◷</span><small></small><span class="activity-text"></span><span class="status-chev" aria-hidden="true">›</span></button></li>
+              <li hidden><button id="activity-goal" class="activity-row" type="button" aria-haspopup="dialog" aria-controls="goal-sheet"><span class="activity-glyph" aria-hidden="true">◎</span><small></small><span class="activity-text"></span><span class="status-chev" aria-hidden="true">›</span></button></li>
+            </ul>
+          </section>
+          <p id="activity-empty" class="activity-note">Nothing is running or waiting.</p>
+        </div>
+      </div>
       <details id="session-box" class="dock-disclosure" hidden
                aria-label="Session menu: commands, sub-agents, tasks, artifacts, rooms">
         <summary><span class="sidebar-title">In this room</span><span id="session-summary">Session</span></summary>
@@ -257,6 +282,10 @@
       <form id="composer" class="composer" autocomplete="off" hidden>
         <p id="queue-state" class="queue-state" role="status" hidden></p>
         <p id="composer-scope" class="composer-scope" hidden></p>
+        <button id="composer-more" class="composer-more" type="button" aria-haspopup="menu"
+                aria-expanded="false" aria-controls="composer-menu"
+                aria-label="Attach, skills, identity and editor" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <div id="composer-menu" class="composer-menu" role="menu" hidden></div>
         <div class="composer-field">
           <label class="composer-label" for="composer-input">Message the room</label>
           <textarea id="composer-input" class="composer-input" rows="1"
@@ -489,6 +518,8 @@
         </p>
         <button id="pending-schedules-button" class="ml ml-link" type="button" hidden
                 aria-haspopup="dialog" aria-controls="pending-schedules"></button>
+        <button id="status-session" class="status-half" type="button" disabled></button>
+        <button id="status-activity" class="status-half status-activity" type="button" hidden></button>
       </div>
 
     </div>

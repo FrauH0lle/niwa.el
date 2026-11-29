@@ -357,13 +357,14 @@ body[data-editor-docked] .room-button { display:grid; }
 .presence-more { color:var(--ink); background:var(--surface-2); }
 
 /* A short phone, such as an iPhone mini in Safari, keeps its rows for the
-   conversation: In this room opens from the header, and a connected status
-   line with nothing else to say gives way. A docked item shows the button too. */
+   conversation: In this room opens from the header, and a lobby's connected
+   status line with nothing else to say gives way. A docked item shows the
+   button too. */
 .room-button { display:none; place-items:center; min-width:36px; min-height:36px; padding:0; border:1px solid var(--line); border-radius:4px; background:transparent; color:var(--ink); }
 .room-button[aria-expanded="true"] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
 .room-button svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; }
 @media (max-width:640px) and (max-height:700px) {
   .room-button { display:grid; min-width:40px; min-height:40px; }
   #session-box:not([open]) { display:none; }
-  .modeline:has(.conn.connected):not(:has(.settings-button,.ml.plan,.ml.tail:not(:empty),#pending-schedules-button:not([hidden]))) { display:none; }
+  body[data-lobby] .modeline:has(.conn.connected):not(:has(.settings-button,.ml.plan,.ml.tail:not(:empty),#pending-schedules-button:not([hidden]))) { display:none; }
 }

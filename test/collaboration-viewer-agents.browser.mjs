@@ -53,6 +53,8 @@ test('long agent attribution and task owners fit phone and desktop', async () =>
             note: 'unbroken_status_note_'.repeat(10)}]});
         document.getElementById('session-box').open = true;
         document.getElementById('session-box').hidden = false;
+        // A phone lists the work in its Activity sheet, opened from the status line.
+        document.getElementById('activity-sheet').toggleAttribute('data-open', innerWidth <= 640);
       });
       for (const selector of ['#background-work', '[data-key="running"]', '[data-key="finished"]', '#tasks-list .task']) {
         const fits = await page.locator(selector).evaluate(node => {

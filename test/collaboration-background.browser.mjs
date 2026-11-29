@@ -43,6 +43,8 @@ test('unified work panel retains expanded completions and checks writable contro
           openAgent: row => { window.bgOpened = row.path; }, openExecution() {}, showConversation() {}});
         window.bgTick = () => window.bg.refresh();
         window.bg.show({rows: window.bgRows});
+        // A phone lists the work in its Activity sheet, opened from the status line.
+        document.getElementById('activity-sheet').toggleAttribute('data-open', innerWidth <= 640);
       });
       assert.deepEqual(await page.locator('.background-row').evaluateAll(rows => rows.map(r => r.dataset.key)),
         ['agent', 'bash', 'monitor'], 'host order is preserved');
@@ -156,6 +158,7 @@ test('reading-mode work taps keep the panel still through focus and click', asyn
           send() {}, openAgent() {}, openExecution() {}, showConversation() {}});
         bg.show({rows: Array.from({length: 4}, (_, n) => ({key: `work-${n}`, kind: 'bash',
           owner: '/root', id: `exec-${n}`, description: `Command ${n}`, status: 'running', statusLabel: 'Running'}))});
+        document.getElementById('activity-sheet').toggleAttribute('data-open', true);
         window.workGeometry = [];
         for (const type of ['pointerdown', 'click']) document.addEventListener(type, event => {
           window.workGeometry.push({type, key: event.target.closest('.background-row')?.dataset.key,

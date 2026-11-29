@@ -3,7 +3,9 @@
 (() => {
   const GRACE = 10000;
   function create({state, send, el, openAgent, openExecution, showConversation, href,
-    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout}) {
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+    // A sheet has no collapse control, and hears what the dock would show.
+    sheet = () => false, onChange = () => {}}) {
     const panel = document.getElementById('background-work');
     const heading = document.getElementById('background-summary');
     const collapse = document.getElementById('background-collapse');
@@ -13,6 +15,7 @@
     let order = [], selected = null, expanded = true, all = false;
     let pointer = false, focus = false, frozen = null, timer = null, omitted = false;
     let rendering = false, dirty = false;
+    let tally = {blocked: 0, running: 0, finished: 0, omitted: false};
     const holding = () => pointer || focus;
     const flat = value => String(value || '').replace(/[\n\r\t]+/g, ' ');
     const terminalDeadline = row => now() + Math.max(0, GRACE - Math.max(0, row.terminalAgeSeconds || 0) * 1000);
@@ -134,9 +137,11 @@
           || (holding() && frozen?.includes(key)) || entry.until > current);
       });
       const counts = {agent: 0, bash: 0, monitor: 0};
-      let blocked = 0;
-      visible.forEach(key => { const row = entries.get(key).row;
-        counts[row.kind]++; if (row.status === 'blocked') blocked++; });
+      let blocked = 0, waiting = 0, finished = 0;
+      visible.forEach(key => { const entry = entries.get(key), row = entry.row;
+        counts[row.kind]++; if (row.status === 'blocked') blocked++;
+        if (settled(entry)) finished++; else if (row.status === 'blocked') waiting++; });
+      tally = {blocked: waiting, finished, omitted, running: visible.length - waiting - finished};
       const bits = [];
       if (blocked) bits.push(`${blocked} blocked`);
       if (counts.agent) bits.push(`${counts.agent} agent${counts.agent === 1 ? '' : 's'}`);
@@ -145,10 +150,12 @@
       heading.textContent = `Background work${bits.length ? ' · ' + bits.join(' · ') : ''}${omitted ? ' · additional work omitted' : ''}`;
       heading.title = heading.textContent;
       panel.hidden = visible.length === 0 && !omitted;
-      collapse.textContent = expanded ? '−' : '+';
-      collapse.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      collapse.setAttribute('aria-label', expanded ? 'Collapse background work' : 'Expand background work');
-      list.hidden = !expanded;
+      panel.dataset.omitted = String(omitted);
+      const open = expanded || sheet();
+      collapse.textContent = open ? '−' : '+';
+      collapse.setAttribute('aria-expanded', open ? 'true' : 'false');
+      collapse.setAttribute('aria-label', open ? 'Collapse background work' : 'Expand background work');
+      list.hidden = !open;
       let keys = frozen ? frozen.filter(key => visible.includes(key))
         : all ? visible : visible.filter((key, index) => index < 5 || key === selected || settled(entries.get(key)));
       keys.forEach((key, index) => {
@@ -157,7 +164,7 @@
         if (list.children[index] !== node) list.insertBefore(node, list.children[index] || null);
       });
       while (list.children.length > keys.length) list.lastElementChild.remove();
-      more.hidden = !expanded || (keys.length >= visible.length && !all);
+      more.hidden = !open || (keys.length >= visible.length && !all);
       more.textContent = all ? 'Show fewer' : `Show all ${visible.length}`;
       let deadline = Infinity;
       for (const [key, entry] of entries) {
@@ -167,6 +174,7 @@
       } finally {
         rendering = false;
         if (dirty) { dirty = false; render(); }
+        else onChange();
       }
     }
     function show(frame) {
@@ -227,7 +235,7 @@
       frozen = null; pointer = false; focus = false; omitted = false;
       render();
     }
-    return Object.freeze({show, refresh: render, reset});
+    return Object.freeze({show, refresh: render, reset, tally: () => tally});
   }
   window.niwaBackgroundView = Object.freeze({create});
 })();

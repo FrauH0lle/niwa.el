@@ -432,12 +432,27 @@ bottom sheet there too, kept inside the screen and its safe areas, with a
 close control in its corner that stands in for a lone Done button.
 On a phone shorter than 700px, such as an iPhone mini in
 Safari, the row leaves the dock for an **In this room** button in the header,
-and the status line under the composer hides while it only says that the room
+and a lobby's status line hides while it only says that the lobby
 is connected. The composer starts at one line, grows with its message up to
 40% of the viewport height or 18rem, and shrinks when cleared. On a phone it
 keeps a 44px minimum and a 30% viewport-height cap. Conversation text and the composer share a
 bounded width. The message and name fields have visible labels;
 keyboard users can skip the header directly to the transcript.
+
+On a phone the room's dock keeps one height whatever runs. The composer rests
+as one row: a **+** menu (Attach files, Skills and commands, the posting name,
+Expand editor), the field, Interrupt while the assistant works, and Send. It
+is the full two-row form while the field has focus with the keyboard up or a
+draft of several lines, and while the editor is expanded. One status line
+sits under it and never wraps. Its left half shows the connection or a
+working spinner, the model and the permission mode, with **Paused** or
+**Attention** when the session needs a decision; for an owner it opens
+Session settings. Its right half names the two most urgent things going on
+and counts the rest, such as `1 blocked · 3 running · +3`, and opens the
+**Activity** sheet: the background work rows with their details and actions,
+your queued prompts with Retract, pending wake-ups and schedules, a late
+delivery notice, and the Goal. The schedule and Goal rows open their own
+sheets. With nothing going on, an owner's right half reads **Settings**.
 
 Every multiline message box has an **Expand** icon inside its upper-right corner:
 the room composer, a new session's first prompt, Plan/decision feedback, Ask custom

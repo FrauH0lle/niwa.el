@@ -295,8 +295,10 @@
     openExecution: openExecutionResult, flash: flashNotice, href: destinationURL,
   });
   const background = window.niwaBackgroundView.create({state, send, el, href: destinationURL,
-    openAgent: row => agents.open(row), openExecution: openExecutionResult,
-    showConversation: locateBackground,
+    // Leaving for a transcript or the conversation takes the sheet away.
+    openAgent: row => { setActivityOpen(false); agents.open(row); }, openExecution: openExecutionResult,
+    showConversation: row => { setActivityOpen(false); locateBackground(row); },
+    sheet: () => compactDock.matches, onChange: () => renderStatusLine(),
   });
   let backgroundSourceSequence = 0, pendingBackgroundSource = null, backgroundSourceTimer = null;
 
@@ -996,6 +998,10 @@
     pendingSchedulesButton.textContent = next ? `◷ ${next.short}${more ? ` +${more}` : ''}` : '';
     pendingSchedulesButton.setAttribute('aria-label', next
       ? `${label}: ${next.short}${more ? ` and ${more} more` : ''}` : label);
+    fillActivityRow('activity-schedules', next?.short,
+                    next && `${next.note || next.name || label}${more ? ` · +${more} more` : ''}`)
+      ?.setAttribute('aria-label', pendingSchedulesButton.getAttribute('aria-label'));
+    renderStatusLine();
   }
 
   function renderPendingWakeUps(rows = []) {
@@ -1081,7 +1087,117 @@
     }
     modeline.append(tail, lateDelivery);
     renderModeChoices();
+    renderStatusLine();
   }
+
+  // A phone's dock keeps one height.  The status line's left half says how
+  // the session stands and opens its settings; the right half names the two
+  // most urgent things going on and opens the Activity sheet, which holds
+  // what a wider window stacks above the composer.
+  const compactDock = window.matchMedia('(max-width:640px)');
+  const statusSession = document.getElementById('status-session');
+  const statusActivity = document.getElementById('status-activity');
+  const activitySheet = document.getElementById('activity-sheet');
+
+  // What is going on as [count, words], most urgent first: what waits on a
+  // person, then what runs, then what is merely due.
+  function activityFacts() {
+    const work = background.tally();
+    const queued = Math.max(state.pending, state.ownQueue?.length || 0);
+    const scheduled = wakeUps.length + workspaceJobs.length;
+    return [
+      [work.blocked, `${work.blocked} blocked`],
+      [state.paused ? queued : 0, `${queued} queued, paused`],
+      [lateDelivery.textContent ? 1 : 0, 'late wake-up'],
+      [work.running, `${work.running} running`],
+      [state.paused ? 0 : queued, `${queued} queued`],
+      [scheduled, `${scheduled} scheduled`],
+      [goal.summary() ? 1 : 0, goal.summary()?.label.toLowerCase()],
+      [work.finished, `${work.finished} finished`],
+      [work.omitted ? 1 : 0, 'work not shown'],
+    ].filter(([count]) => count);
+  }
+
+  // One of the sheet's standing rows: a short LABEL and TEXT, gone without TEXT.
+  function fillActivityRow(id, label, text) {
+    const row = document.getElementById(id);
+    if (!row) return null;
+    row.parentElement.hidden = !text;
+    row.querySelector('small').textContent = label || '';
+    row.querySelector('.activity-text').textContent = text || '';
+    return row;
+  }
+
+  function setActivityOpen(open) {
+    if (!activitySheet || open === activitySheet.hasAttribute('data-open')) return;
+    activitySheet.toggleAttribute('data-open', open);
+    statusActivity.setAttribute('aria-expanded', String(open));
+    // Only an open sheet is a dialog; a wide window shows its parts in the dock.
+    const panel = activitySheet.querySelector('.activity-panel');
+    if (open) {
+      panel.setAttribute('role', 'dialog');
+      document.getElementById('activity-close').focus({preventScroll: true});
+    } else {
+      panel.removeAttribute('role');
+      if (activitySheet.contains(document.activeElement)) statusActivity.focus({preventScroll: true});
+    }
+  }
+
+  function renderStatusLine() {
+    if (!statusSession || !statusActivity) return;
+    const owner = Boolean(state.owner && recoveryFrame);
+    const attention = owner && needsAttention(recoveryFrame);
+    const words = state.connected ? [state.model, state.mode, state.plan && 'plan'].filter(Boolean) : [];
+    statusSession.replaceChildren(el('i', state.connected && state.busy ? 'status-spin'
+      : `status-dot${connection.classList.contains('connected') ? ' ok' : ''}`));
+    if (attention) statusSession.append(el('b', '', recoveryFrame.paused === true ? 'Paused' : 'Attention'));
+    // The connection's own words stay the page's one copy of them.
+    const said = el('span', '', words.join(' · '));
+    said.dataset.state = connection.textContent;
+    statusSession.append(said);
+    statusSession.classList.toggle('attention', attention);
+    statusSession.classList.toggle('ended', connection.classList.contains('ended'));
+    statusSession.disabled = !owner;
+    statusSession.title = !owner ? ''
+      : attention ? 'Something needs your decision before the session can go on'
+        : 'Model, permissions, preset and sign-in for this session';
+
+    const facts = activityFacts();
+    const rest = facts.slice(2).reduce((sum, [count]) => sum + count, 0);
+    const summary = facts.slice(0, 2).map(([, text]) => text).join(' · ') + (rest ? ` · +${rest}` : '');
+    statusActivity.hidden = !facts.length && !owner;
+    const chevron = el('span', 'status-chev', '›');
+    chevron.setAttribute('aria-hidden', 'true');
+    statusActivity.replaceChildren(el('span', '', summary || 'Settings'), chevron);
+    statusActivity.classList.toggle('quiet', !facts.length);
+    if (facts.length) statusActivity.setAttribute('aria-label', `Activity: ${summary}`);
+    else statusActivity.removeAttribute('aria-label');
+
+    const aim = goal.summary();
+    fillActivityRow('activity-late', '', lateDelivery.textContent);
+    fillActivityRow('activity-goal', aim?.label, aim?.text);
+    document.getElementById('activity-later').hidden =
+      !aim && !lateDelivery.textContent && !wakeUps.length && !workspaceJobs.length;
+    // The count adds to the listed prompts when others wait too, or none moves.
+    const own = state.ownQueue?.length || 0;
+    const note = document.getElementById('activity-queue-note');
+    note.hidden = !state.pending || (state.pending <= own && !state.paused);
+    note.textContent = `${plural(state.pending, 'follow-up')} waiting${state.paused ? ' — delivery paused in Emacs' : ''}`;
+    document.getElementById('activity-queue').hidden = !state.pending && !own;
+    document.getElementById('activity-empty').hidden = facts.length > 0;
+  }
+
+  statusSession?.addEventListener('click', openSettings);
+  statusActivity?.addEventListener('click', () => {
+    if (activityFacts().length) setActivityOpen(true); else openSettings();
+  });
+  for (const id of ['activity-close', 'activity-scrim']) {
+    document.getElementById(id)?.addEventListener('click', () => setActivityOpen(false));
+  }
+  activitySheet?.addEventListener('keydown', event => { if (event.key === 'Escape') setActivityOpen(false); });
+  document.getElementById('activity-schedules')?.addEventListener('click', () => pendingSchedules.showModal());
+  document.getElementById('activity-goal')?.addEventListener('click', goal.open);
+  compactDock.addEventListener('change', () => { setActivityOpen(false); background.refresh(); });
 
   function updateRecordElement(record, previous) {
     const current = state.elements.get(record.id);
@@ -1493,27 +1609,39 @@
     if (!ownQueue) return;
     ownQueue.replaceChildren();
     ownQueue.hidden = entries.length === 0;
+    // The same prompts as rows of the phone's Activity sheet.
+    const rows = document.getElementById('activity-queue-list');
+    rows?.replaceChildren();
     entries.forEach(entry => {
       if (!entry || typeof entry.id !== 'number') return;
+      const text = typeof entry.shared?.text === 'string' ? entry.shared.text
+        : typeof entry.text === 'string' ? entry.text : '';
+      const retractButton = () => {
+        const retract = el('button', 'btn quiet', 'Retract');
+        retract.type = 'button';
+        retract.setAttribute('title', 'Take this prompt back out of the queue');
+        retract.addEventListener('click', () => {
+          send({t: 'retract', id: entry.id});
+        });
+        return retract;
+      };
       const card = el('section', 'own-entry');
       card.append(el('span', 'rhead',
                      typeof entry.position === 'number'
                      ? `Your queued prompt · #${entry.position} in line`
                      : 'Your queued prompt'));
-      card.append(el('p', 'own-text',
-                     typeof entry.shared?.text === 'string' ? entry.shared.text
-                       : typeof entry.text === 'string' ? entry.text : ''));
+      card.append(el('p', 'own-text', text));
       const controls = el('div', 'request-controls');
-      const retract = el('button', 'btn quiet', 'Retract');
-      retract.type = 'button';
-      retract.setAttribute('title', 'Take this prompt back out of the queue');
-      retract.addEventListener('click', () => {
-        send({t: 'retract', id: entry.id});
-      });
-      controls.append(retract);
+      controls.append(retractButton());
       card.append(controls);
       ownQueue.append(card);
+      if (!rows) return;
+      const row = el('li');
+      row.append(el('span', 'activity-glyph', typeof entry.position === 'number' ? String(entry.position) : '·'),
+                 el('span', 'activity-text', text), retractButton());
+      rows.append(row);
     });
+    renderStatusLine();
   }
 
   // How many follow-ups are waiting, and whether the host has delivery
@@ -1539,6 +1667,7 @@
   function showLateDelivery(text) {
     lateDelivery.textContent = typeof text === 'string' ? text : '';
     lateDelivery.hidden = !lateDelivery.textContent;
+    renderStatusLine();
   }
 
   // Request ids already notified about, so a re-sent card stays silent.
@@ -1969,6 +2098,20 @@
     stopButton.addEventListener('click', () => send({t: 'abort'}));
     window.niwaAttachments.bind(tray, {
       target: composer, input: composerInput, button: attachButton, picker: imageInput});
+    window.niwaComposer.compact({
+      form: composer, input: composerInput, more: document.getElementById('composer-more'),
+      menu: document.getElementById('composer-menu'),
+      items: () => [
+        {label: 'Attach files', run: () => attachButton.click()},
+        !skillsButton.hidden && {label: 'Skills and commands', detail: String(state.roster.length),
+                                 run: () => skillsButton.click()},
+        {label: `Posting as ${names.current()}`, detail: 'Change',
+         run: () => document.getElementById('composer-identity').click()},
+        {label: 'Expand editor', run: () => {
+          window.niwaComposer.setExpanded(composerInput, true);
+          composerInput.focus({preventScroll: true});
+        }},
+      ]});
   }
 
   window.niwaHeader.create({shared: [document.getElementById('you-menu'),

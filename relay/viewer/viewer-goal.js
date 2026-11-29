@@ -33,17 +33,28 @@
       onChange();
     }
 
+    // What a status surface says about the Goal: a state and its usage.
+    function summary() {
+      return goal && {label: `Goal ${goal.status}`, text: `${goal.turns} turns · ${usage()}`};
+    }
+
+    function open() {
+      if (!goal) return;
+      renderDetails();
+      sheet?.showModal();
+    }
+
     function renderChip(modeline) {
       if (!goal) return;
-      const chip = el('button', 'ml ml-link goal-chip',
-        `Goal ${goal.status} · ${goal.turns} turns · ${usage()}`);
+      const {label, text} = summary();
+      const chip = el('button', 'ml ml-link goal-chip', `${label} · ${text}`);
       chip.type = 'button';
       chip.title = 'Inspect Goal objective, status and accounted usage';
-      chip.addEventListener('click', () => { renderDetails(); sheet?.showModal(); });
+      chip.addEventListener('click', open);
       modeline.append(chip);
     }
 
-    return Object.freeze({show, renderChip});
+    return Object.freeze({show, renderChip, summary, open});
   }
   window.niwaGoalView = Object.freeze({create});
 })();

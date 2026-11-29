@@ -481,6 +481,9 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
   const browser = await chromium.launch();
   try {
     const page = await liveRoom(browser, {width: 320, height: 640});
+    // A phone names what is scheduled in its status line and lists it in the
+    // Activity sheet, where the row opens the same dialog.
+    const activity = page.locator('#status-activity');
     const hint = page.getByRole('button', {name: /Pending wake-ups/});
     const sheet = page.getByRole('dialog', {name: 'Pending schedules'});
     const first = {due: 1795408200, short: '10:00', time: '2026-11-23 10:00 IST (UTC+0530)',
@@ -496,15 +499,18 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
     const selection = (await sourceState(page)).composer;
     await send([first], false);
     await send([second]);
-    await hint.waitFor({timeout: 3000});
-    assert.equal(await hint.textContent(), '◷ 10:00 +1');
+    await activity.getByText('2 scheduled').waitFor({timeout: 3000});
     assert.equal(await input.evaluate(node => node === document.activeElement), true);
     assert.deepEqual((await sourceState(page)).composer, selection);
     assert.equal(await page.evaluate(() => scrollY), before);
+    assert.equal(await page.locator('.modeline').evaluate(node => node.scrollWidth <= node.clientWidth
+      && node.getBoundingClientRect().height < 50), true, 'the status line stays one line that fits');
+    await activity.click();
+    assert.equal(await hint.textContent(), '◷10:00Check <img src=x>\nThen report · +1 more›');
 
     await hint.focus();
     await page.push[sessionRoom.id]({t: 'status', mode: 'edits'});
-    await page.locator('#modeline').getByText('edits', {exact: true}).waitFor();
+    await page.locator('#status-session').getByText(/edits$/).waitFor();
     assert.equal(await hint.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press('Enter');
     await sheet.waitFor();
@@ -525,7 +531,7 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
     await page.keyboard.press('Escape');
     await sheet.waitFor({state: 'hidden'});
     assert.equal(await hint.evaluate(node => node === document.activeElement), true);
-    assert.equal(await hint.textContent(), '◷ 24 Nov 11:40');
+    assert.equal(await hint.textContent(), '◷24 Nov 11:40Pending wake-ups›');
     await hint.click();
     await sheet.waitFor();
     await done.click();
@@ -537,6 +543,7 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
     await view.goto(tierLink(sessionRoom, 32));
     await view.getByText('Connected', {exact: true}).waitFor({state: 'attached'});
     await view.push[sessionRoom.id]({t: 'pending-wake-ups', records: [second], final: true});
+    await view.locator('#status-activity').click();
     await view.getByRole('button', {name: /Pending wake-ups/}).click();
     const viewSheet = view.getByRole('dialog', {name: 'Pending schedules'});
     await viewSheet.getByText(second.time).waitFor();
@@ -727,14 +734,18 @@ test('late delivery is visible in a narrow room without disturbing a draft or re
     const position = await page.evaluate(() => scrollY);
     assert.ok(position > 0);
     const send = page.push[sessionRoom.id];
-    const notice = page.locator('#modeline').getByText('Wake-up delivered 2h 00m late');
+    // A phone's status line names the fact; its Activity sheet has the words.
+    const fact = page.locator('#status-activity').getByText('late wake-up');
+    const notice = page.locator('#activity-sheet').getByText('Wake-up delivered 2h 00m late');
     await send({t: 'late-delivery', text: 'Wake-up delivered 2h 00m late'});
-    await notice.waitFor({timeout: 3000});
+    await fact.waitFor({timeout: 3000});
     assert.equal(await input.inputValue(), '> retained\nmultiline');
     assert.ok(await input.evaluate(node => node === document.activeElement));
     assert.equal(await page.evaluate(() => scrollY), position);
+    await page.locator('#status-activity').click();
+    await notice.waitFor();
     await send({t: 'welcome', readOnly: true, lateDelivery: 'Wake-up delivered 3h 00m late'});
-    await page.locator('#modeline').getByText('Wake-up delivered 3h 00m late').waitFor();
+    await page.locator('#activity-sheet').getByText('Wake-up delivered 3h 00m late').waitFor();
     assert.equal(await notice.count(), 0);
   } finally { await browser.close(); }
 });
@@ -2043,7 +2054,9 @@ test('an expired login brings its fix on a phone and stays a paragraph on deskto
       assert.match(await row.innerText(), /Resume queue/);
       // Settings: rows of at least 48px, one visible help text, and a
       // sheet that needs no scrolling once nothing needs attention.
-      await page.getByRole('button', {name: 'Needs attention'}).click();
+      // On a phone the status line's left half opens Settings.
+      assert.match(await page.locator('#status-session').innerText(), /Paused/);
+      await page.locator('#status-session').click();
       const settings = page.getByRole('dialog', {name: 'Session settings'});
       await settings.getByRole('button', {name: 'Discard'}).click();
       const confirm = settings.locator('.settings-confirm');

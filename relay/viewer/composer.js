@@ -27,6 +27,9 @@
   // Safari's keyboard resizes the visual viewport, not necessarily dvh.
   window.visualViewport?.addEventListener('resize', viewport);
 
+  // Inputs whose form rests as one row, by the check that reopens it.
+  const resting = new WeakMap();
+
   function setExpanded(input, expanded) {
     const box = input.parentElement;
     if (!box?.classList.contains('expandable-input')) return;
@@ -41,6 +44,7 @@
     toggle.setAttribute('aria-pressed', String(expanded));
     toggle.title = expanded ? 'Collapse' : 'Expand';
     if (expanded) viewport();
+    resting.get(input)?.();
   }
 
   function expandable(input) {
@@ -76,5 +80,54 @@
     });
   }
 
-  window.niwaComposer = Object.freeze({bind, expandable, setExpanded});
+  // A phone's room composer rests as one row, its secondary controls behind
+  // MORE's menu; `compact' on FORM says so to the style sheet, which leaves a
+  // form nobody tends as it was. It is the full form while FORM has `composing':
+  // INPUT has focus with the keyboard up or a draft of several lines, or the
+  // editor is expanded.
+  // ITEMS returns the menu's {label, detail, run} entries, falsy ones skipped.
+  function compact({form, input, more, menu, items}) {
+    if (!form || !input || !more || !menu) return;
+    const keyboard = () => {
+      const view = window.visualViewport;
+      return Boolean(view) && window.innerHeight - view.height - view.offsetTop > 120;
+    };
+    const close = () => { menu.hidden = true; more.setAttribute('aria-expanded', 'false'); };
+    const sync = () => {
+      const composing = input.parentElement.classList.contains('expanded')
+        || (document.activeElement === input && (keyboard() || input.value.includes('\n')));
+      if (composing !== form.classList.contains('composing')) form.classList.toggle('composing', composing);
+      if (composing) close();
+    };
+    resting.set(input, sync);
+    form.classList.add('compact');
+    more.addEventListener('click', () => {
+      if (!menu.hidden) { close(); return; }
+      menu.replaceChildren(...items().filter(Boolean).map(({label, detail, run}) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.append(Object.assign(document.createElement('span'), {textContent: label}));
+        if (detail) item.append(Object.assign(document.createElement('small'), {textContent: detail}));
+        item.addEventListener('click', () => { close(); run(); });
+        return item;
+      }));
+      menu.hidden = false;
+      more.setAttribute('aria-expanded', 'true');
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { close(); more.focus({preventScroll: true}); }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target) && !more.contains(event.target)) close();
+    });
+    input.addEventListener('focus', sync);
+    input.addEventListener('input', sync);
+    // A press on one of the form's own buttons blurs the field first; the form
+    // must hold still until that press has landed, so only a delay folds it.
+    input.addEventListener('blur', () => window.setTimeout(sync, 250));
+    window.visualViewport?.addEventListener('resize', sync);
+  }
+
+  window.niwaComposer = Object.freeze({bind, compact, expandable, setExpanded});
 })();
