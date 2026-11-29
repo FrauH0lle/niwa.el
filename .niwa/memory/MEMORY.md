@@ -29,16 +29,16 @@
 - [Preserve conversational continuity at plan handoff](plan-handoff-continuity-preference.md) - Plan acceptance should preserve the conversation and window, without leaving a confusing obsolete planning view
 - [Desktop/laptop sessions](two-machine-session-workflow.md) - TRAMP takeover is real usage; verify both clients
 - [Deployment access and diagnostic references](deployment-access-reference.md) - Use the recorded SSH configuration and deployment pointers to locate access details, then recheck current configuration and authority.
-- [Verify graphical results in an isolated, presenting environment](presentation-measurement-validity.md) - Match graphical evidence to the claim; keep module loading and evaluation out of the user's running Emacs.
+- [Verify Emacs presentation in isolation, in stock and relevant configurations](presentation-measurement-validity.md) - Check stock appearance in graphical emacs -Q, prefer theme-derived child-frame borders, and use presentation evidence matched to the claim.
 - [Suspend versus stalls](correlate-stalls-with-suspend.md) - Correlate telemetry gaps with system sleep records
-- [Narrow-phone viewer testing](narrow-phone-viewer-testing.md) - iPhone mini Safari, vertical fit, and real narrow renders
+- [Use iPhone 13 mini Safari as the narrow viewer reference](narrow-phone-viewer-testing.md) - Check the viewer around 375 × 629 CSS pixels, including vertical fit of sign-in dialogs, without treating emulation as a real-device check.
 - [Delegation roles and model selection](delegation-model-preference.md) - Keep design with the coordinator; delegate implementation and choose models per task from what is configured.
 - [Establish an attachment's role before adopting its instructions](rendering-fixtures-are-not-instructions.md) - Fixtures remain data, and an attached skill may be illustrative rather than an invoked workflow.
 - [Keep machine-specific reference maps out of general documentation](machine-local-reference-placement.md) - General mevedel documentation must not depend on local checkouts or machine-specific source paths
 - [Subscription quota integration sources](subscription-quota-source-references.md) - Authoritative Codex, Claude SDK, and ACP pointers for subscription usage research
 - [Keep display snapshots isolated from mutable canonical data](immutable-display-snapshots-feedback.md) - When exposing display-only snapshots to observers or handlers, copy mutable leaves so consumers cannot change canonical state.
 - [Tool search is not the full capability boundary](capability-discovery-through-eval-feedback.md) - A missing dedicated tool does not establish that a capability is unavailable; consider authorized Emacs Eval.
-- [Finish quota-budgeted sweeps before the reset](quota-budgeted-sweep-cutoff-preference.md) - Weekly sweeps finish before the quota reset by default; post-reset continuation requires opt-in at intake.
+- [Use the weekly sweep budget without crossing the reset](quota-budgeted-sweep-cutoff-preference.md) - Use remaining sweep capacity for worthwhile work before the dispatch cutoff; finish before reset unless the user opts in at intake.
 - [Project naming taste](project-naming-taste.md) - Favor good sound and a genuine functional connection; Japanese aesthetics appeal without needing to dominate.
 - [User-first, editor-native AI collaboration](user-first-editor-collaboration-preference.md) - Support user-led, context-isolated collaboration, editor-native prototypes, and lightweight note interactions without redundant commands.
 - [Preserve agreed scope and distinguish it from the example](preserve-agreed-scope-in-specifications.md) - Carry agreed work and approved visuals forward; do not turn a single reported example into a silent scope limit.
@@ -46,6 +46,5 @@
 - [Separate applying draft wording from committing it](collaborative-wording-commit-approval.md) - When wording is still under collaborative review, applying edits does not mean the user has approved a commit.
 - [Finalize one coherent design before implementing](finalize-coherent-design-before-implementing.md) - Use concrete mockups to settle design questions before editing code or prototypes; prefer one coherent design over phased versions.
 - [Ask before moving master](linear-master-history-preference.md) - Read the maintained linear-landing procedure and ask before moving master itself.
-- [Make Niwa look good in vanilla Emacs and respect the active theme](vanilla-emacs-and-theme-aware-presentation.md) - Check view appearance in graphical emacs -Q, and prefer theme-derived colors for child-frame borders.
 - [Surface missing information rather than adding a routine handoff footer](surface-missing-information-in-handoffs.md) - Flag missing information that would make the answer depend on guesses; keep traffic-light handoffs opt-in.
 - [Aim for feature parity across Niwa engines](engine-feature-parity-preference.md) - Consider both gptel and Claude Code/ACP when scoping shared features, even if the motivating report came from only one engine.
