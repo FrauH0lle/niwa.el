@@ -1630,8 +1630,7 @@ connection charges for, so the program path is proved here too."
          (marker (file-name-concat root ".niwa" "hook-cwd"))
          (native-root
           (niwa-execution-target-native-path
-           (niwa-session-execution-target session) root))
-         (niwa-hooks-require-project-trust nil))
+           (niwa-session-execution-target session) root)))
     (make-directory hook-dir t)
     (write-region
      (concat "#!/bin/sh\n"
@@ -1646,9 +1645,8 @@ connection charges for, so the program path is proved here too."
       "\"command\":\".niwa/hooks/accept-read.sh\","
       "\"timeout\":10,\"failClosed\":true}]}]}}")
      nil config nil 'silent)
-    ;; Configured rule layers are memoized per workspace; a hook file
-    ;; written mid-session is picked up after an explicit reload.
-    (niwa-hooks-reload)
+    ;; The concurrency probe later uses this hook without a trust override.
+    (niwa-hooks-trust-project (niwa-session-workspace session))
     (should
      (string-match-p
       "acceptance needle"

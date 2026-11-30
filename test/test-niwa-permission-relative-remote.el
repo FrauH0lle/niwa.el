@@ -60,7 +60,7 @@
           (with-temp-file file
             (prin1 '(:rules (("Bash" :pattern "git status *" :action allow
                              :file-system ((:path ".git" :access read :recursive t))))
-                     :resource-grants ((:path "./.git" :access read :recursive t)))
+                     :resource-grants ((:path ".git" :access read :recursive t)))
                    (current-buffer)))
           (should (eq 'ready (plist-get
                               (niwa-execution-target-probe target t 'off)
@@ -69,16 +69,18 @@
                    (niwa-session-save-path session) "relative" session))
           (let* ((authority (niwa-permission-persistent-authority workspace 'workspace))
                  (grant (car (plist-get authority :resource-grants)))
-                 (profile (car (plist-get (cdar (plist-get authority :rules)) :file-system))))
+                 (profile (car (plist-get (cdar (plist-get authority :rules)) :file-system)))
+                 (new-rule '("Write" :action ask)))
             (should (equal git (plist-get grant :path)))
             (should (equal git (plist-get profile :path)))
             (should (eq 'allow (niwa-tool-permission-decide-now
                                "Read" (list :file_path path) buffer)))
-            ;; Exercise the actual remote publication writer, not just its codec.
-            (niwa-permission-persistence-save-rule
-             workspace (car (plist-get authority :rules)))
+            ;; An existing rule is a no-op; add a distinct rule to force publication.
+            (niwa-permission-persistence-save-rule workspace new-rule)
             (let* ((raw (with-temp-buffer (insert-file-contents file) (read (current-buffer))))
-                   (raw-profile (car (plist-get (cdar (plist-get raw :rules)) :file-system))))
+                   (rules (plist-get raw :rules))
+                   (raw-profile (car (plist-get (cdr (assoc "Bash" rules)) :file-system))))
+              (should (member new-rule rules))
               (should (equal '(:path "./.git" :access read :recursive t)
                              (car (plist-get raw :resource-grants))))
               (should (equal '(:path "./.git" :access read :recursive t) raw-profile)))

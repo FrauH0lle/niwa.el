@@ -46,6 +46,15 @@ jobs:
       with:
         version: ${{ matrix.emacs-version }}
 
+    # Keep strict compilation on the default no-X build. The fresh-file
+    # lane also needs a real PNG decoder for the thumbnail tests.
+    - name: Select PNG-capable Emacs for fresh-file tests
+      if: matrix.test-lane == 'fresh-files'
+      run: |
+        emacs_path=$(nix build --no-link --print-out-paths \
+          'github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea#emacs31-pgtk')
+        printf '%s/bin\n' "$emacs_path" >> "$GITHUB_PATH"
+
     - uses: emacs-eask/setup-eask@master
       with:
         version: 'snapshot'
@@ -64,7 +73,7 @@ jobs:
       timeout-minutes: 6
       run: |
         sudo apt-get update -o Acquire::Retries=3
-        sudo apt-get -y install ripgrep bubblewrap locales
+        sudo apt-get -y install ripgrep bubblewrap locales imagemagick
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
     - name: Provision German UTF-8 locale for control filesystem tests
@@ -72,10 +81,21 @@ jobs:
         sudo locale-gen de_DE.UTF-8
         test "$(LC_ALL=de_DE.UTF-8 locale charmap)" = UTF-8
 
-    - name: Verify ripgrep and Bubblewrap
+    - name: Verify system dependencies
       run: |
         rg --version
         bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid -- true
+        magick -version
+
+    - name: Verify fresh-file Emacs version and PNG support
+      if: matrix.test-lane == 'fresh-files'
+      env:
+        EXPECTED_EMACS_VERSION: ${{ matrix.emacs-version }}
+      run: |
+        emacs -Q --batch --eval '(unless (and (equal emacs-version (getenv "EXPECTED_EMACS_VERSION"))
+                                             (image-type-available-p (quote png)))
+                                    (error "Expected Emacs %s with PNG support, got %s"
+                                           (getenv "EXPECTED_EMACS_VERSION") emacs-version))'
 
     - name: Clean Eask state
       run: eask clean all

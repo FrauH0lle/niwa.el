@@ -128,15 +128,9 @@
              (calls 0) (terminals 0) steered stopped received prompts view
              (gptel-post-response-functions
               (cons (lambda (&rest _) (cl-incf terminals)) gptel-post-response-functions))
-             (niwa-post-tool-use-functions
-              (list (lambda (_event)
-                      (cl-incf calls)
-                      (unless steered
-                        (setq steered t)
-                        (niwa-session-enqueue-pending-input
-                         session 'steering (list :input "BOUNDARY-USER-8841"
-                                                 :request-id (niwa-request-id request))))
-                      nil))))
+             ;; Hook diagnostics persist the handler.  Log its name, not a
+             ;; closure over the live request and its growing transcript.
+             (niwa-post-tool-use-functions '(niwa-test--steer-after-tool)))
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt "Steering boundary fixture"
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
@@ -147,7 +141,16 @@
               (setq view (niwa-view--ensure buffer))
               (set-window-buffer (selected-window) view)
               (with-current-buffer view (niwa-view--full-rerender))
-              (cl-letf (((symbol-function 'niwa-claude-code-launch)
+              (cl-letf (((symbol-function 'niwa-test--steer-after-tool)
+                         (lambda (_event)
+                           (cl-incf calls)
+                           (unless steered
+                             (setq steered t)
+                             (niwa-session-enqueue-pending-input
+                              session 'steering (list :input "BOUNDARY-USER-8841"
+                                                      :request-id (niwa-request-id request))))
+                           nil))
+                        ((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
                           (lambda (_system _mcp _model _effort &optional _id hook)
                             (list :control

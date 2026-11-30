@@ -485,15 +485,23 @@
                ;; the requester waits, long enough that acquiring it survives
                ;; a real target round trip.
                (niwa-session-lease-seconds 5)
-               (pair (test-niwa-execution-remote-client--session
-                      root session-id client-id))
+               (pair
+                (progn
+                  (test-niwa-execution-remote-client--stage
+                   "%s-session-start" role)
+                  ;; Restore can claim an expired lease.  Don't let the
+                  ;; requester fence a live owner still setting up the crash.
+                  (when (equal role "requester")
+                    (test-niwa-execution-remote-client--wait
+                     root (if (equal scenario "crash-long")
+                              "a-crashed" "a-recovery-installed")))
+                  (test-niwa-execution-remote-client--session
+                   root session-id client-id)))
                (buffer (car pair))
                (session (cdr pair))
                (crashed-p nil))
           (unless (and root session-id client-id)
             (ert-fail "Remote recovery client environment is incomplete"))
-          (test-niwa-execution-remote-client--stage
-           "%s-session-start" role)
           (test-niwa-execution-remote-client--stage
            "%s-session-restored" role)
           (unwind-protect
@@ -554,8 +562,6 @@
                         (error "Intentional recovery-owner crash")))
                   (if (equal scenario "crash-long")
                       (progn
-                        (test-niwa-execution-remote-client--wait
-                         root "a-crashed")
                         (test-niwa-execution-remote-client--stage
                          "requester-taking-over-expired-owner")
                         (test-niwa-execution-remote-client--acquire-after-expiry
@@ -584,8 +590,6 @@
                          root "b-takeover")
                         (test-niwa-execution-remote-client--stage
                          "requester-marker-b-takeover"))
-                    (test-niwa-execution-remote-client--wait
-                     root "a-recovery-installed")
                     (test-niwa-execution-remote-client--stage
                      "requester-taking-over-recovery")
                     (test-niwa-execution-remote-client--acquire-after-expiry

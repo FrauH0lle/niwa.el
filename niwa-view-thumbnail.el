@@ -23,6 +23,10 @@
 (require 'cl-lib)
 (require 'text-property-search)
 
+;; `image.c' defines these only in builds with image support.
+(defvar image-scaling-factor)
+(defvar max-image-size)
+
 (defvar niwa--session)
 (defvar niwa--data-buffer)
 (defvar niwa-session-end-hook)
