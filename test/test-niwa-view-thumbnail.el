@@ -22,6 +22,10 @@
 (require 'niwa-permission-persistence)
 (require 'niwa-plugin-ui)
 
+;; Make fixture bindings dynamic even when Emacs lacks built-in images.
+(defvar image-scaling-factor)
+(defvar max-image-size)
+
 (defmacro niwa-thumbnail-test--with-state (&rest body)
   "Run BODY with fresh thumbnail state under a private runtime directory.
 Binds `runtime', a scratch `dir' for sources and a `session'."
