@@ -9,6 +9,10 @@ tests, compiling, or committing. These are repository requirements.
   **org-mode**
 
 The GitHub workflow checks also require Bash and `jq`.
+The thumbnail tests use ImageMagick 7 (`magick`) and, for tests that
+construct Emacs image descriptors, an Emacs build with PNG support. CI
+installs ImageMagick in both ERT lanes and requires PNG support in the
+fresh-file lane. The partitioned lane compiles the package with no-X Emacs.
 
 Eask dependency installs can get stale.
 Run `npx @emacs-eask/cli upgrade PACKAGE` to update. For example:

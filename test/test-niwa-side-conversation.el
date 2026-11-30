@@ -32,10 +32,15 @@
 (require 'niwa-structs)
 (require 'niwa-utilities)
 (require 'niwa-view)
+(require 'niwa-view-thumbnail)
 
 (declare-function gptel-make-openai "ext:gptel-openai" (name &rest args))
 
 (defvar gptel--known-backends)
+
+;; Make fixture bindings dynamic even when Emacs lacks built-in images.
+(defvar image-scaling-factor)
+(defvar max-image-size)
 
 (niwa-deftest niwa-side-conversation--interrupted-boundary ()
   ,test
@@ -1974,8 +1979,8 @@
   ,test
   (test)
   :doc "closing a /btw chat with a conversion pending deletes its thumbnails"
-  (skip-unless (executable-find "magick"))
-  (let* ((root (make-temp-file "niwa-btw-thumb-" t))
+  (let* ((_ (skip-unless (executable-find "magick")))
+         (root (make-temp-file "niwa-btw-thumb-" t))
          (runtime (make-temp-file "niwa-btw-thumb-runtime-" t))
          (source (file-name-concat root "big.png"))
          (workspace
@@ -2015,7 +2020,10 @@
             (setq side-session (buffer-local-value 'niwa--session side-data))
             (with-current-buffer side-view
               (should (eq side-session niwa--session))
-              (should-not (niwa-view-thumbnail-image source 300)))
+              ;; Exercise the pending converter, not display of its output.
+              (cl-letf (((symbol-function 'image-type-available-p)
+                         (lambda (type) (eq type 'png))))
+                (should-not (niwa-view-thumbnail-image source 300))))
             (let ((process niwa-view-thumbnail--process)
                   (directory (car (gethash side-session
                                            niwa-view-thumbnail--sessions))))

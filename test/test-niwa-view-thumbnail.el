@@ -22,6 +22,10 @@
 (require 'niwa-permission-persistence)
 (require 'niwa-plugin-ui)
 
+;; Make fixture bindings dynamic even when Emacs lacks built-in images.
+(defvar image-scaling-factor)
+(defvar max-image-size)
+
 (defmacro niwa-thumbnail-test--with-state (&rest body)
   "Run BODY with fresh thumbnail state under a private runtime directory.
 Binds `runtime', a scratch `dir' for sources and a `session'."
@@ -60,6 +64,10 @@ Binds `runtime', a scratch `dir' for sources and a `session'."
                 (logand (ash n -8) 255) (logand n 255)))
       (insert "\b\2\0\0\0")))
   file)
+
+(defun niwa-thumbnail-test--conversion-p ()
+  "Return non-nil if `magick' and native PNG support are available."
+  (and (executable-find "magick") (image-type-available-p 'png)))
 
 (defun niwa-thumbnail-test--real-png (file width height &optional coder)
   "Make FILE a real WIDTH by HEIGHT image whose comment names FILE.
@@ -143,6 +151,8 @@ CODER is the ImageMagick output coder, PNG by default."
         (setq niwa-view-thumbnail--converter '("magick" . version))
         (cl-letf (((symbol-function 'niwa-view-thumbnail--start)
                    (lambda () (setq started t)))
+                  ((symbol-function 'image-type-available-p)
+                   (lambda (type) (eq type 'png)))
                   ((symbol-function 'file-truename)
                    (lambda (file &rest _)
                      (when (file-remote-p file)
@@ -151,6 +161,8 @@ CODER is the ImageMagick output coder, PNG by default."
           (should-not (niwa-view-thumbnail-image "/ssh:nohost:/x.png" 300))
           (should-not (niwa-view-thumbnail-image small 300))
           (should-not (niwa-view-thumbnail-image fake 300))
+          (cl-letf (((symbol-function 'image-type-available-p) #'ignore))
+            (should-not (niwa-view-thumbnail-image large 300)))
           ;; The original would be rejected, so is its thumbnail.
           (let ((max-image-size 3000))
             (should-not (niwa-view-thumbnail-image large 300)))
@@ -173,6 +185,7 @@ CODER is the ImageMagick output coder, PNG by default."
 
   :doc "a rejected original keeps its ordinary guarded preview spec"
   (niwa-thumbnail-test--with-state
+    (skip-unless (image-type-available-p 'png))
     (let ((large (niwa-thumbnail-test--header-png
                   (file-name-concat dir "large.png") 4000 2000))
           (max-image-size 3000))
@@ -187,8 +200,8 @@ CODER is the ImageMagick output coder, PNG by default."
         (should (zerop (hash-table-count niwa-view-thumbnail--jobs))))))
 
   :doc "a generated thumbnail is private, stripped, and shown at today's size"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let ((source (niwa-thumbnail-test--real-png
                    (file-name-concat dir "secret-name.png") 2001 1003)))
       (niwa-view-test--with-buffers
@@ -234,8 +247,8 @@ CODER is the ImageMagick output coder, PNG by default."
             (should-not niwa-view-thumbnail--queue))))))
 
   :doc "stale jobs leave killed buffers, changed regions and changed sources alone"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let ((source (niwa-thumbnail-test--real-png
                    (file-name-concat dir "a.png") 1600 800))
           (killed (generate-new-buffer " thumb-killed")))
@@ -276,8 +289,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "ending the session kills its conversion and deletes its thumbnails"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let ((done (niwa-thumbnail-test--real-png
                  (file-name-concat dir "done.png") 1600 800))
           (pending (niwa-thumbnail-test--real-png
@@ -303,8 +316,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "a FIFO named *.png is never opened to read its header"
-  (skip-unless (executable-find "mkfifo"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (executable-find "mkfifo"))
     (let ((fifo (file-name-concat dir "pipe.png"))
           read)
       (should (zerop (call-process "mkfifo" nil nil nil fifo)))
@@ -317,8 +330,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "a failing source recheck is a miss that removes the part file"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let* ((failing (niwa-thumbnail-test--real-png
                      (file-name-concat dir "a.png") 1600 800))
            (next (niwa-thumbnail-test--real-png
@@ -344,8 +357,8 @@ CODER is the ImageMagick output coder, PNG by default."
             (should (niwa-view-thumbnail-image next 300))))))))
 
 (defun niwa-thumbnail-test--usable-p (type coder)
-  "Return non-nil when Emacs shows TYPE and `magick' writes CODER here."
-  (and (executable-find "magick")
+  "Return non-nil if Emacs shows TYPE and PNG and `magick' writes CODER."
+  (and (niwa-thumbnail-test--conversion-p)
        (image-type-available-p type)
        (string-match-p (format "^ *%s\\*? +%s +rw" coder coder)
                        (shell-command-to-string "magick -list format"))))
@@ -384,8 +397,8 @@ CODER is the ImageMagick output coder, PNG by default."
 							(plist-get (cdr spec) :file))))))))))))
 
   :doc "a GIF never reaches the dimension reader or the converter"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (executable-find "magick"))
     (let ((file (niwa-thumbnail-test--real-png
                  (file-name-concat dir "image.png") 1600 800 "GIF"))
           entered)
@@ -416,8 +429,8 @@ CODER is the ImageMagick output coder, PNG by default."
 		    (should (zerop (hash-table-count niwa-view-thumbnail--jobs))))))))
 
   :doc "an EXIF-rotated JPEG keeps Emacs's unrotated orientation and size"
-  (skip-unless (niwa-thumbnail-test--usable-p 'jpeg "JPEG"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--usable-p 'jpeg "JPEG"))
     (let ((file (niwa-thumbnail-test--real-png
                  (file-name-concat dir "photo.jpg") 1600 800 "JPEG")))
       ;; Splice an APP1 EXIF segment with Orientation 6 (rotate 90 CW).
@@ -441,8 +454,8 @@ CODER is the ImageMagick output coder, PNG by default."
                                           (plist-get (cdr spec) :file)))))))))
 
   :doc "formats Emacs or the converter lacks keep today's display"
-  (skip-unless (niwa-thumbnail-test--usable-p 'jpeg "JPEG"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--usable-p 'jpeg "JPEG"))
     (let ((file (niwa-thumbnail-test--real-png
                  (file-name-concat dir "photo.jpg") 1600 800 "JPEG")))
       (with-temp-buffer
@@ -459,8 +472,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "the converter policy reads only table coders"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (executable-find "magick"))
     (let ((bmp (file-name-concat dir "x.bmp"))
           (png (niwa-thumbnail-test--real-png
                 (file-name-concat dir "x.png") 40 20))
@@ -491,7 +504,9 @@ CODER is the ImageMagick output coder, PNG by default."
         (setcdr (niwa-view-thumbnail--session-entry session)
                 (1- niwa-view-thumbnail--max-entries))
         ;; None finishes before the burst is admitted.
-        (cl-letf (((symbol-function 'niwa-view-thumbnail--start) #'ignore))
+        (cl-letf (((symbol-function 'niwa-view-thumbnail--start) #'ignore)
+                  ((symbol-function 'image-type-available-p)
+                   (lambda (type) (eq type 'png))))
           (dolist (file files)
             (should-not (niwa-view-thumbnail-image file 300))))
         (should (= 1 (hash-table-count niwa-view-thumbnail--jobs)))
@@ -502,8 +517,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "closing an inspection with a conversion pending deletes its thumbnails"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let* ((workspace (niwa-workspace--create
                        :type 'project :id dir :root dir :name "inspect"))
            (source (niwa-thumbnail-test--real-png
@@ -555,8 +570,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "a failed launch returns its slot, so a later conversion still runs"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let ((failed (niwa-thumbnail-test--real-png
                    (file-name-concat dir "a.png") 1600 800))
           (later (niwa-thumbnail-test--real-png
@@ -583,8 +598,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "a rejected source converts once until the image is replaced"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let* ((file (file-name-concat dir "broken.png"))
            (make (symbol-function 'make-process))
            (conversions 0))
@@ -613,8 +628,8 @@ CODER is the ImageMagick output coder, PNG by default."
   ,test
   (test)
   :doc "a remembered miss re-reads the converter once a minute; only a change retries"
-  (skip-unless (executable-find "magick"))
   (niwa-thumbnail-test--with-state
+    (skip-unless (niwa-thumbnail-test--conversion-p))
     (let* ((file (niwa-thumbnail-test--header-png
                   (file-name-concat dir "broken.png") 1600 800))
            (make (symbol-function 'make-process))
@@ -673,6 +688,7 @@ CODER is the ImageMagick output coder, PNG by default."
   (test)
   :doc "a retried miss shows a thumbnail the new converter already made"
   (niwa-thumbnail-test--with-state
+    (skip-unless (image-type-available-p 'png))
     (let* ((file (niwa-thumbnail-test--header-png
                   (file-name-concat dir "image.png") 1600 800))
            (old '("magick" "/old/magick" 1 (1 0 0 0)))
