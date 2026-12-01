@@ -1317,7 +1317,9 @@ until its runtime state is installed. Unsupported remote carriers rely on explic
 renewal or mutation for renewal and own-expiry reclaim, not a blocking timer.
 
 The heartbeat updates a private lease binding and verifies the final target head
-and clock before adoption. Changed job identity, lease binding, save path or root
+and clock before adoption. Its head is the newest valid, non-aborted
+generation, and an unreadable generation newer than that head leaves the lease
+unproved, as in admission. Changed job identity, lease binding, save path or root
 buffer, or cancelled renewal, fences later phases and prevents a stale callback
 from rebinding the live session or restarting its timer. An already-running
 program remains part of the mutation drain until its outcome arrives; ignoring a
@@ -1769,10 +1771,16 @@ it drains; asynchronous work accepted before the claim still drains in its
 barrier, including a deferred save, which carries its gate token.  Admission
 that ran a recovery admits only after observing the lease generation, holder,
 expiry and head afresh, because adopting a landed head writes no lease.  That
-observation is strict and comes after every admission step that can yield: an
-unreadable generation leaves ownership unknown, a lease binding or control
-state that changed while it read supersedes it, and pending work or a
-recovery that appeared meanwhile refuses.  Every retry, explicit or
+observation is strict: generations are read newest first up to the first
+valid, non-aborted one, an unreadable generation before it leaves ownership
+unknown, and one after it is superseded and does not matter.  An inconclusive
+proof keeps refusing later admissions until one such observation succeeds.
+Admission's last step that can yield reads the target clock; one final check
+without target I/O follows: a lease binding or control state that changed
+since the reads began, pending work or a recovery that appeared meanwhile, a
+lapsed lease or, for a new mutation, a quiescing transfer refuses.  Binding an
+observation refuses one that is superseded and never restores ownership after
+an observed takeover.  Every retry, explicit or
 automatic, and before an unresolved asynchronous job can release queued
 work, requires the execution target's
 incarnation acknowledged before the failure: a probe without that baseline
@@ -1797,8 +1805,9 @@ retained or reinstalled, since the takeover's discard of unpublished work is
 final.  Each retained batch warns once per cause, however often
 causes alternate, and an asynchronous checkpoint's acknowledgement receives
 the already reported pending refusal, so auto-save keeps its failure mark
-without warning again; a synchronous auto-save whose failure was just retained
-does not warn again either, though another failure with the same text does.
+without warning again; a synchronous auto-save whose publication retained its
+failure, as that publication reports to it, does not warn again either, though
+another failure with the same text or condition data does.
 Once the compare-and-set
 succeeds, the transaction is durable even if the final `publishing` to
 `active` lease normalization fails: the client fails closed with visible lease

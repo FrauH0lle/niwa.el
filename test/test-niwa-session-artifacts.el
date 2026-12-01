@@ -3727,7 +3727,7 @@ rotation never saves through a rebound temporary visited filename or prompts"
     (cl-letf
         (((symbol-function
            'niwa-session-artifacts-assert-mutation-authority)
-          (lambda (_) t))
+          (lambda (&rest _) t))
          ((symbol-function 'niwa-session-publication-publish)
           (lambda (_session artifacts &rest _options)
             (setq published artifacts)
@@ -3985,7 +3985,7 @@ rotation never saves through a rebound temporary visited filename or prompts"
       (cl-letf
           (((symbol-function
              'niwa-session-artifacts--sidecar-publication-artifact)
-            (lambda (_session _root-buffer)
+            (lambda (_session _root-buffer &rest _)
               '(:path "/target/session.meta.eld"
                 :content "sidecar"
                 :commit-marker t)))

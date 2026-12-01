@@ -1099,7 +1099,51 @@ Each takes the session and returns non-nil only when it committed.")
       (should (eq 'lost (niwa-session-durability-bind-observed-lease
                          session (list :lease head :owned nil))))
       (should (eq 'lost (plist-get (niwa-session-lease session) :state)))
-      (should-not (plist-get (niwa-session-lease session) :bytes)))))
+      (should-not (plist-get (niwa-session-lease session) :bytes))))
+  :doc "r6 #3 binds nothing from a superseded observation"
+  (test-niwa-durability-async--with-lease (root session)
+    (let* ((lease (niwa-session-lease session))
+           (observed (list :lease (copy-sequence lease) :owned t
+                           :bound (copy-sequence lease)
+                           :control (niwa-session-control-transfer session))))
+      (should-not (niwa-session-durability-bind-observed-lease session observed))
+      (should (eq lease (niwa-session-lease session)))
+      ;; Control: the binding it recorded is still current.
+      (should (eq 'owned (niwa-session-durability-bind-observed-lease
+                          session (plist-put observed :bound lease))))
+      (niwa-session-durability--cancel-renewal session)))
+  :doc "r6 #3 never restores owned after an observed takeover"
+  (test-niwa-durability-async--with-lease (root session)
+    (let* ((own (copy-sequence (niwa-session-lease session)))
+           (thief (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+                    (niwa-session-durability-lease-record
+                     "*thief*" (1+ (plist-get own :generation)) 'active nil nil
+                     (plist-get own :renewed-at)))))
+      (niwa-session-durability--bind-lease session thief 'lost)
+      (should-not (niwa-session-durability-bind-observed-lease
+                   session (list :lease own :owned t)))
+      (should (equal (make-string 64 ?b)
+                     (plist-get (niwa-session-lease session) :client-id))))))
+
+(niwa-deftest niwa-session-durability--validated-head ()
+  ,test
+  (test)
+  :doc "r6 #6 walks newest first to the first valid non-aborted winner"
+  (let* ((niwa-session-durability--client-id (make-string 64 ?a))
+         (record (lambda (generation status)
+                   (niwa-session-durability-lease-record
+                    "*b*" generation status nil nil 100)))
+         (paths (mapcar (lambda (generation) (format "/l/%020d.eld" generation))
+                        '(3 2 1)))
+         (two (funcall record 2 'active)))
+    ;; An aborted newer claim is skipped; an unreadable older one is moot.
+    (should (equal two (niwa-session-durability--validated-head
+                        paths (list (funcall record 3 'aborted) two nil))))
+    ;; An unreadable or mismatched generation before the winner refuses.
+    (should-error (niwa-session-durability--validated-head
+                   paths (list nil two (funcall record 1 'active))))
+    (should-error (niwa-session-durability--validated-head
+                   paths (list (funcall record 4 'active) two nil)))))
 
 (niwa-deftest niwa-session-durability-heartbeat/reclaim-discard
   (:doc "delayed async reclaim activation and abort verify the exact claiming record")

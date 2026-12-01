@@ -30,7 +30,7 @@
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-lease-owned-p
-                  "niwa-session-durability" (session))
+                  "niwa-session-durability" (session &optional now))
 
 ;; `niwa-gptel-retry'
 (declare-function niwa-gptel-retry-available-p

@@ -1004,6 +1004,11 @@ cost a process start inside every committing publication."
                 (file-error nil)))))
       (niwa-session-publication--delete-batch batch))))
 
+(defvar niwa-session-publication--reported nil
+  "A cell a synchronous caller binds to learn which failure was reported.
+Recording pending publication sets its car to the error it retained, which
+the recording already reported; nil outside such a caller.")
+
 (defun niwa-session-publication--record-pending (session batches err)
   "Retain BATCHES as SESSION recovery after publication error ERR.
 Warn once per retained batch and cause: each batch keeps the set of causes
@@ -1011,10 +1016,13 @@ already reported until it is consumed, so a retry of the same BATCHES that
 fails with any cause seen before reports nothing new, while another cause or
 newly retained work still warns.  After control loss nothing is retained:
 `niwa-session-control-transfer-taken-over' discards unpublished work for
-good, so BATCHES are deleted instead."
+good, so BATCHES are deleted instead.  A retained ERR is noted in
+`niwa-session-publication--reported'."
   (if (niwa-session-publication--takeover-error session)
       (niwa-session-publication--delete-batches batches)
    (let ((reason (error-message-string err)))
+    (when (consp niwa-session-publication--reported)
+      (setcar niwa-session-publication--reported err))
     (setf (niwa-session-pending-publication session)
           (list :batches batches
                 :failed-at (format-time-string "%FT%T%z")
@@ -2835,8 +2843,11 @@ retry with a prefix argument to replay it onto the replacement"))
           (niwa-with-diagnostic-errors scope
             (let ((observation
                    (niwa-session-durability-observe-publication-head session)))
-              ;; The old holder must not keep reporting `owned'.
-              (niwa-session-durability-bind-observed-lease session observation)
+              ;; The old holder must not keep reporting `owned', and an
+              ;; observation the binding refused proves no authority.
+              (unless (eq 'owned (niwa-session-durability-bind-observed-lease
+                                  session observation))
+                (setq observation (plist-put (copy-sequence observation) :owned nil)))
               (if-let* ((replay (niwa-session-publication--reconcile-pending
                                  session pending observation)))
                   (niwa-session-publication--publish-critical-batches

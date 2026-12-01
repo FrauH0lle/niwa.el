@@ -607,17 +607,23 @@ record can never hide an older live one.  STRICT rejects trailing bytes as
         (throw 'head record)))))
 
 (defun niwa-session-durability--validated-head (paths records)
-  "Return RECORDS' head only when every generation matches its observed PATHS."
+  "Return the winner among RECORDS read at the observed PATHS, newest first.
+The winner is the first valid, non-aborted record.  An unreadable or invalid
+generation before it could be the holder, so it signals; one after it is
+superseded and does not matter."
   (unless (= (length paths) (length records))
     (error "Incomplete portable lease generation reads"))
-  (cl-mapc
-   (lambda (path record)
-     (unless (and (niwa-session-durability-valid-lease-p record)
-                  (= (niwa-session-durability--generation path)
-                     (plist-get record :generation)))
-       (error "Unreadable or invalid portable lease generation")))
-   paths records)
-  (niwa-session-durability--head-of-records records))
+  (catch 'winner
+    (cl-mapc
+     (lambda (path record)
+       (unless (and (niwa-session-durability-valid-lease-p record)
+                    (= (niwa-session-durability--generation path)
+                       (plist-get record :generation)))
+         (error "Unreadable or invalid portable lease generation"))
+       (unless (eq 'aborted (plist-get record :status))
+         (throw 'winner record)))
+     paths records)
+    nil))
 
 (defun niwa-session-durability--resolve-lease-head (directory paths records)
   "Resolve DIRECTORY's head from RECORDS read at the observed PATHS.
@@ -2016,8 +2022,9 @@ the installed timer uses `niwa-session-durability-heartbeat' instead."
           :warning)
          nil)))))
 
-(defun niwa-session-durability-lease-owned-p (session)
-  "Return non-nil when SESSION has this client's unexpired lease."
+(defun niwa-session-durability-lease-owned-p (session &optional now)
+  "Return non-nil when SESSION has this client's unexpired lease.
+NOW, a target clock reading already taken, makes this free of target I/O."
   (let* ((lease (niwa-session-lease session))
          (session-dir (niwa-session-save-path session)))
     (and session-dir
@@ -2029,8 +2036,9 @@ the installed timer uses `niwa-session-durability-heartbeat' instead."
           (plist-get lease :expires-at))
          (condition-case nil
              (> (plist-get lease :expires-at)
-                (niwa-session-durability-target-time
-                 (niwa-session-durability--lease-path session-dir)))
+                (or now
+                    (niwa-session-durability-target-time
+                     (niwa-session-durability--lease-path session-dir))))
            (error nil)))))
 
 (defun niwa-session-durability-lease-state (session-dir)
@@ -2815,6 +2823,8 @@ an uncertain commit: nothing is rolled back from a head this has not read."
            (let* ((directory (niwa-session-durability--lease-path
                               session-dir))
                   (finish (car job))
+                 (bound (niwa-session-lease session))
+                 (control (copy-tree (niwa-session-control-transfer session)))
                   (generation
                    (plist-get (niwa-session-lease session) :generation)))
              (niwa-session-durability--observe-lease-async
@@ -2833,7 +2843,8 @@ an uncertain commit: nothing is rolled back from a head this has not read."
                                  :owned
                                  (and now
                                       (niwa-session-durability--owned-lease-record-p
-                                       head directory now)))
+                                      head directory now))
+                                :bound bound :control control)
                            nil))))
                   (if (niwa-session-durability--observed-head
                        record (plist-get observed :names))
@@ -2851,8 +2862,12 @@ reports.  The clock is read before the head: a takeover after the clock
 reading then shows up as a newer head, never as this client's record judged
 by a later clock.  The read is strict: a listed generation that cannot be read
 or validated, newer ones included, leaves ownership unknown and signals rather
-than falling back to an older record.  The lease binding is not changed."
-  (let* ((remote-file-name-inhibit-cache t)
+than falling back to an older record.  The lease binding is not changed;
+`:bound' and `:control' record it and the control state as they were before
+the first read, so binding can tell whether something superseded them."
+  (let* ((bound (niwa-session-lease session))
+         (control (copy-tree (niwa-session-control-transfer session)))
+         (remote-file-name-inhibit-cache t)
          (directory (niwa-session-durability--lease-path
                      (or (niwa-session-save-path session)
                          (error "Session has no save path"))))
@@ -2864,24 +2879,44 @@ than falling back to an older record.  The lease binding is not changed."
           :publication-head (plist-get head :publication-head)
           :now now
           :owned (niwa-session-durability--owned-lease-record-p
-                  head directory now))))
+                  head directory now)
+          :bound bound :control control)))
 
 (defun niwa-session-durability-bind-observed-lease (session observed)
   "Bind the head OBSERVED by the publication-head observation to SESSION.
 Return the state bound: `owned' when it is this client's live authority,
 `contested' for an unactivated claim beside it, otherwise `lost'.  No target
 I/O.  An owned head is bound with the bytes this client writes for it, which
-is exactly what a commit of that record put on the target."
+is exactly what a commit of that record put on the target.
+
+Bind nothing and return nil when OBSERVED is superseded: SESSION's lease
+binding or control state is no longer the one recorded before its reads.
+Nor is `owned' ever restored after an observed takeover, a foreign holder
+bound or a taken-over control state: the observation is then stale."
   (let* ((head (plist-get observed :lease))
+         (lease (niwa-session-lease session))
          (state (cond
                  ((plist-get observed :owned) 'owned)
                  ((eq 'claiming (plist-get head :status)) 'contested)
                  (t 'lost))))
-    (niwa-session-durability--bind-lease
-     session head state
-     (and (eq state 'owned)
-          (niwa-session-durability-record-bytes head)))
-    state))
+    (unless (or (and (plist-member observed :bound)
+                     (not (and (eq lease (plist-get observed :bound))
+                               (equal (niwa-session-control-transfer session)
+                                      (plist-get observed :control)))))
+                (and (eq state 'owned)
+                     (or (memq (plist-get (niwa-session-control-transfer session)
+                                          :state)
+                               '(taken-over following))
+                         (and (niwa-session-durability-valid-lease-p lease)
+                              (memq (plist-get lease :status)
+                                    '(active publishing released))
+                              (not (equal niwa-session-durability--client-id
+                                          (plist-get lease :client-id)))))))
+      (niwa-session-durability--bind-lease
+       session head state
+       (and (eq state 'owned)
+            (niwa-session-durability-record-bytes head)))
+      state)))
 
 (defun niwa-session-durability-admit-async (session callback)
   "Admit a mutation of SESSION from one asynchronous target program.
@@ -3117,9 +3152,23 @@ not a completed result: process failure itself invalidates that cache."
                   (niwa-session-durability--newest-generation
                    (plist-get observed :names)))
              (funcall settle (plist-get observed :record))
-           (niwa-session-durability--lease-head-async
-            directory (niwa-session-durability--observed-names observed)
-            job context settle)))))))
+           ;; As admission: newest first to the winner, and an unreadable
+           ;; generation before it leaves authority unproved.
+           (unless (plist-get observed :listed)
+             (error "Unreadable portable lease directory"))
+           (let ((paths (niwa-session-durability--generation-paths
+                         directory (niwa-session-durability--observed-names
+                                    observed))))
+             (niwa-session-durability--async-program
+              directory (niwa-session-durability--read-operations paths)
+              job context
+              (lambda (results error)
+                (if error
+                    (funcall (car job) nil error)
+                  (funcall settle
+                           (niwa-session-durability--validated-head
+                            paths (niwa-session-durability--parse-records
+                                   results t)))))))))))))
 
 (defun niwa-session-durability--heartbeat-reclaim (shadow callback)
   "Reclaim SHADOW's expired active or claiming lease for this client only.

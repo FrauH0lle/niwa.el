@@ -132,7 +132,7 @@
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-disclose "niwa-session-durability" (session))
-(declare-function niwa-session-durability-lease-owned-p "niwa-session-durability" (session))
+(declare-function niwa-session-durability-lease-owned-p "niwa-session-durability" (session &optional now))
 (declare-function niwa-session-durability-call-with-reserved-lease
                   "niwa-session-durability" (session function &optional token))
 (declare-function niwa-session-durability--lease-path
@@ -1097,8 +1097,13 @@ the new directory when SESSION was moved, nil otherwise."
            :warning)
           root)))))
 
+(defvar niwa-session-artifacts--unverified
+  (make-hash-table :test #'eq :weakness 'key)
+  "Portable sessions whose lease proof after a recovery was inconclusive.
+Admission refuses them until a strict observation proves the lease again.")
+
 (defun niwa-session-artifacts-assert-mutation-authority
-    (session &optional buffer token)
+    (session &optional buffer token new)
   "Return non-nil when SESSION may start durable mutation from BUFFER.
 
 A session whose working directory vanished first moves to its workspace root.
@@ -1109,9 +1114,11 @@ holding gate TOKEN, which it accepted before.  A portable session
 also materializes its directory when necessary and must own its live lease.
 Every execution target is incarnation-fenced before mutation.  Shallow
 materialization uses SESSION's root buffer, or its durable audit parent's.
-After a recovery, the decision comes from one strict lease observation taken
-after the last call that can yield; a binding or control change while it
-read, or pending work or recovery appearing meanwhile, refuses."
+After a recovery, or while an earlier such proof was inconclusive, the lease
+is also proved by one strict observation.  The last call that can yield
+reads the target clock; one final check without I/O then decides: a binding
+or control change since the reads began, pending work or recovery appearing
+meanwhile, or, with NEW, a quiescing or released transfer, refuses."
   (setq session (niwa-session-audit-target session))
   (niwa-session-artifacts-recover-working-directory session)
   (let ((buffer
@@ -1165,32 +1172,57 @@ read, or pending work or recovery appearing meanwhile, refuses."
            session buffer)))
       (when (and target (not portable-p))
         (niwa-session-artifacts-check-target-incarnation
-         session (or buffer (current-buffer)))))
-    ;; Recovery yielded, and adopting a landed head writes no lease, so the
-    ;; binding it left proves nothing: observe generation, holder, expiry and
-    ;; head afresh, after everything above that can yield.
-    (let* ((observe (and recovered
-                         (niwa-session-save-path session)
-                         (niwa-session-codec-portable-authority-p session)))
-           (lease (niwa-session-lease session))
-           (control (copy-tree (niwa-session-control-transfer session)))
-           (observation (and observe
-                             (niwa-session-durability-observe-publication-head
-                              session))))
-      ;; Nothing from here on yields.
-      (when (or (niwa-session-publication-recovering-p session token)
-                (niwa-session-pending-publication session))
-        (signal 'niwa-session-publication-pending nil))
-      (when observe
-        ;; A nested renewal or transition while the observation read
-        ;; supersedes it: rebinding it would undo what that saw.
-        (unless (and (eq lease (niwa-session-lease session))
-                     (equal control (niwa-session-control-transfer session))
-                     (eq 'owned (niwa-session-durability-bind-observed-lease
-                                 session observation))
-                     (equal (plist-get observation :publication-head)
-                            (plist-get (niwa-session-publication session) :head)))
-          (user-error "Portable session lease changed during publication recovery"))))
+         session (or buffer (current-buffer))))
+      ;; Recovery yielded, and adopting a landed head writes no lease, so the
+      ;; binding it left proves nothing: observe generation, holder, expiry
+      ;; and head afresh, after everything above that can yield.
+      (let* ((save-path (and portable-p (niwa-session-save-path session)))
+             (observe (and save-path
+                           (or recovered
+                               (gethash session niwa-session-artifacts--unverified))))
+             (lease (niwa-session-lease session))
+             (control (copy-tree (niwa-session-control-transfer session)))
+             (observation
+              (and observe
+                   (condition-case err
+                       (niwa-session-durability-observe-publication-head session)
+                     ((error quit)
+                      (puthash session t niwa-session-artifacts--unverified)
+                      (signal (car err) (cdr err))))))
+             ;; The last call that can yield: every check below uses it.
+             (now (and save-path
+                       (niwa-session-durability-target-time
+                        (niwa-session-durability--lease-path save-path)))))
+        ;; Nothing from here on yields.
+        (when (or (niwa-session-publication-recovering-p session token)
+                  (niwa-session-pending-publication session))
+          (signal 'niwa-session-publication-pending nil))
+        ;; Authority checks can yield to an owner grant or release.
+        (when (and new
+                   (memq (plist-get (niwa-session-control-transfer session) :state)
+                         '(quiescing released)))
+          (user-error "Session is quiescing for cooperative control transfer"))
+        (when save-path
+          ;; A renewal, heartbeat or transition since the reads began
+          ;; supersedes them.
+          (unless (and (eq lease (niwa-session-lease session))
+                       (equal control (niwa-session-control-transfer session)))
+            (user-error "Portable session lease changed during admission checks"))
+          (when observe
+            (let ((state (niwa-session-durability-bind-observed-lease
+                          session observation)))
+              (if state
+                  (remhash session niwa-session-artifacts--unverified)
+                (puthash session t niwa-session-artifacts--unverified))
+              (unless (and (eq 'owned state)
+                           (equal (plist-get observation :publication-head)
+                                  (plist-get (niwa-session-publication session)
+                                             :head)))
+                (user-error
+                 "Portable session lease changed during publication recovery"))))
+          ;; Reuse this clock, but never a former lease binding.
+          (unless (niwa-session-durability-lease-owned-p session now)
+            (user-error "Portable session lease changed during admission checks")))))
     t))
 
 (defun niwa-session-artifacts-assert-new-mutation-authority (session)
@@ -1216,19 +1248,9 @@ authority gate; callers use this narrower guard at admission boundaries."
               (niwa-session-control-transfer-observe session t) :state)))
         (when (memq state '(quiescing released))
           (user-error "Session is quiescing for cooperative control transfer"))))
-    (niwa-session-artifacts-assert-mutation-authority session)
-    ;; Authority checks can yield to an owner grant or release.  The state
-    ;; observed before those checks cannot authorize work after that handoff.
-    (when (memq (plist-get (niwa-session-control-transfer session) :state)
-                '(quiescing released))
-      (user-error "Session is quiescing for cooperative control transfer"))
-    ;; Manual release and renewal failure need not create transfer state.
-    ;; Reuse this transaction's clock, but never its former lease binding.
-    (when (and (niwa-session-execution-target session)
-               (niwa-session-codec-portable-authority-p session)
-               (not (niwa-session-durability-lease-owned-p session)))
-      (user-error "Portable session lease changed during admission checks"))
-    t))
+    ;; Its final check also covers a handoff, manual release or renewal
+    ;; failure during the authority checks, without yielding afterwards.
+    (niwa-session-artifacts-assert-mutation-authority session nil nil t)))
 
 
 ;;
@@ -1650,7 +1672,7 @@ Writes enter the session publication queue.  Return the publication outcome."
     (niwa-session-artifacts--barrier session token))
   ;; Admission and publication share recovery and clock observations.
   (niwa-session-durability-with-transaction
-    (niwa-session-artifacts-assert-mutation-authority session)
+    (niwa-session-artifacts-assert-mutation-authority session nil token)
     (niwa-session-publication-publish
      session (list (list :path path :content content :coding coding))
      nil prepared token)))
@@ -1692,12 +1714,12 @@ Signal when a newer lease generation exists, so a lost lease never retries."
   (nthcdr (length proof) results))
 
 (defun niwa-session-artifacts--sidecar-publication-artifact
-    (session root-buffer &optional checkpoint)
+    (session root-buffer &optional checkpoint token)
   "Return SESSION's freshly built sidecar marker artifact.
 
 SESSION must be materialized. ROOT-BUFFER must be its live root data buffer,
 and its current committed state must contain the sidecar. Mutation authority
-is checked before the artifact is built."
+is checked before the artifact is built, with the caller's gate TOKEN."
   ;; An explicit root argument is the registration seam for callers that
   ;; materialize a session without going through view initialization.
   (when (and (buffer-live-p root-buffer)
@@ -1718,7 +1740,7 @@ is checked before the artifact is built."
            session "session.meta.eld" t)
     (error "Session sidecar is not published"))
   (niwa-session-artifacts-assert-mutation-authority
-   session root-buffer)
+   session root-buffer token)
   (niwa-session-artifacts--sidecar-artifact session root-buffer checkpoint))
 
 (defun niwa-session-artifacts-publish-sidecar-state
@@ -1734,7 +1756,7 @@ failures remain diagnostic under the publisher's strict commit contract."
   (niwa-session-artifacts--barrier session token)
   (niwa-session-durability-with-transaction
     (let ((artifact (niwa-session-artifacts--sidecar-publication-artifact
-                     session root-buffer)))
+                     session root-buffer nil token)))
       (niwa-session-publication-publish session (list artifact) t nil token))))
 
 (defun niwa-session-artifacts-publish-transcript-state
@@ -1767,7 +1789,7 @@ only patches already committed bytes and retires no live delivery state."
     (niwa-session-durability-with-transaction
       (let ((sidecar-artifact
              (niwa-session-artifacts--sidecar-publication-artifact
-              session root-buffer checkpoint)))
+              session root-buffer checkpoint token)))
         (niwa-session-publication-publish
          session
          (list
@@ -1814,7 +1836,7 @@ Return nil if INVOCATION's epoch is superseded during the authority check."
        (lambda ()
          (let ((niwa-session-artifacts--terminal-sessions
                 (cons session niwa-session-artifacts--terminal-sessions)))
-           (niwa-session-artifacts-assert-mutation-authority session)
+           (niwa-session-artifacts-assert-mutation-authority session nil token)
            (when (niwa-agent-conversation-fenced-p invocation)
              (cl-return-from niwa-session-artifacts-publish-agent-terminal-state nil))
            (let ((modified-p (buffer-modified-p)) frozen-tick)
@@ -2278,7 +2300,7 @@ gate token; a deferred preparation receives its own."
         (niwa--with-gc-batched
           (niwa-transport-with-exclusive-connection
             (niwa-session-artifacts-assert-mutation-authority
-             session buffer)
+             session buffer token)
             (setf (niwa-session-updated-at session)
                   (format-time-string "%FT%H-%M-%S"))
             (niwa-session-publication-publish

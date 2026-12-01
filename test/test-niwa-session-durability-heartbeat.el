@@ -318,7 +318,20 @@ filesystem.  Subsequent phases retain the ordinary carrier."
 	(test-niwa-heartbeat--await session))
       (should final-clock)
       (should (eq 'lost (plist-get (niwa-session-lease session) :state)))
-      (should-not (niwa-session-lease-renewal-timer session)))))
+      (should-not (niwa-session-lease-renewal-timer session))))
+
+  :doc "r6 #4 an unreadable newer generation could be the holder: not owned"
+  (test-niwa-heartbeat--with-session
+    (write-region "(:generation" nil
+                  (niwa-session-durability-record-generation-path
+                   (niwa-session-durability--lease-path root)
+                   (1+ (plist-get (niwa-session-lease session) :generation)))
+                  nil 'silent)
+    (cl-letf (((symbol-function 'display-warning) #'ignore))
+      (funcall tick session)
+      (test-niwa-heartbeat--await session))
+    (should-not (eq 'owned (plist-get (niwa-session-lease session) :state)))
+    (should-not (niwa-session-durability-lease-owned-p session))))
 
 (niwa-deftest niwa-session-durability-capture-context/heartbeat ()
   ,test

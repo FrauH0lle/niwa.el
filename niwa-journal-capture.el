@@ -45,7 +45,7 @@
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-call-with-reserved-lease
                   "niwa-session-durability" (session function))
-(declare-function niwa-session-durability-lease-owned-p "niwa-session-durability" (session))
+(declare-function niwa-session-durability-lease-owned-p "niwa-session-durability" (session &optional now))
 (autoload 'niwa-session-durability-call-with-reserved-lease "niwa-session-durability")
 (autoload 'niwa-session-durability-lease-owned-p "niwa-session-durability")
 ;; The transaction scope is a macro over variables its lazy owners define.
