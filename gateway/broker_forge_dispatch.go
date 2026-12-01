@@ -21,10 +21,11 @@ const (
 
 func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 	var q ownerForgeRequest
-	if readBoundedJSON(r.Body, 3*ownerPayloadLimit, &q) != nil || q.Schema != schema || !allowanceName.MatchString(q.ID) ||
+	err := readBoundedJSON(r.Body, 3*ownerPayloadLimit, &q)
+	writing := q.Action == forgeDispatch || q.Action == forgeStandingAction
+	if err != nil || q.Schema != schema || !allowanceName.MatchString(q.ID) ||
 		!ownerRepository.MatchString(q.Repository) || !validOwnerThread(q.Thread, q.Repository) ||
-		(q.Action != forgeDispatch && q.Action != "reconcile" && q.Action != "close") ||
-		(q.Action != forgeDispatch && (q.Payload != "" || q.Signer != "" || q.Proof != "")) {
+		(!writing && (q.Action != "reconcile" && q.Action != "close" || q.Payload != "" || q.Signer != "" || q.Proof != "")) {
 		modelError(w, 400, "invalid_request_error", "invalid dispatch request")
 		return
 	}
@@ -43,7 +44,7 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var entry forgeEntry
-	err := f.readEntry(o.ledgerName(), &entry)
+	err = f.readEntry(o.ledgerName(), &entry)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeForgeResult(w, forgeReceipt{}, "forge_unavailable")
 		return
@@ -52,7 +53,7 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		writeForgeResult(w, forgeReceipt{}, "operation_conflict")
 		return
 	}
-	if q.Action != forgeDispatch {
+	if !writing {
 		if err != nil {
 			writeForgeResult(w, forgeReceipt{}, "operation_not_found")
 			return
@@ -81,8 +82,8 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		f.dispatchRecovery(w, ctx, "status", entry)
 		return
 	}
-	if !f.checkOwnerWrite(q, p) {
-		writeForgeResult(w, forgeReceipt{}, "permission_error")
+	if refusal := f.ownerWrite(r, q, p, o, nil); refusal != "" {
+		writeForgeResult(w, forgeReceipt{}, refusal)
 		return
 	}
 	if held, err := f.clearPending(ctx, o); err != nil || held {
@@ -94,10 +95,11 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgeSent}
-	f.dispatchNew(w, ctx, nonce, entry, q, p)
+	f.dispatchNew(w, r.WithContext(ctx), entry, q, p)
 }
 
-func (f *forgeBroker) dispatchNew(w http.ResponseWriter, ctx context.Context, nonce string, entry forgeEntry, q ownerForgeRequest, p ownerApproval) {
+func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry forgeEntry, q ownerForgeRequest, p ownerApproval) {
+	ctx := r.Context()
 	o := entry.Operation
 	var refusal string
 	var committed bool
@@ -109,11 +111,8 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, ctx context.Context, no
 		if err := f.checkDispatchWorkflow(ctx, token, o.Repository, *o.Dispatch); err != nil {
 			return err
 		}
-		if !f.startOwnerWrite(q, p, func() {
-			if ctx.Err() != nil || !f.allows(nonce, o) {
-				refusal = "permission_error"
-				return
-			}
+		if denied := f.ownerWrite(r, q, p, o, func(use *standingUse) {
+			entry.Standing = use
 			entry.Dispatch = &forgeDispatchEvidence{Started: f.broker.now().UTC().Truncate(time.Second), Actor: actor}
 			if f.save(entry) != nil {
 				refusal = "forge_unavailable"
@@ -121,8 +120,8 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, ctx context.Context, no
 			}
 			committed = true
 			f.sendDispatch(context.WithoutCancel(ctx), token, &entry)
-		}) {
-			refusal = "permission_error"
+		}); denied != "" {
+			refusal = denied
 		}
 		if committed && entry.State == forgeSent {
 			f.observeDispatch(context.WithoutCancel(ctx), token, &entry)

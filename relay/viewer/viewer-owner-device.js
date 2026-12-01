@@ -78,6 +78,20 @@
               value.length <= 16 && value.every(scalar) && new Set(value).size === value.length)))) return;
       }
     } else return;
+    if (Object.hasOwn(p, 'standing')) {
+      const {standing} = p;
+      if (p.kind !== 'mandate' || !standing || typeof standing !== 'object') return;
+      const {kinds, authors} = standing;
+      const scopeFields = ['kinds', 'authors'];
+      if (Object.hasOwn(standing, 'dailyCap')) {
+        scopeFields.push('dailyCap');
+        if (!positive(standing.dailyCap)) return;
+      }
+      if (!hasFields(standing, scopeFields) || !Array.isArray(kinds) || !kinds.length ||
+          !kinds.every(kind => ['pr_opened', 'pr_updated', 'pr_closed', 'check_failed', 'comment'].includes(kind)) ||
+          !Array.isArray(authors) || !authors.length || !authors.every(positive)) return;
+      fields.push('standing');
+    }
     if (hasFields(p, fields)) return p;
   }
 
@@ -261,6 +275,11 @@
         group.append(list);
         return group;
       });
+      if (p.standing) {
+        field('Event kinds', p.standing.kinds.join(', '));
+        field('Event senders (GitHub account IDs)', p.standing.authors.join(', '));
+        field('Daily cap (UTC)', String(p.standing.dailyCap ?? 'No cap'));
+      }
       field('Expires (UTC)', new Date(p.expiresAt * 1000).toISOString());
       field('Viewer origin', p.viewerOrigin);
       field('Build', p.build);
@@ -281,8 +300,9 @@
         status.textContent = mandate ? 'Mandate signed.' : 'Approval signed.';
       });
       status.textContent = '';
-      if (mandate) content.append(el('p', '', merge ? 'Running a merge from a mandate is not yet available.'
-        : 'Each workflow dispatch requires a separate signed approval.'));
+      if (mandate) content.append(el('p', '', p.standing
+        ? `Allow ${merge ? 'merge' : 'workflow dispatch'} without asking for matching gateway events within these limits. Other requests still need approval.`
+        : `Each ${merge ? 'merge' : 'workflow dispatch'} requires a separate signed approval.`));
       content.append(fields, ...workflows, details, approve);
     }
 

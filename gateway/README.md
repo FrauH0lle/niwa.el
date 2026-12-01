@@ -116,16 +116,23 @@ the gateway itself never launches runs or grants authority. Set the inbox
 option to nil to stop polling.
 
 ```text
-stage replay batch -> publish to new/ -> commit ledger -> advance checkpoints
+stage replay batch -> publish to new/ -> commit ledger and event evidence -> advance checkpoints
 ```
 
 Keep `.gateway/` when restarting. If publication stops before the ledger
 commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
-After the ledger commit, recovery finishes the checkpoint without republishing.
+After the ledger commit, recovery finishes the private `event-*.json` evidence
+and the checkpoint without republishing. This evidence records the repository,
+thread, event kinds, GitHub author ID and any observed head for standing forge
+actions. The host can claim inbox entries but must not be able to replace
+`.gateway/` or write its contents. Entries published before evidence recording
+was installed remain eligible only for a one-call approval.
+
 The poll source supplies the instance name used in entries and ledger keys.
-The built-in `github` source keeps bare repository checkpoint keys and reads
-staged batches without a source name as its own.
+Only the built-in `github` source records standing forge evidence. It keeps
+bare repository checkpoint keys and reads staged batches without a source
+name as its own.
 Each repository advances independently, only after its whole scan succeeds.
 An incomplete poll publishes no entries for that repository. Pagination must
 be consecutive; each repository poll is limited to 1,000 requests and
@@ -378,6 +385,12 @@ strings, booleans, or safe integers; `niwa_op` is reserved for the broker.
 An evolving ref may move. Reviewed mode requires a tag that GitHub reports
 as an immutable published release, not a branch or an ordinary tag.
 
+A mandate can also explicitly include `standing`, for its one operation:
+`{"kinds":["pr_opened"],"authors":[49699333],"dailyCap":1}`. The authors in
+this object are numeric GitHub IDs of approved **event senders**, separate
+from the merge mandate's list of PR author logins. Omitting `dailyCap` removes
+the daily cap; omitting `standing` requires a tap for every write.
+
 The gateway adds `host` and `challenge`. Sign the UTF-8 bytes of
 `niwa-owner-approval-v1\n` followed by the exact returned JSON string (up
 to 4 KiB); send an ECDSA SHA-256 proof in the same raw format as device
@@ -396,8 +409,8 @@ and revoke still work when support is lost. Submission stores a mandate
 paused; the host attaches it to the existing assignment before resuming it,
 so a lost submit response leaves no active mandate. After pause, resume preserves
 the mandate signature but requires a fresh challenge for each one-call
-approval. The gateway orders pause acknowledgement against starting dispatch
-under the registry lock; an already-sent dispatch can still create a run.
+approval. The gateway orders pause acknowledgement against starting either
+write under the registry lock; an already-sent write may still land.
 
 Preserve `mandate-*.json` in `state_dir`: each atomically stores the latest
 signed version and its pause or revocation state. Never delete these files to
@@ -479,6 +492,26 @@ where `digest` is lowercase SHA-256 of `lowercase(repository) + "\n" + operation
 Give the host group read access to `forge-receipts/`; the gateway writes receipts
 as `0640` and prunes them after 30 days without a write. Receipt pruning does
 not remove ledger evidence, and a replay can restore a missing receipt.
+
+### Use a standing authorization
+
+For merge or dispatch, send `action: "standing"` with the usual typed
+approval intent in `payload`, but without a signing challenge or proof. The
+fresh forge grant must additionally name `mandate_id`, `mandate_version`,
+and `inbox_entry_id` inside its `forge` scope. The broker loads the current
+signed mandate and matches the gateway's private publication evidence against
+its repository, thread, event kinds and sender IDs. A merge also requires the
+event head to equal the pinned head. All other merge and workflow checks still
+apply.
+
+The operation ledger records each use before sending the write. It permits
+one use per event ID per operation, and counts uses against the mandate's
+cap across versions for the current UTC day. An uncertain or rejected write
+does not refund a use. If no qualifying standing authorization exists,
+`403 approval_required` means the host can offer a one-call approval. Do not
+fall back on a lost response: reconcile the original operation instead.
+Owner-session requests always use a one-call approval. Standing actions use
+the same receipts and outcome notices as one-call actions.
 
 ### Push the approved commit
 

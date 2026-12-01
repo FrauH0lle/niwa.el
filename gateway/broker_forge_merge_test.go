@@ -21,6 +21,7 @@ const (
 )
 
 type mergeFake struct {
+	author   string
 	writes   atomic.Int64
 	scenario atomic.Value
 	merged   atomic.Bool
@@ -54,6 +55,9 @@ func (f *mergeFake) serve(t *testing.T, w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		base, author, head, state := "main", "octocat", mergeFixtureHead, "open"
+		if f.author != "" {
+			author = f.author
+		}
 		merged := f.merged.Load() || scenario == "observed" || scenario == "observed_retarget"
 		if scenario == "move" {
 			head = strings.Repeat("a", 40)
@@ -128,7 +132,7 @@ func startMergeFixture(t *testing.T, fake *mergeFake, now func() time.Time) merg
 	return fixture
 }
 
-func (f mergeFixture) prepare(t *testing.T, p ownerApproval) string {
+func (f mergeFixture) prepare(t *testing.T, p any) string {
 	t.Helper()
 	data, err := json.Marshal(p)
 	if err != nil {

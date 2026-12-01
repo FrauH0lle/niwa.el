@@ -15,8 +15,8 @@
 (require 'niwa-tool-registry)
 (require 'niwa-turn)
 
-(declare-function niwa-forge-action-enqueue "niwa-forge-action" (kind workspace session-id payload))
-(autoload 'niwa-forge-action-enqueue "niwa-forge-action")
+(declare-function niwa-forge-action-request "niwa-forge-action" (kind workspace session-id payload &optional standing run))
+(autoload 'niwa-forge-action-request "niwa-forge-action")
 
 (defun niwa-dispatch-install-run-tool (schedule prompt)
   "Add Dispatch to the current signed SCHEDULE run, and extend PROMPT."
@@ -84,6 +84,7 @@
   "Request WORKFLOW at REF of REF-KIND on THREAD with scalar INPUTS."
   (let* ((assignment (niwa-dispatch--assignment thread))
          (mandate (json-parse-string (plist-get (plist-get assignment :signed-mandate) :payload)))
+         (standing (gethash "standing" mandate))
          (inputs (niwa-dispatch--inputs inputs))
          (scope (cl-find-if (lambda (item)
                               (and (equal workflow (gethash "workflow" item))
@@ -94,15 +95,18 @@
       (user-error "Choose a workflow, ref and input values listed in the signed assignment"))
     (niwa-session-artifacts-assert-mutation-authority niwa--session (current-buffer))
     (niwa-signed-assignment-check assignment)
-    (niwa-forge-action-enqueue
-     'dispatch (niwa-workspace-root (niwa-session-workspace niwa--session))
-     (niwa-session-session-id niwa--session)
-     (append (plist-get (plist-get assignment :signed-mandate) :selector)
-             (list :kind "approval" :operation "dispatch" :repository (gethash "repository" mandate)
-                   :thread thread :workflow workflow :ref ref :refKind ref-kind
-                   :refMode (gethash "refMode" scope) :inputs inputs
-                   :expiresAt (gethash "expiresAt" mandate))))
-    "Workflow dispatch requested; waiting for a one-call owner device signature."))
+    (if (niwa-forge-action-request
+         'dispatch (niwa-workspace-root (niwa-session-workspace niwa--session))
+         (niwa-session-session-id niwa--session)
+         (append (plist-get (plist-get assignment :signed-mandate) :selector)
+                 (list :kind "approval" :operation "dispatch" :repository (gethash "repository" mandate)
+                       :thread thread :workflow workflow :ref ref :refKind ref-kind
+                       :refMode (gethash "refMode" scope) :inputs inputs
+                       :expiresAt (gethash "expiresAt" mandate)))
+         (when (hash-table-p standing) (list :kinds (gethash "kinds" standing) :authors (gethash "authors" standing)))
+         (and (niwa-session-source-text-unattended-p niwa--session) (niwa-workspace-schedule-active-run)))
+        "Workflow dispatch requested under standing authorization; see owner notices for the result."
+      "Workflow dispatch requested; waiting for a one-call owner device signature.")))
 
 (defun niwa-dispatch--handle (args)
   "Offer a signed dispatch request with tool ARGS."
@@ -144,7 +148,7 @@
   "Register the typed Dispatch request for gptel and native engines."
   (niwa-define-tool
     :name "Dispatch"
-    :description "Ask the owner to sign one workflow dispatch on an exact thread with an active signed operate assignment. Choose only the workflow, ref and input values allowed by that assignment. This does not start the workflow without a device signature."
+    :description "Request one workflow dispatch on an exact thread with an active signed operate assignment. Choose only the workflow, ref and input values allowed by that assignment. Uses standing authorization if available; otherwise asks the owner to sign."
     :args ((thread string :required "Exact assigned GitHub thread, e.g. github:owner/repo/pull/42.")
            (workflow string :required "Workflow filename, e.g. ci.yml.")
            (ref string :required "Exact authorized branch or tag name.")

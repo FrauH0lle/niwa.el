@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -42,36 +43,60 @@ func (d *ownerDevices) authorizeForge(req ownerForgeRequest, p ownerApproval, no
 		d.mandateSupport() == nil && d.checkApproval(p, now) == nil
 }
 
-// checkOwnerWrite verifies consent before a read; startOwnerWrite consumes it
-// while holding the registry lock through the write so pause cannot race it.
-func (f *forgeBroker) checkOwnerWrite(req ownerForgeRequest, p ownerApproval) bool {
-	d := f.owners.Load()
-	if d == nil {
-		return false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.authorizeForge(req, p, f.broker.now())
+func (r ownerForgeRequest) validStandingIntent(p ownerApproval) bool {
+	return r.Signer == "" && r.Proof == "" && p.Host == "" && p.Challenge == "" && p.Build == "" && p.ViewerOrigin == ""
 }
 
-func (f *forgeBroker) startOwnerWrite(req ownerForgeRequest, p ownerApproval, start func()) bool {
+// Hold the registry lock through the durable intent and write so pause cannot race them.
+func (f *forgeBroker) ownerWrite(r *http.Request, req ownerForgeRequest, p ownerApproval, o forgeOperation, start func(*standingUse)) string {
 	d := f.owners.Load()
 	if d == nil {
-		return false
+		return "permission_error"
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.authorizeForge(req, p, f.broker.now()) {
-		return false
+	scope, ok := f.ownerWriteScope(r, o, true)
+	if r.Context().Err() != nil || !ok {
+		return "permission_error"
 	}
-	delete(d.approvals, p.Challenge)
-	start()
-	return true
+	now := f.broker.now()
+	var use *standingUse
+	if req.Action == forgeStandingAction {
+		if !req.validStandingIntent(p) || p.ExpiresAt <= now.Unix() || d.failed || d.mandateSupport() != nil {
+			return "permission_error"
+		}
+		var refusal string
+		use, refusal = f.authorizeStanding(d, p, scope, now)
+		if refusal != "" {
+			return refusal
+		}
+	} else if !d.authorizeForge(req, p, now) {
+		return "permission_error"
+	}
+	if start != nil {
+		if use != nil {
+			latest, ok := f.ownerWriteScope(r, o, true)
+			if !ok || r.Context().Err() != nil || latest.InboxEntryID != scope.InboxEntryID ||
+				latest.MandateID != scope.MandateID || latest.MandateVersion != scope.MandateVersion {
+				return "permission_error"
+			}
+		} else {
+			delete(d.approvals, p.Challenge)
+		}
+		start(use)
+	}
+	return ""
 }
 
 func (f *forgeBroker) ownerForgeScope(r *http.Request, o forgeOperation, writing bool) bool {
+	_, ok := f.ownerWriteScope(r, o, writing)
+	return ok
+}
+
+func (f *forgeBroker) ownerWriteScope(r *http.Request, o forgeOperation, writing bool) (forgeScope, bool) {
 	s, ok := f.grantScope(r.Header.Get("X-Niwa-Run"))
-	return len(r.Header.Values("X-Niwa-Run")) == 1 && ok && s.Repository == o.Repository && s.Thread == o.Thread &&
+	repoMatches := s.Repository == o.Repository || o.Kind == forgeDispatch && strings.EqualFold(s.Repository, o.Repository)
+	return s, len(r.Header.Values("X-Niwa-Run")) == 1 && ok && repoMatches && s.Thread == o.Thread &&
 		slices.Equal(s.Operations, []string{o.Kind}) && s.Branch == "" && s.Lease == "" &&
 		(!writing || s.Head == o.Head) && (writing || s.Head == "" || s.Head == o.Head)
 }

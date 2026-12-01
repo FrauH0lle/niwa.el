@@ -57,6 +57,7 @@ type ownerApproval struct {
 	RefMode      string               `json:"refMode,omitempty"`
 	Inputs       *map[string]any      `json:"inputs,omitempty"`
 	Workflows    []ownerWorkflowScope `json:"workflows,omitempty"`
+	Standing     *ownerStanding       `json:"standing,omitempty"`
 }
 
 type ownerApprovalChallenge struct {
@@ -85,7 +86,8 @@ func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil ||
 		(p.Kind != "mandate" && p.Kind != "approval") || !ownerID.MatchString(p.MandateID) ||
 		p.Version < 1 || p.Version > ownerSafeInteger || !ownerRepository.MatchString(p.Repository) ||
-		!validOwnerThread(p.Thread, p.Repository) || p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 {
+		!validOwnerThread(p.Thread, p.Repository) || p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 ||
+		(p.Standing != nil && (p.Kind != "mandate" || !p.Standing.valid())) {
 		return p, false
 	}
 	switch p.Operation {
@@ -133,20 +135,20 @@ func (d *ownerDevices) checkApproval(p ownerApproval, now time.Time) *ownerDevic
 	if p.Kind == "mandate" && p.Version > m.Version {
 		return nil
 	}
-	if p.Kind == "approval" && p.Version == m.Version && p.ExpiresAt <= m.ExpiresAt && saved.State == "" &&
-		d.activeMandate(m, saved, now) && p.Repository == m.Repository && p.Thread == m.Thread && p.Operation == m.Operation {
-		switch p.Operation {
-		case "merge":
-			if p.Base == m.Base && p.Method == m.Method && slices.Contains(m.Authors, p.Author) {
-				return nil
-			}
-		case "dispatch":
-			if slices.ContainsFunc(m.Workflows, p.dispatchScope().within) {
-				return nil
-			}
-		}
+	if p.Kind == "approval" && saved.State == "" && d.activeMandate(m, saved, now) && m.coversApproval(p) {
+		return nil
 	}
 	return ownerApprovalRefused
+}
+
+func (m ownerApproval) coversApproval(p ownerApproval) bool {
+	if p.Version != m.Version || p.ExpiresAt > m.ExpiresAt || p.Repository != m.Repository || p.Thread != m.Thread || p.Operation != m.Operation {
+		return false
+	}
+	if p.Operation == "merge" {
+		return p.Base == m.Base && p.Method == m.Method && slices.Contains(m.Authors, p.Author)
+	}
+	return slices.ContainsFunc(m.Workflows, p.dispatchScope().within)
 }
 
 func (d *ownerDevices) prepareApproval(data []byte, now time.Time) (any, *ownerDeviceError) {

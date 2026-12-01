@@ -149,7 +149,7 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 	const thread = "github:owner/project/issues/42"
 	const scope = `"workflow":"deploy.yml","ref":"main","refKind":"branch","refMode":"evolving"`
 	base := `"mandateId":"dispatch","version":1,"repository":"owner/project","thread":"` + thread + `","operation":"dispatch"`
-	mandate := fmt.Sprintf(`{"kind":"mandate",%s,"expiresAt":%d,"workflows":[{%s,"inputs":{"target":["test","production"]}}]}`, base, forgeClock().Unix()+3600, scope)
+	mandate := fmt.Sprintf(`{"kind":"mandate",%s,"expiresAt":%d,"workflows":[{%s,"inputs":{"target":["test","production"]}}],"standing":{"kinds":["comment"],"authors":[123]}}`, base, forgeClock().Unix()+3600, scope)
 	prepare(mandate, 409)
 	fake.mode.Store(0)
 	prepare(strings.Replace(mandate, `"evolving"`, `"reviewed"`, 1), 400)
@@ -184,7 +184,7 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 	forge := brokerClient(t, c.Forge.Socket)
 	packet := func(action, id, raw, proof string) string {
 		return fmt.Sprintf(`{"schema":1,"operation_id":%q,"action":%q,"repository":"owner/project","thread":%q,"payload":%q,"signer":%q,"proof":%q}`, id, action, thread, raw, func() string {
-			if raw == "" {
+			if raw == "" || action == "standing" {
 				return ""
 			}
 			return signer
@@ -250,6 +250,12 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 		t.Fatalf("dispatch resent: %d writes for four approved actions", fake.posts.Load())
 	}
 	b.close()
+	event := Observation{ObjectKind: "comment", ObjectID: "42", Thread: thread, Kinds: []string{"comment"}, Author: &Author{ID: 123}}
+	eventID := publishStandingFixture(t, standingFixtureGateway(t, inbox, forgeClock), "owner/project", event)
+	g["forge"] = map[string]any{"repository": "owner/project", "thread": thread, "operations": []string{"dispatch"},
+		"mandate_id": "dispatch", "mandate_version": 1, "inbox_entry_id": eventID}
+	grant, _ = json.Marshal(g)
+	writeFixture(t, grantPath(inbox, fakeNonce), grant, 0640)
 	fake.mode.Store(4)
 	crash := startForgeCrashChild(t, c, inbox)
 	deadline := time.Now().Add(5 * time.Second)
@@ -264,8 +270,8 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	raw = prepare(approval, 200)
-	body := packet("dispatch", "crash", raw, approvalProof(t, key, raw))
+	standingPacket := func(id string) string { return packet("standing", id, approval, "") }
+	body := standingPacket("crash")
 	disconnected := make(chan error, 1)
 	go func() {
 		req, _ := http.NewRequest(http.MethodPost, "http://forge/v1/forge/dispatch", strings.NewReader(body))
@@ -296,6 +302,9 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 	}
 	if got := request("reconcile", "crash", "", "", 200); got["outcome"] != "done" || got["run_id"] != float64(102) || fake.posts.Load() != 5 {
 		t.Fatalf("crash recovery failed or resent: %v, %d writes", got, fake.posts.Load())
+	}
+	if got := dispatchTestPost(t, forge, standingPacket("crash-replay"), 403); got["error"].(map[string]any)["type"] != approvalRequired || fake.posts.Load() != 5 {
+		t.Fatalf("standing trigger survived its consumption: %v, %d writes", got, fake.posts.Load())
 	}
 }
 

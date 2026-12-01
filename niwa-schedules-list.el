@@ -12,6 +12,7 @@
 (require 'niwa-theme-faces)
 (require 'niwa-report)
 (require 'niwa-workspace)
+(require 'subr-x)
 
 (autoload 'niwa-schedule-job-run-time "niwa-schedule")
 (autoload 'niwa-schedule-timing-label "niwa-schedule")
@@ -30,7 +31,7 @@
 (autoload 'niwa-workspace-schedule-runs "niwa-workspace-schedule")
 (autoload 'niwa-workspace-schedule-delete "niwa-workspace-schedule")
 (autoload 'niwa-workspace-schedule-set-paused "niwa-workspace-schedule-runs")
-(declare-function niwa-signed-assignment-offer "niwa-signed-assignment" (workspace schedule scope))
+(declare-function niwa-signed-assignment-offer "niwa-signed-assignment" (workspace schedule scope &optional standing))
 (autoload 'niwa-signed-assignment-offer "niwa-signed-assignment")
 (declare-function niwa-dispatch-receipts "niwa-dispatch" (job))
 (autoload 'niwa-dispatch-receipts "niwa-dispatch")
@@ -178,6 +179,15 @@
   (let ((id (plist-get (niwa-cockpit-surface-selected) :id)))
     (niwa-workspace-schedule-set-paused (niwa-cockpit-context-workspace) id paused)))
 
+(defun niwa-schedules-list--read-standing-approval ()
+  "Read the owner's optional standing approval and daily cap."
+  (when (yes-or-no-p "Allow this operation without asking for matching assignment events? ")
+    (let* ((input (string-trim (read-string "Daily cap (UTC; blank for no cap): ")))
+           (cap (when (string-match-p "\\`[0-9]+\\'" input) (string-to-number input))))
+      (cond ((string-empty-p input) t)
+            ((and cap (<= 1 cap 9007199254740991)) cap)
+            (t (user-error "Enter a positive safe integer or leave the daily cap blank"))))))
+
 (defun niwa-schedules-list-sign-mandate ()
   "Offer a device-signed ceiling card for the selected event assignment."
   (interactive)
@@ -208,7 +218,8 @@
                                               "refMode, inputs with fixed values or choices): ")))))
                    (unless (and (vectorp workflows) (<= 1 (length workflows) 8))
                      (user-error "Give one to eight workflows as a JSON array"))
-                   (list :workflows workflows))))))))
+                   (list :workflows workflows))))
+       (niwa-schedules-list--read-standing-approval)))))
 
 (defun niwa-schedules-list-pause ()
   "Pause the selected standing job."

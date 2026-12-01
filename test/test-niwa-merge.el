@@ -12,9 +12,11 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-host)
 (require 'niwa-collaboration-transport)
+(require 'niwa-dispatch)
 (require 'niwa-dispatcher)
 (require 'niwa-forge-action)
 (require 'niwa-merge)
+(require 'niwa-signed-assignment)
 (require 'niwa-workspace-schedule)
 
 (defconst niwa-test-merge--thread "github:owner/project/pull/42")
@@ -31,6 +33,101 @@
       (should-error (funcall (niwa-tool-handler (niwa-tool-ensure "Merge"))
                              (list :head niwa-test-merge--head :author "octocat"))
                     :type 'user-error))))
+
+(niwa-deftest niwa-merge-standing
+  (:doc "standing uses the claimed trigger, preserves results and only falls back on approval_required"
+   :quiet t :before-each (make-directory "project/.git" t))
+  (let* ((process-environment (copy-sequence process-environment))
+         (root (expand-file-name "project/"))
+         (workspace (niwa-workspace-schedule-workspace root))
+         (niwa-dispatcher-inbox-directory (expand-file-name "inbox" root))
+         (thread niwa-test-merge--thread)
+         (assignment (cons root "s-a6c012"))
+         (session-id "s-111111")
+         (expiry (+ (niwa-schedule-now) 3600))
+         (operation ,operation)
+         (merge (eq operation 'merge))
+         (schedule
+          (list :id (cdr assignment) :status 'active :expires-at expiry
+                :event (list :ceiling (if merge "apply" "operate"))
+                :signed-mandate
+                (list :thread thread :selector '(:mandateId "s-a6c012" :version 1) :payload
+                      (json-serialize
+                       (list :operation (symbol-name operation) :repository "owner/project" :thread thread
+                             :authors ["octocat"] :method "merge" :base "main" :expiresAt expiry
+                             :workflows (vector (list :workflow "deploy.yml" :ref "main" :refKind "branch"
+                                                      :refMode "evolving" :inputs (make-hash-table)))
+                             :mandateId "s-a6c012" :version 1
+                             :standing '(:kinds ["pr_opened"] :authors [1]))))))
+         (entry (json-parse-string
+                 (format "{\"id\":\"gateway-entry\",\"kinds\":[\"pr_opened\"],\"author\":{\"id\":1},\"snapshot\":{\"head_sha\":\"%s\"}}"
+                         niwa-test-merge--head)))
+         (later (copy-hash-table entry))
+         (notice (lambda () (car (niwa-notice-store-list root))))
+         (cause (lambda () (car (plist-get (funcall notice) :causes))))
+         request respond)
+    (setenv "XDG_STATE_HOME" (expand-file-name "state"))
+    (puthash "id" "not-in-claim" later)
+    (niwa-dispatcher-update-record
+     thread (lambda (_) (list :version 1 :thread thread :state 'open
+                              :run (list :assignment assignment :session-id session-id :entries '("gateway-entry"))
+                              :assignments (list (list assignment :waiting (list later entry))))))
+    (cl-letf (((symbol-function 'niwa-workspace-schedule-get) (lambda (&rest _) schedule))
+              ((symbol-function 'niwa-workspace-schedule-list) (lambda (&rest _) (list schedule)))
+              ((symbol-function 'niwa-signed-assignment-check) #'ignore)
+              ((symbol-function 'niwa-forge-action-call)
+               (lambda (_kind payload reply) (setq request payload respond reply))))
+      (with-temp-buffer
+        (setq-local niwa--session (niwa-session--create :workspace workspace :session-id session-id
+                                                       :source-text-unattended-p (not ,owner)))
+        (unless ,owner
+          (setq-local niwa-workspace-schedule--run-active t
+                      niwa-workspace-schedule-run
+                      (list :signed-merge t :signed-dispatch t :session-id session-id :schedule-id (cdr assignment)
+                            :thread thread :assignment assignment)))
+        (cond
+         ((not merge) (niwa-dispatch-request thread "deploy.yml" "main" "branch" []))
+         (,owner (niwa-merge-request thread niwa-test-merge--head "octocat"))
+         (t (funcall (niwa-tool-handler (niwa-tool-ensure "Merge"))
+                     (list :head niwa-test-merge--head :author "octocat")))))
+      (if ,owner
+          (should-not request)
+        (should (equal "standing" (plist-get request :action)))
+        (should (equal "gateway-entry" (plist-get request :inbox_entry_id)))
+        (should (equal "s-a6c012" (plist-get request :mandate_id)))
+        (should (= 1 (plist-get request :mandate_version)))
+        (let ((intent (json-parse-string (plist-get request :payload) :object-type 'plist)))
+          (should (equal (symbol-name operation) (plist-get intent :operation)))
+          (should (< (plist-get intent :expiresAt) expiry)))
+        (should-not (plist-get request :signer))
+        (should-not (plist-get request :proof))
+        (should (plist-get (plist-get (funcall cause) :action) :forge-reconcile))
+        (should-not (string-search "gateway-entry" (prin1-to-string (funcall cause))))
+        (funcall respond ,status ,body))
+      (let ((found (funcall cause)))
+        (should (equal ,text (plist-get found :text)))
+        (should (eq ,approval (and (plist-get (plist-get found :action) :forge-approve) t)))
+        (should (eq (or (and (string-search "approval requested" ,text) t) (equal ,text "Forge outcome unknown"))
+                    (plist-get found :push)))
+        (when (equal ,text "Forge outcome unknown")
+          (let ((id (plist-get request :operation_id)))
+            (niwa-notice-act 'forge-reconcile root (plist-get (funcall notice) :id)
+                             (plist-get found :key) #'ignore #'ignore)
+            (should (equal "reconcile" (plist-get request :action)))
+            (should (equal id (plist-get request :operation_id)))
+            (should-not (plist-get request :inbox_entry_id))
+            (funcall respond 200 '(:outcome "observed"))
+            (should (equal "Merge observed; not attributed to this approval" (plist-get (funcall cause) :text))))))))
+  (operation owner status body text approval)
+  'merge nil 200 '(:outcome "done") "Merged" nil
+  'merge nil 200 '(:outcome "observed") "Merge observed; not attributed to this approval" nil
+  'dispatch nil 200 '(:outcome "done" :run_id 42) "Workflow run created (42)" nil
+  'merge nil 200 '(:outcome "waiting_review") "Waiting for review; a fresh approval is needed" t
+  'merge nil 403 '(:error (:type "approval_required")) "Merge approval requested for github:owner/project/pull/42" t
+  'merge nil 403 '(:error (:type "invalid_grant")) "Forge write not performed" nil
+  'merge nil 500 '(:error (:type "approval_required")) "Forge outcome unknown" nil
+  'merge t nil nil "Merge approval requested for github:owner/project/pull/42" t
+  'dispatch t nil nil "Dispatch approval requested for github:owner/project/pull/42" t)
 
 (defun niwa-test-merge--fixture (path &optional body)
   "Call the loopback test fixture's PATH with optional BODY."

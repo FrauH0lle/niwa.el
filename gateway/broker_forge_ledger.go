@@ -32,6 +32,7 @@ type forgeEntry struct {
 	ActualBase  string                 `json:"actual_base,omitempty"`
 	Evidence    string                 `json:"evidence,omitempty"`
 	Dispatch    *forgeDispatchEvidence `json:"dispatch,omitempty"`
+	Standing    *standingUse           `json:"standing,omitempty"`
 }
 
 type forgeDispatchEvidence struct {
@@ -84,6 +85,10 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 	if e.Operation.Kind == forgeDispatch && (e.Dispatch == nil || e.Dispatch.Started.IsZero() || !ownerAuthor.MatchString(e.Dispatch.Actor) ||
 		!strings.HasSuffix(e.Dispatch.Actor, "[bot]") || (e.State == forgeDone) != (e.Dispatch.RunID > 0) || len(e.Dispatch.Candidates) > dispatchRunLimit) {
 		return errors.New("invalid dispatch evidence")
+	}
+	if s := e.Standing; s != nil && (!validDigest(s.EntryID) || !ownerID.MatchString(s.MandateID) || s.At.IsZero() ||
+		(e.Operation.Kind != "merge" && e.Operation.Kind != forgeDispatch)) {
+		return errors.New("invalid standing authorization evidence")
 	}
 	return nil
 }

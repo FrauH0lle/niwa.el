@@ -9,9 +9,11 @@
 
 (require 'json)
 (require 'niwa-collaboration-host)
+(require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
 (require 'niwa-model-grant)
 (require 'niwa-workspace-schedule)
+(require 'seq)
 
 (declare-function niwa-workspace-schedule-set-paused "niwa-workspace-schedule-runs" (workspace id paused))
 (autoload 'niwa-workspace-schedule-set-paused "niwa-workspace-schedule-runs")
@@ -64,9 +66,29 @@
        (signal (car err) (cdr err))))
     (niwa-workspace-schedule-set-paused workspace (plist-get schedule :id) nil)))
 
-(defun niwa-signed-assignment-offer (workspace schedule scope)
+(defun niwa-signed-assignment--standing-scope (event standing)
+  "Derive the signed standing scope for EVENT and opt-in STANDING."
+  (let ((authors
+         (seq-map
+          (lambda (sender)
+            (let* ((id (pcase sender
+                         ("dependabot" niwa-dispatcher--github-dependabot-id)
+                         ("owner" (cdr (assoc "github" niwa-workspace-schedule-owner-author-ids)))
+                         (_ sender)))
+                   (number (and (niwa-workspace-schedule--event-id-p id)
+                                (string-to-number id))))
+              (unless (and number (<= number 9007199254740991))
+                (user-error "Set a valid GitHub account ID for sender %s or use per-action approval" sender))
+              number))
+          (plist-get event :senders))))
+    (append (list :kinds (vconcat (seq-uniq (plist-get event :kinds)))
+                  :authors (vconcat (seq-uniq authors)))
+            (unless (eq standing t) (list :dailyCap standing)))))
+
+(defun niwa-signed-assignment-offer (workspace schedule scope &optional standing)
   "Offer SCOPE for the owner device to sign on WORKSPACE's existing SCHEDULE.
-SCOPE is the typed forge payload without the gateway or assignment identity."
+SCOPE is the typed forge payload without the gateway or assignment identity.
+STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
   (let* ((event (plist-get schedule :event))
          (id (plist-get schedule :id))
          (repo (plist-get scope :repository))
@@ -92,9 +114,10 @@ SCOPE is the typed forge payload without the gateway or assignment identity."
     (niwa-collaboration-host-mandate-call "mandate-support")
     (niwa-dispatcher-require-assignment-support root schedule)
     (let ((selector (list :mandateId (concat id "-" (secure-hash 'sha256 root))
-                          :version (car (time-convert nil 1000000)))))
+                          :version (car (time-convert nil 1000000))))
+          (opt-in (when standing (list :standing (niwa-signed-assignment--standing-scope event standing)))))
       (niwa-collaboration-host-offer-mandate
-       (append (list :kind "mandate" :expiresAt expiry) selector scope)
+       (append (list :kind "mandate" :expiresAt expiry) selector scope opt-in)
        (apply-partially #'niwa-signed-assignment--install workspace schedule selector ceiling)))))
 
 (provide 'niwa-signed-assignment)

@@ -888,6 +888,11 @@ run the operation.
 In Emacs, select an active event assignment with a future expiry in
 **Standing Jobs** and use `a` (**Sign event ceiling**). Choose **apply**
 (merge) or **operate** (workflow dispatch) and one covered GitHub thread.
+By default, the gateway requires a separate signed approval for each action.
+You can opt in to acting without asking for eligible gateway events and set
+an optional daily cap (UTC). The card shows the signed event kinds and
+approved GitHub account IDs from the assignment, separately from any merge
+PR author restriction.
 The host overview shows the card on connected owner viewers. Only a tap on
 an enrolled device attaches the signed ceiling and narrows the assignment to
 that thread. Ordinary Emacs schedule approvals still stop at **propose**.
@@ -902,8 +907,9 @@ the fixed or allowed input values. An evolving ref may move; the card accepts a
 reviewed revision only on an immutable release tag. The workflow must declare
 and echo the broker's operation marker in `run-name` (see the
 [workflow setup](../gateway/README.md#dispatch-a-signed-workflow)). An assigned
-run or an owner session on the same thread can request `Dispatch`. The notice
-leads to a separate one-call review of the exact workflow, ref and chosen inputs.
+run or an owner session on the same thread can request `Dispatch`. Requests
+outside standing authorization lead to a separate one-call review of the
+exact workflow, ref and chosen inputs.
 **Workflow run created** is list-only and does not mean the workflow succeeded.
 An unknown outcome offers **Reconcile** or **Close without retry**. Neither
 action starts another run.

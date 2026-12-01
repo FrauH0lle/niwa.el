@@ -154,12 +154,15 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 }
 
 type forgeScope struct {
-	Repository string   `json:"repository"`
-	Thread     string   `json:"thread"`
-	Operations []string `json:"operations"`
-	Branch     string   `json:"branch"`
-	Head       string   `json:"head"`
-	Lease      string   `json:"lease"`
+	Repository     string   `json:"repository"`
+	Thread         string   `json:"thread"`
+	Operations     []string `json:"operations"`
+	Branch         string   `json:"branch"`
+	Head           string   `json:"head"`
+	Lease          string   `json:"lease"`
+	MandateID      string   `json:"mandate_id"`
+	MandateVersion int64    `json:"mandate_version"`
+	InboxEntryID   string   `json:"inbox_entry_id"`
 }
 
 type forgeGrant struct {
@@ -388,6 +391,8 @@ func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal strin
 		modelError(w, 409, refusal, "pull request head no longer matches the signed head")
 	case "permission_error":
 		modelError(w, 403, refusal, "forge operation not authorized")
+	case approvalRequired:
+		modelError(w, 403, refusal, "forge operation requires a one-call approval")
 	case "operation_not_found":
 		modelError(w, 404, refusal, "forge operation has no recorded intent")
 	default:

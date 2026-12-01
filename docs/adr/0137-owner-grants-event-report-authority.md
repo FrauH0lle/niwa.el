@@ -32,6 +32,9 @@ tool scope independently of model behavior.
   live Eval or an unconfined call authorizes that invocation, not the next one
   or a wider mandate. Guarded web access, if approved on the assignment, is
   limited to the active root run and checked by the transport at each hop.
+- Standing forge writes require separate device-signed authorization for one
+  operation. The gateway checks its own publication and operation ledgers;
+  neither the reported event text nor the host's write grant supplies consent.
 - An uncovered event can surface as a notice. Starting a suggestion is a separate
   owner action, not an unattended run or approval of a standing assignment.
 - Only authenticated owners get the notice list or its content-free wake.

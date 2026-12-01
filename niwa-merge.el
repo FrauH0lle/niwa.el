@@ -2,13 +2,15 @@
 
 ;;; Commentary:
 ;; A run or owner selects an exact head and author for the signed thread.
-;; The forge checks those facts again and only writes on device approval.
+;; The forge checks those facts again before accepting signed authority.
 
 ;;; Code:
 
 (require 'gptel)
 (require 'niwa-forge-action)
+(require 'niwa-session-artifacts)
 (require 'niwa-tool-registry)
+(require 'niwa-turn)
 (require 'niwa-workspace-schedule)
 
 (defun niwa-merge--mandate (schedule thread)
@@ -22,11 +24,13 @@
         (when (and (equal thread (plist-get payload :thread)) (equal "merge" (plist-get payload :operation)))
           payload)))))
 
-(defun niwa-merge--request (workspace session-id schedule thread head author)
-  "Request THREAD at HEAD by AUTHOR on SCHEDULE in WORKSPACE for SESSION-ID."
+(defun niwa-merge--request (workspace session-id schedule thread head author &optional run)
+  "Request THREAD at HEAD by AUTHOR on SCHEDULE in WORKSPACE for SESSION-ID.
+Only an active unattended RUN can use standing authorization."
   (let* ((mandate (or (niwa-merge--mandate schedule thread)
                       (user-error "This thread is not covered by an active signed apply assignment")))
          (repo (plist-get mandate :repository))
+         (standing (plist-get mandate :standing))
          (case-fold-search nil))
     (unless (string-match (concat "\\`github:" (regexp-quote repo) "/pull/\\([1-9][0-9]*\\)\\'") thread)
       (user-error "The signed thread does not identify a GitHub pull request"))
@@ -36,13 +40,25 @@
       (unless (and (stringp author) (seq-some (lambda (item) (string-equal-ignore-case item author))
                                              (plist-get mandate :authors)))
         (user-error "The PR author is not covered by this signed apply assignment"))
-      (niwa-forge-action-enqueue
-       'merge (niwa-workspace-schedule--root workspace) session-id
-       (list :kind "approval" :operation "merge" :repository repo :thread thread
-             :mandateId (plist-get mandate :mandateId) :version (plist-get mandate :version)
-             :expiresAt (plist-get mandate :expiresAt) :pr pr :head head :author author
-             :base (plist-get mandate :base) :method (plist-get mandate :method)))
-      "Merge requested. An enrolled owner device must approve the exact head.")))
+      (when (and standing run)
+        (unless (and (equal (niwa-current-origin) "/root")
+                     (not (niwa-session-audit-session niwa--session))
+                     (not (niwa-session-plan-mode niwa--session))
+                     (or (not niwa--current-request)
+                         (not (or (niwa-request-ephemeral-p niwa--current-request)
+                                  (niwa-request-cancelled-p niwa--current-request)
+                                  (niwa-request-plan-read-only niwa--current-request)))))
+          (user-error "Standing merge requires the active root run outside Plan mode"))
+        (niwa-session-artifacts-assert-mutation-authority niwa--session (current-buffer)))
+      (if (niwa-forge-action-request
+           'merge (niwa-workspace-schedule--root workspace) session-id
+           (list :kind "approval" :operation "merge" :repository repo :thread thread
+                 :mandateId (plist-get mandate :mandateId) :version (plist-get mandate :version)
+                 :expiresAt (plist-get mandate :expiresAt) :pr pr :head head :author author
+                 :base (plist-get mandate :base) :method (plist-get mandate :method))
+           standing run)
+          "Merge requested under standing authorization; see owner notices for the result."
+        "Merge requested. An enrolled owner device must approve the exact head."))))
 
 ;;;###autoload
 (defun niwa-merge-request (thread head author)
@@ -69,7 +85,11 @@
       (user-error "Merge is only available to the active signed apply run"))
     (niwa-merge--request workspace (plist-get run :session-id)
                          (niwa-workspace-schedule-get workspace (plist-get run :schedule-id))
-                         (plist-get run :thread) (plist-get args :head) (plist-get args :author))))
+                         (plist-get run :thread) (plist-get args :head) (plist-get args :author)
+                         (and (niwa-session-source-text-unattended-p session)
+                              (equal (cons (niwa-workspace-root workspace) (plist-get run :schedule-id))
+                                     (plist-get run :assignment))
+                              run))))
 
 (defun niwa-merge-install-run-tool ()
   "Offer Merge only in the signed run's local tool list."
@@ -79,7 +99,7 @@
   "Register the signed merge request tool for both engines."
   (niwa-define-tool
     :name "Merge"
-    :description "Request that an enrolled owner device approve merging this run's pull request at the exact head."
+    :description "Request a merge of this run's pull request at the exact head, using standing authorization if available or asking the owner."
     :args ((head string "Exact pull request head SHA.") (author string "Pull request author login."))
     :handler #'niwa-merge--handle
     :read-only-p t))

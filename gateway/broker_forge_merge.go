@@ -38,11 +38,11 @@ func (f *forgeBroker) serveMerge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		receipt, refusal = f.recoverMerge(r, o, req.Action)
-	} else if req.Action == "" || req.Action == "merge" {
+	} else if req.Action == "" || req.Action == "merge" || req.Action == forgeStandingAction {
 		p, ok := parseOwnerApproval([]byte(req.Payload))
 		o.Head, o.PullRequest, o.Base, o.Method, o.Author = p.Head, p.PR, p.Base, p.Method, p.Author
 		if !ok || p.Kind != "approval" || p.Operation != "merge" || p.Repository != o.Repository || p.Thread != o.Thread ||
-			!o.valid() || !f.ownerForgeScope(r, o, true) || !f.checkOwnerWrite(req, p) {
+			!o.valid() {
 			writeForgeResult(w, forgeReceipt{}, "permission_error")
 			return
 		}
@@ -57,6 +57,9 @@ func (f *forgeBroker) serveMerge(w http.ResponseWriter, r *http.Request) {
 func (f *forgeBroker) performMerge(r *http.Request, req ownerForgeRequest, o forgeOperation, p ownerApproval) (receipt forgeReceipt, refusal string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if refusal := f.ownerWrite(r, req, p, o, nil); refusal != "" {
+		return forgeReceipt{}, refusal
+	}
 	var entry forgeEntry
 	if err := f.readEntry(o.ledgerName(), &entry); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
@@ -76,10 +79,11 @@ func (f *forgeBroker) performMerge(r *http.Request, req ownerForgeRequest, o for
 	entry = forgeEntry{Operation: o, Fingerprint: forgeDigest(string(content))}
 	err := f.withAppToken(r.Context(), o.Repository, o.Kind, func(token string) error {
 		pr, valid := f.readMergePull(r.Context(), token, o)
-		if !f.startOwnerWrite(req, p, func() {
+		if denied := f.ownerWrite(r, req, p, o, func(use *standingUse) {
+			entry.Standing = use
 			receipt, refusal = f.mergeAtHead(r, token, entry, pr, valid)
-		}) {
-			refusal = "permission_error"
+		}); denied != "" {
+			refusal = denied
 		}
 		return nil
 	})

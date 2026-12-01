@@ -1,8 +1,8 @@
 ;;; niwa-forge-action.el --- Durable signed forge actions -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Carry a one-call approval over the host socket.  The durable notice is
-;; also the recovery entry point; no signer, proof or grant is persisted in it.
+;; Carry a standing or one-call authorization over the host socket.  The durable
+;; notice is the recovery entry point; no signer, proof or grant is persisted in it.
 
 ;;; Code:
 
@@ -11,15 +11,19 @@
 (require 'niwa-model-grant)
 (require 'niwa-notice-actions)
 (require 'niwa-transport)
+(require 'seq)
 
 (declare-function niwa-collaboration-host-offer-approval "niwa-collaboration-host"
                   (peer payload &optional reply signed))
 (autoload 'niwa-collaboration-host-offer-approval "niwa-collaboration-host")
 
+(declare-function niwa-dispatcher-read-record "niwa-dispatcher" (thread))
+(autoload 'niwa-dispatcher-read-record "niwa-dispatcher")
+
 (defun niwa-forge-action-call (kind request reply)
   "Send KIND and REQUEST to the host broker, then call REPLY with status and body.
-REQUEST's host-only `:head' pins the grant, not the JSON request.  A lost
-response has nil status.  The grant expires even if this process crashes."
+Put grant-only fields from REQUEST in the grant, not the JSON request.
+A lost response has nil status.  The grant expires even if this process crashes."
   (unless (memq kind '(merge dispatch)) (error "Invalid forge action"))
   (let* ((default-directory temporary-file-directory)
          (heartbeat (niwa-model-grant-require-fresh-heartbeat))
@@ -29,12 +33,14 @@ response has nil status.  The grant expires even if this process crashes."
          (nonce (niwa-model-grant--nonce))
          (grant (file-name-concat directory (concat (secure-hash 'sha256 nonce) ".json")))
          (id (plist-get request :operation_id))
-         (head (plist-get request :head))
+         (standing (equal (plist-get request :action) "standing"))
+         (grant-fields '(:head :inbox_entry_id :mandate_id :mandate_version))
          (scope (append (list :repository (plist-get request :repository) :thread (plist-get request :thread)
                               :operations (vector (symbol-name kind)))
-                        (when head (list :head head))))
+                        (cl-loop for key in grant-fields for value = (plist-get request key)
+                                 when (and value (or standing (eq key :head))) append (list key value))))
          (json (json-serialize (cl-loop for (key value) on request by #'cddr
-                                       unless (eq key :head) append (list key value))))
+                                       unless (memq key grant-fields) append (list key value))))
          (buffer (generate-new-buffer " *niwa forge action*")) process)
     (condition-case err
         (progn
@@ -90,14 +96,59 @@ Replace PREVIOUS if provided, optionally requesting PUSH delivery."
    :thread (plist-get (plist-get data :payload) :thread) :action data
    :replace previous :require-replace (and previous t) :push push))
 
-(defun niwa-forge-action-enqueue (kind workspace session-id payload)
-  "Request KIND in WORKSPACE for SESSION-ID using typed approval PAYLOAD."
+(defun niwa-forge-action--offer (workspace data &optional previous)
+  "Offer one-tap approval for DATA in WORKSPACE, replacing PREVIOUS if set."
+  (niwa-forge-action--notice workspace data 'proposal
+                             (format "%s approval requested for %s" (capitalize (symbol-name (plist-get data :kind)))
+                                     (plist-get (plist-get data :payload) :thread)) previous t))
+
+(defun niwa-forge-action--entry (run session-id payload standing)
+  "Select one triggering entry in RUN for SESSION-ID, PAYLOAD and STANDING."
+  (when-let* ((assignment (plist-get run :assignment))
+              (thread (plist-get payload :thread))
+              ((and (equal thread (plist-get run :thread))
+                    (equal session-id (plist-get run :session-id))))
+              (record (niwa-dispatcher-read-record thread))
+              (claim (plist-get record :run))
+              ((and (equal session-id (plist-get claim :session-id))
+                    (equal assignment (plist-get claim :assignment)))))
+    (cl-loop with head = (plist-get payload :head)
+             for entry in (plist-get (cdr (assoc assignment (plist-get record :assignments))) :waiting)
+             for id = (gethash "id" entry)
+             for author = (gethash "author" entry)
+             for snapshot = (gethash "snapshot" entry)
+             when (and (stringp id) (member id (plist-get claim :entries))
+                       (hash-table-p author) (seq-contains-p (plist-get standing :authors) (gethash "id" author))
+                       (seq-intersection (plist-get standing :kinds) (gethash "kinds" entry))
+                       (or (not head) (and (hash-table-p snapshot) (equal head (gethash "head_sha" snapshot)))))
+             return id)))
+
+(defun niwa-forge-action-request (kind workspace session-id payload &optional standing run)
+  "Request KIND in WORKSPACE for SESSION-ID using typed approval PAYLOAD.
+Return non-nil if using STANDING authority for RUN, nil if offering one tap."
   (let* ((id (niwa-forge-action--id))
-         (key (concat "forge-request:" (secure-hash 'sha256 (prin1-to-string (list session-id payload)))))
-         (data (list :forge-approve t :kind kind :id id :key key :payload payload :session-id session-id)))
-    (niwa-forge-action--notice workspace data 'proposal
-                               (format "%s approval requested for %s" (capitalize (symbol-name kind))
-                                       (plist-get payload :thread)) nil t)))
+         (digest (secure-hash 'sha256 (prin1-to-string (list session-id payload))))
+         (data (list :forge-approve t :kind kind :id id :key (concat "forge-request:" digest)
+                     :payload payload :session-id session-id))
+         (entry (and standing (niwa-forge-action--entry run session-id payload standing))))
+    (if entry
+        (let ((intent (list :key (concat "forge-standing:" digest) :kind kind :id id
+                            :payload payload :session-id session-id :standing t
+                            :forge-reconcile t :forge-close t :submitting (float-time))))
+          (when (niwa-forge-action--notice workspace intent 'hold "Forge outcome unknown until the broker replies")
+            (niwa-forge-action-call
+             kind (append (niwa-forge-action--request data)
+                          (list :action "standing" :payload (json-serialize (niwa-forge-action--expiring-payload payload))
+                                :head (plist-get payload :head) :inbox_entry_id entry
+                                :mandate_id (plist-get payload :mandateId) :mandate_version (plist-get payload :version)))
+             (lambda (status body)
+               (if (and (eql status 403) (not (plist-get body :outcome))
+                        (equal "approval_required" (plist-get (plist-get body :error) :type)))
+                   (niwa-forge-action--offer workspace data (plist-get intent :key))
+                 (niwa-forge-action--settle workspace intent status body)))))
+          t)
+      (niwa-forge-action--offer workspace data)
+      nil)))
 
 (defun niwa-forge-action--request (data)
   "Return the broker request identity from notice DATA."
@@ -111,10 +162,11 @@ Replace PREVIOUS if provided, optionally requesting PUSH delivery."
          (merge (eq operation 'merge))
          (outcome (plist-get body :outcome))
          (error-type (plist-get (plist-get body :error) :type))
+         (refused (and (plist-get data :submitting)
+                       (not (equal error-type "head_changed"))
+                       (memq status '(400 401 403 409 422))))
          (retry (or (member outcome '("not_done" "waiting_review"))
-                    (and (plist-get data :submitting)
-                         (not (equal error-type "head_changed"))
-                         (memq status '(400 401 403 409 422)))))
+                    (and refused (not (plist-get data :standing)))))
          (incident (equal outcome "incident"))
          (unknown (or (equal outcome "outcome_unknown")
                       (and (plist-get data :submitting) (or (null status) (>= status 500)))))
@@ -131,11 +183,13 @@ Replace PREVIOUS if provided, optionally requesting PUSH delivery."
                 (unknown
                  (format "Forge outcome unknown%s" (if-let* ((runs (plist-get body :candidate_runs))
                                                              ((and (vectorp runs) (> (length runs) 0))))
-                                                         (format "; candidate runs: %s" (mapconcat #'number-to-string runs ", ")) ""))))))
+                                                         (format "; candidate runs: %s" (mapconcat #'number-to-string runs ", ")) "")))
+                (refused "Forge write not performed"))))
     (when text
       (let* ((id (if retry (niwa-forge-action--id) (plist-get data :id)))
              (next (list :kind operation :id id :key (format "forge:%s:%s" id text)
                          :payload (plist-get data :payload) :session-id (plist-get data :session-id)
+                         :standing (plist-get data :standing)
                          :forge-approve retry :forge-incident incident
                          :forge-reconcile unknown :forge-close unknown)))
         (niwa-forge-action--notice
@@ -172,15 +226,18 @@ Replace PREVIOUS if provided, optionally requesting PUSH delivery."
   "Open CAUSE's signing screen without writing to the forge for NOTICE."
   (let* ((workspace (plist-get notice :workspace))
          (data (plist-get cause :action))
-         (payload (copy-sequence (plist-get data :payload))))
-    (setq payload (plist-put payload :expiresAt (min (or (plist-get payload :expiresAt) most-positive-fixnum)
-                                                     (+ 300 (floor (float-time))))))
+         (payload (niwa-forge-action--expiring-payload (plist-get data :payload))))
     (unless (niwa-collaboration-host-offer-approval
              nil payload (lambda (result)
                            (unless (eq t (plist-get result :ok))
                              (message "%s" (plist-get result :message))))
              (apply-partially #'niwa-forge-action--submit workspace data))
       (user-error "Open the host overview on an enrolled owner device to sign"))))
+
+(defun niwa-forge-action--expiring-payload (payload)
+  "Return a copy of PAYLOAD expiring in at most five minutes."
+  (plist-put (copy-sequence payload) :expiresAt (min (or (plist-get payload :expiresAt) most-positive-fixnum)
+                                                    (+ 300 (floor (float-time))))))
 
 (defun niwa-forge-action-recover (action notice cause)
   "Ask the broker to perform recovery ACTION for CAUSE of NOTICE, never a write."

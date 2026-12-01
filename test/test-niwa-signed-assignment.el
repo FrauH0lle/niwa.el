@@ -10,6 +10,7 @@
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-cockpit)
 (require 'niwa-collaboration-transport)
 (require 'niwa-dispatch)
 (require 'niwa-dispatcher)
@@ -17,6 +18,7 @@
 (require 'niwa-models)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
+(require 'niwa-schedules-list)
 (require 'niwa-signed-assignment)
 (require 'niwa-workspace-schedule-runs)
 
@@ -85,6 +87,7 @@
                  (id "s-111111") (repo "owner/project") (thread "github:owner/project/pull/17")
                  (scope (list :repository repo :thread thread :operation "merge" :base "main"
                               :method "squash" :authors ["octocat"]))
+                 (niwa-workspace-schedule-owner-author-ids '(("github" . "42")))
                  (expiry (+ (niwa-schedule-now) 3600)) workspace initial signed frames)
             (setenv "NIWA_OWNER_DEVICE_SOCKET" (gethash "socket" fixture))
             (puthash 1 '(:owner t) guests)
@@ -95,7 +98,9 @@
                                            :status 'active :expires-at expiry :preset 'niwa-implement :overlap 'skip
                                            :policy '(:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
                                            :event (list :source "github" :repositories (vector repo)
-                                                        :kinds ["pr_opened"] :senders ["dependabot"] :ceiling "report"))))
+                                                        :kinds ["pr_opened"]
+                                                        :senders ["dependabot" "49699333" "owner" "43"]
+                                                        :ceiling "report"))))
             (cl-letf (((symbol-function 'niwa-model-resolve-provider) (lambda (&rest _) '(:backend test)))
                       ((symbol-function 'niwa-dispatcher-validate-backend) (lambda (_) 'test))
                       ((symbol-function 'niwa-dispatcher--require-isolation) #'ignore)
@@ -114,9 +119,33 @@
                   (should (string-search "heartbeat missing, invalid or stale" (error-message-string err))))
                 (set-file-times heartbeat))
               (niwa-signed-assignment-offer workspace initial scope)
+              (let ((raw (plist-get (niwa-signed-assignment-test--await
+                                     process (lambda () (car frames))) :payload)))
+                (should-not (gethash "standing" (json-parse-string raw))))
+              (setq frames nil)
+              (niwa-signed-assignment-offer workspace initial scope t)
+              (let* ((raw (plist-get (niwa-signed-assignment-test--await
+                                      process (lambda () (car frames))) :payload))
+                     (standing (gethash "standing" (json-parse-string raw))))
+                (should (hash-table-p standing))
+                (should-not (gethash "dailyCap" standing)))
+              (setq frames nil)
+              (let ((choices (list "apply" repo "squash"))
+                    (inputs (list "main" "octocat" "2")))
+                (cl-letf (((symbol-function 'niwa-cockpit-surface-selected) (lambda () initial))
+                          ((symbol-function 'niwa-cockpit-context-workspace) (lambda () workspace))
+                          ((symbol-function 'completing-read) (lambda (&rest _) (pop choices)))
+                          ((symbol-function 'read-string) (lambda (&rest _) (pop inputs)))
+                          ((symbol-function 'read-number) (lambda (&rest _) 17))
+                          ((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                  (call-interactively #'niwa-schedules-list-sign-mandate)))
               (let* ((card (niwa-signed-assignment-test--await process (lambda () (car frames))))
-                     (raw (plist-get card :payload)))
+                     (raw (plist-get card :payload))
+                     (standing (gethash "standing" (json-parse-string raw))))
                 (should (equal (plist-get card :t) "owner-approval"))
+                (should (equal (gethash "kinds" standing) ["pr_opened"]))
+                (should (equal (gethash "authors" standing) [49699333 42 43]))
+                (should (= (gethash "dailyCap" standing) 2))
                 (should (equal initial (niwa-workspace-schedule-get workspace id)))
                 (process-send-string process (concat raw "\n"))
                 (niwa-collaboration-host--dispatch

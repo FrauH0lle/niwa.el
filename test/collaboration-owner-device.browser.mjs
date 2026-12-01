@@ -393,6 +393,25 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
   assert.ok(verifies(mandate, signedMandate.proof));
   await mandateSheet.getByRole('button', {name: 'Close'}).tap();
 
+  const standing = {kinds: ['pr_opened', 'pr_updated'], authors: [49699333, 42], dailyCap: 7};
+  const standingMandate = JSON.stringify({...JSON.parse(mandate), standing})
+    .replace(/[<>]/g, c => `\\u00${c.charCodeAt(0).toString(16)}`);
+  await push({t: 'owner-approval', payload: standingMandate});
+  await review.tap();
+  await mandateSheet.getByText('Event kinds', {exact: true}).waitFor();
+  await mandateSheet.getByText('pr_opened, pr_updated', {exact: true}).waitFor();
+  await mandateSheet.getByText('Event senders (GitHub account IDs)', {exact: true}).waitFor();
+  await mandateSheet.getByText('49699333, 42', {exact: true}).waitFor();
+  await mandateSheet.getByText('Daily cap (UTC)', {exact: true}).waitFor();
+  await mandateSheet.getByText('7', {exact: true}).waitFor();
+  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 2);
+  await mandateSheet.getByRole('button', {name: 'Sign mandate'}).tap();
+  await mandateSheet.getByText('Mandate signed.').waitFor();
+  const signedStanding = requests.filter(({action}) => action === 'submit-sign')[2];
+  assert.equal(signedStanding.payload, standingMandate);
+  assert.ok(verifies(standingMandate, signedStanding.proof));
+  await mandateSheet.getByRole('button', {name: 'Close'}).tap();
+
   const dispatch = JSON.stringify({kind: 'approval', host: hostId, challenge: bootstrap,
     build, viewerOrigin, mandateId: 'weekly', version: 2, repository: 'octo/project',
     thread: 'deps', operation: 'dispatch', expiresAt: 1893456000,
@@ -404,6 +423,9 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
     [dispatch.replace('"evolving"', '"reviewed"'), 'Reviewed branch'],
     [dispatch.replace('"target":1', '"target":[1]'), 'Approval with choices'],
     [dispatch.replace('"target":1', '"niwa_op":1'), 'Reserved input'],
+    [JSON.stringify({...JSON.parse(dispatch), standing}), 'Single approval with standing scope'],
+    [standingMandate.replace('"dailyCap":7', '"dailyCap":0'), 'Invalid standing cap'],
+    [standingMandate.replace('[49699333,42]', '["49699333",42]'), 'Standing sender is not an account ID'],
   ]) {
     await push({t: 'owner-approval', payload: invalid});
     await push({...overview, host: label});
@@ -418,10 +440,10 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
   await selected.getByText('evolving', {exact: true}).waitFor();
   await selected.getByText('1', {exact: true}).waitFor();
   assert.equal(await dispatchSheet.getByRole('group', {name: /^Workflow /}).count(), 1);
-  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 2);
+  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 3);
   await dispatchSheet.getByRole('button', {name: 'Sign approval'}).tap();
   await dispatchSheet.getByText('Approval signed.').waitFor();
-  const signedDispatch = requests.filter(({action}) => action === 'submit-sign')[2];
+  const signedDispatch = requests.filter(({action}) => action === 'submit-sign')[3];
   assert.equal(signedDispatch.payload, dispatch);
   assert.ok(verifies(dispatch, signedDispatch.proof));
 
