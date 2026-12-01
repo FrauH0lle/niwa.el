@@ -1,6 +1,8 @@
 """Hermetic transport acceptance: python3 test/restricted-acp.broker.py.
 
-NIWA_TEST_ACP_ADAPTER overrides the managed claude-agent-acp executable.
+Read the checked CLI and adapter from the managed runtime.json by default.
+NIWA_TEST_ACP_RUNTIME selects another runtime.json; CI can instead provide
+both NIWA_TEST_ACP_CLI and NIWA_TEST_ACP_ADAPTER as absolute executable paths.
 Only synthetic prompts, credentials, and upstream replies are used.
 """
 
@@ -54,7 +56,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         for event, data in events:
             self.wfile.write(f"event: {event}\ndata: {json.dumps(dict(data, type=event))}\n\n".encode())
             self.wfile.flush()
-            if event == "content_block_delta" and MAIN_PROMPT in messages:
+            # A title request quotes MAIN_PROMPT but does not deliver a turn chunk.
+            if event == "content_block_delta" and json.dumps(MAIN_PROMPT) in messages:
                 if not self.server.release_main.wait(timeout=5):
                     return
 
@@ -64,8 +67,20 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
 class RestrictedAcp(unittest.TestCase):
     def setUp(self):
-        if not all(map(shutil.which, ("bwrap", "claude", "go"))):
-            self.skipTest("needs bubblewrap, Claude Code and Go")
+        if not all(map(shutil.which, ("bwrap", "node", "go"))):
+            self.skipTest("needs bubblewrap, Node and Go")
+        cli, adapter = (os.getenv("NIWA_TEST_ACP_CLI"), os.getenv("NIWA_TEST_ACP_ADAPTER"))
+        if not (cli and adapter):
+            runtime = Path(os.environ.get("NIWA_TEST_ACP_RUNTIME",
+                           "~/.emacs.d/.local/etc/niwa/claude-code/runtime.json")).expanduser()
+            if not runtime.is_file():
+                self.skipTest(f"checked runtime missing: {runtime}; install it or supply CLI and adapter paths")
+            checked = json.loads(runtime.read_text())
+            cli, adapter = cli or checked.get("cli"), adapter or checked.get("adapter")
+        for binary in (cli, adapter):
+            self.assertTrue(binary and Path(binary).is_absolute() and Path(binary).is_file()
+                            and os.access(binary, os.X_OK), f"checked runtime executable unavailable: {binary}")
+        self.cli, self.adapter = Path(cli).resolve(), Path(adapter).resolve()
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="niwa-acp-")))
         self.box = ["bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
                     "--clearenv", "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc"]
@@ -120,7 +135,7 @@ class RestrictedAcp(unittest.TestCase):
                                          "expires_at": expires.isoformat()}))
         self.box += ["--chdir", "/state", "--tmpfs", "/tmp",
                      "--ro-bind", self.socket, "/broker.sock",
-                     "--ro-bind", Path(shutil.which("claude")).resolve(), "/runtime/claude"]
+                     "--ro-bind", self.cli, "/runtime/claude"]
         self.env = {"PATH": "/usr/bin:/bin", "HOME": "/state", "CLAUDE_CONFIG_DIR": "/state",
                     "CLAUDE_CODE_EXECUTABLE": "/runtime/claude",
                     "ANTHROPIC_BASE_URL": "http://niwa-broker.invalid",
@@ -165,10 +180,7 @@ class RestrictedAcp(unittest.TestCase):
         self.assert_upstream()
 
     def start_adapter(self, nonce=NONCE, name="home"):
-        managed = "~/.emacs.d/.local/etc/niwa/claude-code/node_modules/.bin/claude-agent-acp"
-        adapter = Path(os.environ.get("NIWA_TEST_ACP_ADAPTER", managed)).expanduser().resolve()
-        if not adapter.is_file() or not os.access(adapter, os.X_OK) or not shutil.which("node"):
-            self.skipTest(f"needs Node and an executable ACP adapter: {adapter}")
+        adapter = self.adapter
         modules = next((p for p in adapter.parents if p.name == "node_modules"), None)
         mount = "/runtime/node_modules" if modules else "/runtime/adapter"
         executable = f"{mount}/{adapter.relative_to(modules)}" if modules else mount
@@ -306,14 +318,14 @@ class RestrictedAcp(unittest.TestCase):
 
 
     def test_niwa_stream(self):
-        adapter = os.getenv("NIWA_TEST_ACP_ADAPTER") or shutil.which("claude-agent-acp")
         eask = shutil.which("eask")
-        if not adapter or not eask:
-            self.skipTest("needs NIWA_TEST_ACP_ADAPTER and Eask")
+        if not eask:
+            self.skipTest("needs Eask")
         workspace = self.directory / "workspace"
         workspace.mkdir()
         env = dict(os.environ, NIWA_TEST_ACP_HERMETIC="1",
-                   NIWA_TEST_ACP_ADAPTER=adapter, NIWA_TEST_ACP_WORKSPACE=str(workspace),
+                   NIWA_TEST_ACP_CLI=str(self.cli), NIWA_TEST_ACP_ADAPTER=str(self.adapter),
+                   NIWA_TEST_ACP_WORKSPACE=str(workspace),
                    NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"))
         result = subprocess.run([eask, "emacs", "-Q", "--batch", "-L", ".", "-l",
                                  "test/test-niwa-claude-code-isolation.el", "--eval",

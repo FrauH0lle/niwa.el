@@ -2,6 +2,7 @@
 
 ;;; Commentary:
 ;; Exercise the shared Claude launch at the ACP process boundary.
+;; Run the streaming case with `python3 test/restricted-acp.broker.py'.
 
 ;;; Code:
 
@@ -77,6 +78,7 @@
   (skip-unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1"))
   (let* ((directory (getenv "NIWA_TEST_ACP_WORKSPACE"))
          (niwa-dispatcher-inbox-directory (getenv "NIWA_TEST_ACP_INBOX"))
+         (niwa-claude-code-executable (getenv "NIWA_TEST_ACP_CLI"))
          (niwa-claude-code-adapter-executable (getenv "NIWA_TEST_ACP_ADAPTER"))
          (niwa-claude-code-directory directory)
          (session (niwa-session--create :session-id "emacs-fixture" :source-text-p t
