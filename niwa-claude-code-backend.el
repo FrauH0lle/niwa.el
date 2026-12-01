@@ -97,15 +97,32 @@ Keep this location stable to resume the installed CLI's retained histories."
 (cl-defmethod niwa-engine-text-unavailable ((_backend niwa-claude-code-backend))
   (niwa-claude-code-unavailable-reason))
 
+(defun niwa-claude-code--alias-override (alias)
+  "Return the configured model for ALIAS, or nil."
+  (let ((override (getenv (format "ANTHROPIC_DEFAULT_%s_MODEL" (upcase alias)))))
+    (and override (not (string-empty-p override)) override)))
+
+(defun niwa-claude-code-pin-model (model)
+  "Resolve MODEL to an explicit Anthropic API ID for broker launches."
+  (let* ((case-fold-search nil)
+         (name (string-remove-suffix "[1m]" model))
+         (default (cdr (assoc name '(("sonnet" . "claude-sonnet-5-5")
+                                     ("opus" . "claude-opus-5-5")
+                                     ("fable" . "claude-fable-5-1")
+                                     ("haiku" . "claude-haiku-5-5")))))
+         (pinned (string-remove-suffix "[1m]"
+                                       (if default (or (niwa-claude-code--alias-override name) default)
+                                         name))))
+    (unless (string-match-p "\\`claude-[a-z0-9][a-z0-9-]*\\'" pinned)
+      (user-error "Select a full Anthropic model ID for the restricted session"))
+    pinned))
+
 (defun niwa-claude-code--context-window (name)
   "Return NAME's native context budget in thousands of tokens, or nil.
 Honor explicit extended-context opt-out and alias environment overrides."
   (let* ((alias (assoc (string-remove-suffix "[1m]" name)
                        niwa-claude-code--aliases))
-         (override (and alias
-                        (getenv (format "ANTHROPIC_DEFAULT_%s_MODEL"
-                                        (upcase (car alias))))))
-         (override (and override (not (string-empty-p override)) override))
+         (override (and alias (niwa-claude-code--alias-override (car alias))))
          (resolved (or override name))
          (window
           (cond

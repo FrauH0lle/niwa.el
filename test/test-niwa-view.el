@@ -148,6 +148,50 @@
           (test-niwa-session-persistence--release-and-kill data-buf session)
           (niwa-workspace-clear-registry))))))
 
+(niwa-deftest niwa-view--refresh-session-status
+  (:doc "Accounting appears on grant release without moving the reader or composer")
+  (niwa-view-test--with-buffers
+    (save-window-excursion
+      (let* ((area (make-temp-file "niwa-budget-view-" t))
+             (niwa-dispatcher-inbox-directory (file-name-concat area "inbox"))
+             (session (niwa-session--create :name "main" :root-buffer data-buf :session-id "run"))
+             (draft "> unfinished\nsecond line")
+             (fixture (expand-file-name "gateway/testdata/contract/model-status-v1.json"
+                                        niwa-test--worktree-root))
+             release)
+        (unwind-protect
+            (progn
+              (dolist (directory '("inbox" "grants" "grants-status"))
+                (make-directory (file-name-concat area directory)))
+              (with-temp-file (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")
+                (insert (json-serialize
+                         `((broker . ((socket . ,(file-name-concat area "model.sock"))
+                                      (routes . ((model . ((up . t) (key_configured . t)))))))))))
+              (with-current-buffer data-buf
+                (setq-local niwa--session session)
+                (insert "*** Earlier question\n"))
+              (switch-to-buffer view-buf)
+              (setq-local niwa--session session)
+              (niwa-view--full-rerender)
+              (niwa-view-test--insert-composer-draft draft 4)
+              (goto-char (point-min))
+              (search-forward "Earlier question")
+              (let ((position (point)) (start (window-start)) (window (selected-window)))
+                (setq release (cdr (funcall (plist-get (niwa-model-grant-launch session "claude-pinned")
+                                                       :process-scope)
+                                           #'ignore)))
+                (should (string-search "Model budget: 0 spent" (buffer-string)))
+                (copy-file fixture (file-name-concat area "grants-status/run.json"))
+                (funcall release)
+                (should (string-search "Model budget: 30.1 of 30 weighted tokens" (buffer-string)))
+                (should (equal draft (niwa-view-composer-draft-text)))
+                (should (= 4 (niwa-view-test--composer-point-offset)))
+                (should (eq window (selected-window)))
+                (should (= position (point)))
+                (should (= start (window-start)))))
+          (when release (funcall release))
+          (delete-directory area t))))))
+
 (niwa-deftest niwa-view-activate-at-point
   (:doc "keyboard activation keeps current buffer; mouse uses clicked window")
   (progn

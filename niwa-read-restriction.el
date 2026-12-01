@@ -8,6 +8,7 @@
 (require 'auth-source)
 (require 'cl-lib)
 (require 'json)
+(require 'niwa-model-grant)
 (require 'niwa-structs)
 (require 'niwa-utilities)
 
@@ -37,7 +38,7 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
 
 (defcustom niwa-read-restriction-gateway-config-files nil
   "Additional local niwa-gateway config files used outside standard locations.
-List every nonstandard config to deny its token to restricted sessions."
+List every nonstandard config to deny its credentials and broker socket."
   :type '(repeat file)
   :group 'niwa)
 
@@ -58,8 +59,17 @@ List every nonstandard config to deny its token to restricted sessions."
       (cl-some (lambda (root) (niwa-read-restriction--under-p path root))
                '("/dev" "/proc" "/sys" "/run"))))
 
+(defun niwa-read-restriction--gateway-field (object name)
+  "Return canonical JSON field NAME in OBJECT or refuse case variants."
+  ;; Go also accepts case-insensitive JSON keys.
+  (maphash (lambda (key _)
+             (when (and (equal (downcase key) name) (not (equal key name)))
+               (error "Noncanonical gateway configuration key")))
+           object)
+  (gethash name object))
+
 (defun niwa-read-restriction--gateway-denials (config home)
-  "Return config and token paths from gateway configurations under CONFIG and HOME."
+  "Return denied paths from gateway configs under CONFIG and HOME."
   (cl-loop for path in
            (delete-dups (append (default-value 'niwa-read-restriction-gateway-config-files)
                                 (list (file-name-concat config "niwa-gateway/config.json")
@@ -74,18 +84,15 @@ List every nonstandard config to deny its token to restricted sessions."
                                 (insert-file-contents canonical nil 0 65537)
                                 (when (> (buffer-size) 65536)
                                   (error "Gateway config exceeds the inspection limit"))
-                                (let* ((data (json-parse-string (buffer-string)))
-                                       (token (gethash "token_file" data)))
-                                  ;; Go also accepts case-insensitive JSON keys.
-                                  (maphash (lambda (key _)
-                                             (when (and (equal (downcase key) "token_file")
-                                                        (not (equal key "token_file")))
-                                               (error "Noncanonical gateway token key")))
-                                           data)
-                                  (unless (and (stringp token) (string-prefix-p "/" token))
-                                    (error "Invalid token path"))
-                                  (list (niwa-read-restriction--path token))))
-                            (error (error "Cannot determine the restricted gateway credential path")))))))
+                                (let* ((data (json-parse-string (buffer-string) :null-object nil))
+                                       (token (niwa-read-restriction--gateway-field data "token_file"))
+                                       (broker (niwa-read-restriction--gateway-field data "broker")))
+                                  (mapcar #'niwa-read-restriction--path
+                                          (cons token
+                                                (when broker
+                                                  (list (niwa-read-restriction--gateway-field broker "socket")
+                                                        (niwa-read-restriction--gateway-field broker "model_key_file")))))))
+                            (error (error "Cannot determine the restricted gateway credential path or broker socket")))))))
 
 (defun niwa-read-restriction--host-denials ()
   "Return canonical paths denied to every restricted session."
@@ -100,6 +107,7 @@ List every nonstandard config to deny its token to restricted sessions."
             (append
              (default-value 'niwa-read-restriction-host-denials)
              (niwa-read-restriction--gateway-denials config home)
+             (niwa-model-grant-denials)
              (list user-emacs-directory
                    (getenv "CODEX_HOME") (getenv "CLAUDE_CONFIG_DIR")
                    (getenv "GIT_CONFIG_GLOBAL") (getenv "GNUPGHOME")

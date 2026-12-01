@@ -176,6 +176,14 @@ by atomic rename. Pass only the socket, not its parent, credentials, grant
 directories, or inbox, into a restricted adapter box. Do not mount the broker
 socket in its tool sandboxes.
 
+Niwa's grant writer uses `niwa-model-grant-limit` for the requested allowance
+(2,000,000 weighted tokens by default, capped by `max_run_tokens`). Each
+adapter process gets a fresh nonce and a grant named by its SHA-256 hash.
+The grant is published before spawn, renewed hourly with a 24-hour expiry,
+and removed when the process closes. Process replacement revokes the old grant
+first; it does not reset the root run's accounting. Niwa displays the gateway's
+last observed weighted spend and effective limit in the root session status.
+
 `inbox/gateway.json` reports `broker.socket`, `broker.isolation`, and
 `broker.routes.model.{up,key_configured}` when enabled. The broker accepts only
 `POST /v1/messages` (including the CLI's literal `?beta=true` form) with a 32 MiB

@@ -21,7 +21,7 @@
 (cl-defstruct (niwa-acp (:constructor niwa-acp--create))
   "Runtime state for one external model conversation."
   client launch session-id capabilities commands prepared checked diagnostic-scope
-  agent-name auth-methods
+  agent-name auth-methods release-process
   (state 'starting) active timer prepare-cancel ready failure stderr)
 
 (defconst niwa-acp--auth-required -32000
@@ -192,6 +192,13 @@ the log file, or nil when it cannot be written."
     (let ((starting (eq (niwa-acp-state connection) 'starting)))
       (setf (niwa-acp-state connection) 'closed)
       (niwa-acp--cancel-timer connection)
+      (when-let* ((release (niwa-acp-release-process connection)))
+        (setf (niwa-acp-release-process connection) nil)
+        (condition-case nil
+            (funcall release)
+          (error
+           (niwa-diagnostic-warning (niwa-acp-diagnostic-scope connection)
+                                    'niwa-acp "Could not release adapter process authority"))))
       (when-let* ((cancel (niwa-acp-prepare-cancel connection)))
         (setf (niwa-acp-prepare-cancel connection) nil)
         (funcall cancel))
@@ -387,6 +394,10 @@ prompt starts, otherwise through the prompt's completion."
   "Open an external conversation described by LAUNCH.
 LAUNCH has :command, :args, absolute local :cwd, optional full :environment,
 :mcp server vector, agent-specific :meta, and optional :session-id to resume.
+Optional :process-scope receives a thunk returning the adapter process and
+returns (ENVIRONMENT-ADDITIONS . RELEASE).  It runs before process startup;
+RELEASE runs on shutdown, including startup failure.  The additions are
+passed only in the process environment, not retained in LAUNCH.
 Optional :prepare-launch receives zero-argument READY and FAILURE callbacks and
 returns a canceller; FAILURE takes an error string and an optional CODE, as
 below.  It runs while the agent process starts,
@@ -480,12 +491,18 @@ immediately."
       (cl-labels
           ((start ()
              (when (eq (niwa-acp-state connection) 'starting)
-               (let ((default-directory (file-name-as-directory cwd))
-                     (process-environment (or (plist-get launch :environment) process-environment))
-                     (initialize (acp-make-initialize-request
-                                  :protocol-version 1
-                                  :client-info `((name . "niwa")
-                                                 (version . ,(substring (niwa-version) 1))))))
+               (let* ((default-directory (file-name-as-directory cwd))
+                      (initialize (acp-make-initialize-request
+                                   :protocol-version 1
+                                   :client-info `((name . "niwa")
+                                                  (version . ,(substring (niwa-version) 1)))))
+                      (scope (when-let* ((prepare (plist-get launch :process-scope)))
+                               (funcall prepare (lambda () (niwa-acp--process connection)))))
+                      (process-environment
+                       (progn
+                         (setf (niwa-acp-release-process connection) (cdr scope))
+                         (append (car scope) (or (plist-get launch :environment)
+                                                 process-environment)))))
                  (when (plist-get launch :compaction)
                    (setf (alist-get 'session (alist-get 'clientCapabilities (alist-get :params initialize)))
                          `((compaction . ,(make-hash-table :test #'equal)))))
@@ -518,6 +535,7 @@ immediately."
         ;; agent's own startup, and admission waits for both.
         (condition-case err
             (when (niwa-acp--check-auth-expiry connection) (start))
+          (quit (niwa-acp-close connection) (signal (car err) (cdr err)))
           (error (niwa-acp--fail connection (error-message-string err))))
         (if-let* (((eq (niwa-acp-state connection) 'starting))
                   (prepare (plist-get launch :prepare-launch)))

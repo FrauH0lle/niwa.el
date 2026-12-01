@@ -58,10 +58,12 @@ closest existing parent directory for that launch. This also hides other files
 in that directory unless separately bound as readable roots. Paths are resolved
 before mounting, so a symlink does not make an excluded target readable.
 Niwa reads standard gateway config files (`$XDG_CONFIG_HOME/niwa-gateway/config.json`
-and `~/.config/niwa-gateway/config.json`) to deny the canonical token path, even
-when it is outside those directories. List nonstandard gateway config files in
-`niwa-read-restriction-gateway-config-files`. Restricted launches refuse a
-present config whose token path cannot be determined.
+and `~/.config/niwa-gateway/config.json`) to deny canonical credential and broker
+socket paths, even when they are outside those directories. List nonstandard
+gateway config files in `niwa-read-restriction-gateway-config-files`.
+Restricted launches refuse a present config whose protected paths cannot be
+determined. They also deny `grants/` and `grants-status/` beside the configured
+inbox and the model broker socket advertised in `inbox/gateway.json`.
 
 Children start with a fixed toolchain `PATH` and locale and private, writable
 `HOME` and `TMPDIR` in `/run/niwa`; they do not inherit Emacs's environment.

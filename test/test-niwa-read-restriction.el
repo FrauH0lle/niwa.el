@@ -6,6 +6,7 @@
 ;;; Code:
 
 (require 'niwa-execution)
+(require 'json)
 (require 'niwa-read-restriction)
 (require 'niwa-sandbox)
 (require 'niwa-session-codec)
@@ -88,6 +89,37 @@
           (let ((result (niwa-read-restriction-test--run restricted script socket)))
             (should (= 1 (plist-get result :exit-code)))
             (should (string-search "PermissionError" (plist-get result :output)))))
+      (when server (delete-process server))
+      (delete-directory root t)))
+  :doc "hides both broker stores and the advertised socket inside readable roots"
+  (let* ((root (make-temp-file "niwa-restricted-broker-" t))
+         (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+         (workspace (niwa-workspace--create :root root))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (socket (file-name-concat root "model.sock"))
+         server)
+    (unwind-protect
+        (progn
+          (setq server (make-network-process :name "niwa-broker-test-server" :family 'local
+                                             :service socket :server t :noquery t))
+          (make-directory niwa-dispatcher-inbox-directory)
+          (make-directory (file-name-concat root "dispatcher"))
+          (with-temp-file (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")
+            (insert (json-serialize `((broker . ((socket . ,socket)))))))
+          (let* ((grant (niwa-read-restriction-test--write (file-name-concat root "grants/one.json")))
+                 (status (niwa-read-restriction-test--write (file-name-concat root "grants-status/one.json")))
+                 (control (niwa-read-restriction-test--write (file-name-concat root "control")))
+                 (policy (niwa-read-restriction-paths restricted))
+                 (script "cat \"$1\" && ! cat \"$2\" && ! cat \"$3\" && ! test -S \"$4\""))
+            (should (file-exists-p grant))
+            (should (file-exists-p status))
+            (should (zerop (call-process "bash" nil nil nil "-c" "test -S \"$1\"" "test" socket)))
+            (should (equal control (niwa-read-restriction-check-path control policy)))
+            (dolist (path (list grant status socket))
+              (should-error (niwa-read-restriction-check-path path policy)))
+            (let ((result (niwa-read-restriction-test--run restricted script control grant status socket)))
+              (should (string-search "control\n" (plist-get result :output)))
+              (should (zerop (plist-get result :exit-code))))))
       (when server (delete-process server))
       (delete-directory root t)))
   :doc "clears the host environment and gives private writable scratch"

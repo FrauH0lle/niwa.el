@@ -23,6 +23,7 @@
 (require 'cl-lib)
 (require 'niwa-execution)
 (require 'niwa-pending-inputs)
+(require 'niwa-model-grant)
 (require 'niwa-present)
 (require 'niwa-theme-faces)
 (require 'niwa-tool-task)
@@ -2080,6 +2081,9 @@ issue, so a stale control cannot dismiss a later failure with the same id."
 (defun niwa-view--status-fragments (model)
   "Return status fragments for MODEL."
   (let (fragments)
+    (when-let* ((budget (niwa-model-grant-budget-text (plist-get model :session))))
+      (push (list :namespace 'status :id 'model-budget :priority 115 :body budget)
+            fragments))
     (when-let* ((session (plist-get model :session))
                 (record (niwa-schedule-latest-late-delivery session)))
       (push (list :namespace 'status :id 'late-wake-up :priority 110
@@ -2141,7 +2145,7 @@ issue, so a stale control cannot dismiss a later failure with the same id."
         (when (or had-elapsed niwa-view-execution--elapsed-targets)
           (niwa-view--start-spinner-timer))))))
 
-(defun niwa-view--late-delivery (session)
+(defun niwa-view--refresh-session-status (session)
   "Refresh SESSION's status if its root already has a view."
   (when-let* ((root (niwa-session-root-buffer session))
               ((buffer-live-p root))
@@ -2149,7 +2153,8 @@ issue, so a stale control cannot dismiss a later failure with the same id."
               ((buffer-live-p view)))
     (with-current-buffer view (niwa-view--render-status root))))
 
-(add-hook 'niwa-schedule-late-delivery-hook #'niwa-view--late-delivery)
+(add-hook 'niwa-schedule-late-delivery-hook #'niwa-view--refresh-session-status)
+(add-hook 'niwa-model-grant-budget-changed-hook #'niwa-view--refresh-session-status)
 
 (defun niwa-view--zone-separator (label)
   "Return a propertized zone separator line for LABEL.
