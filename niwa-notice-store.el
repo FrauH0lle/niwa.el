@@ -12,6 +12,10 @@
 (require 'niwa-session-control-fs)
 (require 'niwa-utilities)
 
+;; `niwa-collaboration-lobby'
+(declare-function niwa-collaboration-lobby-push-owner-notice "niwa-collaboration-lobby" ())
+(autoload 'niwa-collaboration-lobby-push-owner-notice "niwa-collaboration-lobby")
+
 (defconst niwa-notice-store--kinds
   '(hold conflict permission direct-request notify suggestion summary)
   "Cause kinds ordered from most to least urgent.")
@@ -66,8 +70,8 @@ Read or quarantine filesystem errors other than absence propagate."
   (condition-case nil
       (with-temp-buffer
         (insert-file-contents file)
-        (let* ((read-circle nil)
-               (state (read (current-buffer))))
+        ;; Validation can autoload compiled libraries that use circular syntax.
+        (let ((state (let ((read-circle nil)) (read (current-buffer)))))
           (skip-chars-forward " \t\r\n")
           (unless (and (eobp) (niwa-notice-store--valid-p state file))
             (signal 'invalid-read-syntax nil))
@@ -120,19 +124,21 @@ Commit changed STATE to FILE and return non-nil on change."
   "Add a cause of KIND with TEXT and idempotency KEY to WORKSPACE.
 Coalesce with the unseen notice for THREAD, if any, and retain ACTION with
 this cause.  PUSH can request delivery only for eligible kinds; `notify'
-can claim at most one push per RUN-ID.  Return (:id ID :push BOOLEAN) on
-admission, nil on replay or 24-hour text suppression without a THREAD."
+can claim at most one push per RUN-ID.  Request delivery after committing.
+Return (:id ID :push BOOLEAN) on admission, nil on replay or 24-hour text
+suppression without a THREAD."
   (unless (and (memq kind niwa-notice-store--kinds) (stringp text) (stringp key)
                (or (null thread) (stringp thread)) (or (null run-id) (stringp run-id)))
     (error "Invalid notice cause"))
   (let* ((workspace (file-name-as-directory (expand-file-name workspace)))
-         (file (niwa-notice-store--file workspace)))
+         (file (niwa-notice-store--file workspace))
+         result)
     (niwa-notice-store--call
      file
      (lambda (state)
        (unless (member key (plist-get state :keys))
          (let ((state (or state (list :workspace workspace)))
-               (now (niwa-schedule-now)) result)
+               (now (niwa-schedule-now)))
            (plist-put state :keys (cons key (plist-get state :keys)))
            (when (or thread (niwa-notice-store--claim-text state text now))
              (let* ((notices (plist-get state :notices))
@@ -157,8 +163,13 @@ admission, nil on replay or 24-hour text suppression without a THREAD."
                                   (cl-position (plist-get cause :kind) niwa-notice-store--kinds))))
                (unless existing (plist-put state :notices (cons notice notices)))
                (setq result (list :id (plist-get notice :id) :push send))))
-           (niwa-notice-store--write file state)
-           result))))))
+           (niwa-notice-store--write file state)))))
+    (when (plist-get result :push)
+      (condition-case err
+          (niwa-collaboration-lobby-push-owner-notice)
+        (error (niwa-diagnostic-warning workspace 'niwa
+                                        (format "Owner notice push failed: %s" (error-message-string err))))))
+    result))
 
 (defun niwa-notice-store-list (&optional workspace)
   "List stored notices for WORKSPACE, or all workspaces when nil.

@@ -728,7 +728,7 @@
                        :active t)
                      (car controls)))
       (should
-       (equal '(:endpoint "https://push.example/subscription" :writable t)
+       (equal '(:endpoint "https://push.example/subscription" :writable t :owner nil)
               (gethash "phone-guest-id" push-guests)))
       (setq controls nil)
       (niwa-collaboration--handle-push-subscription

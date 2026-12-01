@@ -805,6 +805,16 @@ every earlier lobby link stops working. The rooms a lobby hands out are
 ordinary rooms with the ordinary share lifetime
 ([ADR 0114](adr/0114-tie-collaboration-room-lifetime-to-host-share.md)).
 
+Host notices that request a push wake devices subscribed through an owner
+link in any workspace lobby on the host. A device subscribed before owner
+status was recorded must turn its bell off and on from an owner link.
+Writable guest subscriptions do not receive host notice pushes. The host
+stores the notice before waking devices, sends no notice text through the
+push service, and leaves the notice unread if delivery is unavailable.
+Each wake goes through the device's own lobby, starting it without opening
+an Emacs window if it is still recorded to run. Stopped lobbies stay stopped.
+Run notices use this path instead of sending a second wake from a room.
+
 Link tiers keep their meaning. A view link lists sessions and the
 workspace's [artifacts](#artifact-viewing), and opens artifacts; a full link
 can also open sessions, change artifacts, and use the

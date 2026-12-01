@@ -1628,6 +1628,71 @@ The list of stopped transports is bound to `stopped'."
       (should (equal controls '((:t "push-subscribe" :peer 0 :guestId "browser-a"
                                  :endpoint "https://push.test/new" :active :json-false)))))))
 
+(niwa-deftest niwa-collaboration-lobby/push-owner-notice
+  ()
+  ,test
+  (test)
+  :doc "a committed notice wakes a verified owner in another workspace without exposing its contents"
+  (niwa-collaboration-lobby-test--with-relay
+    (let ((process-environment (copy-sequence process-environment))
+          (other-root (file-name-concat root "other")))
+      (setenv "XDG_STATE_HOME" (file-name-concat niwa-user-dir "state"))
+      (make-directory other-root)
+      (hello 1 "owner-device" 'owner)
+      (send 1 '(:t "push-subscribe" :endpoint "https://push.test/owner"))
+      (hello 2 "guest-device" 'full :ownerToken "not-an-owner-token")
+      (send 2 '(:t "push-subscribe" :endpoint "https://push.test/guest" :owner t))
+      (setq controls nil)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-control)
+                 (lambda (transport frame)
+                   (should (eq transport 'relay))
+                   (should (equal "private notice"
+                                  (plist-get (car (plist-get (car (niwa-notice-store-list other-root)) :causes))
+                                             :text)))
+                   (push frame controls))))
+        (niwa-notice-store-add other-root 'conflict "private notice" "conflict" :push t)
+        (niwa-notice-store-add other-root 'suggestion "list only" "suggestion" :push t)
+        (should (equal controls '((:t "push" :guestIds ["owner-device"])))))))
+  :doc "restore an intended lobby and its owner subscription before waking; leave a stopped lobby down"
+  (niwa-collaboration-lobby-test--with-relay
+    (let ((process-environment (copy-sequence process-environment))
+          (other-root (file-name-concat root "other"))
+          online)
+      (setenv "XDG_STATE_HOME" (file-name-concat niwa-user-dir "state"))
+      (hello 1 "owner-device" 'full)
+      (send 1 '(:t "push-subscribe" :endpoint "https://push.test/owner"))
+      (hello 1 "owner-device" 'owner)
+      (send 1 '(:t "push-subscribe" :endpoint "https://push.test/owner"))
+      (niwa-collaboration-lobby--stop-all)
+      (let* ((subscription-file (car (directory-files (niwa-workspace-state-dir workspace) t "^lobby-push-")))
+             (saved (with-temp-buffer (insert-file-contents subscription-file) (json-parse-buffer))))
+        (puthash "legacy-device" "https://push.test/legacy" saved)
+        (with-temp-file subscription-file (insert (json-serialize saved :false-object :false))))
+      (setq controls nil)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-control)
+                 (lambda (_transport frame) (when online (push frame controls)))))
+        (niwa-notice-store-add other-root 'conflict "restore" "restore" :push t)
+        (should (niwa-collaboration-lobby-live-p workspace))
+        (should-not controls)
+        (setq online t)
+        (funcall (plist-get callbacks :on-state) 'open)
+        (should (equal (car controls) '(:t "push" :guestIds ["owner-device"])))
+        (should (equal (sort (mapcar (lambda (frame) (plist-get frame :guestId)) (cdr controls)) #'string<)
+                       '("legacy-device" "owner-device")))
+        (setq controls nil)
+        (funcall (plist-get callbacks :on-state) 'down)
+        (funcall (plist-get callbacks :on-state) 'open)
+        (should-not (seq-find (lambda (frame) (equal (plist-get frame :t) "push")) controls))
+        (niwa-test--with-captured-messages nil (niwa-collaboration-lobby-stop))
+        (setq controls nil)
+        (let ((result (niwa-notice-store-add other-root 'hold "stopped" "stopped" :push t)))
+          (should-not (niwa-collaboration-lobby-live-p workspace))
+          (should-not controls)
+          (let ((notice (cl-find (plist-get result :id) (niwa-notice-store-list other-root)
+                                 :key (lambda (item) (plist-get item :id)) :test #'equal)))
+            (should notice)
+            (should-not (plist-get notice :seen-at))))))))
+
 (niwa-deftest niwa-collaboration-lobby/push-rotate
   (:doc "rotating credentials discards even an offline phone's stored endpoint")
   (niwa-collaboration-lobby-test--with-relay
@@ -1707,7 +1772,7 @@ The list of stopped transports is bound to `stopped'."
       (send 2 '(:t "lobby-refresh"))
       (should (equal "lobby" (plist-get (car replies) :t)))
       (should (equal target (file-symlink-p store)))
-      (should (equal "{\"browser-a\":\"https://push.test/a\"}"
+      (should (equal "{\"browser-a\":{\"endpoint\":\"https://push.test/a\",\"owner\":false}}"
                      (niwa-collaboration-lobby-test--file-bytes target))))))
 
 (niwa-deftest niwa-collaboration-lobby/push-full

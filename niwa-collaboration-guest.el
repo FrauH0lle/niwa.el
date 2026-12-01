@@ -945,7 +945,7 @@ that step."
 Session rooms and the lobby share this check: only a writable guest
 may subscribe; a read-only guest's subscribe gets a `push-refused'
 notice.  Before a mutation, call PERSIST with the guest id and new
-endpoint \(nil for removal).  A failed write must not change the live
+subscription \(nil for removal).  A failed write must not change the live
 subscription."
   (when-let* ((guest (niwa-collaboration--guest room peer))
               ((plist-get guest :ready))
@@ -960,11 +960,10 @@ subscription."
       ("push-subscribe"
        (when-let* ((endpoint (plist-get frame :endpoint))
                    ((niwa-collaboration--push-endpoint-p endpoint)))
-         (when persist (funcall persist guest-id endpoint))
-         (puthash guest-id
-                  (list :endpoint endpoint
-                        :writable (plist-get guest :writable))
-                  (plist-get room :push-guests))
+         (let ((subscription (list :endpoint endpoint :writable t
+                                   :owner (eq t (plist-get guest :owner)))))
+           (when persist (funcall persist guest-id subscription))
+           (puthash guest-id subscription (plist-get room :push-guests)))
          (niwa-collaboration--transport-control
           (plist-get room :transport)
           (list :t "push-subscribe" :peer peer :guestId guest-id

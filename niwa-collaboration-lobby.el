@@ -49,6 +49,8 @@
                   "niwa-collaboration-guest" (room peer frame &optional persist))
 (declare-function niwa-collaboration--push-endpoint-p
                   "niwa-collaboration-guest" (value))
+(declare-function niwa-collaboration--push-guests
+                  "niwa-collaboration-guest" (room guest-ids))
 (declare-function niwa-collaboration--restore-push-subscriptions
                   "niwa-collaboration-guest" (room))
 (declare-function niwa-collaboration--model-labels
@@ -235,16 +237,21 @@ link made from them."
           (error "Oversized lobby subscription file"))
         (let ((coding-system-for-read 'utf-8-unix))
           (insert-file-contents path nil 0 (* 300 1024)))
-        (let ((endpoints (json-parse-buffer)))
+        (let ((endpoints (json-parse-buffer :false-object :json-false)))
           (unless (and (hash-table-p endpoints)
                        (<= (hash-table-count endpoints) niwa-collaboration-lobby--push-limit)
                        (progn (skip-chars-forward " \t\r\n") (eobp)))
             (error "Invalid lobby subscription file"))
-          (maphash (lambda (id endpoint)
-                     (unless (and (niwa-collaboration--sanitize-guest-id id)
-                                  (niwa-collaboration--push-endpoint-p endpoint))
-                       (error "Invalid stored lobby subscription"))
-                     (puthash id (list :endpoint endpoint :writable t) subscriptions))
+          (maphash (lambda (id value)
+                     (let* ((object (hash-table-p value))
+                            (endpoint (if object (gethash "endpoint" value) value))
+                            (owner (if object (gethash "owner" value) :json-false)))
+                       (unless (and (niwa-collaboration--sanitize-guest-id id)
+                                    (niwa-collaboration--push-endpoint-p endpoint)
+                                    (memq owner '(t :json-false)))
+                         (error "Invalid stored lobby subscription"))
+                       (puthash id (list :endpoint endpoint :writable t :owner (eq owner t))
+                                subscriptions)))
                    endpoints))))
     subscriptions))
 
@@ -270,25 +277,33 @@ If its damaged file cannot be quarantined privately, nil disables mutations."
             (format "Cannot safely quarantine %s; lobby subscriptions disabled until repaired" path)))
          (and saved (make-hash-table :test #'equal)))))))
 
-(defun niwa-collaboration-lobby--persist-push (lobby id endpoint)
-  "Store ID's new ENDPOINT (nil to unsubscribe) before changing live LOBBY."
+(defun niwa-collaboration-lobby--persist-push (lobby id subscription)
+  "Store ID's new SUBSCRIPTION (nil to remove it) before changing live LOBBY."
   (let* ((subscriptions (or (plist-get lobby :push-guests)
                             (signal 'niwa-collaboration-lobby-push-refused
                                     '("Lobby notifications are unavailable; ask the host to repair them."))))
          (current (gethash id subscriptions)))
-    (unless (equal endpoint (plist-get current :endpoint))
-      (when (and endpoint (not current)
+    (unless (equal subscription current)
+      (when (and subscription (not current)
                  (>= (hash-table-count subscriptions) niwa-collaboration-lobby--push-limit))
         (signal 'niwa-collaboration-lobby-push-refused
                 '("Lobby notifications are full; unsubscribe another device and try again.")))
       (let ((endpoints (make-hash-table :test #'equal)))
-        (maphash (lambda (key value) (puthash key (plist-get value :endpoint) endpoints))
+        (maphash (lambda (key value)
+                   (unless (equal key id)
+                     (puthash key (niwa-collaboration-lobby--encode-subscription value) endpoints)))
                  subscriptions)
-        (if endpoint (puthash id endpoint endpoints) (remhash id endpoints))
+        (when subscription
+          (puthash id (niwa-collaboration-lobby--encode-subscription subscription) endpoints))
         (niwa--write-file-atomically
          (niwa-collaboration-lobby--push-path (plist-get lobby :workspace)
                                                  (plist-get lobby :room-id))
-         (json-serialize endpoints) 'utf-8-unix #o600)))))
+         (json-serialize endpoints :false-object :json-false) 'utf-8-unix #o600)))))
+
+(defun niwa-collaboration-lobby--encode-subscription (subscription)
+  "Return the JSON representation of SUBSCRIPTION."
+  (list :endpoint (plist-get subscription :endpoint)
+        :owner (if (plist-get subscription :owner) t :json-false)))
 
 (defun niwa-collaboration-lobby--intent-path ()
   "Return the file listing the roots whose lobbies run until stopped."
@@ -306,6 +321,22 @@ cannot be written is reported, since the lobby itself is unaffected."
   (niwa-collaboration--record-root
    (niwa-collaboration-lobby--intent-path) root running "lobby"))
 
+(defun niwa-collaboration-lobby-push-owner-notice ()
+  "Wake owner devices through their own lobbies, restoring intended lobbies."
+  (niwa-collaboration-lobby-restore)
+  (maphash (lambda (_root lobby) (niwa-collaboration-lobby--wake-owner-devices lobby))
+           niwa-collaboration-lobby--lobbies))
+
+(defun niwa-collaboration-lobby--wake-owner-devices (lobby)
+  "Request a content-free wake to LOBBY's owner devices once it can send."
+  (let (ids)
+    (when-let* ((subscriptions (plist-get lobby :push-guests)))
+      (maphash (lambda (id subscription)
+                 (when (eq t (plist-get subscription :owner)) (push id ids)))
+               subscriptions))
+    (plist-put lobby :owner-wake-pending
+               (and ids (not (niwa-collaboration--push-guests lobby ids))))))
+
 (defun niwa-collaboration-lobby-restore ()
   "Restart the lobbies that were running when Emacs last exited.
 Stopping a lobby is what ends it, so a lobby still running at exit
@@ -313,21 +344,22 @@ comes back with its links.  A lobby that cannot start is reported as a
 warning and stays recorded for the next start, unless its directory is
 gone, in which case it is forgotten."
   (dolist (root (niwa-collaboration-lobby--intended))
-    (condition-case err
-        (let ((inhibit-interaction t))
-          (if (not (file-directory-p root))
-              (progn
-                (niwa-collaboration-lobby--set-intended root nil)
-                (niwa-diagnostic-warning
-                 root 'niwa (format "Lobby of %s forgotten: the directory is gone"
-                                  root)))
-            (niwa-collaboration-lobby-start root)))
-      (error
-       (niwa-diagnostic-warning
-        root 'niwa
-        (format (concat "Lobby of %s not restarted: %s "
-                        "(/collab lobby stop there ends the retries)")
-                root (error-message-string err)))))))
+    (unless (gethash root niwa-collaboration-lobby--lobbies)
+      (condition-case err
+          (let ((inhibit-interaction t))
+            (if (not (file-directory-p root))
+                (progn
+                  (niwa-collaboration-lobby--set-intended root nil)
+                  (niwa-diagnostic-warning
+                   root 'niwa (format "Lobby of %s forgotten: the directory is gone"
+                                     root)))
+              (niwa-collaboration-lobby-start root)))
+        (error
+         (niwa-diagnostic-warning
+          root 'niwa
+          (format (concat "Lobby of %s not restarted: %s "
+                          "(/collab lobby stop there ends the retries)")
+                  root (error-message-string err))))))))
 
 
 ;;
@@ -930,7 +962,11 @@ The relay collects the room with the host connection, so every guest
 rejoins with a fresh hello after a drop."
   (when-let* ((lobby (gethash root niwa-collaboration-lobby--lobbies)))
     (pcase state
-      ('open (niwa-collaboration--restore-push-subscriptions lobby))
+      ('open
+       ;; The relay must know the endpoints before the pending wake.
+       (niwa-collaboration--restore-push-subscriptions lobby)
+       (when (plist-get lobby :owner-wake-pending)
+         (niwa-collaboration-lobby--wake-owner-devices lobby)))
       ('down
        (when-let* ((subscribers (plist-get lobby :schedule-guests))) (clrhash subscribers))
        (when (> (hash-table-count (plist-get lobby :guests)) 0)
@@ -992,6 +1028,7 @@ until it is stopped."
                        :write-token write-token
                        :owner-token owner-token
                        :push-guests (niwa-collaboration-lobby--restore-push workspace room-id)
+                       :owner-wake-pending nil
                        :late-deliveries nil
                        :schedule-guests (make-hash-table :test #'eql)
                        :guests (make-hash-table :test #'eql))
