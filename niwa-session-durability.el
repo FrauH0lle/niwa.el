@@ -846,7 +846,15 @@ Return what `niwa-session-durability--commit-lease' documents."
                      (and (not (plist-get (car pair) :optional))
                           (not (eq 'ok (plist-get (cdr pair) :status)))))
                    (cl-mapcar #'cons before before-results))
-      (signal 'niwa-session-durability-prelude-failed (list before-results)))
+      (let ((failure (list 'niwa-session-durability-prelude-failed before-results)))
+        ;; The target clock just disproved this transaction's reading, so the
+        ;; recommit must read it again instead of reusing it.
+        (when (and (niwa-session-durability-deadline-lapsed-p failure)
+                   niwa-session-durability--transaction-clock)
+          (setf (alist-get directory (car niwa-session-durability--transaction-clock)
+                           nil t #'equal)
+                nil))
+        (signal (car failure) (cdr failure))))
     (when (eq 'ok (plist-get clock :status))
       (niwa-session-durability--note-target-time
        directory (plist-get clock :value)))

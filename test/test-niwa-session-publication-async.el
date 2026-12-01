@@ -2156,7 +2156,8 @@ The first program proving `before-time' receives a deadline the target clock
 already passed, as when the program waited for a busy transport for longer
 than the commit's lease window.  MODE `thief' lets another client then hold
 the publishing generation; `twice' lapses the recommit too, with the owner's
-bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
+bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES FRESH), FRESH non-nil
+when the first program after the lapse read the target clock again."
   (let ((thief (eq mode 'thief))
         result)
     (test-niwa-publication-async--fixture
@@ -2164,9 +2165,15 @@ bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
        (let* ((directory (niwa-session-save-path session))
               (head (plist-get (niwa-session-publication-read directory) :head))
               (run (symbol-function 'niwa-session-control-fs-run-program-async))
-              (lapses 0) acknowledgements)
+              (lapses 0) (fresh 'unset) acknowledgements)
          (cl-letf (((symbol-function 'niwa-session-control-fs-run-program-async)
                     (lambda (operations &rest rest)
+                      (when (and (> lapses 0) (eq fresh 'unset))
+                        ;; The first program after a lapse must read the clock.
+                        (setq fresh (and (seq-find (lambda (op)
+                                                     (eq 'target-time (plist-get op :op)))
+                                                   operations)
+                                         t)))
                       (when (and (or (zerop lapses) (eq mode 'twice))
                                  (assq 'before-time
                                        (mapcar (lambda (op) (cons (plist-get op :op) op))
@@ -2200,7 +2207,7 @@ bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
             (lambda (ok error) (push (list ok error) acknowledgements))
             nil t)
            (test-niwa-publication-async--wait (lambda () acknowledgements)))
-         (setq result (list acknowledgements lapses head))
+         (setq result (list acknowledgements lapses fresh))
          (if mode
              (progn
                (should (equal head (plist-get (niwa-session-publication-read directory)
@@ -2220,8 +2227,9 @@ bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
   ,test
   (test)
   :doc "a deadline lapsed while the generation was written commits its head afresh"
-  (pcase-let ((`(,acks ,lapses ,_) (test-niwa-publication-async--lapsed-head nil)))
+  (pcase-let ((`(,acks ,lapses ,fresh) (test-niwa-publication-async--lapsed-head nil)))
     (should (= 1 lapses))
+    (should (eq t fresh))
     (should (equal '((t nil)) acks)))
   :doc "a foreign holder after the lapse still refuses the head commit"
   (pcase-let ((`(,acks ,lapses ,_) (test-niwa-publication-async--lapsed-head 'thief)))
@@ -2236,16 +2244,23 @@ bytes unchanged.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
 
 (defun test-niwa-publication-async--lapsed-sync (always)
   "Publish a checkpoint synchronously while its deadline lapses once or ALWAYS.
-Return the number of lapsed programs; assert the head outcome."
+Return (LAPSES FRESH), FRESH non-nil when the first program after the lapse
+read the target clock again; assert the head outcome."
   (let (lapses)
     (test-niwa-publication-async--fixture
      (lambda (session buffer)
        (let* ((directory (niwa-session-save-path session))
               (head (plist-get (niwa-session-publication-read directory) :head))
               (run (symbol-function 'niwa-session-control-fs-run-program))
-              (count 0))
+              (count 0) (fresh 'unset))
          (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
                     (lambda (operations &rest rest)
+                      (when (and (> count 0) (eq fresh 'unset))
+                        ;; The first program after a lapse must read the clock.
+                        (setq fresh (and (seq-find (lambda (op)
+                                                     (eq 'target-time (plist-get op :op)))
+                                                   operations)
+                                         t)))
                       (when (and (or always (zerop count))
                                  (seq-find (lambda (op) (eq 'before-time (plist-get op :op)))
                                            operations))
@@ -2269,7 +2284,7 @@ Return the number of lapsed programs; assert the head outcome."
                (niwa-session-publication-publish session artifacts)
                (should-not (equal head (plist-get (niwa-session-publication-read directory)
                                                   :head))))))
-         (setq lapses count))))
+         (setq lapses (list count fresh)))))
     lapses))
 
 (niwa-deftest niwa-session-publication--commit-marker-publication/lapsed-deadline
@@ -2277,9 +2292,9 @@ Return the number of lapsed programs; assert the head outcome."
   ,test
   (test)
   :doc "a synchronous recommit after one lapse commits the generation"
-  (should (= 1 (test-niwa-publication-async--lapsed-sync nil)))
+  (should (equal '(1 t) (test-niwa-publication-async--lapsed-sync nil)))
   :doc "a synchronous recommit whose own deadline lapses fails closed"
-  (should (= 2 (test-niwa-publication-async--lapsed-sync t))))
+  (should (= 2 (car (test-niwa-publication-async--lapsed-sync t)))))
 
 (provide 'test-niwa-session-publication-async)
 ;;; test-niwa-session-publication-async.el ends here

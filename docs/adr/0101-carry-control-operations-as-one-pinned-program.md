@@ -148,9 +148,9 @@ their process starts are shared. A prelude delays the lease write past the
 clock reading the commit was decided from, so its program also proves the
 target clock is still before the earlier of the held and the replacement
 lease's expiry; when that fails, the completed generation's head is committed
-again from a fresh reading. That recommit proves its own deadline in its
-program too, so a second lapse fails closed and the old head stays
-authoritative.
+again from a fresh reading: the lapse discards the transaction's clock
+reading it disproved. That recommit proves its own deadline in its program
+too, so a second lapse fails closed and the old head stays authoritative.
 A local payload that cannot be staged travels inline, so the target, not
 a local staging error, refuses the operation and earlier operations still run.
 Identical lease bytes need verification and listing but no replacement write.
