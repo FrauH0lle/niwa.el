@@ -97,6 +97,9 @@
         <h2 id="lobby-projects" hidden>Projects</h2>
         <p id="lobby-empty" class="lobby-empty" hidden>No sessions in this project yet.</p>
         <ul id="lobby-list" class="lobby-list"></ul>
+        <div id="lobby-clone-action" class="lobby-empty" hidden>
+          <button id="lobby-clone" class="btn quiet" type="button">+ New project from Git URL</button>
+        </div>
         <p id="lobby-omitted" class="lobby-empty" hidden></p>
         <section id="lobby-schedules" aria-labelledby="lobby-schedule-heading" hidden>
           <h2 id="lobby-schedule-heading">Schedules</h2>
@@ -398,6 +401,21 @@
                     formnovalidate>Cancel</button>
             <button id="new-session-create" value="create" class="btn"
                     type="submit">Request</button>
+          </menu>
+        </form>
+      </dialog>
+      <dialog id="clone-project" class="sheet" aria-labelledby="clone-project-title">
+        <form id="clone-project-form" method="dialog" class="sheet-form" autocomplete="off">
+          <h2 id="clone-project-title" class="sheet-title" tabindex="-1" autofocus>New project from Git URL</h2>
+          <label class="sheet-label" for="clone-project-url">HTTPS URL</label>
+          <input id="clone-project-url" class="sheet-input" type="url" inputmode="url"
+                 autocapitalize="off" spellcheck="false" required maxlength="2048"
+                 placeholder="https://github.com/owner/repo.git">
+          <p class="sheet-note">The host clones public repositories without credentials. Private repositories are not supported yet.</p>
+          <p id="clone-project-status" class="sheet-note" role="status" aria-atomic="true"></p>
+          <menu class="sheet-actions">
+            <button id="clone-project-submit" class="btn" value="clone" type="submit">Clone</button>
+            <button class="btn quiet" type="submit" formnovalidate>Close</button>
           </menu>
         </form>
       </dialog>

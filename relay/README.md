@@ -144,6 +144,11 @@ republished after rename; `currentSegment` remains frame metadata.
   open a lobby in the restore list. Its `host-open` reply, with the same
   `reqId`, `ok` and either `link` or `message`, targets only the requester.
   The host room also accepts notice Open for workspaces in that list.
+  When `host-overview` advertises `cloneEnabled: true`, an owner can send
+  `host-clone` with `reqId` and a public HTTPS Git `url`. Replies of the
+  same type and request ID have `status: "pending"`, `"done"` with the
+  new lobby's owner `link`, or `"failed"` with a `message`. The host sends
+  these only to the requesting connection.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

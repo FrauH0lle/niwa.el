@@ -12,6 +12,13 @@
 (require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-transport)
 (require 'niwa-utilities)
+(require 'rx)
+
+(defcustom niwa-collaboration-host-projects-root nil
+  "Existing local directory for projects cloned through the host overview.
+Nil disables cloning.  Use a directory controlled by the Emacs host owner."
+  :type '(choice (const :tag "Cloning disabled" nil) directory)
+  :group 'niwa)
 
 (defvar niwa-collaboration-host--room nil
   "The running host overview room, or nil.")
@@ -36,7 +43,8 @@
   (let ((roots (niwa-collaboration-lobby--intended)))
     (niwa-collaboration--transport-send
      (plist-get room :transport) peer
-     (list :t "host-overview" :host (system-name) :timeZone (niwa-host-time-zone) :projects
+     (list :t "host-overview" :host (system-name) :timeZone (niwa-host-time-zone)
+           :cloneEnabled (if niwa-collaboration-host-projects-root t :json-false) :projects
            (vconcat
             (mapcar (lambda (root)
                       (let ((lobby (gethash root niwa-collaboration-lobby--lobbies)))
@@ -61,6 +69,131 @@
       (niwa-collaboration--transport-send
        (plist-get room :transport) peer (append (list :t "host-open" :reqId req) result)))))
 
+(defun niwa-collaboration-host--clone-target (url)
+  "Validate URL and return its fresh destination under the host projects root."
+  (unless niwa-collaboration-host-projects-root
+    (user-error "Cloning is disabled on this host"))
+  (unless (file-name-absolute-p niwa-collaboration-host-projects-root)
+    (user-error "The host projects directory must be an absolute path"))
+  (let ((case-fold-search nil))
+    (unless (and (stringp url) (<= (length url) 2048)
+                 (string-match-p
+                  (rx string-start "https://" (any "a-zA-Z0-9") (* (any "a-zA-Z0-9.-"))
+                      (? ":" (repeat 1 5 digit))
+                      (+ "/" (any "a-zA-Z0-9") (* (any "a-zA-Z0-9._-"))) string-end)
+                  url))
+      (user-error "Enter a direct HTTPS Git URL without credentials or URL parameters")))
+  (let* ((root (expand-file-name niwa-collaboration-host-projects-root))
+         (name (string-remove-suffix ".git" (file-name-nondirectory url))))
+    (unless (and (not (file-remote-p root)) (file-directory-p root))
+      (user-error "The host projects directory is not available"))
+    (when (> (length name) 255)
+      (user-error "The project name in the URL is too long"))
+    (let ((target (file-name-concat (file-truename root) name)))
+      (when (or (file-exists-p target) (file-symlink-p target))
+        (user-error "A project named %s already exists" name))
+      target)))
+
+(defun niwa-collaboration-host--clone-error (diagnostic)
+  "Describe Git clone DIAGNOSTIC without echoing remote-controlled text."
+  (cond
+   ;; shortcut: refuse authentication until the owner HTTPS token is supported.
+   ((string-match-p "prompts disabled\\|Authentication failed\\|\\(?:HTTP \\|error: \\)40[13]" diagnostic)
+    "Private repositories are not supported yet; the forge requires access this host cannot provide")
+   ((string-match-p "HTTP 30[12378]\\|error: 30[12378]" diagnostic)
+    "The forge returned a redirect; enter the final HTTPS Git URL")
+   ((string-match-p "not found\\|error: 404" diagnostic)
+    "Repository not found or private; only public repositories are supported")
+   ((string-match-p "certificate\\|SSL\\|TLS" diagnostic)
+    "Git could not establish a trusted HTTPS connection to the forge")
+   (t "Git could not clone the repository; check the URL and host connectivity")))
+
+(defun niwa-collaboration-host--publish-checkout (checkout target)
+  "Move CHECKOUT to reserved TARGET without replacing any existing path."
+  ;; mkdir reserves the name atomically, even against a concurrent local clone.
+  (make-directory target)
+  (unwind-protect
+      (progn (rename-file checkout target t)
+             (setq target nil))
+    (when target (delete-directory target))))
+
+(defun niwa-collaboration-host--clone-finish (process diagnostic staging target reply)
+  "Finish PROCESS, remove STAGING, and send its outcome via REPLY.
+DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
+  (let* ((cloned nil)
+        (result
+         (unwind-protect
+             (if (zerop (process-exit-status process))
+                 (condition-case err
+                     (progn
+                       (niwa-collaboration-host--publish-checkout
+                        (file-name-concat staging "checkout") target)
+                       (setq cloned t)
+                       (let ((root (file-name-as-directory target)))
+                         (unless (equal root (niwa-workspace-root (niwa-workspace-for-directory root)))
+                           (user-error "Checkout is not a workspace"))
+                         (niwa-collaboration-lobby--set-intended root t t)
+                         (list :status "done" :link
+                               (plist-get (niwa-collaboration-lobby-start root) :link-owner))))
+                   (file-already-exists
+                    (list :status "failed" :message "The project path already exists"))
+                   (error
+                    (niwa-diagnostic-warning 'global 'niwa (error-message-string err))
+                    (list :status "failed" :message
+                          (if cloned "Project cloned, but its lobby could not be opened; check Emacs"
+                            "Git cloned the repository, but could not install the checkout; check Emacs"))))
+               (list :status "failed" :message (niwa-collaboration-host--clone-error diagnostic)))
+           (delete-directory staging t))))
+    (funcall reply result)))
+
+(defun niwa-collaboration-host--clone (room peer frame)
+  "Clone FRAME's URL and reply only to the requesting owner PEER of ROOM."
+  (when-let* ((req (plist-get frame :reqId))
+              ((niwa-collaboration--request-id-p req)))
+    (let* ((owner (niwa-collaboration--owner room peer))
+           (reply (lambda (fields)
+                    (when (and (eq room niwa-collaboration-host--room)
+                               (eq owner (niwa-collaboration--owner room peer)))
+                      (niwa-collaboration--transport-send
+                       (plist-get room :transport) peer
+                       (append (list :t "host-clone" :reqId req) fields)))))
+           (url (plist-get frame :url))
+           staging started diagnostic)
+      (unwind-protect
+          (condition-case err
+              (let* ((target (niwa-collaboration-host--clone-target url))
+                     (git (or (executable-find "git") (user-error "Git is not installed on this host")))
+                     (default-directory (file-name-directory target)))
+                (setq staging (make-temp-file (expand-file-name ".niwa-clone-") t))
+                ;; Do not inherit credentials, URL rewrites, filters, or proxies.
+                (let ((default-directory (file-name-as-directory staging))
+                      (process-environment
+                       (list (concat "PATH=" (getenv "PATH")) (concat "HOME=" staging)
+                             (concat "XDG_CONFIG_HOME=" staging) "LC_ALL=C"
+                             "GIT_CONFIG_NOSYSTEM=1" "GIT_CONFIG_GLOBAL=/dev/null"
+                             "GIT_TERMINAL_PROMPT=0")))
+                  (make-process
+                   :name "niwa-host-clone" :noquery t :connection-type 'pipe
+                   :command (list git "-c" "protocol.allow=never" "-c" "protocol.https.allow=always"
+                                  "-c" "http.followRedirects=false" "-c" "http.lowSpeedLimit=1"
+                                  "-c" "http.lowSpeedTime=60" "-c" "core.hooksPath=/dev/null"
+                                  "clone" "--quiet" "--template=" "--" url "checkout")
+                   :filter (lambda (_proc chunk)
+                             (setq diagnostic (concat diagnostic chunk))
+                             (when (> (length diagnostic) 8192)
+                               (setq diagnostic (substring diagnostic -8192))))
+                   :sentinel (lambda (proc _event)
+                               (when (memq (process-status proc) '(exit signal))
+                                 (niwa-collaboration-host--clone-finish
+                                  proc diagnostic staging target reply)))))
+                (setq started t)
+                (funcall reply '(:status "pending")))
+            (user-error (funcall reply (list :status "failed" :message (cadr err))))
+            (error
+             (niwa-diagnostic-warning 'global 'niwa (error-message-string err))
+             (funcall reply '(:status "failed" :message "Could not start Git clone; check Emacs"))))
+        (when (and staging (not started)) (delete-directory staging t))))))
+
 (defun niwa-collaboration-host--dispatch (room peer frame)
   "Handle FRAME from PEER, exclusively on the running host ROOM."
   (when (eq room niwa-collaboration-host--room)
@@ -78,6 +211,7 @@
         (pcase (plist-get frame :t)
           ("host-refresh" (niwa-collaboration-host--send-overview room peer))
           ("host-open" (niwa-collaboration-host--open room peer frame))
+          ("host-clone" (niwa-collaboration-host--clone room peer frame))
           ("notice-action"
            (niwa-collaboration-lobby--notice-action
             room peer frame #'niwa-collaboration-host--open-lobby)))))))

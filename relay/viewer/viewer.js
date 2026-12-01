@@ -1964,6 +1964,8 @@
       nav.render();
     } else if (frame.t === 'host-open') {
       lobby.opened(frame);
+    } else if (frame.t === 'host-clone') {
+      lobby.cloned(frame);
     } else if (frame.t === 'lobby-dispatcher') {
       lobby.patchDispatcher(frame);
     } else if (frame.t === 'lobby-state') {

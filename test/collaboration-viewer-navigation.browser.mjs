@@ -2532,6 +2532,52 @@ test('a lobby taller than the viewport opens at its top', async () => {
   } finally { await browser.close(); }
 });
 
+test('a host owner can clone a project at 375 x 629 and open the new lobby', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true});
+    await page.goto(hostRoom.link);
+    await page.locator('#lobby-list li').nth(1).waitFor();
+    const start = page.getByRole('button', {name: '+ New project from Git URL'});
+    assert.equal(await start.count(), 0);
+    await page.push[hostRoom.id]({t: 'host-overview', host: 'desktop', cloneEnabled: true, projects: []});
+    await start.click({timeout: 3000});
+    const dialog = page.getByRole('dialog', {name: 'New project from Git URL'});
+    const url = dialog.getByRole('textbox', {name: 'HTTPS URL'});
+    const clone = dialog.getByRole('button', {name: 'Clone'});
+    assert.ok(await dialog.evaluate(el => {
+      const {top, left, right, bottom} = el.getBoundingClientRect();
+      return top >= 0 && left >= 0 && right <= innerWidth && bottom <= innerHeight;
+    }));
+    const submit = async path => {
+      const value = `https://forge.invalid/owner/${path}.git`;
+      await url.fill(value);
+      const request = new Promise(done => page.on('host-frame', frame => {
+        if (frame.t === 'host-clone') done(frame);
+      }));
+      await clone.click();
+      const frame = await request;
+      assert.equal(frame.url, value);
+      return {t: frame.t, reqId: frame.reqId};
+    };
+    const failed = await submit('private');
+    await page.push[hostRoom.id]({...failed, status: 'pending'});
+    await dialog.getByText('Cloning on the host…').waitFor();
+    assert.ok(await clone.isDisabled());
+    await capture(page, 'host-clone-375x629');
+    await page.push[hostRoom.id]({...failed, status: 'failed', message: 'Private repositories are not supported yet'});
+    await dialog.getByText('Private repositories are not supported yet', {exact: true}).waitFor();
+    assert.equal(await url.inputValue(), 'https://forge.invalid/owner/private.git');
+    const done = await submit('public');
+    await page.push[hostRoom.id]({...done, status: 'done', link: lobbyRoom.link});
+    await page.locator('#lobby-tabs').waitFor();
+    assert.equal(await title(page), 'Lobby · proj');
+    assert.equal(page.joined.at(-1), lobbyRoom.id);
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await start.count(), 0);
+  } finally { await browser.close(); }
+});
+
 test('the host overview fits 375 x 629, opens a lobby, and only owner lobbies switch back', async () => {
   const browser = await chromium.launch();
   try {

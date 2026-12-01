@@ -15,7 +15,9 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
              'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway', 'lobby-notices',
-             'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects', 'lobby-needs-sessions', 'lobby-need-count'];
+             'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects', 'lobby-needs-sessions', 'lobby-need-count',
+             'lobby-clone-action', 'lobby-clone', 'clone-project', 'clone-project-form', 'clone-project-url',
+             'clone-project-submit', 'clone-project-status'];
 
 function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));

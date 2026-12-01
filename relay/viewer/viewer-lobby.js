@@ -68,6 +68,11 @@
     const needCount = document.getElementById('lobby-need-count');
     const title = document.getElementById('lobby-title');
     const projectsHeading = document.getElementById('lobby-projects');
+    const cloneAction = document.getElementById('lobby-clone-action');
+    const cloneDialog = document.getElementById('clone-project');
+    const cloneUrl = document.getElementById('clone-project-url');
+    const cloneSubmit = document.getElementById('clone-project-submit');
+    const cloneStatus = document.getElementById('clone-project-status');
     const newButton = document.getElementById('lobby-new');
     const uploadButton = document.getElementById('files-upload');
     const createButtons = document.getElementById('lobby-store-create');
@@ -81,6 +86,7 @@
     // This lobby's opaque workspace key, as its listing names it.
     let tab = 'sessions';
     let requestSequence = 0;
+    let cloneRequest = null;
     const opening = new Map();
     const sessionOpening = new Map();
     const deleting = new Map();
@@ -146,6 +152,45 @@
       button.disabled = true;
       button.textContent = 'Opening…';
       send({t: 'host-open', reqId, id: row.id});
+    }
+
+    function setClonePending(request, status) {
+      cloneRequest = request;
+      cloneUrl.readOnly = cloneSubmit.disabled = request !== null;
+      cloneStatus.textContent = status;
+    }
+
+    document.getElementById('lobby-clone').addEventListener('click', () => cloneDialog.showModal());
+    document.getElementById('clone-project-form').addEventListener('submit', event => {
+      if (event.submitter?.value !== 'clone') return;
+      event.preventDefault();
+      if (!hosted || cloneAction.hidden || cloneRequest !== null) return;
+      const reqId = ++requestSequence;
+      setClonePending(reqId, 'Sending clone request…');
+      send({t: 'host-clone', reqId, url: cloneUrl.value.trim()}).then(sent => {
+        if (!sent && cloneRequest === reqId) setClonePending(null, 'Could not reach the host. Try again when connected.');
+      });
+    });
+
+    function cloned(frame) {
+      if (!hosted || cloneRequest === null || frame.reqId !== cloneRequest) return;
+      if (frame.status === 'pending') {
+        setClonePending(cloneRequest, 'Cloning on the host…');
+      } else if (frame.status === 'done' && typeof frame.link === 'string') {
+        setClonePending(null, 'Project cloned.');
+        cloneUrl.value = '';
+        if (cloneDialog.open) {
+          cloneDialog.close();
+          navigate(frame.link);
+        } else {
+          notice('Project cloned. Open it from Projects.');
+          reload();
+        }
+      } else if (frame.status === 'failed') {
+        const message = typeof frame.message === 'string' ? frame.message : 'The clone failed.';
+        setClonePending(null, message);
+        if (!cloneDialog.open) notice(message);
+      }
     }
 
     function setOpening(id, pending) {
@@ -568,6 +613,7 @@
       projectsHeading.hidden = false;
       tabs.hidden = true;
       newButton.hidden = true;
+      cloneAction.hidden = frame.cloneEnabled !== true || !state.owner;
       schedules.hidden = true;
       const rows = Array.isArray(frame.projects) ? frame.projects : [];
       showRows(list, rows, renderProject);
@@ -663,10 +709,13 @@
       if (active && !hosted) showRows(list, shown, renderRow);
     }
 
-    return Object.freeze({show, showHost, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
+    return Object.freeze({show, showHost, patchSession, patchDispatcher, opened, cloned, deleted, renamed, created, counts, select, scheduleResult,
                           showNotices, noticeResult,
                           disconnected: () => {
                             if (!active) return;
+                            if (cloneRequest !== null) {
+                              setClonePending(null, 'Connection lost. The clone may still finish; check Projects after reconnecting.');
+                            }
                             for (const requests of [opening, sessionOpening, deleting, renaming, scheduleActions, noticeActions]) requests.clear();
                             shown.forEach((row, index) => {
                               if (row.state == null) return;

@@ -833,6 +833,17 @@ requesting tab.
 `M-x niwa-collaboration-host-rotate` revokes the host link without changing
 workspace links. Rotating a workspace's links does not affect the host link.
 
+Set `niwa-collaboration-host-projects-root` to an existing local directory
+controlled by the host owner to enable **New project from Git URL** in the
+host overview. It is hidden by default and unavailable on workspace links.
+Enter a direct HTTPS Git URL with no embedded credentials or parameters.
+The host runs Git without credentials or redirects, derives the project
+directory name from the URL, and never replaces an existing path. Private
+repositories are not supported. The clone runs on the host without an agent
+or project setup hook. A failed transfer leaves no project directory. After
+a successful clone, the host records and starts the lobby, and opens it in
+the requesting tab. If lobby startup fails, the checkout stays on disk.
+
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes
 same-named projects on different hosts. **Rooms** is still workspace-scoped.
