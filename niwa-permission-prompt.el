@@ -710,10 +710,15 @@ workspace approval would store."
                      (list :body (substring-no-properties
                                   (concat remote-content parent-active-warning))
                            :body-kind (plist-get entry :card-body-kind)
-                           :options (if (plist-get entry :approval-blocked)
-                                        '((deny-once . "Deny"))
-                                      '((allow-once . "Allow once") (deny-once . "Deny")))
+                           :notice (plist-get entry :approval-blocked)
+                           :options (cond ((plist-get entry :approval-blocked)
+                                           '((deny-once . "Deny")))
+                                          ((eq (plist-get entry :kind) 'proposal)
+                                           '((allow-once . "Publish PR") (deny-once . "Deny")))
+                                          (t '((allow-once . "Allow once") (deny-once . "Deny"))))
                            :audience (and (plist-get entry :owner-only) 'owner)
+                           :options-owner-only (plist-get entry :owner-only)
+                           :proposal (eq (plist-get entry :kind) 'proposal)
                            :verify-owner (eq (plist-get entry :kind) 'proposal)
                            :feedback t))
         (unless entry

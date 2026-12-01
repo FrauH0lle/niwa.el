@@ -34,6 +34,10 @@
 .request-sheet-foot > .request-controls > .btn { flex:1 1 auto; min-height:44px; }
 .request-sheet-body > .request-body { margin:0 0 8px; padding:0; font:14px/1.5 var(--font-ui); white-space:pre-wrap; overflow-wrap:anywhere; }
 .request-sheet-body > .diff { margin:0 0 8px; font-size:12px; }
+.request-proposal > .request-full-diff,
+.request-proposal > .decision-feedback { display:none; }
+.request-proposal .request-review { display:inline-flex; align-items:center; min-height:44px; }
+.request-proposal-disclosure .line { white-space:pre-wrap; overflow-wrap:anywhere; }
 .request-sheet-body > .decision-feedback > summary { min-height:44px; display:flex; align-items:center; padding:0; }
 .request-sheet-body > .decision-feedback .request-controls > .btn { min-height:44px; }
 .request-sheet-body > .questionnaire { margin:0; }
@@ -74,7 +78,7 @@
   .requests .request-card .request-more,
   .requests .request-card .request-review { display:inline-flex; align-items:center; justify-content:center; order:-1; flex:none; }
   .requests .request-decision:not(.request-more-open) .request-secondary,
-  .requests .request-decision:not(.request-more-open) > .decision-feedback { display:none; }
+  .requests .request-decision:not(.request-more-open, .request-proposal-blocked) > .decision-feedback { display:none; }
   .requests .request-decision.request-more-open .request-secondary { order:1; flex:1 1 100%; }
   .requests .request-card .decision-feedback > summary { min-height:44px; display:flex; align-items:center; padding:0; }
   /* A diff previews its file, size and first hunk; Review holds the rest. */

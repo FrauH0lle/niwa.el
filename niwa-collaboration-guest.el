@@ -588,6 +588,8 @@ shows the option among the rest rather than guessing by position."
        (list :notice notice))
      (when (plist-get remote :options-owner-only)
        (list :optionsOwnerOnly t))
+     (when (plist-get remote :proposal)
+       (list :proposal t))
      (when-let* ((input (plist-get remote :option-input)))
        (list :optionInput input))
      ;; A cancel handler settles just this interaction -- for the Ask

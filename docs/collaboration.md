@@ -1843,14 +1843,17 @@ background-work control described above.
 
 ## Remote interactions
 
-`Propose` shows an owner-only publish card, even in Full Auto. Review shows
-the pinned commit, destination fork and branch, upstream base, exact PR text
-and identities, inherited commits, and the complete diff with per-file stats.
-It also names excluded checkout changes and flags workflow-file changes. If
-the disclosure is too large or cannot be rendered, the card explains why
-and offers only Deny and Feedback. The host checks the answering peer's owner
-credential and the reviewed proposal before publication. The resulting PR
-URL appears in the transcript; merging stays on the forge.
+`Propose` shows an owner-only publish card, even in Full Auto. In the browser,
+**Review…** opens the full disclosure: the pinned commit, destination fork
+and branch, upstream base, exact PR title and body, author and committer,
+inherited-commit count, and complete diff with per-file stats. The review
+also names excluded checkout changes and flags workflow-file changes.
+**Publish PR** stays visible below the scrolling review. If the disclosure
+does not fit or cannot be rendered, the card says what is missing and that
+it needs full review in Emacs. Only **Deny** and **Feedback** are available.
+The host rechecks the answering peer's owner credential and verifies the
+reviewed proposal before publication. Open the **Propose: Pull request
+published** transcript entry for the PR link; merging stays on the forge.
 
 Full-link guests are also presented pending interactions as `ui-request`
 frames — generic requests (approve/deny/feedback), permission prompts

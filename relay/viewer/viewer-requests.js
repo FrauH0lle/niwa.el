@@ -425,9 +425,14 @@
     }
 
     function render(frame) {
+      const proposal = frame.proposal === true;
+      if (proposal && !state.owner) return remove(frame.reqId);
+      const mayChoose = !frame.optionsOwnerOnly || state.owner;
+      const options = mayChoose && Array.isArray(frame.options) ? frame.options : [];
+      const blockedProposal = proposal && !options.some(option => option.role === 'allow');
       const key = JSON.stringify([frame.body, frame.bodyKind, frame.notice, frame.options,
         frame.questions, frame.allowFeedback, frame.allowCancel,
-        frame.optionsOwnerOnly, frame.optionInput, state.owner]);
+        frame.optionsOwnerOnly, frame.optionInput, proposal, state.owner]);
       const existing = [...requests.children].find(c => c.dataset.reqId === String(frame.reqId));
       if (existing && existing.frameKey === key) return;
       const scrolled = existing && existing.bodyEl ? existing.bodyEl.scrollTop : 0;
@@ -441,21 +446,27 @@
       card.dataset.reqId = String(frame.reqId);
       const head = el('span', 'rhead');
       card.pager = pager(card);
-      head.append(el('span', 'rhead-label', 'Needs your decision'), card.pager);
+      head.append(el('span', 'rhead-label', proposal ? 'Propose: publish a pull request' : 'Needs your decision'),
+        card.pager);
       card.append(head);
       if (typeof frame.notice === 'string' && frame.notice) {
         card.noticeEl = el('div', 'request-body request-notice', frame.notice);
         card.append(card.noticeEl);
       }
       const isAsk = Array.isArray(frame.questions) && frame.questions.length > 0;
-      const isDiff = !isAsk && frame.bodyKind === 'diff';
+      const isDiff = !isAsk && !blockedProposal && frame.bodyKind === 'diff';
       card.classList.add(isAsk ? 'request-ask' : 'request-decision');
+      if (proposal) card.classList.add(blockedProposal ? 'request-proposal-blocked' : 'request-proposal');
       if (isDiff) card.classList.add('request-diff');
-      if (frame.bodyKind === 'diff') {
+      if (!blockedProposal && frame.bodyKind === 'diff') {
         card.bodyEl = window.niwaTranscriptRenderer.renderDiff(frame.body || '');
         card.bodyEl.classList.add('request-full-diff');
         card.append(card.bodyEl);
-        if (isDiff) {
+        if (proposal) {
+          card.bodyEl.classList.add('request-proposal-disclosure');
+          // The host's opening lines name the action and destination, before any PR text.
+          card.append(el('div', 'request-body request-notice', (frame.body || '').split('\n', 2).join('\n')));
+        } else if (isDiff) {
           // The phone card previews; Review lends the full diff to the sheet.
           const summary = diffSummary(frame.body);
           const preview = el('div', 'request-diff-summary');
@@ -470,7 +481,7 @@
         card.bodyEl = window.niwaTranscriptRenderer.renderMarkdown(frame.body || '');
         card.bodyEl.classList.add('request-body');
         card.append(card.bodyEl);
-      } else if (frame.body) {
+      } else if (!blockedProposal && frame.body) {
         card.bodyEl = el('div', 'request-body', typeof frame.body === 'string' ? frame.body : '');
         card.append(card.bodyEl);
       }
@@ -484,7 +495,6 @@
         questionnaire(card, frame, existing && existing.questionDraft && existing.questionDraft());
       } else {
         const controls = el('div', 'request-controls');
-        const mayChoose = !frame.optionsOwnerOnly || state.owner;
         if (mayChoose && frame.optionInput) {
           const label = el('label', 'request-option-label', frame.optionInput.label);
           const input = el('input', 'request-option-input');
@@ -496,7 +506,6 @@
           label.append(input);
           controls.append(label);
         }
-        const options = mayChoose && Array.isArray(frame.options) ? frame.options : [];
         const pair = roleAnswers(options);
         const answers = options.map(option => {
           const button = el('button', 'btn', option.label);
@@ -514,7 +523,8 @@
             }
             send(response);
           });
-          controls.append(button);
+          // Publication is offered alongside the full disclosure, not its preview.
+          if (!proposal || option.role !== 'allow') controls.append(button);
           return button;
         });
         if (isDiff) {
@@ -525,7 +535,7 @@
         }
         // More folds what a phone card leaves out: other answers, the rest of
         // the request text and feedback. A diff keeps those in its Review.
-        const folded = !isDiff && ((pair && options.length > 2) || frame.allowFeedback === true
+        const folded = !isDiff && !blockedProposal && ((pair && options.length > 2) || frame.allowFeedback === true
           || (typeof frame.body === 'string' && (frame.body.split('\n').length > 6 || frame.body.length > 320)));
         if (folded) {
           const more = el('button', 'btn quiet request-more', 'More');
@@ -564,11 +574,11 @@
           const disclosure = el('details', 'decision-feedback');
           if (existing && existing.feedbackDisclosure) disclosure.open = existing.feedbackDisclosure.open;
           card.feedbackDisclosure = disclosure;
-          disclosure.append(el('summary', '', 'Suggest a change'), row);
+          disclosure.append(el('summary', '', proposal ? 'Feedback' : 'Suggest a change'), row);
           card.append(disclosure);
         }
         if (isDiff) {
-          card.sheetParts = () => ({title: 'Review changes',
+          card.sheetParts = () => ({title: proposal ? 'Review proposal' : 'Review changes',
             body: [card.noticeEl, card.bodyEl, card.feedbackDisclosure],
             // Answers stay pinned in the footer while the diff scrolls.
             foot: answers.map(button => {
@@ -592,7 +602,10 @@
         existing.querySelectorAll('.expanded > textarea').forEach(input => window.niwaComposer.setExpanded(input, false));
         existing.replaceWith(card);
       } else requests.append(card);
-      if (rehost) host(card);
+      if (rehost) {
+        if (card.sheetParts) host(card);
+        else sheet.close();
+      }
       page();
       if (feedbackExpanded && card.feedbackEl) window.niwaComposer.setExpanded(card.feedbackEl, true);
       if (card.restoreQuestionFocus) card.restoreQuestionFocus();

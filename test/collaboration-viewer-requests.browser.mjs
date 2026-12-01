@@ -74,6 +74,67 @@ async function requestRenderer(page) {
   })();`});
 }
 
+test('an owner reviews the complete proposal before publishing on phone or desktop', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const viewport of [{width: 375, height: 629}, {width: 1000, height: 800}]) {
+      const page = await room(browser);
+      await page.setViewportSize(viewport);
+      for (const script of ['markdown.js', 'renderer.js']) {
+        await page.addScriptTag({content: await readFile(resolve(root, 'relay/viewer', script), 'utf8')});
+      }
+      await requestRenderer(page);
+      const disclosure = [
+        'Open a pull request', 'Destination: agent:niwa/s/abc -> owner/project:main',
+        'Fork: agent/project', 'Base tip: 123abc', 'Author: Owner <owner@example.org>',
+        'Committer: Agent <agent@example.org>', 'Title: Fix footer links', '',
+        'PR body:', '<draft> with literal markup', '', 'Inherited commits: 2',
+        'Warning: GitHub workflow files change.', 'Excluded from publication:',
+        'Staged: none', 'Unstaged: draft.txt', 'Untracked: notes.txt', '',
+        'Complete PR diff:', '  +100 -1  .github/workflows/check.yml', '',
+        'Complete PR diff:', 'diff --git a/.github/workflows/check.yml b/.github/workflows/check.yml',
+        '--- a/.github/workflows/check.yml', '+++ b/.github/workflows/check.yml', '@@ -1 +1,100 @@',
+        '-old job', ...Array.from({length: 99}, (_, n) => `+  job-${n}`), `+  ${'x'.repeat(160)}`,
+      ].join('\n');
+      await page.evaluate(body => {
+        requestState.owner = true;
+        requestView.render({t: 'ui-request', reqId: 7, proposal: true, optionsOwnerOnly: true,
+          bodyKind: 'diff', body, allowFeedback: true,
+          options: [{id: 0, label: 'Publish PR', role: 'allow'}, {id: 1, label: 'Deny', role: 'deny'}]});
+      }, disclosure);
+      const card = page.locator('[data-req-id="7"]');
+      assert.match(await card.innerText(), /Propose: publish a pull request/);
+      assert.match(await card.innerText(), /agent:niwa\/s\/abc -> owner\/project:main/);
+      assert.equal(await card.getByRole('button', {name: 'Publish PR'}).count(), 0);
+      await card.getByRole('button', {name: 'Review…', exact: true}).click();
+      const sheet = page.getByRole('dialog', {name: 'Review proposal'});
+      const scroll = sheet.locator('.request-sheet-body');
+      assert.deepEqual(await scroll.locator('.diff .line').allTextContents(), disclosure.split('\n'));
+      assert.ok(await scroll.evaluate(node => node.scrollHeight > node.clientHeight));
+      assert.ok(await scroll.evaluate(node => node.scrollWidth <= node.clientWidth));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const box = await sheet.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width);
+      assert.ok(box.y >= 0 && box.y + box.height <= viewport.height);
+      await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      assert.ok(await reachable(page, '#request-sheet .request-primary'));
+      await sheet.getByRole('button', {name: 'Publish PR'}).click();
+      assert.deepEqual(await page.evaluate(() => requestSent), [{t: 'ui-response', reqId: 7, option: 0}]);
+      const url = 'https://github.com/owner/project/pull/42';
+      await page.evaluate(url => {
+        requestView.remove(7);
+        document.getElementById('transcript').append(niwaTranscriptRenderer.renderRecord({
+          id: 'tool-propose', kind: 'tool', presentation: {name: 'Propose',
+            header: 'Propose: Pull request published', format: 'markdown', body: `<${url}>`},
+        }));
+      }, url);
+      await page.locator('#transcript summary').filter({hasText: 'Pull request published'}).click();
+      assert.equal(await page.getByRole('link', {name: url}).getAttribute('href'), url);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
 // The real header, which marks a full-screen panel open for the dock.
 async function header(page) {
   await page.addScriptTag({content: await readFile(
@@ -93,6 +154,31 @@ function askBox(page, reqId) {
   return page.evaluate(() => innerWidth <= 640).then(phone => phone
     ? page.locator('#request-sheet .questionnaire') : page.locator(`[data-req-id="${reqId}"]`));
 }
+
+test('a blocked phone proposal explains what is missing and offers only Deny and Feedback', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await room(browser);
+    await page.setViewportSize({width: 375, height: 629});
+    await page.addScriptTag({content: await readFile(resolve(root, 'relay/viewer/renderer.js'), 'utf8')});
+    await requestRenderer(page);
+    await page.evaluate(() => {
+      requestState.owner = true;
+      requestView.render({t: 'ui-request', reqId: 7, proposal: true, optionsOwnerOnly: true,
+        bodyKind: 'diff', body: 'The proposal diff exceeds the remote review limit; full review in Emacs required.',
+        notice: 'The proposal diff exceeds the remote review limit; full review in Emacs required.',
+        allowFeedback: true, options: [{id: 0, label: 'Deny', role: 'deny'}]});
+    });
+    const card = '[data-req-id="7"]';
+    assert.match(await page.locator(card).innerText(), /diff exceeds the remote review limit; full review in Emacs required/);
+    assert.deepEqual(await visibleButtons(page, card), ['Deny']);
+    await page.locator(`${card} summary`).filter({hasText: 'Feedback'}).click();
+    await page.getByRole('textbox', {name: 'Feedback'}).fill('Split this change.');
+    await page.getByRole('button', {name: 'Send feedback', exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => requestSent),
+      [{t: 'ui-response', reqId: 7, feedback: 'Split this change.'}]);
+  } finally { await browser.close(); }
+});
 
 test('room composer starts at one line and grows and shrinks with its draft', async () => {
   const browser = await chromium.launch();

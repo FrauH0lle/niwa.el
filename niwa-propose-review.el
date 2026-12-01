@@ -22,9 +22,11 @@
   "Return a blocked review with MESSAGE instead of partial disclosure."
   (throw 'niwa-propose-review-blocked (list :body message :blocked message)))
 
-(cl-defun niwa-propose-review--git (directory args &key input checkout (limit niwa-propose-review--limit))
+(cl-defun niwa-propose-review--git
+    (directory args &key input checkout (limit niwa-propose-review--limit)
+               (disclosure "complete proposal disclosure"))
   "Read Git ARGS in DIRECTORY, optionally with INPUT and work tree CHECKOUT.
-Stop if output exceeds LIMIT, or if Git fails or takes too long."
+Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
   (let ((default-directory (file-name-as-directory directory))
         (deadline (+ (float-time) 5))
         (size 0))
@@ -54,7 +56,9 @@ Stop if output exceeds LIMIT, or if Git fails or takes too long."
               (while (and (not (process-live-p child)) (<= size limit)
                           (accept-process-output child 0.01 nil t)))
               (when (> size limit)
-                (niwa-propose-review--stop "Proposal exceeds the remote review limit; review in Emacs."))
+                (niwa-propose-review--stop
+                 (format "The %s exceeds the remote review limit; full review in Emacs required."
+                         disclosure)))
               (unless (and (eq (process-status child) 'exit) (zerop (process-exit-status child)))
                 (niwa-propose-review--stop "Could not read the full proposal; review in Emacs."))
               (buffer-string))
@@ -63,7 +67,7 @@ Stop if output exceeds LIMIT, or if Git fails or takes too long."
 (defun niwa-propose-review--visible (text &optional path)
   "Decode TEXT and expose invisible characters; also escape separators in PATH."
   (when (> (string-bytes text) niwa-propose-review--limit)
-    (niwa-propose-review--stop "Proposal exceeds the remote review limit; review in Emacs."))
+    (niwa-propose-review--stop "Proposal details exceed the remote review limit; full review in Emacs required."))
   (let ((decoded (decode-coding-string text 'utf-8-unix)))
     (mapconcat
      (lambda (c)
@@ -86,8 +90,10 @@ Stop if output exceeds LIMIT, or if Git fails or takes too long."
   "Return stats and patch for FROM to TO in DIRECTORY, below LABEL."
   (let* ((args (list "diff" "--no-color" "--no-renames" "--no-ext-diff" "--no-textconv"
                      "--ignore-submodules=none" "--submodule=short" "--src-prefix=a/" "--dst-prefix=b/"))
-         (stats (niwa-propose-review--git directory (append args (list "--numstat" "-z" from to "--"))))
-         (patch (niwa-propose-review--git directory (append args (list "--patch" from to "--")))))
+         (stats (niwa-propose-review--git directory (append args (list "--numstat" "-z" from to "--"))
+                                         :disclosure "proposal file statistics"))
+         (patch (niwa-propose-review--git directory (append args (list "--patch" from to "--"))
+                                         :disclosure "proposal diff")))
     (when (string-match-p "^\\(?:index [0-9a-f.]+ \\|\\(?:old\\|new\\|deleted file\\|new file\\) mode \\)160000$" patch)
       (cl-pushnew 'gitlink niwa-propose-review--warnings))
     (cons
@@ -199,7 +205,8 @@ Stop if output exceeds LIMIT, or if Git fails or takes too long."
                 (when blocked (concat blocked "\n"))
                 excluded "\n" (mapconcat #'car diffs "\n") (mapconcat #'cdr diffs ""))))
     (when (> (string-bytes (json-serialize body)) niwa-propose-review--limit)
-      (niwa-propose-review--stop "Proposal exceeds the remote review limit; review in Emacs."))
+      (niwa-propose-review--stop
+       "The complete proposal details and diff do not fit; full review in Emacs required."))
     (list :body body :blocked blocked)))
 
 (defun niwa-propose-review (proposal &optional checkout)
