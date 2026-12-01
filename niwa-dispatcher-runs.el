@@ -8,8 +8,10 @@
 
 (require 'niwa-agent-control)
 (require 'niwa-chat)
+(require 'niwa-claude-code-isolation)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
+(require 'niwa-model-grant)
 (require 'niwa-models)
 (require 'niwa-notice-store)
 (require 'niwa-permission-queue)
@@ -87,27 +89,49 @@
          (niwa--truncate-bytes (json-serialize snapshot) 65536 "\n[Snapshot truncated]")
        ""))))
 
-(defun niwa-dispatcher-start-suggestion (notice cause &optional use-gptel)
+(defun niwa-dispatcher--suggestion-acp-provider (workdir)
+  "Return the checked Claude Code provider for a suggestion in WORKDIR."
+  (let* ((default-acp (niwa-dispatcher-default-acp-p))
+         (provider (if default-acp
+                       (list :backend (default-value 'gptel-backend)
+                             :model (default-value 'gptel-model))
+                     (niwa-model-resolve-provider "Claude Code:sonnet" t))))
+    (unless (plist-get provider :backend)
+      (user-error "Register Claude Code before starting a suggestion with it"))
+    (niwa-dispatcher-require-acp-support
+     workdir (niwa-chat-default-preset) (plist-get provider :model))
+    provider))
+
+(defun niwa-dispatcher-suggestion-acp-p (notice)
+  "Return non-nil if NOTICE's workspace supports a Claude Code suggestion."
+  (when-let* ((workdir (plist-get notice :workspace)))
+    (condition-case nil (niwa-dispatcher--suggestion-acp-provider workdir)
+      (user-error nil))))
+
+(defun niwa-dispatcher-start-suggestion (notice cause &optional engine)
   "Start owner NOTICE's CAUSE in a restricted session, returning its data buffer.
-Only explicit USE-GPTEL consent replaces an unsupported default engine."
+ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
   (let* ((default-directory (plist-get notice :workspace))
          (thread (plist-get notice :thread))
+         (provider
+          (cond ((eq engine 'acp) (niwa-dispatcher--suggestion-acp-provider default-directory))
+                (engine
+                 (let ((backend (niwa-dispatcher-validate-backend
+                                 (default-value 'niwa-dispatcher-backend))))
+                   (list :backend backend :model (car (gptel-backend-models backend)))))
+                ((niwa-dispatcher-default-acp-p)
+                 (user-error "Choose Start with Claude Code (scoped key and budget) or Start with gptel"))
+                (t (list :backend (default-value 'gptel-backend) :model (default-value 'gptel-model)))))
          (conflict (when (plist-get (plist-get cause :action) :proposal-assignment)
                      (niwa-propose-assignment-restart notice cause)))
          (entries (if conflict (plist-get conflict :entries)
                     (niwa-dispatcher-suggestion-entries
                      (niwa-dispatcher-read-record thread) notice cause :start)))
-         (backend (default-value 'gptel-backend))
-         (model (default-value 'gptel-model))
          workspace session-id source buffer committed)
-    (when (niwa-engine-external-p backend)
-      (unless use-gptel
-        (user-error "ACP cannot enforce the read restriction; choose Start with gptel"))
-      (setq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend))
-            model (car (gptel-backend-models backend))))
-    (let ((probe (niwa-sandbox-read-restriction-probe default-directory)))
-      (unless (plist-get probe :available)
-        (user-error "Event read restriction unavailable: %s" (plist-get probe :reason))))
+    (unless (eq engine 'acp)
+      (let ((probe (niwa-sandbox-read-restriction-probe default-directory)))
+        (unless (plist-get probe :available)
+          (user-error "Event read restriction unavailable: %s" (plist-get probe :reason)))))
     (setq workspace (niwa-workspace-schedule-workspace default-directory)
           session-id (niwa-session-persistence-allocate-session-id
                       (niwa-session-artifacts-sessions-dir workspace))
@@ -120,7 +144,7 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
           (with-current-buffer buffer
             (setq-local niwa-propose-session-source source)
             (niwa--ensure-chat-preset buffer)
-            (niwa-model-set-session-provider niwa--session (list :backend backend :model model))
+            (niwa-model-set-session-provider niwa--session provider)
             (niwa-session-artifacts-save niwa--session buffer nil t)
             ;; Mail must be durable before the notice is retired; only the winner submits.
             (dolist (entry entries)
@@ -165,7 +189,10 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
         (condition-case err
             (niwa-permission-request
              (list :kind 'generic :tool-name "Lift read restriction" :owner-only t :origin "/root"
-                   :detail "Allow this session to read host data normally available to Niwa, even though its history contains untrusted event text."
+                   :detail (concat "Allow this session to read host data normally available to Niwa, even though its history contains untrusted event text."
+                                   (when (and (niwa-engine-external-p gptel-backend)
+                                              (niwa-claude-code-isolation-session session))
+                                     " Only tool reads change. Claude Code stays isolated with its scoped API key and existing model budget."))
                    :callback
                    (lambda (outcome)
                      (when (buffer-live-p buffer)
@@ -235,7 +262,10 @@ Return the notice store receipt, or nil if it already accepted KEY."
              (when-let* ((hold (plist-get (cdr pair) :hold))
                          ((plist-get hold :pending)))
                (niwa-notice-store-add
-                (caar pair) 'hold "Event report failed twice. Release to retry the waiting entries."
+                (caar pair) 'hold
+                (if-let* ((reason (niwa-model-grant-stop-reason (plist-get hold :broker-state))))
+                    (format "Event report held: %s. Release to start a new run." reason)
+                  "Event report failed twice. Release to retry the waiting entries.")
                 (plist-get hold :key) :thread thread :push t
                 :action (list :session-id (plist-get hold :session-id) :release t))
                (setf (plist-get hold :pending) nil)))
@@ -277,7 +307,8 @@ Return the notice store receipt, or nil if it already accepted KEY."
         (session-id (plist-get run :session-id))
         (now (niwa-schedule-now))
         settled)
-    (let ((record
+    (let* ((stop (and (stringp session-id) (niwa-model-grant-stop-state session-id)))
+           (record
            (niwa-dispatcher-update-record
             thread
             (lambda (record)
@@ -288,18 +319,19 @@ Return the notice store receipt, or nil if it already accepted KEY."
                          (ids (plist-get current :entries))
                          (section (cdr (assoc key (plist-get record :assignments)))))
                     (cond
-                     ((eq outcome 'success)
+                     ((and (eq outcome 'success) (not stop))
                       (dolist (field '(:waiting :context))
                         (let* ((entries (plist-get section field))
                                (delivered (lambda (entry) (member (gethash "id" entry) ids))))
                           (setq record (niwa-dispatcher--consume-entries record (seq-filter delivered entries)))
                           (setf (plist-get section field) (seq-remove delivered entries))))
                       (setf (plist-get section :retry) nil))
-                     ((plist-get section :retry)
+                     ((or stop (plist-get section :retry))
                       (let ((cause (concat "hold:" session-id)))
                         (push (cons (car key) cause) (plist-get record :close-causes))
                         (setf (plist-get section :hold)
-                              (list :key cause :session-id session-id :pending t))))
+                              (list :key cause :session-id session-id :pending t :broker-state stop))
+                        (when stop (setf (plist-get section :retry) nil))))
                      (t (setf (plist-get section :retry) (+ now (* 15 60)))))
                     (setf (alist-get key (plist-get record :assignments) nil nil #'equal) section))
                   (setq record (plist-put record :run nil))))

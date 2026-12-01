@@ -22,11 +22,13 @@
 ;; `niwa-dispatcher-runs'
 (declare-function niwa-dispatcher-reconcile-run "niwa-dispatcher-runs" (record))
 (declare-function niwa-dispatcher-release-hold "niwa-dispatcher-runs" (notice cause))
-(declare-function niwa-dispatcher-start-suggestion "niwa-dispatcher-runs" (notice cause &optional use-gptel))
+(declare-function niwa-dispatcher-start-suggestion "niwa-dispatcher-runs" (notice cause &optional engine))
+(declare-function niwa-dispatcher-suggestion-acp-p "niwa-dispatcher-runs" (notice))
 (declare-function niwa-dispatcher-start-runs "niwa-dispatcher-runs" (assignments))
 (autoload 'niwa-dispatcher-reconcile-run "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-release-hold "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-suggestion "niwa-dispatcher-runs")
+(autoload 'niwa-dispatcher-suggestion-acp-p "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
 ;; `niwa-propose-assignment'
@@ -1048,9 +1050,12 @@ Return its previous boolean value."
 
 (with-eval-after-load 'niwa-notice-actions
   (niwa-notice-register-action 'start #'niwa-dispatcher-start-suggestion)
+  (niwa-notice-register-action 'start-acp
+                               (lambda (notice cause) (niwa-dispatcher-start-suggestion notice cause 'acp))
+                               #'niwa-dispatcher-suggestion-acp-p)
   (niwa-notice-register-action 'start-gptel
                                (lambda (notice cause) (niwa-dispatcher-start-suggestion notice cause t))
-                               #'niwa-dispatcher-default-acp-p)
+                               (lambda (_) (niwa-dispatcher-default-acp-p)))
   (niwa-notice-register-action 'dismiss #'niwa-dispatcher-dismiss-suggestion)
   (niwa-notice-register-action 'release #'niwa-dispatcher-release-hold)
   (niwa-notice-register-action 'publish #'niwa-propose-assignment-review)

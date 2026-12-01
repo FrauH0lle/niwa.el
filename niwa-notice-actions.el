@@ -36,30 +36,30 @@ present it in the requesting viewer or Emacs.  `publish' opens review only;
 it must not approve or publish the proposal.
 A cause advertises ACTION with the corresponding keyword in its `:action'
 plist, which can also carry handler data and an optional `:session-id'.
-`start-gptel' shares the `:start' flag but requires explicit selection.
-Optional AVAILABLE is a predicate narrowing where the action appears."
-  (unless (memq action '(start start-gptel dismiss release publish discard))
+`start-acp' and `start-gptel' share the `:start' flag, but are explicit choices.
+Optional AVAILABLE takes the notice and narrows where the action appears."
+  (unless (memq action '(start start-acp start-gptel dismiss release publish discard))
     (error "Unknown notice action: %s" action))
   (setf (alist-get action niwa-notice--handlers) (list function available)))
 
-(defun niwa-notice-cause-actions (cause)
-  "Return the actions available to an owner for stored CAUSE."
+(defun niwa-notice-cause-actions (cause &optional notice)
+  "Return the actions available to an owner for CAUSE in NOTICE."
   (let ((data (plist-get cause :action)))
     (unless (plist-get data :host-only)
       (cons 'open
             (if (eq (plist-get cause :kind) 'notify)
                 '(clear)
               (cl-loop for (action _ available) in niwa-notice--handlers
-                       when (and (plist-get data (if (eq action 'start-gptel) :start
+                       when (and (plist-get data (if (memq action '(start-acp start-gptel)) :start
                                                    (intern (format ":%s" action))))
-                                 (or (not available) (funcall available)))
+                                 (or (not available) (funcall available notice)))
                        collect action))))))
 
 (defun niwa-notice-act (action workspace id key open present)
   "Run ACTION on cause KEY in notice ID of WORKSPACE.
 Resolve the exact stored cause before calling a handler.  For `open', call
 OPEN with the notice and cause before marking it seen, and return its value.
-For `start', `start-gptel', or `publish', pass a returned live session buffer
+For a start or `publish', pass a returned live session buffer
 to PRESENT and return its value.  Mark the notice seen after opening review."
   (let* ((notice (cl-find-if (lambda (item)
                                (and (equal workspace (plist-get item :workspace))
@@ -67,7 +67,7 @@ to PRESENT and return its value.  Mark the notice seen after opening review."
                              (niwa-notice-store-list workspace)))
          (cause (cl-find key (plist-get notice :causes) :test #'equal
                          :key (lambda (item) (plist-get item :key)))))
-    (unless (and cause (memq action (niwa-notice-cause-actions cause)))
+    (unless (and cause (memq action (niwa-notice-cause-actions cause notice)))
       (user-error "This notice action is no longer available; refresh the list"))
     (let ((default-directory (plist-get notice :workspace)))
       (pcase action
@@ -75,7 +75,7 @@ to PRESENT and return its value.  Mark the notice seen after opening review."
                  (niwa-notice-store-mark-seen workspace id)))
         ('clear (niwa-notice-store-remove-cause workspace key) nil)
         (_ (let ((result (funcall (car (alist-get action niwa-notice--handlers)) notice cause)))
-             (when (and (memq action '(start start-gptel publish)) (buffer-live-p result))
+             (when (and (memq action '(start start-acp start-gptel publish)) (buffer-live-p result))
                (prog1 (funcall present result)
                  (when (eq action 'publish)
                    (niwa-notice-store-mark-seen workspace id))))))))))
@@ -122,6 +122,7 @@ Host-only suggestions group under nil, without publishing a state path."
     (insert "  ")
     (insert-text-button
      (pcase action
+       ('start-acp "Start with Claude Code (scoped API key and budget)")
        ('start-gptel "Start with gptel")
        ('discard "Discard proposal")
        (_ (capitalize (symbol-name action))))
@@ -145,7 +146,7 @@ Host-only suggestions group under nil, without publishing a state path."
                 (if (plist-get notice :seen-at) "  (seen)\n" "\n"))
         (dolist (cause (plist-get notice :causes))
           (insert "  " (plist-get cause :text) "\n")
-          (dolist (action (niwa-notice-cause-actions cause))
+          (dolist (action (niwa-notice-cause-actions cause notice))
             (niwa-notice--list-button action notice cause))
           (when-let* ((url (niwa-notice-cause-pr-url cause)))
             (insert "  ")

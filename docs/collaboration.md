@@ -857,9 +857,18 @@ Run notices use this path instead of sending a second wake from a room.
 **Start** on a workspace event suggestion saves a new chat with the
 [read restriction](permissions.md#restricted-child-processes), delivers the
 thread's unassigned entries as untrusted `EVENT` mail for its first request,
-and removes the suggestion. When the host defaults to ACP, **Start** refuses
-and **Start with gptel** offers the configured `niwa-dispatcher-backend` for
-that chat only. Neither action changes the host default.
+and removes the suggestion. If the host passes the restricted Claude Code
+checks, **Start with Claude Code (scoped API key and budget)** explicitly
+chooses that route. The chat shows its model budget and stops sending with a
+reason if it reaches a spending limit or the gateway cannot determine its
+usage. If Claude Code is the host default, **Start with gptel** explicitly
+chooses the configured `niwa-dispatcher-backend` instead. Neither action
+changes the host default.
+
+The suggestion chat's **Lift read restriction** card can only be answered
+by the owner. For Claude Code it lifts tool reads only; the adapter stays
+isolated and keeps the scoped API key and model budget. Unattended
+assignments cannot lift the restriction.
 
 Link tiers keep their meaning. A view link lists sessions and the
 workspace's [artifacts](#artifact-viewing), and opens artifacts; a full link

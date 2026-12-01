@@ -816,13 +816,16 @@ Completion labels include identity, because display names need not be unique."
     (or (cdr (assoc choice choices))
         (unless (string-blank-p choice) choice))))
 
+(defun niwa-chat-default-preset ()
+  "Return the preset to apply to a new chat."
+  (or (alist-get niwa-default-chat-preset niwa-action-preset-alist)
+      'niwa-implement))
+
 (defun niwa--ensure-chat-preset (chat-buffer)
   "Apply the default chat preset to CHAT-BUFFER unless it has one."
   (with-current-buffer chat-buffer
     (unless (niwa-session-preset-name niwa--session)
-      (niwa-preset-apply
-       (or (alist-get niwa-default-chat-preset niwa-action-preset-alist)
-           'niwa-implement)))))
+      (niwa-preset-apply (niwa-chat-default-preset)))))
 
 (defun niwa--display-chat-buffer (chat-buffer)
   "Ensure CHAT-BUFFER has a preset and display its view."

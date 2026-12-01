@@ -141,6 +141,20 @@ A malformed or unreadable record returns (:state unavailable)."
                   (cl-loop for (key . field) in fields append (list key (gethash field data))))))
     (error '(:state unavailable))))
 
+(defun niwa-model-grant-stop-reason (state)
+  "Return the operator-facing reason for terminal broker STATE, or nil."
+  (pcase state
+    ('limit-reached "spending limit reached")
+    ('usage-unknown "usage unknown")
+    ('host-cap-reached "host spending cap reached")))
+
+(defun niwa-model-grant-stop-state (session)
+  "Return the terminal broker state of SESSION or its allowance ID, or nil."
+  (let* ((id (if (stringp session) session (niwa-session-session-id session)))
+         (state (and (niwa-model-grant--allowance-p id)
+                     (plist-get (niwa-model-grant-status id) :state))))
+    (and (niwa-model-grant-stop-reason state) state)))
+
 (defun niwa-model-grant-budget-text (root)
   "Return ROOT's last observed budget display, without doing I/O."
   (gethash root niwa-model-grant--budget))
@@ -154,11 +168,9 @@ A malformed or unreadable record returns (:state unavailable)."
                  ('unavailable "Model budget: status unavailable")
                  (_ (format "Model budget: %s of %d weighted tokens%s"
                             (plist-get status :spent) (plist-get status :limit)
-                            (pcase state
-                              ('usage-unknown " (usage unknown)")
-                              ('limit-reached " (spending limit reached)")
-                              ('host-cap-reached " (host spending cap reached)")
-                              (_ "")))))))
+                            (if-let* ((reason (niwa-model-grant-stop-reason state)))
+                                (format " (%s)" reason)
+                              ""))))))
     (unless (equal text (niwa-model-grant-budget-text root))
       (puthash root text niwa-model-grant--budget)
       (run-hook-with-args 'niwa-model-grant-budget-changed-hook root))))
@@ -222,6 +234,8 @@ Reuse SLOT for process replacement; by default each distinct SESSION-ID has
 one slot.  Concurrent helpers on the same session need distinct slots.
 SELF-TEST grants expire quickly and budget only one nonempty request.
 Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
+  (when-let* ((state (niwa-model-grant-stop-state root)))
+    (user-error "Claude Code stopped: %s" (niwa-model-grant-stop-reason state)))
   (let* ((allowance (niwa-session-session-id root))
          (session-id (or session-id allowance))
          (key (cons allowance (or slot session-id)))

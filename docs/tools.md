@@ -1823,19 +1823,30 @@ the host queue. Each new run receives only its own assignment's accumulated
 entries as `EVENT` mail.
 
 Before approving an active event assignment, the card checks that the
-workspace is local and the Linux restricted-execution probe passes. Select a
-gptel model on the API-key backend named by `niwa-dispatcher-backend`; ACP and
-OpenAI subscription-login backends are not supported. Register the backend
-before setting the option with Customize or `setopt`. Its key must resolve
-in host Emacs; keep key files in host auth-source or another path denied to
-restricted runs.
+workspace is local and the Linux restricted-execution probe passes. Choose
+one of these model routes:
+
+- **gptel:** use a registered API-key backend named by
+  `niwa-dispatcher-backend`. The key must resolve in host Emacs. Keep it in
+  host auth-source or another path denied to restricted runs. OpenAI
+  subscription logins are not supported for event assignments.
+- **Claude Code:** use a gateway with a model key in a container or separate
+  OS user. Run `M-x niwa-claude-code-restricted-self-test` for the installed
+  CLI and adapter and the current gateway route. Each run gets a scoped
+  grant and a model budget; the isolated adapter never uses the owner's
+  Claude login. Niwa revokes the grant when the turn settles.
+
+If the Claude Code budget is spent, usage cannot be determined, or the host
+spending cap is reached, the dispatcher holds the thread immediately and
+sends one push notice with the reason. It does not retry automatically.
+Releasing the hold starts a new run with a fresh allowance.
 
 Use a preset that declares only tools covered by the read policy, including
 discoverable tools and host extras. WebFetch, WebSearch and unmapped MCP tools
 are refused, not dropped from the preset. The launch check applies the same
 requirements without prompting: if support is lost, it pauses the assignment
-and stores one notice with the reason. None of these checks apply to timed
-schedules.
+and stores one notice with the reason. It never switches to another engine
+or credential. These are the checks for event assignments.
 
 A closed thread with nothing running or waiting ends its work record. An idle
 record also ends after 30 days without a new entry. Ended records drop event

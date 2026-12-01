@@ -16,6 +16,7 @@
 (require 'niwa-dispatcher-runs)
 (require 'niwa-dispatcher-support)
 (require 'niwa-execution)
+(require 'niwa-model-grant)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
 (require 'niwa-permission-queue)
@@ -170,7 +171,7 @@
               (let ((gptel-backend (niwa-claude-code--make-backend :name "Claude")))
                 (should (memq 'start-gptel (niwa-notice-cause-actions cause)))
                 (should (string-search
-                         "ACP cannot enforce the read restriction; choose Start with gptel"
+                         "or Start with gptel"
                          (error-message-string
                           (should-error (niwa-notice-act 'start project id key #'ignore #'identity)
                                         :type 'user-error))))
@@ -722,6 +723,41 @@
       (when (timerp niwa-schedule--timer) (cancel-timer niwa-schedule--timer))
       (when (timerp niwa-schedule--horizon-timer) (cancel-timer niwa-schedule--horizon-timer))
       (delete-directory root t))))
+
+(niwa-deftest niwa-dispatcher-settle-run/broker-stop
+  (:doc "Uncertain usage and the host cap hold without an automatic retry" :quiet t)
+  (let* ((process-environment (copy-sequence process-environment))
+         (niwa-dispatcher-inbox-directory (expand-file-name "inbox"))
+         (niwa-dispatcher-unattended nil)
+         (root (expand-file-name "project/"))
+         (accounting (expand-file-name "grants-status/"))
+         (thread niwa-dispatcher-test--thread)
+         (assignment (cons (directory-file-name root) "s-111111")))
+    (setenv "XDG_STATE_HOME" (expand-file-name "state"))
+    (make-directory root)
+    (make-directory niwa-dispatcher-inbox-directory)
+    (make-directory accounting)
+    (pcase-dolist (`(,state . ,reason) '(("usage_unknown" . "usage unknown")
+                                        ("host_cap_reached" . "host spending cap reached")))
+      (let ((run (list :thread thread :assignment assignment :session-id state :entries '("fixture"))))
+        (niwa-dispatcher-update-record
+         thread (lambda (_) (list :version 1 :thread thread :state 'open :run run
+                                  :assignments (list (list assignment :waiting '("fixture"))))))
+        (niwa--write-file-atomically
+         (file-name-concat accounting (concat state ".json"))
+         (json-serialize `((schema . 1) (state . ,state) (limit . 10) (weighted_total . 0)
+                           (in_flight . :false) (last_request_at . "") (request_count . 0)
+                           (input_tokens . 0) (output_tokens . 0)
+                           (cache_creation_input_tokens . 0) (cache_read_input_tokens . 0))))
+        (dotimes (_ 2) (niwa-dispatcher-settle-run run 'error))
+        (let* ((record (niwa-dispatcher-read-record thread))
+               (section (cdr (assoc assignment (plist-get record :assignments))))
+               (causes (plist-get (car (niwa-notice-store-list root)) :causes))
+               (cause (seq-find (lambda (item) (equal (plist-get item :key) (concat "hold:" state))) causes)))
+          (should-not (plist-get record :run))
+          (should-not (plist-get section :retry))
+          (should (plist-get section :hold))
+          (should (string-search reason (plist-get cause :text))))))))
 
 (niwa-deftest niwa-dispatcher-scan/recover-report
   (:doc "A new dispatcher fences the previous owner and retries each crash window once"

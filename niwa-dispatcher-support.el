@@ -86,7 +86,7 @@ This does not enable unattended execution or replace its restriction checks."
     backend))
 
 (defun niwa-dispatcher-default-acp-p ()
-  "Return non-nil if the host's default engine cannot start a suggestion."
+  "Return non-nil if the host's default engine is ACP."
   (niwa-engine-external-p (default-value 'gptel-backend)))
 
 (defun niwa-dispatcher--assignment-tool-covered-p (call-name schedule)
@@ -125,7 +125,7 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
                   (niwa-claude-code-self-test-runtime-commands))))
       (niwa-claude-code-isolation-check-socket (car route)))
     (niwa-dispatcher--require-covered-preset preset schedule)
-    (niwa-claude-code-pin-model model)))
+    (niwa-claude-code-pin-model (gptel--model-name model))))
 
 (defun niwa-dispatcher--proposal-readiness (event)
   "Return the verified agent identity or an :unavailable reason for EVENT."
@@ -164,18 +164,19 @@ non-nil.  A failed propose mandate signals; a failed preference does not."
     (require 'niwa-read-restriction)
     (require 'niwa-sandbox)
     (let* ((inhibit-interaction t)
-           (provider (plist-get (plist-get schedule :policy) :model-provider))
-           (backend (plist-get (niwa-model-resolve-provider provider t) :backend))
+           (spec (plist-get (plist-get schedule :policy) :model-provider))
+           (provider (niwa-model-resolve-provider spec t))
+           (backend (plist-get provider :backend))
            (preset (plist-get schedule :preset)))
       (unless backend
-        (user-error "Event model %s no longer resolves; select a registered dispatcher model" provider))
-      (when (niwa-engine-external-p backend)
-        (user-error "ACP cannot enforce the event read restriction; select a gptel dispatcher model"))
-      (niwa-dispatcher--require-isolation workdir)
-      (niwa-dispatcher--require-covered-preset preset schedule)
-      (unless (eq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend)))
-        (user-error "Event model %s is not on the dispatcher backend; select a model on %s"
-                    provider (default-value 'niwa-dispatcher-backend)))))
+        (user-error "Event model %s no longer resolves; select a registered dispatcher model" spec))
+      (if (niwa-engine-external-p backend)
+          (niwa-dispatcher-require-acp-support workdir preset (plist-get provider :model) schedule)
+        (niwa-dispatcher--require-isolation workdir)
+        (niwa-dispatcher--require-covered-preset preset schedule)
+        (unless (eq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend)))
+          (user-error "Event model %s is not on the dispatcher backend; select a model on %s"
+                      spec (default-value 'niwa-dispatcher-backend))))))
   (when-let* ((event (plist-get schedule :event))
               ((or prefer-propose (equal "propose" (plist-get event :ceiling))))
               (readiness (niwa-dispatcher--proposal-readiness event)))
