@@ -1766,10 +1766,15 @@ that can yield; while it is held, mutation admission, direct publication, new
 asynchronous submissions and preparations, session-buffer closure, Emacs exit
 and every other retry refuse, since the retry clears the pending record before
 it drains; asynchronous work accepted before the claim still drains in its
-barrier.  Admission that ran a recovery admits only after observing the lease
-generation, holder, expiry and head afresh, because adopting a landed head
-writes no lease.  Every retry, explicit or automatic, and before an unresolved
-asynchronous job can release queued work, requires the execution target's
+barrier, including a deferred save, which carries its gate token.  Admission
+that ran a recovery admits only after observing the lease generation, holder,
+expiry and head afresh, because adopting a landed head writes no lease.  That
+observation is strict and comes after every admission step that can yield: an
+unreadable generation leaves ownership unknown, a lease binding or control
+state that changed while it read supersedes it, and pending work or a
+recovery that appeared meanwhile refuses.  Every retry, explicit or
+automatic, and before an unresolved asynchronous job can release queued
+work, requires the execution target's
 incarnation acknowledged before the failure: a probe without that baseline
 proves nothing.  Replaying onto a replaced target is a separate request,
 `niwa-session-publication-retry` with a prefix argument.  The retry then
@@ -1793,7 +1798,8 @@ final.  Each retained batch warns once per cause, however often
 causes alternate, and an asynchronous checkpoint's acknowledgement receives
 the already reported pending refusal, so auto-save keeps its failure mark
 without warning again; a synchronous auto-save whose failure was just retained
-does not warn again either.  Once the compare-and-set
+does not warn again either, though another failure with the same text does.
+Once the compare-and-set
 succeeds, the transaction is durable even if the final `publishing` to
 `active` lease normalization fails: the client fails closed with visible lease
 loss, consumes the transaction sources, and does not create recovery or

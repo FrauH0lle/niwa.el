@@ -196,7 +196,7 @@
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (declare-function niwa-session-publication-recovering-p
-                  "niwa-session-publication" (session))
+                  "niwa-session-publication" (session &optional token))
 (declare-function niwa-session-publication-stopping
                   "niwa-session-publication" (session))
 (declare-function niwa-session-publication-submit
@@ -867,17 +867,19 @@ visible cue in addition to the `display-warning'.")
 A refusal because publication is already pending only keeps the mark:
 recording that publication warned with its cause, and every later save
 meets the same refusal.  So does the failure that was just retained as
-pending: a synchronous publication re-signals the cause it recorded.  Other
-failures still warn."
+pending: a synchronous publication re-signals the very error it recorded.
+Other failures still warn, even with the same text."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq-local niwa-session--save-failed t)
       (force-mode-line-update)))
   (unless (or (eq 'niwa-session-publication-pending (car-safe err))
               (when-let* (((buffer-live-p buffer))
+                          (data (cdr-safe err))
                           (session (buffer-local-value 'niwa--session buffer))
                           (pending (niwa-session-pending-publication session)))
-                (equal (plist-get pending :reason) (error-message-string err))))
+                ;; Re-signalling keeps the data object: identity, not text.
+                (eq data (cdr-safe (plist-get pending :error)))))
     (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
      'niwa
      (format "Could not auto-save %s: %s"
@@ -1723,8 +1725,10 @@ Repoint DATA-BUF at the child after it commits."
                                      t)))
                        'publication-job)
                       ((or (niwa-session-pending-publication niwa--session)
-                           (niwa-session-publication-recovering-p
-                            niwa--session))
+                           ;; Unloaded publication runs no recovery.
+                           (and (fboundp 'niwa-session-publication-recovering-p)
+                                (niwa-session-publication-recovering-p
+                                 niwa--session)))
                        'publication)
                       ((and
                         (not

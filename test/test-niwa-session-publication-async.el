@@ -1129,7 +1129,7 @@ LATCH-FIRST starts the latch writer, rather than the root checkpoint, mid-job."
 COMMITTED selects whether the real head write ran before its result was lost.
 QUEUED adds a second completion while the first job is unresolved."
   (test-niwa-publication-async--fixture
-   (lambda (session _buffer)
+   (lambda (session buffer)
      (let ((commit (symbol-function 'niwa-session-durability-commit-publication-head-async))
            (observe (symbol-function 'niwa-session-durability-observe-publication-head-async))
            (observations 0) acknowledgements)
@@ -1190,6 +1190,23 @@ QUEUED adds a second completion while the first job is unresolved."
                            (list (caar late) (car (cadar late)))))
             (should (eq 'niwa-session-publication-pending (car refused)))
             (should-not ran)))
+        ('autosave-queued
+         ;; A transcript edit deferred behind the unresolved job was accepted
+         ;; before the claim: the retry's barrier finishes it under its token.
+         (with-current-buffer buffer
+           (goto-char (point-max))
+           (insert "\nqueued edit\n"))
+         (should-not (niwa-session-persistence-autosave-buffer buffer))
+         (should (niwa-session-publication-preparations session))
+         (niwa-session-publication-retry session)
+         (test-niwa-publication-async--wait
+          (lambda () (not (niwa-session-publication-busy-p session))))
+         (should-not (buffer-local-value 'niwa-session--save-failed buffer))
+         (should (string-match-p
+                  "queued edit"
+                  (niwa-session-artifacts--read-published-artifact
+                   (niwa-session-publication-read (niwa-session-save-path session))
+                   "segment-0001.chat.org"))))
         ('replaced-retry
          (let ((mail (length (test-niwa-publication-async--restored-mail session))))
            (cl-letf (((symbol-function 'niwa-execution-target--local-incarnation)
@@ -1227,6 +1244,8 @@ QUEUED adds a second completion while the first job is unresolved."
   (test-niwa-publication-async--unresolved t 'retry t)
   :doc "#5 work offered after the retry entered its barrier is refused; accepted work drains"
   (test-niwa-publication-async--unresolved t 'submit-during-retry t)
+  :doc "r5 #4 a transcript autosave queued behind the unresolved job still commits"
+  (test-niwa-publication-async--unresolved t 'autosave-queued)
   :doc "#1 a replaced target refuses before the barrier drains queued work"
   (test-niwa-publication-async--unresolved t 'replaced-retry t))
 
@@ -2863,7 +2882,29 @@ order."
                         (list critical autosave)))
          (should (eq (eq 'pending (cadr case))
                      (and (niwa-session-pending-publication session) t)))
-         (niwa-session-publication-clear-transient session))))))
+         (niwa-session-publication-clear-transient session)))))
+  :doc "r5 #6 another failure with the retained failure's text still warns"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((warnings 0))
+       (cl-letf (((symbol-function 'niwa-diagnostic-warning)
+                  (lambda (_scope _type message &rest _)
+                    (when (string-prefix-p "Could not auto-save" message)
+                      (cl-incf warnings)))))
+         (niwa-session-publication--record-pending
+          session nil '(error "Same text"))
+         (niwa-session-persistence--note-autosave-failure buffer '(error "Same text")))
+       (should (= 1 warnings))
+       (niwa-session-publication-clear-transient session)))))
+
+(niwa-deftest niwa-session-persistence--allow-emacs-exit-p/cold-publication (:quiet t)
+  ,test
+  (test)
+  :doc "r5 #5 the exit query works before session publication has loaded"
+  (test-niwa-publication-async--fixture
+   (lambda (_session _buffer)
+     (cl-letf (((symbol-function 'niwa-session-publication-recovering-p) nil))
+       (should (niwa-session-persistence--allow-emacs-exit-p))))))
 
 (niwa-deftest niwa-session-publication-submit/interrupted-adoption (:quiet t)
   ,test
@@ -2903,8 +2944,11 @@ order."
     (incarnation niwa-session-artifacts--probe-target-incarnation)
     (renewal niwa-session-durability-lease-renew)
     (observation niwa-session-durability-observe-publication-head)
-    (observed-head niwa-session-durability-lease-head after observing)
+    (observed-head niwa-session-durability--read-records after observing)
     (observed-clock niwa-session-durability-target-time nil observing)
+    (final-clock niwa-session-durability-target-time nil final
+                 (takeover unreadable retain))
+    (final-read niwa-session-durability--read-records nil final (rebind retain))
     (barrier niwa-session-publication-barrier)
     (reservation niwa-session-durability--renew-publication-lease)
     (artifact niwa-session-publication--publish-artifact)
@@ -2914,9 +2958,11 @@ order."
     (install niwa-session-checkpoint-install)
     (collection niwa-session-collection-schedule)
     (finish niwa-session-durability--finish-publication-lease))
-  "Recovery yield points: (NAME FUNCTION [after] [observing]).
+  "Recovery yield points: (NAME FUNCTION [after] [WHERE] [INJECTIONS]).
 Each is disturbed once, before its call or, with `after', once it returns;
-with `observing', only inside the publication-head observation.")
+WHERE `observing' fires only inside the publication-head observation, `final'
+only inside the one admission takes after its recovery returned, listing
+first and then reading the records.  INJECTIONS replaces the default set.")
 
 (defun test-niwa-publication-async--interleave (point injection two)
   "Disturb one recovery at POINT with INJECTION over one or TWO batches.
@@ -2924,8 +2970,12 @@ TWO `landed' instead leaves one batch whose head already landed, and the
 disturbed recovery is mutation admission adopting it.
 INJECTION is `quit', `takeover', `takeover-quit' (a takeover the quit
 leaves for the next retry to observe), `reentry' or `teardown' (the
-buffer-close and exit queries).  Return (FIRED . VIOLATIONS), checking the
-invariants after the disturbed retry and an undisturbed one."
+buffer-close and exit queries).  Inside admission's final observation it
+is also `unreadable' (a newer generation that does not parse, later
+removed), `rebind' (a takeover a nested renewal binds) or `retain' (another
+asynchronous checkpoint retains a failed batch).  Return (FIRED .
+VIOLATIONS), checking the invariants after the disturbed retry and an
+undisturbed one."
   (let ((landed (eq two 'landed))
         (two (eq two t))
         fired violations)
@@ -2941,7 +2991,7 @@ invariants after the disturbed retry and an undisturbed one."
               (record (symbol-function 'niwa-session-publication--record-pending))
               (commits 0) (nested-recoveries 0) ledger recorded
               armed injecting taken-over reentry batches following
-              observing landing admitted
+              observing landing admitted final unreadable
               (teardown
                (lambda ()
                  (list (with-current-buffer buffer
@@ -2959,6 +3009,24 @@ invariants after the disturbed retry and an undisturbed one."
                     (setq taken-over t)
                     (test-niwa-publication-async--take-over session)
                     (signal 'quit nil))
+                   ('unreadable
+                    (setq unreadable
+                          (niwa-session-durability-record-generation-path
+                           (niwa-session-durability--lease-path directory)
+                           (1+ (plist-get (niwa-session-lease session) :generation))))
+                    (write-region "(:generation" nil unreadable nil 'silent))
+                   ('rebind
+                    (setq taken-over t)
+                    (test-niwa-publication-async--take-over session)
+                    (ignore-errors (niwa-session-durability-lease-renew session)))
+                   ('retain
+                    (niwa-session-publication--record-pending
+                     session
+                     (list (niwa-session-publication--stage-artifacts
+                            session (list (list :path (file-name-concat
+                                                       directory "notes/retained.txt")
+                                                :content "retained"))))
+                     '(error "Injected asynchronous failure")))
                    ('teardown
                     (setq injecting t)
                     (unwind-protect (setq torn-down (funcall teardown))
@@ -3008,6 +3076,11 @@ invariants after the disturbed retry and an undisturbed one."
                      (lambda (&rest arguments)
                        (when injecting (cl-incf nested-recoveries))
                        (apply recover arguments)))
+                    ;; Admission's own observation follows its recovery.
+                    ((symbol-function 'niwa-session-publication-retry-pending)
+                     (test-niwa-publication-async--around
+                      'niwa-session-publication-retry-pending nil
+                      (lambda () (when (and armed (not injecting)) (setq final t)))))
                     ;; The control-transfer poll is a timer: it can finish a
                     ;; deferred control-loss transition inside the follow-up,
                     ;; after the retry read pending and before it reconciles.
@@ -3028,7 +3101,10 @@ invariants after the disturbed retry and an undisturbed one."
                      (let ((inner (symbol-function symbol)))
                        (lambda (&rest arguments)
                          (let ((now (and armed (not fired) (not injecting)
-                                         (or (not (nth 2 spec)) observing))))
+                                         (pcase (nth 2 spec)
+                                           ('observing observing)
+                                           ('final (and observing final))
+                                           (_ t)))))
                            (when now (setq fired t))
                            (when (and now (not (eq 'after (cadr spec))))
                              (funcall disturb))
@@ -3120,6 +3196,12 @@ invariants after the disturbed retry and an undisturbed one."
              (setq armed nil)
              (when (and landed taken-over fired (eq t admitted))
                (push (list 'disturbed 'recovery-admitted-after-takeover) violations))
+             ;; Admission decides from its last observation: unknown
+             ;; ownership or work retained while it read refuses.
+             (when (and fired (memq injection '(unreadable rebind retain))
+                        (eq t admitted))
+               (push (list 'disturbed 'admitted-from-stale-observation) violations))
+             (when unreadable (delete-file unreadable))
              (funcall check 'disturbed)
              ;; Teardown is vetoed while the claim is held, not waited on.
              (when (and (eq injection 'teardown) fired
@@ -3159,8 +3241,11 @@ invariants after the disturbed retry and an undisturbed one."
   :doc "every yield point x {quit, takeover, reentry} x {one, two batches} keeps the invariants"
   (let (rows reached)
     (dolist (point (mapcar #'car test-niwa-publication-async--yield-points))
-      (dolist (injection '(quit takeover takeover-quit reentry teardown))
-        (dolist (two (if (eq injection 'takeover) '(nil t landed) '(nil t)))
+      (dolist (injection (or (nth 4 (assq point test-niwa-publication-async--yield-points))
+                             '(quit takeover takeover-quit reentry teardown)))
+        (dolist (two (cond ((memq point '(final-clock final-read)) '(landed))
+                           ((eq injection 'takeover) '(nil t landed))
+                           (t '(nil t))))
           (pcase-let ((`(,fired . ,violations)
                        (test-niwa-publication-async--interleave point injection two)))
             (when fired (cl-pushnew point reached))

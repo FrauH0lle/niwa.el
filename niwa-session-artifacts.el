@@ -196,7 +196,7 @@
 (declare-function niwa-session-publication-prune-committed "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
 (declare-function niwa-session-publication-retry-pending "niwa-session-publication" (session))
-(declare-function niwa-session-publication-recovering-p "niwa-session-publication" (session))
+(declare-function niwa-session-publication-recovering-p "niwa-session-publication" (session &optional token))
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (declare-function niwa-session-publication-uncommitted-artifact "niwa-session-publication" (session logical))
 (autoload 'niwa-session-publication-committed-p
@@ -1098,22 +1098,27 @@ the new directory when SESSION was moved, nil otherwise."
           root)))))
 
 (defun niwa-session-artifacts-assert-mutation-authority
-    (session &optional buffer)
+    (session &optional buffer token)
   "Return non-nil when SESSION may start durable mutation from BUFFER.
 
 A session whose working directory vanished first moves to its workspace root.
 Pending critical publication blocks every session unless its automatic
 retry, `niwa-session-publication-retry-pending', commits it, and so does a
-recovery still draining that publication.  A portable session
+recovery still draining that publication, except for the queued preparation
+holding gate TOKEN, which it accepted before.  A portable session
 also materializes its directory when necessary and must own its live lease.
 Every execution target is incarnation-fenced before mutation.  Shallow
-materialization uses SESSION's root buffer, or its durable audit parent's."
+materialization uses SESSION's root buffer, or its durable audit parent's.
+After a recovery, the decision comes from one strict lease observation taken
+after the last call that can yield; a binding or control change while it
+read, or pending work or recovery appearing meanwhile, refuses."
   (setq session (niwa-session-audit-target session))
   (niwa-session-artifacts-recover-working-directory session)
   (let ((buffer
          (or buffer
              (and (eq niwa--session session)
-                  (current-buffer)))))
+                  (current-buffer))))
+        recovered)
     (when (and (buffer-live-p buffer)
                (with-current-buffer buffer
                  (and (eq niwa--session session)
@@ -1128,23 +1133,12 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
         (niwa-session-recovery-refresh session)))
     (require 'niwa-session-publication)
     ;; A running recovery cleared the pending record before draining it.
-    (when (niwa-session-publication-recovering-p session)
+    (when (niwa-session-publication-recovering-p session token)
       (signal 'niwa-session-publication-pending nil))
     (when (niwa-session-pending-publication session)
       (unless (niwa-session-publication-retry-pending session)
         (signal 'niwa-session-publication-pending nil))
-      ;; Recovery yielded, and adopting a landed head writes no lease, so
-      ;; the binding it left proves nothing: observe generation, holder,
-      ;; expiry and head afresh.
-      (when (and (niwa-session-save-path session)
-                 (niwa-session-codec-portable-authority-p session))
-        (let ((observation (niwa-session-durability-observe-publication-head
-                            session)))
-          (unless (and (eq 'owned (niwa-session-durability-bind-observed-lease
-                                   session observation))
-                       (equal (plist-get observation :publication-head)
-                              (plist-get (niwa-session-publication session) :head)))
-            (user-error "Portable session lease changed during publication recovery")))))
+      (setq recovered t))
     (let* ((target (niwa-session-execution-target session))
            (portable-p
             (and target
@@ -1172,6 +1166,31 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
       (when (and target (not portable-p))
         (niwa-session-artifacts-check-target-incarnation
          session (or buffer (current-buffer)))))
+    ;; Recovery yielded, and adopting a landed head writes no lease, so the
+    ;; binding it left proves nothing: observe generation, holder, expiry and
+    ;; head afresh, after everything above that can yield.
+    (let* ((observe (and recovered
+                         (niwa-session-save-path session)
+                         (niwa-session-codec-portable-authority-p session)))
+           (lease (niwa-session-lease session))
+           (control (copy-tree (niwa-session-control-transfer session)))
+           (observation (and observe
+                             (niwa-session-durability-observe-publication-head
+                              session))))
+      ;; Nothing from here on yields.
+      (when (or (niwa-session-publication-recovering-p session token)
+                (niwa-session-pending-publication session))
+        (signal 'niwa-session-publication-pending nil))
+      (when observe
+        ;; A nested renewal or transition while the observation read
+        ;; supersedes it: rebinding it would undo what that saw.
+        (unless (and (eq lease (niwa-session-lease session))
+                     (equal control (niwa-session-control-transfer session))
+                     (eq 'owned (niwa-session-durability-bind-observed-lease
+                                 session observation))
+                     (equal (plist-get observation :publication-head)
+                            (plist-get (niwa-session-publication session) :head)))
+          (user-error "Portable session lease changed during publication recovery"))))
     t))
 
 (defun niwa-session-artifacts-assert-new-mutation-authority (session)
@@ -2192,7 +2211,7 @@ the caller's gate token."
       (niwa-transport-with-exclusive-connection
         ;; A save is a real durable mutation even for file-workspace sessions.
         ;; Probe the target before any branch constructs serialized bytes.
-        (niwa-session-artifacts-assert-mutation-authority session buffer)
+        (niwa-session-artifacts-assert-mutation-authority session buffer token)
         (prog1
             (niwa-session-artifacts--remote-save session buffer settled force token)
           (niwa-session-persistence-flush-diagnostic-logs session)))))))

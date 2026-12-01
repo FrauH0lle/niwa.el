@@ -1018,7 +1018,8 @@ good, so BATCHES are deleted instead."
     (setf (niwa-session-pending-publication session)
           (list :batches batches
                 :failed-at (format-time-string "%FT%T%z")
-                :reason reason))
+                :reason reason
+                :error err))
     (when (or (null batches)
               (cl-notevery (lambda (batch) (member reason (plist-get batch :reported)))
                            batches))
@@ -2622,8 +2623,8 @@ REQUIRE-COMMIT is its commit requirement."
   (niwa-session-durability-with-transaction
     (niwa-session-recovery-refresh session)
     ;; A running recovery owns the session: a nested publisher would queue
-    ;; unrelated work into its drain.
-    (when (or (niwa-session-publication-recovering-p session)
+    ;; unrelated work into its drain.  Work it accepted before still drains.
+    (when (or (niwa-session-publication-recovering-p session token)
               (and (niwa-session-pending-publication session)
                    (not (niwa-session-publication-retry-pending session))))
       (signal 'niwa-session-publication-pending nil))
@@ -2695,9 +2696,12 @@ so a running Emacs can load the change.")
   "Session whose recovery claim the immediate caller of a retry already holds.
 `niwa-session-publication-retry' consumes it, so nothing nested inherits it.")
 
-(defun niwa-session-publication-recovering-p (session)
-  "Return non-nil while a retry of SESSION's pending publication runs."
-  (cdr (gethash session niwa-session-publication--auto-retries)))
+(defun niwa-session-publication-recovering-p (session &optional token)
+  "Return non-nil while a retry of SESSION's pending publication runs.
+TOKEN, when it is the queued preparation SESSION's gate is running, was
+accepted before the claim and finishes in the recovery's barrier: nil."
+  (and (cdr (gethash session niwa-session-publication--auto-retries))
+       (not (and token (eq token (niwa-session-publication-preparation-token session))))))
 
 (declare-function niwa-session-artifacts-target-incarnation-unchanged-p
                   "niwa-session-artifacts" (session))

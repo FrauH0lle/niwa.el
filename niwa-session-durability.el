@@ -2849,13 +2849,17 @@ an uncertain commit: nothing is rolled back from a head this has not read."
 Return the plist `niwa-session-durability-observe-publication-head-async'
 reports.  The clock is read before the head: a takeover after the clock
 reading then shows up as a newer head, never as this client's record judged
-by a later clock.  The lease binding is not changed."
+by a later clock.  The read is strict: a listed generation that cannot be read
+or validated, newer ones included, leaves ownership unknown and signals rather
+than falling back to an older record.  The lease binding is not changed."
   (let* ((remote-file-name-inhibit-cache t)
          (directory (niwa-session-durability--lease-path
                      (or (niwa-session-save-path session)
                          (error "Session has no save path"))))
          (now (niwa-session-durability-target-time directory))
-         (head (niwa-session-durability-lease-head directory)))
+         (paths (niwa-session-durability--generation-paths directory))
+         (head (niwa-session-durability--validated-head
+                paths (niwa-session-durability--read-records paths t))))
     (list :lease head
           :publication-head (plist-get head :publication-head)
           :now now
