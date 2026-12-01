@@ -43,6 +43,11 @@
 ;; `niwa-persistence'
 (declare-function niwa-instruction-store-note-session-ids "niwa-persistence" (workspace))
 
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-queue-owner-retirement "niwa-propose-checkout")
+(autoload 'niwa-propose-checkout-retire-owner "niwa-propose-checkout")
+(autoload 'niwa-propose-checkout-retry-owner-retirements "niwa-propose-checkout")
+
 ;; `niwa-session-control-fs'
 (autoload 'niwa-session-control-fs-physical-path
   "niwa-session-control-fs")
@@ -1121,19 +1126,19 @@ through their owners before deletion; failure may retain approved omissions."
                (when (plist-get (niwa-session-lease session) :unsettled-mutation)
 		 (unless (niwa-session-durability-set-unsettled-mutation session nil)
                    (user-error "Could not acknowledge unresolved mutation")))
-               (niwa-session-persistence--discard-identity workspace entry session)))
+               (niwa-session-persistence--discard-identity workspace entry session)
+               (niwa-propose-checkout-queue-owner-retirement (niwa-workspace-root workspace) directory)))
               (niwa-session-catalog--retire-owner-checkout workspace directory))
           (error (user-error "Session retained; approved recovery/capture actions may have completed: %s"
                              (error-message-string err))))))))
 
-;; `niwa-propose-checkout'
-(autoload 'niwa-propose-checkout-retire-owner "niwa-propose-checkout")
-
 (defun niwa-session-catalog--retire-owner-checkout (workspace directory)
   "Retire WORKSPACE's private checkout after deletion of session DIRECTORY."
-  (with-demoted-errors "niwa: could not retire deleted session checkout: %S"
-    (niwa-propose-checkout-retire-owner (niwa-workspace-root workspace)
-                                       (file-name-nondirectory (directory-file-name directory))))
+  (condition-case err
+      (niwa-propose-checkout-retire-owner (niwa-workspace-root workspace)
+                                         (file-name-nondirectory (directory-file-name directory)))
+    (error (niwa-diagnostic-message (niwa-diagnostic-scope workspace) "Owner checkout cleanup failed: %s"
+                                    (error-message-string err))))
   t)
 
 (cl-defun niwa-session-persistence--delete-saved
@@ -1167,7 +1172,9 @@ Return non-nil only when the directory was deleted."
                 (member (plist-get sidecar :session-id) note-session-ids)
                 (member (file-name-nondirectory (directory-file-name save-path))
                         note-session-ids)))))
-       (niwa-session-durability-delete-abandoned save-path max-age-seconds)
+       (progn
+         (niwa-propose-checkout-queue-owner-retirement (niwa-workspace-root workspace) save-path)
+         (niwa-session-durability-delete-abandoned save-path max-age-seconds))
        (niwa-session-catalog--retire-owner-checkout workspace save-path)))
 
 (defun niwa-session-persistence-delete (workspace save-path)
@@ -1205,6 +1212,7 @@ workspace was swept too recently."
       (when (or force (niwa-session-persistence--cleanup-due-p workspace))
         (puthash ws-key (float-time)
                  niwa-session-persistence--cleanup-throttle)
+        (niwa-propose-checkout-retry-owner-retirements (niwa-workspace-root workspace))
         (let ((threshold-secs (* niwa-session-max-age-days 24 60 60))
               (now            (float-time))
               (deleted        0)

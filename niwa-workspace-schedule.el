@@ -88,6 +88,9 @@
 (defvar niwa-preset--registry)
 (autoload 'niwa-preset-apply "niwa-presets")
 
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-prepare "niwa-propose-checkout")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
                   (session buffer &optional settled force token))
@@ -98,6 +101,9 @@
 
 ;; `niwa-session-durability'
 (autoload 'niwa-session-durability--holder "niwa-session-durability")
+
+;; `niwa-tool-propose'
+(defvar niwa-propose-session-source)
 
 ;; `niwa-turn'
 (declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
@@ -1110,11 +1116,6 @@ Emacs fired it."
      session (plist-get policy :reasoning-effort) (current-buffer))
     (niwa-permission-mode-transition (plist-get policy :permission-mode))
     (niwa-session-artifacts-save session (current-buffer) nil t)))
-
-;; `niwa-propose-checkout'
-(autoload 'niwa-propose-checkout-prepare "niwa-propose-checkout")
-;; `niwa-tool-propose'
-(defvar niwa-propose-session-source)
 
 (defun niwa-workspace-schedule-launch-event (workspace schedule thread session-id prompt prepare)
   "Start SCHEDULE of WORKSPACE for THREAD in a fresh session with SESSION-ID.

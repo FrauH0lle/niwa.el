@@ -8,9 +8,13 @@
 (require 'ert)
 (require 'niwa-execution)
 (require 'niwa-propose-checkout)
+(require 'niwa-propose-publisher)
 (require 'niwa-read-restriction)
 (require 'niwa-sandbox)
 (require 'niwa-structs)
+
+(require 'helpers
+         (file-name-concat (file-name-directory (or buffer-file-name load-file-name)) "helpers"))
 
 (defun niwa-propose-checkout-test--git (directory &rest args)
   "Run Git in DIRECTORY with ARGS and return its output."
@@ -81,6 +85,53 @@
               (should (equal checkout (plist-get (niwa-read-restriction-paths session) :checkout)))
               (should (equal "Private" (niwa-propose-checkout-test--git checkout "log" "-1" "--format=%s"))))))
       (delete-directory parent t))))
+
+(niwa-deftest niwa-propose-checkout-prepare
+  (:doc "Retry before and after the checkout rename, and after partial retirement"
+   :quiet t
+   :vars (root)
+   :before-each (setq root (file-name-as-directory (make-temp-file "niwa-checkout-crash-" t)))
+   :after-each (delete-directory root t))
+  (let* ((thread "github:owner/project/pull/42") (id "owner")
+         (directory (niwa-propose-checkout--directory root thread id nil))
+         (checkout (file-name-concat directory "checkout"))
+         (session (file-name-concat root "sessions" id))
+         (rename (symbol-function 'rename-file))
+         (git (symbol-function 'niwa-propose-checkout--git)))
+    (niwa-propose-checkout-test--git root "init" "-b" "main")
+    (niwa-propose-checkout-test--git root "-c" "user.name=Fixture" "-c"
+                                     "user.email=test@example.invalid" "commit" "--allow-empty" "-m" "Base")
+    (niwa-propose-checkout-test--git root "update-ref" "refs/pull/42/head" "HEAD")
+    (niwa-propose-checkout-test--git root "config" (concat "url." root ".insteadOf")
+                                     "https://github.com/owner/project.git")
+    (dolist (after '(nil t))
+      (cl-letf (((symbol-function 'rename-file)
+                 (lambda (path target &optional replace)
+                   (if (equal target directory)
+                       (progn (when after (funcall rename path target replace)) (error "Interrupted"))
+                     (funcall rename path target replace)))))
+        (should-error (niwa-propose-checkout-prepare root thread id)))
+      (should (eq after (file-directory-p directory))))
+    (let ((source (niwa-propose-checkout-recorded-source (list 'session root id) checkout)))
+      (should (plist-get source :git-identity))
+      (should (equal source (niwa-propose-checkout-prepare root thread id))))
+    (make-directory session t)
+    (niwa-propose-checkout-queue-owner-retirement root session)
+    (niwa-propose-checkout-retry-owner-retirements root)
+    (should (file-directory-p checkout))
+    (delete-directory session)
+    (cl-letf (((symbol-function 'niwa-propose-publication-unresolved-p) #'ignore)
+              ((symbol-function 'niwa-propose-checkout--git)
+               (lambda (path &rest args)
+                 (if (and (equal (car args) "update-ref") (string-suffix-p "/source" (car (last args))))
+                     (error "Interrupted")
+                   (apply git path args)))))
+      (should-error (niwa-propose-checkout-retire-owner root id)))
+    (should-not (file-exists-p directory))
+    (should (string-suffix-p "/source" (niwa-propose-checkout-test--git root "for-each-ref" "--format=%(refname)" "refs/niwa")))
+    (cl-letf (((symbol-function 'niwa-propose-publication-unresolved-p) #'ignore))
+      (niwa-propose-checkout-retry-owner-retirements root))
+    (should (equal "" (niwa-propose-checkout-test--git root "for-each-ref" "refs/niwa")))))
 
 (provide 'test-niwa-propose-checkout)
 ;;; test-niwa-propose-checkout.el ends here

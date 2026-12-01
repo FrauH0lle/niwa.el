@@ -31,17 +31,6 @@
 (autoload 'niwa-dispatcher-suggestion-acp-p "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
-;; `niwa-propose-assignment'
-(autoload 'niwa-propose-assignment-authorize "niwa-propose-assignment")
-(autoload 'niwa-propose-assignment-discard "niwa-propose-assignment")
-(autoload 'niwa-propose-assignment-maintain "niwa-propose-assignment")
-(autoload 'niwa-propose-assignment-published "niwa-propose-assignment")
-(autoload 'niwa-propose-assignment-review "niwa-propose-assignment")
-
-;; `niwa-propose-publisher'
-(defvar niwa-propose-assignment-recovery-authorizer)
-(autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
-
 ;; `niwa-notice-actions'
 (declare-function niwa-notice-register-action "niwa-notice-actions" (action function &optional available))
 
@@ -51,6 +40,20 @@
 (declare-function niwa-notice-store-remove-cause "niwa-notice-store" (workspace key))
 (autoload 'niwa-notice-store-add "niwa-notice-store")
 (autoload 'niwa-notice-store-remove-cause "niwa-notice-store")
+
+;; `niwa-propose-assignment'
+(autoload 'niwa-propose-assignment-authorize "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-discard "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-maintain "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-published "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-review "niwa-propose-assignment")
+
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-retire "niwa-propose-checkout")
+
+;; `niwa-propose-publisher'
+(defvar niwa-propose-assignment-recovery-authorizer)
+(autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
 
 ;; `niwa-schedule'
 (declare-function niwa-schedule-now "niwa-schedule" ())
@@ -477,6 +480,8 @@ as ASSIGNMENTS."
                (proposal (plist-get section :proposal)))
           (when-let* ((cause (plist-get (plist-get section :hold) :key)))
             (setq record (niwa-dispatcher--retire-hold-cause record (caar pair) cause)))
+          (when (and (plist-get section :checkout) (not (or proposal (plist-get publication :pending))))
+            (cl-pushnew (car pair) (plist-get record :pending-checkouts) :test #'equal))
           (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal)
                 (when (or proposal (plist-get publication :pending))
                   (list :publication publication :proposal proposal :checkout (plist-get section :checkout))))
@@ -598,11 +603,14 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
       record
     (setq record (niwa-dispatcher--consume-entries record (plist-get record :unassigned)))
     (dolist (pair (plist-get record :assignments))
+      (when (plist-get (cdr pair) :checkout)
+        (cl-pushnew (car pair) (plist-get record :pending-checkouts) :test #'equal))
       (setq record (niwa-dispatcher--consume-entries record (plist-get (cdr pair) :context))))
     (list :version 1 :thread (plist-get record :thread) :state (plist-get record :state)
           :state-at (plist-get record :state-at) :last-entry-at (plist-get record :last-entry-at)
           :ended-at now
           :consumed (plist-get record :consumed)
+          :pending-checkouts (plist-get record :pending-checkouts)
           :pending-close-causes (append (plist-get record :close-causes)
                                         (plist-get record :pending-close-causes)))))
 
@@ -682,7 +690,8 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                 (push (cons published receipt) acknowledged)
               (push receipt protected))))
         (if ended
-            (when (or protected (plist-get record :pending-close-causes))
+            (when (or protected (plist-get record :pending-close-causes)
+                      (plist-get record :pending-checkouts))
               (plist-put record :consumed (nreverse protected)))
           (let ((room (max 0 (- 500 (length protected)))))
             (if (<= (length acknowledged) room)
@@ -691,16 +700,20 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                          (append (nreverse protected)
                                  (mapcar #'cdr (take room (sort acknowledged :key #'car :reverse t)))))))))))))
 
-;; `niwa-propose-checkout'
-(autoload 'niwa-propose-checkout-retire "niwa-propose-checkout")
-
-(defun niwa-dispatcher--retire-checkouts (thread before after)
-  "Retire THREAD checkout keys dropped from committed BEFORE to AFTER."
-  (dolist (pair (plist-get before :assignments))
-    (when (and (plist-get (cdr pair) :checkout)
-               (not (plist-get (cdr (assoc (car pair) (plist-get after :assignments))) :checkout)))
-      (with-demoted-errors "niwa: could not retire dispatcher checkout: %S"
-        (niwa-propose-checkout-retire (caar pair) thread nil (cdar pair))))))
+(defun niwa-dispatcher--retire-checkouts (record lock)
+  "Retire RECORD's committed checkout keys under LOCK before acknowledging them."
+  (let ((thread (plist-get record :thread)))
+    (pcase-dolist (`(,root . ,id) (plist-get record :pending-checkouts))
+      (condition-case err
+          (progn
+            (niwa-propose-checkout-retire root thread nil id)
+            (niwa-dispatcher--commit-record
+             thread (lambda (current)
+                      (plist-put current :pending-checkouts
+                                 (remove (cons root id) (plist-get current :pending-checkouts))))
+             nil lock))
+        (error (niwa-diagnostic-message root "Dispatcher checkout cleanup failed: %s"
+                                        (error-message-string err)))))))
 
 (defun niwa-dispatcher--maintain-records (get-assignments cutoff)
   "Reconcile records using assignments from GET-ASSIGNMENTS and the CUTOFF."
@@ -729,15 +742,15 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                    (seq-some (lambda (pair) (plist-get (cdr pair) :proposal)) (plist-get record :assignments)))
            (niwa-propose-assignment-maintain record (funcall get-assignments)))
          (when (or (plist-get record :pending-close-causes)
+                   (plist-get record :pending-checkouts)
                    (plist-get (plist-get record :routing-notice) :pending)
                    (not (equal record (funcall maintain (copy-tree record)))))
            (niwa-session-control-fs-call-with-locks
             (list (niwa-dispatcher-directory))
             (lambda (lock)
               ;; Commit before publishing; replay after a crash uses the same key.
-              (let* ((before (niwa-dispatcher-read-record thread))
-                     (saved (niwa-dispatcher--commit-record thread maintain t lock)))
-                (niwa-dispatcher--retire-checkouts thread before saved)
+              (let ((saved (niwa-dispatcher--commit-record thread maintain t lock)))
+                (niwa-dispatcher--retire-checkouts saved lock)
                 (niwa-dispatcher--publish-routing-notice saved lock)
                 (niwa-dispatcher--clear-closed-causes saved lock))))))))))
 

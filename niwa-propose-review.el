@@ -57,25 +57,25 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                           (accept-process-output child 0.01 nil t)))
               (when (> size limit)
                 (niwa-propose-review--stop
-                 (format "The %s exceeds the remote review limit; full review in Emacs required."
+                 (format "The %s exceeds the review limit; split the proposal and try again."
                          disclosure)))
               (unless (and (eq (process-status child) 'exit) (zerop (process-exit-status child)))
-                (niwa-propose-review--stop "Could not read the full proposal; review in Emacs."))
+                (niwa-propose-review--stop "Could not read the full proposal; rebuild it from the checkout."))
               (buffer-string))
           (when (process-live-p child) (delete-process child)))))))
 
 (defun niwa-propose-review--visible (text &optional path)
   "Decode TEXT and expose invisible characters; also escape separators in PATH."
   (when (> (string-bytes text) niwa-propose-review--limit)
-    (niwa-propose-review--stop "Proposal details exceed the remote review limit; full review in Emacs required."))
+    (niwa-propose-review--stop "Proposal details exceed the review limit; split the proposal and try again."))
   (let ((decoded (decode-coding-string text 'utf-8-unix)))
     (mapconcat
      (lambda (c)
        (cond
         ((zerop c)
-         (niwa-propose-review--stop "Proposal contains a binary change; review in Emacs."))
+         (niwa-propose-review--stop "Proposal contains a binary change; remove it from this proposal."))
         ((or (eq (char-charset c) 'eight-bit) (>= c #x110000))
-         (niwa-propose-review--stop "Proposal contains invalid UTF-8; review in Emacs."))
+         (niwa-propose-review--stop "Proposal contains invalid UTF-8; remove or re-encode that change."))
         ((or (and path (memq c '(?\t ?\n)))
              (and (> c #x7e) (memq (get-char-code-property c 'general-category) '(Cf Cc Zl Zp Zs)))
              (and (< c #x20) (not (memq c '(?\t ?\n))))
@@ -101,7 +101,7 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
              (mapconcat
               (lambda (record)
                 (unless (string-match "\\`\\([0-9]+\\|-\\)\t\\([0-9]+\\|-\\)\t" record)
-                  (niwa-propose-review--stop "Could not read proposal file statistics; review in Emacs."))
+                  (niwa-propose-review--stop "Could not read proposal file statistics; rebuild the proposal."))
                 (let* ((add (match-string 1 record)) (del (match-string 2 record))
                        (path (niwa-propose-review--visible (substring record (match-end 0)) t)))
                   (when (equal add "-") (cl-pushnew 'binary niwa-propose-review--warnings))
@@ -111,18 +111,25 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
               (split-string stats "\0" t) ""))
      (concat "\n" label ":\n" (niwa-propose-review--visible patch)))))
 
-(defun niwa-propose-review--excluded (directory checkout tip)
-  "List excluded CHECKOUT changes against original TIP using DIRECTORY."
-  (pcase-let* ((`(,head ,_ ,gitdir) (niwa-propose-publisher--checkout checkout))
-               (index (file-name-concat gitdir "index"))
-               (scratch (file-name-concat directory "index"))
-               (staged nil) (unstaged nil) (untracked nil))
+(defun niwa-propose-review--excluded (directory checkout tip &optional key)
+  "List excluded CHECKOUT changes against TIP using DIRECTORY.
+KEY selects the host launch record for a restricted checkout."
+  (let ((scratch (file-name-concat directory "index"))
+        head staged unstaged untracked)
+    (if key
+        (let ((source (niwa-propose-checkout-recorded-source key checkout)))
+          (unless source (niwa-propose-review--stop "Private checkout no longer matches its launch record."))
+          (niwa-propose-publisher--snapshot source directory "index")
+          (setq head (string-trim (niwa-propose-review--git directory '("rev-parse" "--verify" "HEAD")))))
+      (pcase-let* ((`(,owner-head ,_ ,gitdir) (niwa-propose-publisher--checkout checkout))
+                   (index (file-name-concat gitdir "index")))
+        (setq head owner-head)
+        (when (or (file-symlink-p index) (and (file-exists-p index) (not (file-regular-p index))))
+          (niwa-propose-review--stop "Could not read the checkout index; rebuild the proposal."))
+        (when (file-exists-p index) (copy-file index scratch))))
     (unless (equal head tip)
       (niwa-propose-review--stop "Checkout HEAD changed; build a new proposal."))
-    (when (or (file-symlink-p index) (and (file-exists-p index) (not (file-regular-p index))))
-      (niwa-propose-review--stop "Could not read the checkout index; review in Emacs."))
-    (when (file-exists-p index)
-      (copy-file index scratch)
+    (when (file-exists-p scratch)
       ;; Rebuild to drop stat cache, assume-unchanged, skip-worktree and fsmonitor bits.
       (let ((entries (niwa-propose-review--git directory '("ls-files" "--stage" "-z") :limit (* 8 1024 1024))))
         (delete-file scratch)
@@ -138,7 +145,7 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                                  '("status" "--porcelain=v1" "-z" "--no-renames" "--untracked-files=all"
                                    "--ignore-submodules=all") :checkout checkout) "\0" t))
       (unless (and (> (length entry) 3) (eq (aref entry 2) ?\s))
-        (niwa-propose-review--stop "Could not read the checkout status; review in Emacs."))
+        (niwa-propose-review--stop "Could not read the checkout status; rebuild the proposal."))
       (let ((path (niwa-propose-review--visible (substring entry 3) t)))
         (cond ((string-prefix-p "?? " entry) (push path untracked))
               ((not (eq (aref entry 1) ?\s)) (push path unstaged)))))
@@ -175,16 +182,18 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                        (list "show" "-s" "--format=Author: %an <%ae>%nCommitter: %cn <%ce>" commit))))
          (title (niwa-propose-review--visible (plist-get proposal :title)))
          (text (niwa-propose-review--visible (plist-get proposal :body)))
-         (excluded (and checkout (niwa-propose-review--excluded directory checkout (plist-get proposal :checkout-tip))))
+         (excluded (and checkout (niwa-propose-review--excluded
+                                  directory checkout (plist-get proposal :checkout-tip)
+                                  (and (plist-get proposal :restricted) (plist-get proposal :key)))))
          (diffs (delq nil (list (niwa-propose-review--diff directory comparison commit "Complete PR diff")
                                 (unless (equal comparison start)
                                   (niwa-propose-review--diff directory start commit "Agent change only"))
                                 (when previous
                                   (niwa-propose-review--diff directory previous commit "Update delta since last publish")))))
          (blocked (cond ((memq 'gitlink niwa-propose-review--warnings)
-                         "Proposal changes a submodule; review in Emacs.")
+                         "Proposal changes a submodule; remove it from this proposal.")
                         ((memq 'binary niwa-propose-review--warnings)
-                         "Proposal contains a binary change; review in Emacs.")))
+                         "Proposal contains a binary change; remove it from this proposal.")))
          (body (concat
                 destination
                 (when previous (format "Last published commit: %s\n" previous))
@@ -206,7 +215,7 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                 excluded "\n" (mapconcat #'car diffs "\n") (mapconcat #'cdr diffs ""))))
     (when (> (string-bytes (json-serialize body)) niwa-propose-review--limit)
       (niwa-propose-review--stop
-       "The complete proposal details and diff do not fit; full review in Emacs required."))
+       "The complete proposal details and diff do not fit; split the proposal and try again."))
     (list :body body :blocked blocked)))
 
 (defun niwa-propose-review (proposal &optional checkout)
@@ -233,7 +242,7 @@ When CHECKOUT is present, disclose its excluded changes by path only."
                         (string-trim (niwa-propose-review--git directory '("hash-object" "-t" "tree" "-w" "--stdin") :input "")))
                 (niwa-propose-review--body directory proposal checkout))
             (delete-directory directory t)))
-      (error (niwa-propose-review--stop "Could not read the full proposal; review in Emacs.")))))
+      (error (niwa-propose-review--stop "Could not read the full proposal safely; rebuild it from the checkout.")))))
 
 (provide 'niwa-propose-review)
 ;;; niwa-propose-review.el ends here

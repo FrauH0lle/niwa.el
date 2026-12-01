@@ -34,9 +34,12 @@ import base64
 import errno
 import json
 import os
+import re
 import secrets
+import shutil
 import stat
 import sys
+from contextlib import ExitStack
 
 FLAGS = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -228,6 +231,89 @@ def unlink(path, keep_link=False):
         os.close(directory)
 
 
+def proposal_snapshot(checkout, destination, git_id, objects_id, mode):
+    """Copy only Git data from a host-recorded checkout into a trusted scratch repo."""
+    def directory(parent, name):
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+
+    def opened(stack, descriptor):
+        stack.callback(os.close, descriptor)
+        return descriptor
+
+    def copy(parent, name, target, optional=False, limit=None):
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        except FileNotFoundError:
+            if optional:
+                return False
+            raise
+        with os.fdopen(fd, "rb") as source:
+            before = os.fstat(fd)
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or (limit is not None and before.st_size > limit)):
+                raise Refused("not a private Git file")
+            with open(target, "wb") as output:
+                if limit is None:
+                    shutil.copyfileobj(source, output)
+                else:
+                    output.write(source.read(limit + 1))
+            after = os.fstat(fd)
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                    after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise Refused("Git file changed during import")
+        return True
+
+    with ExitStack() as stack:
+        git = opened(stack, walk(os.path.join(checkout, ".git"), directory=True))
+        objects = opened(stack, directory(git, "objects"))
+        for descriptor, expected in ((git, git_id), (objects, objects_id)):
+            info = os.fstat(descriptor)
+            if f"{info.st_ino}:{info.st_dev}" != expected:
+                raise Refused("private Git directory changed")
+        try:
+            os.stat("commondir", dir_fd=git, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise Refused("private Git directory cannot have a commondir")
+
+        head = os.path.join(destination, "HEAD")
+        copy(git, "HEAD", head, limit=4096)
+        with open(head, "rb") as stream:
+            ref = stream.read().rstrip(b"\r\n")
+        if ref.startswith(b"ref: "):
+            ref = os.fsdecode(ref[5:])
+            names = ref.split("/")
+            if names[:2] != ["refs", "heads"] or len(names) < 3 or any(
+                    name in ("", ".", "..") for name in names):
+                raise Refused("invalid private HEAD ref")
+            target = os.path.join(destination, ref)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with ExitStack() as parents:
+                parent = git
+                try:
+                    for name in names[:-1]:
+                        parent = opened(parents, directory(parent, name))
+                except FileNotFoundError:
+                    parent = None
+                if parent is None or not copy(parent, names[-1], target, True, 4096):
+                    copy(git, "packed-refs", os.path.join(destination, "packed-refs"), limit=8 << 20)
+        if mode == "index":
+            copy(git, "index", os.path.join(destination, "index"), True, 8 << 20)
+        elif mode == "objects":
+            for name in os.listdir(objects):
+                if name != "pack" and not re.fullmatch(r"[0-9a-f]{2}", name):
+                    continue
+                with ExitStack() as files:
+                    source = opened(files, directory(objects, name))
+                    target = os.path.join(destination, "objects", name)
+                    os.makedirs(target, exist_ok=True)
+                    pattern = r"pack-[0-9a-f]{40}\.(?:pack|idx)" if name == "pack" else r"[0-9a-f]{38}"
+                    for entry in os.listdir(source):
+                        if re.fullmatch(pattern, entry):
+                            copy(source, entry, os.path.join(target, entry))
+
+
 def answer(request, pins):
     """Return the answer object for REQUEST."""
     op = request.get("op")
@@ -279,4 +365,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 7 and sys.argv[1] == "--proposal-snapshot":
+        try:
+            proposal_snapshot(*sys.argv[2:])
+        except (Refused, OSError, ValueError):
+            sys.exit(1)
+    else:
+        main()

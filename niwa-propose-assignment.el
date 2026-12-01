@@ -31,9 +31,14 @@
                           (plist-get (niwa-dispatcher-match-entry entry assignments) :matches)))
                  entries)))
 
+(defun niwa-propose-assignment--publication-blocked-p (held)
+  "Return non-nil if HELD has a publication stop that is not retryable."
+  (when-let* ((stop (plist-get held :publication-stop))) (not (cdr stop))))
+
 (defun niwa-propose-assignment--authorized-p (record assignment held assignments)
   "Check HELD against RECORD's thread state and current ASSIGNMENTS for ASSIGNMENT."
   (and (plist-get held :review)
+       (not (niwa-propose-assignment--publication-blocked-p held))
        (or (not (eq (plist-get record :state) 'closed))
            (and (plist-get held :closure)
                 (equal (plist-get held :closure) (plist-get record :state-at))))
@@ -76,36 +81,44 @@ VERSION, when present, is the notice key captured by the owner card."
       (niwa-propose-assignment-flush thread)
     (error (niwa-diagnostic-message 'global "Proposal notice cleanup will retry (%s)" (car err)))))
 
-(defun niwa-propose-assignment--change (thread assignment old held text &optional url check)
+(defun niwa-propose-assignment--change (thread assignment old held text &optional url check keep-intent)
   "CAS ASSIGNMENT's proposal on THREAD from OLD to HELD and queue TEXT.
 With URL, replace the cause with a published PR link.  CHECK is an extra
-predicate of the current record and section, evaluated before the CAS."
+predicate of the current record and section, evaluated before the CAS.
+KEEP-INTENT permits updating only the notice of a matching pending write."
   (let* ((root (car assignment))
          (replace (plist-get old :version))
          (key (make-temp-name (concat "proposal:" (secure-hash 'sha256 (prin1-to-string (list assignment thread))) ":")))
          (session-id (plist-get (plist-get (or held old) :input) :run-id))
-         (action (append (list :session-id session-id)
-                         (cond (url (list :pr-url url))
-                               ((plist-get held :review) (list :publish t :discard t :proposal-assignment assignment))
-                               (held (list :start t :discard t :proposal-assignment assignment)))))
          changed)
     (when held (setq held (plist-put (copy-sequence held) :version key)))
     (niwa-dispatcher-update-record
      thread
      (lambda (record)
-       (let ((section (niwa-propose-assignment--section record assignment)))
+       (let* ((section (niwa-propose-assignment--section record assignment))
+              (pending (plist-get (plist-get section :publication) :pending)))
          (setq changed nil)
          (when (and section
                     (equal replace (plist-get (plist-get section :proposal) :version))
-                    (not (plist-get (plist-get section :publication) :pending))
+                    (or (not pending)
+                        (and keep-intent (eq (plist-get old :review) (plist-get held :review))
+                             (equal (plist-get (plist-get pending :proposal) :digest)
+                                    (plist-get (plist-get held :review) :digest))))
                     (or (not check) (funcall check record section)))
            (setq changed t)
            (setf (alist-get assignment (plist-get record :assignments) nil nil #'equal)
                  (plist-put section :proposal held))
            (when (or text replace)
-             (setf (plist-get record :proposal-outbox)
-                   (append (plist-get record :proposal-outbox)
-                           (list (list root key replace (and text (if held 'proposal 'notify)) text action))))))
+             (let ((action (append (list :session-id session-id)
+                                   (cond (url (list :pr-url url))
+                                         ((niwa-propose-assignment--publication-blocked-p held)
+                                          (list :discard (not pending) :proposal-assignment assignment))
+                                         ((plist-get held :review)
+                                          (list :publish t :discard t :proposal-assignment assignment))
+                                         (held (list :start t :discard t :proposal-assignment assignment))))))
+               (setf (plist-get record :proposal-outbox)
+                     (append (plist-get record :proposal-outbox)
+                             (list (list root key replace (and text (if held 'proposal 'notify)) text action)))))))
          record)))
     (unless changed (user-error "This proposal is no longer current, or a publication needs reconciliation"))
     (niwa-propose-assignment--flush-safely thread)
@@ -169,6 +182,29 @@ predicate of the current record and section, evaluated before the CAS."
         (niwa-propose-assignment--change
          thread assignment held nil "Pull request published." (plist-get result :url))))))
 
+(defun niwa-propose-assignment--publication-stop (thread assignment held message &optional retryable)
+  "Set HELD's stop MESSAGE and whether it is RETRYABLE for ASSIGNMENT on THREAD."
+  (let ((stop (and message (cons message retryable))))
+    (if (equal stop (plist-get held :publication-stop))
+        held
+      (niwa-propose-assignment--change
+       thread assignment held (plist-put (copy-sequence held) :publication-stop stop)
+       (or message "Proposal pending owner review.") nil nil t))))
+
+(defun niwa-propose-assignment--reconcile (thread assignment held)
+  "Reconcile HELD for ASSIGNMENT on THREAD without starting a forge write."
+  (let* ((review (plist-get held :review))
+         (key (plist-get review :key))
+         (result (niwa-propose-retry-review key))
+         (same (equal (plist-get review :digest) (plist-get result :digest))))
+    (pcase (plist-get result :status)
+      ('published (if same (progn (niwa-propose-assignment-published key result) nil) held))
+      ('ready (if-let* ((stop (and same (plist-get held :publication-stop))))
+                  (niwa-propose-assignment--publication-stop thread assignment held (car stop) t)
+                held))
+      ('stopped (niwa-propose-assignment--publication-stop thread assignment held (plist-get result :message)))
+      (_ held))))
+
 (defun niwa-propose-assignment--notice-held (notice cause)
   "Return NOTICE and CAUSE's exact (THREAD ASSIGNMENT HELD) or refuse."
   (let* ((thread (plist-get notice :thread))
@@ -218,9 +254,10 @@ predicate of the current record and section, evaluated before the CAS."
       ('ready
        (if (and (equal (plist-get review :digest) (plist-get result :digest))
                 (equal closure (plist-get held :closure)))
-           held
+           (niwa-propose-assignment--publication-stop thread assignment held nil)
          (niwa-propose-assignment--change
-          thread assignment held (plist-put (plist-put (copy-sequence held) :review result) :closure closure)
+          thread assignment held (plist-put (plist-put (plist-put (copy-sequence held) :review result)
+                                                     :publication-stop nil) :closure closure)
           (if closed "Source PR merged; proposal re-applied for fresh owner review."
             "Proposal inputs moved; fresh owner review required.") nil
           (lambda (current _section) (equal (plist-get record :state-at) (plist-get current :state-at))))))
@@ -232,7 +269,8 @@ predicate of the current record and section, evaluated before the CAS."
           (niwa-propose-assignment--discard thread assignment held "Proposal already included at the current start point."))
          ('needs-new-run
           (niwa-propose-assignment--change
-           thread assignment held (plist-put (plist-put (copy-sequence held) :review nil) :closure closure)
+           thread assignment held (plist-put (plist-put (plist-put (copy-sequence held) :review nil)
+                                                      :publication-stop nil) :closure closure)
            (plist-get result :message)))
          (_ (user-error "%s" (plist-get result :message))))
        nil))))
@@ -247,11 +285,12 @@ predicate of the current record and section, evaluated before the CAS."
     (unless (and review (niwa-propose-assignment--covered-p assignment (plist-get held :entries)
                                                            (niwa-workspace-schedule-event-assignments)))
       (user-error "The proposal no longer has a current assignment"))
-    ;; An existing intent can only be retried with that same approved review.
-    (unless (plist-get (plist-get section :publication) :pending)
-      (setq held (niwa-propose-assignment--refresh record assignment held)
-            review (plist-get held :review)))
-    (unless review (user-error "No proposal remains to review; refresh the notice list"))
+    (setq held (if (plist-get (plist-get section :publication) :pending)
+                   (niwa-propose-assignment--reconcile thread assignment held)
+                 (niwa-propose-assignment--refresh record assignment held))
+          review (plist-get held :review))
+    (unless (and review (not (niwa-propose-assignment--publication-blocked-p held)))
+      (user-error "No proposal is available to review; refresh the notice list"))
     (let* ((version (plist-get held :version))
            (key (plist-get review :key))
            (buffer (condition-case nil
@@ -269,6 +308,10 @@ predicate of the current record and section, evaluated before the CAS."
              (if (eq (plist-get result :status) 'published)
                  (niwa-propose-assignment-published key result)
                (unless (eq (plist-get result :reason) 'not-approved)
+                 (ignore-error user-error
+                   (niwa-propose-assignment--publication-stop
+                    thread assignment held
+                    (string-join (delq nil (list (plist-get result :message) (plist-get result :fix))) " ")))
                  (niwa-diagnostic-message (car assignment) "%s" (plist-get result :message)))))
            nil version)))
       buffer)))
@@ -285,19 +328,25 @@ predicate of the current record and section, evaluated before the CAS."
                (ends (not (niwa-propose-assignment--covered-p assignment (plist-get held :entries) assignments))))
           (condition-case err
               (progn
-                (cond ((when (and key (or (plist-get journal :pending)
-                                          (equal (plist-get review :digest)
-                                                 (plist-get (plist-get (plist-get journal :last) :proposal) :digest))))
-                         (let ((result (niwa-propose-reconcile key)))
-                           (when (eq 'published (plist-get result :status))
-                             (niwa-propose-assignment-published key result)
-                             t))))
+                (when (and key (or (plist-get journal :pending)
+                                   (equal (plist-get review :digest)
+                                          (plist-get (plist-get (plist-get journal :last) :proposal) :digest))))
+                  (setq held (niwa-propose-assignment--reconcile thread assignment held)))
+                (cond ((not held))
                       (ends (niwa-propose-assignment--discard
                              thread assignment held "Proposal ended: the assignment no longer covers this work."))
-                      ((and review (eq 'closed (plist-get record :state))
+                      ((and (eq 'closed (plist-get record :state))
                             (not (equal (plist-get record :state-at) (plist-get held :closure))))
-                       (when (plist-get journal :pending)
-                         (niwa-propose-assignment--discard-intent held))
+                       (if review
+                           (progn
+                             (when (plist-get journal :pending)
+                               (niwa-propose-assignment--discard-intent held))
+                             (niwa-propose-assignment--refresh record assignment held))
+                         (when (eq 'source-closed
+                                   (plist-get (niwa-propose-source-closure (plist-get held :input)) :reason))
+                           (niwa-propose-assignment--discard
+                            thread assignment held "Proposal ended: the source PR closed without merging."))))
+                      ((and (plist-get held :publication-stop) (not (plist-get journal :pending)))
                        (niwa-propose-assignment--refresh record assignment held))))
             ;; A failed forge read is not proof of closure or a failed write.
             (user-error nil)

@@ -9,6 +9,8 @@
 (require 'ert)
 (require 'niwa-propose-checks)
 (require 'niwa-propose-publisher)
+(require 'niwa-propose-review)
+(require 'helpers (file-name-concat (file-name-directory load-file-name) "helpers"))
 
 (require 'niwa-propose-publisher-test-support
          (expand-file-name "niwa-propose-publisher-test-support" (file-name-directory load-file-name)))
@@ -71,7 +73,7 @@
       (should-not (string-search (string #x202e) (plist-get review :body))))
     (niwa-propose-publisher-test--commit checkout "Oversize" "large" (make-string 40000 ?a))
     (let ((review (niwa-propose-review (niwa-propose-build input))))
-      (should (string-search "remote review limit" (plist-get review :blocked)))
+      (should (string-search "split the proposal" (plist-get review :blocked)))
       (should-not (string-search (make-string 1000 ?a) (plist-get review :body))))
     (niwa-propose-publisher-test--git checkout "rm" "large")
     (niwa-propose-publisher-test--commit checkout "Binary" "binary" "opaque\0data\n")
@@ -116,11 +118,51 @@
   (should (eq (plist-get proposal :status) 'ready))
   (niwa-propose-publish proposal (plist-get proposal :digest) #'always))
 
+(niwa-deftest niwa-propose-build nil
+  ,test
+  (test)
+  :doc "rejects a replaced private Git directory in both import and review"
+  (niwa-propose-publisher-test--with-forge
+    (setq input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream)
+          checkout (plist-get input :checkout))
+    (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+    (let* ((proposal (niwa-propose-build input))
+           (marker (file-name-concat checkout ".git"))
+           (original (file-name-concat checkout "original-git")))
+      (should (eq (plist-get proposal :status) 'ready))
+      (should-not (plist-get (niwa-propose-review proposal checkout) :blocked))
+      (rename-file marker original)
+      (copy-directory original marker nil nil t)
+      (should (eq 'local-state (plist-get (niwa-propose-build input) :reason)))
+      (should (plist-get (niwa-propose-review proposal checkout) :blocked))))
+  :doc "reapplies a first draft whose old start is pinned only in the workspace"
+  (niwa-propose-publisher-test--with-forge
+    (let* ((writer (file-name-concat root "writer"))
+           (old (niwa-propose-publisher-test--commit checkout "Old source" "old-source" "obsolete\n")))
+      (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
+      (niwa-propose-publisher-test--commit checkout "Draft" "result" "preserve me\n")
+      (niwa-propose-publisher-test--git root "clone" upstream writer)
+      (let ((new (niwa-propose-publisher-test--commit writer "New source" "new-source" "keep me\n")))
+        (niwa-propose-publisher-test--git writer "push" upstream "+HEAD:refs/pull/31/head")
+        (niwa-propose-publisher-test--git upstream "prune" "--expire=now")
+        (let ((default-directory (file-name-as-directory upstream)))
+          (should-not (zerop (call-process "git" nil nil nil "cat-file" "-e" old))))
+        (let* ((proposal (niwa-propose-build input))
+               (dir (plist-get proposal :git-dir))
+               (commit (plist-get proposal :commit)))
+          (should (eq 'ready (plist-get proposal :status)))
+          (should (equal new (plist-get proposal :start)))
+          (should (equal "base\nnew-source\nresult"
+                         (niwa-propose-publisher-test--git dir "ls-tree" "--name-only" commit))))))))
+
 (ert-deftest niwa-propose-publisher-stale-anchors-require-fresh-review ()
   (niwa-propose-publisher-test--with-forge
-    (let ((start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD")))
+    (progn
       (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
-      (setq input (append input (list :start start :source-pr 31)))
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
       (niwa-propose-publisher-test--commit checkout "Proposal" "result" "work\n")
       (let* ((stale (niwa-propose-build input))
              (writer (file-name-concat root "writer")))
@@ -145,10 +187,11 @@
 
 (ert-deftest niwa-propose-refresh-reapplies-the-pinned-change-after-source-merge ()
   (niwa-propose-publisher-test--with-forge
-    (let ((start (niwa-propose-publisher-test--commit checkout "Source" "source-only" "source\n"))
-          (writer (file-name-concat root "writer")))
+    (let ((writer (file-name-concat root "writer")))
+      (niwa-propose-publisher-test--commit checkout "Source" "source-only" "source\n")
       (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
-      (setq input (append input (list :start start :source-pr 31)))
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
       (niwa-propose-publisher-test--commit checkout "Proposed" "result" "reviewed\n")
       (let ((held (niwa-propose-build input)))
         (niwa-propose-publisher-test--commit checkout "Later" "result" "not reviewed\n")
@@ -174,7 +217,8 @@
   (niwa-propose-publisher-test--with-forge
     (let ((start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD")))
       (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
-      (setq input (append input (list :start start :source-pr 31)))
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
       (niwa-propose-publisher-test--commit checkout "Proposed" "result" "reviewed\n")
       (let ((held (niwa-propose-build input)))
         (dolist (case `((source-pr . "{\"source_state\":\"closed\",\"source_merged\":null}")
@@ -190,10 +234,10 @@
 
 (ert-deftest niwa-propose-refresh-reports-inclusion-conflict-and-unverified-merge ()
   (niwa-propose-publisher-test--with-forge
-    (let ((start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD"))
-          (writer (file-name-concat root "writer")))
+    (let ((writer (file-name-concat root "writer")))
       (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
-      (setq input (append input (list :start start :source-pr 31)))
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
       (niwa-propose-publisher-test--commit checkout "Proposed" "base" "reviewed\n")
       (let ((held (niwa-propose-build input)))
         (niwa-propose-publisher-test--git root "clone" upstream writer)
@@ -209,10 +253,10 @@
 
 (ert-deftest niwa-propose-publisher-refuses-source-closure-at-dispatch ()
   (niwa-propose-publisher-test--with-forge
-    (let ((start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD"))
-          (save (symbol-function 'niwa-propose-publisher--save)))
+    (let ((save (symbol-function 'niwa-propose-publisher--save)))
       (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
-      (setq input (append input (list :start start :source-pr 31)))
+      (setq input (niwa-propose-publisher-test--private input "github:owner/project/pull/31" upstream)
+            checkout (plist-get input :checkout))
       (niwa-propose-publisher-test--commit checkout "Proposed" "result" "reviewed\n")
       (let ((held (niwa-propose-build input)))
         (cl-letf (((symbol-function 'niwa-propose-publisher--save)
@@ -276,14 +320,14 @@
 (ert-deftest niwa-propose-publisher-startup-reports-saved-completion-after-crash ()
   (dolist (kind '(session assignment))
     (niwa-propose-publisher-test--with-forge
-      (let* ((thread "github:owner/project/issue/31")
+      (let* ((thread "github:owner/project/issues/31")
              (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
              (save (symbol-function 'niwa-propose-publisher--save))
              reports
              (niwa-propose-recovery-functions (list (lambda (key result) (push (cons key result) reports)))))
         (when (eq kind 'assignment)
-          (setq input (plist-put input :key (list 'assignment checkout "card1" thread))
-                input (plist-put input :start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD")))
+          (setq input (niwa-propose-publisher-test--private input thread upstream "card1")
+                checkout (plist-get input :checkout))
           (niwa-dispatcher-update-record thread (lambda (_) (list :version 1 :thread thread :state 'open))))
         (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
         (let ((proposal (niwa-propose-build input)))
@@ -340,10 +384,10 @@
 
 (ert-deftest niwa-propose-publisher-closed-assignment-pr-needs-new-entries-and-tree ()
   (niwa-propose-publisher-test--with-forge
-    (let* ((thread "github:owner/project/issue/31")
+    (let* ((thread "github:owner/project/issues/31")
            (niwa-dispatcher-inbox-directory (file-name-concat root "inbox")))
-      (setq input (plist-put input :key (list 'assignment checkout "card1" thread))
-            input (plist-put input :start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD")))
+      (setq input (niwa-propose-publisher-test--private input thread upstream "card1")
+            checkout (plist-get input :checkout))
       (niwa-dispatcher-update-record thread (lambda (_) (list :version 1 :thread thread :state 'open)))
       (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
       (let ((first (niwa-propose-build input)))
@@ -368,13 +412,13 @@
 
 (ert-deftest niwa-propose-publisher-dispatcher-keeps-unreconciled-write-after-card-removal ()
   (niwa-propose-publisher-test--with-forge
-    (let* ((thread "github:owner/project/issue/31")
+    (let* ((thread "github:owner/project/issues/31")
            (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
            (save (symbol-function 'niwa-propose-publisher--save)))
       (require 'niwa-workspace-schedule)
       (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
-      (setq input (plist-put input :key (list 'assignment checkout "card1" thread))
-            input (plist-put input :start (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD")))
+      (setq input (niwa-propose-publisher-test--private input thread upstream "card1")
+            checkout (plist-get input :checkout))
       (niwa-dispatcher-update-record thread (lambda (_) (list :version 1 :thread thread :state 'open)))
       (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
       (let ((proposal (niwa-propose-build input)))

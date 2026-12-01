@@ -13,12 +13,12 @@
 (require 'niwa-utilities)
 (require 'niwa-tool-registry)
 
-;; `niwa-propose-checkout'
-(autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
-(declare-function niwa-propose-checkout-alternates "niwa-propose-checkout" (source))
-
 ;; `niwa-dispatcher'
 (defvar niwa-dispatcher-inbox-directory)
+
+;; `niwa-propose-checkout'
+(declare-function niwa-propose-checkout-alternates "niwa-propose-checkout" (source))
+(autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
 
 ;; `niwa-system'
 (defvar niwa-memory-dirs)

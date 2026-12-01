@@ -30,25 +30,31 @@
 (require 'niwa-session-test-support
          (expand-file-name "niwa-session-test-support" (file-name-directory load-file-name)))
 
-(defconst niwa-propose-assignment-test--thread "github:owner/project/pull/31")
-(defconst niwa-propose-assignment-test--event
-  (expand-file-name "../gateway/testdata/contract/entry-v1.json" (file-name-directory load-file-name)))
+(defvar niwa-propose-assignment-test--thread "github:owner/project/pull/31")
+(defconst niwa-propose-assignment-test--issue "github:owner/project/issues/31")
+(defconst niwa-propose-assignment-test--fixtures
+  (expand-file-name "../gateway/testdata/contract" (file-name-directory load-file-name)))
 
 (defun niwa-propose-assignment-test--send (id &optional kind)
   "Write the gateway fixture into the inbox with ID and optional KIND."
   (with-temp-buffer
-    (insert-file-contents niwa-propose-assignment-test--event)
-    (let ((event (json-parse-buffer)))
-      (puthash "id" id event)
-      (puthash "repo" "owner/project" event)
-      (puthash "thread" niwa-propose-assignment-test--thread event)
-      (puthash "url" "https://github.com/owner/project/pull/31" event)
-      (when kind
-        (puthash "kinds" (vector kind) event)
-        (puthash "published_at" "2026-12-01T12:05:00Z" event))
-      (write-region (json-serialize event) nil
-                    (file-name-concat niwa-dispatcher-inbox-directory "new" (concat id ".json"))
-                    nil 'silent))))
+    (let* ((thread niwa-propose-assignment-test--thread)
+           (issue (equal thread niwa-propose-assignment-test--issue))
+           (url (concat "https://github.com/" (string-remove-prefix "github:" thread)))
+           (fixture (if issue "comment-v1.json" "entry-v1.json")))
+      (insert-file-contents (file-name-concat niwa-propose-assignment-test--fixtures fixture))
+      (let ((event (json-parse-buffer)))
+        (puthash "id" id event)
+        (puthash "repo" "owner/project" event)
+        (puthash "thread" thread event)
+        (puthash "url" (if issue (concat url "#issuecomment-1") url) event)
+        (when issue (puthash "parent" url (gethash "snapshot" event)))
+        (when kind
+          (puthash "kinds" (vector kind) event)
+          (puthash "published_at" "2026-12-01T12:05:00Z" event))
+        (write-region (json-serialize event) nil
+                      (file-name-concat niwa-dispatcher-inbox-directory "new" (concat id ".json"))
+                      nil 'silent)))))
 
 (defun niwa-propose-assignment-test--record ()
   "Read the work record for the forge thread."
@@ -83,13 +89,12 @@
   (with-current-buffer (niwa-propose-assignment-test--buffer fsm)
     (when edit
       (niwa-propose-publisher-test--commit default-directory "Assignment edit" "result" edit))
-    (let* ((tool (niwa-tool-get "Propose"))
-           (invoke (gptel-tool-function (niwa-tool-gptel-tool tool)))
-           answer)
-      (funcall invoke (lambda (value) (setq answer value)) "Fix result" body)
-      (niwa-test--await 5 "Propose tool did not answer" answer)
-      (gptel--fsm-transition fsm 'DONE)
-      answer)))
+    (let ((call (list :name "Propose" :id "propose-1" :args (list :title "Fix result" :body body)
+                      :result nil)))
+      (setf (gptel-fsm-info fsm) (plist-put (gptel-fsm-info fsm) :tool-use (list call)))
+      (gptel--fsm-transition fsm 'TOOL)
+      (niwa-test--await 5 "Propose tool did not answer" (plist-get call :result))
+      (plist-get call :result))))
 
 (defmacro niwa-propose-assignment-test--with-run (ceiling &rest body)
   "Exercise BODY with inbox, forge, workspace and stubbed model at CEILING."
@@ -115,13 +120,15 @@
             (niwa-tool--registry (make-hash-table :test #'equal))
             (gptel-use-curl t)
             (workspace (niwa-workspace-schedule-workspace checkout))
+            (issue (equal niwa-propose-assignment-test--thread niwa-propose-assignment-test--issue))
             requests)
        (unwind-protect
            (progn
              (let* ((default-directory (file-name-as-directory checkout))
                     (probe (niwa-sandbox-read-restriction-probe checkout)))
                (unless (plist-get probe :available) (ert-skip (plist-get probe :reason))))
-             (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
+             (unless issue
+               (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head"))
              (niwa-propose-publisher-test--git
               checkout "config" (concat "url." upstream ".insteadOf") "https://github.com/owner/project.git")
              (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
@@ -135,7 +142,9 @@
                                 :policy '(:model-provider "assignment-test:assignment-model"
                                           :reasoning-effort nil :permission-mode full-auto)
                                 :event (list :source "github" :repositories ["owner/project"]
-                                             :kinds ["pr_opened"] :senders ["dependabot"]
+                                             :kinds (if issue ["comment"] ["pr_opened"])
+                                             :senders (if issue ["42"] ["dependabot"])
+                                             :handle (and issue "@agent")
                                              :ceiling ,ceiling)))
                ,@body))
          (dolist (fsm requests)
@@ -168,7 +177,8 @@
                     (should (string-search "pending owner review"
                                            (niwa-propose-assignment-test--propose fsm body edit)))
                     (niwa-test--await 5 "assignment slot was not released"
-                      (not (plist-get (niwa-propose-assignment-test--record) :run)))))
+                      (not (plist-get (niwa-propose-assignment-test--record) :run)))
+                    (should (eq 'DONE (gptel-fsm-state fsm)))))
         (let ((first (run "proposal-first" 1)))
           (propose first "Original body" "first\n")
           (let* ((held (niwa-propose-assignment-test--held))
@@ -227,6 +237,25 @@
           (should (equal published (niwa-propose-publisher-test--git fork "show-ref")))
           (should (equal (niwa-propose-publisher-test--read writes) "POST /repos/owner/project/pulls\n"))))))))
 
+(niwa-deftest niwa-dispatcher-scan/proposal-issue-comment
+  (:doc "A gateway issue comment triggers a pending proposal against the repository default branch" :quiet t)
+  (let ((niwa-propose-assignment-test--thread niwa-propose-assignment-test--issue))
+    (niwa-propose-assignment-test--with-run "propose"
+      (niwa-propose-assignment-test--send "issue-comment")
+      (niwa-dispatcher-scan)
+      (should (= (length requests) 1))
+      (should (equal (plist-get (plist-get (niwa-propose-assignment-test--record) :run) :entries)
+                     '("issue-comment")))
+      (should (string-search "pending owner review"
+                             (niwa-propose-assignment-test--propose (car requests) "Fix the issue" "fixed\n")))
+      (let* ((review (plist-get (niwa-propose-assignment-test--held) :review))
+             (notice (niwa-propose-assignment-test--notice checkout)))
+        (should (equal (nth 3 (plist-get review :key)) niwa-propose-assignment-test--issue))
+        (should-not (plist-get review :source-pr))
+        (should (equal (plist-get review :start) (niwa-propose-publisher-test--git upstream "rev-parse" "HEAD")))
+        (should (memq 'publish (niwa-notice-cause-actions (niwa-propose-assignment-test--cause notice))))
+        (should-not (file-exists-p (file-name-concat root "writes")))))))
+
 (niwa-deftest niwa-dispatcher-scan/proposal-report-refusal
   (:doc "the report ceiling cannot retain or publish a proposal" :quiet t)
   (niwa-propose-assignment-test--with-run "report"
@@ -241,7 +270,7 @@
     (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))))
 
 (niwa-deftest niwa-dispatcher-scan/proposal-retention
-  (:doc "Pause and idle age keep pending work; a confirmed unmerged closure ends it" :quiet t)
+  (:doc "Pause and idle age keep pending work; a confirmed unmerged closure ends even a conflict" :quiet t)
   (niwa-propose-assignment-test--with-run "propose"
     (niwa-propose-assignment-test--send "proposal-retained")
     (niwa-dispatcher-scan)
@@ -253,6 +282,15 @@
       (niwa-workspace-schedule-update workspace id (lambda (job) (plist-put job :status 'paused)))
       (niwa-dispatcher-scan)
       (should (equal (plist-get before :version) (plist-get (niwa-propose-assignment-test--held) :version)))
+      (let ((notice (niwa-propose-assignment-test--notice checkout))
+            (writer (file-name-concat root "source-writer")))
+        (niwa-propose-publisher-test--git root "clone" upstream writer)
+        (niwa-propose-publisher-test--commit writer "Moved source" "result" "theirs\n")
+        (niwa-propose-publisher-test--git writer "push" upstream "HEAD:refs/pull/31/head")
+        (should-error (niwa-propose-assignment-test--act 'publish notice) :type 'user-error)
+        (let ((cause (niwa-propose-assignment-test--cause (niwa-propose-assignment-test--notice checkout))))
+          (should (memq 'start (niwa-notice-cause-actions cause))))
+        (should-not (plist-get (niwa-propose-assignment-test--held) :review)))
       (niwa-propose-assignment-test--send "proposal-closed" "pr_closed")
       ;; The entry alone is not proof of a close or merge outcome.
       (niwa-dispatcher-scan)
@@ -266,6 +304,39 @@
                                     (plist-get notice :causes)))
                         (niwa-notice-store-list checkout)))
       (should-not (file-exists-p (file-name-concat root "writes"))))))
+
+(niwa-deftest niwa-dispatcher-scan/proposal-stopped-notice
+  (:doc "A foreign ref stops publication until it can be safely reconciled" :quiet t)
+  (niwa-propose-assignment-test--with-run "propose"
+    (niwa-propose-assignment-test--send "proposal-stopped")
+    (niwa-dispatcher-scan)
+    (let ((fsm (car requests)))
+      (niwa-propose-assignment-test--propose fsm "Do not overwrite" "mine\n")
+      (with-current-buffer (niwa-propose-assignment-test--buffer fsm)
+        (niwa-pq-test--with-view-here view
+          (niwa-propose-assignment-test--act 'publish (niwa-propose-assignment-test--notice checkout))
+          (let* ((review (plist-get (niwa-propose-assignment-test--held) :review))
+                 (ref (concat "refs/heads/" (plist-get review :branch))))
+            (niwa-propose-publisher-test--git fork "update-ref" ref "refs/heads/main")
+            (niwa-test--with-captured-diagnostics nil
+              (niwa-pq-test--answer-captured (niwa-pq-test--card view) 'allow-once)
+              (niwa-test--await 5 "publication did not stop"
+                (string-search "nothing was overwritten" niwa-test--captured)))
+            (let* ((notice (niwa-propose-assignment-test--notice checkout))
+                   (cause (niwa-propose-assignment-test--cause notice)))
+              (should (string-search "nothing was overwritten" (plist-get cause :text)))
+              (should-not (memq 'publish (niwa-notice-cause-actions cause)))
+              (should-not (memq 'discard (niwa-notice-cause-actions cause)))
+              (should-error (niwa-propose-assignment-test--act 'publish notice) :type 'user-error))
+            (niwa-dispatcher-scan)
+            (should (plist-get (plist-get (cdar (plist-get (niwa-propose-assignment-test--record) :assignments))
+                                          :publication) :pending))
+            (niwa-propose-publisher-test--git fork "update-ref" "-d" ref)
+            (niwa-dispatcher-scan)
+            (let ((cause (niwa-propose-assignment-test--cause (niwa-propose-assignment-test--notice checkout))))
+              (should (memq 'publish (niwa-notice-cause-actions cause)))
+              (should (memq 'discard (niwa-notice-cause-actions cause))))
+            (should-not (file-exists-p (file-name-concat root "writes")))))))))
 
 (niwa-deftest niwa-dispatcher-scan/proposal-merge-conflict
   (:doc "A verified source merge with conflicting changes replaces review with Start" :quiet t)

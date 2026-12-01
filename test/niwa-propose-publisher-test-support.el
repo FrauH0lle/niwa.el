@@ -8,6 +8,7 @@
 (require 'cl-lib)
 (require 'ert)
 (require 'niwa-propose-checks)
+(require 'niwa-propose-checkout)
 (require 'niwa-propose-publisher)
 
 (defconst niwa-propose-publisher-test--forge
@@ -38,6 +39,20 @@
   (niwa-propose-publisher-test--git repo "-c" "user.email=fixture@example.org" "-c" "user.name=Fixture"
                                     "commit" "-m" message)
   (niwa-propose-publisher-test--git repo "rev-parse" "HEAD"))
+
+(defun niwa-propose-publisher-test--private (input thread upstream &optional assignment)
+  "Set up INPUT's private checkout from THREAD and local UPSTREAM.
+With ASSIGNMENT, use it for the assignment key instead of a session key."
+  (let* ((key (plist-get input :key))
+         (workspace (nth 1 key))
+         (id (nth 2 key)))
+    (niwa-propose-publisher-test--git
+     workspace "config" (format "url.%s.insteadOf" upstream) "https://github.com/owner/project.git")
+    (let ((source (niwa-propose-checkout-prepare workspace thread id assignment)))
+      (append (list :key (if assignment (list 'assignment workspace assignment thread) key)
+                    :checkout (plist-get source :checkout) :start (plist-get source :start)
+                    :source-pr (plist-get source :source-pr) :thread thread)
+              input))))
 
 (defmacro niwa-propose-publisher-test--with-forge (&rest body)
   "Run BODY with a fixture forge, bound to ROOT, CHECKOUT, FORK and INPUT."

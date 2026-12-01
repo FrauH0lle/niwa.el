@@ -393,6 +393,7 @@ CHECKOUT-P records the assignment's ownership of a private checkout."
           (lambda (record)
             (let ((section (cdr (assoc key (plist-get record :assignments)))))
               (if (and (not (plist-get record :run))
+                       (not (member key (plist-get record :pending-checkouts)))
                        (not (niwa-dispatcher--thread-held-p record))
                        (niwa-dispatcher--section-runnable-p section started-at)
                        (equal queued-at (niwa-dispatcher--waiting-since section)))

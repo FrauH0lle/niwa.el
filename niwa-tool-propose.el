@@ -5,6 +5,7 @@
 
 ;;; Code:
 
+(require 'niwa-engine)
 (require 'niwa-permission-queue)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
@@ -18,8 +19,11 @@
 (autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
 ;; `niwa-propose-publisher'
 (autoload 'niwa-propose-build "niwa-propose-publisher")
+(autoload 'niwa-propose-discard-publication "niwa-propose-publisher")
 (autoload 'niwa-propose-publish "niwa-propose-publisher")
 (autoload 'niwa-propose-checkout-tip "niwa-propose-publisher")
+(autoload 'niwa-propose-publication-unresolved-p "niwa-propose-publisher")
+(autoload 'niwa-propose-retry-review "niwa-propose-publisher")
 (autoload 'niwa-propose-unpin "niwa-propose-publisher")
 ;; `niwa-propose-review'
 (autoload 'niwa-propose-review "niwa-propose-review")
@@ -52,12 +56,13 @@ Model arguments never set these fields.")
     (unless (equal (plist-get current :commit) (plist-get proposal :commit))
       (niwa-propose-unpin proposal))))
 
-(defun niwa-propose-request-review (proposal authorize callback &optional checkout version)
+(defun niwa-propose-request-review (proposal authorize callback &optional checkout version recovery)
   "Queue owner-only review of ready PROPOSAL in the current root session.
 Use AUTHORIZE as the host predicate for each write.  Call CALLBACK with a
 publisher result or a stopped result for denial, feedback or cancellation.
 Optional CHECKOUT discloses excluded changes for a session proposal.
-VERSION is the held assignment proposal's notice key."
+VERSION is the held assignment proposal's notice key.  RECOVERY offers to
+retry or discard an already journaled owner proposal."
   (let* ((buffer (current-buffer))
          (session niwa--session)
          (request niwa--current-request)
@@ -73,13 +78,15 @@ VERSION is the held assignment proposal's notice key."
      (list :kind 'proposal :tool-name "Propose" :origin "/root"
            :owner-only t :approval-blocked blocked
            :replace-key (and checkout (plist-get proposal :key))
-           :card-body-kind "diff" :card-text (plist-get review :body)
+           :card-body-kind "diff" :card-text
+           (concat (when recovery "Earlier proposal: approve to retry it, or deny to discard its saved intent.\n\n")
+                   (plist-get review :body))
            :data-buffer (current-buffer) :workspace (niwa-session-workspace session)
            :request request :request-id (and request (niwa-request-id request))
            :callback
            (lambda (outcome)
-             (if (and (eq outcome 'allow-once) (not blocked))
-                 (progn
+             (cond
+              ((and (eq outcome 'allow-once) (not blocked))
                    (when (and checkout (buffer-live-p buffer))
                      (with-current-buffer buffer (setq niwa-tool-propose--busy 'publishing)))
                    ;; Neither an interactive key nor a guest frame waits on GitHub.
@@ -90,6 +97,16 @@ VERSION is the held assignment proposal's notice key."
                                          (if version (niwa-propose-publish proposal digest authorize version)
                                            (niwa-propose-publish proposal digest authorize))
                                        (when checkout (niwa-tool-propose--release proposal buffer)))))))
+              ((and recovery (eq outcome 'deny-once))
+               (when checkout (niwa-tool-propose--release proposal buffer))
+               (run-at-time
+                0 nil (lambda ()
+                        (let ((result (niwa-propose-discard-publication (plist-get proposal :key) digest)))
+                          (funcall callback
+                                   (if (eq (plist-get result :status) 'discarded)
+                                       (list :status 'pending :message "Earlier proposal discarded. Call Propose again to build a new one.")
+                                     result))))))
+              (t
                (when checkout (niwa-tool-propose--release proposal buffer))
                (funcall callback
                         (list :status 'stopped :reason 'not-approved
@@ -99,7 +116,7 @@ VERSION is the held assignment proposal's notice key."
                                     ((eq outcome 'aborted) "Proposal review cancelled.")
                                     ((eq (car-safe outcome) 'feedback)
                                      (format "Owner declined: %s" (cdr outcome)))
-                                    (t "Owner declined publication.")))))))
+                                    (t "Owner declined publication."))))))))
      session)))
 
 (defun niwa-tool-propose--input (session args)
@@ -140,7 +157,9 @@ VERSION is the held assignment proposal's notice key."
   (pcase (plist-get result :status)
     ('published (list :result (plist-get result :url)))
     ('pending (list :result (plist-get result :message)))
-    (_ (list :status 'error :result (concat "Error: " (plist-get result :message))))))
+    (_ (list :status 'error :result
+             (string-join (delq nil (list (concat "Error: " (plist-get result :message))
+                                          (plist-get result :fix))) " ")))))
 
 (defun niwa-tool-propose--render (name _args result _render-data)
   "Render NAME's pending RESULT or a link to the published PR."
@@ -163,9 +182,15 @@ VERSION is the held assignment proposal's notice key."
         (progn
           (niwa-session-artifacts-assert-mutation-authority session buffer)
           (if-let* ((run (niwa-workspace-schedule-active-run)) ((plist-get run :thread)))
-              (funcall callback (niwa-tool-propose--result (niwa-propose-assignment-hold run session args)))
+              (let ((result (niwa-propose-assignment-hold run session args)))
+                (when (or (eq 'pending (plist-get result :status))
+                          (eq 'needs-new-run (plist-get result :reason)))
+                  (niwa-turn-end-at-boundary (niwa-engine-owner request) 'assignment-proposal-held))
+                (funcall callback (niwa-tool-propose--result result)))
             (let* ((input (niwa-tool-propose--input session args))
                  (checkout (plist-get input :checkout))
+                 (key (plist-get input :key))
+                 (recovery (niwa-propose-publication-unresolved-p key))
                  (epoch (niwa-session-ownership-epoch session))
                  (finish (lambda (result) (funcall callback (niwa-tool-propose--result result))))
                  (authorize
@@ -179,12 +204,13 @@ VERSION is the held assignment proposal's notice key."
                                 (condition-case nil
                                     (and (equal input (niwa-tool-propose--input session args))
                                          (equal (plist-get proposal :checkout-tip)
-                                                (niwa-propose-checkout-tip checkout)))
+                                                (niwa-propose-checkout-tip
+                                                 checkout (and (plist-get proposal :restricted) key))))
                                   (error nil)))))))
-                 (proposal (niwa-propose-build input)))
+                 (proposal (if recovery (niwa-propose-retry-review key) (niwa-propose-build input))))
             (if (eq 'ready (plist-get proposal :status))
-                (if (funcall authorize proposal)
-                    (niwa-propose-request-review proposal authorize finish checkout)
+                (if (or recovery (funcall authorize proposal))
+                    (niwa-propose-request-review proposal authorize finish checkout nil recovery)
                   (niwa-tool-propose--release proposal buffer)
                   (funcall finish '(:status stopped :message "Proposal inputs changed; call Propose again.")))
               (funcall finish proposal)))))

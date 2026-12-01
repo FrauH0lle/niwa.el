@@ -162,15 +162,21 @@ AUTHOR-NAME and AUTHOR-EMAIL are the verified host author settings."
                    (equal (gethash "pull_request_creation_policy" upstream "all") "all"))
         (niwa-propose--refuse 'pr-policy "The upstream does not allow pull requests from non-collaborators."
                               "Choose an upstream that accepts external fork pull requests."))
-      (let* ((private (gethash "private" upstream))
-             (owner (gethash "owner" upstream)))
-        (unless (or (eq private :false)
-                    (and (eq private t) (member "repo" scopes) (hash-table-p owner)
-                         (equal (gethash "type" owner) "Organization")
-                         (eq (gethash "allow_forking" upstream) t)
-                         (eq (gethash "pull" permissions) t)))
-          (niwa-propose--refuse 'fork-policy "GitHub did not confirm a forkable upstream."
-                                "Use a public repository or a readable organization repository with forking enabled.")))
+      (let ((private (gethash "private" upstream))
+            (owner (gethash "owner" upstream)))
+        (when (and (eq private t) (hash-table-p owner)
+                   (equal (gethash "type" owner) "Organization")
+                   (eq (gethash "allow_forking" upstream) t)
+                   (eq (gethash "pull" permissions) t))
+          (niwa-propose--refuse 'private-scope "Private organization proposals need broader credentials than the current policy permits."
+                                "Use report-only until you explicitly choose a private-repository credential policy."))
+        (unless (eq private :false)
+          (niwa-propose--refuse 'fork-policy "GitHub did not confirm a forkable public upstream."
+                                "Use a public repository that accepts fork pull requests.")))
+      (unless (and (member "public_repo" scopes)
+                   (seq-every-p (lambda (scope) (member scope '("public_repo" "workflow"))) scopes))
+        (niwa-propose--refuse 'token-scope "The agent token exceeds the public repository credential policy."
+                              "Replace it with a classic token using public_repo, not repo."))
       ;; shortcut: same-name forks only, add an explicit owner mapping if renamed forks are needed.
       (let* ((expected (concat agent "/" (file-name-nondirectory canonical)))
              (response (niwa-propose--read-github (concat "/repos/" expected) token))

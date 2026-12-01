@@ -10,11 +10,10 @@ creates a fork or changes repository settings.
 1. Create a dedicated GitHub machine user. Do not give it push, maintain, or
    admin rights through a collaborator role, team, or organization default.
 2. As the machine user, create a **classic** personal access token with an
-   expiry and `public_repo` scope. Leave `workflow` off unless you explicitly
-   want the agent to be able to push workflow-file changes. A private
-   organization repository requires an approved classic token with `repo`
-   scope, read access, and forking permitted by both the organization and
-   repository. Private personal repositories are not supported.
+   expiry and `public_repo` scope. Do not grant the broader `repo` scope.
+   Private organization assignments stay at `report` until the owner
+   explicitly chooses a credential policy for private repositories. Private
+   personal repositories are not supported.
 3. Fork the upstream directly into the agent account, keeping the repository
    name. Niwa checks the fork's owner, immediate parent, and push access.
 4. Put the token in a local, file-backed Emacs `auth-source` entry, preferably
@@ -49,16 +48,14 @@ creates a fork or changes repository settings.
 
 | Authenticated REST read | Evidence |
 |---|---|
-| `GET /user` | The token identifies the configured login and has the repository scope. |
-| `GET /repos/{owner}/{repo}` | The caller's `permissions.push` and `permissions.admin` are explicitly false. A non-public upstream also needs an organization owner, `permissions.pull`, and `allow_forking: true`. |
+| `GET /user` | The token identifies the configured login and has `public_repo`, not `repo`. |
+| `GET /repos/{owner}/{repo}` | The upstream is public, and the caller's `permissions.push` and `permissions.admin` are explicitly false. |
 | `GET /repos/{agent}/{repo}` | The agent owns and can push to the fork, and the fork's immediate `parent` matches the upstream. |
 
 The [repository read endpoint](https://docs.github.com/en/rest/repos/repos#get-a-repository)
 provides this caller permission evidence without the privileged
-`/collaborators/{username}/permission` lookup. The private fork check uses the
-repository's `allow_forking` field together with the agent's existing fork;
-it does not require the agent to read the organization's admin settings. If
-the API omits required evidence or the token cannot see the repository,
+`/collaborators/{username}/permission` lookup. If the API omits required
+evidence or the token cannot see the repository,
 preflight refuses and returns a setup action. Readiness is a point-in-time
 check, not proof GitHub will accept a particular push or pull request.
 
@@ -88,7 +85,8 @@ launch attempt pauses it and records one notice with the failing check.
 ## Review a proposal from an assignment
 
 When a run has a current `propose` mandate, `Propose` holds its committed
-change on the host. The run can finish while the proposal awaits you.
+change on the host and frees the run slot without waiting for another model
+response.
 Choose **Publish** in owner notices to open the review card. Opening it does
 not publish: only approving the exact diff, PR text, and destination does.
 **Discard proposal** removes the pending change without publishing it.
@@ -98,5 +96,7 @@ paused. A newer proposal on the same thread replaces it and invalidates the
 old card. A source PR closed without merging ends the proposal. When the
 source PR merges into the target, Niwa re-applies just the held change; it
 offers fresh review, reports that the change is already included, or offers
-**Start** if the changes conflict. If an earlier forge write is unconfirmed,
-Niwa keeps the record rather than overwriting or repeating the write.
+**Start** if the changes conflict. A stopped publication explains why in the
+notice. Publish becomes available again only if Niwa verifies that retrying
+is safe. If an earlier forge write is unconfirmed, Niwa keeps the record
+rather than overwriting or repeating the write.

@@ -23,6 +23,45 @@
 (defconst niwa-tool-propose-test--acp-peer
   (expand-file-name "fixtures/acp-agent.py" (file-name-directory load-file-name)))
 
+(niwa-deftest niwa-tool-propose--handle nil
+  ,test
+  (test)
+  :doc "reconciles an earlier rejected source-session proposal before retry or discard"
+  (dolist (accept '(t nil))
+    (niwa-propose-publisher-test--with-forge
+      (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+             (private (plist-get input :checkout))
+             (workspace (niwa-workspace--create :root checkout))
+             (session (niwa-session-create "proposal" workspace private "abc"))
+             (hook (file-name-concat fork "hooks/pre-receive")))
+        (setf (niwa-session-source-text-p session) t)
+        (niwa-propose-publisher-test--commit private "Change" "result" "reviewed\n")
+        (niwa-propose-publisher-test--write hook "#!/bin/sh\nexit 1\n")
+        (set-file-modes hook #o700)
+        (niwa-pq-test--with-session-view session view
+          (let ((invoke (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose"))))
+                first second)
+            (funcall invoke (lambda (value) (setq first value)) "Original title" "Original body")
+            (niwa-pq-test--press (niwa-pq-test--card view) "RET")
+            (niwa-test--await 5 "Initial rejection did not settle" first)
+            (should (string-prefix-p "Error:" first))
+            (should (niwa-propose-publication-unresolved-p (plist-get input :key)))
+            (delete-file hook)
+            (funcall invoke (lambda (value) (setq second value)) "New title" "New body")
+            (let* ((card (niwa-pq-test--card view)) (contents (plist-get card :text)))
+              (should (string-search "Earlier proposal" contents))
+              (should (string-search "Original title" contents))
+              (should-not (string-search "New title" contents))
+              (should-not second)
+              (should-not (file-exists-p (file-name-concat root "writes")))
+              (niwa-pq-test--press card (if accept "RET" "d")))
+            (niwa-test--await 5 "Reconciliation did not settle" second)
+            (should-not (niwa-propose-publication-unresolved-p (plist-get input :key)))
+            (if accept
+                (should (string-prefix-p "https://github.com/owner/project/pull/" second))
+              (should (string-search "discarded" second))
+              (should-not (file-exists-p (file-name-concat root "writes"))))))))))
+
 (ert-deftest niwa-tool-propose-owner-publishes-in-full-auto ()
   (niwa-propose-publisher-test--with-forge
     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
@@ -194,8 +233,8 @@
           (should (equal [(("id" . 0) ("label" . "Deny") ("role" . "deny"))]
                          (plist-get frame :options)))
           (should (eq t (plist-get frame :allowFeedback)))
-          (should (string-search "diff exceeds the remote review limit" (plist-get frame :notice)))
-          (should (string-search "full review in Emacs" (plist-get frame :notice)))
+          (should (string-search "diff exceeds the review limit" (plist-get frame :notice)))
+          (should (string-search "split the proposal" (plist-get frame :notice)))
           (should-not (string-search "allow once" (plist-get card :text)))
           (niwa-pq-test--press card "d")
           (should (string-prefix-p "Error:" answer))

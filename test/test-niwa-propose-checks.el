@@ -83,16 +83,20 @@
                        :fork "Agent/Project" :default-branch "main" :agent-login "Agent"
                        :agent-id 42 :author-name "An Owner"
                        :author-email "123+owner@users.noreply.github.com")))))
-  :doc "accepts a readable private organization repository with forking allowed"
+  :doc "requires an owner credential decision even for a forkable private organization repository"
   (niwa-propose-test--with-github
       `(("/user" 200 "{\"login\":\"Agent\",\"id\":42}" "X-OAuth-Scopes: repo")
         ("/repos/owner/project" 200 ,niwa-propose-test--org))
-    (should (plist-get (niwa-propose-check "owner/project") :ok)))
+    (let ((result (niwa-propose-check "owner/project")))
+      (should (eq (plist-get result :reason) 'private-scope))
+      (should (string-search "report-only" (plist-get result :fix)))))
   :doc "names the failed evidence and provides a setup action without exposing the token"
   (dolist (case `((wrong-token-owner ("/user" 200 "{\"login\":\"Owner\",\"id\":19}"))
                   (token-rejected ("/user" 401 "expired"))
                   (token-scope ("/user" 200 "{\"login\":\"Agent\",\"id\":42}"
                                 "X-OAuth-Scopes: read:user"))
+                  (token-scope ("/user" 200 "{\"login\":\"Agent\",\"id\":42}"
+                                "X-OAuth-Scopes: repo, public_repo, workflow"))
                   (identity-unavailable ("/user" nil nil))
                   (upstream-unavailable ("/repos/owner/project" 301 "redirect"))
                   (upstream-permissions ("/repos/owner/project" 200
