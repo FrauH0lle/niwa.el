@@ -251,8 +251,8 @@ the test PAT. The model and forge socket directories must be disjoint; grant
 the Niwa host access to both, but **never mount the forge socket or its
 directory in a run or ACP box**. The heartbeat advertises `broker.forge_socket`
 and `broker.routes.forge.{up,key_configured,app_configured}`. App credentials
-are not supported in this slice. Start with `-test-mode`; C's publisher still
-uses its existing path.
+are configured separately from the propose PAT. Start with `-test-mode`;
+C's publisher still uses its existing path.
 
 The host sends `POST /v1/forge/operations` over the forge socket with one
 `X-Niwa-Run` header. Publish a fresh [forge grant](testdata/contract/forge-grant-v1.json)
@@ -308,3 +308,49 @@ means none was recorded. The approved remote SHA means `done`. The lease SHA
 to land. Anything else is `outcome_unknown` and holds further writes on the
 thread. Recovery never sends another push. The Git response reports only the
 broker's conclusion, not raw upstream diagnostics.
+
+### GitHub App setup and readiness
+
+For niwa-host deployment, create a private GitHub App (webhook inactive) and
+install it only on the selected repositories. Approve permission changes on
+the installation after editing the App. Do not add the App to any ruleset
+(including organization or enterprise rules) or branch protection bypass list.
+
+| Target operation | Repository permissions requested for its token |
+| --- | --- |
+| `merge` | Contents: write; Pull requests: read; Administration: read |
+| `dispatch` | Actions: write; Contents: read; Administration: read |
+
+Give the App only the permissions needed for the operation types the host
+will use. GitHub adds Metadata: read. Administration read is for inspecting
+protection; the broker does not request Administration write. Generate the
+private key in the App settings. On the host, install the downloaded RSA PEM
+as mode `0600`, readable only by the gateway user, in the gateway-only
+credential volume. Mount the volume read-only into the gateway, not into
+Emacs, the viewer, or a run. Configure `broker.isolation` as `container` or
+`separate_user` and verify that the Emacs user cannot read the key. Set
+`broker.forge.app_id` to the numeric App ID and `broker.forge.app_key_file` to
+the absolute path inside the gateway. Never put the PEM in the config, flags,
+or environment. With no propose routes, omit `pat_file` and list the App's
+repositories with empty policy objects, e.g. `"repositories":{"owner/project":{}}`.
+
+For a card check, use `POST /v1/forge/app-check` on the same host-only socket
+with `{"repository":"owner/project","kind":"merge"}` (or `"dispatch"`).
+Use one `X-Niwa-Run` header for a live forge-only grant scoped to that
+repository and target kind. A `200 {"ready":true}` confirms installation,
+operation permissions and no observed bypass. `409` reports a configuration
+refusal (install the App, grant the named permission, or remove the bypass);
+`503` reports checks that could not be completed. These use the same JSON
+error envelope as the other broker routes. The check is not write approval
+and publishes no operation receipt. `app_configured` only reports that the
+gateway loaded a key; it does not mean the repository is ready.
+
+The gateway signs a short-lived App JWT for installation lookup and minting,
+then uses a fresh, one-repository token to inspect bypasses. It verifies both
+inherited and repository rulesets and legacy branch protection rules, including
+wildcard rules. Missing or truncated bypass evidence fails closed. It revokes
+the token even when the check fails or the caller disconnects. If the gateway
+dies or loses the mint response before it learns the token, GitHub's one-hour
+expiration is the backstop. The key, JWT and tokens are never returned or
+persisted by the broker. The forge listener still requires `-test-mode` and a
+loopback upstream; no merge or dispatch write is enabled here.

@@ -230,8 +230,8 @@ func (b *broker) heartbeat() *brokerHeartbeat {
 		Routes: map[string]brokerRouteStatus{"model": {Up: !b.spending.failed, KeyConfigured: true}}}
 	if b.forge != nil {
 		status.ForgeSocket = b.config.Forge.Socket
-		appConfigured := false
-		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: true, AppConfigured: &appConfigured}
+		appConfigured := b.forge.app != nil
+		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: b.forge.pat != "", AppConfigured: &appConfigured}
 	}
 	return status
 }

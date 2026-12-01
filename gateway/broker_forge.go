@@ -32,6 +32,8 @@ var (
 type forgeConfig struct {
 	Socket       string                     `json:"socket"`
 	PATFile      string                     `json:"pat_file"`
+	AppID        int64                      `json:"app_id"`
+	AppKeyFile   string                     `json:"app_key_file"`
 	TestUpstream string                     `json:"test_upstream"`
 	Repositories map[string]forgeRepository `json:"repositories"`
 }
@@ -47,6 +49,7 @@ type forgeRepository struct {
 type forgeBroker struct {
 	broker    *broker
 	pat       string
+	app       *forgeApp
 	client    http.Client
 	ledger    string
 	receipts  string
@@ -62,15 +65,24 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	dir := filepath.Dir(c.Socket)
 	modelDir, err := resolveInbox(filepath.Dir(b.config.Socket))
 	forgeDir, dirErr := resolveInbox(dir)
-	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.PATFile) || err != nil || dirErr != nil ||
+	if !filepath.IsAbs(c.Socket) || err != nil || dirErr != nil ||
 		pathInside(modelDir, forgeDir) || pathInside(forgeDir, modelDir) || !brokerOwnedDir(dir, 0022) {
 		return nil, nil, errors.New("forge requires absolute paths and a protected socket directory separate from the model socket")
 	}
 	if len(c.Repositories) == 0 {
 		return nil, nil, errors.New("forge requires a static repository policy")
 	}
+	hasApp := c.AppID != 0 || c.AppKeyFile != ""
+	needsPAT := false
 	for repo, p := range c.Repositories {
-		if !validRepository(repo) || repo != strings.ToLower(repo) || !validRepository(p.Fork) ||
+		if !validRepository(repo) || repo != strings.ToLower(repo) {
+			return nil, nil, errors.New("invalid forge repository policy")
+		}
+		if len(p.Operations) == 0 && hasApp {
+			continue
+		}
+		needsPAT = true
+		if !validRepository(p.Fork) ||
 			strings.EqualFold(repo, p.Fork) || p.AgentID <= 0 || p.Base == "" || len(p.Branches) == 0 ||
 			len(p.Operations) == 0 || slices.ContainsFunc(p.Operations, func(kind string) bool {
 			return kind != forgeKind && kind != forgePush
@@ -83,16 +95,31 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 			}
 		}
 	}
-	pat, err := readBrokerCredential(c.PATFile, "forge PAT", shared...)
-	if err != nil {
-		return nil, nil, err
+	var pat string
+	if needsPAT || c.PATFile != "" {
+		if !filepath.IsAbs(c.PATFile) {
+			return nil, nil, errors.New("forge propose operations require an absolute pat_file path")
+		}
+		pat, err = readBrokerCredential(c.PATFile, "forge PAT", shared...)
+		if err != nil {
+			return nil, nil, err
+		}
+		if pat == b.key || strings.Contains(c.Socket, pat) || strings.Contains(b.config.Socket, pat) ||
+			strings.IndexFunc(pat, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
+			return nil, nil, errors.New("invalid or shared broker credential material")
+		}
 	}
-	if pat == b.key || strings.Contains(c.Socket, pat) || strings.Contains(b.config.Socket, pat) ||
-		strings.Contains(c.Socket, b.key) || strings.IndexFunc(pat, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
+	if strings.Contains(c.Socket, b.key) {
 		return nil, nil, errors.New("invalid or shared broker credential material")
 	}
 	f := &forgeBroker{broker: b, pat: pat, client: *b.client,
 		ledger: filepath.Join(inbox, ".gateway"), receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
+	if hasApp {
+		f.app, err = loadForgeApp(c, b, shared)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	f.client.Timeout = 10 * time.Second
 	if err := os.MkdirAll(f.receipts, 0750); err != nil || !brokerOwnedDir(f.receipts, 0022) {
 		return nil, nil, errors.New("forge receipts require a protected gateway-owned directory")
@@ -230,6 +257,10 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if f.servePush(w, r) {
 		return
 	}
+	if r.Method == http.MethodPost && r.RequestURI == forgeAppCheckRoute {
+		f.serveAppCheck(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || r.RequestURI != forgeRoute {
 		modelError(w, 403, "permission_error", "forge route not allowed")
 		return
@@ -262,7 +293,7 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *forgeBroker) operationContent(o forgeOperation) ([]byte, bool) {
 	content, _ := json.Marshal(o)
-	return content, len(content) <= forgeLimit && !bytes.Contains(content, jsonStringContents(f.pat)) &&
+	return content, len(content) <= forgeLimit && (f.pat == "" || !bytes.Contains(content, jsonStringContents(f.pat))) &&
 		!bytes.Contains(content, jsonStringContents(f.broker.key))
 }
 
@@ -300,12 +331,16 @@ type forgePRRef struct {
 }
 
 func (f *forgeBroker) upstream(ctx context.Context, o forgeOperation, method string, body []byte) (*http.Response, error) {
-	u := fmt.Sprintf("%s/repos/%s/pulls/%d", f.broker.config.Forge.TestUpstream, o.Repository, o.PullRequest)
+	return f.github(ctx, f.pat, method, fmt.Sprintf("/repos/%s/pulls/%d", o.Repository, o.PullRequest), body)
+}
+
+func (f *forgeBroker) github(ctx context.Context, token, method, path string, body []byte) (*http.Response, error) {
+	u := f.broker.config.Forge.TestUpstream + path
 	r, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	r.Header.Set("Authorization", "Bearer "+f.pat)
+	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Accept", "application/vnd.github+json")
 	r.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if body != nil {
