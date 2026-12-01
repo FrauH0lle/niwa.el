@@ -201,7 +201,8 @@
   (test)
   :doc "a schedule run durably notifies without sending its owner notice to a writable guest"
   (let* ((process-environment (copy-sequence process-environment))
-         (root (file-name-as-directory (expand-file-name "project"))))
+         (root (file-name-as-directory (expand-file-name "project")))
+         run-id)
     (setenv "XDG_STATE_HOME" (expand-file-name "state"))
     (make-directory root)
     (let ((default-directory root))
@@ -213,6 +214,7 @@
                (subs (make-hash-table :test #'equal)) controls)
           (setq-local niwa-workspace-schedule--run-active t
                       niwa-workspace-schedule-run run)
+          (setq run-id (plist-get run :session-id))
           (let ((file (file-name-concat root ".niwa/schedules/s-000001/runs/1000000.eld")))
             (make-directory (file-name-directory file) t)
             (write-region (prin1-to-string run) nil file))
@@ -232,6 +234,7 @@
       (should (= (length stored) 1))
       (should-not (plist-get (car stored) :thread))
       (should (eq (plist-get cause :kind) 'notify))
+      (should (equal (plist-get (plist-get cause :action) :session-id) run-id))
       (should (equal (plist-get cause :text) "CI is red")))))
 
 (niwa-deftest niwa-tool-notify/thread ()

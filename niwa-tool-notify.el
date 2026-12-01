@@ -63,6 +63,7 @@
          (key (format "notify:%s:%s" run-id call-id)))
     (niwa-notice-store-add (niwa-workspace-root (niwa-session-workspace session))
                            'notify text key :thread (plist-get run :thread)
+                           :action (list :session-id run-id)
                            :push t :run-id run-id)))
 
 (defun niwa-tool-notify--handle (args)
