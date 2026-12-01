@@ -325,6 +325,18 @@ When nil, full links are capped at prompting and interrupting."
   :type 'boolean
   :group 'niwa)
 
+(defun niwa-collaboration--remote-answerable-p (remote owner)
+  "Return non-nil if a writable guest can answer REMOTE.
+OWNER is non-nil for the owner tier.  Feedback alone is not an answer."
+  (and niwa-collaboration-remote-interactions
+       (pcase (plist-get remote :audience)
+         ('nil t)
+         ('owner owner))
+       (or (functionp (plist-get remote :answer))
+           (functionp (plist-get remote :cancel))
+           (and (plist-get remote :options)
+                (or owner (not (plist-get remote :options-owner-only)))))))
+
 (defconst niwa-collaboration--publish-delay 0.1)
 (defconst niwa-collaboration--publish-cost-factor 4
   "Coalesced publication waits at least this many times the last publish.

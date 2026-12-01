@@ -117,6 +117,10 @@
 (defvar niwa-dispatcher-lobby-changed-hook)
 (defvar niwa-dispatcher-lobby-snapshot)
 
+;; `niwa-interaction-prompt'
+(declare-function niwa--prompt--data-buffer "niwa-interaction-prompt" (&optional buffer))
+(defvar niwa-interaction-prompt-first-announced-hook)
+
 ;; `niwa-schedule'
 (declare-function niwa-schedule-format-time "niwa-schedule" (seconds))
 (declare-function niwa-schedule-job-run-time "niwa-schedule" (job))
@@ -327,15 +331,48 @@ cannot be written is reported, since the lobby itself is unaffected."
   (maphash (lambda (_root lobby) (niwa-collaboration-lobby--wake-owner-devices lobby))
            niwa-collaboration-lobby--lobbies))
 
-(defun niwa-collaboration-lobby--wake-owner-devices (lobby)
-  "Request a content-free wake to LOBBY's owner devices once it can send."
-  (let (ids)
+(defun niwa-collaboration-lobby--owner-push-targets (lobby)
+  "Return LOBBY's verified owner targets as (guest-id . endpoint) pairs."
+  (let (targets)
     (when-let* ((subscriptions (plist-get lobby :push-guests)))
       (maphash (lambda (id subscription)
-                 (when (eq t (plist-get subscription :owner)) (push id ids)))
+                 (let ((endpoint (plist-get subscription :endpoint)))
+                   (when (and (eq t (plist-get subscription :owner))
+                              (not (rassoc endpoint targets)))
+                     (push (cons id endpoint) targets))))
                subscriptions))
+    targets))
+
+(defun niwa-collaboration-lobby--wake-owner-devices (lobby)
+  "Request a content-free wake to LOBBY's owner devices once it can send."
+  (let ((ids (mapcar #'car (niwa-collaboration-lobby--owner-push-targets lobby))))
     (plist-put lobby :owner-wake-pending
                (and ids (not (niwa-collaboration--push-guests lobby ids))))))
+
+(defun niwa-collaboration-lobby--push-card (workspace)
+  "Wake verified owners in WORKSPACE's lobby; return their ids and endpoints."
+  (when-let* ((niwa-collaboration-remote-interactions)
+              (workspace)
+              (lobby (niwa-collaboration-lobby--find workspace))
+              (targets (niwa-collaboration-lobby--owner-push-targets lobby))
+              (ids (mapcar #'car targets))
+              ((niwa-collaboration--push-guests lobby ids)))
+    (append ids (mapcar #'cdr targets))))
+
+(defun niwa-collaboration-lobby--wake-prompt (overlay)
+  "Wake the lobby of a new, remotely answerable prompt OVERLAY."
+  (when-let* (((not (overlay-get overlay 'niwa-permission-queued)))
+              ((> (hash-table-count niwa-collaboration-lobby--lobbies) 0))
+              ((niwa-collaboration--remote-answerable-p
+                (overlay-get overlay 'niwa--remote) t))
+              (buffer (overlay-buffer overlay))
+              (data (niwa--prompt--data-buffer buffer))
+              (session (buffer-local-value 'niwa--session data)))
+    (overlay-put overlay 'niwa-lobby-woken
+                 (niwa-collaboration-lobby--push-card (niwa-session-workspace session)))))
+
+(add-hook 'niwa-interaction-prompt-first-announced-hook
+          #'niwa-collaboration-lobby--wake-prompt)
 
 (defun niwa-collaboration-lobby-restore ()
   "Restart the lobbies that were running when Emacs last exited.

@@ -695,6 +695,7 @@ workspace approval would store."
           (niwa-queue--entry-metadata-put entry :displayed t)
           (niwa-permission-queue--log 'permission-displayed entry))
         (overlay-put ov 'niwa-permission-prompt t)
+        (overlay-put ov 'niwa-permission-queued (and entry t))
         (overlay-put ov 'niwa-lobby-woken
                      (niwa-queue--entry-metadata-get entry :lobby-woken))
         (overlay-put ov 'niwa-permission-suppress-allow-session

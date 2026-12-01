@@ -637,16 +637,17 @@ guest sees one card updated in place instead of an accumulating pile."
         (unless existing-id
           ;; Waking a guest for a decision it is not shown is noise, so
           ;; the push follows the same audience the frame did.
-          (if (plist-get remote :audience)
-              (niwa-collaboration--push-guests
-               room (delq nil
-                          (mapcar (lambda (peer)
-                                    (plist-get
-                                     (niwa-collaboration--guest room peer)
-                                     :guest-id))
-                                  peers)))
-            (niwa-collaboration--push-writable-guests
-             room (overlay-get overlay 'niwa-lobby-woken))))))))
+          (let ((already-woken (overlay-get overlay 'niwa-lobby-woken)))
+            (if (plist-get remote :audience)
+                (niwa-collaboration--push-guests
+                 room (cl-loop for peer in peers
+                               for id = (plist-get (niwa-collaboration--guest room peer) :guest-id)
+                               for subs = (plist-get room :push-guests)
+                               when (and id (not (niwa-collaboration--push-already-woken-p
+                                                  id (and subs (gethash id subs))
+                                                  already-woken)))
+                               collect id))
+              (niwa-collaboration--push-writable-guests room already-woken))))))))
 
 (defun niwa-collaboration--on-prompt-settled (overlay)
   "Dismiss OVERLAY's ui-request from every guest surface.
@@ -990,13 +991,18 @@ subscription."
      (plist-get room :transport)
      (list :t "push" :guestIds (vconcat guest-ids)))))
 
+(defun niwa-collaboration--push-already-woken-p (id subscription already-woken)
+  "Return non-nil if ID or SUBSCRIPTION's endpoint is in ALREADY-WOKEN."
+  (or (member id already-woken)
+      (member (plist-get subscription :endpoint) already-woken)))
+
 (defun niwa-collaboration--push-writable-guests (room &optional already-woken)
   "Wake writable subscribers of ROOM not in ALREADY-WOKEN's ids or endpoints."
   (let (guest-ids)
     (maphash (lambda (guest-id subscription)
                (when (and (plist-get subscription :writable)
-                          (not (member guest-id already-woken))
-                          (not (member (plist-get subscription :endpoint) already-woken)))
+                          (not (niwa-collaboration--push-already-woken-p
+                                guest-id subscription already-woken)))
                  (push guest-id guest-ids)))
              (plist-get room :push-guests))
     (niwa-collaboration--push-guests room guest-ids)))
@@ -1043,9 +1049,8 @@ Return the lobby guest ids and endpoints selected for a wake."
     woken))
 
 (defun niwa-collaboration-push-notice (owner kind)
-  "For KIND, wake writable subscribers of the session or workspace OWNER.
-Permission cards reach room guests on display, not on admission."
-  (let* ((room (and (niwa-session-p owner) (not (eq kind 'permission))
+  "For KIND, wake writable subscribers of the session or workspace OWNER."
+  (let* ((room (and (niwa-session-p owner)
                     (niwa-collaboration--room-for-session owner)))
          (woken (niwa-collaboration--push-audience owner room kind)))
     (when room

@@ -44,6 +44,10 @@
 (autoload 'niwa-collaboration-retire-permission-requests
   "niwa-collaboration-guest")
 
+;; `niwa-collaboration-lobby'
+(declare-function niwa-collaboration-lobby--push-card
+                  "niwa-collaboration-lobby" (workspace))
+
 ;; `niwa-permission-mode'
 (declare-function niwa-permission-mode-effective
                   "niwa-permission-mode"
@@ -702,9 +706,12 @@ ENTRY plist keys:
                 (niwa-permission-queue--store-waiting-notice entry session))
                (t (niwa-permission-queue--ensure-armed session)
                   (unless (plist-get entry :owner-only)
-                    (when-let* ((woken (niwa-notify session 'permission
-                                                  (map-delete (copy-sequence entry) :callback))))
-                      (niwa-queue--entry-metadata-put entry :lobby-woken woken)))))
+                    (niwa-notify session 'permission
+                                 (map-delete (copy-sequence entry) :callback) t))
+                  (when-let* (((fboundp 'niwa-collaboration-lobby--push-card))
+                              (woken (niwa-collaboration-lobby--push-card
+                                      (niwa-session-workspace session))))
+                    (niwa-queue--entry-metadata-put entry :lobby-woken woken))))
               ;; Re-render the head so its pending count includes new siblings.
               (niwa-permission-queue-redraw session)))
           (error

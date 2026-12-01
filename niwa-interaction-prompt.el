@@ -63,11 +63,17 @@ plist:
              JSON-safe alists with current answers
   :answer    function receiving the complete answer list atomically")
 
+(defvar niwa-interaction-prompt-first-announced-hook nil
+  "Run with a prompt OVERLAY on its first announcement, before display hooks.")
+
 (defvar niwa-interaction-prompt-settled-hook nil
   "Run with a prompt OVERLAY after it settled through any path.")
 
 (defun niwa--prompt-announce (overlay)
-  "Run the creation hook for prompt OVERLAY."
+  "Run the announcement hooks for prompt OVERLAY."
+  (unless (overlay-get overlay 'niwa--prompt-announced)
+    (overlay-put overlay 'niwa--prompt-announced t)
+    (run-hook-with-args 'niwa-interaction-prompt-first-announced-hook overlay))
   (run-hook-with-args 'niwa-interaction-prompt-created-hook overlay))
 
 (defvar-local niwa--prompt-canceller-registered-for nil

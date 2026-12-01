@@ -2264,14 +2264,23 @@ links, so a view link's lobby bell shows that message and asks for no
 browser permission.
 
 For workspace-wide notifications, open the lobby with a **full or owner**
-link and turn on its bell. The lobby
-wakes for admitted permission cards, `Notify`, and terminal Goals from any
-session in that workspace, even an unshared one. A user-started turn also
-wakes the lobby on completion if the session is shared.
-The wake carries no text and does not grant access to the session or its card.
-When the same browser subscribes in both the session and its lobby, the host
-selects one Push registration for a notice. Other room interactions, such as
-an owner-only new-session request, retain their original audience.
+link and turn on its bell. Both tiers wake for `Notify` and terminal Goals
+from any session in that workspace, and for user-started turns finishing
+in shared sessions.
+
+A newly raised permission, Ask, plan, patch, approval, or Propose card
+wakes the workspace's verified **owner** lobby subscribers if the owner
+can answer it from the phone, even when the session is unshared. Full-link
+and older, unverified lobby subscriptions do not get these wakes. An owner
+using an older registration can turn the bell off and back on from the
+owner link to verify it. Emacs-only prompts and cards with nothing to
+answer do not wake the lobby. Redraws and reconnects do not resend the wake.
+When a browser is subscribed to both rooms, the lobby gets the card wake
+and the host excludes that browser from the session's wake for the same
+card. Tapping the notification opens the lobby, not the session. The wake
+carries no text and does not grant access to the session or its card.
+Other room interactions, such as an owner-only new-session request, retain
+their original audience.
 
 Notification preferences and Push subscriptions are owned per room, with the
 subscriptions separated by service-worker registration scopes derived locally

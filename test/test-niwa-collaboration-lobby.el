@@ -1629,6 +1629,46 @@ The list of stopped transports is bound to `stopped'."
       (should (equal controls '((:t "push-subscribe" :peer 0 :guestId "browser-a"
                                  :endpoint "https://push.test/new" :active :json-false)))))))
 
+(niwa-deftest niwa-collaboration-lobby/push-waiting-cards
+  (:doc "new actionable cards wake the verified lobby owner once, even without a session room")
+  (niwa-collaboration-lobby-test--with-relay
+    (hello 1 "owner-phone" 'owner)
+    (send 1 '(:t "push-subscribe" :endpoint "https://push.test/owner"))
+    (hello 2 "full-phone" 'full)
+    (send 2 '(:t "push-subscribe" :endpoint "https://push.test/full" :owner t))
+    (puthash "legacy-phone" '(:endpoint "https://push.test/legacy" :writable t)
+             (plist-get lobby :push-guests))
+    (with-temp-buffer
+      (setq-local niwa--session (niwa-session-create "Phone request" workspace))
+      (let ((niwa-collaboration-remote-interactions t))
+        (dolist (remote '((:body "Ask" :answer ignore)
+                          (:body "Plan" :options ((approve . "Approve"))
+                           :options-owner-only t)
+                          (:body "Patch" :body-kind "diff"
+                           :options ((approve . "Apply")))
+                          (:body "Propose" :audience owner
+                           :options ((deny . "Deny")))))
+          (setq controls nil)
+          (let ((overlay (make-overlay (point-min) (point-min))))
+            (overlay-put overlay 'niwa--remote remote)
+            (niwa--prompt-announce overlay)
+            (niwa--prompt-announce overlay)
+            (should (equal controls '((:t "push" :guestIds ["owner-phone"]))))))
+        (setq controls nil)
+        (dolist (remote '(nil (:body "Applying patch") (:feedback t)
+                          (:audience unknown :options ((approve . "Approve")))))
+          (let ((overlay (make-overlay (point-min) (point-min))))
+            (overlay-put overlay 'niwa--remote remote)
+            (niwa--prompt-announce overlay)))
+        (let ((niwa-collaboration-remote-interactions nil)
+              (overlay (make-overlay (point-min) (point-min))))
+          (overlay-put overlay 'niwa--remote '(:options ((approve . "Approve"))))
+          (niwa--prompt-announce overlay))
+        (funcall (plist-get callbacks :on-state) 'down)
+        (funcall (plist-get callbacks :on-state) 'open)
+        (should-not (seq-find (lambda (frame) (equal (plist-get frame :t) "push"))
+                              controls))))))
+
 (niwa-deftest niwa-collaboration-lobby/push-owner-notice
   ()
   ,test

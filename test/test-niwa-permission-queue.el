@@ -1589,7 +1589,7 @@
 (niwa-deftest niwa-permission-queue--lobby-wake ()
   ,test
   (test)
-  :doc "admission wakes the lobby; later display wakes only remaining room devices"
+  :doc "admission wakes verified owners; later owner-only display wakes only remaining room devices"
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
       (let* ((session (niwa-skills-test--make-session "wake" niwa-user-dir))
@@ -1600,22 +1600,31 @@
              (lobby-subs (make-hash-table :test #'equal))
              (room-subs (make-hash-table :test #'equal)) controls)
         (setq-local niwa--session session)
-        (puthash "phone" '(:writable t :endpoint "lobby-phone") lobby-subs)
+        (puthash "phone" '(:writable t :owner t :endpoint "lobby-phone") lobby-subs)
+        (puthash "legacy" '(:writable t :endpoint "lobby-legacy") lobby-subs)
+        (puthash "full" '(:writable t :owner nil :endpoint "lobby-full") lobby-subs)
         (puthash niwa-user-dir (list :push-guests lobby-subs :transport 'lobby
                                         :guests (make-hash-table)) niwa-collaboration-lobby--lobbies)
         (cl-letf (((symbol-function 'niwa-collaboration--transport-control)
-                   (lambda (transport frame) (push (cons transport frame) controls))))
-          (dotimes (_ 2)
+                   (lambda (transport frame) (push (cons transport frame) controls)))
+                  ((symbol-function 'niwa-collaboration--transport-send) #'ignore))
+          (dolist (owner-only '(nil t))
             (niwa-permission-request
-             (list :kind 'generic :tool-name "Read" :origin "/root" :callback #'ignore) session))
+             (list :kind 'generic :tool-name "Read" :origin "/root"
+                   :owner-only owner-only :callback #'ignore) session))
           (should (equal controls (make-list 2 '(lobby :t "push" :guestIds ["phone"]))))
           ;; Share the session after admission; the old lobby is no longer available.
           (clrhash niwa-collaboration-lobby--lobbies)
           (puthash "phone" '(:writable t :endpoint "room-phone") room-subs)
+          (puthash "phone-alias" '(:writable t :endpoint "lobby-phone") room-subs)
           (puthash "tablet" '(:writable t :endpoint "room-tablet") room-subs)
-          (puthash data-buf (list :data-buffer data-buf :session session :push-guests room-subs
-                                  :guests (make-hash-table) :ui-requests (make-hash-table)
-                                  :transport 'room) niwa-collaboration--rooms)
+          (let ((guests (make-hash-table)))
+            (puthash 1 '(:writable t :owner t :guest-id "phone") guests)
+            (puthash 2 '(:writable t :owner t :guest-id "tablet") guests)
+            (puthash 3 '(:writable t :owner t :guest-id "phone-alias") guests)
+            (puthash data-buf (list :data-buffer data-buf :session session :push-guests room-subs
+                                    :guests guests :ui-requests (make-hash-table)
+                                    :transport 'room) niwa-collaboration--rooms))
           (setq controls nil)
           (with-current-buffer view-buf
             (niwa--prompt--settle (car (hash-table-values niwa-view--interaction-overlays))
