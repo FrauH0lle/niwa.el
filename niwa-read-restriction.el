@@ -153,5 +153,33 @@ APPROVAL-SOURCE comes from the trusted card handler, never tool input."
     (error "Only the owner lift card can clear an interactive read restriction"))
   (setf (niwa-session-source-text-p session) nil))
 
+(defun niwa-read-restriction-check-path (path policy)
+  "Return canonical PATH if it is readable under POLICY, or refuse it.
+POLICY is the result of `niwa-read-restriction-paths'."
+  (let ((canonical (and (stringp path) (not (file-remote-p path))
+                        (niwa-read-restriction--path (expand-file-name path))))
+        (opaque (or (plist-get policy :opaque-roots)
+                    (list (plist-get policy :workspace-state)))))
+    (unless (and canonical
+                 (not (cl-some (lambda (deny) (niwa-read-restriction--under-p canonical deny))
+                               (plist-get policy :denials)))
+                 (cl-some (lambda (root)
+                            (and (niwa-read-restriction--under-p canonical root)
+                                 (cl-every (lambda (state)
+                                             (or (not (niwa-read-restriction--under-p canonical state))
+                                                 (and (not (equal root state))
+                                                      (niwa-read-restriction--under-p root state))))
+                                           opaque)))
+                          (plist-get policy :roots)))
+      (error "Restricted read boundary: path is outside the readable scope"))
+    canonical))
+
+(defun niwa-read-restriction-tool-covered-p (call-name)
+  "Return non-nil if CALL-NAME is covered in a restricted session.
+CALL-NAME is the unambiguous name from `niwa-tool-call-name'."
+  (member call-name '("Read" "Grep" "Glob" "Bash" "Notify"
+                      "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
+                      "ToolCall" "ToolSearch")))
+
 (provide 'niwa-read-restriction)
 ;;; niwa-read-restriction.el ends here

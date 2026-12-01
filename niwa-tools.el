@@ -291,6 +291,9 @@ tool handlers and ToolSearch can determine
 which context (session vs agent invocation) owns the current tool
 call.  Nil outside tool dispatch.")
 
+(declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction" (call-name))
+(autoload 'niwa-read-restriction-tool-covered-p "niwa-read-restriction")
+
 (defun niwa-tools--unknown-tool-result (ctx name)
   "Return repair guidance for unknown native tool NAME in CTX."
   (format "Error: %s %s. Use ToolSearch(query=%S) for its contract, then ToolCall(expression) to invoke it."
@@ -320,26 +323,34 @@ call.  Nil outside tool dispatch.")
                    (equal name gptel--ersatz-json-tool))))))
 
 (defun niwa-tools--settle-unknown-tool-calls (fsm)
-  "Convert unresolved unknown tool-use entries in FSM into errors."
+  "Settle uncovered restricted calls and unresolved unknown calls in FSM."
   (when-let* ((info (gptel-fsm-info fsm)))
-    (let ((ctx (niwa-tools--context-for fsm))
-          (tools (plist-get info :tools)))
+    (let* ((ctx (niwa-tools--context-for fsm))
+           (session (if (niwa-agent-invocation-p ctx)
+                        (niwa-agent-invocation-parent-session ctx)
+                      ctx))
+           (restricted (and session (niwa-session-source-text-p session)))
+           (tools (plist-get info :tools)))
       (dolist (tool-call (plist-get info :tool-use))
-        (when (niwa-tools--unknown-tool-call-p tool-call tools)
-          (let ((name (plist-get tool-call :name)))
-            (gptel--process-tool-call
-             fsm
-             (niwa-tools--synthetic-unknown-tool name)
-             tool-call
-             (niwa-tools--unknown-tool-result ctx name))))))))
+        (let* ((name (plist-get tool-call :name))
+               (provider (and restricted (not (plist-get tool-call :result))
+                              (cl-find name tools :key #'gptel-tool-name :test #'equal))))
+          (cond
+           ((and provider
+                 (not (when-let* ((tool (niwa-tool-for-gptel provider)))
+                        (niwa-read-restriction-tool-covered-p (niwa-tool-call-name tool)))))
+            (gptel--process-tool-call fsm provider tool-call
+                                     (format "Error: Restricted read boundary: %s has no policy mapping" name)))
+           ((niwa-tools--unknown-tool-call-p tool-call tools)
+            (gptel--process-tool-call fsm (niwa-tools--synthetic-unknown-tool name) tool-call
+                                     (niwa-tools--unknown-tool-result ctx name)))))))))
 
 (defun niwa-tools--handle-tool-use-advice (orig-fun fsm)
   "Dyn-bind `niwa-tools--current-engine' around ORIG-FUN.
 Used as an `:around' advice on `gptel--handle-tool-use' so that tool
 handlers (via the pipeline) can recover the FSM that triggered them
-without threading it through every call site.  Settle unknown tool calls
-before ORIG-FUN so niwa can preserve specialist guidance before
-gptel's generic unknown-tool fallback consumes those calls."
+without threading it through every call site.  Settle uncovered and unknown
+calls before ORIG-FUN can invoke a raw provider tool or give generic guidance."
   (let ((niwa-tools--current-engine fsm))
     (niwa-tools--settle-unknown-tool-calls fsm)
     (funcall orig-fun fsm)))

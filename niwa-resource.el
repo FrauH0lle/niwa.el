@@ -117,6 +117,12 @@
 (declare-function niwa-pipeline-handler-resumable "niwa-pipeline" (function))
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
 
+;; `niwa-read-restriction'
+(declare-function niwa-read-restriction-check-path "niwa-read-restriction" (path policy))
+(declare-function niwa-read-restriction-paths "niwa-read-restriction" (session))
+(autoload 'niwa-read-restriction-check-path "niwa-read-restriction")
+(autoload 'niwa-read-restriction-paths "niwa-read-restriction")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-segment-number
                   "niwa-session-artifacts" (logical))
@@ -148,6 +154,7 @@
 (declare-function niwa-session-root-buffer "niwa-structs" (cl-x) t)
 (declare-function niwa-session-save-path "niwa-structs" (cl-x) t)
 (declare-function niwa-session-skills "niwa-structs" (cl-x) t)
+(declare-function niwa-session-source-text-p "niwa-structs" (cl-x) t)
 (declare-function niwa-session-attached-artifacts "niwa-structs" (cl-x) t)
 (declare-function niwa-session-workspace "niwa-structs" (cl-x) t)
 (declare-function niwa-workspace-root "niwa-structs" (cl-x) t)
@@ -157,9 +164,11 @@
 ;; `niwa-system'
 (declare-function niwa-system--memory-content "niwa-system"
                   (&optional workspace))
+(declare-function niwa-system--memory-root-content "niwa-system" (root))
 (declare-function niwa-system--memory-roots "niwa-system"
                   (&optional workspace))
 (autoload 'niwa-system--memory-content "niwa-system")
+(autoload 'niwa-system--memory-root-content "niwa-system")
 (autoload 'niwa-system--memory-roots "niwa-system")
 
 ;; `niwa-utilities'
@@ -847,14 +856,14 @@ or permission callback sees a target."
       ;; refuses symlinks, so a legitimately linked root resolves here.
       (niwa-file-truename path))))
 
-(defun niwa-resource--file-list (root &optional scheme)
+(defun niwa-resource--file-list (root &optional scheme policy)
   "Return regular files beneath ROOT in deterministic relative order.
 
 Directory traversal never follows symlinks.  Paths whose final target is
 outside ROOT are discarded as well, covering symlinked files reported by the
 directory walker.  Pending execution spools are private until execution
 yield makes them public under `executions/'; the installed documentation
-listing includes only Markdown files."
+listing includes only Markdown files.  With POLICY, prune unreadable paths."
   (let ((root (and root (file-name-as-directory (expand-file-name root)))))
     (if (or (null root)
             (not (file-directory-p root))
@@ -864,7 +873,9 @@ listing includes only Markdown files."
        (delete-dups (delq nil
              (mapcar
               (lambda (path)
-                (when (and (file-regular-p path)
+                (when (and (or (not policy)
+                               (ignore-errors (niwa-read-restriction-check-path path policy)))
+                           (file-regular-p path)
                            (niwa-resource-within-root-p path root))
                   (let ((relative (niwa-resource--canonical-relative
                                    path root)))
@@ -876,7 +887,10 @@ listing includes only Markdown files."
                                (member "executions" (file-name-split relative)))
                           (niwa-execution-spool-logical-name relative)
                         relative)))))
-              (directory-files-recursively root "." nil nil nil))))
+              (directory-files-recursively
+               root "." nil
+               (when policy
+                 (lambda (path) (ignore-errors (niwa-read-restriction-check-path path policy))))))))
        #'string-lessp))))
 
 (defun niwa-resource--logical-address (scheme components)
@@ -884,9 +898,9 @@ listing includes only Markdown files."
   (concat (symbol-name scheme) "://"
           (niwa-resource--canonical-components components)))
 
-(defun niwa-resource--directory-list-result (scheme root)
-  "Return a logical listing for directory-backed SCHEME ROOT."
-  (let ((entries (niwa-resource--file-list root scheme)))
+(defun niwa-resource--directory-list-result (scheme root policy)
+  "Return a logical listing for SCHEME ROOT filtered by optional POLICY."
+  (let ((entries (niwa-resource--file-list root scheme policy)))
     (if entries
         (string-join
          (mapcar (lambda (entry)
@@ -1521,25 +1535,39 @@ context.  Other retained agents and their activity remain untouched."
            "\n"))
       "No discoverable skills")))
 
-(defun niwa-resource--memory-search-roots (context session)
-  "Return exact helper roots for the configured memory union.
+(defun niwa-resource--memory-search-roots (roots)
+  "Return exact helper roots for the configured memory ROOTS.
 
 Configured roots whose directory does not exist are excluded, matching
 the union index read, which already tolerates missing roots."
-  (let ((roots (niwa-resource--memory-roots context session)))
-    (mapcar
-     (lambda (root)
-       (list :path (plist-get root :dir)
-             :address-prefix
-             (concat "memory://"
-                     (niwa-resource--memory-root-address-key root roots))
-             :label (plist-get root :label)))
-     (cl-remove-if-not
-      (lambda (root) (file-directory-p (plist-get root :dir)))
-      roots))))
+  (cl-loop for root in roots
+           when (file-directory-p (plist-get root :dir))
+           collect (list :path (plist-get root :dir)
+                         :address-prefix (concat "memory://"
+                                                 (niwa-resource--memory-root-address-key root roots))
+                         :label (plist-get root :label))))
 
-(defun niwa-resource--execute-logical (data options)
-  "Execute virtual resource DATA using OPTIONS and return text."
+(defun niwa-resource--restricted-memory-content (roots policy)
+  "Read permitted indexes from ROOTS under POLICY."
+  (let ((sections
+         (cl-loop for root in roots
+                  for file = (plist-get root :file)
+                  for checked = (ignore-errors (niwa-read-restriction-check-path file policy))
+                  when (and (equal file checked) (file-regular-p checked))
+                  collect (condition-case nil
+                              (niwa-system--memory-root-content
+                               (list :file checked :label (plist-get root :label)
+                                     :dir (concat "memory://"
+                                                  (niwa-resource--memory-root-address-key root roots))))
+                            (file-error
+                             (signal 'niwa-resource-unavailable
+                                     '("Memory index could not be read")))))))
+    (if-let* ((sections (delq nil sections)))
+        (string-join sections "\n\n")
+      "Your memory indexes are currently empty.")))
+
+(defun niwa-resource--execute-logical (data options policy)
+  "Execute virtual resource DATA with OPTIONS and optional read POLICY."
   (ignore options)
   (let* ((scheme (plist-get data :scheme))
          (operation (plist-get data :operation))
@@ -1550,8 +1578,9 @@ the union index read, which already tolerates missing roots."
          (root (plist-get data :root)))
     (pcase scheme
       ('work
-       (let* ((shared (car (niwa-resource--work-location
-                           (list niwa-resource--shared-work-component) context session)))
+       (let* ((shared (unless policy
+                        (car (niwa-resource--work-location
+                              (list niwa-resource--shared-work-component) context session))))
               (shared-p (equal components '("shared")))
               (empty (if shared-p
                          "No shared working files yet. Create a file under work://shared/ using ApplyPatch when workspace writes are permitted."
@@ -1572,13 +1601,13 @@ the union index read, which already tolerates missing roots."
                                (mapcar
                                 (lambda (file)
                                   (niwa-resource--logical-address 'work (split-string file "/" t)))
-                                (niwa-resource--file-list (plist-get entry :path)))))))
+                                (niwa-resource--file-list (plist-get entry :path) nil policy))))))
                (if files (string-join files "\n") empty))
            (list :resource-search-roots roots :empty-result empty))))
       ('artifact
        (if (null components)
            (if (eq operation 'read)
-               (niwa-resource--directory-list-result 'artifact root)
+               (niwa-resource--directory-list-result 'artifact root policy)
              (list :resource-search-roots
                    (when (and root (file-directory-p root))
                      (list (list :path root :address "artifact://")))
@@ -1587,7 +1616,7 @@ the union index read, which already tolerates missing roots."
                  (list "Internal resource error: artifact file reached discovery execution"))))
       ('niwa
        (if (null components)
-           (niwa-resource--directory-list-result 'niwa root)
+           (niwa-resource--directory-list-result 'niwa root policy)
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: documentation file reached discovery execution"))))
       ('skill
@@ -1664,20 +1693,17 @@ the union index read, which already tolerates missing roots."
                                    err (plist-get data :address) (list root)))))))))
       ('memory
        (if (equal components '("root"))
-           (pcase operation
-             ('read
-              (if (niwa-resource--memory-roots context session)
-                  (niwa-system--memory-content
-                   (niwa-resource--workspace context session))
-                "No memory roots configured."))
-             ((or 'glob 'grep)
-              (list :resource-search-roots
-                    (niwa-resource--memory-search-roots
-                     context session)
-                    :empty-result
-                    (if (niwa-resource--memory-roots context session)
-                        "No memory files found under memory://root."
-                      "No memory roots configured."))))
+           (let ((roots (plist-get data :memory-roots)))
+             (pcase operation
+               ('read
+                (cond ((null roots) "No memory roots configured.")
+                      (policy (niwa-resource--restricted-memory-content roots policy))
+                      (t (niwa-system--memory-content
+                          (niwa-resource--workspace context session)))))
+               ((or 'glob 'grep)
+                (list :resource-search-roots (niwa-resource--memory-search-roots roots)
+                      :empty-result (if roots "No memory files found under memory://root."
+                                      "No memory roots configured.")))))
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: memory file reached discovery execution"))))
       ('shared
@@ -1826,7 +1852,8 @@ before an authorized handler receives a backing path or virtual record."
             (niwa-resource--safe-path root (cdr components)))
         (setq data (plist-put data :unavailable-p t))))
      ((eq scheme 'memory)
-      (unless (equal components '("root"))
+      (if (equal components '("root"))
+          (setq data (plist-put data :memory-roots (niwa-resource--memory-roots context session)))
         (let ((memory-root
                (niwa-resource--memory-root-for-key
                 (car components) context session)))
@@ -1848,6 +1875,46 @@ before an authorized handler receives a backing path or virtual record."
                             (plist-get data :address)))))
     (setq data (plist-put data :root root))
     (plist-put data :physical-path physical)))
+
+(defun niwa-resource--check-read (data)
+  "Check DATA's resolved read scope and return its current policy, if any."
+  (let ((session (plist-get data :session))
+        (scheme (plist-get data :scheme))
+        (components (plist-get data :components))
+        (path (plist-get data :physical-path)))
+    (when (and (plist-get data :read-only-p) session (niwa-session-source-text-p session))
+      (let* ((memory-union (and (eq scheme 'memory) (equal components '("root"))))
+             (paths (cond (memory-union (mapcar (lambda (root) (plist-get root :dir))
+                                              (plist-get data :memory-roots)))
+                          ((and path (or (not (plist-get data :logical-p))
+                                         (and (null components) (memq scheme '(work artifact niwa)))))
+                           (list path))
+                          (t (signal 'niwa-resource-error
+                                     '("Restricted read boundary: resource has no checked backing path")))))
+             (policy (condition-case nil
+                        (let ((policy (niwa-read-restriction-paths session)))
+                          (dolist (candidate paths)
+                            (unless (equal (directory-file-name candidate)
+                                           (niwa-read-restriction-check-path candidate policy))
+                              (error "Backing path changed during validation")))
+                          policy)
+                      (error (signal 'niwa-resource-error
+                                     '("Restricted read boundary: backing path is outside the readable scope"))))))
+        ;; A spool view would copy data before the native helper can enforce POLICY.
+        (when (and (eq scheme 'artifact)
+                   (or (and (not components) (not (eq (plist-get data :operation) 'read)))
+                       (and components
+                            (or (file-directory-p path)
+                                (and (equal (car components) "executions")
+                                     (string-suffix-p ".log" path)
+                                     (not (file-exists-p path)))))))
+          (signal 'niwa-resource-error
+                  '("Restricted read boundary: artifact snapshots are unavailable; use Read artifact:// to list results")))
+        (when (and (eq scheme 'work) (niwa-resource--shared-work-p components)
+                   (eq (plist-get data :operation) 'read) (file-directory-p path))
+          (signal 'niwa-resource-error
+                  '("Restricted read boundary: shared note listings cannot check headings; select a file")))
+        policy))))
 
 (defun niwa-resource-prepare (operation address context)
   "Prepare ADDRESS for OPERATION in CONTEXT without reading its content.
@@ -1920,13 +1987,7 @@ errors before any content or handler is reached."
           (setq root owner
                 physical (niwa-resource--safe-path owner relative)
                 logical-p (or (null components)
-                              (equal components '("shared")))))
-        ;; A named shared file touched by a session's tool is in use; folder
-        ;; listings and searches are not.  Sub-agents carry their parent session.
-        (when (and (niwa-resource--shared-work-p components) (cdr components) physical
-                   (not (file-directory-p physical)))
-          (niwa-resource--record-shared-access
-           workspace (string-join (cdr components) "/") session)))
+                              (equal components '("shared"))))))
        ((eq scheme 'artifact)
         (setq root (niwa-resource--root scheme session)
               physical (and root
@@ -2000,7 +2061,8 @@ errors before any content or handler is reached."
           (niwa-resource--safe-path root (cdr components))))
        ((eq scheme 'memory)
         (if (equal components '("root"))
-            (setq logical-p t)
+            (setq logical-p t
+                  data (plist-put data :memory-roots (niwa-resource--memory-roots context session)))
           (let ((memory-root
                  (niwa-resource--memory-root-for-key
                   (car components) context session)))
@@ -2024,6 +2086,12 @@ errors before any content or handler is reached."
       (setq data (plist-put data :root root))
       (setq data (plist-put data :physical-path physical))
       (setq data (plist-put data :logical-p logical-p))
+      (niwa-resource--check-read data)
+      ;; Only a named shared file that passed preflight counts as in use.
+      (when (and (eq scheme 'work) (niwa-resource--shared-work-p components)
+                 (cdr components) physical (not (file-directory-p physical)))
+        (niwa-resource--record-shared-access
+         workspace (string-join (cdr components) "/") session))
       (let ((attempt (make-symbol "niwa-resource-attempt-")))
         (puthash attempt data niwa-resource--attempt-table)
         (when-let* ((cell (or (plist-get context :resource-attempts-cell)
@@ -2153,7 +2221,7 @@ EXECUTOR, virtual resources return that descriptor.  OPTIONS replaces the
 prepared operation options for virtual execution and is never reparsed as an
 address.  No backing path is returned for a file-backed attempt without an
 executor."
-  (let ((data (gethash attempt niwa-resource--attempt-table)))
+  (let ((data (gethash attempt niwa-resource--attempt-table)) policy)
     (unwind-protect
         (condition-case err
             (progn
@@ -2161,6 +2229,7 @@ executor."
                 (signal 'niwa-resource-error
                         (list "Internal resource error: invalid execution attempt")))
               (setq data (niwa-resource--refresh-data data))
+              (setq policy (niwa-resource--check-read data))
               (when-let* ((reason (niwa-resource--unavailable-reason data)))
                 (signal 'niwa-resource-unavailable
                         (list reason)))
@@ -2172,7 +2241,7 @@ executor."
                 (signal 'niwa-resource-unavailable
                         '("Resource storage root is not a directory")))
               (if (plist-get data :logical-p)
-                  (let* ((result (niwa-resource--execute-logical data options))
+                  (let* ((result (niwa-resource--execute-logical data options policy))
                          (descriptor (list :virtual t
                                            :result (if (and (listp result)
                                                             (plist-member result :resource-search-roots)
@@ -2271,6 +2340,7 @@ are the operation's arguments, including any Read pagination."
          ;; Published/staged remote execution bytes still outrank fixed output;
          ;; gzip storage never rescues a failed publication verification.
          (if (not (and artifact physical (not published-read)
+                       (not (and session (niwa-session-source-text-p session)))
                        (or execution (file-directory-p physical))))
              (funcall resume path address callback)
            (niwa-execution-spool-with-path
@@ -2305,8 +2375,10 @@ have no backing file and return nil, as does an unavailable owner."
           (and data
                (not (plist-get data :unavailable-p))
                (not (plist-get data :logical-p))
-               (let ((path (plist-get data :physical-path)))
-                 (if (eq (plist-get data :scheme) 'artifact)
+               (let ((path (plist-get data :physical-path))
+                     (session (plist-get data :session)))
+                 (if (and (eq (plist-get data :scheme) 'artifact)
+                          (not (and session (niwa-session-source-text-p session))))
                      (niwa-execution-spool-physical-path path)
                    path))))
       (when attempt (niwa-resource-discard-attempts (list attempt))))))

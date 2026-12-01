@@ -12,6 +12,7 @@
 (require 'niwa-utilities)
 
 (require 'niwa-engine)
+(require 'niwa-read-restriction)
 (require 'niwa-report)
 (require 'niwa-structs)
 
@@ -419,13 +420,14 @@ round trip per file to discover."
              (niwa-session-working-directory session))
         (niwa-system--workspace-root workspace)))))
 
-(defun niwa-system-workspace-config-files (workspace &optional working-directory)
+(defun niwa-system-workspace-config-files
+    (workspace &optional working-directory session)
   "Return layered workspace instruction files for WORKSPACE.
 
 Files are ordered from workspace root to WORKING-DIRECTORY, or from the
 validated agent checkout's instruction root for an external worktree.  Within a
 single directory, AGENTS.local.md is loaded after AGENTS.md when
-present."
+present.  Use SESSION or the current conversation's read policy."
   (when-let* ((workspace-root (and workspace (niwa-workspace-root workspace))))
     (let* ((root (file-name-as-directory (expand-file-name workspace-root)))
            (cwd (niwa-system--working-directory workspace working-directory))
@@ -440,6 +442,9 @@ present."
            (cwd (if (string-prefix-p root (file-name-as-directory cwd))
                     cwd
                   root))
+           (session (or session niwa--session))
+           (policy (and session (niwa-session-source-text-p session)
+                        (niwa-read-restriction-paths session)))
            (dirs nil)
            (cursor cwd))
       (while (and cursor
@@ -449,22 +454,22 @@ present."
              (unless (equal (file-name-as-directory cursor) root)
                (file-name-directory
                 (directory-file-name cursor)))))
-      (apply #'append
-             (mapcar
-              (lambda (dir)
-                (let* ((agents-md (expand-file-name "AGENTS.md" dir))
-                       (local-md (expand-file-name "AGENTS.local.md" dir)))
-                  (delq nil
-                        (list (and (file-readable-p agents-md)
-                                   agents-md)
-                              (and (file-readable-p local-md)
-                                   local-md)))))
-              dirs)))))
+      (cl-loop for dir in dirs
+               when (or (not policy)
+                        (ignore-errors (niwa-read-restriction-check-path dir policy)))
+               append (cl-loop for name in '("AGENTS.md" "AGENTS.local.md")
+                               for path = (file-name-concat dir name)
+                               for file = (if policy
+                                              (ignore-errors
+                                                (niwa-read-restriction-check-path path policy))
+                                            path)
+                               when (and file (file-readable-p file))
+                               collect file)))))
 
-(defun niwa-system--workspace-config-content (workspace &optional working-directory)
-  "Return guidance for WORKSPACE and WORKING-DIRECTORY, or nil."
+(defun niwa-system--workspace-config-content (workspace working-directory session)
+  "Return guidance for WORKSPACE and WORKING-DIRECTORY under SESSION, or nil."
   (when-let* ((files (niwa-system-workspace-config-files
-                     workspace working-directory)))
+                     workspace working-directory session)))
     (string-join
      (mapcar
       (lambda (file)
@@ -475,10 +480,10 @@ present."
       files)
      "\n\n")))
 
-(defun niwa-system--workspace-config-prompt (workspace &optional working-directory)
-  "Return config prompt for WORKSPACE and WORKING-DIRECTORY, or nil."
+(defun niwa-system--workspace-config-prompt (workspace working-directory session)
+  "Return config prompt for WORKSPACE and WORKING-DIRECTORY under SESSION."
   (when-let* ((content (niwa-system--workspace-config-content
-                       workspace working-directory)))
+                       workspace working-directory session)))
     (concat "## Workspace Configuration\n\n"
             "The following configuration files apply to the session, "
             "ordered from broadest to closest scope:\n\n"
@@ -490,7 +495,8 @@ present."
    (mapcar #'niwa-system--file-cache-key
            (niwa-system-workspace-config-files
             (niwa-system-context-workspace context)
-            (niwa-system-context-working-directory context)))
+            (niwa-system-context-working-directory context)
+            (niwa-system-context-session context)))
    (list :none
          (and (niwa-system-context-workspace context)
               (niwa-workspace-root
@@ -697,7 +703,8 @@ catalog rather than its root session's."
   :producer (lambda (context)
               (niwa-system--workspace-config-prompt
                (niwa-system-context-workspace context)
-               (niwa-system-context-working-directory context))))
+               (niwa-system-context-working-directory context)
+               (niwa-system-context-session context))))
 
 (niwa-define-prompt-component memory-policy
   :file "prompts/system/memory-policy.md")

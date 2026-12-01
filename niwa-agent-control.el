@@ -2272,10 +2272,11 @@ the caller's optional override, without changing shared resource authority."
               (niwa-model-resolve-workload
                (intern role-name) model-selector effort)))
          (directory
-          (if working-directory
-              (niwa-agent-directory-resolve session working-directory)
-            (and (eq session niwa--session)
-                 niwa--conversation-working-directory)))
+          (let ((inherited (and (eq session niwa--session)
+                                niwa--conversation-working-directory)))
+            (if (or working-directory (niwa-session-source-text-p session))
+                (niwa-agent-directory-resolve session (or working-directory inherited))
+              inherited)))
          (caller-path (niwa-agent-control-current-path session))
          (scope (niwa-diagnostic-scope session))
          (record (niwa-agent-control--reserve
@@ -2306,6 +2307,10 @@ the caller's optional override, without changing shared resource authority."
                            "Agent task preparation failed"))
                (condition-case err
                    (progn
+                     ;; A late hook result can arrive after the caller buffer died.
+                     (when (and (niwa-session-source-text-p session)
+                                (not (eq session niwa--session)))
+                       (error "Restricted read boundary: agent launch lost its owning session"))
                      (unless
                          (niwa-agent-runtime-dispatch
                           resolved-agent (or description task-name) message

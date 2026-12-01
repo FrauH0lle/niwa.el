@@ -1036,7 +1036,8 @@ PATH is not a readable directory, or rg exits with an unexpected code."
      (funcall k (niwa-tool-fs-read--directory-listing
                  path exit output max-entries)))
    "niwa-list-directory"
-   (niwa-tool-fs-read--list-directory-command path)
+   (niwa-tool-fs-rg-command (niwa-tool-fs-read--list-directory-command path)
+                           (list path) (bound-and-true-p niwa--session))
    (list path)))
 
 (defun niwa-tool-fs-read-list-directory-now (path &optional max-entries)
@@ -1284,6 +1285,9 @@ returning; media reads may continue from helper callbacks."
            (dedup-offset (if (and char-offset (> char-offset 0))
                              (list :line offset :char-offset char-offset)
                            offset)))
+      (when (and niwa--session (niwa-session-source-text-p niwa--session))
+        (setq filename (niwa-read-restriction-check-path
+                        filename (niwa-read-restriction-paths niwa--session))))
       (when-let* ((artifact
                   (niwa-tool-fs-read--session-artifact-context filename)))
         (when (plist-get args :pages)

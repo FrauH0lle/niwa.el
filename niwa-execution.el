@@ -3325,13 +3325,16 @@ Return the helper's idempotent cancellation function.
 
 READ-PATHS are mounted read-only.  WRITABLE-ROOTS are explicit artifact
 directories.  A private writable scratch directory is the helper's working
-directory and is removed before CALLBACK runs -- except on a busy remote
+directory in ordinary sessions.  Restricted sessions use the workspace
+working directory and their existing readable roots instead of grants.
+Scratch is removed before CALLBACK runs -- except on a busy remote
 transport, where removal waits for the connection rather than nesting
 inside the command already running on it.  Nothing reads the scratch after
 the helper exits.  SETTLEMENT permits terminal snapshot work after producer
 cancellation, retaining all other launch-authority checks."
   (let* ((target (and session
                       (niwa-session-execution-target session)))
+         (restricted (and session (niwa-session-source-text-p session)))
          (remote-root
           (and target
                (niwa-execution-target-remote-p target)
@@ -3347,7 +3350,7 @@ cancellation, retaining all other launch-authority checks."
                      (file-name-as-directory (expand-file-name path)))
                    (cons scratch writable-roots))))
          (permissions
-          (and read-paths
+          (and read-paths (not restricted)
                (list :file-system
                      (mapcar (lambda (path)
                                (list :path (expand-file-name path)
@@ -3382,7 +3385,10 @@ cancellation, retaining all other launch-authority checks."
          (lambda (child-result)
            (funcall cleanup)
            (funcall callback child-result))
-         :name name :command command :workdir scratch
+         :name name :command command
+         :workdir (if restricted
+                      (niwa-workspace-root (niwa-session-workspace session))
+                    scratch)
          :writable-roots roots :timeout timeout
          :additional-permissions permissions :session session :owner owner
          :teardown-function teardown :settlement settlement)

@@ -10,9 +10,32 @@
   (require 'niwa-tool-registry))
 
 (require 'niwa-execution-target)
+(require 'niwa-read-restriction)
 (require 'niwa-resource)
 (require 'niwa-structs)
 (require 'subr-x)
+
+(defun niwa-tool-fs-rg-command (command paths session)
+  "Keep ripgrep COMMAND over PATHS within SESSION's read restriction."
+  (if (not (and session (niwa-session-source-text-p session)))
+      command
+    (let* ((policy (niwa-read-restriction-paths session))
+           (workdir (plist-get policy :workspace))
+           (roots (mapcar (lambda (path) (niwa-read-restriction-check-path path policy)) paths))
+           (glob-flag (if (member "--iglob" command) "--iglob=!" "--glob=!"))
+           exclusions)
+      ;; Masks prevent reads, but `rg --files' can still see a masked filename.
+      (dolist (deny (plist-get policy :denials))
+        (when (cl-some (lambda (root) (string-prefix-p (file-name-as-directory root) deny)) roots)
+          (let* ((inside (string-prefix-p (file-name-as-directory workdir) deny))
+                 (relative (if inside (file-relative-name deny workdir) deny))
+                 (literal (replace-regexp-in-string "[][\\\\*?{}]"
+                                                    (lambda (ch) (concat "\\" ch))
+                                                    relative t t)))
+            (push (concat glob-flag (if inside "/" "**") literal) exclusions))))
+      (append (butlast command (length paths))
+              '("--no-config" "--no-follow" "--no-ignore")
+              exclusions '("--") roots))))
 
 ;; `gptel-request'
 (declare-function gptel-make-tool "ext:gptel-request" (&rest slots))

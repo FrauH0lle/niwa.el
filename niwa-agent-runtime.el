@@ -1066,9 +1066,8 @@ conversation's optional execution directory, never a resource grant."
        "Wait for native history preparation before starting a turn"))
     (unless (or retained-p prepared-turn)
       (error "Initial agent turn requires prepared task"))
-    (when working-directory
-      (setq working-directory
-            (niwa-agent-directory-resolve session working-directory)))
+    (setq working-directory
+          (niwa-agent-directory-resolve session working-directory))
     (setf (niwa-agent-invocation-agent-id invocation) agent-id
           (niwa-agent-invocation-working-directory invocation) working-directory
           (niwa-agent-invocation-path invocation) path

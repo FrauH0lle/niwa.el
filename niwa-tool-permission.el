@@ -19,6 +19,7 @@
 (require 'niwa-permission-queue)
 (require 'niwa-permission-rules)
 (require 'niwa-permissions)
+(require 'niwa-read-restriction)
 (require 'niwa-structs)
 (require 'niwa-telemetry)
 (require 'niwa-tool-registry)
@@ -688,6 +689,14 @@ context and typed reason."
                'niwa-permission--context-frozen-p buffer)
             niwa-permission--context-frozen-p))
          (entries (niwa-tool-permission--entries tool context)))
+    (when (and session (niwa-session-source-text-p session))
+      (when-let* ((paths (or (mapcar #'car entries)
+                             (and (member (niwa-tool-name tool) '("Grep" "Glob"))
+                                  (null (plist-get context :resource-attempts))
+                                  (list (plist-get context :default-directory)))))
+                  (policy (niwa-read-restriction-paths session)))
+        (dolist (path paths)
+          (niwa-read-restriction-check-path path policy))))
     (cl-labels
         ((run ()
            (cond

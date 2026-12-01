@@ -125,6 +125,7 @@
 (require 'niwa-telemetry)
 (require 'niwa-tool-media)
 (require 'niwa-tool-permission)
+(require 'niwa-read-restriction)
 (require 'niwa-tool-render-data)
 (require 'niwa-turn)
 
@@ -729,9 +730,12 @@ success.  CONTEXT must contain `:tool' and `:args'.  FAIL is unused --
 validation fails synchronously, which the runner catches through its
 signal handler."
   (let* ((tool (plist-get context :tool))
-         (args (plist-get context :args))
-         (issues (niwa-tool-repair-validate tool args)))
-    (if issues
+         (session (plist-get context :session))
+         (args (plist-get context :args)))
+    (when (and session (niwa-session-source-text-p session)
+               (not (niwa-read-restriction-tool-covered-p (niwa-tool-call-name tool))))
+      (error "Restricted read boundary: %s has no policy mapping" (niwa-tool-call-name tool)))
+    (if-let* ((issues (niwa-tool-repair-validate tool args)))
         (signal 'niwa-validation-error
                 (list (niwa-tool-repair-format-issues tool issues)))
       (funcall next context))))

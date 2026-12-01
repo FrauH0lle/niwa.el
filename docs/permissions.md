@@ -66,8 +66,23 @@ Bubblewrap again and refuses to start with a reason if the probe fails, even
 in a mode that normally permits best-effort fallback. Ordinary sessions retain
 their existing behavior. The session flag persists when saved; the guarded
 clear accepts only an owner lift-card approval in an interactive session,
-never reviewer approval or an unattended session. This child profile does not
-govern native file tools or live Eval.
+never reviewer approval or an unattended session.
+
+### Restricted native tools
+
+Native Read, Grep, and Glob check the same canonical roots before permission
+review. Search and directory listings also prune denied paths in the confined
+helper. Resource reads must have a checked backing path or belong to the
+session's own files; an address does not grant access to shared notes, other
+sessions' history, or unmapped virtual services. The `memory://root` index
+is available only when all of its backing roots pass the policy. A child
+agent shares its parent's session restriction, including when it resumes
+from a different working directory.
+
+Restricted calls without a policy mapping are refused without asking for
+permission. This covers WebFetch, WebSearch, and unmapped MCP tools, including
+raw provider tools. A mapped call still goes through its usual validation and
+permission checks. These checks do not by themselves establish launch readiness.
 
 
 Single decision function `niwa-check-permission`. Decision chain:

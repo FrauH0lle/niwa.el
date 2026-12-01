@@ -572,6 +572,9 @@ Return nil when the literal directory prefix does not exist."
                         prefix)
         (let ((directory
                (expand-file-name (string-join prefix "/") root)))
+          (when (and niwa--session (niwa-session-source-text-p niwa--session))
+            (niwa-read-restriction-check-path
+             directory (niwa-read-restriction-paths niwa--session)))
           (when (and (file-directory-p directory)
                      (not (niwa-tool-fs-search--vcs-metadata-path-p
                            directory)))
@@ -654,7 +657,8 @@ downstream callback errors."
                         result)))))
       (condition-case err
           (niwa-execution-start-helper
-           (if address #'finish callback) name command read-paths nil
+           (if address #'finish callback) name
+           (niwa-tool-fs-rg-command command read-paths session) read-paths nil
            ;; A local copy changes the helper target, not the caller's policy.
            :session (unless niwa-tool-fs-search--local-snapshot session)
            :owner (niwa-current-origin)
