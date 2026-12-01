@@ -867,6 +867,14 @@ STATE owns the logical sample; CALLBACK-INFO is gptel's callback context."
           (plist-put state :timer
                      (niwa-transport-run-at-time delay #'niwa-gptel-retry--resend state)))))))
 
+(defun niwa-gptel-retry--handle-wait (fsm)
+  "Fire FSM's transport from its request directory, not the selected view."
+  (let* ((buffer (plist-get (gptel-fsm-info fsm) :buffer))
+         (default-directory (if (buffer-live-p buffer)
+                                (buffer-local-value 'default-directory buffer)
+                              default-directory)))
+    (gptel--handle-wait fsm)))
+
 (defun niwa-gptel-retry--send (fsm)
   "Dispatch one physical attempt of FSM through gptel's native helper."
   (let* ((old (gptel-fsm-info fsm))
@@ -883,7 +891,7 @@ STATE owns the logical sample; CALLBACK-INFO is gptel's callback context."
     (niwa-gptel-retry--watch state info)
     (let ((sent nil))
       (unwind-protect
-          (progn (gptel--handle-wait fsm) (setq sent t))
+          (progn (niwa-gptel-retry--handle-wait fsm) (setq sent t))
         (if sent
             (plist-put info :niwa-retry-process nil)
           ;; Any non-local exit, including a throw from a filter run while
@@ -926,7 +934,7 @@ invocation has settled, aborts instead: its owner no longer accepts output."
               (niwa-gptel-retry--close previous)
               (plist-put info :callback (plist-get previous :callback))
               (plist-put info :niwa-retry-state nil))
-            (gptel--handle-wait fsm))
+            (niwa-gptel-retry--handle-wait fsm))
         (let* ((callback (if (eq (plist-get info :callback) (plist-get info :niwa-usage-wrapper))
                              (plist-get info :niwa-usage-original)
                            (plist-get info :callback)))

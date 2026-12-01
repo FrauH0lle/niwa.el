@@ -201,6 +201,17 @@
             (dolist (key '(:code :type :message))
               (should (equal (plist-get expected key) (plist-get diagnostic key))))))))))
 
+(ert-deftest niwa-gptel-retry-dispatch/native-curl-ignores-stale-caller-directory ()
+  "Start curl using the request workspace even when the caller's is gone."
+  (niwa-retry-test--with-http nil
+    (with-temp-buffer
+      (setq default-directory (file-name-concat temporary-file-directory "deleted/"))
+      (should-not (file-exists-p default-directory))
+      (gptel--fsm-transition fsm))
+    (niwa-retry-test--drain-native)
+    (should (= finished 1))
+    (should (= (length requests) 1))))
+
 (ert-deftest niwa-gptel-retry-dispatch/native-nonstream-usage-and-url ()
   "Curl and URL retrieval recover nonstream failures and total reported usage."
   (niwa-test--with-captured-diagnostics nil

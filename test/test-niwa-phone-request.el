@@ -13,6 +13,7 @@
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
+(require 'niwa-presets)
 (require 'niwa-tool-registry)
 (require 'niwa-view-stream)
 (require 'helpers
@@ -183,6 +184,12 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
           (niwa-test-allow-provider-requests t) ; Only a loopback model is registered.
           (gptel--known-backends nil)
           (gptel--known-presets nil)
+          (gptel--known-tools nil)
+          (gptel-use-curl t)
+          (niwa-default-chat-preset 'implement)
+          (niwa-preset--registry nil)
+          (niwa-tool--registry (make-hash-table :test #'equal))
+          (niwa-tool--resolve-cache (make-hash-table :test #'equal))
           (gptel-model (if acp 'sonnet 'phone-model))
           (gptel-backend
            (if acp (niwa-claude-code-register)
@@ -195,8 +202,10 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
           (sockets (list nil))
           (controls (list nil))
           lobby)
-     (gptel-make-preset 'niwa-implement :system "Phone request fixture"
-                        :use-tools t :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Propose"))))
+     (niwa-tool-ensure "Propose")
+     (niwa-define-preset niwa-implement
+       :system "Phone request fixture"
+       :tools ((:tool "Propose")))
      (save-window-excursion
        (niwa-relay-test--with-path-capture
         (let ((relay (niwa-relay-test--stub-relay-start
