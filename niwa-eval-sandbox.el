@@ -229,13 +229,14 @@ call admission/settlement.  Do not allocate entries or expose service handles."
   "Return SESSION's policy and mount identities for service reuse."
   (when (niwa-session-source-text-p session)
     (let ((policy (niwa-read-restriction-paths session)))
-      ;; A previously absent denial has no mount to protect a new entry.
+      ;; Refresh the mount plan when an ancestor mask can narrow to an exact path.
       (cons policy
             (mapcar (lambda (path)
                       (when-let* ((attrs (file-attributes path)))
                         (cons (file-attribute-device-number attrs)
                               (file-attribute-inode-number attrs))))
-                    (append (plist-get policy :roots) (plist-get policy :denials)))))))
+                    (append (plist-get policy :roots) (plist-get policy :opaque-roots)
+                            (plist-get policy :denials)))))))
 
 (cl-defun niwa-eval-sandbox-call
     (session owner expression callback &key workdir writable-roots temporary-root reset call)

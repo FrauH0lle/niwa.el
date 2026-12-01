@@ -11,6 +11,7 @@
 (require 'niwa-session-codec)
 (require 'niwa-session-fork)
 (require 'niwa-structs)
+(require 'niwa-system)
 (require 'niwa-workspace-identity)
 (require 'helpers
          (file-name-concat
@@ -143,25 +144,57 @@
                               (file-name-concat root ".niwa/skills/skill")))
             (should (niwa-read-restriction-test--read
                      restricted (niwa-read-restriction-test--write path))))
-          (dolist (name '(".niwa/memory/note" ".agents/memory/note" ".niwa/sessions/sibling/file"))
+          (dolist (name '(".niwa/shared/note" ".niwa/sessions/sibling/file"))
             (let ((path (niwa-read-restriction-test--write (file-name-concat root name))))
               (should (niwa-read-restriction-test--read ordinary path))
-              (should-not (niwa-read-restriction-test--read restricted path))
-              (when (string-match-p "/memory/" name)
-                (let ((niwa-read-restriction-workspace-roots
-                       (list (list root (file-name-directory path)))))
-                  (should (niwa-read-restriction-test--read restricted path)))))))
+              (should-not (niwa-read-restriction-test--read restricted path)))))
       (delete-directory root t))))
+
+(ert-deftest niwa-read-restriction-confined-memory-is-read-only ()
+  (niwa-read-restriction-test--require-bubblewrap)
+  (let* ((parent (make-temp-file "niwa-restricted-memory-" t))
+         (root (file-name-concat parent "workspace"))
+         (home (file-name-concat parent "home"))
+         (niwa-user-dir (file-name-concat home ".niwa"))
+         (niwa-memory-dirs (list (file-name-concat niwa-user-dir "memory")
+                                 (file-name-concat home ".agents/memory")
+                                 (file-name-concat home "custom/context")))
+         (workspace (niwa-workspace--create :root root))
+         (ordinary (niwa-session--create :workspace workspace))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (process-environment (copy-sequence process-environment)))
+    (unwind-protect
+        (progn
+          (setenv "HOME" home)
+          (dolist (dir (append (list (file-name-concat root ".niwa/memory")
+                                     (file-name-concat root ".agents/memory"))
+                               niwa-memory-dirs))
+            (let ((path (niwa-read-restriction-test--write (file-name-concat dir "note"))))
+              (should (niwa-read-restriction-test--read restricted path))
+              (should (= (plist-get (niwa-read-restriction-test--run
+                                     restricted "printf changed > \"$1\"" path)
+                                    :exit-code)
+                         1))
+              (should (niwa-read-restriction-test--read restricted path))))
+          (dolist (name '(".niwa/shared/note" ".niwa/sessions/other" ".niwa/credentials"
+                          ".agents/private" "custom/private" ".authinfo"))
+            (let ((path (niwa-read-restriction-test--write (file-name-concat home name))))
+              (should (niwa-read-restriction-test--read ordinary path))
+              (should-not (niwa-read-restriction-test--read restricted path)))))
+      (delete-directory parent t))))
 
 (ert-deftest niwa-read-restriction-confined-host-denials-win ()
   (niwa-read-restriction-test--require-bubblewrap)
   (let* ((parent (make-temp-file "niwa-restricted-policy-" t))
          (root (file-name-concat parent "workspace"))
          (extra (file-name-concat parent "extra"))
+         (niwa-user-dir (file-name-concat extra ".niwa"))
+         (niwa-memory-dirs (list (file-name-concat niwa-user-dir "memory")))
          (state (file-name-concat extra ".local/state"))
          (auth-sources (list (file-name-concat extra "auth-source.txt")))
          (niwa-dispatcher-inbox-directory (file-name-concat extra "inbox"))
-         (niwa-read-restriction-host-denials (list (file-name-concat extra "private")))
+         (niwa-read-restriction-host-denials (list (file-name-concat extra "private")
+                                                 (file-name-concat extra ".niwa/memory/private")))
          (workspace (niwa-workspace--create :root root))
          (ordinary (niwa-session--create :workspace workspace))
          (restricted (niwa-session--create :workspace workspace :source-text-p t))
@@ -171,18 +204,25 @@
           (make-directory root)
           (setenv "HOME" extra)
           (setenv "XDG_STATE_HOME" state)
-          (let ((path (niwa-read-restriction-test--write (file-name-concat extra "readme"))))
+          (let* ((path (niwa-read-restriction-test--write (file-name-concat extra "readme")))
+                 (files (mapcar
+                         (lambda (name)
+                           (niwa-read-restriction-test--write (file-name-concat extra name)))
+                         '("private/file" ".authinfo.local" "auth-source.txt"
+                           ".codex/auth.json" ".claude/login" ".niwa/memory/private"
+                           ".niwa/lobbies.eld" "inbox/new/entry" "dispatcher/thread/file"
+                           ".config/git/key" ".config/niwa-gateway/config.json"
+                           ".config/niwa-gateway/token" ".local/state/niwa/notices/notice"))))
             (should (niwa-read-restriction-test--read ordinary path))
             (should-not (niwa-read-restriction-test--read restricted path))
             (let ((niwa-read-restriction-workspace-roots (list (list root extra))))
+              ;; Exercise exact masks, not the ancestor fallback for missing paths.
+              (dolist (denial (plist-get (niwa-read-restriction-paths restricted) :denials))
+                (when (and (file-in-directory-p denial extra) (not (file-exists-p denial)))
+                  (make-directory denial t)))
               (should (niwa-read-restriction-test--read restricted path))
-              (dolist (name '("private/file" ".authinfo.local" "auth-source.txt"
-                              ".codex/auth.json" ".claude/login" ".niwa/memory/note"
-                              ".niwa/lobbies.eld" "inbox/new/entry" "dispatcher/thread/file"
-                              ".config/git/key" ".config/niwa-gateway/config.json"
-                              ".config/niwa-gateway/token" ".local/state/niwa/notices/notice"))
-                (let* ((denied (niwa-read-restriction-test--write (file-name-concat extra name)))
-                       (alias (file-name-concat root "link")))
+              (dolist (denied files)
+                (let ((alias (file-name-concat root "link")))
                   (make-symbolic-link denied alias t)
                   (dolist (path (list denied alias))
                     (should (niwa-read-restriction-test--read ordinary path))
@@ -210,6 +250,50 @@
           (should (niwa-read-restriction-test--read owner outside))
           (should-not (niwa-read-restriction-test--read unattended outside)))
       (delete-directory parent t))))
+
+(ert-deftest niwa-read-restriction-confined-denial-survives-late-file ()
+  (niwa-read-restriction-test--require-bubblewrap)
+  (let* ((root (make-temp-file "niwa-restricted-late-" t))
+         (workspace (niwa-workspace--create :root root))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (denied (file-name-concat root "cache/late/credential"))
+         (allowed (file-name-concat root "allowed"))
+         (memory (file-name-concat root ".niwa/memory/topic"))
+         (shared (file-name-concat root ".niwa/shared/note"))
+         (niwa-read-restriction-host-denials (list denied))
+         child)
+    (unwind-protect
+        (with-temp-buffer
+          (make-directory (file-name-concat root "cache"))
+          (niwa-read-restriction-test--write allowed)
+          (niwa-read-restriction-test--write memory)
+          (let* ((default-directory (file-name-as-directory root))
+                 (command (list "bash" "-c"
+                                (concat "printf 'ready\\n'; read -r go || exit 2; "
+                                        "cat -- \"$1\" \"$2\" || exit 3; shift 2; "
+                                        "for path; do if cat -- \"$path\" 2>/dev/null; then exit 1; fi; done")
+                                "bash-test" allowed memory denied shared))
+                 (preparation (niwa-sandbox-prepare command root (list root)
+                                                    nil nil 'required nil nil nil restricted))
+                 (deadline (+ (float-time) 5)))
+            (should (eq (plist-get preparation :state) 'confined))
+            (setq child (make-process :name "niwa-restricted-late-test" :buffer (current-buffer)
+                                      :command (plist-get preparation :command)
+                                      :connection-type 'pipe :sentinel #'ignore :noquery t))
+            (while (and (process-live-p child) (< (float-time) deadline)
+                        (not (string-search "ready\n" (buffer-string))))
+              (accept-process-output child 0.05))
+            (should (string-search "ready\n" (buffer-string)))
+            (dolist (path (list denied shared))
+              (should-not (file-exists-p path))
+              (niwa-read-restriction-test--write path))
+            (process-send-string child "go\n")
+            (while (and (process-live-p child) (< (float-time) deadline))
+              (accept-process-output child 0.05))
+            (should (eq (process-status child) 'exit))
+            (should (= (process-exit-status child) 0))))
+      (when (and child (process-live-p child)) (delete-process child))
+      (delete-directory root t))))
 
 (ert-deftest niwa-read-restriction-persists-and-malformed-values-stay-restricted ()
   (niwa-read-restriction-test--require-bubblewrap)

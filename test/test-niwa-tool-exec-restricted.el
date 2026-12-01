@@ -75,6 +75,11 @@
        (setenv "NIWA_TEST_CANARY" "host-value")
        (setenv "HOME" extra)
        (setenv "XDG_STATE_HOME" (file-name-concat extra "state"))
+       ;; Keep this approved-home fixture on the exact-mask path.
+       (let ((policy (niwa-read-restriction-paths restricted)))
+         (dolist (denial (append (plist-get policy :denials) (plist-get policy :opaque-roots)))
+           (when (and (file-in-directory-p denial extra) (not (file-exists-p denial)))
+             (make-directory denial t))))
        (let ((niwa--session ordinary))
          ;; Ordinary confinement also masks .ssh; establish the readable payload independently.
          (let ((niwa-sandbox-mode 'off))

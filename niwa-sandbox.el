@@ -1513,6 +1513,27 @@ never returns cached authority and does not validate any workspace's policy."
     (if reason (list :available nil :reason reason)
       (list :available t :executable executable))))
 
+(defun niwa-sandbox--restricted-visible-p (path roots opaque)
+  "Return non-nil if PATH is exposed by ROOTS after masking OPAQUE state."
+  (cl-some (lambda (root)
+             (and (niwa-read-restriction--under-p path root)
+                  (not (cl-some (lambda (state)
+                                  (and (niwa-read-restriction--under-p path state)
+                                       (niwa-read-restriction--under-p state root)))
+                                opaque))))
+           roots))
+
+(defun niwa-sandbox--restricted-missing-masks (missing roots opaque)
+  "Return existing directories to cover MISSING denied paths exposed by ROOTS.
+OPAQUE state already hides paths unless a root is bound back within it."
+  (delete-dups
+   (cl-loop for path in missing
+            when (niwa-sandbox--restricted-visible-p path roots (remove path opaque))
+            collect (cl-loop for dir = (file-name-parent-directory path)
+                             then (file-name-parent-directory dir)
+                             until (file-directory-p dir)
+                             finally return (directory-file-name dir)))))
+
 (defun niwa-sandbox--restricted-preparation (command workdir session scope eval-files)
   "Prepare restricted COMMAND in WORKDIR for SESSION with diagnostic SCOPE.
 EVAL-FILES follows `niwa-sandbox-prepare'."
@@ -1523,29 +1544,36 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
     (let* ((policy (niwa-read-restriction-paths session))
            (root (plist-get policy :workspace))
            (state (plist-get policy :workspace-state))
-           (visible (sort (plist-get policy :roots)
-                          (lambda (a b) (< (length a) (length b)))))
+           (visible (plist-get policy :roots))
+           (opaque (plist-get policy :opaque-roots))
+           (denials (plist-get policy :denials))
            (workdir (niwa-read-restriction--path workdir))
            (marker (make-temp-name "NIWA_SANDBOX_STARTED_"))
-           masks dirs mounts)
+           missing masks mounts sealed)
       (unless (and (niwa-read-restriction--under-p workdir root)
                    (not (niwa-read-restriction--under-p workdir state)))
         (error "Restricted Bash requires a working directory within its workspace"))
       ;; The read-only workspace mount must already have a state mask mountpoint.
       (unless (file-directory-p state) (make-directory state))
-      (dolist (path visible)
-        (let ((mount (list "--ro-bind" path path)))
-          (if (niwa-read-restriction--under-p path state)
-              (setq dirs (append dirs mount))
-            (setq mounts (append mounts mount)))))
-      (dolist (path (sort (plist-get policy :denials)
+      (setq missing (cl-remove-if #'file-exists-p (append denials opaque)))
+      (dolist (path opaque)
+        (unless (or (member path missing) (file-directory-p path))
+          (push path denials)
+          (setq opaque (remove path opaque))))
+      ;; A missing mountpoint cannot be created inside a read-only host bind.
+      (setq opaque (delete-dups (append (cl-set-difference opaque missing :test #'equal)
+                                       (niwa-sandbox--restricted-missing-masks
+                                        missing visible opaque))))
+      (dolist (path (sort (delete-dups (append visible opaque nil))
+                          (lambda (a b) (< (length a) (length b)))))
+        (cond
+         ((not (member path opaque)) (push (list "--ro-bind" path path) mounts))
+         ((niwa-sandbox--restricted-visible-p path visible (remove path opaque))
+          (push (list "--tmpfs" path) mounts)
+          (push (list "--remount-ro" path) sealed))))
+      (dolist (path (sort (cl-set-difference denials missing :test #'equal)
                            (lambda (a b) (< (length a) (length b)))))
-        (when (and (file-exists-p path)
-                   (cl-some (lambda (allowed)
-                              (and (niwa-read-restriction--under-p path allowed)
-                                   (or (not (niwa-read-restriction--under-p path state))
-                                       (niwa-read-restriction--under-p allowed state))))
-                            visible)
+        (when (and (niwa-sandbox--restricted-visible-p path visible opaque)
                    (not (cl-some (lambda (mask)
                                    (niwa-read-restriction--under-p path (plist-get mask :path)))
                                  masks)))
@@ -1555,14 +1583,14 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
              (argv (append
                     (list (plist-get availability :executable))
                     niwa-sandbox--restricted-namespaces
-                    mounts
+                    (apply #'append (nreverse mounts))
                     (cl-mapcan
                      (lambda (path)
                        (when-let* ((link (file-symlink-p path))
                                    ((member (niwa-read-restriction--path path) visible)))
                          (list "--symlink" link path)))
                      '("/bin" "/sbin" "/lib" "/lib64"))
-                    (list "--tmpfs" state) dirs (list "--remount-ro" state)
+                    (apply #'append sealed)
                     (plist-get plan :arguments)
                     niwa-sandbox--restricted-environment
                     ;; Bind exact files, not a writable host directory whose entries

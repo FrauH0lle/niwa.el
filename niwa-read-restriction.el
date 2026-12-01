@@ -11,6 +11,8 @@
 (require 'niwa-utilities)
 
 (defvar niwa-dispatcher-inbox-directory)
+
+;; `niwa-system'
 (defvar niwa-memory-dirs)
 
 (defcustom niwa-read-restriction-system-roots
@@ -60,7 +62,7 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
       (delq nil
             (append
              (default-value 'niwa-read-restriction-host-denials)
-             (list (bound-and-true-p niwa-user-dir) user-emacs-directory
+             (list user-emacs-directory
                    (getenv "CODEX_HOME") (getenv "CLAUDE_CONFIG_DIR")
                    (getenv "GIT_CONFIG_GLOBAL") (getenv "GNUPGHOME")
                    inbox (and inbox (file-name-concat
@@ -72,11 +74,9 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
                    (file-name-concat config "gh"))
              (mapcar (lambda (path) (file-name-concat home path))
                      '(".codex" ".claude" ".claude.json" ".ssh" ".gnupg" ".netrc"
-                       ".gitconfig" ".git-credentials" ".config/git" ".niwa"
-                       ".agents/memory" ".aws" ".azure" ".config/gcloud" ".kube"
+                       ".gitconfig" ".git-credentials" ".config/git"
+                       ".aws" ".azure" ".config/gcloud" ".kube"
                        ".config/niwa-gateway"))
-             (cl-remove-if-not #'file-name-absolute-p
-                               (and (boundp 'niwa-memory-dirs) (default-value 'niwa-memory-dirs)))
              (file-expand-wildcards (file-name-concat home ".authinfo*") t)
              (cl-loop for entry in auth-sources
                       for source = (if (listp entry) (plist-get entry :source) entry)
@@ -86,45 +86,58 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
 
 (defun niwa-read-restriction-paths (session)
   "Return canonical readable roots and host denials for restricted SESSION.
-The :workspace-state directory is opaque except for explicit :roots below it."
+:opaque-roots are private state except for explicit :roots below them."
+  (require 'niwa-system)
   (let* ((workspace (niwa-session-workspace session))
          (root (and workspace (niwa-workspace-root workspace)))
          (root (niwa-read-restriction--path root))
          (state (file-name-concat root ".niwa"))
-         (skills (file-name-concat state "skills"))
-         (memory (file-name-concat state "memory"))
-         (own (niwa-session-save-path session))
+         (host-state (delete-dups (mapcar #'niwa-read-restriction--path
+                                        (list niwa-user-dir (expand-file-name "~/.niwa")))))
+         (opaque (delete-dups (cons state host-state)))
          (extras (cl-loop for (workspace . paths) in
                           (default-value 'niwa-read-restriction-workspace-roots)
                           when (equal root (niwa-read-restriction--path workspace))
-                          append (mapcar #'niwa-read-restriction--path paths)))
-         (local-memory
-          (mapcar (lambda (path) (niwa-read-restriction--path (expand-file-name path root)))
-                  (append '(".niwa/memory" ".agents/memory")
-                          (cl-remove-if #'file-name-absolute-p
-                                        (and (boundp 'niwa-memory-dirs)
-                                             (default-value 'niwa-memory-dirs))))))
+                          append paths))
          (denials (append (niwa-read-restriction--host-denials)
-                          (cl-remove-if (lambda (path) (member path extras)) local-memory)))
+                          (cl-loop for dir in host-state append
+                                   (mapcar (lambda (name)
+                                             (niwa-read-restriction--path (file-name-concat dir name)))
+                                           '("shared" "sessions")))))
          roots)
     (when (or (niwa-read-restriction--private-mount-p root)
               (file-symlink-p state)
-              (cl-some (lambda (deny) (niwa-read-restriction--under-p root deny)) denials))
+              (cl-some (lambda (deny) (niwa-read-restriction--under-p root deny))
+                       (append opaque denials)))
       (error "Restricted Bash workspace overlaps denied state"))
     (dolist (path (append (default-value 'niwa-read-restriction-system-roots) extras))
       (let ((canonical (niwa-read-restriction--path path)))
         (when (niwa-read-restriction--private-mount-p canonical)
           (error "Restricted read root overlaps a private mount: %s" path))
         (when (and (file-exists-p canonical)
-                   (or (not (niwa-read-restriction--under-p canonical state))
-                       (niwa-read-restriction--under-p canonical memory)))
+                   (not (cl-some (lambda (dir) (niwa-read-restriction--under-p canonical dir))
+                                 opaque)))
           (push canonical roots))))
-    (dolist (path (list skills own))
+    (dolist (dir (append '(".niwa/memory" ".agents/memory") (default-value 'niwa-memory-dirs)))
+      (let ((path (directory-file-name (expand-file-name dir root))))
+        (when (and (not (file-remote-p path))
+                   (or (file-name-absolute-p dir) (niwa-read-restriction--under-p path root))
+                   (or (not (niwa-read-restriction--under-p path state))
+                       (niwa-read-restriction--under-p path (file-name-concat state "memory")))
+                   (not (member path opaque))
+                   (not (niwa-read-restriction--private-mount-p path))
+                   (file-directory-p path)
+                   (equal path (niwa-read-restriction--path path)))
+          (push path roots))))
+    (dolist (path (list (file-name-concat state "skills") (niwa-session-save-path session)))
       (when (and path (not (file-remote-p path)) (file-directory-p path)
-                 (equal (directory-file-name path) (niwa-read-restriction--path path)))
-        (unless (niwa-read-restriction--private-mount-p (directory-file-name path))
-          (push (directory-file-name path) roots))))
-    (list :workspace root :workspace-state state :denials denials
+                 (equal (directory-file-name path) (niwa-read-restriction--path path))
+                 (not (niwa-read-restriction--private-mount-p (directory-file-name path)))
+                 (not (cl-some (lambda (dir)
+                                 (niwa-read-restriction--under-p (directory-file-name path) dir))
+                               host-state)))
+        (push (directory-file-name path) roots)))
+    (list :workspace root :workspace-state state :opaque-roots opaque :denials denials
           :roots (cl-remove-if
                   (lambda (path)
                     (cl-some (lambda (deny) (niwa-read-restriction--under-p path deny)) denials))

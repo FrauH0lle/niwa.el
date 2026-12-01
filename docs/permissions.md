@@ -38,21 +38,28 @@ approved scope; it cannot override an absolute denial or workflow ceiling.
 
 When trusted launch code marks a session as taking in source text, Bash and
 both child Eval modes require local Linux Bubblewrap with private proc. Their
-mounts expose the workspace,
-except for `.niwa/`; only the session's own files and workspace skills are
-bound back read-only. `niwa-read-restriction-system-roots` lists host toolchain
-paths, and `niwa-read-restriction-workspace-roots` accepts owner-approved paths
-per workspace. An explicit workspace memory path can be approved this way.
+mounts expose the workspace read-only,
+with `.niwa/` hidden except for the session's own files, skills, and memory.
+Workspace `.niwa/memory/` and `.agents/memory/` and the local filesystem roots
+configured in `niwa-memory-dirs` (including user-wide memory) are readable by
+default, not writable. Memory roots that redirect through symlinks are not
+mounted. Shared notes and other sessions remain hidden.
+
+`niwa-read-restriction-system-roots` lists host toolchain paths, and
+`niwa-read-restriction-workspace-roots` accepts owner-approved paths per
+workspace.
 `niwa-read-restriction-host-denials` extends the built-in credential and
-host-state exclusions; these win even inside an approved root. Paths are
-resolved before mounting, so a symlink does not make an excluded target
-readable. The workspace is read-only. Children start with a fixed toolchain
-`PATH` and locale and private, writable `HOME` and `TMPDIR` in `/run/niwa`;
-they do not inherit Emacs's environment. Fresh and sandbox Eval mount only the
-exact bootstrap file and, for fresh Eval, its result file from host scratch.
-Sandbox Eval replaces a persistent child when its read policy or mount inputs
-change. Masks cover denied host entries present at launch; the mount profile
-does not freeze the host filesystem while a child is active.
+host-state exclusions; these win even inside an approved root. If an excluded
+path inside a readable bind does not yet exist, the mount plan hides its
+closest existing parent directory for that launch. This also hides other files
+in that directory unless separately bound as readable roots. Paths are resolved
+before mounting, so a symlink does not make an excluded target readable.
+
+Children start with a fixed toolchain `PATH` and locale and private, writable
+`HOME` and `TMPDIR` in `/run/niwa`; they do not inherit Emacs's environment.
+Fresh and sandbox Eval mount only the exact bootstrap file and, for fresh
+Eval, its result file from host scratch. Sandbox Eval replaces a persistent
+child when its read policy or mount inputs change.
 
 A restricted child launch refuses additive authority or escalation. It probes
 Bubblewrap again and refuses to start with a reason if the probe fails, even
