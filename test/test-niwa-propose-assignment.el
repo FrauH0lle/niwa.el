@@ -14,6 +14,7 @@
 (require 'niwa-chat)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-runs)
+(require 'niwa-dispatcher-support)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
 (require 'niwa-propose-publisher)
@@ -98,6 +99,7 @@
             (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
             (niwa-dispatcher-unattended t)
             (niwa-dispatcher-backend "assignment-test")
+            (niwa-dispatcher-dedicated-execution-host t)
             (niwa-dispatcher-run-limit 1)
             (niwa-dispatcher--leases nil)
             (niwa-dispatcher--instance nil)
@@ -112,7 +114,6 @@
             (niwa-preset--registry niwa-preset--registry)
             (niwa-tool--registry (make-hash-table :test #'equal))
             (gptel-use-curl t)
-            (validate (symbol-function 'niwa-workspace-schedule--validate-event))
             (workspace (niwa-workspace-schedule-workspace checkout))
             requests)
        (unwind-protect
@@ -127,14 +128,7 @@
              (niwa-tools-register)
              (gptel-make-openai "assignment-test" :key "fixture" :models '(assignment-model))
              (niwa-define-preset assignment-test :description "Assignment test" :tools ((:tool "Propose")))
-             (cl-letf (((symbol-function 'gptel-curl-get-response) (lambda (fsm) (push fsm requests)))
-                       ;; C07 owns admitting propose cards; validate every other field normally.
-                       ((symbol-function 'niwa-workspace-schedule--validate-event)
-                        (lambda (event)
-                          (funcall validate (if (equal (plist-get event :ceiling) "propose")
-                                                (plist-put (copy-sequence event) :ceiling "report")
-                                              event))
-                          event)))
+             (cl-letf (((symbol-function 'gptel-curl-get-response) (lambda (fsm) (push fsm requests))))
                (niwa-workspace-schedule-create
                 workspace (list :id "s-111111" :name "Assignment" :prompt "Handle the event"
                                 :created-at 1 :status 'active :preset 'assignment-test :overlap 'skip

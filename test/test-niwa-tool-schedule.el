@@ -10,6 +10,7 @@
 (require 'gptel-openai-oauth)
 (require 'niwa-claude-code-backend)
 (require 'niwa-dispatcher-support)
+(require 'niwa-propose-checks)
 (require 'niwa-notice-store)
 (require 'niwa-sandbox)
 (require 'niwa-schedule)
@@ -382,12 +383,13 @@ presets are registered.  `workspace' is the session's workspace."
   "Return the texts of the cards answered so far, oldest first."
   (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
 
-(defun niwa-tool-schedule-test--create-event (&optional preset model guarded-web)
-  "Propose an event assignment with PRESET, MODEL and optional GUARDED-WEB."
+(defun niwa-tool-schedule-test--create-event (&optional preset model guarded-web ceiling)
+  "Propose an assignment with PRESET, MODEL, GUARDED-WEB and optional CEILING."
   (niwa-tool-schedule-test--call
-   (format "(Schedule :action \"create\" :target \"workspace\" :preset %S%s :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]%s))"
+   (format "(Schedule :action \"create\" :target \"workspace\" :preset %S%s :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]%s%s))"
            (or preset "ws-report") (if model (format " :model %S" model) "")
-           (if guarded-web (format " :guarded-web %S" guarded-web) ""))))
+           (if guarded-web (format " :guarded-web %S" guarded-web) "")
+           (if ceiling (format " :ceiling %S" ceiling) ""))))
 
 (ert-deftest niwa-tool-schedule-dispatcher-backend-setting ()
   (let ((gptel--known-backends nil)
@@ -413,6 +415,92 @@ presets are registered.  `workspace' is the session's workspace."
 (niwa-deftest niwa-tool-schedule--handle/workspace ()
   ,test
   (test)
+  :doc "a new event card defaults to owner-reviewed propose for verified repositories"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let ((niwa-dispatcher-dedicated-execution-host t)
+          checked)
+      (cl-letf (((symbol-function 'niwa-propose-check)
+                 (lambda (repo)
+                   (push repo checked)
+                   '(:ok t :agent-login "review-agent" :agent-id 42))))
+        (let* ((created (niwa-tool-schedule-test--call
+                         "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Prepare fixes.\" :event '(:source \"github\" :repositories [\"octo/project\" \"octo/other\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]))"))
+               (entry (car (niwa-workspace-schedule-list workspace)))
+               (card (car (niwa-tool-schedule-test--card-texts))))
+          (should (eq 'success (plist-get created :status)))
+          (should (equal "propose" (plist-get (plist-get entry :event) :ceiling)))
+          (should (equal '("octo/other" "octo/project" "octo/other" "octo/project") checked))
+          (dolist (text '("propose" "review-agent" "Publication waits for owner approval"))
+            (should (string-search text card)))))))
+
+  :doc "a private personal repository makes default report with the reason and explicit propose a refusal"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let ((niwa-dispatcher-dedicated-execution-host t)
+          (reason "GitHub did not confirm a forkable upstream.")
+          (fix "Use a public repository or a readable organization repository with forking enabled."))
+      (cl-letf (((symbol-function 'niwa-propose-check)
+                 (lambda (repository)
+                   (if (equal repository "octo/private")
+                       (list :reason 'fork-policy :message reason :fix fix)
+                     '(:ok t :agent-login "review-agent" :agent-id 42)))))
+        (let* ((call "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Triage.\" :event '(:source \"github\" :repositories [\"octo/project\" \"octo/private\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]%s))")
+               (explicit (niwa-tool-schedule-test--call (format call " :ceiling \"propose\""))))
+          (should (eq 'error (plist-get explicit :status)))
+          (dolist (text (list "octo/private" reason fix))
+            (should (string-search text (plist-get explicit :result))))
+          (should-not niwa-pq-test--driven)
+          (should-not (niwa-workspace-schedule-list workspace))
+          (should (eq 'success (plist-get (niwa-tool-schedule-test--call (format call "")) :status)))
+          (let ((entry (car (niwa-workspace-schedule-list workspace)))
+                (card (car (niwa-tool-schedule-test--card-texts))))
+            (should (equal "report" (plist-get (plist-get entry :event) :ceiling)))
+            (dolist (text (list "Why report" "octo/private" reason fix))
+              (should (string-search text card))))))))
+
+  :doc "desktop event approval stays at report and never checks GitHub for explicit propose"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let ((niwa-dispatcher-dedicated-execution-host nil))
+      (cl-letf (((symbol-function 'niwa-propose-check)
+                 (lambda (_) (ert-fail "Desktop must check its execution target first"))))
+        (let ((explicit (niwa-tool-schedule-test--create-event nil nil nil "propose")))
+          (should (eq 'error (plist-get explicit :status)))
+          (should (string-search "requires a dedicated execution target" (plist-get explicit :result))))
+        (should-not niwa-pq-test--driven)
+        (should (eq 'success (plist-get (niwa-tool-schedule-test--create-event) :status)))
+        (let ((entry (car (niwa-workspace-schedule-list workspace)))
+              (card (car (niwa-tool-schedule-test--card-texts))))
+          (should (equal "report" (plist-get (plist-get entry :event) :ceiling)))
+          (should (string-search "requires a dedicated execution target" card))))))
+
+  :doc "an explicit report and a later change without a ceiling remain report on a propose-ready host"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let ((niwa-dispatcher-dedicated-execution-host t))
+      (cl-letf (((symbol-function 'niwa-propose-check)
+                 (lambda (_) (ert-fail "Report mandates must not check proposal readiness"))))
+        (should (eq 'success (plist-get (niwa-tool-schedule-test--create-event nil nil nil "report") :status)))
+        (let* ((entry (car (niwa-workspace-schedule-list workspace)))
+               (id (plist-get entry :id))
+               (result (niwa-tool-schedule-test--call
+                        (format "(Schedule :action \"change\" :id %S :event '(:source \"github\" :repositories [\"octo/other\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]))" id)))
+               (event (plist-get (niwa-workspace-schedule-get workspace id) :event)))
+          (should (equal "report" (plist-get (plist-get entry :event) :ceiling)))
+          (should (eq 'success (plist-get result :status)))
+          (should (equal "report" (plist-get event :ceiling)))
+          (should (equal ["octo/other"] (plist-get event :repositories)))))))
+
+  :doc "a card for one agent cannot approve a different agent after the setting changes"
+  (let ((niwa-dispatcher-dedicated-execution-host t)
+        (identity '(:ok t :agent-login "first-agent" :agent-id 42)))
+    (niwa-tool-schedule-test--with-workspace-card
+        (lambda (_number _card)
+          (setq identity '(:ok t :agent-login "other-agent" :agent-id 43))
+          '(allow-once))
+      (cl-letf (((symbol-function 'niwa-propose-check) (lambda (_) identity)))
+        (let ((result (niwa-tool-schedule-test--create-event nil nil nil "propose")))
+          (should (eq 'error (plist-get result :status)))
+          (should (string-search "agent changed while awaiting approval" (plist-get result :result)))
+          (should-not (niwa-workspace-schedule-list workspace))))))
+
   :doc "the owner sees the event mandate on the approval card and the stored assignment in the list"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (let* ((created (niwa-tool-schedule-test--call
@@ -456,11 +544,11 @@ presets are registered.  `workspace' is the session's workspace."
                       (:kinds ["comment"] "required for conversation comments")
                       (:senders ["some-login"] "stable GitHub author IDs")
                       (:senders ["owner"] "niwa-workspace-schedule-owner-author-ids")
-                      (:ceiling "propose" "only report is allowed")))
+                      (:ceiling "apply" "event.ceiling")))
         (pcase-let* ((`(,field ,value ,reason) case)
                      (result (niwa-tool-schedule-test--call
                               (format create (plist-put (copy-sequence base) field value)))))
-          (ert-info (case)
+          (ert-info ((format "%S => %S" case result))
             (should (eq 'error (plist-get result :status)))
             (should (string-search reason (plist-get result :result))))))
       (should-not niwa-pq-test--driven)
@@ -606,6 +694,40 @@ presets are registered.  `workspace' is the session's workspace."
                      (causes (plist-get (car notices) :causes)))
                 (should (= 1 (length notices) (length causes)))
                 (should (string-search "public-address connection guard" (plist-get (car causes) :text))))))
+        (delete-directory state t))))
+
+  :doc "a launch pauses propose once when the agent's approved fork disappears"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let* ((niwa-dispatcher-dedicated-execution-host t)
+           (state (make-temp-file "niwa-schedule-fork-state-" t))
+           (niwa-dispatcher-inbox-directory (file-name-concat state "inbox"))
+           (process-environment (copy-sequence process-environment))
+           (thread "github:octo/project:1")
+           (ready t))
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-propose-check)
+                     (lambda (_)
+                       (if ready '(:ok t :agent-login "review-agent" :agent-id 42)
+                         '(:reason fork-missing :message "The agent's fork is missing."
+                           :fix "Provision a same-named fork in the agent account.")))))
+            (setenv "XDG_STATE_HOME" state)
+            (should (eq 'success (plist-get (niwa-tool-schedule-test--create-event nil nil nil "propose") :status)))
+            (let* ((entry (car (niwa-workspace-schedule-list workspace)))
+                   (id (plist-get entry :id)))
+              (niwa-dispatcher-update-record thread
+                                             (lambda (_) (list :version 1 :thread thread :state 'open)))
+              (should (niwa-dispatcher-check-launch workspace thread entry))
+              (setq ready nil)
+              (should-not (niwa-dispatcher-check-launch workspace thread entry))
+              (should-not (niwa-dispatcher-check-launch workspace "github:octo/project:2" entry))
+              (let ((current (niwa-workspace-schedule-get workspace id))
+                    (notices (niwa-notice-store-list root)))
+                (should (eq 'paused (plist-get current :status)))
+                (should (equal "propose" (plist-get (plist-get current :event) :ceiling)))
+                (should (= 1 (length notices)))
+                (let ((causes (plist-get (car notices) :causes)))
+                  (should (= 1 (length causes)))
+                  (should (string-search "The agent's fork is missing" (plist-get (car causes) :text)))))))
         (delete-directory state t))))
 
   :doc "event changes need current owner approval and refuse to overwrite a concurrent change"

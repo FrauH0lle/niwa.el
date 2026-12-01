@@ -8,6 +8,7 @@
 (require 'gptel-request)
 (require 'niwa-engine)
 (require 'niwa-structs)
+(require 'seq)
 (require 'subr-x)
 
 ;; `niwa-claude-code-self-test'
@@ -36,6 +37,9 @@
 ;; `niwa-presets'
 (declare-function niwa-preset-resolve-declared-tools "niwa-presets" (name))
 
+;; `niwa-propose-checks'
+(declare-function niwa-propose-check "niwa-propose-checks" (repository))
+
 ;; `niwa-read-restriction'
 (declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction"
                   (call-name &optional session buffer tool))
@@ -55,6 +59,13 @@
 (declare-function niwa-workspace-schedule--root "niwa-workspace-schedule" (workspace))
 (declare-function niwa-workspace-schedule-get "niwa-workspace-schedule" (workspace id))
 (declare-function niwa-workspace-schedule-update "niwa-workspace-schedule" (workspace id function))
+
+(defcustom niwa-dispatcher-dedicated-execution-host nil
+  "Whether this Emacs runs on a dedicated unattended execution host.
+Enable only in the host's own configuration, not on a desktop.
+This does not enable unattended execution or replace its restriction checks."
+  :type 'boolean
+  :group 'niwa)
 
 (defun niwa-dispatcher-validate-backend (name)
   "Return the registered gptel backend NAME or refuse unattended use."
@@ -116,9 +127,33 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
     (niwa-dispatcher--require-covered-preset preset schedule)
     (niwa-claude-code-pin-model model)))
 
-(defun niwa-dispatcher-require-assignment-support (workdir schedule)
+(defun niwa-dispatcher--proposal-readiness (event)
+  "Return the verified agent identity or an :unavailable reason for EVENT."
+  (if (not (eq t (default-value 'niwa-dispatcher-dedicated-execution-host)))
+      '(:unavailable "Propose requires a dedicated execution target; run this assignment on a dedicated Niwa host.")
+    (require 'niwa-propose-checks)
+    (let ((inhibit-interaction t) agent)
+      (catch 'unavailable
+        (seq-doseq (repository (plist-get event :repositories))
+          (let ((result (niwa-propose-check repository)))
+            (unless (plist-get result :ok)
+              (throw 'unavailable
+                     (list :unavailable (format "Propose unavailable for %s: %s %s"
+                                                repository (plist-get result :message)
+                                                (plist-get result :fix)))))
+            (let ((identity (list :agent-login (plist-get result :agent-login)
+                                  :agent-id (plist-get result :agent-id))))
+              (when (and agent (not (equal agent identity)))
+                (throw 'unavailable
+                       '(:unavailable "The proposal agent changed during verification; retry with one configured agent account.")))
+              (setq agent identity))))
+        agent))))
+
+(defun niwa-dispatcher-require-assignment-support (workdir schedule &optional prefer-propose)
   "Refuse unsupported event SCHEDULE in WORKDIR without prompting.
-Skip launch support checks for timed and paused schedules."
+Skip event launch checks for timed and paused schedules.
+Return proposal readiness for a propose mandate or when PREFER-PROPOSE is
+non-nil.  A failed propose mandate signals; a failed preference does not."
   (when (eq t (plist-get (plist-get schedule :event) :guarded-web))
     (require 'niwa-read-restriction)
     (unless (niwa-web-guard-available-p)
@@ -140,7 +175,13 @@ Skip launch support checks for timed and paused schedules."
       (niwa-dispatcher--require-covered-preset preset schedule)
       (unless (eq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend)))
         (user-error "Event model %s is not on the dispatcher backend; select a model on %s"
-                    provider (default-value 'niwa-dispatcher-backend))))))
+                    provider (default-value 'niwa-dispatcher-backend)))))
+  (when-let* ((event (plist-get schedule :event))
+              ((or prefer-propose (equal "propose" (plist-get event :ceiling))))
+              (readiness (niwa-dispatcher--proposal-readiness event)))
+    (when (and (not prefer-propose) (plist-get readiness :unavailable))
+      (user-error "%s" (plist-get readiness :unavailable)))
+    readiness))
 
 (defun niwa-dispatcher--pause-unsupported (workspace thread schedule reason)
   "Pause unchanged SCHEDULE in WORKSPACE and record its THREAD notice for REASON."

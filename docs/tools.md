@@ -1800,7 +1800,9 @@ the session's current mode). A workspace holds at most 50 active or paused
 schedules, counting a change that reactivates a finished or expired one; the
 tool checks this before showing the card and the store again under its lock.
 
-For a report-only GitHub event assignment, supply `event` instead of `when`.
+For a GitHub event assignment, supply `event` instead of `when`. Its ceiling
+is `report` or `propose`; see
+[assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
 Event assignments have no next run time. When the host configures
 `niwa-dispatcher-inbox-directory`, the dispatcher matches gateway entries and
 stores one work record per thread. Pausing an assignment keeps its waiting
@@ -1811,9 +1813,9 @@ list-only notice per workspace with waiting threads, giving a count for each
 assignment with waiting work. The last observed setting is stored on the host,
 so restarting while it is already on does not add another summary. Separate
 switch-ons can have the same counts and still each get a notice. When the
-setting is on, eligible assignments start fresh report sessions. A host
+setting is on, eligible assignments start fresh restricted sessions. A host
 runs one assignment at a time per thread, even across workspaces, and at most
-`niwa-dispatcher-run-limit` report sessions concurrently (default 2). A run
+`niwa-dispatcher-run-limit` event sessions concurrently (default 2). A run
 waiting for an owner-only card keeps its thread and slot without timing out.
 Eligible runs start in order of their oldest waiting entry, including after a
 restart. Successful settlement consumes only the delivered entries and wakes

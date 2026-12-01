@@ -293,8 +293,8 @@ Whether a sender class can resolve on this host is checked separately."
     (when (or handle (seq-contains-p kinds "comment"))
       (unless (and (stringp handle) (string-match-p "\\`@[A-Za-z0-9-]+\\'" handle))
         (user-error "Event handle must be a GitHub @mention; required for conversation comments")))
-    (unless (equal (plist-get event :ceiling) "report")
-      (user-error "Unsupported event ceiling %S; only report is allowed" (plist-get event :ceiling))))
+    (unless (member (plist-get event :ceiling) '("report" "propose"))
+      (user-error "Unsupported event ceiling %S; use report or propose" (plist-get event :ceiling))))
   event)
 
 (defun niwa-workspace-schedule-check-event-approval (entry)
@@ -557,7 +557,9 @@ default expiry."
         (progn
           (when (and (proper-list-p event) (cl-evenp (length event))
                      (not (plist-member event :ceiling)))
-            (setq event (append event '(:ceiling "report"))))
+            (setq event (append event (list :ceiling
+                                            (or (plist-get (plist-get previous :event) :ceiling)
+                                                "report")))))
           (niwa-workspace-schedule--validate-event event)
           (niwa-workspace-schedule-check-event-approval (list :event event :expires-at expires-at)))
       (unless timing

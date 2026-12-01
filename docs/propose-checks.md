@@ -69,6 +69,22 @@ it in Git config or invoking inherited credential helpers. The
 excludes auth-source files and isolates `/proc`; this does not protect the
 credential from unrestricted code running as the same host user.
 
+## Approve a proposing assignment
+
+Set `niwa-dispatcher-dedicated-execution-host` to `t` only in the configuration
+of a dedicated Niwa execution host. It defaults to nil, so a desktop's event
+assignments stay at `report` even if owner-session `Propose` is configured.
+The host still needs to pass the dispatcher engine, preset, and restricted
+execution checks. This setting does not enable unattended execution.
+
+A new event assignment defaults to `propose` only when every named repository
+passes preflight on that host. Its Schedule card names the verified agent and
+explains that publication awaits separate owner approval. If preflight fails,
+the card defaults to `report` and explains why; an explicit `propose` is
+refused rather than downgraded. Explicit and existing `report` mandates stay
+at `report`. If an approved assignment loses proposal readiness, the next
+launch attempt pauses it and records one notice with the failing check.
+
 ## Review a proposal from an assignment
 
 When a run has a current `propose` mandate, `Propose` holds its committed

@@ -49,7 +49,7 @@ schedules.
   of this conversation. Optional: `preset` (default `niwa-implement`),
   `model`, `effort` and `permission_mode` (default this session's), and
   `expires` (no default; `never` on `change` removes it).
-- For a timed trigger, supply `when`. For a report-only event assignment,
+- For a timed trigger, supply `when`. For an event assignment,
   supply `event` instead, as in:
   ```lisp
   (Schedule :action "create" :target "workspace" :name "Check PRs"
@@ -60,7 +60,11 @@ schedules.
   Kinds are `pr_opened`, `pr_updated`, `check_failed`, and `comment` (a
   conversation comment, requiring a `handle` such as `"@agent"`). Senders are
   stable author IDs as decimal strings, `dependabot`, or `owner` (requires a
-  host author ID). The only ceiling is `report`, also the default. Web tools
+  host author ID). `ceiling` is `report` or `propose`. A new event assignment
+  defaults to `propose` only if the host and all repositories pass the checks,
+  otherwise to `report` with the reason. Explicit `propose` cannot downgrade;
+  a change without `ceiling` leaves the existing ceiling unchanged. Proposals
+  stay on the host until the owner approves publication. Web tools
   are refused unless the owner approves `guarded-web: true` on the event card;
   this permits WebFetch and WebSearch to public addresses only. Event
   assignments have no next run time. Approval currently stores the assignment

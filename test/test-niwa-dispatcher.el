@@ -241,6 +241,7 @@
               (should (eq (plist-get request :backend) backend))
               (should (niwa-engine-external-p gptel-backend))
               (should-not (niwa-notice-store-list project)))
+            (niwa--define-presets)
             (cl-letf (((symbol-function 'gptel-curl-get-response)
                        (lambda (fsm) (setq request (gptel-fsm-info fsm)))))
               (setq assignment-run
@@ -254,6 +255,8 @@
               (let* ((run (niwa-workspace-schedule-active-run))
                      (source (plist-get run :proposal-source)))
                 (should (eq assignment-run (plist-get request :buffer)))
+                (should (seq-some (lambda (tool) (equal (gptel-tool-name tool) "Propose"))
+                                  (plist-get request :tools)))
                 (should (equal source niwa-propose-session-source))
                 (should (niwa-session-source-text-unattended-p niwa--session))
                 (should-not (plist-get source :source-pr))

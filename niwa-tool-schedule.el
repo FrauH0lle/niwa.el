@@ -18,7 +18,7 @@
 
 ;; `niwa-dispatcher-support'
 (declare-function niwa-dispatcher-require-assignment-support "niwa-dispatcher-support"
-                  (workdir schedule))
+                  (workdir schedule &optional prefer-propose))
 (autoload 'niwa-dispatcher-require-assignment-support "niwa-dispatcher-support")
 
 ;; `niwa-models'
@@ -113,10 +113,11 @@ permission mode defaults to PREVIOUS's, else SESSION's current mode."
                                  (stored (plist-get stored :permission-mode))
                                  (t (niwa-session-permission-mode session))))))
 
-(defun niwa-tool-schedule--card (entry previous session)
+(defun niwa-tool-schedule--card (entry previous session readiness)
   "Return the card facts for approving workspace schedule ENTRY.
 PREVIOUS is the schedule ENTRY changes, or nil for a creation.  A mode above
-PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
+PREVIOUS's, or for a creation above SESSION's current one, is an escalation.
+READINESS describes the verified agent or why the ceiling defaults to report."
   (let* ((policy (plist-get entry :policy))
          (mode (plist-get policy :permission-mode))
          (baseline (if previous
@@ -141,20 +142,26 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
            (and previous (list (cons "Changed" (if changed (string-join changed ", ") "nothing"))))
            (list (cons "Name" (plist-get entry :name)))
            (if event
-               (list (cons "Trigger" "Event")
-                     (cons "Approval" "Approval stores the assignment only; it does not start monitoring or runs.")
-                     (cons "Status" (plist-get entry :status))
-                     (cons "Source" (plist-get event :source))
-                     (cons "Repositories" (mapconcat #'identity (plist-get event :repositories) ", "))
-                     (cons "Kinds" (mapconcat (lambda (kind)
-                                                (cdr (assoc kind niwa-workspace-schedule-event-kind-labels)))
-                                              (plist-get event :kinds) ", "))
-                     (cons "Approved senders" (mapconcat #'identity (plist-get event :senders) ", "))
-                     (cons "Handle" (or (plist-get event :handle) "none"))
-                     (cons "Ceiling" (plist-get event :ceiling))
-                     (cons "Web tools" (if (eq t (plist-get event :guarded-web))
-                                           "WebFetch and WebSearch: public addresses only"
-                                         "Refused")))
+               (append
+                (list (cons "Trigger" "Event")
+                      (cons "Approval" "Approval stores the assignment only; it does not start monitoring or runs.")
+                      (cons "Status" (plist-get entry :status))
+                      (cons "Source" (plist-get event :source))
+                      (cons "Repositories" (mapconcat #'identity (plist-get event :repositories) ", "))
+                      (cons "Kinds" (mapconcat (lambda (kind)
+                                                 (cdr (assoc kind niwa-workspace-schedule-event-kind-labels)))
+                                               (plist-get event :kinds) ", "))
+                      (cons "Approved senders" (mapconcat #'identity (plist-get event :senders) ", "))
+                      (cons "Handle" (or (plist-get event :handle) "none"))
+                      (cons "Ceiling" (plist-get event :ceiling))
+                      (cons "Web tools" (if (eq t (plist-get event :guarded-web))
+                                            "WebFetch and WebSearch: public addresses only"
+                                          "Refused")))
+                (cond ((plist-get readiness :agent-login)
+                       (list (cons "Agent account" (plist-get readiness :agent-login))
+                             (cons "Publication" "Publication waits for owner approval of each proposal.")))
+                      ((plist-get readiness :unavailable)
+                       (list (cons "Why report" (plist-get readiness :unavailable))))))
              (list (cons "Timing" (if (eq 'cron (plist-get timing :kind))
                                       (niwa-schedule-timing-label timing)
                                     (format "%s (%s)" (niwa-schedule-timing-label timing)
@@ -183,13 +190,21 @@ tool result once the person answers; nothing is stored unless approved."
                        :preset (and preset (intern preset))
                        :policy (niwa-tool-schedule--policy args previous session))
                  previous))
-         (request niwa--current-request))
+         (request niwa--current-request)
+         (event (plist-get entry :event))
+         (prefer-propose (and event (not (plist-get previous :event))
+                              (not (plist-member (plist-get args :event) :ceiling))))
+         readiness proposal)
     (when paused
       (unless (and previous (plist-get entry :event))
         (user-error "Paused is only for changing an event schedule"))
       (setf (plist-get entry :status) (if (niwa-tool-truthy-p paused) 'paused 'active)))
-    (when (plist-get entry :event)
-      (niwa-dispatcher-require-assignment-support (niwa-workspace-root workspace) entry))
+    (when event
+      (setq readiness (niwa-dispatcher-require-assignment-support
+                       (niwa-workspace-root workspace) entry prefer-propose)
+            proposal (and (plist-get readiness :agent-login) readiness))
+      (when (and prefer-propose proposal)
+        (setf (plist-get event :ceiling) "propose")))
     ;; The store admits it again on approval; this spares the person a card
     ;; that could only fail.
     (when (and (niwa-workspace-schedule--holds-slot-p entry)
@@ -198,7 +213,7 @@ tool result once the person answers; nothing is stored unless approved."
     (niwa-permission-request
      (append
       (list :kind 'schedule :tool-name "Schedule" :origin "/root"
-            :owner-only (eq t (plist-get (plist-get entry :event) :guarded-web))
+            :owner-only (or (and proposal t) (eq t (plist-get event :guarded-web)))
             :data-buffer buffer :workspace workspace :request request
             :request-id (and request (niwa-request-id request))
             :callback
@@ -212,9 +227,11 @@ tool result once the person answers; nothing is stored unless approved."
                                                  (format ": %s" (cdr outcome))
                                                "."))
                              :status 'error)
-                     (when (plist-get entry :event)
-                       (niwa-dispatcher-require-assignment-support
-                        (niwa-workspace-root workspace) entry))
+                     (when (and event
+                                (not (equal proposal
+                                            (niwa-dispatcher-require-assignment-support
+                                             (niwa-workspace-root workspace) entry))))
+                       (user-error "The proposal agent changed while awaiting approval; propose the schedule again"))
                      (niwa-tool-schedule--result
                       (if previous :changed :created)
                       (niwa-tool-schedule--workspace-json
@@ -230,7 +247,7 @@ tool result once the person answers; nothing is stored unless approved."
                          (niwa-workspace-schedule-create workspace entry)))))
                  (error (list :result (format "Error: %s" (error-message-string err))
                               :status 'error))))))
-      (niwa-tool-schedule--card entry previous session))
+      (niwa-tool-schedule--card entry previous session readiness))
      session)
     nil))
 
@@ -326,7 +343,7 @@ tool result once the person answers; nothing is stored unless approved."
                   :kinds (:type array :items (:type string) :description "pr_opened, pr_updated, check_failed, comment (conversation comment).")
                   :senders (:type array :items (:type string) :description "Stable author IDs as decimal strings, or dependabot or owner.")
                   :handle (:type string :description "@mention, required for comment.")
-                  :ceiling (:type string :description "Defaults to report, the only allowed ceiling.")
+                  :ceiling (:type string :enum ["report" "propose"] :description "New event assignments default to propose when ready, otherwise report. Omit on change to keep the current ceiling.")
                   :guarded-web (:type boolean :description "Request owner approval for WebFetch and WebSearch to public addresses only."))
                  :required ["source" "repositories" "kinds" "senders"])
           (paused boolean :optional "For changing an event schedule: true pauses, false resumes, with owner approval.")
