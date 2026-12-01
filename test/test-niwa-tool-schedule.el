@@ -7,6 +7,8 @@
 ;;; Code:
 
 (require 'niwa)
+(require 'niwa-claude-code)
+(require 'niwa-claude-code-self-test)
 (require 'gptel-openai-oauth)
 (require 'niwa-claude-code-backend)
 (require 'niwa-claude-code-isolation)
@@ -371,6 +373,7 @@ presets are registered.  `workspace' is the session's workspace."
        (niwa-define-preset ws-report :tools ((:tool "Read")))
        (put 'ws-main :reasoning-effort '(member low high))
        (gptel-make-openai "ws-models" :key "test" :models '(ws-main ws-cheap))
+       (niwa-define-preset niwa-implement :tools ((:tool "Read") (:tool "Notify")))
        (setq-local gptel-backend (gptel-get-backend "ws-models")
                    gptel-model 'ws-main
                    gptel-reasoning-effort 'low)
@@ -380,6 +383,39 @@ presets are registered.  `workspace' is the session's workspace."
              (niwa-pq-test--answering (,steps :here t)
                ,@body))
          (setq niwa-schedule--workspaces nil)))))
+
+(ert-deftest niwa-tool-schedule-timed-acp-card-names-new-billing ()
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (niwa-claude-code-register)
+    (let* ((passed nil)
+           (create (concat "(Schedule :action \"create\" :target \"workspace\" :name \"ACP report\" "
+                           ":model \"Claude Code:sonnet\" :effort \"low\" :when \"every 1h\" :note \"Report.\")")))
+      (cl-letf (((symbol-function 'niwa-claude-code-self-test-never-passed-p)
+                 (lambda () (not passed)))
+                ((symbol-function 'niwa-dispatcher-require-acp-support)
+                 (lambda (&rest _) "claude-sonnet-4-6")))
+        (let ((result (niwa-tool-schedule-test--call create)))
+          (should (eq 'error (plist-get result :status)))
+          (should (string-search "needs the self-test" (plist-get result :result))))
+        (should-not niwa-pq-test--driven)
+        (let* ((legacy (niwa-workspace-schedule-create
+                        workspace (niwa-workspace-schedule-propose
+                                   (list :name "Legacy" :prompt "Report." :when "every 1h"
+                                         :policy '(:model-provider "Claude Code:sonnet" :reasoning-effort nil
+                                                   :permission-mode ask)))))
+               (id (plist-get legacy :id)))
+          (setq passed t)
+          (run-hooks 'niwa-claude-code-self-test-passed-hook)
+          (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status)))
+          (let ((result (niwa-tool-schedule-test--call
+                         (format "(Schedule :action \"change\" :id %S :paused :json-false)" id))))
+            (should (eq 'success (plist-get result :status))))
+          (let ((card (car (niwa-tool-schedule-test--card-texts)))
+                (job (niwa-workspace-schedule-get workspace id)))
+            (should (string-search "scoped API key" card))
+            (should (string-search "not the Claude subscription" card))
+            (should (eq 'active (plist-get job :status)))
+            (should (plist-get job :timed-acp-approved))))))))
 
 (defun niwa-tool-schedule-test--card-texts ()
   "Return the texts of the cards answered so far, oldest first."
@@ -596,7 +632,7 @@ presets are registered.  `workspace' is the session's workspace."
     (should-not niwa-pq-test--driven)
     (should-not (niwa-workspace-schedule-list workspace)))
 
-  :doc "a discoverable WebFetch blocks event approval but not a timed schedule"
+  :doc "a discoverable WebFetch blocks approval for both event and timed schedules"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (niwa-define-preset ws-web-base :tools ((:discoverable (:tool "WebFetch"))))
     (niwa-define-preset ws-web :parents (ws-web-base))
@@ -607,8 +643,9 @@ presets are registered.  `workspace' is the session's workspace."
       (should-not (niwa-workspace-schedule-list workspace)))
     (let ((result (niwa-tool-schedule-test--call
                    "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-web\" :name \"Timed\" :note \"Report.\" :when \"every 1d\")")))
-      (should (eq 'success (plist-get result :status)))
-      (should (= 1 (length niwa-pq-test--driven)))))
+      (should (eq 'error (plist-get result :status)))
+      (should (string-search "WebFetch" (plist-get result :result)))
+      (should-not niwa-pq-test--driven)))
 
   :doc "event cards distinguish the engine, sandbox, preset and dispatcher backend failures"
   (niwa-tool-schedule-test--with-workspace-card nil

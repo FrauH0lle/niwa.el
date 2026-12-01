@@ -1800,6 +1800,32 @@ the session's current mode). A workspace holds at most 50 active or paused
 schedules, counting a change that reactivates a finished or expired one; the
 tool checks this before showing the card and the store again under its lock.
 
+Timed runs use the read restriction. Both engines need the local Linux
+isolation probe and a preset whose active and discoverable tools are covered
+by the read policy. Choose a covered preset explicitly if `niwa-implement`
+admits uncovered tools. gptel keeps the approved backend, including OAuth.
+If the checks stop passing, the schedule pauses with one notice; it does not
+switch engines or silently drop tools.
+
+A new timed Claude Code schedule needs a current restricted self-test
+(`M-x niwa-claude-code-restricted-self-test`) and a healthy gateway model
+route. Its card discloses a scoped API key billed to the configured API
+account, not the Claude subscription. On a desktop, run the gateway in a
+container or under a separate OS user. On a host that has never passed the
+self-test, only already-approved timed Claude Code jobs may still launch
+unrestricted, as marked in the lobby's Schedules list. The first pass pauses
+those jobs for owner re-approval. Use `Schedule` `change` with `paused` false
+to review the billing card and resume; give a new `when` if no run remains.
+A later runtime upgrade, stale self-test or unavailable gateway cannot
+bring back the unrestricted launch.
+
+If the broker reports a spending limit, unknown usage or the host spending
+cap, the timed schedule pauses before it can fire again and the owner is
+notified once. It does not retry the stopped run. Resume checks support again
+and starts a fresh allowance at the next firing. After a host-cap stop, wait
+one rolling 24-hour window before resuming; the broker still checks the cap
+before forwarding each request.
+
 For a GitHub event assignment, supply `event` instead of `when`. Its ceiling
 is `report` or `propose`; see
 [assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
@@ -1846,7 +1872,8 @@ discoverable tools and host extras. WebFetch, WebSearch and unmapped MCP tools
 are refused, not dropped from the preset. The launch check applies the same
 requirements without prompting: if support is lost, it pauses the assignment
 and stores one notice with the reason. It never switches to another engine
-or credential. These are the checks for event assignments.
+or credential. Timed schedules check isolation and
+preset coverage too, but do not require the dispatcher API-key backend.
 
 A closed thread with nothing running or waiting ends its work record. An idle
 record also ends after 30 days without a new entry. Ended records drop event

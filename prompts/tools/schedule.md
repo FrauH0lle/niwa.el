@@ -72,9 +72,13 @@ schedules.
 - The user approves every creation and `change` on a card, even in Full
   Access; the result arrives after they answer. A declined card stores
   nothing. `change` takes the `id` and only the fields to change.
-  To replace an event mandate, supply the whole `event` object. An event
-  assignment can be paused or resumed via `change` with `paused` true or
-  false. Its expiry still applies while paused.
+  To replace an event mandate, supply the whole `event` object. Pause or
+  resume a schedule via `change` with `paused` true or false. Its expiry
+  still applies while paused.
+- Timed runs need a preset covered by the read policy. Timed gptel keeps its
+  approved backend. Timed Claude Code needs a passing restricted self-test;
+  its card discloses the scoped API key and API billing. A legacy Claude Code
+  schedule paused for re-approval needs `change` with `paused` false.
 - Each timed run is a new session named after the schedule and run time. A run due
   while the previous one is still working is skipped. Runs finish quietly;
   the prompt should say when to call `Notify`.

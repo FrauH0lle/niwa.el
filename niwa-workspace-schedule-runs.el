@@ -10,6 +10,24 @@
 (require 'niwa-notify)
 (require 'niwa-session-durability)
 
+(declare-function niwa-model-grant-stop-state "niwa-model-grant" (session))
+(declare-function niwa-model-grant-stop-reason "niwa-model-grant" (state))
+(autoload 'niwa-model-grant-stop-state "niwa-model-grant")
+(autoload 'niwa-model-grant-stop-reason "niwa-model-grant")
+(declare-function niwa-notice-store-add "niwa-notice-store"
+                  (workspace kind text key &rest args))
+(autoload 'niwa-notice-store-add "niwa-notice-store")
+
+(defun niwa-workspace-schedule-check-model-resume (schedule)
+  "Refuse to resume SCHEDULE while a known host-cap window still holds.
+A new timed run gets its own allowance; it never reuses a stopped grant."
+  (when-let* ((stop (plist-get schedule :model-stop))
+              ((eq 'host-cap-reached (car stop)))
+              (until (+ (cdr stop) (* 24 60 60)))
+              ((< (niwa-schedule-now) until)))
+    (user-error "Host spending cap reached; resume at or after %s"
+                (niwa-schedule-format-time until))))
+
 (defun niwa-workspace-schedule-set-paused (workspace id paused)
   "Pause WORKSPACE schedule ID, or resume it if PAUSED is nil.
 Return the committed schedule.  Repeating the same operation is harmless."
@@ -27,6 +45,8 @@ Return the committed schedule.  Repeating the same operation is harmless."
                        ((<= expiry (niwa-schedule-now))))
              (user-error "Schedule %s has expired" id)))
           ((not paused)
+           (niwa-workspace-schedule-check-timed-support workspace entry)
+           (niwa-workspace-schedule-check-model-resume entry)
            (let* ((now (niwa-schedule-now))
                   (timing (plist-get entry :timing))
                   (kind (plist-get timing :kind))
@@ -39,14 +59,16 @@ Return the committed schedule.  Repeating the same operation is harmless."
                (user-error "No run remains before the expiry of %s" id))
              (setf (plist-get entry :due) next
                    (plist-get entry :failures) 0
+                   (plist-get entry :model-stop) nil
                    (plist-get entry :pause-reason) nil))))
          (setf (plist-get entry :status) desired))
        entry))))
 
 (defvar niwa-turn-settlement-reason)
 
-(defun niwa-workspace-schedule--account (workspace run outcome &optional session error-text)
-  "Commit RUN's terminal OUTCOME in WORKSPACE, notifying SESSION with ERROR-TEXT."
+(defun niwa-workspace-schedule--account (workspace run outcome &optional session error-text model-stop)
+  "Commit RUN's terminal OUTCOME in WORKSPACE, notifying SESSION with ERROR-TEXT.
+MODEL-STOP, if non-nil, holds the schedule for a broker terminal budget state."
   (let* ((id (plist-get run :schedule-id))
          (at (plist-get run :scheduled-at))
          (job-path (niwa-workspace-schedule--path workspace id "schedule.eld"))
@@ -65,7 +87,9 @@ Return the committed schedule.  Repeating the same operation is harmless."
                       (reason (or error-text (plist-get record :error) "request failed"))
                       (pause (and counts failed (= (1+ count) niwa-schedule-max-failures)
                                   (eq 'active (plist-get job :status))
-                                  (not (eq 'once (plist-get (plist-get job :timing) :kind))))))
+                                  (not (eq 'once (plist-get (plist-get job :timing) :kind)))))
+                      (write-job (list :op 'write :path job-path))
+                      (write-run (list :op 'write :path run-path)))
                  (setf (plist-get record :outcome) outcome
                        (plist-get record :settled-at) (niwa-schedule-now)
                        (plist-get record :notified) (or failed (plist-get record :notified)))
@@ -80,30 +104,46 @@ Return the committed schedule.  Repeating the same operation is harmless."
                    (setf (plist-get job :status) 'paused
                          (plist-get job :pause-reason)
                          (format "%d consecutive failures: %s" niwa-schedule-max-failures reason)))
+                 (when (and model-stop (not (plist-get job :event)))
+                   (setf (plist-get job :status) 'paused
+                         (plist-get job :pause-reason) reason
+                         (plist-get job :model-stop) (cons model-stop (niwa-schedule-now))))
+                 (setq write-job (plist-put write-job :content (niwa-workspace-schedule--bytes job))
+                       write-run (plist-put write-run :content (niwa-workspace-schedule--bytes record)))
                  (unless (niwa-workspace-schedule--commit
-                          workspace (list (list :op 'verify :path job-path :content job-bytes)
-                                          (list :op 'verify :path run-path :content run-bytes)
-                                          (list :op 'write :path run-path
-                                                :content (niwa-workspace-schedule--bytes record))
-                                          (list :op 'write :path job-path
-                                                :content (niwa-workspace-schedule--bytes job))))
-                   (when failed
+                          workspace (append (list (list :op 'verify :path job-path :content job-bytes)
+                                                  (list :op 'verify :path run-path :content run-bytes))
+                                            ;; The next trigger cannot see a settled run before a model hold.
+                                            (if model-stop (list write-job write-run) (list write-run write-job))))
+                   (cond
+                    (model-stop
+                     ;; shortcut: a crash here can lose the push until a durable outbox exists.
+                     (let ((text (format "Schedule %s paused: %s" (plist-get job :name) reason)))
+                       (niwa-notice-store-add
+                        (niwa-workspace-schedule--root workspace) 'hold text
+                        (format "timed-model-stop:%s:%d" id at) :push t :dedupe-text nil)
+                       (niwa-notify (or session workspace) 'failure text t)))
+                    (failed
                      (niwa-notify (or session workspace) 'failure
-                                     (format "Schedule %s failed: %s%s" (plist-get job :name) reason
-                                             (if pause
-                                                 (format "; paused after %d consecutive failures"
-                                                         niwa-schedule-max-failures)
-                                               ""))))
+                                  (format "Schedule %s failed: %s%s" (plist-get job :name) reason
+                                          (if pause
+                                              (format "; paused after %d consecutive failures"
+                                                      niwa-schedule-max-failures)
+                                            "")))))
                    (niwa-workspace-schedule--refresh workspace)
                    (cl-return record))))
              finally (error "Schedule run %s@%d keeps changing" id at))))
 
 (defun niwa-workspace-schedule-run-settled (run outcome)
   "Record the first root request's OUTCOME for RUN in its session buffer."
-  (niwa-workspace-schedule--account
-   (niwa-session-workspace niwa--session) run
-   (pcase outcome ('success 'done) ((or 'abort 'aborted) 'skipped) (_ 'failed))
-   niwa--session (bound-and-true-p niwa-turn-settlement-reason)))
+  (let ((stop (and (plist-get run :timed-acp) (niwa-model-grant-stop-state niwa--session))))
+    (niwa-workspace-schedule--account
+     (niwa-session-workspace niwa--session) run
+     (if stop 'failed
+       (pcase outcome ('success 'done) ((or 'abort 'aborted) 'skipped) (_ 'failed)))
+     niwa--session (if stop (niwa-model-grant-stop-reason stop)
+                     (bound-and-true-p niwa-turn-settlement-reason))
+     stop)))
 
 (defun niwa-workspace-schedule-run-fired (workspace run)
   "Account for RUN in WORKSPACE if the firing itself was terminal.
@@ -157,7 +197,12 @@ A run still `claimed' was recorded by a firing that never launched it."
   (pcase (plist-get run :status)
     ((or 'skipped 'expired 'setup-error) (niwa-workspace-schedule-run-fired workspace run))
     ((or 'launched 'claimed)
-     (when (if (plist-get run :session-id)
+     (if-let* (((plist-get run :timed-acp))
+               (id (plist-get run :session-id))
+               (stop (niwa-model-grant-stop-state id)))
+         (niwa-workspace-schedule--account
+          workspace run 'failed nil (niwa-model-grant-stop-reason stop) stop)
+       (when (if (plist-get run :session-id)
                (let ((lease (or lease (niwa-workspace-schedule--run-lease workspace run))))
                  ;; Expiry alone cannot distinguish a suspended foreign owner.
                  (or (and (eq 'available (plist-get lease :state))
@@ -167,7 +212,7 @@ A run still `claimed' was recorded by a firing that never launched it."
                           (niwa-workspace-schedule--holder-dead-p (plist-get lease :head)))))
              (niwa-workspace-schedule--holder-dead-p run))
        (niwa-workspace-schedule--account
-        workspace run 'failed nil "Run interrupted before its outcome was recorded")))))
+        workspace run 'failed nil "Run interrupted before its outcome was recorded"))))))
 
 (defun niwa-workspace-schedule-run-blocks-p (workspace run due)
   "Return non-nil if unopened RUN must block WORKSPACE's firing at DUE."

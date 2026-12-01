@@ -60,6 +60,7 @@
     const scheduleHeading = document.getElementById('lobby-schedule-heading');
     const scheduleList = document.getElementById('lobby-schedule-list');
     const scheduleEmpty = document.getElementById('lobby-schedule-empty');
+    const scheduleLegacyAcp = document.getElementById('lobby-schedule-legacy-acp');
     const gatewayStatus = document.getElementById('lobby-gateway');
     const ownerNotices = document.getElementById('lobby-notices');
     const noticeHeading = document.getElementById('lobby-notice-heading');
@@ -469,6 +470,8 @@
       if (next) main.append(el('span', 'lobby-meta', `Next: ${next}`));
       if (expires) main.append(el('span', 'lobby-meta', `Expires: ${expires}`));
       if (row.lastOutcome) main.append(el('span', 'lobby-meta', `Last run: ${row.lastOutcome}`));
+      if (row.legacyAcp === true) main.append(el('span', 'lobby-meta', 'Unrestricted until Claude Code self-test'));
+      if (state.owner && typeof row.pauseReason === 'string') main.append(el('span', 'lobby-meta', row.pauseReason));
       if (row.eventTrigger && state.owner) {
         const counts = el('span', 'lobby-meta lobby-thread-counts');
         counts.hidden = true;
@@ -594,6 +597,7 @@
       const format = jobs.length && hostTimeFormat;
       scheduleHeading.textContent = format ? `Schedules · ${frame.timeZone}` : 'Schedules';
       showRows(scheduleList, jobs, row => scheduleRow(row, format));
+      scheduleLegacyAcp.hidden = !jobs.some(row => row.legacyAcp === true);
       if (state.owner) patchDispatcher(frame);
       else renderGateway(null);
       scheduleEmpty.hidden = jobs.length > 0;

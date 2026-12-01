@@ -92,6 +92,7 @@
          (canary (file-name-concat directory "owner-config"))
          connection outcome)
     (setenv "XDG_STATE_HOME" (file-name-concat directory "host-state"))
+    (should (niwa-claude-code-self-test-never-passed-p))
     (make-directory canary)
     (setenv "CLAUDE_CONFIG_DIR" canary)
     (should-error (niwa-claude-code-launch "Never sent" [] "claude-sonnet-4-6"
@@ -172,7 +173,11 @@
                 (niwa-test-claude-isolation-probe (plist-get prepared :command)
                                                 "TOOL_BOX_CHECKED" directory))
               (when check (funcall check launch session)))
-          (when connection (niwa-acp-close connection)))))))
+          (when connection (niwa-acp-close connection)))))
+    (let ((niwa-claude-code-executable "/bin/false"))
+      (should-error (niwa-claude-code-restricted-self-test) :type 'user-error)
+      (should (equal "fail" (gethash "result" (niwa-claude-code-self-test--read))))
+      (should-not (niwa-claude-code-self-test-never-passed-p)))))
 
 (ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
   (niwa-test-claude-isolation-with-stream))

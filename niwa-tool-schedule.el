@@ -113,6 +113,13 @@ permission mode defaults to PREVIOUS's, else SESSION's current mode."
                                  (stored (plist-get stored :permission-mode))
                                  (t (niwa-session-permission-mode session))))))
 
+(defun niwa-tool-schedule--check-timed-support (workspace entry)
+  "Check timed ENTRY for approval in WORKSPACE and record its billing mode."
+  (let ((provider (niwa-workspace-schedule-check-timed-support workspace entry t)))
+    (niwa-workspace-schedule-check-model-resume entry)
+    (plist-put entry :timed-acp-approved
+               (and (niwa-engine-external-p (plist-get provider :backend)) t))))
+
 (defun niwa-tool-schedule--card (entry previous session readiness)
   "Return the card facts for approving workspace schedule ENTRY.
 PREVIOUS is the schedule ENTRY changes, or nil for a creation.  A mode above
@@ -171,7 +178,12 @@ READINESS describes the verified agent or why the ceiling defaults to report."
                  (cons "Model" (plist-get policy :model-provider))
                  (cons "Effort" (or (plist-get policy :reasoning-effort) "model default"))
                  (cons "Permission mode" mode))
-           (unless event (list (cons "Overlap" "skip a run while the previous run is still working")))
+           (unless event
+             (append
+              (when (plist-get entry :timed-acp-approved)
+                (list (cons "Credential and billing" niwa-workspace-schedule-acp-billing)))
+              (list (cons "Read policy" "Restricted")
+                    (cons "Overlap" "skip a run while the previous run is still working"))))
            (list (cons "Expires" (if expires (niwa-schedule-format-time expires) "never"))))
           :card-text (plist-get entry :prompt))))
 
@@ -187,6 +199,7 @@ tool result once the person answers; nothing is stored unless approved."
                  (list :name (plist-get args :name) :prompt (plist-get args :note)
                        :when (plist-get args :when) :expires (plist-get args :expires)
                        :event (plist-get args :event)
+                       :resume (and paused (not (niwa-tool-truthy-p paused)))
                        :preset (and preset (intern preset))
                        :policy (niwa-tool-schedule--policy args previous session))
                  previous))
@@ -196,15 +209,17 @@ tool result once the person answers; nothing is stored unless approved."
                               (not (plist-member (plist-get args :event) :ceiling))))
          readiness proposal)
     (when paused
-      (unless (and previous (plist-get entry :event))
-        (user-error "Paused is only for changing an event schedule"))
+      (unless previous (user-error "Paused is only for changing a workspace schedule"))
       (setf (plist-get entry :status) (if (niwa-tool-truthy-p paused) 'paused 'active)))
-    (when event
-      (setq readiness (niwa-dispatcher-require-assignment-support
-                       (niwa-workspace-root workspace) entry prefer-propose)
-            proposal (and (plist-get readiness :agent-login) readiness))
-      (when (and prefer-propose proposal)
-        (setf (plist-get event :ceiling) "propose")))
+    (if event
+        (progn
+          (setq readiness (niwa-dispatcher-require-assignment-support
+                           (niwa-workspace-root workspace) entry prefer-propose)
+                proposal (and (plist-get readiness :agent-login) readiness))
+          (when (and prefer-propose proposal)
+            (setf (plist-get event :ceiling) "propose"))
+          (cl-remf entry :timed-acp-approved))
+      (setq entry (niwa-tool-schedule--check-timed-support workspace entry)))
     ;; The store admits it again on approval; this spares the person a card
     ;; that could only fail.
     (when (and (niwa-workspace-schedule--holds-slot-p entry)
@@ -213,7 +228,8 @@ tool result once the person answers; nothing is stored unless approved."
     (niwa-permission-request
      (append
       (list :kind 'schedule :tool-name "Schedule" :origin "/root"
-            :owner-only (or (and proposal t) (eq t (plist-get event :guarded-web)))
+            :owner-only (or (plist-get entry :timed-acp-approved)
+                            (and proposal t) (eq t (plist-get event :guarded-web)))
             :data-buffer buffer :workspace workspace :request request
             :request-id (and request (niwa-request-id request))
             :callback
@@ -227,24 +243,35 @@ tool result once the person answers; nothing is stored unless approved."
                                                  (format ": %s" (cdr outcome))
                                                "."))
                              :status 'error)
-                     (when (and event
-                                (not (equal proposal
-                                            (niwa-dispatcher-require-assignment-support
-                                             (niwa-workspace-root workspace) entry))))
-                       (user-error "The proposal agent changed while awaiting approval; propose the schedule again"))
-                     (niwa-tool-schedule--result
-                      (if previous :changed :created)
-                      (niwa-tool-schedule--workspace-json
-                       (if previous
-                           (niwa-workspace-schedule-update
-                            workspace (plist-get previous :id)
-                            (lambda (current)
-                              (unless (equal current previous)
-                                (user-error "Schedule %s changed while awaiting approval; propose the change again"
-                                            (plist-get previous :id)))
-                              (niwa-workspace-schedule-check-event-approval entry)
-                              entry))
-                         (niwa-workspace-schedule-create workspace entry)))))
+                     (let ((approved (if event entry
+                                       (niwa-tool-schedule--check-timed-support
+                                        workspace (copy-sequence entry)))))
+                       (when (and event
+                                  (not (equal proposal
+                                              (niwa-dispatcher-require-assignment-support
+                                               (niwa-workspace-root workspace) entry))))
+                         (user-error "The proposal agent changed while awaiting approval; propose the schedule again"))
+                       (unless (equal (plist-get approved :timed-acp-approved)
+                                      (plist-get entry :timed-acp-approved))
+                         (user-error "Schedule billing changed while awaiting approval; propose it again"))
+                       (when (and (not (plist-get approved :event))
+                                  (eq 'active (plist-get approved :status)))
+                         (setf (plist-get approved :model-stop) nil
+                               (plist-get approved :pause-reason) nil
+                               (plist-get approved :failures) 0))
+                       (niwa-tool-schedule--result
+                        (if previous :changed :created)
+                        (niwa-tool-schedule--workspace-json
+                         (if previous
+                             (niwa-workspace-schedule-update
+                              workspace (plist-get previous :id)
+                              (lambda (current)
+                                (unless (equal current previous)
+                                  (user-error "Schedule %s changed while awaiting approval; propose the change again"
+                                              (plist-get previous :id)))
+                                (niwa-workspace-schedule-check-event-approval approved)
+                                approved))
+                           (niwa-workspace-schedule-create workspace approved))))))
                  (error (list :result (format "Error: %s" (error-message-string err))
                               :status 'error))))))
       (niwa-tool-schedule--card entry previous session readiness))
@@ -273,7 +300,7 @@ tool result once the person answers; nothing is stored unless approved."
       (user-error "Event is only for workspace schedule create or change"))
     (when (and (plist-get args :paused)
                (not (and (equal "change" (plist-get args :action)) id (string-prefix-p "s-" id))))
-      (user-error "Paused is only for changing an event schedule"))
+      (user-error "Paused is only for changing a workspace schedule"))
     (pcase (plist-get args :action)
       ((and "create" (guard (equal "workspace" (plist-get args :target))))
        (niwa-tool-schedule--ask callback session buffer args))
@@ -346,7 +373,7 @@ tool result once the person answers; nothing is stored unless approved."
                   :ceiling (:type string :enum ["report" "propose"] :description "New event assignments default to propose when ready, otherwise report. Omit on change to keep the current ceiling.")
                   :guarded-web (:type boolean :description "Request owner approval for WebFetch and WebSearch to public addresses only."))
                  :required ["source" "repositories" "kinds" "senders"])
-          (paused boolean :optional "For changing an event schedule: true pauses, false resumes, with owner approval.")
+          (paused boolean :optional "For changing a workspace schedule: true pauses, false resumes, with owner approval.")
           (note string :optional
                 "For create or change: what the woken turn should do, written for yourself; for a workspace schedule, each run's first message.")
           (expires string :optional

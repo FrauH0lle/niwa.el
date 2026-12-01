@@ -916,6 +916,10 @@ Cron rules with a fixed time and `*` in both the day-of-month and month fields
 show their days, configured hour and host zone (for example,
 **Daily at 08:00 Europe/Berlin**), even when there is no next run. Other cron
 rules show their expression and zone.
+While the host's legacy Claude Code exception applies, active and paused
+legacy jobs are labelled **Unrestricted until Claude Code self-test**. The
+schedule listing shows one explanatory banner, without a notification or push.
+The owner link also shows the recorded reason when a timed job is paused.
 The listing does not include event mandate details, the schedule's prompt,
 execution policy, error details, or links to its run sessions.
 

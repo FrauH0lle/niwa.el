@@ -33,6 +33,21 @@
       (niwa-model-grant--read (niwa-claude-code-self-test--file) 4096)
     (error nil)))
 
+(defun niwa-claude-code-self-test-never-passed-p ()
+  "Return non-nil if this host has no evidence of an ACP self-test pass.
+An unreadable or malformed record is not evidence that legacy launch is safe."
+  (condition-case nil
+      (let* ((file (niwa-claude-code-self-test--file))
+             (record (niwa-model-grant--read file 4096)))
+        (and (not (file-exists-p (concat file ".passed")))
+             (or (not record)
+                 (and (eq 1 (gethash "schema" record))
+                      (equal "fail" (gethash "result" record))))))
+    (error nil)))
+
+(defvar niwa-claude-code-self-test-passed-hook nil
+  "Hook run after recording a successful restricted Claude Code self-test.")
+
 (defun niwa-claude-code-self-test--matches-p (record commands route)
   "Return non-nil if RECORD describes COMMANDS and the current ROUTE."
   (and record (eq 1 (gethash "schema" record))
@@ -87,6 +102,10 @@
     (cl-labels
         ((write-record ()
            (setf (plist-get record :time) (float-time))
+           (when (or (equal "pass" (plist-get record :result))
+                     (not (niwa-claude-code-self-test-never-passed-p)))
+             (unless (file-exists-p (concat file ".passed"))
+               (niwa--write-file-atomically (concat file ".passed") "pass\n" nil #o600)))
            (niwa--write-file-atomically file (json-serialize record :null-object nil) nil #o600))
          (finish (reason)
            (unless done
@@ -99,7 +118,9 @@
              (setf (plist-get record :result) (if reason "fail" "pass"))
              (condition-case nil (write-record)
                (file-error (setq reason "Cannot write the restricted Claude self-test record; check host state permissions")))
-             (if reason (funcall failure reason) (funcall ready record))))
+             (if reason (funcall failure reason)
+               (run-hooks 'niwa-claude-code-self-test-passed-hook)
+               (funcall ready record))))
          (event (notification)
            (let* ((update (alist-get 'update (alist-get 'params notification)))
                   (text (alist-get 'text (alist-get 'content update))))

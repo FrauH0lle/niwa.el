@@ -255,6 +255,14 @@ session; the card shows the mode and flags the escalation instead. Each run
 gets a new session rather than continuing one, so context stays lean and
 continuity comes from memory and the agent's notes.
 
+Read restriction now bounds timed workspace runs independently of their
+approved permission mode. gptel retains the approved backend; restricted
+Claude Code uses the isolated model broker, not the owner's subscription.
+The earlier unrestricted launch remains available only to previously approved
+Claude Code schedules on hosts that have never passed the isolated self-test.
+After the first pass, the changed credential and billing account need new
+owner approval. A stale pass or broker failure pauses rather than downgrades.
+
 Pushing after every finished turn reached the user too often: thirty
 overnight Goal turns meant thirty pushes, and the agent had no way to stay
 quiet when nothing happened. Only the agent knows whether a result matters,

@@ -21,6 +21,7 @@
 (require 'cl-lib)
 (require 'niwa)
 (require 'niwa-chat)
+(require 'niwa-claude-code-backend)
 (require 'niwa-session-catalog)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-lobby)
@@ -2346,17 +2347,63 @@ The list of stopped transports is bound to `stopped'."
                                     :message "Schedule could not be changed"))))
         (should (string-search cause warning))))))
 
+(niwa-deftest niwa-collaboration-lobby/timed-acp-listing
+  (:doc "List legacy timed ACP only before a host pass, with pause reasons only on the owner link.")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((process-environment (copy-sequence process-environment))
+           (gptel--known-backends nil)
+           (niwa-schedule--workspaces nil) (niwa-schedule--timer nil)
+           (now (niwa-schedule-now))
+           (reason "Owner paused this job.")
+           (base (list :name "Private" :prompt "secret" :preset 'niwa-implement
+                       :policy '(:model-provider "Claude Code:sonnet" :reasoning-effort nil :permission-mode full-auto)
+                       :timing '(:kind interval :seconds 900) :overlap 'skip
+                       :created-at now :due (+ now 900)))
+           (pass (file-name-concat root "niwa" "restricted-acp-self-test.json.passed")))
+      (setenv "XDG_STATE_HOME" root)
+      (niwa-claude-code-register)
+      (unwind-protect
+          (progn
+            (niwa-workspace-schedule-create
+             workspace (append '(:id "s-ac0001" :status active) base))
+            (niwa-workspace-schedule-create
+             workspace (append (list :id "s-ac0002" :status 'paused :pause-reason reason) base))
+            (dolist (tier '(view full owner))
+              (setq replies nil)
+              (hello (cl-position tier '(unused view full owner)) (symbol-name tier) tier)
+              (let* ((listing (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies))
+                     (rows (plist-get listing :schedules)))
+                (should (= (length rows) 2))
+                (seq-doseq (row rows)
+                  (should (eq (plist-get row :legacyAcp) t))
+                  (if (and (eq tier 'owner) (equal (plist-get row :status) "paused"))
+                      (should (equal (plist-get row :pauseReason) reason))
+                    (should-not (plist-member row :pauseReason))))))
+            (make-directory (file-name-directory pass) t)
+            (write-region "pass\n" nil pass nil 'silent)
+            (setq replies nil)
+            (send 3 '(:t "lobby-refresh"))
+            (let* ((listing (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies))
+                   (rows (plist-get listing :schedules)))
+              (should (= (length rows) 2))
+              (seq-doseq (row rows) (should-not (plist-member row :legacyAcp)))))
+        (when (timerp niwa-schedule--timer) (cancel-timer niwa-schedule--timer))))))
+
 (niwa-deftest niwa-collaboration-lobby/schedule-action
   (:doc "only an authenticated owner can change a current schedule in this workspace")
   (niwa-collaboration-lobby-test--with-relay
     (let* ((key (plist-get lobby :key)) (id "s-ab1234") (seq 0) challenges
            (wire (append (list :key key :peers (make-hash-table)) callbacks))
            (niwa-schedule--workspaces nil) (niwa-schedule--timer nil)
+           (process-environment (copy-sequence process-environment))
+           (gptel--known-backends nil)
            (now (niwa-schedule-now))
            (job (list :id id :name "Private" :prompt "secret" :preset 'niwa-implement
-                      :policy '(:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
+                      :policy '(:model-provider "Claude Code:sonnet" :reasoning-effort nil :permission-mode full-auto)
                       :timing '(:kind interval :seconds 900) :overlap 'skip
                       :created-at now :due (+ now 900) :status 'active)))
+      (setenv "XDG_STATE_HOME" root)
+      (niwa-claude-code-register)
       (cl-labels
           ((sealed (peer frame)
              (let ((text (json-encode (append frame (list :challenge (alist-get peer challenges)

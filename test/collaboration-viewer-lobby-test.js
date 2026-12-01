@@ -14,7 +14,7 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
-             'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway', 'lobby-notices',
+             'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-schedule-legacy-acp', 'lobby-gateway', 'lobby-notices',
              'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects', 'lobby-needs-sessions', 'lobby-need-count',
              'lobby-clone-action', 'lobby-clone', 'clone-project', 'clone-project-form', 'clone-project-url',
              'clone-project-submit', 'clone-project-status'];
@@ -426,6 +426,30 @@ const noticeGroup = (workspace, action = 'open') => ({workspace, notices: [
   assert.match(textOf(event), /Reports.*GitHub events.*active.*Expires:.*Pause/);
   assert.doesNotMatch(textOf(event), /Next:|No next run/);
   assert.match(textOf(timed), /Build.*daily.*Next:/);
+}
+
+// The legacy advisory is a single listing banner, never a notification.
+{
+  const {lobby, nodes, notices} = build({owner: true});
+  const banner = nodes['lobby-schedule-legacy-acp'];
+  const rows = nodes['lobby-schedule-list'];
+  const legacy = {timing: 'daily', legacyAcp: true};
+  const paused = {id: 's-345678', status: 'paused', timing: 'daily', pauseReason: 'Owner re-approval needed.'};
+  lobby.show({...listing, schedules: [
+    {...legacy, id: 's-123456', status: 'active'},
+    {...legacy, id: 's-234567', status: 'paused'}, paused,
+  ]});
+  assert.equal(banner.hidden, false);
+  assert.equal(rows.children.length, 3);
+  for (const row of rows.children.slice(0, 2)) {
+    assert.ok(row.children[0].children.some(node => node.textContent === 'Unrestricted until Claude Code self-test'));
+  }
+  assert.match(textOf(rows.children[2]), /Owner re-approval needed\./);
+
+  lobby.show({...listing, schedules: [paused]});
+  assert.equal(banner.hidden, true);
+  assert.doesNotMatch(textOf(rows), /Unrestricted/);
+  assert.deepEqual(notices, []);
 }
 
 // Poll updates show gateway facts without replacing the schedule buttons.

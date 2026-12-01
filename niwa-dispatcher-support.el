@@ -113,6 +113,11 @@ This does not enable unattended execution or replace its restriction checks."
       (user-error "Preset %s admits %s without a read-policy mapping; choose a covered preset"
                   preset name))))
 
+(defun niwa-dispatcher-require-timed-gptel-support (workdir preset)
+  "Require isolation in WORKDIR and a covered PRESET, without changing backend."
+  (niwa-dispatcher--require-isolation workdir)
+  (niwa-dispatcher--require-covered-preset preset nil))
+
 ;;;###autoload
 (defun niwa-dispatcher-require-acp-support (workdir preset model &optional schedule)
   "Return the pinned ACP MODEL if WORKDIR and PRESET support a restricted launch.

@@ -180,7 +180,8 @@
 (autoload 'niwa-sleep-update "niwa-sleep")
 
 ;; `niwa-workspace-schedule'
-(declare-function niwa-workspace-schedule-list "niwa-workspace-schedule" (workspace))
+(declare-function niwa-workspace-schedule-legacy-acp-p "niwa-workspace-schedule" (schedule))
+(declare-function niwa-workspace-schedule-list "niwa-workspace-schedule" (workspace &optional strict))
 (defvar niwa-workspace-schedule-changed-functions)
 (autoload 'niwa-workspace-schedule-list "niwa-workspace-schedule")
 
@@ -577,7 +578,7 @@ and optional BUFFERS with live buffers by session ID."
                                for late-delivery = (and receipt (niwa-schedule-overview-late-delivery receipt))
                                collect (append row (when wake-up (list :wakeUp wake-up))
                                                (list :lateDelivery late-delivery))))))
-         view writable)
+         view writable owner owner-frame)
     ;; A row patch needs the last receipt, not another scan of saved sessions.
     (plist-put lobby :late-deliveries late-deliveries)
     (condition-case err
@@ -587,20 +588,25 @@ and optional BUFFERS with live buffers by session ID."
                    (timing (plist-get job :timing))
                    (run-time (niwa-schedule-job-run-time job))
                    (expires (plist-get job :expires-at))
+                   (reason (unless (plist-get job :event) (plist-get job :pause-reason)))
                    (row (append (list :id (plist-get job :id))
                                 (if-let* ((event (niwa-workspace-schedule-event-trigger-label job)))
                                     (list :eventTrigger event)
                                   (list :timing (niwa-schedule-timing-label timing)))
                                 (list :status (symbol-name (plist-get job :status)))
+                                (when (niwa-workspace-schedule-legacy-acp-p job) (list :legacyAcp t))
                                 (when run-time
                                   (list (if (eq (plist-get timing :kind) 'once) :onceAt :nextRun)
                                         (niwa-schedule-format-time run-time)))
                                 (when expires (list :expiresAt (niwa-schedule-format-time expires)))
                                 (when (memq outcome '(done skipped expired failed))
-                                  (list :lastOutcome (symbol-name outcome))))))
+                                  (list :lastOutcome (symbol-name outcome)))))
+                   (named (append row (list :name (plist-get job :name)))))
               (push row view)
-              (push (append row (list :name (plist-get job :name))) writable)))
+              (push named writable)
+              (push (if (stringp reason) (append named (list :pauseReason reason)) named) owner)))
           (setq frame (append frame (list :schedules (vconcat (nreverse view))))
+                owner-frame (append writable-frame (list :schedules (vconcat (nreverse owner))))
                 writable-frame (append writable-frame (list :schedules (vconcat (nreverse writable))))))
       (error
        (niwa--warn-once (plist-get lobby :directory) 'lobby-schedule-listing
@@ -615,7 +621,7 @@ and optional BUFFERS with live buffers by session ID."
           (add-hook 'kill-buffer-hook #'niwa-collaboration-lobby--session-closing nil t))))
     (list frame
           (niwa-collaboration-lobby--listing-with-state writable-frame states #'car)
-          (niwa-collaboration-lobby--listing-with-state writable-frame states #'cdr))))
+          (niwa-collaboration-lobby--listing-with-state (or owner-frame writable-frame) states #'cdr))))
 
 (defun niwa-collaboration-lobby--publish-schedules (lobby &optional peer)
   "Send just LOBBY's active schedule times to subscribed PEER or all subscribers."

@@ -26,6 +26,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'niwa-engine)
 (require 'niwa-implementation-policy)
 (require 'niwa-schedule)
 (require 'niwa-session-control-fs)
@@ -48,6 +49,21 @@
 ;; `niwa-dispatcher-support'
 (declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
+(declare-function niwa-dispatcher-require-timed-gptel-support "niwa-dispatcher-support"
+                  (workdir preset))
+(autoload 'niwa-dispatcher-require-timed-gptel-support "niwa-dispatcher-support")
+(declare-function niwa-dispatcher-require-acp-support "niwa-dispatcher-support"
+                  (workdir preset model &optional schedule))
+(autoload 'niwa-dispatcher-require-acp-support "niwa-dispatcher-support")
+
+;; `niwa-claude-code-self-test'
+(declare-function niwa-claude-code-self-test-never-passed-p "niwa-claude-code-self-test" ())
+(autoload 'niwa-claude-code-self-test-never-passed-p "niwa-claude-code-self-test")
+
+;; `niwa-notice-store'
+(declare-function niwa-notice-store-add "niwa-notice-store"
+                  (workspace kind text key &rest args))
+(autoload 'niwa-notice-store-add "niwa-notice-store")
 
 ;; `niwa-dispatcher-runs'
 (declare-function niwa-dispatcher-settle-run "niwa-dispatcher-runs" (run outcome))
@@ -55,6 +71,7 @@
 
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
+(autoload 'niwa-model-resolve-provider "niwa-models")
 (declare-function niwa-model-set-session-effort "niwa-models"
                   (session effort &optional buffer))
 (declare-function niwa-model-set-session-provider "niwa-models"
@@ -118,6 +135,8 @@ For example, ((\"github\" . \"1234\")); do not use account logins."
 (autoload 'niwa-workspace-schedule-run-settled "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-reconcile-run "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-run-blocks-p "niwa-workspace-schedule-runs")
+(autoload 'niwa-workspace-schedule-check-model-resume "niwa-workspace-schedule-runs")
+(declare-function niwa-workspace-schedule-check-model-resume "niwa-workspace-schedule-runs" (schedule))
 
 (defvar niwa-workspace-schedule-fired-functions '(niwa-workspace-schedule-run-fired)
   "Abnormal hook run once a firing has recorded its run.
@@ -517,7 +536,8 @@ texts; see `niwa-schedule-parse-expiry'), `:preset' (a symbol, default
 `niwa-implement') and `:policy' (an implementation policy).  For a
 change, PREVIOUS is the stored schedule and supplies whatever ARGS omits.
 `:event' is a complete event mandate replacing `:when' and its next run.
-Giving `:when' switches back to a timed schedule.  An
+Giving `:when' switches back to a timed schedule.  `:resume' proposes the
+next future occurrence if the paused timed schedule's old due time passed.  An
 `:expires' of \"never\" removes its expiry.  Workspace schedules have no
 default expiry."
   (let* ((now (niwa-schedule-now))
@@ -529,9 +549,12 @@ default expiry."
          (timing (unless event
                    (if when-text (niwa-schedule-parse-timing when-text now)
                      (plist-get previous :timing))))
+         (old-due (plist-get previous :due))
          (due (unless event
-                (if when-text (niwa-schedule-next-run timing now)
-                  (plist-get previous :due))))
+                (if (or when-text (and timing (plist-get args :resume)
+                                      (or (not old-due) (<= old-due now))))
+                    (niwa-schedule-next-run timing now)
+                  old-due)))
          (expires (plist-get args :expires))
          (expires-at (if expires
                          (niwa-schedule-parse-expiry expires now)
@@ -623,6 +646,76 @@ active or paused schedules."
 
 ;;
 ;;; Scheduling
+
+(defconst niwa-workspace-schedule-acp-billing
+  "Uses a scoped API key billed to the configured API account, not the Claude subscription."
+  "Billing change disclosed when approving a restricted timed Claude Code schedule.")
+
+(defconst niwa-workspace-schedule-acp-reapproval
+  (concat "Claude Code schedule needs owner re-approval. " niwa-workspace-schedule-acp-billing
+          " Use Schedule change to review and resume it.")
+  "Pause reason for the one-time migration of a timed Claude Code schedule.")
+
+(defun niwa-workspace-schedule--timed-provider (schedule &optional noerror)
+  "Resolve SCHEDULE's approved model, allowing a missing model if NOERROR."
+  (niwa-model-resolve-provider (plist-get (plist-get schedule :policy) :model-provider)
+                               noerror))
+
+(defun niwa-workspace-schedule--unapproved-acp-p (schedule provider)
+  "Return non-nil if timed SCHEDULE's ACP PROVIDER lacks billing approval."
+  (and (not (plist-get schedule :event))
+       (not (plist-get schedule :timed-acp-approved))
+       (niwa-engine-external-p (plist-get provider :backend))))
+
+(defun niwa-workspace-schedule-legacy-acp-p (schedule)
+  "Return non-nil if timed SCHEDULE still uses the host's legacy ACP exception."
+  (and (memq (plist-get schedule :status) '(active paused))
+       (not (plist-member schedule :timed-acp-approved))
+       (not (equal (plist-get schedule :pause-reason) niwa-workspace-schedule-acp-reapproval))
+       (niwa-workspace-schedule--unapproved-acp-p
+        schedule (niwa-workspace-schedule--timed-provider schedule t))
+       (niwa-claude-code-self-test-never-passed-p)))
+
+(defun niwa-workspace-schedule-check-timed-support (workspace schedule &optional card)
+  "Resolve SCHEDULE's provider for WORKSPACE or refuse unsupported timed use.
+CARD means checking for a new owner approval, never for a legacy launch.
+The returned provider carries `:legacy-acp' only for the legacy exception."
+  (let* ((inhibit-interaction t)
+         (workdir (niwa-workspace-root workspace))
+         (provider (niwa-workspace-schedule--timed-provider schedule))
+         (backend (plist-get provider :backend))
+         (preset (plist-get schedule :preset)))
+    (cond
+     ((not (niwa-engine-external-p backend))
+      (niwa-dispatcher-require-timed-gptel-support workdir preset)
+      provider)
+     ((and (not card) (niwa-workspace-schedule-legacy-acp-p schedule))
+      (plist-put provider :legacy-acp t))
+     (t
+      (unless (or card (plist-get schedule :timed-acp-approved))
+        (user-error "%s" niwa-workspace-schedule-acp-reapproval))
+      (when (niwa-claude-code-self-test-never-passed-p)
+        (user-error "Restricted Claude Code needs the self-test; run M-x niwa-claude-code-restricted-self-test"))
+      (let ((model (niwa-dispatcher-require-acp-support workdir preset
+                                                      (symbol-name (plist-get provider :model)))))
+        (niwa-model-resolve-provider (cons (gptel-backend-name backend) model)))))))
+
+(defun niwa-workspace-schedule--pause-timed (workspace schedule reason)
+  "Pause unchanged timed SCHEDULE in WORKSPACE once with REASON."
+  (let ((id (plist-get schedule :id)))
+    (when (catch 'stale
+            (niwa-workspace-schedule-update
+             workspace id (lambda (current)
+                            (unless (equal current schedule) (throw 'stale nil))
+                            (setf (plist-get current :status) 'paused
+                                  (plist-get current :pause-reason) reason)
+                            (when (equal reason niwa-workspace-schedule-acp-reapproval)
+                              (setf (plist-get current :timed-acp-approved) nil))
+                            current)))
+      (niwa-notice-store-add
+       (niwa-workspace-schedule--root workspace) 'summary
+       (format "Schedule %s (%s) paused: %s" (plist-get schedule :name) id reason)
+       (make-temp-name "niwa-timed-pause-")))))
 
 (defun niwa-workspace-schedule--root (workspace)
   "Return WORKSPACE's root in the one spelling runs and the index store."
@@ -745,6 +838,12 @@ Return non-nil if still indexed."
   (let ((now (niwa-schedule-now)) pending)
     (dolist (job (niwa-workspace-schedule-list workspace t))
       (let ((id (plist-get job :id)))
+        (when (and (memq (plist-get job :status) '(active paused))
+                   (not (equal (plist-get job :pause-reason) niwa-workspace-schedule-acp-reapproval))
+                   (niwa-workspace-schedule--unapproved-acp-p
+                    job (niwa-workspace-schedule--timed-provider job t))
+                   (not (niwa-claude-code-self-test-never-passed-p)))
+          (niwa-workspace-schedule--pause-timed workspace job niwa-workspace-schedule-acp-reapproval))
         (dolist (run (niwa-workspace-schedule-runs workspace id))
           (unless (or (plist-get run :outcome)
                       (niwa-workspace-schedule-reconcile-run workspace run))
@@ -928,7 +1027,14 @@ Emacs fired it."
                           :status (cond (late 'expired)
                                         ((niwa-workspace-schedule--previous-busy-p workspace previous due)
                                          'skipped)
-                                        (t 'claimed)))))
+                                        (t 'claimed))))
+               provider)
+          (when (eq 'claimed (plist-get run :status))
+            (condition-case err
+                (setq provider (niwa-workspace-schedule-check-timed-support workspace schedule))
+              (user-error
+               (niwa-workspace-schedule--pause-timed workspace schedule (error-message-string err))
+               (cl-return nil))))
           ;; Keep the candidate if this run skips or never acquires a session.
           (setf (plist-get updated :last-claimed-at) (plist-get previous :scheduled-at))
           (when (eq 'claimed (plist-get run :status))
@@ -961,7 +1067,7 @@ Emacs fired it."
                (cl-return nil)))
             (_
              (when (eq 'claimed (plist-get run :status))
-               (setq run (niwa-workspace-schedule--launch workspace updated run)))
+               (setq run (niwa-workspace-schedule--launch workspace updated run provider)))
              (run-hook-with-args 'niwa-workspace-schedule-fired-functions workspace run)
              (cl-return run)))))
    finally (error "Schedule %s keeps changing while it fires" id)))
@@ -1055,14 +1161,16 @@ submit PROMPT.  Return the data buffer or signal on setup failure."
           (setq-local niwa-workspace-schedule--run-active nil))
         (niwa-chat-discard-buffers buffer)))))
 
-(cl-defun niwa-workspace-schedule--launch (workspace schedule run)
+(cl-defun niwa-workspace-schedule--launch (workspace schedule run provider)
   "Start claimed RUN of SCHEDULE in a new session of WORKSPACE.
 The session's own preset, model, effort and permission mode start as the
-approved ones, so every turn in it runs under them until someone changes
-them there.  It is saved before its first message is submitted, without a
-window.  Return the committed run record, `setup-error' on failure."
+approved ones, with preflighted PROVIDER.  The session is saved before its
+first message is submitted, without a window.  Return the committed run
+record, `setup-error' on failure."
   (let ((inhibit-interaction t)
         (root (niwa-workspace-schedule--root workspace))
+        (timed-acp (and (not (plist-get provider :legacy-acp))
+                        (niwa-engine-external-p (plist-get provider :backend))))
         (name (format "%s %s" (plist-get schedule :name)
                       (format-time-string "%F %R" (plist-get run :scheduled-at))))
         buffer)
@@ -1073,19 +1181,29 @@ window.  Return the committed run record, `setup-error' on failure."
                                 workspace (plist-get run :schedule-id) (plist-get run :scheduled-at))))))
             (unless (and (eq 'claimed (plist-get current :status)) (not (plist-get current :outcome)))
               (cl-return-from niwa-workspace-schedule--launch current)))
-          (setq buffer (niwa-workspace-schedule--fresh-run workspace name))
+          (let ((legacy (plist-get provider :legacy-acp)))
+            (when (and legacy (not (niwa-claude-code-self-test-never-passed-p)))
+              (niwa-workspace-schedule--pause-timed workspace schedule
+                                                   niwa-workspace-schedule-acp-reapproval)
+              (cl-return-from niwa-workspace-schedule--launch
+                (niwa-workspace-schedule--record workspace run :status 'skipped)))
+            (setq buffer (niwa-workspace-schedule--fresh-run
+                          workspace name (unless legacy
+                                           '(:source-text-p t :source-text-unattended-p t)))))
           (with-current-buffer buffer
             (let ((session niwa--session))
-              (niwa-workspace-schedule--save-fresh-run schedule)
+              (niwa-workspace-schedule--save-fresh-run schedule provider)
               (setq run (niwa-workspace-schedule--record
                          workspace run :status 'launched
+                         :timed-acp timed-acp
                          :session-id (niwa-session-session-id session)))
               (when (plist-get run :outcome)
                 (cl-return-from niwa-workspace-schedule--launch run))
               (setq-local niwa-workspace-schedule-run
-                          (list :workspace root :schedule-id (plist-get run :schedule-id)
-                                :scheduled-at (plist-get run :scheduled-at)
-                                :session-id (plist-get run :session-id))
+                          (append (list :workspace root :schedule-id (plist-get run :schedule-id)
+                                        :scheduled-at (plist-get run :scheduled-at)
+                                        :session-id (plist-get run :session-id))
+                                  (when timed-acp (list :timed-acp t)))
                           niwa-workspace-schedule--run-active t)
               (niwa--submit-generated-turn
                (niwa-workspace-schedule--prompt schedule run)
@@ -1104,14 +1222,17 @@ window.  Return the committed run record, `setup-error' on failure."
 OUTCOME is its terminal outcome.  The record's `:settled-at' tells another
 Emacs that the run no longer blocks the next one."
   (when (and niwa-workspace-schedule--run-active niwa-workspace-schedule-run)
-    (setq-local niwa-workspace-schedule--run-active nil)
     (if (plist-get niwa-workspace-schedule-run :thread)
-        (niwa-dispatcher-settle-run niwa-workspace-schedule-run outcome)
+        (progn
+          (setq-local niwa-workspace-schedule--run-active nil)
+          (niwa-dispatcher-settle-run niwa-workspace-schedule-run outcome))
       (niwa-workspace-schedule-run-settled niwa-workspace-schedule-run outcome))
+    (setq-local niwa-workspace-schedule--run-active nil)
     (run-hook-with-args 'niwa-workspace-schedule-run-settled-functions
                         niwa-workspace-schedule-run outcome)))
 
 (add-hook 'niwa-turn-settled-functions #'niwa-workspace-schedule--turn-settled)
+(add-hook 'niwa-claude-code-self-test-passed-hook #'niwa-workspace-schedule-restore)
 
 (defun niwa-workspace-schedule-active-run ()
   "Return the current root's active run metadata, or nil."

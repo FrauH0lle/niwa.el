@@ -14,6 +14,8 @@
 (require 'niwa-sandbox)
 (require 'niwa-structs)
 
+(declare-function niwa-workspace-schedule-active-run "niwa-workspace-schedule" ())
+
 (defconst niwa-claude-code-isolation--cwd "/run/niwa-acp/state")
 (defconst niwa-claude-code-isolation--runtime "/run/niwa-acp/runtime")
 (defconst niwa-claude-code-isolation--broker "/run/niwa-acp/model.sock")
@@ -98,7 +100,12 @@ requests a short test grant instead of the normal run budget."
          (bwrap (or (plist-get probe :executable)
                     (user-error "Restricted ACP isolation unavailable: %s; enable restricted execution on a local Linux host"
                                 (plist-get probe :reason))))
-         (grant (niwa-model-grant-launch root model :slot slot :self-test self-test))
+         (buffer (niwa-session-root-buffer root))
+         (run (when (and (buffer-live-p buffer) (fboundp 'niwa-workspace-schedule-active-run))
+                (with-current-buffer buffer (niwa-workspace-schedule-active-run))))
+         (grant (niwa-model-grant-launch
+                 root model :slot slot :self-test self-test
+                 :run-key (and (plist-get run :timed-acp) (plist-get run :schedule-id))))
          (socket (plist-get grant :broker-socket)))
     (unless (equal socket (car route))
       (user-error "Gateway model route changed; rerun M-x niwa-claude-code-restricted-self-test"))

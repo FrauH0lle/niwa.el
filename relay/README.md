@@ -121,6 +121,9 @@ frame. The viewer signs only in response to a local tap, not a received frame.
   These instants are ISO 8601 timestamps with an offset. All tiers receive
   the listing's `timeZone` (host's IANA zone, or null when unavailable)
   for display. Only writable peers receive `name`.
+  A timed row can carry `legacyAcp: true` while the host's legacy unrestricted
+  exception applies. The viewer shows one banner for the listing if any row
+  carries that flag, not a notification. Only owners receive timed `pauseReason`.
 - Only owner lobby listings carry the `host` display label. They also carry
   `gateway` and `threadCounts` when the dispatcher is configured. `gateway`
   contains `state`, `rejected`, and, for
