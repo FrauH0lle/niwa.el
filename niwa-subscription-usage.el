@@ -8,8 +8,13 @@
 ;;; Code:
 
 (require 'niwa-cockpit)
+(require 'niwa-model-grant)
 (require 'niwa-report)
 (require 'niwa-subscription-usage-provider)
+
+;; `niwa-claude-code-isolation'
+(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
+(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
 
 (defvar-local niwa-subscription-usage--buffer nil "Report owned by this data buffer.")
 (defvar-local niwa-subscription-usage--states nil "Alist of backend to retrieval state.")
@@ -56,10 +61,20 @@
                                           (or result "Unavailable"))))
              (list (list :id 'empty :title "No Codex OAuth or Claude Code backend is configured."))))))
 
-(defun niwa-subscription-usage-refresh ()
-  "Refresh account-wide quotas for all configured subscription backends."
+(cl-defun niwa-subscription-usage-refresh ()
+  "Refresh the broker allowance or quotas for configured subscription backends."
   (interactive)
   (niwa-subscription-usage--stop)
+  (when-let* ((session (niwa-cockpit-context-session niwa-cockpit--context))
+              (root (niwa-claude-code-isolation-session session)))
+    (setq niwa-subscription-usage--states nil)
+    (niwa-report-render
+     (list :title "Subscription usage" :mode #'niwa-subscription-usage-mode
+           :subtitle "Broker-billed session.  g refresh · q close"
+           :sections (list (list :id 'broker :title "Broker allowance"
+                                 :body (or (niwa-model-grant-budget-text root)
+                                           "Model budget: status unavailable")))))
+    (cl-return-from niwa-subscription-usage-refresh nil))
   (let* ((data (niwa-cockpit-context-data-buffer niwa-cockpit--context))
          (backends (and data (with-current-buffer data (niwa-subscription-usage-provider-backends))))
          (model (and data (buffer-local-value 'gptel-model data)))
@@ -94,7 +109,7 @@
 
 ;;;###autoload
 (defun niwa-subscription-usage-show ()
-  "Open and retrieve subscription quotas for all configured subscription backends."
+  "Open a report of broker allowance or configured subscription quotas."
   (interactive)
   (let* ((context (niwa-cockpit-current-context))
          (_ (niwa-cockpit-require-owner "subscription usage report" context))

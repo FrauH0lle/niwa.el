@@ -221,7 +221,8 @@ TRIGGER names the initiator of an automatic root turn."
        (niwa-claude-code-launch
         (with-current-buffer buffer
           (niwa-claude-code-context-system request system-prompt selected (plist-get history :id)))
-        mcp model effort (plist-get history :id) hook-command))
+        mcp model effort (plist-get history :id) hook-command session
+        (when isolated 'shared-item)))
      (lambda ()
        (let* ((user-input (vconcat (when excerpt (vector `((type . "text") (text . ,excerpt))))
                                    (or prepared-input (niwa-claude-code-context-input request prompt))))

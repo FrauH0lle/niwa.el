@@ -34,7 +34,7 @@
                         '((name . niwa-claude-code-shared-test)))
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           (push id ids)
                           (list :meta '((echoAllText . t)))))))
               (with-current-buffer view
@@ -129,7 +129,7 @@
                           '((name . niwa-claude-code-shared-context-test)))
               (cl-letf (((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (_system mcp _model _effort &optional id hook)
+                          (lambda (_system mcp _model _effort &optional id hook &rest _)
                             (list :meta `((hookCommand . ,hook)
                                           (responseText . "Completed")
                                           (toolBatches . [[((name . "Read") (id . "read-evidence")

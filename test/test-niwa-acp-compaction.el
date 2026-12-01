@@ -28,7 +28,7 @@
       (setq-local gptel-system-prompt "Compaction fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :meta `((compactionEvents . ,events)))))))
         (niwa--insert-user-turn "Submitted before compaction")
         (niwa--send-request "Submitted before compaction")
@@ -86,7 +86,7 @@
       (setq-local gptel-system-prompt "Compaction fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :meta `((compactionEvents .
                                                     [((sessionUpdate . "compaction_update") (compactionId . "terminal")
                                                       (status . "in_progress"))
@@ -124,7 +124,7 @@
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           (push id ids)
                           (list :meta `((compactionEvents . ,events)))))))
               (with-current-buffer view
@@ -186,7 +186,7 @@
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id hook)
+                  (lambda (_system mcp _model _effort &optional id hook &rest _)
                     (list :meta `((hookCommand . ,hook) (compactBeforeBatch . 1)
                                   (compactionBeforeBatch . 1)
                                   (compactionEvents .
@@ -226,7 +226,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (list :meta '((compactionEvents .
                                                         [((sessionUpdate . "agent_message_chunk")
                                                           (content . ((type . "text") (text . "CHILD OLD RESPONSE\n"))))
@@ -276,7 +276,7 @@
           (cl-letf (((symbol-function 'niwa-transport-busy-p) (lambda (&optional _path) busy))
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id hook)
+                      (lambda (_system mcp _model _effort &optional id hook &rest _)
                         (list :observe (lambda (owner notification)
                                          (niwa-claude-code-context-observe owner notification)
                                          (let ((params (alist-get 'params notification)))
@@ -323,7 +323,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (list :meta `((compactionBeforeBatch . 1)
                                       (compactionEvents .
                                                         [((sessionUpdate . "compaction_update") (compactionId . "running")

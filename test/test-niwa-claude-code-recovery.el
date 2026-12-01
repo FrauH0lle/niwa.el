@@ -91,7 +91,7 @@
       (setq-local gptel-use-context 'user gptel-context (list (list file :mime "application/pdf")))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp _model _effort &optional id _hook)
+                  (lambda (_system _mcp _model _effort &optional id _hook &rest _)
                     (push id ids)
                     '(:meta ((echoAllText . t)))))))
         (niwa--insert-user-turn "First question")
@@ -124,7 +124,7 @@
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id hook)
+                        (lambda (_system mcp _model _effort &optional id hook &rest _)
                           (cl-incf launches)
                           (push id ids)
                           (list :meta (append `((hookCommand . ,hook)
@@ -178,7 +178,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (cl-incf launches)
                         (push id ids)
                         (list :meta `((fixtureSessionId . ,(if (= launches 1) "original" "replacement"))
@@ -269,7 +269,7 @@
         (setq-local gptel-system-prompt "Summary recovery fixture" gptel-tools nil)
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id _hook)
+                    (lambda (_system mcp _model _effort &optional id _hook &rest _)
                       (cl-incf launches)
                       (push id ids)
                       (list :meta `((echoAllText . t)

@@ -82,7 +82,7 @@
                        (apply submit args)))
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system _mcp _model _effort &optional _id hook)
+                      (lambda (_system _mcp _model _effort &optional _id hook &rest _)
                         (list :observe (lambda (owner event)
                                          (when (equal "user" (map-nested-elt event '(params message type)))
                                            (push (copy-tree (map-nested-elt event '(params message message content))) prompts))
@@ -185,7 +185,7 @@
                                                   :request-id (niwa-request-id request)))))))
                   ((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system _mcp _model _effort &optional _id _hook)
+                    (lambda (_system _mcp _model _effort &optional _id _hook &rest _)
                       (list :observe (lambda (owner event)
                                        (when (equal "user" (map-nested-elt event '(params message type)))
                                          (push (copy-tree (map-nested-elt event '(params message message content))) echoes))
@@ -224,7 +224,7 @@
                          (lambda (&rest _) (ert-fail "Subscription send reached the API")))
                         ((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (_system mcp _model _effort &optional id _hook)
+                          (lambda (_system mcp _model _effort &optional id _hook &rest _)
                             nil))))
                 (if (eq route 'init)
                     (niwa-init "raw-init-evidence")
@@ -295,7 +295,7 @@
 			    (niwa-view--setup view buffer)
 			    (cl-letf (((symbol-function 'niwa-claude-code-launch)
 				       (niwa-engine-test--claude-launch
-                                        (lambda (_system mcp _model _effort &optional id _hook)
+                                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
 					  (list :meta `((expectedImage . ,data)
 						        (promptAcknowledgement . ,acknowledgement)))))))
 			      (with-current-buffer view
@@ -332,7 +332,7 @@
 		    (unwind-protect
 			(cl-letf (((symbol-function 'niwa-claude-code-launch)
 				   (niwa-engine-test--claude-launch
-                                    (lambda (_system mcp _model _effort &optional id _hook)
+                                    (lambda (_system mcp _model _effort &optional id _hook &rest _)
 				      (list :meta `((expectedImage . ,data)))))))
 			  (dotimes (phase 2)
 			    (let ((prompt (format "Describe @file:{%s}" file)))

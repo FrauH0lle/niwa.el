@@ -35,7 +35,7 @@
               (niwa-view--setup view buffer)
               (cl-letf (((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (system mcp _model _effort &optional id _hook)
+                          (lambda (system mcp _model _effort &optional id _hook &rest _)
                             (setq launch-system system)
                             (list :meta '((echoAllText . t)))))))
                 (with-current-buffer view
@@ -75,7 +75,7 @@
               (niwa-view--setup view buffer)
               (cl-letf (((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (system mcp _model _effort &optional id _hook)
+                          (lambda (system mcp _model _effort &optional id _hook &rest _)
                             (cl-incf launches)
                             (setq launch-system system)
                             (list :meta '((echoAllText . t)))))))
@@ -116,7 +116,7 @@
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :meta `((hookCommand . ,hook) (compactBeforeBatch . 0)
                                     (compactAcknowledgement . ,(if receipt t :false))
                                     (responseText . "Completed")

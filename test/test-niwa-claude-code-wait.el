@@ -33,7 +33,7 @@
                       (unwind-protect
                           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                      (niwa-engine-test--claude-launch
-                                      (lambda (_system mcp _model _effort &optional id hook)
+                                      (lambda (_system mcp _model _effort &optional id hook &rest _)
                                         (let* ((parent (eq (current-buffer) buffer))
                                                (branch (or parent (and nested (equal "/root/reader" (niwa-current-origin))))))
                                           (list :meta `((hookCommand . ,hook) (preToolHook . t)

@@ -118,7 +118,7 @@
                              (niwa-baseline-test--change session buffer)))))
                       ((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system _mcp model effort &optional _id _hook)
+                        (lambda (_system _mcp model effort &optional _id _hook &rest _)
                           (setq launched (list model effort))
                           (when (eq stage 'launch)
                             (niwa-baseline-test--change session buffer))

@@ -19,6 +19,12 @@
 (require 'niwa-mcp)
 (require 'niwa-claude-code-backend)
 (require 'niwa-claude-code-maintenance)
+(require 'niwa-structs)
+
+(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
+(declare-function niwa-claude-code-isolation-prepare "niwa-claude-code-isolation"
+                  (root model commands mcp hook-command slot))
+(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
 
 ;; `gptel'
 (defvar gptel-reasoning-effort)
@@ -69,21 +75,24 @@
 ;; `niwa-reminders'
 (declare-function niwa-reminders-queue-turn-event "niwa-reminders" (buffer key body &optional commit))
 
-(defun niwa-claude-code-request-text (prompt system callback &optional stream ready)
+(defun niwa-claude-code-request-text (prompt system callback &optional stream ready origin)
   "Request isolated text for PROMPT and SYSTEM via CALLBACK, optionally STREAM.
-READY runs once the native conversation started and the prompt is submitted."
+READY runs once the native conversation started and the prompt is submitted.
+ORIGIN is the owning Niwa session, including for temporary request buffers."
   (when gptel-tools (error "Isolated text requests cannot use tools"))
   (niwa-acp-text-request
    (niwa-claude-code-launch system [] (gptel--model-name gptel-model)
-                               (bound-and-true-p gptel-reasoning-effort))
+                         (bound-and-true-p gptel-reasoning-effort) nil nil origin
+                         (make-symbol "text"))
    prompt callback stream ready))
 
 (defun niwa-claude-code-request-workload (prompt system tools callback before-tool boundary)
   "Run PROMPT with SYSTEM and TOOLS via CALLBACK, BEFORE-TOOL and BOUNDARY."
-  (let ((model (gptel--model-name gptel-model)) (effort (bound-and-true-p gptel-reasoning-effort)))
+  (let ((model (gptel--model-name gptel-model)) (effort (bound-and-true-p gptel-reasoning-effort))
+        (origin niwa--session) (slot (make-symbol "workload")))
     (niwa-acp-workload-request
      (lambda (mcp hook)
-       (plist-put (niwa-claude-code-launch system mcp model effort nil hook)
+       (plist-put (niwa-claude-code-launch system mcp model effort nil hook origin slot)
                   :control #'niwa-claude-code--workload-control))
      prompt tools callback before-tool boundary)))
 
@@ -120,19 +129,21 @@ The caller has already validated the selected model against SESSION."
     (setf (gptel-backend-models backend) catalog)
     efforts))
 
-(cl-defun niwa-claude-code--prepare-session (backend model effort buffer connection session ready)
+(cl-defun niwa-claude-code--prepare-session (backend model effort buffer connection session ready
+                                                   &optional pinned)
   "Discover MODEL on BACKEND and apply EFFORT before CONNECTION is ready.
 SESSION contains the initial capabilities.  READY receives the acknowledged
 metadata.  An unavailable selection uses the configured fallback and updates
 BUFFER when it owns the root session.  A permission mode inherited from
-the user's Claude settings is reset to `default': niwa owns permissions."
+the user's Claude settings is reset to `default': niwa owns permissions.
+PINNED models are enforced by the broker, not by the adapter's alias catalog."
   (let* ((row (niwa-claude-code--option session "model"))
          (available (mapcar (lambda (item) (alist-get 'value item)) (alist-get 'options row)))
          recovered)
     (unless (and available (cl-every #'stringp available)
                  (stringp (alist-get 'currentValue row)))
       (user-error "Claude did not report model capabilities; update the connection adapter and retry"))
-    (unless (member model available)
+    (unless (or pinned (member model available))
       (let* ((owner (and (buffer-live-p buffer) (buffer-local-value 'niwa--session buffer)))
              (provider (niwa-model-recover-provider
                         (format "%s:%s" (gptel-backend-name backend) model) owner t))
@@ -142,7 +153,7 @@ the user's Claude settings is reset to `default': niwa owns permissions."
         (unless (and provider (eq backend (plist-get provider :backend)) (member replacement available))
           (user-error "Claude model is unavailable; select an available provider before continuing"))
         (setq model replacement recovered t)))
-    (unless (equal model (alist-get 'currentValue row))
+    (unless (or pinned (equal model (alist-get 'currentValue row)))
       (unless recovered
         (user-error "Claude selected %s instead of %s; select an available model and retry"
                     (alist-get 'currentValue row) model))
@@ -157,7 +168,8 @@ the user's Claude settings is reset to `default': niwa owns permissions."
                (niwa-claude-code--prepare-session backend model effort buffer connection session ready))
            (niwa-acp--fail connection "Claude did not acknowledge the fallback model"))))
       (cl-return-from niwa-claude-code--prepare-session nil)))
-  (let* ((option (niwa-claude-code--check-model backend session))
+  (let* ((option (if pinned (niwa-claude-code--option session "thought_level")
+                   (niwa-claude-code--check-model backend session)))
          (mode (niwa-claude-code--option session "mode"))
          (values (mapcar (lambda (row) (alist-get 'value row)) (alist-get 'options option)))
          (value (if (and effort (member (symbol-name effort) values))
@@ -597,11 +609,13 @@ asynchronously by each launch."
                  nil)
         (user-error (error-message-string err))))))
 
-(defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command)
+(defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command origin slot)
   "Prepare an authenticated Claude ACP launch for SYSTEM and MCP servers.
 MODEL is the explicit Claude model name.  EFFORT is a supported effort symbol
 or nil.  SESSION-ID resumes the installed CLI's history on this machine.
 HOOK-COMMAND is the generated private bridge for request boundary decisions.
+ORIGIN is the owning Niwa session; broker-backed origins never use the
+subscription login.  SLOT identifies a helper distinct from the root process.
 Return the generic ACP launch plist; no model request is made here."
   (unless (and (stringp system) (stringp model))
     (error "Claude launch requires a system prompt and model"))
@@ -609,24 +623,30 @@ Return the generic ACP launch plist; no model request is made here."
     (user-error "Claude Code does not support reasoning effort %S" effort))
   (when (file-remote-p niwa-claude-code-directory)
     (user-error "Claude Code state must be on the local machine"))
-  (niwa-claude-code-maintenance-check)
-  (let* ((runtime (niwa-claude-code-maintenance-state))
+  (let* ((root (and origin (niwa-claude-code-isolation-session origin)))
+         (runtime (progn (unless root (niwa-claude-code-maintenance-check))
+                         (niwa-claude-code-maintenance-state)))
          (directory (expand-file-name niwa-claude-code-directory))
          (commands (niwa-claude-code--runtime-commands runtime))
+         (isolated (and root (niwa-claude-code-isolation-prepare
+                              root model commands mcp hook-command slot)))
+         (model (or (plist-get isolated :model) model))
+         (mcp (if isolated (plist-get isolated :mcp) mcp))
+         (hook-command (if isolated (plist-get isolated :hook-command) hook-command))
          (cli (plist-get commands :cli))
          (adapter (plist-get commands :adapter))
-         (process-environment (copy-sequence process-environment))
+         (process-environment (if isolated (plist-get isolated :environment)
+                                (copy-sequence process-environment)))
          (default-directory temporary-file-directory))
-    (dolist (name niwa-claude-code--api-environment) (setenv name nil))
-    (setenv "CLAUDE_CODE_EXECUTABLE" cli)
-    (when (and niwa-claude-code-agent-log-directory
-               (not (getenv "CLAUDE_AGENT_LOGS")))
-      (setenv "CLAUDE_AGENT_LOGS" (expand-file-name niwa-claude-code-agent-log-directory)))
-    ;; The adapter also resolves a model from settings before session/new
-    ;; completes.  Its environment pin must agree with the SDK option.
-    (setenv "ANTHROPIC_MODEL" model)
-    ;; Configure effort only after discovery, including an explicit default.
-    (setenv "CLAUDE_CODE_EFFORT_LEVEL" nil)
+    (unless isolated
+      (dolist (name niwa-claude-code--api-environment) (setenv name nil))
+      (setenv "CLAUDE_CODE_EXECUTABLE" cli)
+      (when (and niwa-claude-code-agent-log-directory
+                 (not (getenv "CLAUDE_AGENT_LOGS")))
+        (setenv "CLAUDE_AGENT_LOGS" (expand-file-name niwa-claude-code-agent-log-directory)))
+      ;; The adapter resolves a model before session/new completes.
+      (setenv "ANTHROPIC_MODEL" model)
+      (setenv "CLAUDE_CODE_EFFORT_LEVEL" nil))
     (let* ((checks (list
                     (list (plist-get commands :node) "22.0.0" "Node.js")
                     (list (plist-get commands :python) "3.8.0" "Python")
@@ -635,7 +655,7 @@ Return the generic ACP launch plist; no model request is made here."
            (environment process-environment)
            (backend (niwa-claude-code-register))
            (buffer (current-buffer))
-           (cwd (file-name-concat directory "conversations"))
+           (cwd (or (plist-get isolated :cwd) (file-name-concat directory "conversations")))
            (settings '((autoMemoryEnabled . :false)))
            (options `((tools . []) (model . ,model)
                       (systemPrompt . ((type . "custom") (prompt . ,system) (snapshot . :false)))
@@ -650,20 +670,27 @@ Return the generic ACP launch plist; no model request is made here."
                         `((hooks . ((PreToolUse . [((hooks . ,hooks))])
                                     (PostToolBatch . [((hooks . ,hooks))])
                                     (SessionStart . [((matcher . "compact") (hooks . ,hooks))]))))))))
-      (make-directory cwd t)
-      (set-file-modes cwd #o700)
-      (list :command adapter :cwd cwd :environment process-environment
+      (unless isolated
+        (make-directory cwd t)
+        (set-file-modes cwd #o700))
+      (list :command (or (plist-get isolated :command) adapter)
+            :args (plist-get isolated :args) :cwd cwd
+            :spawn-cwd (plist-get isolated :spawn-cwd)
+            :environment process-environment
+            :process-scope (plist-get isolated :process-scope)
             :mcp mcp :session-id session-id
             :agent-name "Claude Code"
-            :auth-hint "Run `claude auth login' in a terminal."
-            :auth-expiry #'niwa-claude-code--login-expiry
-            :auth-warn-days niwa-claude-code-login-warning-days
+            :auth-hint (unless isolated "Run `claude auth login' in a terminal.")
+            :auth-expiry (unless isolated #'niwa-claude-code--login-expiry)
+            :auth-warn-days (unless isolated niwa-claude-code-login-warning-days)
             :prepare-launch
-            (lambda (ready failure)
-              (niwa-claude-code--prepare-launch checks cli environment ready failure))
+            (unless isolated
+              (lambda (ready failure)
+                (niwa-claude-code--prepare-launch checks cli environment ready failure)))
             :prepare-session
             (lambda (connection session ready)
-              (niwa-claude-code--prepare-session backend model effort buffer connection session ready))
+              (niwa-claude-code--prepare-session
+               backend model effort buffer connection session ready (and isolated t)))
             :tool-id-field :claudecode/toolUseId
             :announces-tool-calls t
             :normalize-outcome #'niwa-claude-code--outcome

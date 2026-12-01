@@ -117,7 +117,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (list :meta '((compactionEvents .
                                        [((sessionUpdate . "agent_message_chunk") (messageId . "exact-assistant")
                                          (content . ((type . "text") (text . "Native answer\n"))))

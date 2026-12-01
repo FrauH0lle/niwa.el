@@ -28,7 +28,7 @@
       (setenv "NIWA_ACP_TEST_TRACE" trace)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp _model _effort &optional id _hook)
+                  (lambda (_system _mcp _model _effort &optional id _hook &rest _)
                     (push id ids)
                     (cl-incf launches)
                     (list :meta `((responseText . ,(if (= launches 1) "FAILED PARTIAL" "Retried answer"))

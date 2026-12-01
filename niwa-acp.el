@@ -394,6 +394,8 @@ prompt starts, otherwise through the prompt's completion."
   "Open an external conversation described by LAUNCH.
 LAUNCH has :command, :args, absolute local :cwd, optional full :environment,
 :mcp server vector, agent-specific :meta, and optional :session-id to resume.
+When :spawn-cwd is supplied, use it for the host process and :cwd for the
+agent protocol (which can use a path inside a process box).
 Optional :process-scope receives a thunk returning the adapter process and
 returns (ENVIRONMENT-ADDITIONS . RELEASE).  It runs before process startup;
 RELEASE runs on shutdown, including startup failure.  The additions are
@@ -427,7 +429,7 @@ string and a CODE if startup fails.  CODE is the agent's JSON-RPC error code,
 the symbol `unavailable' when a launch check found the provider unusable
 \(missing sign-in or runtime), or nil.  Return the runtime connection
 immediately."
-  (let ((cwd (plist-get launch :cwd)))
+  (let ((cwd (or (plist-get launch :spawn-cwd) (plist-get launch :cwd))))
     (unless (and (stringp cwd) (file-name-absolute-p cwd)
                  (not (file-remote-p cwd)) (file-directory-p cwd))
       (error "ACP requires an existing absolute local working directory"))

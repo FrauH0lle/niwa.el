@@ -157,6 +157,11 @@ List every nonstandard config to deny its credentials and broker socket."
                                      (file-exists-p (file-name-concat path ".git")))
                             collect (niwa-read-restriction--path (or ancestor state))))))
 
+(defun niwa-read-restriction-acp-state (session)
+  "Return SESSION's private CLI state path, or nil before saving."
+  (when-let* ((save (niwa-session-save-path session)))
+    (file-name-concat save ".claude-state")))
+
 (defun niwa-read-restriction-paths (session)
   "Return canonical readable roots and host denials for restricted SESSION.
 :opaque-roots are private state except for explicit :roots below them."
@@ -185,6 +190,11 @@ List every nonstandard config to deny its credentials and broker socket."
          (private-state (delete-dups (append host-state extra-state)))
          (opaque (cons state private-state))
          (denials (append (niwa-read-restriction--host-denials)
+                          (when-let* ((cli-state (niwa-read-restriction-acp-state session))
+                                      ((not (file-remote-p cli-state)))
+                                      ((or (file-exists-p cli-state) (file-symlink-p cli-state))))
+                            (list (directory-file-name cli-state)
+                                  (niwa-read-restriction--path cli-state)))
                           (cl-loop for dir in private-state append
                                    (mapcar (lambda (name)
                                              (niwa-read-restriction--path (file-name-concat dir name)))

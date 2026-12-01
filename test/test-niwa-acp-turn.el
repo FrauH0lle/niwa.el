@@ -356,7 +356,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
        (unwind-protect
            (cl-letf (((symbol-function 'niwa-claude-code-launch)
                       (niwa-engine-test--claude-launch
-                       (lambda (_system _mcp _model _effort &optional _id hook)
+                       (lambda (_system _mcp _model _effort &optional _id hook &rest _)
                         ;; The test dispatches its call itself, unannounced.
                         (list :announces-tool-calls nil
                               :meta `((hookCommand . ,hook)
@@ -760,7 +760,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system _mcp _model _effort &optional _id hook)
+                        (lambda (_system _mcp _model _effort &optional _id hook &rest _)
                           (list :observe #'niwa-claude-code-context-observe
                                 :meta `((hookCommand . ,hook) (replyBarrier . ,barrier)
                                         (responseText . "Done")

@@ -5,13 +5,20 @@
 ;; backend and every other configured Codex OAuth or Claude Code backend.
 ;; Retrieval is the usage provider's asynchronous path; this module only
 ;; serializes the provider's plain readings as JSON.
+;; Broker-billed sessions instead receive their shared model allowance.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'niwa-model-grant)
+(require 'niwa-structs)
 (require 'niwa-tool-registry)
 (require 'gptel-request)
 (require 'json)
+
+;; `niwa-claude-code-isolation'
+(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
+(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
 
 (declare-function niwa-subscription-usage-provider-readings
                   "niwa-subscription-usage-provider" (backend callback))
@@ -36,9 +43,13 @@
                                collect (cons key (or (plist-get reading field) :null))))
                     readings)))))))
 
-(defun niwa-tool-usage--handle (callback _args)
-  "Deliver plain subscription quota readings as JSON to CALLBACK.
-Return (:cancel FN); FN cancels every pending provider retrieval."
+(cl-defun niwa-tool-usage--handle (callback _args)
+  "Deliver the broker allowance or JSON subscription readings to CALLBACK.
+For provider retrieval, return (:cancel FN) to cancel pending work."
+  (when-let* ((root (and niwa--session (niwa-claude-code-isolation-session niwa--session))))
+    (funcall callback (list :result (or (niwa-model-grant-budget-text root)
+                                       "Model budget: status unavailable")))
+    (cl-return-from niwa-tool-usage--handle nil))
   (require 'niwa-subscription-usage-provider)
   (let* ((backends (niwa-subscription-usage-provider-backends))
          (entries (make-vector (length backends) nil))
@@ -72,7 +83,7 @@ Return (:cancel FN); FN cancels every pending provider retrieval."
   "Register the SubscriptionUsage tool."
   (niwa-define-tool
    :name "SubscriptionUsage"
-   :description "Read account-wide subscription quota windows (used percentage and reset time) for the session's backend and other configured Codex OAuth or Claude Code backends."
+   :description "Read the shared model allowance for broker-billed sessions, or account-wide quota windows for configured Codex OAuth and Claude Code backends."
    :summary "Read subscription quota percentages and reset times as plain data."
    :prompt-file "prompts/tools/subscriptionusage.md"
    :handler #'niwa-tool-usage--handle

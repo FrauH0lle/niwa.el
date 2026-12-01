@@ -82,7 +82,7 @@ its runtime canceller owns the transport without creating a gptel FSM."
          (lambda (mcp hook)
            (niwa-claude-code-launch
             (niwa-claude-code-context-system invocation system selected (plist-get history :id))
-            mcp model effort (plist-get history :id) hook))
+            mcp model effort (plist-get history :id) hook session (cons 'agent scope)))
          (lambda ()
            (niwa-claude-code-agent-next-sample invocation)
            (niwa-claude-code-context-prompt

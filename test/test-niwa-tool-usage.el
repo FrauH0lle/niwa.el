@@ -12,6 +12,7 @@
 (require 'niwa-auth)
 (require 'niwa-acp-text)
 (require 'niwa-claude-code)
+(require 'niwa-model-grant)
 (require 'niwa-pipeline)
 (require 'niwa-subscription-usage-provider)
 
@@ -177,6 +178,23 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
   (let ((other (gptel--make-openai :name "API key")))
     (should (string-match-p "No Codex OAuth or Claude Code backend"
                             (cdr (niwa-tool-usage-test--call (list other) other))))))
+
+(niwa-deftest niwa-tool-usage--handle/broker ()
+  (let* ((root (niwa-session--create :source-text-p t))
+         (niwa-model-grant--budget (make-hash-table :test #'eq))
+         (tool (niwa-tool-gptel-tool (niwa-tool-ensure "SubscriptionUsage")))
+         (budget "Model budget: 12 of 100 weighted tokens")
+         answers)
+    (cl-letf (((symbol-function 'niwa-subscription-usage-provider-backends)
+               (lambda () (ert-fail "Inspected the owner's backends"))))
+      (with-temp-buffer
+        (setq-local niwa--session (niwa-session--create :audit-session root)
+                    gptel-backend (gptel--make-openai-oauth :name "Owner Codex"))
+        (let ((callback (lambda (value) (push value answers))))
+          (funcall (gptel-tool-function tool) callback)
+          (puthash root budget niwa-model-grant--budget)
+          (funcall (gptel-tool-function tool) callback))))
+    (should (equal (list budget "Model budget: status unavailable") answers))))
 
 (niwa-deftest niwa-tool-usage--handle/cancel
     (:vars ((niwa-tool-usage-test--cancelled nil)))

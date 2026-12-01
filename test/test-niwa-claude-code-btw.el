@@ -45,13 +45,22 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
              (delete-file (file-name-concat root "delete-fails")))
            (niwa-claude-code-btw-shutdown))))))
 
+(niwa-deftest niwa-side-conversation--make-session/restricted ()
+  (niwa-engine-test--with-claude-session
+    (setf (niwa-session-source-text-p session) t
+          (niwa-session-source-text-unattended-p session) t)
+    (let ((side (niwa-side-conversation--make-session
+                 (list :parent-session session :workspace workspace))))
+      (should (niwa-session-source-text-p side))
+      (should (niwa-session-source-text-unattended-p side)))))
+
 (niwa-deftest niwa-claude-code-btw/integration (:quiet t)
   (niwa-engine-test--with-claude-session
     (niwa-request-end)
     (let* ((process-environment (copy-sequence process-environment))
            (parent-file (file-name-concat root "fixture-session.json"))
            (fork-file (file-name-concat root "fixture-fork.json"))
-           side view parent-text)
+           side view parent-text launches)
       (setenv "NIWA_ACP_TEST_HISTORY" root)
       (with-temp-file parent-file (insert "[\"native-only context\"]"))
       (setq-local gptel-system-prompt "Frozen system")
@@ -64,7 +73,7 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                         :state 'ready)))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (&rest _) nil)))
+                  (lambda (&rest args) (push args launches) nil)))
                 ((symbol-function 'pop-to-buffer)
                  (lambda (value &rest _) (setq view value))))
         (unwind-protect
@@ -87,6 +96,9 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                 (niwa-view-test--insert-composer-draft "> unfinished draft\nsecond line"))
               (niwa-test--await 10 "Second native side answer"
                 (not (niwa-turn-busy-p side)))
+              (should (eq (nth 6 (car (last launches))) session))
+              (should (eq (nth 6 (car launches)) (buffer-local-value 'niwa--session side)))
+              (should (cl-every (lambda (args) (equal (nth 7 args) (cons 'btw side))) launches))
               (with-current-buffer view
                 (should (string-search "first" (buffer-string)))
                 (should (string-search "second" (buffer-string)))

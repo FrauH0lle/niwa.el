@@ -172,7 +172,7 @@
                           ((symbol-function 'gptel-curl-get-response) (lambda (fsm) (push fsm sent)))
                           ((symbol-function 'niwa-claude-code-launch)
                            (niwa-engine-test--claude-launch
-                            (lambda (_system _mcp model effort &optional _id _hook)
+                            (lambda (_system _mcp model effort &optional _id _hook &rest _)
                               (push (list niwa--current-request model effort) launches)
                               nil)))
                           ((symbol-function 'niwa-acp-prompt)

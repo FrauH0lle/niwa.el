@@ -99,8 +99,11 @@
       (should (equal "Install Claude Code and run `claude auth login'"
                      (plist-get (car (niwa-session-recovery-issues session)) :message)))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
-		 (lambda (&rest _) (list :command (executable-find "python3")
-					 :args (list niwa-test--acp-peer) :cwd temporary-file-directory)))
+                 (lambda (_system _mcp _model _effort &optional _id _hook origin slot)
+                   (should (eq origin session))
+                   (should (eq slot 'readiness))
+                   (list :command (executable-find "python3")
+                         :args (list niwa-test--acp-peer) :cwd temporary-file-directory)))
                 ((symbol-function 'message)
                  (lambda (format &rest args) (when format (push (apply #'format format args) messages)))))
         ;; The next send is the retry; only an explicit check probes.

@@ -373,7 +373,7 @@
                    (apply submit args)))
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp _model _effort &optional id _hook)
+                  (lambda (_system _mcp _model _effort &optional id _hook &rest _)
                     (push id identities)
                     (cl-incf launches)
                     (list :meta `((responseText . ,(if (= launches 1) "Failed partial output" "Retried answer"))
@@ -419,7 +419,7 @@
       (setq-local gptel-system-prompt "Retry boundary fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system _mcp _model _effort &optional id _hook)
+                  (lambda (system _mcp _model _effort &optional id _hook &rest _)
                     (unless (equal system "Prepare native history boundary")
                       (push id identities)
                       (cl-incf turns))
@@ -477,7 +477,7 @@
                    (apply submit args)))
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system _mcp _model _effort &optional id _hook)
+                  (lambda (system _mcp _model _effort &optional id _hook &rest _)
                     (should-not (equal system "Prepare native history boundary"))
                     (push id identities)
                     (cl-incf turns)

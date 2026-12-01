@@ -100,7 +100,8 @@ changes during startup, refuse rather than silently capture newer history."
   (let* ((launch (with-current-buffer parent
                    (niwa-claude-code-launch
                     "Prepare ephemeral side conversation" []
-                    (gptel--model-name gptel-model) nil)))
+                    (gptel--model-name gptel-model) nil
+                    nil nil niwa--session (cons 'btw side))))
          (tick (buffer-chars-modified-tick parent))
          (fork (niwa-claude-code-btw--make-fork
                 :buffer side :launch launch :pending t
@@ -171,11 +172,12 @@ changes during startup, refuse rather than silently capture newer history."
   "Send side INPUT under frozen model POLICY without publishing native history."
   (let* ((fork niwa-claude-code-btw--fork)
          (buffer (current-buffer))
+         (session niwa--session)
          (model (plist-get policy :model))
          (effort (plist-get policy :effort))
          (system gptel-system-prompt))
     (niwa-claude-code-btw-assert-open)
-    (let ((request (niwa-request-begin niwa--session)))
+    (let ((request (niwa-request-begin session)))
       (condition-case err
           (progn
 	    (setf (niwa-request-one-shot-mutations-p request) t
@@ -191,7 +193,8 @@ changes during startup, refuse rather than silently capture newer history."
 	     (lambda (mcp _hook-command)
                (let ((launch (niwa-claude-code-launch
                               system mcp (gptel--model-name model) effort
-                              (niwa-claude-code-btw--fork-id fork))))
+                              (niwa-claude-code-btw--fork-id fork) nil
+                              session (cons 'btw buffer))))
 		 ;; Root context receipts and continuation hooks do not own a side.
 		 (dolist (key '(:check-context :complete-prompt :control :observe))
 		   (setq launch (plist-put launch key nil)))

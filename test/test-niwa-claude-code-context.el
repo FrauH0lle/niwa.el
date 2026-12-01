@@ -33,7 +33,7 @@
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id hook)
+                        (lambda (_system mcp _model _effort &optional id hook &rest _)
                           (list :meta `((hookCommand . ,hook)
                                         (compactBeforeBatch . ,(when (eq receipt 'compact) 0))
                                         (fixtureSessionId . ,(if root-turn "root" "child"))
@@ -98,7 +98,7 @@
                   :content (lambda (_) (list :commit (lambda () (cl-incf commits))))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :observe (lambda (owner notification)
                                        (when (and (eq receipt 'late) (not queued)
                                                   (equal "user" (alist-get 'type (alist-get 'message (alist-get 'params notification)))))
@@ -178,7 +178,7 @@
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :meta `((hookCommand . ,hook) (compactBeforeBatch . 1)
                                     (compactAcknowledgement . ,(if receipt t :false))
                                     (responseText . "Completed")
@@ -211,7 +211,7 @@
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :observe (lambda (owner notification)
                                        (niwa-claude-code-context-observe owner notification)
                                        (when (and (not changed)
@@ -268,7 +268,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (system mcp _model _effort &optional id hook)
+                      (lambda (system mcp _model _effort &optional id hook &rest _)
                         (let* ((first (equal system "first"))
                                (file (file-name-concat (if first first-dir deep-dir) "evidence.txt")))
                           (list :meta `((hookCommand . ,hook) (fixtureSessionId . ,system)

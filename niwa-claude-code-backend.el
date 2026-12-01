@@ -91,8 +91,9 @@ Keep this location stable to resume the installed CLI's retained histories."
 (cl-defmethod niwa-engine-external-p ((_backend niwa-claude-code-backend)) t)
 
 (cl-defmethod niwa-engine-request-text
-  ((_backend niwa-claude-code-backend) prompt system callback &optional stream _context ready)
-  (niwa-claude-code-request-text prompt system callback stream ready))
+  ((_backend niwa-claude-code-backend) prompt system callback &optional stream context ready)
+  (niwa-claude-code-request-text prompt system callback stream ready
+                                (or (plist-get context :niwa-telemetry-session) niwa--session)))
 
 (cl-defmethod niwa-engine-text-unavailable ((_backend niwa-claude-code-backend))
   (niwa-claude-code-unavailable-reason))

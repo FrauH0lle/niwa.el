@@ -36,7 +36,7 @@
                                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
                       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                  (niwa-engine-test--claude-launch
-                                  (lambda (_system mcp _model _effort &optional id hook)
+                                  (lambda (_system mcp _model _effort &optional id hook &rest _)
                                     (list :observe (lambda (owner event)
                                                      (when (and (eq mode 'restore)
                                                                 (equal "agent_message_chunk" (map-nested-elt event '(params update sessionUpdate))))
@@ -152,7 +152,7 @@
                            nil))
                         ((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (_system _mcp _model _effort &optional _id hook)
+                          (lambda (_system _mcp _model _effort &optional _id hook &rest _)
                             (list :control
                                   (lambda (owner event)
                                     (let ((decision (niwa-claude-code--control owner event)))
@@ -251,7 +251,7 @@
                     (unwind-protect
                         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                    (niwa-engine-test--claude-launch
-                                    (lambda (_system mcp _model _effort &optional id hook)
+                                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                                       (list :meta `((hookCommand . ,hook) (suppressResponseOnStop . t)
                                                     (toolBatches . [[((name . "Read") (id . "child-first") (args . ((file_path . ,file))))]])
                                                     (promptResponse . ((stopReason . "end_turn")
@@ -295,7 +295,7 @@
                       (unwind-protect
                           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                      (niwa-engine-test--claude-launch
-                                      (lambda (_system mcp _model _effort &optional id hook)
+                                      (lambda (_system mcp _model _effort &optional id hook &rest _)
                                         (list :control (lambda (owner event)
                                                          (when (equal "SessionStart" (plist-get event :hook_event_name))
                                                            (setq state (concat "RESTORED-MEMORY-" (make-string 11000 ?x))))

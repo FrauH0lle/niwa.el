@@ -735,7 +735,11 @@ Returns a plist of invocation-time copies consumed by
           (niwa-session-resource-grants side-session)
           (copy-tree (niwa-session-resource-grants parent-session))
           (niwa-session-sandbox-mode side-session)
-          (niwa-session-sandbox-mode parent-session))
+          (niwa-session-sandbox-mode parent-session)
+          (niwa-session-source-text-p side-session)
+          (niwa-session-source-text-p parent-session)
+          (niwa-session-source-text-unattended-p side-session)
+          (niwa-session-source-text-unattended-p parent-session))
     side-session))
 
 (defun niwa-side-conversation--init-side-buffer

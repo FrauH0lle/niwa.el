@@ -39,7 +39,9 @@
       (setq-local gptel-system-prompt "Session system fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system mcp model effort &optional id _hook)
+                  (lambda (system mcp model effort &optional id _hook origin slot)
+                    (should (eq origin session))
+                    (should-not slot)
                     (push (list system model effort id) launches)
                     nil))))
         (insert "hello")
@@ -79,7 +81,7 @@
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           nil))))
               (with-current-buffer view
                 (niwa-view--forward-input-now "hello composer")
@@ -125,7 +127,7 @@
       (cl-letf (((symbol-function 'niwa-transport-busy-p) (lambda (_path) busy))
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     nil))))
         (niwa--send-request "hello")
         (niwa-test--await 5 "History publication was not deferred"
@@ -193,7 +195,7 @@
             (progn
               (cl-letf (((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (_system mcp _model _effort &optional id _hook)
+                          (lambda (_system mcp _model _effort &optional id _hook &rest _)
                             (list :observe (lambda (_owner event)
                                              (when (equal "user" (alist-get 'type (alist-get 'message (alist-get 'params event))))
                                                (setq receipt t))))))))
@@ -243,7 +245,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (push id ids)
                         nil))))
             (insert "hello")
@@ -302,7 +304,7 @@
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           (when (and first (eq failure 'startup))
                             (error "Fixture startup failure"))
                           (push id ids)
@@ -454,7 +456,7 @@
     (setq-local gptel-system-prompt "Usage fixture" gptel-tools nil)
     (cl-letf (((symbol-function 'niwa-claude-code-launch)
                (niwa-engine-test--claude-launch
-                (lambda (_system mcp _model _effort &optional id _hook)
+                (lambda (_system mcp _model _effort &optional id _hook &rest _)
                   (list :meta '((promptResponse .
                                                 ((stopReason . "end_turn")
                                                  (usage . ((inputTokens . 100) (outputTokens . 23)
@@ -473,7 +475,7 @@
     (setq-local gptel-system-prompt "Projection fixture" gptel-tools nil)
     (cl-letf (((symbol-function 'niwa-claude-code-launch)
                (niwa-engine-test--claude-launch
-                (lambda (_system mcp _model _effort &optional id _hook)
+                (lambda (_system mcp _model _effort &optional id _hook &rest _)
                   nil))))
       (insert "hello"
               (niwa-tool-render-data-format '(:type prompt-summary :body "display-only"))
@@ -501,7 +503,7 @@
       (setf (niwa-session-naming-state session) 'pending)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system mcp model _effort &optional id _hook)
+                  (lambda (system mcp model _effort &optional id _hook &rest _)
                     (push system systems) (push model models) (push mcp tool-rosters)
                     (should-not id)
                     nil))))
@@ -527,7 +529,7 @@
         (insert "Evaluate (+ 1 2) in this Emacs session.\n")
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (system mcp model _effort &optional id _hook)
+                    (lambda (system mcp model _effort &optional id _hook &rest _)
                       (push model models) (push system systems)
                       (should-not id) (should (equal [] mcp))
                       (list :meta `((responseText . ,(if valid
@@ -560,7 +562,7 @@
         (setq-local gptel-system-prompt "Root-only secret policy")
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (system mcp model _effort &optional id _hook)
+                    (lambda (system mcp model _effort &optional id _hook &rest _)
                       (push model models)
                       (should-not id) (should (equal [] mcp))
                       (should-not (string-search "Root-only secret policy" system))
@@ -626,7 +628,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (system mcp model _effort &optional id _hook)
+                      (lambda (system mcp model _effort &optional id _hook &rest _)
                         (push (list system model id) launches)
                         (list :meta `((responseText . "Child completed")
                                       (promptResponse . ((stopReason . "end_turn")
@@ -740,7 +742,7 @@
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id hook)
+                        (lambda (_system mcp _model _effort &optional id hook &rest _)
                           (list :meta `((hookCommand . ,hook)
                                         (hookAcknowledgement . ,(or acknowledge :false))
                                         (afterHookTool . ((name . "SendMessage")
@@ -791,7 +793,7 @@
        session "/root" (concat "Large initial mail " (make-string 12000 ?x) " END-MAIL"))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :meta `((promptAcknowledgement . ,(or acknowledge :false))
                                   (responseText . "Complete")))))))
         (insert "Process my mail")
@@ -835,7 +837,7 @@
           (niwa-agent-control-send-message session "/root" "Unacknowledged initial mail"))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :observe (lambda (owner notification)
                                        (niwa-claude-code-context-observe owner notification)
                                        (when (equal "agent_message_chunk"
@@ -889,7 +891,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (system mcp _model _effort &optional id hook)
+                      (lambda (system mcp _model _effort &optional id hook &rest _)
                         (should (equal "Child instructions" system))
                         (should-not (string-search "ROOT-ONLY-GOAL" system))
                         (list :observe (lambda (owner notification)
@@ -940,7 +942,7 @@
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id hook)
+                    (lambda (_system mcp _model _effort &optional id hook &rest _)
                       (list :observe (lambda (owner notification)
                                        (when (and (eq receipt 'late) (not queued)
                                                   (equal "hook_response"
@@ -986,7 +988,7 @@
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (system mcp _model _effort &optional id hook)
+                    (lambda (system mcp _model _effort &optional id hook &rest _)
                       (setq captured-system system)
                       (list :observe (lambda (owner notification)
                                        (when-let* ((message (alist-get 'message (alist-get 'params notification)))
@@ -1034,7 +1036,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (list :meta `((crashAfterTool . ,(if crash t :false))
                                       (promptAcknowledgement . ,(if receipt t :false))
                                       (responseText . "Done")
@@ -1135,7 +1137,7 @@
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id hook)
+                  (lambda (_system mcp _model _effort &optional id hook &rest _)
                     (cl-incf turn)
                     (list :meta `((hookCommand . ,hook) (responseText . "Finished native turn")
                                   (toolBatches . ,(if (= turn 1)
@@ -1310,7 +1312,7 @@
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system _mcp _model _effort &optional id hook)
+                  (lambda (system _mcp _model _effort &optional id hook &rest _)
                     (cl-incf turn)
                     (push system systems)
                     (push id ids)
@@ -1391,7 +1393,7 @@
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system _mcp _model _effort &optional _id hook)
+                  (lambda (system _mcp _model _effort &optional _id hook &rest _)
                     (cl-incf turn)
                     (push system systems)
                     ;; The second turn compacts before its tool batch.

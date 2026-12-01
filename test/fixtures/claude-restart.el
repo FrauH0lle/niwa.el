@@ -24,7 +24,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system _mcp model _effort &optional id _hook)
+                      (lambda (_system _mcp model _effort &optional id _hook &rest _)
                         (let ((native (if niwa--agent-invocation "child-history" "root-history")))
                           (push (list native id model) launches)
                           (should (equal (and (= phase 2) native) id))

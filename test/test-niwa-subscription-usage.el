@@ -7,7 +7,10 @@
 
 (require 'helpers
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
+(require 'niwa-model-grant)
+(require 'niwa-read-restriction)
 (require 'niwa-subscription-usage)
+(require 'niwa-subscription-usage-provider)
 (require 'niwa-skills-ui)
 (require 'niwa-menu)
 (require 'niwa-view)
@@ -143,6 +146,29 @@
               (with-current-buffer report
                 (should (string-search "No Codex OAuth or Claude Code backend is configured." (buffer-string)))
                 (should-not (string-match-p "STALE\\|Loading" (buffer-string)))))
+          (when (buffer-live-p report) (kill-buffer report)))))))
+
+(niwa-deftest niwa-subscription-usage-refresh/broker ()
+  (save-window-excursion
+    (niwa-view-test--with-buffers
+      (let ((root (niwa-session--create :save-path niwa-user-dir))
+            (niwa-model-grant--budget (make-hash-table :test #'eq))
+            report)
+        (make-directory (niwa-read-restriction-acp-state root))
+        (with-current-buffer data-buf
+          (setq-local niwa--session (niwa-session--create :audit-session root)
+                      gptel-backend (gptel--make-openai-oauth :name "Owner Codex")))
+        (unwind-protect
+            (cl-letf (((symbol-function 'niwa-subscription-usage-provider-backends)
+                       (lambda () (ert-fail "Inspected the owner's backends"))))
+              (setq report (with-current-buffer view-buf (niwa-subscription-usage-show)))
+              (with-current-buffer report
+                (should (string-search "Model budget: status unavailable" (buffer-string)))
+                (puthash root "Model budget: 12 of 100 weighted tokens" niwa-model-grant--budget)
+                (call-interactively (key-binding "g"))
+                (should (string-search "Model budget: 12 of 100 weighted tokens" (buffer-string)))
+                (should-not (string-search "Owner Codex" (buffer-string)))))
+          (setq report (buffer-local-value 'niwa-subscription-usage--buffer data-buf))
           (when (buffer-live-p report) (kill-buffer report)))))))
 
 (niwa-deftest niwa-subscription-usage-show/codex-http (:quiet t)

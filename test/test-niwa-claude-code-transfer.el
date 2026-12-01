@@ -22,7 +22,7 @@
       (setq-local gptel-system-prompt "Transfer fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (push id ids)
                     nil))))
         (niwa--insert-user-turn "Continue using Claude")
@@ -58,7 +58,7 @@
                   gptel-prompt-transform-functions nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :meta `((toolBatches . [[((name . "Read") (id . "transfer-read")
                                                     (args . ((file_path . ,source))))]])
                                   (compactionEvents .
@@ -125,7 +125,7 @@
       (let (ids)
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id _hook)
+                    (lambda (_system mcp _model _effort &optional id _hook &rest _)
                       (push id ids)
                       (list :meta '((fixtureSessionId . "replacement-session")))))))
           (setq-local gptel-tools nil)

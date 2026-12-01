@@ -47,7 +47,7 @@
 	     (niwa-view--setup view buffer)
 	     (cl-letf (((symbol-function 'niwa-claude-code-launch)
 			(niwa-engine-test--claude-launch
-                         (lambda (system mcp model effort &optional id _hook)
+                         (lambda (system mcp model effort &optional id _hook &rest _)
 			   (should (string-search (if skill-p "Policy fixture opus/xhigh"
 						    "Policy fixture sonnet/high") system))
 			   (setq launch (list model effort))
@@ -125,7 +125,7 @@
               (cl-letf (((symbol-function 'gptel-request)
                          (lambda (&rest _) (ert-fail "Unavailable model fell back to API")))
                         ((symbol-function 'niwa-claude-code-launch)
-                         (lambda (system mcp model effort &optional id hook)
+                         (lambda (system mcp model effort &optional id hook &rest _)
                            (setq selected model owner niwa--current-request)
                            (let* ((config (funcall launch system mcp model effort id hook))
                                   (observe (plist-get config :observe)))

@@ -57,7 +57,7 @@
     (niwa-claude-code-register)
     (cl-letf (((symbol-function 'niwa-claude-code-launch)
                (niwa-engine-test--claude-launch
-                (lambda (_system _mcp model _effort &optional id _hook)
+                (lambda (_system _mcp model _effort &optional id _hook &rest _)
                   (push model models) (should-not id)
                   (should-not niwa--session)
                   (should-not niwa--current-request)

@@ -75,7 +75,7 @@
                            (ert-fail "Accepted native handoff fell back to an API request")))
                         ((symbol-function 'niwa-claude-code-launch)
                          (niwa-engine-test--claude-launch
-                          (lambda (_system _mcp model effort &optional _id _hook)
+                          (lambda (_system _mcp model effort &optional _id _hook &rest _)
                             (setq launched t owner niwa--current-request
                                   launch-policy (list model effort))
                             (list :meta '((echoAllText . t)))))))

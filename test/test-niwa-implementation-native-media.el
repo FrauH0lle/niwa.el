@@ -50,7 +50,7 @@
                    (lambda (&rest _) (ert-fail "Accepted media fell back to an API request")))
                   ((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system _mcp model effort &optional _id _hook)
+                    (lambda (_system _mcp model effort &optional _id _hook &rest _)
                       (setq owner niwa--current-request launch (list model effort))
                       (list :meta `((expectedImage . ,data)))))))
           (niwa--implement-plan

@@ -22,7 +22,9 @@
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id hook)
+                        (lambda (_system mcp _model _effort &optional id hook origin slot)
+                          (should (eq origin session))
+                          (should (equal slot '(agent . "/root/limited")))
                           (cl-incf launches)
                           (list :meta `((hookCommand . ,hook) (suppressResponseOnStop . t)
                                         (compactBeforeBatch . ,(when (equal limit 3) 2))
@@ -73,7 +75,7 @@
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           (cl-incf launches)
                           (list :observe (lambda (owner event)
                                            (niwa-claude-code-context-observe owner event)
@@ -166,7 +168,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id _hook)
+                      (lambda (_system mcp _model _effort &optional id _hook &rest _)
                         (list :observe (lambda (owner event)
                                          (niwa-claude-code-context-observe owner event)
                                          (when (and (not edited)

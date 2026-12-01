@@ -66,7 +66,7 @@
                  (lambda (&rest _) (ert-fail "Native policy fell back to an API request")))
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp model effort &optional _id _hook)
+                  (lambda (_system _mcp model effort &optional _id _hook &rest _)
                     (push niwa--current-request owners)
                     (push (list model effort) launches)
                     (list :meta '((responseText . "Implementation fixture complete")))))))
@@ -129,7 +129,7 @@
                  (lambda (&rest _) (ert-fail "Native Goal fell back to an API request")))
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp model effort &optional _id hook)
+                  (lambda (_system _mcp model effort &optional _id hook &rest _)
                     (cl-incf launch-count)
                     (when (> launch-count 4)
                       (ert-fail "Goal started an unexpected extra native turn"))

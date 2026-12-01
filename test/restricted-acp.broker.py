@@ -1,0 +1,327 @@
+"""Hermetic transport acceptance: python3 test/restricted-acp.broker.py.
+
+NIWA_TEST_ACP_ADAPTER overrides the managed claude-agent-acp executable.
+Only synthetic prompts, credentials, and upstream replies are used.
+"""
+
+import datetime
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import queue
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL = "claude-sonnet-4-6"
+KEY = "sk-ant-synthetic-upstream-key"
+NONCE = "f" * 64
+REPLY = "Hermetic broker reply."
+MAIN_PROMPT = "Say hello from the main turn."
+SIDE_PROMPT = "Say hello from the side turn."
+
+
+class Upstream(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = json.dumps(request["messages"])
+        self.server.requests.append((self.path, request["model"], dict(self.headers), messages))
+        usage = {"input_tokens": 9, "output_tokens": 1,
+                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        events = [
+            ("message_start", {"message": {"id": "msg_fixture", "type": "message",
+                                           "role": "assistant", "model": MODEL, "content": [],
+                                           "stop_reason": None, "stop_sequence": None,
+                                           "usage": usage}}),
+            ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": REPLY}}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                               "usage": {"output_tokens": 8}}),
+            ("message_stop", {}),
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event, data in events:
+            self.wfile.write(f"event: {event}\ndata: {json.dumps(dict(data, type=event))}\n\n".encode())
+            self.wfile.flush()
+            if event == "content_block_delta" and MAIN_PROMPT in messages:
+                if not self.server.release_main.wait(timeout=5):
+                    return
+
+    def log_message(self, *_args):
+        pass
+
+
+class RestrictedAcp(unittest.TestCase):
+    def setUp(self):
+        if not all(map(shutil.which, ("bwrap", "claude", "go"))):
+            self.skipTest("needs bubblewrap, Claude Code and Go")
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="niwa-acp-")))
+        self.box = ["bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
+                    "--clearenv", "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc"]
+        for path in ("/bin", "/sbin", "/lib", "/lib64"):
+            if os.path.islink(path):
+                self.box += ["--symlink", os.readlink(path), path]
+            elif os.path.isdir(path):
+                self.box += ["--ro-bind", path, path]
+        probe = subprocess.run(self.box + ["--", "/usr/bin/true"], capture_output=True)
+        if probe.returncode:
+            self.skipTest(f"bubblewrap unavailable: {probe.stderr.decode().strip()}")
+        self.server = self.enterContext(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream))
+        self.server.requests = []
+        self.server.release_main = threading.Event()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        d = self.directory
+        (d / "socket").mkdir(mode=0o700)
+        (d / "home").mkdir(mode=0o700)
+        for file, value in (("model-key", KEY), ("github-token", "synthetic-github-token")):
+            (d / file).touch(mode=0o600)
+            (d / file).write_text(value)
+        self.socket = d / "socket" / "model"
+        config = {"inbox": str(d / "inbox"), "repositories": ["test/fixture"],
+                  "poll_interval": "30s", "token_file": str(d / "github-token"),
+                  "broker": {"socket": str(self.socket), "isolation": "container",
+                             "model_key_file": str(d / "model-key"), "max_run_tokens": 500000,
+                             "host_cap_tokens": 1000000,
+                             "test_upstream": f"http://127.0.0.1:{self.server.server_port}"}}
+        (d / "config.json").write_text(json.dumps(config))
+        subprocess.run(["go", "build", "-o", d / "gateway", "."], cwd=ROOT / "gateway", check=True)
+        gateway_log = self.enterContext((d / "gateway.log").open("w+"))
+        gateway = subprocess.Popen([d / "gateway", "-config", d / "config.json", "-test-mode"],
+                                   stdout=gateway_log, stderr=gateway_log)
+        self.gateway = gateway
+        self.addCleanup(self.stop, gateway)
+        until = time.monotonic() + 5
+        while time.monotonic() < until and gateway.poll() is None:
+            with socket.socket(socket.AF_UNIX) as sock:
+                try:
+                    sock.connect(str(self.socket))
+                    break
+                except OSError:
+                    time.sleep(0.02)
+        else:
+            gateway_log.seek(0)
+            self.fail(f"broker did not listen: {gateway_log.read()}")
+        expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        self.grant = d / "grants" / (hashlib.sha256(NONCE.encode()).hexdigest() + ".json")
+        self.grant.write_text(json.dumps({"schema": 1, "session_id": "fixture", "allowance": "fixture",
+                                         "routes": ["model"], "model": MODEL, "limit": 500000,
+                                         "expires_at": expires.isoformat()}))
+        self.box += ["--chdir", "/state", "--tmpfs", "/tmp",
+                     "--ro-bind", self.socket, "/broker.sock",
+                     "--ro-bind", Path(shutil.which("claude")).resolve(), "/runtime/claude"]
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": "/state", "CLAUDE_CONFIG_DIR": "/state",
+                    "CLAUDE_CODE_EXECUTABLE": "/runtime/claude",
+                    "ANTHROPIC_BASE_URL": "http://niwa-broker.invalid",
+                    "ANTHROPIC_UNIX_SOCKET": "/broker.sock", "ANTHROPIC_AUTH_TOKEN": "placeholder",
+                    "ANTHROPIC_CUSTOM_HEADERS": f"X-Niwa-Run: {NONCE}",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": "5000"}
+        for name in ("MODEL", "SMALL_FAST_MODEL", "DEFAULT_HAIKU_MODEL", "DEFAULT_SONNET_MODEL",
+                     "DEFAULT_OPUS_MODEL"):
+            self.env["ANTHROPIC_" + name] = MODEL
+        # bwrap inherits the allowlisted environment; the nonce never enters argv.
+        self.box.remove("--clearenv")
+
+    @staticmethod
+    def stop(process):
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+    def assert_upstream(self):
+        self.assertTrue(self.server.requests, "broker forwarded no Claude request")
+        for path, model, fields, _ in self.server.requests:
+            self.assertIn(path, ("/v1/messages", "/v1/messages?beta=true"))
+            self.assertEqual(MODEL, model)
+            headers = {k.lower(): v for k, v in fields.items()}
+            self.assertEqual(KEY, headers.get("x-api-key"))
+            self.assertNotIn("authorization", headers)
+            self.assertNotIn("x-niwa-run", headers)
+
+    def test_native_stream(self):
+        result = subprocess.run(self.box + ["--bind", self.directory / "home", "/state",
+                                             "--", "/runtime/claude", "--print",
+                                             "--output-format", "stream-json", "--verbose",
+                                             "--model", MODEL, "--tools", "", "--", "Say hello."],
+                                env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn(REPLY, result.stdout)
+        self.assert_upstream()
+
+    def start_adapter(self, nonce=NONCE, name="home"):
+        managed = "~/.emacs.d/.local/etc/niwa/claude-code/node_modules/.bin/claude-agent-acp"
+        adapter = Path(os.environ.get("NIWA_TEST_ACP_ADAPTER", managed)).expanduser().resolve()
+        if not adapter.is_file() or not os.access(adapter, os.X_OK) or not shutil.which("node"):
+            self.skipTest(f"needs Node and an executable ACP adapter: {adapter}")
+        modules = next((p for p in adapter.parents if p.name == "node_modules"), None)
+        mount = "/runtime/node_modules" if modules else "/runtime/adapter"
+        executable = f"{mount}/{adapter.relative_to(modules)}" if modules else mount
+        home = self.directory / name
+        home.mkdir(mode=0o700, exist_ok=True)
+        log = self.directory / f"{name}.log"
+        stderr = self.enterContext(log.open("w"))
+        env = dict(self.env, ANTHROPIC_CUSTOM_HEADERS=f"X-Niwa-Run: {nonce}")
+        process = subprocess.Popen(self.box + ["--bind", home, "/state",
+                                               "--ro-bind", modules or adapter, mount,
+                                               "--", executable], env=env,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=stderr, text=True, encoding="utf-8")
+        output = queue.Queue()
+
+        def read_stdout():
+            for line in process.stdout:
+                output.put(line)
+            output.put(None)
+
+        reader = threading.Thread(target=read_stdout, daemon=True)
+        reader.start()
+
+        def cleanup():
+            self.stop(process)
+            reader.join(timeout=3)
+            process.stdin.close()
+            process.stdout.close()
+
+        self.addCleanup(cleanup)
+        request_id = 0
+
+        def send(method, params):
+            nonlocal request_id
+            request_id += 1
+            sent_id = request_id
+            request = {"jsonrpc": "2.0", "id": sent_id, "method": method, "params": params}
+            print(json.dumps(request), file=process.stdin, flush=True)
+
+            def receive(on_update=None):
+                updates = []
+                until = time.monotonic() + 20
+                while True:
+                    try:
+                        line = output.get(timeout=max(0, until - time.monotonic()))
+                    except queue.Empty:
+                        self.fail(f"ACP {method} timed out: {updates!r}\n{log.read_text()}")
+                    if line is None:
+                        self.fail(f"ACP {method} exited: {log.read_text()}")
+                    message = json.loads(line)
+                    if message.get("id") == sent_id and "method" not in message:
+                        return message, updates
+                    self.assertNotIn("id", message, f"unexpected ACP request: {message!r}")
+                    if message.get("method") == "session/update":
+                        update = message["params"]["update"]
+                        updates.append(update)
+                        if on_update:
+                            on_update(update)
+
+            return receive
+
+        initialized, _ = send("initialize", {"protocolVersion": 1, "clientCapabilities": {}})()
+        self.assertEqual(1, initialized.get("result", {}).get("protocolVersion"), initialized)
+        session, _ = send("session/new", {"cwd": "/state", "mcpServers": [], "_meta": {
+            "claudeCode": {"options": {"tools": [], "settingSources": [], "model": MODEL}}
+        }})()
+        self.assertIn("result", session, session)
+        session_id = session["result"]["sessionId"]
+
+        def prompt(text):
+            return send("session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]})
+
+        return prompt
+
+    def test_acp_overlap_stream_and_revocation(self):
+        prompt = self.start_adapter()
+        nonce = "a" * 64
+        side_grant = self.grant.with_name(hashlib.sha256(nonce.encode()).hexdigest() + ".json")
+        side_grant.write_text(json.dumps(dict(json.loads(self.grant.read_text()), session_id="side")))
+        side_prompt = self.start_adapter(nonce, "side")
+        receive_side = None
+        chunk_text = ""
+
+        def connections():
+            count = 0
+            for fd in Path(f"/proc/{self.gateway.pid}/fd").iterdir():
+                try:
+                    count += os.readlink(fd).startswith("socket:")
+                except FileNotFoundError:
+                    pass
+            return count
+
+        # A live sibling can make a title request after its turn has ended.
+        def main_requests():
+            return [row for row in self.server.requests if SIDE_PROMPT not in row[3]]
+
+        before_revoke = None
+
+        def on_update(update):
+            nonlocal receive_side, chunk_text, before_revoke
+            if update["sessionUpdate"] != "agent_message_chunk" or update["content"]["type"] != "text":
+                return
+            chunk_text += update["content"]["text"]
+            if receive_side is not None or REPLY not in chunk_text:
+                return
+            before = connections()
+            self.assertGreater(before, idle, "main stream already closed before ACP delivered its chunk")
+            receive_side = side_prompt(SIDE_PROMPT)
+            # Observe the real side CLI connection while the main response is still open.
+            until = time.monotonic() + 3
+            while connections() <= before:
+                self.assertLess(time.monotonic(), until, "side CLI did not reach the broker during main stream")
+                time.sleep(0.01)
+            self.assertFalse(any(SIDE_PROMPT in row[3] for row in self.server.requests))
+            before_revoke = main_requests()
+            self.grant.unlink()
+            self.server.release_main.set()
+
+        idle = connections()
+        try:
+            main, _ = prompt(MAIN_PROMPT)(on_update)
+            self.assertIn(REPLY, chunk_text)
+            side, _ = receive_side()
+        finally:
+            self.server.release_main.set()
+        for response in (main, side):
+            self.assertEqual("end_turn", response.get("result", {}).get("stopReason"), response)
+        messages = [row[3] for row in self.server.requests]
+        self.assertTrue(any(MAIN_PROMPT in message for message in messages))
+        self.assertTrue(any(SIDE_PROMPT in message for message in messages))
+        refused, updates = prompt("Say goodbye.")()
+        self.assertIn("no live model grant", json.dumps([refused, updates]))
+        self.assertEqual(before_revoke, main_requests())
+        self.assert_upstream()
+
+
+    def test_niwa_stream(self):
+        adapter = os.getenv("NIWA_TEST_ACP_ADAPTER") or shutil.which("claude-agent-acp")
+        eask = shutil.which("eask")
+        if not adapter or not eask:
+            self.skipTest("needs NIWA_TEST_ACP_ADAPTER and Eask")
+        workspace = self.directory / "workspace"
+        workspace.mkdir()
+        env = dict(os.environ, NIWA_TEST_ACP_HERMETIC="1",
+                   NIWA_TEST_ACP_ADAPTER=adapter, NIWA_TEST_ACP_WORKSPACE=str(workspace),
+                   NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"))
+        result = subprocess.run([eask, "emacs", "-Q", "--batch", "-L", ".", "-l",
+                                 "test/test-niwa-claude-code-isolation.el", "--eval",
+                                 "(ert-run-tests-batch-and-exit 'niwa-claude-code-isolation-streams-from-fixture-broker)"],
+                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=40)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assert_upstream()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

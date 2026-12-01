@@ -39,7 +39,7 @@
         (when (eq change 'resume) (niwa-goal-pause))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system _mcp model effort &optional _id _hook)
+                    (lambda (_system _mcp model effort &optional _id _hook &rest _)
                       (push niwa--current-request owners)
                       (push (list model effort) launches)
                       ;; Stop automatic continuation without changing the

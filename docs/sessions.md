@@ -306,6 +306,16 @@ contain issue messages, never credentials. The optional `:source-text-policy`
 field retains the read restriction across restore: `interactive` or `unattended`.
 Absence means ordinary reads; any other present value retains the non-liftable
 restriction.
+
+A read-restricted Claude Code session uses a scoped gateway allowance instead
+of the owner's subscription. Its adapter and CLI have no network namespace
+access outside the box; the adapter reaches the gateway over a single mounted
+Unix socket. Niwa's tools run separately and cannot read the CLI's private
+state. The session keeps that state for native resume and deletes it with the
+session. Retrying, resuming, or starting a side conversation does not reset
+the allowance. Subscription-usage inspection shows the allowance instead of
+contacting the subscription provider.
+
 Every retained-agent registry entry includes `:working-directory`: `nil` means
 no override, while an absolute target-native directory string retains that
 agent's own working directory without a client-specific TRAMP prefix. Resume

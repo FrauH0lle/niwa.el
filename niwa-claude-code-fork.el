@@ -32,6 +32,10 @@ The operation is asynchronous and never sends a model prompt."
   (when (and session (memq session niwa-claude-code-fork--sessions))
     (user-error "Native history preparation is already pending"))
   (let ((remaining (copy-tree histories)) result created finished cleaned
+        (origin (or session niwa--session))
+        (model (if (and gptel-model (niwa-claude-code-backend-p gptel-backend))
+                   (gptel--model-name gptel-model)
+                 "sonnet"))
         (source-ids
          (cl-loop for (_ . record) in histories
                   append (cons (plist-get record :id)
@@ -87,7 +91,8 @@ The operation is asynchronous and never sends a model prompt."
                        (user-error "Native history owner closed during preparation"))
                      (let* ((launch (with-current-buffer buffer
                                       (niwa-claude-code-launch
-                                       "Prepare native history boundary" [] "sonnet" nil)))
+                                       "Prepare native history boundary" [] model nil
+                                       nil nil origin (make-symbol "native-fork"))))
                             (meta (copy-tree (plist-get launch :meta))))
                        (setf (alist-get 'jetbrains meta)
                              `((air . ((fork . ((version . 1)

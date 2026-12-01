@@ -22,7 +22,7 @@
         (setq-local gptel-system-prompt "Goal fixture" gptel-tools nil)
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp _model _effort &optional id _hook)
+                    (lambda (_system mcp _model _effort &optional id _hook &rest _)
                       (list :meta `((responseText . "Large input accepted")
                                     (promptResponse . ((stopReason . "end_turn")
                                                        (usage . ,(nth 1 case)))))))))
@@ -55,7 +55,7 @@
       (setq-local gptel-system-prompt "Goal fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :prepare-launch (lambda (_ready fail)
                                             (funcall fail "Subscription login required")
                                             #'ignore)))))
@@ -113,7 +113,7 @@
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id hook)
+                  (lambda (_system mcp _model _effort &optional id hook &rest _)
                     (list :control (lambda (owner event)
                                      (push (copy-sequence (plist-get (niwa-engine-info owner) :tokens-full)) readings)
                                      (let ((result (niwa-claude-code--control owner event)))
@@ -168,7 +168,7 @@
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id hook)
+                        (lambda (_system mcp _model _effort &optional id hook &rest _)
                           (cl-incf launches)
                           (list :observe (lambda (owner notification)
                                            (let ((message (alist-get 'message (alist-get 'params notification))))
@@ -227,7 +227,7 @@
       (niwa-chat-install-request-hooks)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (system _mcp _model _effort &optional _id hook)
+                  (lambda (system _mcp _model _effort &optional _id hook &rest _)
                     (cl-incf launches)
                     (push system systems)
                     (list :meta `((hookCommand . ,hook)
@@ -264,7 +264,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
-                      (lambda (_system mcp _model _effort &optional id hook)
+                      (lambda (_system mcp _model _effort &optional id hook &rest _)
                         (cl-incf launches)
                         (list :control (lambda (owner event)
                                          (push (niwa-goal-tokens-used goal) readings)
@@ -328,7 +328,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp model _effort &optional id hook)
+                  (lambda (_system mcp model _effort &optional id hook &rest _)
                     (let ((child (bound-and-true-p niwa--agent-invocation)))
                       (if child (cl-incf verifiers) (cl-incf roots))
                       (when (> roots 2) (ert-fail "Completion started an unexpected third root turn"))

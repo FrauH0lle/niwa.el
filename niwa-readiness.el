@@ -27,7 +27,7 @@
 
 ;; `niwa-claude-code'
 (declare-function niwa-claude-code-launch "niwa-claude-code"
-                  (system mcp model effort &optional resume hook-command))
+                  (system mcp model effort &optional resume hook-command origin slot))
 (autoload 'niwa-claude-code-launch "niwa-claude-code")
 
 ;; `niwa-pending-inputs'
@@ -112,7 +112,8 @@ turn startup's; a check already in flight is kept."
             (let ((connection
                    (niwa-acp-open
                     (niwa-claude-code-launch
-                     "Readiness check" [] (gptel--model-name gptel-model) nil)
+                     "Readiness check" [] (gptel--model-name gptel-model) nil
+                     nil nil niwa--session 'readiness)
                     (lambda (checked)
                       (niwa-acp-close checked)
                       (settle nil))

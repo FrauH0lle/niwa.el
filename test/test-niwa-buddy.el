@@ -50,7 +50,7 @@
     (with-current-buffer source
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system _mcp model _effort &optional id _hook)
+                  (lambda (_system _mcp model _effort &optional id _hook &rest _)
                     (should-not id) (push model models)
                     (list :meta `((toolBatches . ,batches)))))))
         (cl-labels ((note (id buffer text)

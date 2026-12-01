@@ -19,7 +19,7 @@
       (setq-local gptel-system-prompt "Continuation usage fixture" gptel-tools nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (_system mcp _model _effort &optional id _hook)
+                  (lambda (_system mcp _model _effort &optional id _hook &rest _)
                     (list :complete-prompt (lambda (owner outcome)
                                              (push (copy-tree outcome) outcomes)
                                              (niwa-claude-code--complete-prompt owner outcome))

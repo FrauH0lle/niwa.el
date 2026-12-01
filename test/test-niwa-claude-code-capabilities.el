@@ -57,7 +57,7 @@
             (setq-local gptel-system-prompt "History control fixture" gptel-tools nil)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
-                        (lambda (_system mcp _model _effort &optional id _hook)
+                        (lambda (_system mcp _model _effort &optional id _hook &rest _)
                           nil))))
               (niwa--insert-user-turn "history evidence")
               (niwa--send-request)
