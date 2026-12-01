@@ -100,11 +100,16 @@ List every nonstandard config to deny its credentials and broker sockets."
                                 (when (> (buffer-size) 65536)
                                   (error "Gateway config exceeds the inspection limit"))
                                 (let* ((data (json-parse-string (buffer-string) :object-type 'alist))
-                                       (token (niwa-read-restriction--gateway-field data 'token_file))
+                                       (sources (niwa-read-restriction--gateway-field data 'sources))
                                        (broker (niwa-read-restriction--gateway-field data 'broker))
                                        (forge (niwa-read-restriction--gateway-field broker 'forge)))
+                                  (unless (and (vectorp sources) (> (length sources) 0)
+                                               (not (assq 'token_file data)))
+                                    (error "Gateway config must declare polling sources"))
                                   (mapcar #'niwa-read-restriction--path
-                                          (append (list token)
+                                          (append (cl-loop for source across sources
+                                                           collect (niwa-read-restriction--gateway-field
+                                                                    source 'token_file))
                                                   (unless (eq broker :null)
                                                     (list (niwa-read-restriction--gateway-field broker 'socket)))
                                                   (unless (eq forge :null)

@@ -209,7 +209,7 @@ func TestForgeHeartbeatAndStartupRefusals(t *testing.T) {
 	}
 	makeConfig := func(c brokerConfig) {
 		t.Helper()
-		if err := writeJSON(filepath.Dir(configPath), configPath, config{Inbox: inbox, PollInterval: "1m", Repositories: []string{"owner/project"}, TokenFile: secret, Broker: &c}); err != nil {
+		if err := writeJSON(filepath.Dir(configPath), configPath, config{Inbox: inbox, PollInterval: "1m", Sources: githubTestConfig(secret, "owner/project"), Broker: &c}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -384,7 +384,7 @@ func startForgeCrashChild(t *testing.T, c brokerConfig, inbox string) func() {
 	if err := os.WriteFile(secret, []byte("poll-fixture-key"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(root, cfg, config{Inbox: inbox, PollInterval: "1m", Repositories: []string{"owner/project"}, TokenFile: secret, Broker: &c}); err != nil {
+	if err := writeJSON(root, cfg, config{Inbox: inbox, PollInterval: "1m", Sources: githubTestConfig(secret, "owner/project"), Broker: &c}); err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer

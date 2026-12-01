@@ -77,7 +77,7 @@
             (make-directory (file-name-concat root name)))
           (with-temp-file config
             (insert (json-serialize
-                     `((token_file . ,token)
+                     `((sources . [((token_file . ,token))])
                        (broker . ((socket . ,model)
                                   (model_key_file . ,key)
                                   (forge . ((socket . ,socket)
@@ -326,6 +326,7 @@
          (config (file-name-concat parent "config"))
          (gateway (file-name-concat config "niwa-gateway/config.json"))
          (token (file-name-concat root "token"))
+         (sibling (file-name-concat root "sibling-token"))
          (alias (file-name-concat root "link"))
          (pat (file-name-concat root "pat"))
          (key (file-name-concat root "app.pem"))
@@ -333,11 +334,12 @@
          (openai (file-name-concat root "openai.key"))
          (workspace (niwa-workspace--create :root root))
          (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (ordinary (niwa-session--create :workspace workspace))
          (process-environment (copy-sequence process-environment)))
     (unwind-protect
         (progn
           (setenv "XDG_CONFIG_HOME" config)
-          (dolist (path (list token pat key openai))
+          (dolist (path (list token sibling pat key openai))
             (niwa-read-restriction-test--write path)
             (should (niwa-read-restriction-test--read restricted path)))
           (make-symbolic-link token alias)
@@ -345,15 +347,16 @@
           (make-directory (file-name-directory gateway) t)
           (with-temp-file gateway
             (insert (json-serialize
-                     `((token_file . ,alias)
+                     `((sources . [((token_file . ,alias)) ((token_file . ,sibling))])
                        (broker . ((socket . ,(file-name-concat config "model.sock"))
                                   (openai_key_file . ,openai)
                                   (forge . ((socket . ,(file-name-concat config "forge/forge.sock"))
                                             (pat_file . ,pat) (app_key_file . ,key-alias)))))))))
           (let ((policy (niwa-read-restriction-paths restricted)))
-            (dolist (path (list token alias pat key key-alias openai))
+            (dolist (path (list token alias sibling pat key key-alias openai))
               (should-error (niwa-read-restriction-check-path path policy))
-              (should-not (niwa-read-restriction-test--read restricted path))))
+              (should-not (niwa-read-restriction-test--read restricted path))
+              (should (niwa-read-restriction-test--read ordinary path))))
           (should (niwa-read-restriction-test--read
                    restricted (niwa-read-restriction-test--write (file-name-concat root "readme"))))
           (dolist (forge '("\"forge\":{\"pat_file\":\"relative\"}"
@@ -361,7 +364,7 @@
                            "\"Forge\":{}"
                            "\"forge\":{},\"forge\":{}"))
             (with-temp-file gateway
-              (insert (format "{\"token_file\":%s,\"broker\":{\"socket\":%s,\"model_key_file\":%s,%s}}"
+              (insert (format "{\"sources\":[{\"token_file\":%s}],\"broker\":{\"socket\":%s,\"model_key_file\":%s,%s}}"
                               (json-serialize alias)
                               (json-serialize (file-name-concat config "model.sock"))
                               (json-serialize (file-name-concat config "model.key")) forge)))

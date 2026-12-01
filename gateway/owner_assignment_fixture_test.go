@@ -43,8 +43,7 @@ func TestSignedAssignmentERTFixture(t *testing.T) {
 	if err := os.WriteFile(token, []byte("fake-scan-token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(root, configPath, config{Inbox: inbox, TokenFile: token,
-		Repositories: []string{"owner/project"}, PollInterval: "30s", Broker: &c}); err != nil {
+	if err := writeJSON(root, configPath, config{Inbox: inbox, Sources: githubTestConfig(token, "owner/project"), PollInterval: "30s", Broker: &c}); err != nil {
 		t.Fatal(err)
 	}
 	g, err := openGateway(configPath, nil, time.Now, true)

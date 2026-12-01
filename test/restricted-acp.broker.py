@@ -244,8 +244,9 @@ class RestrictedAcp(unittest.TestCase):
         self.socket = d / "socket" / "model"
         self.forge = d / "forge" / "github.sock"
         upstream = f"http://127.0.0.1:{self.server.server_port}"
-        config = {"inbox": str(d / "inbox"), "repositories": ["test/fixture"],
-                  "poll_interval": "30s", "token_file": str(d / "github-token"),
+        config = {"inbox": str(d / "inbox"), "poll_interval": "30s",
+                  "sources": [{"name": "github", "kind": "github",
+                               "repositories": ["test/fixture"], "token_file": str(d / "github-token")}],
                   "broker": {"socket": str(self.socket), "isolation": "container",
                              "model_key_file": str(d / "model-key"), "max_run_tokens": 500000,
                              "host_cap_tokens": 1000000,

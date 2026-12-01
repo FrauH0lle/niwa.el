@@ -178,11 +178,12 @@ type repoStatus struct {
 }
 
 type heartbeat struct {
-	Version          string                `json:"version"`
-	SupportedSchemas []int                 `json:"supported_schemas"`
-	StartedAt        time.Time             `json:"started_at"`
-	PollInterval     string                `json:"poll_interval"`
-	CommittedThrough *time.Time            `json:"committed_through"`
-	Repositories     map[string]repoStatus `json:"repositories"`
-	Broker           *brokerHeartbeat      `json:"broker,omitempty"`
+	Version          string                    `json:"version"`
+	SupportedSchemas []int                     `json:"supported_schemas"`
+	StartedAt        time.Time                 `json:"started_at"`
+	PollInterval     string                    `json:"poll_interval"`
+	CommittedThrough *time.Time                `json:"committed_through"`
+	Sources          map[string]sourceIdentity `json:"sources"`
+	Repositories     map[string]repoStatus     `json:"repositories"`
+	Broker           *brokerHeartbeat          `json:"broker,omitempty"`
 }

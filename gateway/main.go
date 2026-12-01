@@ -16,14 +16,11 @@ import (
 	"time"
 )
 
-const defaultSourceName = "github"
-
 type config struct {
-	Inbox        string        `json:"inbox"`
-	PollInterval string        `json:"poll_interval"`
-	Repositories []string      `json:"repositories"`
-	TokenFile    string        `json:"token_file"`
-	Broker       *brokerConfig `json:"broker"`
+	Inbox        string         `json:"inbox"`
+	PollInterval string         `json:"poll_interval"`
+	Sources      []sourceConfig `json:"sources"`
+	Broker       *brokerConfig  `json:"broker"`
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
@@ -41,23 +38,34 @@ func readConfig(path string) (config, time.Duration, error) {
 	defer f.Close()
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
-	if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
+	const replacement = `replace top-level repositories and token_file with "sources": [{"name": "github", "kind": "github", "token_file": "/absolute/token", "repositories": ["owner/repo"]}]`
+	if err := dec.Decode(&c); err != nil {
+		switch strings.ToLower(err.Error()) {
+		case `json: unknown field "repositories"`, `json: unknown field "token_file"`:
+			return c, 0, errors.New(replacement)
+		}
+		return c, 0, errors.New("invalid gateway config JSON")
+	}
+	if dec.Decode(new(any)) != io.EOF {
 		return c, 0, errors.New("invalid gateway config JSON")
 	}
 	interval, err := time.ParseDuration(c.PollInterval)
 	if err != nil || interval <= 0 {
 		return c, 0, errors.New("poll_interval must be a positive duration such as 30s")
 	}
-	if !filepath.IsAbs(c.Inbox) || !filepath.IsAbs(c.TokenFile) || len(c.Repositories) == 0 {
-		return c, 0, errors.New("provide absolute inbox and token_file paths and at least one repository")
+	if !filepath.IsAbs(c.Inbox) || len(c.Sources) == 0 {
+		return c, 0, errors.New("provide an absolute inbox path and at least one source; " + replacement)
 	}
 	seen := make(map[string]bool)
-	for _, repo := range c.Repositories {
-		key := strings.ToLower(repo)
-		if !validRepository(repo) || seen[key] {
-			return c, 0, errors.New("repositories must be distinct OWNER/NAME pairs")
+	for i := range c.Sources {
+		src := &c.Sources[i]
+		if err := src.validate(); err != nil {
+			return c, 0, err
 		}
-		seen[key] = true
+		if seen[src.Name] {
+			return c, 0, errors.New("source names must be distinct")
+		}
+		seen[src.Name] = true
 	}
 	return c, interval, nil
 }
@@ -102,7 +110,22 @@ func readToken(path string) (string, error) {
 	return token, nil
 }
 
-func openGateway(path string, makeSource func(string) source, now func() time.Time, testMode bool) (*gateway, error) {
+func pollingToken(configuredInbox, inbox, path string) (string, error) {
+	tokenPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", errors.New("cannot resolve token file path")
+	}
+	tokenParent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", errors.New("cannot resolve token file directory")
+	}
+	if pathInside(configuredInbox, path) || pathInside(inbox, tokenPath) || pathInside(inbox, tokenParent) {
+		return "", errors.New("token_file must be outside the inbox, including symlink aliases")
+	}
+	return readToken(tokenPath)
+}
+
+func openGateway(path string, makeSource func(sourceConfig, string) source, now func() time.Time, testMode bool) (*gateway, error) {
 	c, interval, err := readConfig(path)
 	if err != nil {
 		return nil, err
@@ -111,34 +134,46 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 	if err != nil {
 		return nil, errors.New("cannot resolve inbox path")
 	}
-	tokenPath, err := filepath.EvalSymlinks(c.TokenFile)
-	if err != nil {
-		return nil, errors.New("cannot resolve token file path")
-	}
-	tokenParent, err := filepath.EvalSymlinks(filepath.Dir(c.TokenFile))
-	if err != nil {
-		return nil, errors.New("cannot resolve token file directory")
-	}
-	if pathInside(c.Inbox, c.TokenFile) || pathInside(inbox, tokenPath) || pathInside(inbox, tokenParent) {
-		return nil, errors.New("token_file must be outside the inbox, including symlink aliases")
-	}
-	token, err := readToken(tokenPath)
-	if err != nil {
-		return nil, err
-	}
 	g := &gateway{
-		inbox: inbox, repos: c.Repositories, interval: interval, now: now,
+		inbox: inbox, interval: interval, now: now,
 		heartbeat: heartbeat{
 			Version: "0.1.0", SupportedSchemas: []int{schema}, StartedAt: now().UTC(),
-			PollInterval: interval.String(), Repositories: make(map[string]repoStatus),
+			PollInterval: interval.String(), Sources: make(map[string]sourceIdentity), Repositories: make(map[string]repoStatus),
 		},
 	}
-	g.credentials = [][]byte{jsonStringContents(token)}
-	if g.containsCredential(c.Repositories) {
-		return nil, errors.New("repository configuration contains credential material")
+	var tokens []string
+	for _, cfg := range c.Sources {
+		token, err := pollingToken(c.Inbox, inbox, cfg.TokenFile)
+		if err != nil {
+			return nil, err
+		}
+		tokens = append(tokens, token)
+		g.credentials = append(g.credentials, jsonStringContents(token))
+		var poller source
+		if makeSource != nil {
+			poller = makeSource(cfg, token)
+		} else if !testMode && cfg.Kind == "github" {
+			gh := newGitHub(token, now)
+			gh.http = cfg.client
+			poller = gh
+		}
+		if poller != nil {
+			if poller.Name() != cfg.Name {
+				return nil, errors.New("poll source does not match configured instance")
+			}
+			g.sources = append(g.sources, pollInstance{cfg, poller})
+		}
+		g.heartbeat.Sources[cfg.Name] = cfg.sourceIdentity
+		for _, repo := range cfg.Repositories {
+			status := repoStatus{}
+			if poller == nil && !testMode {
+				status.LastError = "polling is not implemented for this source kind"
+			}
+			g.heartbeat.Repositories[repositoryKey(cfg.Name, repo)] = status
+		}
 	}
-	for _, repo := range c.Repositories {
-		g.heartbeat.Repositories[repo] = repoStatus{}
+	if g.containsCredential(g.heartbeat) {
+		return nil, errors.New("gateway configuration contains credential material")
 	}
 	for _, dir := range []string{"tmp", "new", "cur", ".gateway"} {
 		if err := os.MkdirAll(filepath.Join(inbox, dir), 0700); err != nil {
@@ -153,19 +188,19 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 		for _, key := range g.broker.keys {
 			g.credentials = append(g.credentials, jsonStringContents(key))
 		}
-		sharedToken := g.broker.isModelKey(token)
 		if g.broker.forge != nil {
-			pat := g.broker.forge.pat
-			g.credentials = append(g.credentials, jsonStringContents(pat))
-			sharedToken = sharedToken || pat == token
+			g.credentials = append(g.credentials, jsonStringContents(g.broker.forge.pat))
 		}
-		if sharedToken || g.containsCredential(g.broker.heartbeat()) || g.containsCredential(c.Repositories) {
+		for _, token := range tokens {
+			if g.broker.isModelKey(token) || g.broker.forge != nil && g.broker.forge.pat == token {
+				g.broker.close()
+				return nil, errors.New("polling and broker credentials must be distinct")
+			}
+		}
+		if g.containsCredential(g.broker.heartbeat()) || g.containsCredential(g.heartbeat) {
 			g.broker.close()
 			return nil, errors.New("gateway configuration contains credential material")
 		}
-	}
-	if makeSource != nil {
-		g.source = makeSource(token)
 	}
 	return g, nil
 }
@@ -201,11 +236,7 @@ func main() {
 	if *configPath == "" || *deviceAction != "" || *deviceSocket != "" || *fingerprint != "" {
 		log.Fatal(usage)
 	}
-	makeSource := func(token string) source { return newGitHub(token, time.Now) }
-	if *testMode {
-		makeSource = nil
-	}
-	g, err := openGateway(*configPath, makeSource, time.Now, *testMode)
+	g, err := openGateway(*configPath, nil, time.Now, *testMode)
 	if err != nil {
 		log.Fatal(err)
 	}

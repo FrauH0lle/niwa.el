@@ -38,13 +38,13 @@ func TestStartupRefusesTokenInSharedInbox(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			data, err := json.Marshal(config{Inbox: inboxPath, PollInterval: "30s", Repositories: []string{testRepo}, TokenFile: tokenPath})
+			data, err := json.Marshal(config{Inbox: inboxPath, PollInterval: "30s", Sources: githubTestConfig(tokenPath, testRepo)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeFixture(t, path, data, 0600)
 			opened := false
-			_, err = openGateway(path, func(string) source {
+			_, err = openGateway(path, func(sourceConfig, string) source {
 				opened = true
 				return nil
 			}, time.Now, false)

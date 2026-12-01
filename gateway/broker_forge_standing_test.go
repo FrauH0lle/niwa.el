@@ -23,10 +23,14 @@ func standingFixtureGateway(t *testing.T, inbox string, now func() time.Time) *g
 	return &gateway{inbox: inbox, now: now, heartbeat: heartbeat{Repositories: map[string]repoStatus{}}}
 }
 
+func setStandingFixtureSource(g *gateway, name, repo string, poll fakeSource) {
+	cfg := sourceConfig{Name: name, Repositories: []string{repo}}
+	g.sources = []pollInstance{{cfg, namedTestSource{poll, name}}}
+}
+
 func publishStandingFixture(t *testing.T, g *gateway, repo string, ob Observation) string {
 	t.Helper()
-	g.repos = []string{repo}
-	g.source = fakeSource(func(context.Context, string, string) (Batch, error) {
+	setStandingFixtureSource(g, "github", repo, func(context.Context, string, string) (Batch, error) {
 		return Batch{Observations: []Observation{ob}}, nil
 	})
 	if err := g.cycle(context.Background()); err != nil {
@@ -100,8 +104,7 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An inbox file published just before a failed ledger commit is not authority.
-	g.repos = []string{mergeFixtureRepo}
-	g.source = fakeSource(func(context.Context, string, string) (Batch, error) {
+	setStandingFixtureSource(g, "github", mergeFixtureRepo, func(context.Context, string, string) (Batch, error) {
 		if err := os.Mkdir(g.statePath("ledger.json"), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +123,9 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 		t.Fatalf("replayed event ID changed from %s to %s", name, entryID)
 	}
 	// Identical-looking repository, account and thread keys from another instance confer no GitHub authority.
-	g.source = namedTestSource{g.source.(fakeSource), "other"}
+	setStandingFixtureSource(g, "other", mergeFixtureRepo, func(context.Context, string, string) (Batch, error) {
+		return Batch{Observations: []Observation{ob}}, nil
+	})
 	if err := g.cycle(context.Background()); err != nil {
 		t.Fatal(err)
 	}

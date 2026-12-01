@@ -24,13 +24,17 @@ func (f fakeSource) Poll(ctx context.Context, repo, checkpoint string) (Batch, e
 	return f(ctx, repo, checkpoint)
 }
 
+func githubTestConfig(token string, repos ...string) []sourceConfig {
+	return []sourceConfig{{sourceIdentity: sourceIdentity{Kind: "github"}, Name: "github", TokenFile: token, Repositories: repos}}
+}
+
 func testConfig(t *testing.T, repos ...string) (string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	inbox, token, config := filepath.Join(dir, "inbox"), filepath.Join(dir, "token"), filepath.Join(dir, "config.json")
 	writeFixture(t, token, []byte(testToken+"\n"), 0600)
 	data, err := json.Marshal(map[string]any{
-		"inbox": inbox, "poll_interval": "30s", "repositories": repos, "token_file": token,
+		"inbox": inbox, "poll_interval": "30s", "sources": githubTestConfig(token, repos...),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +52,7 @@ func writeFixture(t *testing.T, path string, data []byte, mode os.FileMode) {
 
 func startGateway(t *testing.T, config string, f fakeSource, now func() time.Time) *gateway {
 	t.Helper()
-	g, err := openGateway(config, func(token string) source {
+	g, err := openGateway(config, func(_ sourceConfig, token string) source {
 		if token != testToken {
 			t.Fatal("source did not receive the token file contents")
 		}
@@ -242,7 +246,7 @@ func TestFailedPollUpdatesHeartbeatWithoutAdvancingCheckpoint(t *testing.T) {
 		if err := json.Unmarshal(data, &status); err != nil {
 			t.Fatal(err)
 		}
-		failed := status.Repositories[secondRepo]
+		failed := status.Repositories["github:"+secondRepo]
 		if bytes.Contains(data, []byte(testToken)) || failed.LastSuccess != "2026-12-01T12:00:00Z" || failed.LastError != "repository poll failed" || failed.RateRemaining != 44 {
 			t.Fatal("heartbeat did not preserve the previous success and report the new failure/rate safely")
 		}
@@ -258,7 +262,7 @@ func TestStartupRefusesLooseTokenFile(t *testing.T) {
 		if err := os.Chmod(token, mode); err != nil {
 			t.Fatal(err)
 		}
-		_, err := openGateway(config, func(string) source {
+		_, err := openGateway(config, func(sourceConfig, string) source {
 			t.Fatal("constructed a source with an unsafe token file")
 			return nil
 		}, time.Now, false)

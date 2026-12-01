@@ -469,10 +469,10 @@ const noticeGroup = (workspace, action = 'open') => ({workspace, notices: [
   assert.match(textOf(idle), /0 waiting.*0 running.*0 held/);
   assert.doesNotMatch(textOf(timed), /waiting/);
   lobby.patchDispatcher({gateway: {state: 'down', rejected: 3, lastPoll: '2026-12-01T12:00:00Z',
-    repositories: [{repo: 'owner/repo', lastError: 'repository poll failed', rateRemaining: 0}]},
+    repositories: [{repo: 'github:owner/repo', lastError: 'repository poll failed', rateRemaining: 0}]},
     threadCounts: [{id: 's-123456', waiting: 3, running: 0, held: 3}]});
   assert.match(textOf(gateway), /Gateway: down.*Last poll:.*3 rejected/);
-  assert.match(textOf(gateway), /owner\/repo.*repository poll failed.*0 requests remaining/);
+  assert.match(textOf(gateway), /github:owner\/repo.*repository poll failed.*0 requests remaining/);
   assert.equal(nodes['lobby-schedule-list'].children[0], event);
   assert.match(textOf(event), /3 waiting.*0 running.*3 held/);
 }

@@ -598,8 +598,7 @@ func TestBrokerHostReservationSurvivesProcessCrash(t *testing.T) {
 	})
 	c.HostCapTokens = 2000 // One request can reserve, but not two.
 	path := filepath.Join(filepath.Dir(inbox), "config.json")
-	if err := writeJSON(filepath.Dir(path), path, config{Inbox: inbox, TokenFile: c.ModelKeyFile,
-		Repositories: []string{testRepo}, PollInterval: "1s", Broker: &c}); err != nil {
+	if err := writeJSON(filepath.Dir(path), path, config{Inbox: inbox, Sources: githubTestConfig(c.ModelKeyFile, testRepo), PollInterval: "1s", Broker: &c}); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -761,11 +760,10 @@ func TestGatewayPublishesBrokerAndKeepsKeyOutOfErrors(t *testing.T) {
 	if err := os.WriteFile(token, []byte(testToken), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(root, path, config{Inbox: inbox, TokenFile: token,
-		Repositories: []string{testRepo}, PollInterval: "1s", Broker: &c}); err != nil {
+	if err := writeJSON(root, path, config{Inbox: inbox, Sources: githubTestConfig(token, testRepo), PollInterval: "1s", Broker: &c}); err != nil {
 		t.Fatal(err)
 	}
-	makeSource := func(string) source {
+	makeSource := func(sourceConfig, string) source {
 		return fakeSource(func(context.Context, string, string) (Batch, error) { return Batch{}, nil })
 	}
 	if g, err := openGateway(path, makeSource, time.Now, false); err == nil || !strings.Contains(err.Error(), "-test-mode") || strings.Contains(err.Error(), fakeModelKey) {

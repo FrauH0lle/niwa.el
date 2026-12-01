@@ -54,7 +54,7 @@ func TestOversizedMetadataRejectsPublicationBeforeStaging(t *testing.T) {
 					t.Errorf("rejected observation touched %s: %v", name, err)
 				}
 			}
-			if !strings.Contains(g.heartbeat.Repositories[testRepo].LastError, "limit") {
+			if !strings.Contains(g.heartbeat.Repositories["github:"+testRepo].LastError, "limit") {
 				t.Fatal("heartbeat did not explain the size refusal")
 			}
 		})

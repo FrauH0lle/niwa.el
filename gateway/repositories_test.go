@@ -4,8 +4,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestLegacyGatewayConfigNamesReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	writeFixture(t, path, []byte(`{"inbox":"/inbox","poll_interval":"30s","repositories":["owner/repo"],"token_file":"/token"}`), 0600)
+	if _, _, err := readConfig(path); err == nil || !strings.Contains(err.Error(), `"sources": [{"name": "github"`) {
+		t.Fatalf("expected the replacement example, got %v", err)
+	}
+}
 
 func TestConfigRepositoryContract(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "contract", "repositories.json"))

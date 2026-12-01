@@ -6,8 +6,14 @@
   "started_at": "2026-12-01T12:00:00Z",
   "poll_interval": "30s",
   "committed_through": "2026-12-01T12:00:00Z",
+  "sources": {
+    "github": {
+      "kind": "github",
+      "base_url": "https://github.com"
+    }
+  },
   "repositories": {
-    "FrauH0lle/niwa.el": {
+    "github:FrauH0lle/niwa.el": {
       "last_success": "2026-12-01T12:00:00Z",
       "last_error": "",
       "rate_remaining": 42

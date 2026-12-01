@@ -42,7 +42,7 @@ func githubGateway(t *testing.T, config string, handler http.HandlerFunc, now fu
 	}, now)
 }
 
-func githubGatewayWithComments(t *testing.T, config string, handler http.HandlerFunc, now func() time.Time) *gateway {
+func githubGatewayWithComments(t *testing.T, config string, handler http.HandlerFunc, now func() time.Time, siblings ...func(sourceConfig, string) source) *gateway {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
@@ -50,7 +50,13 @@ func githubGatewayWithComments(t *testing.T, config string, handler http.Handler
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := openGateway(config, func(token string) source {
+	g, err := openGateway(config, func(cfg sourceConfig, token string) source {
+		if cfg.Kind != "github" {
+			if len(siblings) != 1 {
+				t.Fatalf("no fake poll source for %s", cfg.Name)
+			}
+			return siblings[0](cfg, token)
+		}
 		gh := newGitHub(token, now)
 		gh.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.Method != http.MethodGet {
@@ -309,7 +315,7 @@ func TestGitHubPreservesInvalidCheckpoint(t *testing.T) {
 			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
 				t.Fatalf("invalid checkpoint changed: %s (%v)", got, err)
 			}
-			if !strings.Contains(g.heartbeat.Repositories[testRepo].LastError, "checkpoint") {
+			if !strings.Contains(g.heartbeat.Repositories["github:"+testRepo].LastError, "checkpoint") {
 				t.Fatal("heartbeat did not explain the invalid checkpoint")
 			}
 		})
@@ -386,7 +392,7 @@ func TestGitHubPreservesCheckpointOnPollRequestLimit(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
 		t.Fatalf("over-budget poll changed checkpoint: %s (%v)", got, err)
 	}
-	if g.heartbeat.Repositories[testRepo].LastError != errGitHubPollLimit.Error() {
+	if g.heartbeat.Repositories["github:"+testRepo].LastError != errGitHubPollLimit.Error() {
 		t.Fatal("heartbeat did not explain the exhausted scan budget")
 	}
 }
@@ -404,7 +410,7 @@ func TestGitHubCachedPagesCountAgainstPollByteBudget(t *testing.T) {
 		w.Header().Set("ETag", `"cached"`)
 		fmt.Fprint(w, "[]")
 	}, func() time.Time { return testTime })
-	s := g.source.(*githubSource)
+	s := g.sources[0].source.(*githubSource)
 	for _, budget := range []int{4, 3} {
 		s.requestsLeft, s.bytesLeft = 2, budget
 		_, err := githubList[githubPull](context.Background(), s, testPulls, url.Values{"per_page": {"100"}})
@@ -465,7 +471,7 @@ func TestGitHubRateSignalsPaceTheNextRepository(t *testing.T) {
 			if tc.name == "primary reset" {
 				data, err := os.ReadFile(filepath.Join(inbox, "gateway.json"))
 				var got heartbeat
-				if err != nil || json.Unmarshal(data, &got) != nil || got.Repositories[testRepo].RateRemaining == nil || *got.Repositories[testRepo].RateRemaining != 0 {
+				if err != nil || json.Unmarshal(data, &got) != nil || got.Repositories["github:"+testRepo].RateRemaining == nil || *got.Repositories["github:"+testRepo].RateRemaining != 0 {
 					t.Fatalf("heartbeat did not report exhausted primary budget: %s (%v)", data, err)
 				}
 			}

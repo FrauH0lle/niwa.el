@@ -29,11 +29,35 @@ Save `~/.config/niwa-gateway/config.json`. Use absolute paths and replace
 {
   "inbox": "/home/alex/.local/state/niwa-gateway/inbox",
   "poll_interval": "30s",
-  "repositories": ["FrauH0lle/niwa.el"],
-  "token_file": "/home/alex/.config/niwa-gateway/token"
+  "sources": [
+    {
+      "name": "github",
+      "kind": "github",
+      "repositories": ["FrauH0lle/niwa.el"],
+      "token_file": "/home/alex/.config/niwa-gateway/token"
+    }
+  ]
 }
 ```
 
+Move the old top-level `repositories` and `token_file` into `sources`; the
+gateway refuses the old shape. `github` is reserved for github.com. Omit
+`base_url` on that source: polling still uses `https://api.github.com`.
+
+A `gitlab` source takes an HTTPS `base_url` such as
+`https://git.example.org:8443/gitlab` and full project paths such as
+`group/subgroup/project`. Names are unique and match `[a-z0-9][a-z0-9.-]*`.
+If omitted for GitLab, the name defaults to the lowercased hostname without
+the port. Use distinct names for distinct installations. GitLab sources are
+validated and advertised in the heartbeat; they do not poll yet.
+
+An optional `ca_bundle` is an absolute path to PEM certificates. The file
+must be owned by root or the gateway user and must not be writable by group
+or others. The gateway adds the bundle to the system roots only for that
+source. Hostname checks stay enabled and polling does not follow redirects.
+
+There is one polling token per instance. A GitLab project access token
+covers one project; do not list other projects for a source using one.
 Use a fine-grained GitHub PAT scoped to the configured repositories with
 **Pull requests**, **Issues**, **Actions**, and **Contents** set to **read**.
 Keep it outside the inbox in
@@ -42,8 +66,9 @@ GET requests to `https://api.github.com` and does not follow redirects.
 The gateway refuses inbox paths (including symlink aliases) for the token and
 any group or other permissions on its file. It never accepts
 a token in the config, on the command line, or from the environment. Keep the
-desktop config, token, and inbox on the restricted-run deny list. These modes
-do not hide the credential from other processes running as your user.
+desktop config, every source token, and the inbox on the restricted-run deny
+list. These modes do not hide the credential from other processes running as
+your user.
 
 To run in the foreground:
 
@@ -144,8 +169,12 @@ history and lead to duplicate entries.
 
 `gateway.json` is atomically replaced after each cycle. Times are UTC;
 `committed_through` is the latest committed publication time, or null before
-the first publication. Per-repository success and rate are null until known
-in the current process, and an empty `last_error` means no current error.
+the first publication. `sources` maps each instance name to its `kind` and
+canonical `base_url` (including any nondefault port and relative root).
+`repositories` uses `<instance>:<repo>` keys. GitHub keeps its bare-repository
+checkpoint keys and existing entry and ledger keys. Per-repository success
+and rate are null until known in the current process, and an empty `last_error`
+means no current error.
 The poll interval is a duration string. See the shared
 [schema-1 fixtures](testdata/contract/) for exact field names and types.
 GitHub's rate-limit and polling headers may delay a request beyond the

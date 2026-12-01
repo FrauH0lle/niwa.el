@@ -68,8 +68,8 @@ in that directory unless separately bound as readable roots. Paths are resolved
 before mounting, so a symlink does not make an excluded target readable.
 Niwa reads standard gateway config files (`$XDG_CONFIG_HOME/niwa-gateway/config.json`
 and `~/.config/niwa-gateway/config.json`) to deny canonical credential paths
-(poll token, model key, forge PAT, and GitHub App key), the model socket, and
-the entire forge socket directory. List nonstandard gateway config files in
+(every `sources[].token_file`, model key, forge PAT, and GitHub App key), the
+model socket, and the entire forge socket directory. List nonstandard gateway config files in
 `niwa-read-restriction-gateway-config-files`.
 Restricted launches refuse a present config whose protected paths cannot be
 determined. They also deny `grants/` and `grants-status/` beside the configured

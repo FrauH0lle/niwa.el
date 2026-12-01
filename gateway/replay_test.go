@@ -53,7 +53,7 @@ func TestReplayRefusesInvalidBatchWithoutWritingOrRemovingIt(t *testing.T) {
 			first, second := observedPR("First"), observedPR("Second")
 			second.ObjectID = "32"
 			l := ledger{Objects: make(map[string]objectVersion)}
-			p, err := g.prepare(testRepo, Batch{Observations: []Observation{first, second}}, &l)
+			p, err := g.prepare("github", testRepo, Batch{Observations: []Observation{first, second}}, &l)
 			if err != nil || len(p) != 2 {
 				t.Fatalf("could not prepare test batch: %v", err)
 			}
@@ -97,7 +97,7 @@ func TestReplayClearsCommittedBatchWithoutRepublishing(t *testing.T) {
 		return Batch{Checkpoint: got}, nil
 	}, func() time.Time { return testTime })
 	l := ledger{Objects: make(map[string]objectVersion)}
-	p, err := g.prepare(testRepo, Batch{Observations: []Observation{observedPR("Committed")}}, &l)
+	p, err := g.prepare("github", testRepo, Batch{Observations: []Observation{observedPR("Committed")}}, &l)
 	if err != nil {
 		t.Fatal(err)
 	}

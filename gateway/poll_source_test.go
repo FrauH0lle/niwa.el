@@ -23,13 +23,37 @@ type namedTestSource struct {
 
 func (s namedTestSource) Name() string { return s.name }
 
-func startNamedTestSource(t *testing.T, config, name string, poll fakeSource, now time.Time) *gateway {
+func startNamedTestSource(t *testing.T, path, name string, poll fakeSource, now time.Time) *gateway {
 	t.Helper()
-	g, err := openGateway(config, func(string) source { return namedTestSource{poll, name} }, func() time.Time { return now }, false)
+	configureTestGitLab(t, path, name, "https://"+name+".example.test/gitlab", false)
+	g, err := openGateway(path, func(cfg sourceConfig, _ string) source { return namedTestSource{poll, cfg.Name} }, func() time.Time { return now }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return g
+}
+
+const siblingToken = "fake-sibling-poll-token"
+
+func configureTestGitLab(t *testing.T, path, name, baseURL string, keepGitHub bool) {
+	t.Helper()
+	var c config
+	if err := readState(path, &c); err != nil {
+		t.Fatal(err)
+	}
+	token := filepath.Join(filepath.Dir(path), "sibling-token")
+	writeFixture(t, token, []byte(siblingToken), 0600)
+	sibling := sourceConfig{sourceIdentity: sourceIdentity{"gitlab", baseURL}, Name: name, TokenFile: token, Repositories: []string{testRepo}}
+	if keepGitHub {
+		c.Sources = append([]sourceConfig{sibling}, c.Sources...)
+	} else {
+		c.Sources = []sourceConfig{sibling}
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, path, data, 0600)
 }
 
 func TestPollSourceScopesEntriesAndCheckpoints(t *testing.T) {
@@ -106,7 +130,9 @@ func TestPollSourceReplaysOnlyItsOwnBatch(t *testing.T) {
 
 func TestGitHubRestartsFromPreSourceSeamState(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
+	configureTestGitLab(t, config, "sibling", "https://GIT.EXAMPLE.TEST:8443/gitlab/", true)
 	var scannedComments atomic.Bool
+	var scannedSibling bool
 	g := githubGatewayWithComments(t, config, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case noGitHubCI(w, r):
@@ -122,7 +148,18 @@ func TestGitHubRestartsFromPreSourceSeamState(t *testing.T) {
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
-	}, func() time.Time { return testTime.Add(time.Minute) })
+	}, func() time.Time { return testTime.Add(time.Minute) }, func(cfg sourceConfig, token string) source {
+		if cfg.Name != "sibling" || cfg.BaseURL != "https://git.example.test:8443/gitlab" || token != siblingToken {
+			t.Fatal("sibling was not configured with its own canonical URL and token")
+		}
+		return namedTestSource{func(_ context.Context, repo, checkpoint string) (Batch, error) {
+			if repo != testRepo || checkpoint != "" {
+				t.Fatal("sibling inherited the GitHub checkpoint")
+			}
+			scannedSibling = true
+			return Batch{Checkpoint: "sibling completed"}, nil
+		}, cfg.Name}
+	})
 
 	// Captured at 23adf505 after the second poll committed its ledger but could
 	// not advance the checkpoint. The consumer had already claimed the entry.
@@ -150,17 +187,27 @@ func TestGitHubRestartsFromPreSourceSeamState(t *testing.T) {
 
 	runGitHubCycle(t, g)
 	noGitHubEntry(t, inbox)
-	if !scannedComments.Load() {
+	if !scannedComments.Load() || !scannedSibling {
 		t.Fatal("restart did not resume polling")
 	}
 	if !bytes.Equal(read(claimedPath), claimed) || !bytes.Equal(read(g.statePath("ledger.json")), ledger) {
 		t.Fatal("restart rewrote the claimed entry or publication ledger")
 	}
 	var checkpoints map[string]string
-	if err := json.Unmarshal(read(g.statePath("checkpoints.json")), &checkpoints); err != nil || len(checkpoints) != 1 || checkpoints[testRepo] != staged.Checkpoint {
+	if err := json.Unmarshal(read(g.statePath("checkpoints.json")), &checkpoints); err != nil || len(checkpoints) != 2 || checkpoints[testRepo] != staged.Checkpoint ||
+		checkpoints["sibling:"+testRepo] != "sibling completed" {
 		t.Fatalf("restart did not commit the staged checkpoint under the original key: %v (%v)", checkpoints, err)
 	}
 	if _, err := os.Stat(g.statePath("pending.json")); !os.IsNotExist(err) {
 		t.Fatalf("restart did not clear the staged batch: %v", err)
+	}
+	var status heartbeat
+	if err := readState(filepath.Join(inbox, "gateway.json"), &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Sources["sibling"] != (sourceIdentity{"gitlab", "https://git.example.test:8443/gitlab"}) ||
+		len(status.Repositories) != 2 || status.Repositories["github:"+testRepo].LastSuccess == nil ||
+		status.Repositories["sibling:"+testRepo].LastSuccess == nil {
+		t.Fatal("heartbeat did not report both instances independently")
 	}
 }

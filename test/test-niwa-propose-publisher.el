@@ -152,7 +152,9 @@
       (write-region "fake-model-key" nil key nil 'silent))
     (write-region
      (json-serialize
-      `(:inbox ,inbox :poll_interval "1s" :repositories ["owner/project"] :token_file ,token
+      `(:inbox ,inbox :poll_interval "1s"
+        :sources [(:name "github" :kind "github" :token_file ,token
+                   :repositories ["owner/project"])]
         :broker (:socket ,(file-name-concat model "m.sock") :isolation "container"
                  :model_key_file ,key :max_run_tokens 50000 :host_cap_tokens 500000 :test_upstream ,endpoint
                  :forge (:socket ,(file-name-concat forge "f.sock") :pat_file ,pat :test_upstream ,endpoint

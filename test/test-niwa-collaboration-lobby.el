@@ -2712,7 +2712,7 @@ The list of stopped transports is bound to `stopped'."
         (let* ((gateway (poll "up"))
                (repo (aref (plist-get gateway :repositories) 0)))
           (should (stringp (plist-get gateway :lastPoll)))
-          (should (equal '(:repo "FrauH0lle/niwa.el" :lastSuccess "2026-12-01T12:00:00Z"
+          (should (equal '(:repo "github:FrauH0lle/niwa.el" :lastSuccess "2026-12-01T12:00:00Z"
                            :lastError "" :rateRemaining 42) repo)))
         (setq replies nil)
         (niwa-dispatcher-scan)

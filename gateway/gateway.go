@@ -34,11 +34,15 @@ type Batch struct {
 	RateRemaining *int
 }
 
+type pollInstance struct {
+	config sourceConfig
+	source source
+}
+
 type gateway struct {
 	inbox       string
-	repos       []string
 	interval    time.Duration
-	source      source
+	sources     []pollInstance
 	now         func() time.Time
 	credentials [][]byte
 	heartbeat   heartbeat
@@ -94,7 +98,8 @@ type pendingBatch struct {
 
 type stagedBatch struct {
 	pendingBatch
-	Source string `json:"source,omitempty"`
+	Source  string `json:"source,omitempty"`
+	BaseURL string `json:"base_url,omitempty"`
 }
 
 func (p stagedBatch) instance() string {
@@ -108,6 +113,10 @@ func checkpointKey(instance, repo string) string {
 	if instance == defaultSourceName {
 		return repo
 	}
+	return repositoryKey(instance, repo)
+}
+
+func repositoryKey(instance, repo string) string {
 	return instance + ":" + repo
 }
 
@@ -153,7 +162,7 @@ func (g *gateway) readLedger() (ledger, error) {
 
 func (g *gateway) cycle(ctx context.Context) error {
 	l, err := g.readLedger()
-	if err == nil && g.source != nil {
+	if err == nil && len(g.sources) != 0 {
 		err = g.scan(ctx, &l)
 	}
 	if !l.CommittedThrough.IsZero() {
@@ -164,6 +173,9 @@ func (g *gateway) cycle(ctx context.Context) error {
 		g.broker.prune()
 		g.heartbeat.Broker = g.broker.heartbeat()
 		tmp, mode = g.inbox, 0640
+	}
+	if g.containsCredential(g.heartbeat) {
+		return errors.Join(err, errors.New("gateway heartbeat contains credential material"))
 	}
 	if writeJSONMode(tmp, filepath.Join(g.inbox, "gateway.json"), g.heartbeat, mode) != nil {
 		return errors.Join(err, errors.New("cannot write gateway heartbeat"))
@@ -176,7 +188,6 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
 		return errors.New("cannot read scan checkpoints")
 	}
-	instance := g.source.Name()
 	var pending stagedBatch
 	if err := readState(g.statePath("pending.json"), &pending); err == nil {
 		if err := g.validatePending(l, pending); err != nil {
@@ -188,22 +199,33 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, repo := range g.repos {
+	for _, instance := range g.sources {
+		if err := g.scanInstance(ctx, l, checkpoints, instance); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *gateway) scanInstance(ctx context.Context, l *ledger, checkpoints map[string]*string, active pollInstance) error {
+	instance := active.config.Name
+	for _, repo := range active.config.Repositories {
 		if ctx.Err() != nil {
 			return nil
 		}
-		status := g.heartbeat.Repositories[repo]
+		statusKey := repositoryKey(instance, repo)
+		status := g.heartbeat.Repositories[statusKey]
 		key := checkpointKey(instance, repo)
 		var checkpoint string
 		if saved, exists := checkpoints[key]; exists {
 			if saved == nil {
 				status.LastError = "invalid repository checkpoint"
-				g.heartbeat.Repositories[repo] = status
+				g.heartbeat.Repositories[statusKey] = status
 				continue
 			}
 			checkpoint = *saved
 		}
-		batch, err := g.source.Poll(ctx, repo, checkpoint)
+		batch, err := active.source.Poll(ctx, repo, checkpoint)
 		if batch.RateRemaining != nil {
 			rate := *batch.RateRemaining
 			status.RateRemaining = &rate
@@ -216,19 +238,19 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 			} else if safe, ok := err.(pollStatus); ok {
 				status.LastError = safe.Error()
 			}
-			g.heartbeat.Repositories[repo] = status
+			g.heartbeat.Repositories[statusKey] = status
 			continue
 		}
-		changes, err := g.prepare(repo, batch, l)
+		changes, err := g.prepare(instance, repo, batch, l)
 		if err != nil {
 			status.LastError = err.Error()
-			g.heartbeat.Repositories[repo] = status
+			g.heartbeat.Repositories[statusKey] = status
 			continue
 		}
 		if len(changes) > 0 {
-			pending := stagedBatch{pendingBatch{repo, &batch.Checkpoint, changes}, instance}
-			if instance == defaultSourceName {
-				pending.Source = ""
+			pending := stagedBatch{pendingBatch: pendingBatch{repo, &batch.Checkpoint, changes}}
+			if instance != defaultSourceName {
+				pending.Source, pending.BaseURL = instance, active.config.BaseURL
 			}
 			if writeJSON(g.statePath(""), g.statePath("pending.json"), pending) != nil {
 				err = errors.New("cannot stage inbox entries for crash replay")
@@ -240,12 +262,12 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		}
 		if err != nil {
 			status.LastError = err.Error()
-			g.heartbeat.Repositories[repo] = status
+			g.heartbeat.Repositories[statusKey] = status
 			return err
 		}
 		success := g.now().UTC()
 		status.LastSuccess = &success
-		g.heartbeat.Repositories[repo] = status
+		g.heartbeat.Repositories[statusKey] = status
 	}
 	return nil
 }
@@ -264,8 +286,7 @@ func (g *gateway) containsCredential(value any) bool {
 	return false
 }
 
-func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, error) {
-	instance := g.source.Name()
+func (g *gateway) prepare(instance, repo string, batch Batch, l *ledger) ([]publication, error) {
 	var changes []publication
 	seen := make(map[string]bool)
 	now := g.now().UTC()
@@ -315,7 +336,15 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 func (g *gateway) validatePending(l *ledger, pending stagedBatch) error {
 	invalid := errors.New("invalid staged publication batch")
 	instance := pending.instance()
-	if instance != g.source.Name() || len(pending.Changes) == 0 || !g.source.ValidRepository(pending.Repo) ||
+	var matched bool
+	for _, active := range g.sources {
+		if active.config.Name == instance && active.source.ValidRepository(pending.Repo) {
+			matched = pending.BaseURL == active.config.BaseURL ||
+				instance == defaultSourceName && pending.BaseURL == ""
+			break
+		}
+	}
+	if !matched || len(pending.Changes) == 0 ||
 		pending.Checkpoint == nil || g.containsCredential(*pending.Checkpoint) {
 		return invalid
 	}

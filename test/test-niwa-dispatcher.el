@@ -1720,7 +1720,9 @@ Return the actual publication, whose observation time and ID can vary."
               :models '((acceptance-model :capabilities (tool))))
             (let* ((token (file-name-concat root "token"))
                    (key (file-name-concat root "model-key"))
-                   (settings (list :poll_interval "1h" :repositories ["FrauH0lle/niwa.el"] :token_file token)))
+                   (settings `(:poll_interval "1h"
+                               :sources [(:name "github" :kind "github" :token_file ,token
+                                          :repositories ["FrauH0lle/niwa.el"])])))
               (write-region "fixture-github-token" nil token nil 'silent)
               (set-file-modes token #o600)
               (write-region "fixture-model-token" nil key nil 'silent)
@@ -1765,7 +1767,7 @@ Return the actual publication, whose observation time and ID can vary."
                      (file-exists-p heartbeat))
                    (let* ((data (niwa-dispatcher-test--json heartbeat))
                           (repos (gethash "repositories" data))
-                          (status (gethash "FrauH0lle/niwa.el" repos)))
+                          (status (gethash "github:FrauH0lle/niwa.el" repos)))
                      (should (equal (gethash "last_error" status) ""))
                      (should (stringp (gethash "last_success" status)))
                      ;; The model broker shares grants with intake but publishes its own heartbeat.

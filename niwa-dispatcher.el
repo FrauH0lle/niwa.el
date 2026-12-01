@@ -918,19 +918,22 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
      (list :rejected rejected))))
 
 (defun niwa-dispatcher--gateway-repositories (repos)
-  "Project REPOS into a vector of display facts, ordered by repository."
+  "Project REPOS into display facts ordered by instance-qualified key."
   (vconcat
    (when (hash-table-p repos)
-     (cl-loop for repo in (sort (hash-table-keys repos) #'string<)
-              for facts = (gethash repo repos)
-              when (hash-table-p facts)
-              collect (list :repo repo
-                            :lastSuccess (let ((value (gethash "last_success" facts)))
+     (let ((case-fold-search nil))
+       (cl-loop for repo in (sort (hash-table-keys repos) #'string<)
+                for facts = (gethash repo repos)
+                when (and (hash-table-p facts)
+                          (string-match-p
+                           "\\`[a-z0-9][a-z0-9.-]*:[-A-Za-z0-9_.]+\\(?:/[-A-Za-z0-9_.]+\\)+\\'" repo))
+                collect (list :repo repo
+                              :lastSuccess (let ((value (gethash "last_success" facts)))
+                                             (and (stringp value) value))
+                              :lastError (let ((value (gethash "last_error" facts)))
                                            (and (stringp value) value))
-                            :lastError (let ((value (gethash "last_error" facts)))
-                                         (and (stringp value) value))
-                            :rateRemaining (let ((value (gethash "rate_remaining" facts)))
-                                             (and (natnump value) value)))))))
+                              :rateRemaining (let ((value (gethash "rate_remaining" facts)))
+                                               (and (natnump value) value))))))))
 
 (defun niwa-dispatcher--thread-counts ()
   "Return a vector of counts keyed by assignment."
