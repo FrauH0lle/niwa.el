@@ -25,6 +25,7 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-share)
 (require 'niwa-collaboration-transport)
