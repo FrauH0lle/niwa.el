@@ -30,6 +30,8 @@
 (autoload 'niwa-workspace-schedule-runs "niwa-workspace-schedule")
 (autoload 'niwa-workspace-schedule-delete "niwa-workspace-schedule")
 (autoload 'niwa-workspace-schedule-set-paused "niwa-workspace-schedule-runs")
+(declare-function niwa-signed-assignment-offer "niwa-signed-assignment" (workspace schedule scope))
+(autoload 'niwa-signed-assignment-offer "niwa-signed-assignment")
 
 (defun niwa-schedules-list--time (seconds)
   "Format SECONDS as a local date and time, or a dash when absent."
@@ -141,6 +143,10 @@
                                        (if (plist-get job :event)
                                            (list "Trigger" (niwa-schedules-list--trigger job))
                                          (list "Timing" (niwa-schedules-list--trigger job)))
+                                       (when (plist-get job :signed-mandate)
+                                         (list "Signed ceiling"
+                                               (format "%s (operation not yet available)"
+                                                       (plist-get (plist-get job :event) :ceiling))))
                                        (when timing
                                          (list (if (eq (plist-get timing :kind) 'once) "Run time" "Next run")
                                                (niwa-schedules-list--time (niwa-schedule-job-run-time job))))
@@ -155,6 +161,37 @@
   "Set the selected job's PAUSED state and refresh its row."
   (let ((id (plist-get (niwa-cockpit-surface-selected) :id)))
     (niwa-workspace-schedule-set-paused (niwa-cockpit-context-workspace) id paused)))
+
+(defun niwa-schedules-list-sign-mandate ()
+  "Offer a device-signed ceiling card for the selected event assignment."
+  (interactive)
+  (let* ((job (niwa-cockpit-surface-selected))
+         (event (plist-get job :event)))
+    (unless (and event (eq 'active (plist-get job :status))
+                 (not (plist-get job :signed-mandate)))
+      (user-error "Select a current active event assignment that has not been signed"))
+    (let* ((ceiling (completing-read "Device-signed ceiling (operations not yet available): "
+                                     '("apply" "operate") nil t))
+           (merge (equal ceiling "apply"))
+           (repo (completing-read "Repository: " (append (plist-get event :repositories) nil) nil t))
+           (kind (if merge "pull" (completing-read "Thread type: " '("pull" "issues") nil t)))
+           (number (read-number (if (equal kind "pull") "Pull request number: " "Issue number: ")))
+           (scope (list :operation (if merge "merge" "dispatch") :repository repo
+                        :thread (format "github:%s/%s/%s" repo kind number))))
+      (niwa-signed-assignment-offer
+       (niwa-cockpit-context-workspace) job
+       (append scope
+               (if merge
+                   (list :base (read-string "Base branch: ")
+                         :method (completing-read "Merge method: " '("merge" "squash" "rebase") nil t)
+                         :authors (vconcat (split-string (read-string "Allowed GitHub logins (comma separated): ")
+                                                         "[,[:space:]]+" t)))
+                 (let* ((workflow (read-string "Workflow filename: "))
+                        (ref-kind (completing-read "Ref type: " '("branch" "tag") nil t))
+                        (ref (read-string "Ref: "))
+                        (inputs (json-parse-string (read-string "Fixed inputs (JSON object): " "{}"))))
+                   (unless (hash-table-p inputs) (user-error "Fixed inputs must be a JSON object"))
+                   (list :workflow workflow :refKind ref-kind :ref ref :inputs inputs))))))))
 
 (defun niwa-schedules-list-pause ()
   "Pause the selected standing job."
@@ -180,7 +217,8 @@
     :mode niwa-schedules-list-mode
     :keys (("p" "Pause job" niwa-schedules-list-pause)
            ("r" "Resume job" niwa-schedules-list-resume)
-           ("d" "Delete job" niwa-schedules-list-delete))
+           ("d" "Delete job" niwa-schedules-list-delete)
+           ("a" "Sign event ceiling" niwa-schedules-list-sign-mandate))
     :format [("Job" 20 t) ("Status" 8 t) ("Run time" 16 t) ("Expires" 16 t) ("Timing / Note" 16 t)]
     :entry niwa-schedules-list--entry
     :details niwa-schedules-list--details

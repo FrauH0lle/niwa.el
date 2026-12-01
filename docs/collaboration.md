@@ -880,8 +880,22 @@ mandate or exact action. Opening it does not approve it. A merge shows the
 destination, target base, method and short head SHA; tap the SHA to see all
 40 characters. **Sign approval** or **Sign mandate** signs once with the
 device's existing key, with no second confirmation. The viewer only accepts
-signing requests on the host overview and builds the GitHub link itself.
-These signatures do not by themselves enable merge or workflow dispatch.
+signing requests on the host overview and only when the signed viewer origin
+matches the current page's origin exactly. It shows the signed origin and
+deployment build and builds the GitHub link itself. Running a merge or workflow
+dispatch from a mandate is not yet available; signing does not run the operation.
+
+In Emacs, select an active event assignment with a future expiry in
+**Standing Jobs** and use `a` (**Sign event ceiling**). Choose **apply**
+(merge) or **operate** (workflow dispatch) and one covered GitHub thread.
+The host overview shows the card on connected owner viewers. Only a tap on
+an enrolled device attaches the signed ceiling and narrows the assignment to
+that thread. Ordinary Emacs schedule approvals still stop at **propose**.
+Both desktop and server execution targets need a deployment-verified container
+or separate-user gateway, an advertised forge route, and a passing admission
+record for the deployed build and viewer origin. Losing support at launch
+pauses the assignment with a notice. Pause, resume, and deletion do not ask
+for a signature; a resume keeps the signed version but not outstanding approvals.
 
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes

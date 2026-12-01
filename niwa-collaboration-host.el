@@ -232,24 +232,51 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
                           (string-match-p "\\`[A-Za-z0-9_-]+\\'" value))))))
             fields)))))
 
-(defun niwa-collaboration-host--device-result (process)
-  "Read PROCESS's bounded gateway reply without forwarding raw errors."
-  (let* ((body (with-current-buffer (process-buffer process)
+(defun niwa-collaboration-host--device-result (output status)
+  "Read the bounded gateway reply from OUTPUT with curl STATUS."
+  (let* ((body (with-current-buffer output
                  (goto-char (point-min))
                  (ignore-errors (json-parse-buffer :array-type 'array))))
-         (status (process-exit-status process))
          (error-body (and (hash-table-p body) (gethash "error" body))))
-    (if (and (zerop status) (hash-table-p body) (not error-body))
+    (if (and (eql status 0) (hash-table-p body) (not error-body))
         (list :ok t :result body)
       (list :ok :json-false :message
-            (pcase (and (= status 22) (hash-table-p error-body) (gethash "type" error-body))
+            (pcase (and (eql status 22) (hash-table-p error-body) (gethash "type" error-body))
               ("bootstrap_refused" "Enrollment code was refused. Get a fresh code on the server shell.")
               ("no_enrolled_device" "No device is enrolled. Start enrollment on the server shell.")
               ("device_proof_refused" "Device approval expired or was refused. Refresh and compare again.")
               ("approval_refused" "Signing request refused or expired. Ask for a fresh approval.")
+              ("mandate_unsupported" (gethash "message" error-body "Signed mandates are not supported."))
               ("device_conflict" "Device state changed. Refresh and try again.")
               ("device_limit" "Device limit reached. Remove an old device or wait for pending requests to expire.")
               (_ "Owner device gateway unavailable or request refused. Refresh to try again."))))))
+
+(defun niwa-collaboration-host--device-command (socket)
+  "Return the bounded curl command for the local owner device SOCKET."
+  (list "curl" "-q" "--silent" "--fail-with-body" "--max-time" "5"
+        "--max-filesize" "65536" "--noproxy" "*" "--unix-socket" socket
+        "-H" "Content-Type: application/json" "--data-binary" "@-"
+        "http://localhost/v1/owner/device"))
+
+(defun niwa-collaboration-host-mandate-call (action &optional selector)
+  "Send local mandate ACTION for SELECTOR and return the gateway result.
+Signal a user error on refusal or unavailability."
+  (let ((socket (or (niwa-collaboration-host--device-socket)
+                    (user-error "Configure NIWA_OWNER_DEVICE_SOCKET on the execution host")))
+        (default-directory temporary-file-directory)
+        (coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix))
+    (with-temp-buffer
+      (insert (json-serialize (append (list :action action) (when selector (list :payload selector)))))
+      (let* ((command (niwa-collaboration-host--device-command socket))
+             (status (condition-case nil
+                         (apply #'call-process-region (point-min) (point-max)
+                                (car command) t (list t nil) nil (cdr command))
+                       (file-error nil)))
+             (result (niwa-collaboration-host--device-result (current-buffer) status)))
+        (unless (eq t (plist-get result :ok))
+          (user-error "%s" (plist-get result :message)))
+        (plist-get result :result)))))
 
 (defun niwa-collaboration-host--device-fetch (socket request reply)
   "Send REQUEST to SOCKET using a bounded local process; call REPLY once."
@@ -261,14 +288,12 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
                 (make-process
                  :name "niwa-owner-device" :buffer output :noquery t
                  :connection-type 'pipe :coding 'utf-8-unix
-                 :command (list "curl" "-q" "--silent" "--fail-with-body" "--max-time" "5"
-                                "--max-filesize" "65536" "--noproxy" "*" "--unix-socket" socket
-                                "-H" "Content-Type: application/json" "--data-binary" "@-"
-                                "http://localhost/v1/owner/device")
+                 :command (niwa-collaboration-host--device-command socket)
                  :sentinel (lambda (proc _event)
                              (when (and (memq (process-status proc) '(exit signal))
                                         (buffer-live-p output))
-                               (let ((result (niwa-collaboration-host--device-result proc)))
+                               (let ((result (niwa-collaboration-host--device-result
+                                              output (process-exit-status proc))))
                                  (kill-buffer output)
                                  (funcall reply result))))))
           (process-send-string process (json-serialize request))
@@ -286,15 +311,32 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
     (let* ((guest (niwa-collaboration--guest room peer))
            (request (plist-get frame :request))
            (socket (niwa-collaboration-host--device-socket))
+           (raw (and (proper-list-p request) (equal "submit-sign" (plist-get request :action))
+                     (plist-get request :payload)))
+           (card (plist-get room :signed-card))
            (reply (lambda (result)
+                    (when (and (eq t (plist-get result :ok)) card (equal (car card) raw))
+                      (when (eq card (plist-get room :signed-card))
+                        (setf (plist-get room :signed-card) nil))
+                      (condition-case err
+                          (funcall (cdr card) (car card))
+                        (user-error
+                         (setq result (list :ok :json-false :message (error-message-string err))))
+                        (error
+                         (niwa-diagnostic-warning 'global 'niwa (error-message-string err))
+                         (setq result (list :ok :json-false :message "Could not attach the signed mandate; check Emacs.")))))
                     (when (and (eq room niwa-collaboration-host--room)
                                (eq guest (niwa-collaboration--guest room peer)))
                       (niwa-collaboration--transport-send
                        (plist-get room :transport) peer
                        (append (list :t "owner-device" :reqId req) result))))))
-      (if (and socket (niwa-collaboration-host--device-request-p request))
-          (niwa-collaboration-host--device-fetch socket request reply)
-        (funcall reply (list :ok :json-false :message "Owner device request invalid or gateway not configured."))))))
+      (cond
+       ((not (and socket (niwa-collaboration-host--device-request-p request)))
+        (funcall reply (list :ok :json-false :message "Owner device request invalid or gateway not configured.")))
+       ((and raw (not (equal (car card) raw))
+             (equal "mandate" (ignore-errors (plist-get (json-parse-string raw :object-type 'plist) :kind))))
+        (funcall reply (list :ok :json-false :message "This mandate card is no longer current. Offer it again from Standing Jobs.")))
+       (t (niwa-collaboration-host--device-fetch socket request reply))))))
 
 (defun niwa-collaboration-host-offer-approval (peer payload &optional reply)
   "Ask the gateway to prepare PAYLOAD for host owner PEER to review.
@@ -316,6 +358,36 @@ Return non-nil if started.  Call optional REPLY with the gateway result."
             (plist-get room :transport) peer (list :t "owner-approval" :payload raw))))
        (when reply (funcall reply result))))
     t))
+
+(defun niwa-collaboration-host-offer-mandate (payload signed)
+  "Offer typed mandate PAYLOAD to host overview owners.
+Call SIGNED with the exact canonical payload only after gateway acceptance."
+  (let* ((room niwa-collaboration-host--room)
+         (guests (plist-get room :guests))
+         (socket (niwa-collaboration-host--device-socket)))
+    (unless (and room (hash-table-p guests)
+                 (seq-some (lambda (peer) (niwa-collaboration--owner room peer))
+                           (hash-table-keys guests)))
+      (user-error "Open the host overview on an enrolled owner device to sign"))
+    (unless socket (user-error "The owner device gateway is not configured"))
+    (niwa-collaboration-host--device-fetch
+     socket (list :action "prepare-sign" :payload payload)
+     (lambda (result)
+       (when (eq room niwa-collaboration-host--room)
+         (if-let* (((eq t (plist-get result :ok)))
+                   (raw (gethash "payload" (plist-get result :result)))
+                   (approval (ignore-errors (json-parse-string raw :object-type 'plist)))
+                   ((equal (plist-get approval :viewerOrigin) (cdr (niwa-collaboration--relay-origins)))))
+             (progn
+               (setf (plist-get room :signed-card) (cons raw signed))
+               (maphash (lambda (peer _)
+                          (when (niwa-collaboration--owner room peer)
+                            (niwa-collaboration--transport-send
+                             (plist-get room :transport) peer (list :t "owner-approval" :payload raw))))
+                        guests)
+               (message "Review and sign the mandate in the owner viewer"))
+           (message "%s" (or (plist-get result :message)
+                               "The host overview does not match the admitted viewer origin"))))))))
 
 (defun niwa-collaboration-host--dispatch (room peer frame)
   "Handle FRAME from PEER, exclusively on the running host ROOM."

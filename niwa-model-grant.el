@@ -67,21 +67,25 @@ Return nil only if PATH is absent."
       (error "Invalid broker socket path"))
     path))
 
-(defun niwa-model-grant-require-ready ()
-  "Return the healthy model route's (SOCKET ISOLATION), or signal a refusal."
+(defun niwa-model-grant-require-fresh-heartbeat ()
+  "Return the fresh local gateway heartbeat, or signal a refusal."
   (let* ((inbox (or (condition-case nil (niwa-model-grant--inbox) (error nil))
                     (user-error "Gateway inbox unavailable; configure a local niwa-dispatcher-inbox-directory")))
          (path (file-name-concat inbox "gateway.json"))
          (attrs (condition-case nil (file-attributes path) (file-error nil)))
          (data (condition-case nil (niwa-model-grant--read path (ash 1 20)) (error nil)))
-         (interval (and data (niwa-dispatcher--poll-seconds (gethash "poll_interval" data))))
-         (broker (and data (gethash "broker" data)))
-         (routes (and (hash-table-p broker) (gethash "routes" broker)))
-         (route (and (hash-table-p routes) (gethash "model" routes)))
-         (isolation (and (hash-table-p broker) (gethash "isolation" broker))))
+         (interval (and data (niwa-dispatcher--poll-seconds (gethash "poll_interval" data)))))
     (unless (and attrs interval
                  (<= 0 (float-time (time-since (file-attribute-modification-time attrs))) (* 3 interval)))
       (user-error "Gateway heartbeat missing, invalid or stale; start or restart the gateway"))
+    data))
+
+(defun niwa-model-grant-require-ready ()
+  "Return the healthy model route's (SOCKET ISOLATION), or signal a refusal."
+  (let* ((broker (gethash "broker" (niwa-model-grant-require-fresh-heartbeat)))
+         (routes (and (hash-table-p broker) (gethash "routes" broker)))
+         (route (and (hash-table-p routes) (gethash "model" routes)))
+         (isolation (and (hash-table-p broker) (gethash "isolation" broker))))
     (unless (and (hash-table-p route) (eq t (gethash "key_configured" route)))
       (user-error "Gateway model key not configured; configure the gateway model key file"))
     (unless (eq t (gethash "up" route))

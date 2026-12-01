@@ -30,6 +30,11 @@
 (declare-function niwa-dispatcher-read-record "niwa-dispatcher" (thread))
 (defvar niwa-dispatcher-backend)
 
+(declare-function niwa-signed-assignment-check "niwa-signed-assignment" (schedule))
+(declare-function niwa-signed-assignment-control "niwa-signed-assignment" (schedule action))
+(autoload 'niwa-signed-assignment-check "niwa-signed-assignment")
+(autoload 'niwa-signed-assignment-control "niwa-signed-assignment")
+
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
 
@@ -175,6 +180,8 @@ non-nil.  A failed propose mandate signals; a failed preference does not."
     (unless (niwa-web-guard-available-p)
       (user-error "Event guarded web access needs a working public-address connection guard; install Python 3 and the Niwa helper on the Emacs host")))
   (when (and (plist-get schedule :event) (eq (plist-get schedule :status) 'active))
+    (when (plist-get schedule :signed-mandate)
+      (niwa-signed-assignment-check schedule))
     (require 'niwa-models)
     (require 'niwa-presets)
     (require 'niwa-read-restriction)
@@ -221,6 +228,12 @@ Return (INTENT . PAUSED) if a notice is due."
            (when (and bytes (not (niwa-workspace-schedule-entry-p current)))
              (error "Invalid schedule during support pause"))
            (when (and (not intent) live (equal current schedule))
+             (when (plist-get current :signed-mandate)
+               (condition-case err
+                   (niwa-signed-assignment-control current "mandate-pause")
+                 (user-error
+                  (setq reason (format "%s; gateway pause not acknowledged: %s"
+                                       reason (error-message-string err))))))
              (setq intent (list :store store :id id :root (niwa-workspace-schedule--root workspace)
                                 :name (plist-get schedule :name) :reason reason :hash hash
                                 :key (make-temp-name "niwa-support-pause-")))
@@ -291,6 +304,8 @@ Stale, paused and expired schedules do not launch or create a notice."
         (id (plist-get schedule :id))
         (expiry (plist-get schedule :expires-at)))
     (when (and (plist-get schedule :event) (eq (plist-get schedule :status) 'active)
+               (or (not (plist-get schedule :signed-mandate))
+                   (equal thread (plist-get (plist-get schedule :signed-mandate) :thread)))
                (or (not expiry) (< (niwa-schedule-now) expiry))
                (equal schedule (niwa-workspace-schedule-get workspace id)))
       (if-let* ((reason (condition-case err

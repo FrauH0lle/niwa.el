@@ -340,6 +340,8 @@ tool result once the person answers; nothing is stored unless approved."
                  :cancelled
                  (if (string-prefix-p "s-" id)
                      (let ((entry (funcall stored)))
+                       (when (plist-get entry :signed-mandate)
+                         (user-error "Use Standing Jobs to delete a signed assignment"))
                        (niwa-workspace-schedule-delete workspace id)
                        (niwa-tool-schedule--workspace-json entry))
                    (niwa-tool-schedule--entry-json

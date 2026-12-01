@@ -30,9 +30,11 @@ const (
 )
 
 type ownerDevicesConfig struct {
-	Socket      string `json:"socket"`
-	AdminSocket string `json:"admin_socket"`
-	StateDir    string `json:"state_dir"`
+	Socket       string `json:"socket"`
+	AdminSocket  string `json:"admin_socket"`
+	StateDir     string `json:"state_dir"`
+	Build        string `json:"build"`
+	ViewerOrigin string `json:"viewer_origin"`
 }
 
 type ownerRegistry struct {
@@ -57,6 +59,8 @@ type ownerDevices struct {
 	mu        sync.Mutex
 	registry  ownerRegistry
 	path      string
+	config    ownerDevicesConfig
+	heartbeat func() *brokerHeartbeat
 	failed    bool
 	now       func() time.Time
 	bootstrap ownerChallenge
@@ -67,14 +71,15 @@ type ownerDevices struct {
 	approvals map[string]ownerApprovalChallenge
 }
 
-func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox, isolation string, shared []string, now func() time.Time) (func(), error) {
-	if isolation == "same_user" {
+func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox string, shared []string, heartbeat func() *brokerHeartbeat, now func() time.Time) (func(), error) {
+	if !mandateIsolated(heartbeat().Isolation) {
 		return nil, errors.New("owner devices require container or separate_user isolation")
 	}
 	c.Socket, c.AdminSocket, c.StateDir = filepath.Clean(c.Socket), filepath.Clean(c.AdminSocket), filepath.Clean(c.StateDir)
 	carrierDir := filepath.Dir(c.Socket)
 	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || filepath.Dir(c.AdminSocket) != c.StateDir ||
-		filepath.Base(c.AdminSocket) == ownerRegistryFile || strings.HasPrefix(filepath.Base(c.AdminSocket), ownerMandatePrefix) || !brokerOwnedDir(carrierDir, 0022) {
+		filepath.Base(c.AdminSocket) == ownerRegistryFile || filepath.Base(c.AdminSocket) == ownerAdmissionFile ||
+		strings.HasPrefix(filepath.Base(c.AdminSocket), ownerMandatePrefix) || !brokerOwnedDir(carrierDir, 0022) {
 		return nil, errors.New("owner devices require absolute paths, a protected carrier directory and an admin socket inside state_dir")
 	}
 	statePath, err := resolveInbox(c.StateDir)
@@ -113,7 +118,7 @@ func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox, isolatio
 		lock.Close()
 		return nil, errors.New("cannot take exclusive owner device state lock")
 	}
-	d := &ownerDevices{path: filepath.Join(statePath, ownerRegistryFile), now: now,
+	d := &ownerDevices{path: filepath.Join(statePath, ownerRegistryFile), now: now, config: c, heartbeat: heartbeat,
 		pending: make(map[string]ownerChallenge), removals: make(map[ownerPair]ownerChallenge),
 		approvals: make(map[string]ownerApprovalChallenge)}
 	if err := d.load(); err != nil {
@@ -379,6 +384,14 @@ func (d *ownerDevices) carrier(req ownerDeviceRequest, now time.Time) (any, *own
 		return d.prepareApproval(req.Payload, now)
 	case "submit-sign":
 		return nil, d.submitApproval(req, now)
+	case "mandate-support":
+		var payload map[string]json.RawMessage
+		if len(req.Payload) != 0 && (json.Unmarshal(req.Payload, &payload) != nil || payload == nil || len(payload) != 0) {
+			return nil, ownerInvalid
+		}
+		return nil, d.mandateSupport()
+	case "mandate-status", "mandate-pause", "mandate-resume", "mandate-revoke":
+		return d.mandateAction(req, now)
 	case "request":
 		if len(d.registry.Keys) == 0 {
 			return nil, &ownerDeviceError{403, "no_enrolled_device", "no active owner device; use the server shell"}

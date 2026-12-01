@@ -275,14 +275,33 @@ test('one tap signs exactly the merge shown on a narrow owner viewer', async t =
   await panel(page).getByText(/activate it on the server shell/i).waitFor();
   await panel(page).getByRole('button', {name: 'Close'}).tap();
   const head = '0123456789abcdef0123456789abcdef01234567';
+  const build = 'e07-fixture';
+  const viewerOrigin = new URL(page.url()).origin;
   const payload = JSON.stringify({kind: 'approval', host: hostId, challenge: bootstrap,
-    mandateId: 'weekly', version: 1, repository: 'octo/project', thread: 'deps', operation: 'merge',
+    build, viewerOrigin, mandateId: 'weekly', version: 1, repository: 'octo/project',
+    thread: 'github:octo/project/pull/17', operation: 'merge',
     expiresAt: 1893456000, base: 'main', method: 'squash', author: 'octocat', pr: 17, head});
-  const notice = {t: 'owner-approval', payload, html: '<button>Injected</button>', url: 'https://example.com/'};
-  await push(notice);
+  const notice = {t: 'owner-approval', payload, build: 'Unsigned build', viewerOrigin: 'https://example.com',
+    html: '<button>Injected</button>', url: 'https://example.com/'};
   const review = page.getByRole('button', {name: 'Review owner approval'});
+  for (const [invalid, label] of [
+    [payload.replace(viewerOrigin, 'https://other.example'), 'Wrong viewer origin'],
+    [payload.replace(`"viewerOrigin":"${viewerOrigin}",`, ''), 'Unsigned viewer origin'],
+    [payload.replace(`"build":"${build}",`, ''), 'Unsigned build'],
+    [payload.replace('github:octo/project/', 'github:octo/other/'), 'Wrong thread repository'],
+  ]) {
+    await push({...notice, payload: invalid});
+    await push({...overview, host: label});
+    await page.waitForFunction(label => document.title.includes(label), label);
+    assert.equal(await review.isVisible(), false, label);
+  }
+  await push(notice);
   await review.tap();
   const signing = page.getByRole('dialog', {name: 'Approve merge'});
+  await signing.getByText(build, {exact: true}).waitFor();
+  await signing.getByText(viewerOrigin, {exact: true}).waitFor();
+  assert.equal(await signing.getByText('Unsigned build', {exact: false}).count(), 0);
+  assert.equal(await signing.getByText('https://example.com', {exact: true}).count(), 0);
   assert.equal(await signing.getByText('Injected').count(), 0);
   assert.equal(await signing.getByRole('link', {name: 'octo/project #17'}).getAttribute('href'),
     `https://github.com/octo/project/pull/17/commits/${head}`);
@@ -345,10 +364,11 @@ test('one tap signs exactly the merge shown on a narrow owner viewer', async t =
     document.getElementById('artifact-panel').hidden = true;
   });
   await signing.getByRole('button', {name: 'Close'}).tap();
-  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflow":"run.yml","ref":"main","refKind":"branch","inputs":{"dryRun":true,"label":"\u003cb\u003eplain\u003c/b\u003e"}}`;
+  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","build":"${build}","viewerOrigin":"${viewerOrigin}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflow":"run.yml","ref":"main","refKind":"branch","inputs":{"dryRun":true,"label":"\u003cb\u003eplain\u003c/b\u003e"}}`;
   await push({t: 'owner-approval', payload: mandate});
   await review.tap();
   const mandateSheet = page.getByRole('dialog', {name: 'Sign dispatch mandate'});
+  await mandateSheet.getByText('Running a workflow dispatch from a mandate is not yet available.', {exact: true}).waitFor();
   await mandateSheet.getByText('"<b>plain</b>"', {exact: true}).waitFor();
   await mandateSheet.getByText('true', {exact: true}).waitFor();
   assert.equal(await mandateSheet.locator('b').count(), 0);

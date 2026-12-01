@@ -28,11 +28,18 @@
     const positive = n => Number.isSafeInteger(n) && n > 0;
     const ref = value => text(value, /^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,127}$/);
     const author = value => text(value, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/);
-    const fields = ['kind', 'host', 'challenge', 'mandateId', 'version', 'repository', 'thread', 'operation', 'expiresAt'];
+    const thread = (value, repository) => typeof value === 'string' && value.length <= 128 &&
+      (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(value) ||
+       /^github:([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)(?:\/(?:pull|issues)\/|:)[1-9][0-9]*$/.exec(value)?.[1].toLowerCase() ===
+         repository.toLowerCase());
+    const fields = ['kind', 'host', 'challenge', 'build', 'viewerOrigin', 'mandateId', 'version',
+      'repository', 'thread', 'operation', 'expiresAt'];
     if (!['mandate', 'approval'].includes(p.kind) ||
+        !text(p.build, /^[A-Za-z0-9._:+-]{1,128}$/) ||
+        p.viewerOrigin !== window.location.origin || p.viewerOrigin === 'null' ||
         !text(p.mandateId, /^[A-Za-z0-9_-]{1,128}$/) || !positive(p.version) ||
         !text(p.repository, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/) ||
-        !text(p.thread, /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/) || p.thread.length > 128 ||
+        !thread(p.thread, p.repository) ||
         !positive(p.expiresAt) || p.expiresAt > 253402300799 || p.expiresAt <= Date.now() / 1000) return;
     if (p.operation === 'merge') {
       fields.push('base', 'method');
@@ -219,6 +226,8 @@
         for (const [name, value] of Object.entries(p.inputs)) field(`Input: ${name}`, JSON.stringify(value));
       }
       field('Expires (UTC)', new Date(p.expiresAt * 1000).toISOString());
+      field('Viewer origin', p.viewerOrigin);
+      field('Build', p.build);
       const details = el('details', 'owner-approval-technical');
       details.append(el('summary', '', 'Signing details'), el('p', '', `Gateway: ${p.host}`),
         el('p', '', `Challenge: ${p.challenge}`));
@@ -236,6 +245,10 @@
         status.textContent = mandate ? 'Mandate signed.' : 'Approval signed.';
       });
       status.textContent = '';
+      if (mandate) {
+        const operation = merge ? 'a merge' : 'a workflow dispatch';
+        content.append(el('p', '', `Running ${operation} from a mandate is not yet available.`));
+      }
       content.append(fields, details, approve);
     }
 

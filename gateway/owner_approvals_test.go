@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,23 +34,63 @@ func approvalPacket(action string, payload any, signer, proof string) string {
 }
 
 func TestOwnerApprovalCarrier(t *testing.T) {
-	c, inbox := deviceFixture(t)
+	proposal, op := forgeTestOperation(t)
+	var writes atomic.Int64
+	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/repos/owner/project/pulls/42":
+			t.Errorf("unexpected forge destination: %s", r.URL.Path)
+		case r.Method == http.MethodPatch:
+			writes.Add(1)
+		case r.Method == http.MethodGet && writes.Load() == 0:
+			forgeTestPR(w, op.Previous, op.Head, op.Branch)
+		case r.Method == http.MethodGet:
+			forgeTestPR(w, op.Approved, op.Head, op.Branch)
+		default:
+			t.Errorf("unexpected forge method: %s", r.Method)
+		}
+	})
+	root := filepath.Dir(inbox)
+	stateDir := filepath.Join(root, "owner-private")
+	c.OwnerDevices = &ownerDevicesConfig{Socket: filepath.Join(root, "socket", "owner.sock"), AdminSocket: filepath.Join(stateDir, "admin.sock"),
+		StateDir: stateDir, Build: "e07-fixture", ViewerOrigin: "https://viewer.example"}
 	var clock atomic.Int64
-	clock.Store(1800000000)
+	clock.Store(forgeClock().Unix())
 	now := func() time.Time { return time.Unix(clock.Load(), 0) }
-	b, _ := startTestBroker(t, c, inbox, now)
+	withoutForge := c
+	withoutForge.Forge = nil
+	b, _ := startTestBroker(t, withoutForge, inbox, now)
 	carrier, admin := brokerClient(t, c.OwnerDevices.Socket), brokerClient(t, c.OwnerDevices.AdminSocket)
 	post := func(body string, status int, out any) {
 		t.Helper()
 		deviceCall(t, carrier, "/v1/owner/device", body, status, out)
 	}
+	support := func(status int) {
+		t.Helper()
+		post(`{"action":"mandate-support"}`, status, nil)
+	}
+	admission := filepath.Join(stateDir, ownerAdmissionFile)
+	setAdmission := func(build, origin, result string) {
+		t.Helper()
+		if err := writeJSON(stateDir, admission, ownerAdmission{build, origin, "phone", "Safari", result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
 	key, signer, fingerprint := deviceKey(t)
 	code := deviceCode(t, admin)
 	state := deviceState(t, carrier)
 	post(bootstrapPacket(code, state.Host, state.Bootstrap, signer), 200, nil)
+	support(403)
 	deviceCall(t, admin, "/v1/owner/device/admin", `{"action":"activate","fingerprint":"`+fingerprint+`"}`, 200, nil)
-	mandate := `{"kind":"mandate","mandateId":"weekly","version":1,"repository":"octo/project","thread":"deps","operation":"merge","expiresAt":1800003600,"base":"main","method":"squash","authors":["octocat"]}`
-	approval := `{"kind":"approval","mandateId":"weekly","version":1,"repository":"octo/project","thread":"deps","operation":"merge","expiresAt":1800000060,"base":"main","method":"squash","author":"octocat","pr":17,"head":"0123456789abcdef0123456789abcdef01234567"}`
+	support(403)
+	b.close()
+	b, _ = startTestBroker(t, c, inbox, now)
+	support(200)
+	post(`{"action":"mandate-support","payload":{ }}`, 200, nil)
+	post(`{"action":"mandate-support","payload":{"build":"override"}}`, 400, nil)
+	mandate := `{"kind":"mandate","mandateId":"weekly","version":1,"repository":"octo/project","thread":"github:octo/project/pull/17","operation":"merge","expiresAt":1796122800,"base":"main","method":"squash","authors":["octocat"]}`
+	approval := `{"kind":"approval","mandateId":"weekly","version":1,"repository":"octo/project","thread":"github:octo/project/pull/17","operation":"merge","expiresAt":1796119260,"base":"main","method":"squash","author":"octocat","pr":17,"head":"0123456789abcdef0123456789abcdef01234567"}`
 	prepare := func(value string, status int) string {
 		t.Helper()
 		var result struct{ Payload string }
@@ -59,25 +101,68 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 		t.Helper()
 		post(approvalPacket("submit-sign", value, signer, approvalProof(t, key, value)), status, nil)
 	}
+	control := func(action, target string, status int, out any) {
+		t.Helper()
+		post(approvalPacket("mandate-"+action, json.RawMessage(target), "", ""), status, out)
+	}
+	const first = `{"mandateId":"weekly","version":1}`
+	const second = `{"mandateId":"weekly","version":2}`
+	if err := os.Remove(admission); err != nil {
+		t.Fatal(err)
+	}
+	prepare(mandate, 403)
+	setAdmission("other-build", c.OwnerDevices.ViewerOrigin, "pass")
+	support(403)
+	setAdmission(c.OwnerDevices.Build, "https://other.example", "pass")
+	support(403)
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
 	prepare(approval, 403)
 	prepare(strings.Replace(mandate, `"authors"`, `"html"`, 1), 400)
-	submit(prepare(mandate, 200), 200)
+	prepared := prepare(mandate, 200)
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "fail")
+	submit(prepared, 403)
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
+	submit(prepared, 403)
+	prepared = prepare(mandate, 200)
+	submit(prepared, 200)
+	var signed struct{ Payload string }
+	control("status", first, 403, nil)
+	prepare(approval, 403)
+	control("resume", first, 200, nil)
+	control("status", first, 200, &signed)
+	if signed.Payload != prepared || !strings.Contains(prepared, `"build":"e07-fixture","viewerOrigin":"https://viewer.example"`) {
+		t.Fatal("status did not verify the exact deployment-bound signed bytes")
+	}
+	beforePause := prepare(approval, 200)
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "fail")
+	control("pause", first, 200, nil)
+	control("resume", first, 403, nil)
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
+	control("status", first, 403, nil)
+	prepare(approval, 403)
+	control("resume", first, 200, nil)
+	submit(beforePause, 403)
 	valid := prepare(approval, 200)
 	post(approvalPacket("submit-sign", strings.Replace(valid, "01234567", "deadbeef", 1), signer, approvalProof(t, key, valid)), 403, nil)
 	submit(strings.Replace(valid, state.Host, strings.Repeat("A", 43), 1), 403)
 	submit(valid, 200)
 	submit(valid, 403)
-	prepare(strings.Replace(approval, `"octo/project"`, `"octo/other"`, 1), 403)
+	prepare(strings.Replace(approval, `"octo/project"`, `"octo/other"`, 1), 400)
+	prepare(strings.ReplaceAll(approval, "octo/project", "octo/other"), 403)
 	prepare(strings.Replace(approval, `"octocat"`, `"other"`, 1), 403)
 	expired := prepare(approval, 200)
 	clock.Add(60)
 	submit(expired, 403)
-	approval = strings.Replace(approval, "1800000060", "1800000300", 1)
+	approval = strings.Replace(approval, "1796119260", "1796119500", 1)
 	superseded := prepare(approval, 200)
 	submit(prepare(strings.Replace(mandate, `"version":1`, `"version":2`, 1), 200), 200)
 	submit(superseded, 403)
+	control("status", first, 403, nil)
+	control("pause", second, 200, nil)
 	b.close()
-	startTestBroker(t, c, inbox, now)
+	b, _ = startTestBroker(t, c, inbox, now)
+	control("status", second, 403, nil)
+	control("resume", second, 200, nil)
 	prepare(mandate, 403)
 	prepare(approval, 403)
 	fresh := prepare(strings.Replace(approval, `"version":1`, `"version":2`, 1), 200)
@@ -89,11 +174,49 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	post(approvalPacket("submit-sign", fresh, otherKey, approvalProof(t, otherPriv, fresh)), 403, nil)
 	submit(fresh, 200)
 
-	dispatch := `{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"dispatch","expiresAt":1800000300,"workflow":"run.yml","ref":"releases/stable","refKind":"tag","inputs":{"dryRun":true,"port":17,"label":"<b>literal</b>"}}`
+	dispatch := `{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"dispatch","expiresAt":1796119500,"workflow":"run.yml","ref":"releases/stable","refKind":"tag","inputs":{"dryRun":true,"port":17,"label":"<b>literal</b>"}}`
 	submit(prepare(dispatch, 200), 200)
+	control("resume", `{"mandateId":"ops","version":1}`, 200, nil)
 	run := strings.Replace(dispatch, `"kind":"mandate"`, `"kind":"approval"`, 1)
 	prepare(strings.Replace(run, `"port":17`, `"port":"17"`, 1), 403)
 	submit(prepare(run, 200), 200)
+	forge := brokerClient(t, c.Forge.Socket)
+	assertNoSignedWrite := func() {
+		t.Helper()
+		for _, kind := range []string{"merge", "dispatch"} {
+			body := strings.Replace(string(proposal), `"pr_update"`, `"`+kind+`"`, 1)
+			if status, _ := forgeTestPost(t, forge, fakeNonce, []byte(body)); status != 400 {
+				t.Errorf("unexpected %s response: %d", kind, status)
+			}
+		}
+	}
+	assertNoSignedWrite()
+	control("pause", second, 200, nil)
+	assertNoSignedWrite()
+	if writes.Load() != 0 {
+		t.Fatal("unimplemented signed operation wrote to the forge")
+	}
+	if status, data := forgeTestPost(t, forge, fakeNonce, proposal); status != 200 || writes.Load() != 1 {
+		t.Fatalf("existing proposal permission failed: %d %s", status, data)
+	}
+	control("revoke", second, 200, nil)
+	b.close()
+	c.OwnerDevices.Build = "next-build"
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
+	b, _ = startTestBroker(t, c, inbox, now)
+	support(200)
+	control("status", `{"mandateId":"ops","version":1}`, 403, nil)
+	b.close()
+	c.OwnerDevices.Build = "e07-fixture"
+	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
+	startTestBroker(t, c, inbox, now)
+	control("resume", second, 403, nil)
+	control("status", second, 403, nil)
+	prepare(strings.Replace(mandate, `"version":1`, `"version":2`, 1), 403)
+	clock.Store(1796119500)
+	control("status", `{"mandateId":"ops","version":1}`, 403, nil)
+	deviceCall(t, admin, "/v1/owner/device/admin", `{"action":"remove","fingerprint":"`+fingerprint+`"}`, 200, nil)
+	support(403)
 }
 
 func TestViewerOwnerApprovalGolden(t *testing.T) {

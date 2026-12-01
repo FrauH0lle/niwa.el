@@ -15,6 +15,11 @@
 (autoload 'niwa-model-grant-stop-state "niwa-model-grant")
 (autoload 'niwa-model-grant-stop-reason "niwa-model-grant")
 
+(declare-function niwa-signed-assignment-control "niwa-signed-assignment" (schedule action))
+(declare-function niwa-signed-assignment-check "niwa-signed-assignment" (schedule))
+(autoload 'niwa-signed-assignment-control "niwa-signed-assignment")
+(autoload 'niwa-signed-assignment-check "niwa-signed-assignment")
+
 (defun niwa-workspace-schedule-check-model-resume (schedule)
   "Refuse to resume SCHEDULE while a known host-cap window still holds.
 A new timed run gets its own allowance; it never reuses a stopped grant."
@@ -35,12 +40,22 @@ Return the committed schedule.  Repeating the same operation is harmless."
            (desired (if paused 'paused 'active)))
        (unless (memq status '(active paused))
          (user-error "Schedule %s is %s" id status))
+       (when (and paused (plist-get entry :signed-mandate))
+         (niwa-signed-assignment-control entry "mandate-pause"))
        (unless (eq status desired)
          (cond
           ((plist-get entry :event)
-           (when-let* ((expiry (plist-get entry :expires-at))
+           (when-let* (((not paused))
+                       (expiry (plist-get entry :expires-at))
                        ((<= expiry (niwa-schedule-now))))
-             (user-error "Schedule %s has expired" id)))
+             (user-error "Schedule %s has expired" id))
+           (when (and (not paused) (plist-get entry :signed-mandate))
+             (niwa-signed-assignment-control entry "mandate-resume")
+             (condition-case err
+                 (niwa-signed-assignment-check entry)
+               (error
+                (ignore-errors (niwa-signed-assignment-control entry "mandate-pause"))
+                (signal (car err) (cdr err))))))
           ((not paused)
            (niwa-workspace-schedule-check-timed-support workspace entry)
            (niwa-workspace-schedule-check-model-resume entry)

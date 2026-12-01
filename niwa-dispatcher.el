@@ -411,7 +411,9 @@ as ASSIGNMENTS."
                (not (seq-contains-p kinds "pr_closed")))
       (pcase-dolist (`(,key . ,mandate) assignments)
         (let ((approved-kinds (plist-get mandate :kinds)))
-          (when (and (seq-contains-p (plist-get mandate :repositories) repo)
+          (when (and (or (not (plist-get mandate :signed-thread))
+                         (equal (plist-get mandate :signed-thread) (gethash "thread" entry)))
+                     (seq-contains-p (plist-get mandate :repositories) repo)
                      (niwa-dispatcher--sender-listed-p source id mandate))
             (cond
              ((not comment)

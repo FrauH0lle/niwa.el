@@ -325,6 +325,25 @@ client can check the shell list or carrier state instead of assuming success.
 
 ### Signed mandates and one-call approvals
 
+Mandate signing requires an isolated gateway with an available forge route
+and at least one active enrolled device. The host independently checks the
+fresh `gateway.json` forge advertisement before offering a card or launching.
+In `broker.owner_devices`, set `build` to the current deployment release ID
+and `viewer_origin` to the exact HTTPS origin (no trailing slash). Change the
+build ID when the tested deployment changes. Keep both configuration and the
+matching `state_dir/live-admission.json` outside Emacs' write authority. The
+deployment operator records a real-device pass there, for example:
+
+```json
+{"build":"release-123","viewer_origin":"https://viewer.example","device":"iPhone","browser":"Safari","result":"pass"}
+```
+
+Install the record atomically with mode `0600`, readable by the gateway. A
+missing or mismatched record denies signing and resumption without disabling
+device enrollment or ordinary proposals. Hosts cannot override build or origin
+in a request. The gateway inserts `build` and `viewerOrigin` in the exact
+payload it offers for signing; the viewer must be on that origin.
+
 The payload has `kind` (`mandate` or `approval`), `mandateId` (the assignment
 ID), positive `version`, `repository` (`owner/repo`), exact `thread`, `operation`
 (`merge` or `dispatch`), and `expiresAt` (Unix seconds). For `merge`, include
@@ -343,12 +362,23 @@ key, rechecks expiry, scope and version, and consumes the challenge under
 the device registry lock. Challenges are held for at most five minutes and
 lost on restart. A refusal requires a fresh signing request.
 
-Preserve the private `mandate-*.json` files in `state_dir` alongside the
-registry. Each retains the latest signed mandate for its ID. Replacing a
-version never falls back to a superseded one, even if the latest expires.
-One-call approvals must match the current mandate, including its scope and
-active signer. This carrier verifies signatures; it does not execute a forge
-operation or make merge and dispatch available.
+On the same host-only carrier, `mandate-support` takes no payload (or `{}`).
+`mandate-status`, `mandate-pause`, `mandate-resume`, and `mandate-revoke`
+take `payload: {"mandateId":"assignment-id","version":1}`. Status returns
+the exact signed `payload` string only for the current unexpired, unpaused,
+unrevoked version with an active signer and matching deployment. The other
+actions return `{}` on success and do not require a device signature. Pause
+and revoke still work when support is lost. Submission stores a mandate
+paused; the host attaches it to the existing assignment before resuming it,
+so a lost submit response leaves no active mandate. After pause, resume preserves
+the mandate signature but requires a fresh challenge for each one-call
+approval. No merge or dispatch write can be in flight in this slice.
+
+Preserve `mandate-*.json` in `state_dir`: each atomically stores the latest
+signed version and its pause or revocation state. Never delete these files to
+revoke: a revoked, expired, or superseded version never falls back to an older
+one. A new signed version must increase the version number. This carrier
+does not authorize forge writes; merge and dispatch remain unavailable.
 
 ## Forge broker (test mode)
 

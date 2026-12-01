@@ -155,7 +155,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	}
 	stopDevices := func() {}
 	if c.OwnerDevices != nil {
-		stopDevices, err = openOwnerDevices(ctx, *c.OwnerDevices, inbox, c.Isolation, shared, now)
+		stopDevices, err = openOwnerDevices(ctx, *c.OwnerDevices, inbox, shared, b.heartbeat, now)
 		if err != nil {
 			cancel()
 			listener.Close()

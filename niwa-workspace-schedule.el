@@ -140,6 +140,8 @@ For example, ((\"github\" . \"1234\")); do not use account logins."
 (autoload 'niwa-workspace-schedule-run-fired "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-run-settled "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-reconcile-run "niwa-workspace-schedule-runs")
+(declare-function niwa-signed-assignment-control "niwa-signed-assignment" (schedule action))
+(autoload 'niwa-signed-assignment-control "niwa-signed-assignment")
 (autoload 'niwa-workspace-schedule-run-blocks-p "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-check-model-resume "niwa-workspace-schedule-runs")
 (declare-function niwa-workspace-schedule-check-model-resume "niwa-workspace-schedule-runs" (schedule))
@@ -318,13 +320,20 @@ Whether a sender class can resolve on this host is checked separately."
     (when (or handle (seq-contains-p kinds "comment"))
       (unless (and (stringp handle) (string-match-p "\\`@[A-Za-z0-9-]+\\'" handle))
         (user-error "Event handle must be a GitHub @mention; required for conversation comments")))
-    (unless (member (plist-get event :ceiling) '("report" "propose"))
+    (unless (member (plist-get event :ceiling) '("report" "propose" "apply" "operate"))
       (user-error "Unsupported event ceiling %S; use report or propose" (plist-get event :ceiling))))
   event)
+
+(defun niwa-workspace-schedule--check-unsigned-ceiling (event)
+  "Refuse Emacs approval of a device-only EVENT ceiling."
+  (when (member (plist-get event :ceiling) '("apply" "operate"))
+    (user-error "An enrolled device must sign the %s ceiling; Emacs approval stops at propose"
+                (plist-get event :ceiling))))
 
 (defun niwa-workspace-schedule-check-event-approval (entry)
   "Check the event mandate's host prerequisites and expiry at approval of ENTRY."
   (when-let* ((event (plist-get entry :event)))
+    (niwa-workspace-schedule--check-unsigned-ceiling event)
     (let ((source (plist-get event :source))
           (expiry (plist-get entry :expires-at)))
       (when (and (seq-contains-p (plist-get event :senders) "owner")
@@ -351,8 +360,11 @@ Keys this module does not own are allowed."
        (memq (plist-get entry :status) niwa-workspace-schedule-statuses)
        (if-let* ((event (plist-get entry :event)))
            (and (not (plist-member entry :due)) (not (plist-get entry :timing))
+                (eq (and (member (plist-get event :ceiling) '("apply" "operate")) t)
+                    (and (plist-get entry :signed-mandate) t))
                 (ignore-errors (niwa-workspace-schedule--validate-event event)))
          (and (niwa-schedule-timing-p (plist-get entry :timing) (plist-get entry :created-at))
+              (not (plist-get entry :signed-mandate))
               (let ((due (plist-get entry :due)))
                 (if (eq 'active (plist-get entry :status)) (integerp due)
                   (or (null due) (integerp due))))))
@@ -538,6 +550,8 @@ Return the published entries for acknowledgment."
                   (user-error "No workspace schedule with id %s" id))
              ;; Prove that all holds in the schedule being deleted have been published.
              (niwa-workspace-schedule--publish-timed-holds workspace job path)
+             (when (plist-get job :signed-mandate)
+               (niwa-signed-assignment-control job "mandate-revoke"))
              unless (niwa-workspace-schedule--commit
                      workspace (list (list :op 'verify :path path :content (cdr stored))
                                      (list :op 'delete-directory :path directory)))
@@ -620,6 +634,9 @@ default expiry."
         (user-error "Schedule expiry %s is not after its next run %s"
                     (niwa-schedule-format-time expires-at)
                     (niwa-schedule-format-time due))))
+    (when (plist-get previous :signed-mandate)
+      (user-error "Use Standing Jobs to pause, resume or delete a signed assignment"))
+    (niwa-workspace-schedule--check-unsigned-ceiling event)
     (unless (and (symbolp preset) (assq preset (bound-and-true-p niwa-preset--registry)))
       (user-error "Unknown preset %s" preset))
     (unless (and policy (ignore-errors (niwa-implementation-policy-validate policy)))
@@ -793,7 +810,11 @@ read rather than treating an unknown workspace as having no assignments."
                   (expiry (plist-get entry :expires-at)))
               (when (and mandate (niwa-workspace-schedule--holds-slot-p entry)
                          (or (null expiry) (< now expiry)))
-                (push (cons (cons root (plist-get entry :id)) mandate) assignments)))))))
+                (push (cons (cons root (plist-get entry :id))
+                            (if-let* ((signed (plist-get entry :signed-mandate)))
+                                (append mandate (list :signed-thread (plist-get signed :thread)))
+                              mandate))
+                      assignments)))))))
     (nreverse assignments)))
 
 (defun niwa-workspace-schedule--seed-overlap (workspace job)

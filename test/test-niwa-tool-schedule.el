@@ -648,6 +648,19 @@ presets are registered.  `workspace' is the session's workspace."
       (should (string-search "WebFetch" (plist-get result :result)))
       (should-not niwa-pq-test--driven)))
 
+  :doc "Emacs schedule approval cannot grant either signed ceiling"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (dolist (ceiling '("apply" "operate"))
+      (let ((result (niwa-tool-schedule-test--create-event nil nil nil ceiling)))
+        (should (eq 'error (plist-get result :status)))
+        (should (string-search "expected one of [\"report\", \"propose\"]" (plist-get result :result))))
+      (let ((err (should-error
+                  (niwa-workspace-schedule-check-event-approval (list :event (list :ceiling ceiling)))
+                  :type 'user-error)))
+        (should (string-search "enrolled device must sign" (error-message-string err)))))
+    (should-not niwa-pq-test--driven)
+    (should-not (niwa-workspace-schedule-list workspace)))
+
   :doc "event cards distinguish the engine, sandbox, preset and dispatcher backend failures"
   (niwa-tool-schedule-test--with-workspace-card nil
     (niwa-claude-code-register)
