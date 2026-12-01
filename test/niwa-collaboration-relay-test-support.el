@@ -48,92 +48,108 @@ preserving frame order and avoiding recursive forwarding of large transfers."
                      (process-put process :niwa-test-filter-active nil))))))
      ,@body))
 
-(defun niwa-relay-test--stub-relay-start (state port)
-  "Start a stub relay on PORT recording rooms in STATE.
-STATE is a plist placed in a cons cell so handlers can mutate it."
-  (websocket-server
-   port
-   :host 'local
-   :on-open
-   (lambda (ws)
-     (let ((path (niwa-relay-test--relay-path (websocket-conn ws))))
-       (cond
-        ((and path (string-match "\\?role=host\\'" path))
-         (if (plist-get (car state) :host)
-             (websocket-close ws)
-           (setcar state (plist-put (car state) :host ws))))
-        ((and path (string-match "\\?role=guest\\'" path))
-         (let* ((plist (car state))
-                (peer (or (plist-get plist :next-peer) 1))
-                (guests (or (plist-get plist :guests)
-                            (make-hash-table :test #'eql))))
-           (puthash peer ws guests)
-           (setcar state (plist-put
-                          (plist-put (plist-put plist :guests guests)
-                                     :next-peer (1+ peer))
-                          :peer-of
-                          (cons (cons ws peer)
-                                (plist-get plist :peer-of))))
-           (when-let* ((host (plist-get (car state) :host)))
-             (websocket-send-text
-              host (format "{\"t\":\"peer-joined\",\"peer\":%d}" peer))))))))
-   :on-message
-   (lambda (ws frame)
-     (when (eq (websocket-frame-opcode frame) 'binary)
-       (let* ((payload (websocket-frame-payload frame))
+(defun niwa-relay-test--stub-relay-start (state port &optional on-control)
+  "Start a stub relay on PORT with room state in the mutable cell STATE.
+With ON-CONTROL, route multiple rooms and report host text frames with
+their room path; STATE then records only the first room."
+  (let ((rooms (and on-control (make-hash-table :test #'equal))))
+    (websocket-server
+     port
+     :host 'local
+     :on-open
+     (lambda (ws)
+       (let* ((process (websocket-conn ws))
+              (path (niwa-relay-test--relay-path process))
+              (room (car (and path (split-string path "?"))))
+              (state (if rooms
+                         (or (gethash room rooms)
+                             (puthash room (if (zerop (hash-table-count rooms)) state
+                                             (list (list :next-peer 1))) rooms))
+                       state)))
+         (process-put process :niwa-test-relay-room state)
+         (cond
+          ((and path (string-match "\\?role=host\\'" path))
+           (if (plist-get (car state) :host)
+               (websocket-close ws)
+             (setcar state (plist-put (car state) :host ws))))
+          ((and path (string-match "\\?role=guest\\'" path))
+           (let* ((plist (car state))
+                  (peer (or (plist-get plist :next-peer) 1))
+                  (guests (or (plist-get plist :guests)
+                              (make-hash-table :test #'eql))))
+             (puthash peer ws guests)
+             (setcar state (plist-put
+                            (plist-put (plist-put plist :guests guests)
+                                       :next-peer (1+ peer))
+                            :peer-of
+                            (cons (cons ws peer)
+                                  (plist-get plist :peer-of))))
+             (when-let* ((host (plist-get (car state) :host)))
+               (websocket-send-text
+                host (format "{\"t\":\"peer-joined\",\"peer\":%d}" peer))))))))
+     :on-message
+     (lambda (ws frame)
+       (let ((state (process-get (websocket-conn ws) :niwa-test-relay-room)))
+         (when (and on-control (eq (websocket-frame-opcode frame) 'text)
+                    (eq ws (plist-get (car state) :host)))
+           (funcall on-control (niwa-relay-test--relay-path (websocket-conn ws))
+                    (websocket-frame-payload frame)))
+         (when (eq (websocket-frame-opcode frame) 'binary)
+           (let* ((payload (websocket-frame-payload frame))
+                  (plist (car state))
+                  (host (plist-get plist :host))
+                  (guests (plist-get plist :guests)))
+             (when (>= (length payload) 4)
+               (if (eq ws host)
+                   (let ((peer (logior (ash (aref payload 0) 24)
+                                       (ash (aref payload 1) 16)
+                                       (ash (aref payload 2) 8)
+                                       (aref payload 3))))
+                     (if (zerop peer)
+                         (when guests
+                           (maphash (lambda (_peer guest)
+                                      (niwa-relay-test--relay-send-binary
+                                       guest payload))
+                                    guests))
+                       (when-let* ((guest (and guests (gethash peer guests))))
+                         (niwa-relay-test--relay-send-binary guest payload))))
+                 (when host
+                   (let* ((peer (or (cdr (assq ws (plist-get plist :peer-of))) 0))
+                          (rewritten (concat (unibyte-string
+                                              (logand (ash peer -24) #xff)
+                                              (logand (ash peer -16) #xff)
+                                              (logand (ash peer -8) #xff)
+                                              (logand peer #xff))
+                                             (substring payload 4))))
+                     (niwa-relay-test--relay-send-binary host rewritten)))))))))
+     :on-close
+     (lambda (ws)
+       (let* ((state (process-get (websocket-conn ws) :niwa-test-relay-room))
               (plist (car state))
               (host (plist-get plist :host))
               (guests (plist-get plist :guests)))
-         (when (>= (length payload) 4)
-           (if (eq ws host)
-               (let ((peer (logior (ash (aref payload 0) 24)
-                                   (ash (aref payload 1) 16)
-                                   (ash (aref payload 2) 8)
-                                   (aref payload 3))))
-                 (if (zerop peer)
-                     (when guests
-                       (maphash (lambda (_peer guest)
-                                  (niwa-relay-test--relay-send-binary
-                                   guest payload))
-                                guests))
-                   (when-let* ((guest (and guests (gethash peer guests))))
-                     (niwa-relay-test--relay-send-binary guest payload))))
+         (cond
+          ((eq ws host)
+           (setcar state (plist-put plist :host nil))
+           (when guests
+             (maphash (lambda (_peer guest)
+                        (ignore-errors
+                          (websocket-send-text guest "{\"t\":\"room-closed\"}")
+                          (websocket-close guest)))
+                      guests)
+             (clrhash guests)))
+          ((and guests
+                (cl-loop for peer being the hash-keys of guests
+                         when (eq (gethash peer guests) ws) return peer))
+           (let ((peer (cl-loop for peer being the hash-keys of guests
+                                when (eq (gethash peer guests) ws)
+                                return peer)))
+             (remhash peer guests)
              (when host
-               (let* ((peer (or (cdr (assq ws (plist-get plist :peer-of))) 0))
-                      (rewritten (concat (unibyte-string
-                                          (logand (ash peer -24) #xff)
-                                          (logand (ash peer -16) #xff)
-                                          (logand (ash peer -8) #xff)
-                                          (logand peer #xff))
-                                         (substring payload 4))))
-                 (niwa-relay-test--relay-send-binary host rewritten))))))))
-   :on-close
-   (lambda (ws)
-     (let* ((plist (car state))
-            (host (plist-get plist :host))
-            (guests (plist-get plist :guests)))
-       (cond
-        ((eq ws host)
-         (setcar state (plist-put plist :host nil))
-         (when guests
-           (maphash (lambda (_peer guest)
-                      (ignore-errors
-                        (websocket-send-text guest "{\"t\":\"room-closed\"}")
-                        (websocket-close guest)))
-                    guests)
-           (clrhash guests)))
-        ((and guests
-              (cl-loop for peer being the hash-keys of guests
-                       when (eq (gethash peer guests) ws) return peer))
-         (let ((peer (cl-loop for peer being the hash-keys of guests
-                              when (eq (gethash peer guests) ws)
-                              return peer)))
-           (remhash peer guests)
-           (when host
-             (ignore-errors
-               (websocket-send-text
-                host
-                (format "{\"t\":\"peer-left\",\"peer\":%d}" peer)))))))))))
+               (ignore-errors
+                 (websocket-send-text
+                  host
+                  (format "{\"t\":\"peer-left\",\"peer\":%d}" peer))))))))))))
 
 (defun niwa-relay-test--relay-send-binary (ws payload)
   "Send unibyte PAYLOAD as one binary frame on WS."

@@ -70,6 +70,7 @@ response_text = None
 response_message_id = None
 echo_all_text = False
 tool_batches = []
+tool_release = None
 hook_acknowledgement = True
 after_hook_tool = None
 prompt_acknowledgement = True
@@ -175,6 +176,7 @@ for line in sys.stdin:
                 response_message_id = params.get("_meta", {}).get("responseMessageId")
                 echo_all_text = params.get("_meta", {}).get("echoAllText", False)
                 tool_batches = params.get("_meta", {}).get("toolBatches", [])
+                tool_release = params.get("_meta", {}).get("toolRelease")
                 sdk_before_batches = params.get("_meta", {}).get("sdkBeforeBatches", [])
                 sdk_after_batches = params.get("_meta", {}).get("sdkAfterBatches", [])
                 continuation_prompts = params.get("_meta", {}).get("continuationPrompts", [])
@@ -438,6 +440,8 @@ for line in sys.stdin:
                     chunk("answer:attempt-%d" % refresh_attempts)
                     reply(request_id, {"stopReason": "end_turn"})
             elif tool_batches:
+                if tool_release:
+                    await_reply_release(tool_release)
                 config = mcp_servers[0]
                 with subprocess.Popen([config["command"], *config["args"]],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,

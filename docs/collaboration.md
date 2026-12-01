@@ -812,6 +812,25 @@ Writable guest subscriptions do not receive host notice pushes. The host
 stores the notice before waking devices, sends no notice text through the
 push service, and leaves the notice unread if delivery is unavailable.
 
+### Requests from the phone
+
+Open the project's owner lobby link and tap **New**. Enter the request,
+attach any files, and tap **Start**. Under **Options** you can choose the
+permission mode before the first turn. This starts an ordinary owner session;
+asking it to propose a change does not approve publishing it.
+
+**Working** means the session is active, **Needs you** means your link can
+answer a waiting card, and **Needs Emacs** means the phone cannot answer it.
+Turn on the [lobby bell](#notifications-and-browser-storage) to get a wake
+when a new card needs your answer. The notification opens the lobby; tap the
+waiting session under **Needs you**.
+
+On the [Propose card](#remote-interactions), tap **Review** to see the full
+diff before choosing **Publish PR**. If the full diff does not fit, approval
+requires Emacs. After publication, open the pull request link in the
+transcript to review or merge on the forge. **Finished** means the turn ended,
+not that it succeeded.
+
 ### Host link and Projects
 
 **Link scope** is what a link reaches: a session room, a workspace lobby,

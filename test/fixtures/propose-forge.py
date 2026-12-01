@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -37,7 +38,33 @@ class Forge(BaseHTTPRequestHandler):
     def request_json(self):
         return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
 
+    def model(self):
+        request = self.request_json()
+        if any(message["role"] == "tool" for message in request["messages"]):
+            message = {"role": "assistant", "content": "The pull request is ready."}
+            reason = "stop"
+        elif any(tool["function"]["name"] == "Propose" for tool in request.get("tools", [])):
+            deadline = time.monotonic() + 10
+            while not (root / "phone-model-release").exists():
+                if time.monotonic() >= deadline:
+                    return self.respond(504, {"error": {"message": "Phone model release timed out"}})
+                time.sleep(0.01)
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "phone-proposal", "type": "function", "function": {
+                    "name": "Propose", "arguments": json.dumps({
+                        "title": "Fix result", "body": "Review the phone request."}),
+                },
+            }]}
+            reason = "tool_calls"
+        else:
+            return self.respond(400, {"error": {"message": "Missing Propose tool"}})
+        return self.respond(200, {"choices": [{"message": message, "finish_reason": reason}]})
+
     def dispatch(self):
+        if self.command == "POST" and self.path == "/v1/chat/completions":
+            return self.model()
+        with (root / "calls").open("a") as log:
+            log.write(f"{self.command} {self.path}\n")
         if self.headers.get("Authorization") != "Bearer ghp_fixture":
             return self.respond(401, {})
         parsed = urlsplit(self.path)
