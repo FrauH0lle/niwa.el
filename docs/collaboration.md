@@ -847,6 +847,23 @@ counts once per assignment: held takes precedence over running (including a
 run starting), then waiting. These are counts, not a record browser. The
 existing dispatcher poll updates them without refreshing the session list.
 
+**Event suggestions and assignment conflicts.** An uncovered Dependabot PR
+event or a comment mentioning a configured handle can leave one suggestion per
+thread. GitHub handles match without regard to case. An ordinary comment
+instead adds context only when that assignment
+already has work on the thread and the card approves the sender; otherwise it
+is dropped. A suggestion never starts a run by itself. Only a fresh direct
+mention from a listed author is eligible for push. If an event matches several
+assignments, none gets that event; the owner gets a conflict naming the cards.
+The dispatcher rechecks retained entries on its next scan after a card changes.
+
+A suggestion belongs to the repository's sole assignment workspace by default.
+Set `niwa-dispatcher-suggestion-workspaces` to an alist of exact GitHub repository
+names and absolute workspace roots to override that choice or supply a workspace
+when no assignment exists. Without a unique workspace or a mapping, the notice
+is unscoped and offers no workspace action. Dismissing a workspace suggestion
+discards its unassigned entries without re-admitting them on replay.
+
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due
 time (with the date if not today) and `+N` for additional pending wake-ups.
