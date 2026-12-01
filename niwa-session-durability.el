@@ -337,10 +337,21 @@ outside such a binding every reading reaches the target.")
 (define-error 'niwa-session-durability-prelude-failed
   "Operations preceding a lease commit in its program failed")
 
+(defun niwa-session-durability-deadline-lapsed-p (error)
+  "Return non-nil when ERROR is a commit prelude that failed on its deadline.
+The deadline proof runs last in the prelude, so its result means every
+earlier operation completed; only the target clock passed the commit's
+deadline.  It never indicates another holder, which fails the commit's own
+`verify' instead."
+  (and (eq 'niwa-session-durability-prelude-failed (car-safe error))
+       (let ((last (car (last (cadr error)))))
+         (and (eq 'before-time (plist-get last :op))
+              (eq 'mismatch (plist-get last :status))))))
+
 (defvar niwa-session-durability--commit-riders nil
   "Operations the next lease commit carries in its own program, or nil.
 
-A plist (:before OPS :after OPS :consumed nil :before-results nil
+A plist (:before OPS :after OPS :deadline BOOL :consumed nil :before-results nil
 :after-results nil), mutated in place by the first commit that runs, which
 then marks it consumed; later commits under the same binding carry nothing.
 BEFORE runs ahead of the commit's `verify', AFTER behind its listing, so each
@@ -348,7 +359,9 @@ keeps the order separate programs had, minus their process starts.  When a
 non-optional BEFORE operation fails, nothing of the commit ran and the
 commit signals `niwa-session-durability-prelude-failed' with the BEFORE
 results.  AFTER results are left for the binder, which must handle a
-`skipped' one: the commit's own proof can stop the program.")
+`skipped' one: the commit's own proof can stop the program.
+A binding with only DEADLINE is never consumed: every commit under it proves
+its deadline on the target clock, as a recommit after a lapse must.")
 
 (defun niwa-session-durability--note-target-time (directory seconds)
   "Record SECONDS as this transaction's clock reading for DIRECTORY."
@@ -778,7 +791,9 @@ GENERATION, EXPECTED, RECORD, and DEADLINE are as for
                       niwa-session-durability--commit-riders))
          (before (append
                   (plist-get riders :before)
-                  (when (and (plist-get riders :before) (numberp deadline))
+                  (when (and (or (plist-get riders :before)
+                                 (plist-get riders :deadline))
+                             (numberp deadline))
                     (list (list :op 'before-time :path directory
                                 :content (number-to-string (floor deadline)))))))
          (after (plist-get riders :after))
@@ -821,7 +836,8 @@ Return what `niwa-session-durability--commit-lease' documents."
          (listing (nth (if changed 2 1) results))
          (clock (and refresh-time (nth (if changed 3 2) results))))
     (when riders
-      (setf (plist-get riders :consumed) t
+      (setf (plist-get riders :consumed)
+            (and (or (plist-get riders :before) (plist-get riders :after)) t)
             (plist-get riders :before-results) before-results
             (plist-get riders :after-results)
             (nthcdr (+ (length before) (length own)) all)))

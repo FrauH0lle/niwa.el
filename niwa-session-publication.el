@@ -592,7 +592,10 @@ Optional operations do not stop the program; skipped results follow its cause."
               ('generation
                (niwa-session-publication--job-generation job))
               ('head
-               (let ((niwa-session-durability--final-commit t))
+              ;; Reached only to recommit after a lapsed deadline, which the
+              ;; recommit proves again: see `niwa-session-durability--commit-riders'.
+              (let ((niwa-session-durability--final-commit t)
+                    (niwa-session-durability--commit-riders (list :deadline t)))
                  (setf (niwa-session-publication--job-waiting-p job) t)
                  (niwa-session-durability-commit-publication-head-async
                   session (plist-get (niwa-session-publication--job-candidate job) :head)
@@ -805,9 +808,7 @@ stays the job's for cleanup either way."
       (niwa-session-durability-commit-publication-head-async
        session head
        (lambda (success error)
-         (if (and (eq 'niwa-session-durability-prelude-failed (car-safe error))
-                  (eq 'mismatch (plist-get (nth (length operations) (cadr error))
-                                           :status)))
+         (if (niwa-session-durability-deadline-lapsed-p error)
              ;; The deadline lapsed while the generation was written, as in
              ;; `niwa-session-publication--commit-marker-publication'.  The
              ;; generation is complete; the `head' phase commits it once more
@@ -2195,14 +2196,16 @@ another name."
                         ;; A lease deadline passed while the generation was
                         ;; written, see `niwa-session-durability--commit-lease'.
                         ;; The generation is complete; commit its head afresh,
-                        ;; from a new clock reading, which fails closed only
-                        ;; once the held window itself has lapsed.
-                        ((eq 'mismatch
-                             (plist-get (nth (length operations) results) :status))
-                         (if (niwa-session-durability-commit-publication-head
-                              session head)
-                             'committed
-                           'lost))
+                        ;; from a new clock reading.  It proves its own
+                        ;; deadline again, so a second lapse fails closed and
+                        ;; the old head stays authoritative.
+                        ((niwa-session-durability-deadline-lapsed-p err)
+                         (let ((niwa-session-durability--commit-riders
+                                (list :deadline t)))
+                           (if (niwa-session-durability-commit-publication-head
+                                session head)
+                               'committed
+                             'lost)))
                         (t
                          ;; The optional root ensure may report a conflict.
                          (dolist (result (cdr results))

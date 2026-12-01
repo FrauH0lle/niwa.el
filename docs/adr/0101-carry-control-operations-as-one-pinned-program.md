@@ -148,7 +148,9 @@ their process starts are shared. A prelude delays the lease write past the
 clock reading the commit was decided from, so its program also proves the
 target clock is still before the earlier of the held and the replacement
 lease's expiry; when that fails, the completed generation's head is committed
-again from a fresh reading, failing closed only once the held window lapsed.
+again from a fresh reading. That recommit proves its own deadline in its
+program too, so a second lapse fails closed and the old head stays
+authoritative.
 A local payload that cannot be staged travels inline, so the target, not
 a local staging error, refuses the operation and earlier operations still run.
 Identical lease bytes need verification and listing but no replacement write.
@@ -182,7 +184,10 @@ protocol, extraction directory, or generic resolver cache is needed.
   session with about 20 retained agents and a lagging event loop, an automatic
   checkpoint failed that way and became pending publication, blocking every
   tool in the session tree. The job now commits the completed generation's head
-  again from a fresh reading, as the synchronous publisher already did.
+  again from a fresh reading, as the synchronous publisher already did. Review
+  then found that neither recommit proved its deadline again: a second stall
+  could commit an already expired lease with unchanged owner bytes. Both now
+  carry the deadline proof.
 
 - **Two more read-coalescing sites, and the limit of caller batching
   (2026-11-14).** Counting programs per user-level memory operation on the

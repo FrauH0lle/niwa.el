@@ -1918,7 +1918,24 @@ and its segment path."
           ;; Only the returned filesystem clocks differ between these targets.
           (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
                      (lambda (operations &optional lock-directory)
-                       (let ((results (funcall program operations lock-directory)))
+                       (let ((results
+                              (funcall
+                               program
+                               ;; Deadline proofs read the same fake clock.
+                               (mapcar
+                                (lambda (operation)
+                                  (let ((now (cdr (assoc (file-remote-p
+                                                          (plist-get operation :path) 'host)
+                                                         clocks))))
+                                    (if (and now (eq 'before-time (plist-get operation :op)))
+                                        (plist-put (copy-sequence operation) :content
+                                                   (if (> (string-to-number
+                                                           (plist-get operation :content))
+                                                          now)
+                                                       "99999999999" "1"))
+                                      operation)))
+                                operations)
+                               lock-directory)))
                          (cl-mapc
                           (lambda (operation result)
                             (let* ((path (plist-get operation :path))
