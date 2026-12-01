@@ -408,9 +408,14 @@
   });
   const lobby = window.niwaLobbyView.create(
     {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore,
-     navigate: link => nav.navigate(link),
+     navigate: (link, extra) => nav.navigate(link, extra),
      onTab: tab => nav.note({tab}),
-     initialTab: () => nav.entry().tab});
+     initialTab: () => nav.entry().tab,
+     takeNotice: () => {
+       const held = nav.entry().notice;
+       if (held) nav.note({notice: null});
+       return held && typeof held === 'object' ? held : null;
+     }});
   const nav = window.niwaNav.create({
     state, el, parse: parseFragment, sessions, lobby, openStore,
     openRooms: sessions.openRooms,
@@ -1730,6 +1735,18 @@
     nav.render();
   }
 
+  // A refused or unreachable link this browser keeps may be dead, such as
+  // after a rotation; the host may also just be away, so forgetting is offered.
+  const forgetLink = document.getElementById('terminal-forget');
+  function offerForget() {
+    forgetLink.hidden = !sessions.stored();
+  }
+  forgetLink.addEventListener('click', () => {
+    sessions.forgetCurrent();
+    forgetLink.hidden = true;
+    document.getElementById('terminal-message').textContent = 'This browser no longer keeps this link.';
+  });
+
   function syncScheduleFeed() {
     const link = roomWorkspace && state.lobby && (typeof state.lobby === 'string' && state.owner
       ? state.lobby : sessions.lobbyLink());
@@ -1793,6 +1810,7 @@
       notifications.render();
       if (!state.writable) restoreNotifications();
       setComposerVisible(!state.readOnly);
+      sessions.setInviteVisible(true);
       showSkillChips(state.readOnly ? [] : frame.commands);
       state.models = Array.isArray(frame.models) ? frame.models : [];
       sessions.setWorkspace(frame.workspace);
@@ -1929,6 +1947,7 @@
       sessions.setWorkspace(frame.workspace);
       if (typeof frame.project === 'string' && frame.project) state.project = frame.project;
       lobby.show(frame);
+      sessions.setInviteVisible(true);
       state.lobbyNotifications = true;
       notifications.render();
       if (sessionLabel && typeof frame.project === 'string') {
@@ -1939,6 +1958,17 @@
       restoreDestination();
     } else if (frame.t === 'lobby-session-patch') {
       lobby.patchSession(frame);
+    } else if (frame.t === 'host-overview') {
+      const host = typeof frame.host === 'string' && frame.host ? frame.host : null;
+      state.project = host || 'Host';
+      lobby.showHost(frame);
+      sessions.setInviteVisible(false);
+      sessions.rememberHost(host);
+      if (sessionLabel) sessionLabel.textContent = 'Host overview';
+      setConnection('Connected', 'connected');
+      nav.render();
+    } else if (frame.t === 'host-open') {
+      lobby.opened(frame);
     } else if (frame.t === 'lobby-dispatcher') {
       lobby.patchDispatcher(frame);
     } else if (frame.t === 'lobby-state') {
@@ -2031,6 +2061,7 @@
         typeof frame.message === 'string' ? frame.message + (frame.code ? ''
           : '. If the protocol differs, update niwa on the host and reload the viewer.')
           : 'The host rejected this connection.');
+      offerForget();
     }
     // Unknown frame types from a newer host are tolerated silently.
   }
@@ -2250,11 +2281,13 @@
         onGiveUp: () => {
           if (lobby.active() || sessions.knownLobby()) {
             showTerminal('Lobby unavailable', 'Reload to reconnect when the host is back.', {keepShare: true});
+            offerForget();
             return;
           }
           showTerminal(
             'Room closed', 'This room is no longer available. '
               + 'Ask the host for a new invitation to continue.');
+          offerForget();
         },
         // Only an edit link subscribes to push; a view link's is in-tab only.
         onOpen: () => state.writable && restoreNotifications(),

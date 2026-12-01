@@ -39,6 +39,7 @@
   // names the tab the entry asks for first.
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
+                   takeNotice = () => null,
                    confirm = text => window.confirm(text)}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
@@ -60,6 +61,7 @@
     const noticeHeading = document.getElementById('lobby-notice-heading');
     const noticeGroups = document.getElementById('lobby-notice-groups');
     const title = document.getElementById('lobby-title');
+    const projectsHeading = document.getElementById('lobby-projects');
     const newButton = document.getElementById('lobby-new');
     const uploadButton = document.getElementById('files-upload');
     const createButtons = document.getElementById('lobby-store-create');
@@ -68,6 +70,10 @@
     const phone = window.matchMedia?.('(max-width:640px)');
 
     let active = false;
+    // A host link's overview reuses this page: its notices and a project list.
+    let hosted = false;
+    // This lobby's opaque workspace key, as its listing names it.
+    let workspaceKey;
     let tab = 'sessions';
     let requestSequence = 0;
     const opening = new Map();
@@ -116,7 +122,8 @@
     }
 
     function reload() {
-      if (tab === 'files') files.refresh();
+      if (hosted) send({t: 'host-refresh'});
+      else if (tab === 'files') files.refresh();
       else if (tab === 'artifacts') store.refresh();
       else send({t: 'lobby-refresh'});
     }
@@ -126,12 +133,13 @@
       if (menuRefresh) menuRefresh.hidden = !(active && phone?.matches);
     }
 
-    function open(row, button) {
+    // KIND is `open-session', or `host-open' for a host overview's project.
+    function open(row, button, kind = 'open-session') {
       const reqId = ++requestSequence;
-      opening.set(reqId, {id: row.id, button});
+      opening.set(reqId, {id: row.id, button, label: button.textContent});
       button.disabled = true;
       button.textContent = 'Opening…';
-      send({t: 'open-session', reqId, id: row.id});
+      send({t: kind, reqId, id: row.id});
     }
 
     function remove(row, button) {
@@ -249,14 +257,38 @@
       return item;
     }
 
+    function renderProject(row) {
+      const item = el('li', 'lobby-row');
+      const main = el('div', 'lobby-main');
+      const name = row.project || row.id;
+      main.append(el('span', 'lobby-name', name),
+                  el('span', 'lobby-meta', row.running ? 'lobby running' : 'lobby not running'));
+      item.append(main);
+      // The host starts a recorded lobby that is not running before handing its link.
+      const label = row.running ? 'Open' : 'Start';
+      // Not a phone's whole-row overlay: Start has an effect, so it stays visible.
+      const button = el('button', 'btn quiet', label);
+      button.type = 'button';
+      button.setAttribute('aria-label', `${label} ${name}`);
+      button.addEventListener('click', () => open(row, button, 'host-open'));
+      restorePending(opening, row.id, button);
+      item.append(button);
+      return item;
+    }
+
     function showNotices(frame) {
       const groups = active && state.owner && Array.isArray(frame.groups) ? frame.groups : [];
+      // A notice opened toward this lobby from another one, consumed by the
+      // first listing so Back or reload cannot replay it.
+      const held = active && state.owner && !hosted && Array.isArray(frame.groups) ? takeNotice() : null;
+      let pending = null;
       ownerNotices.hidden = !groups.length;
       const format = groups.length && scheduleFormat(timeZone);
-      noticeHeading.textContent = format ? `Owner notices · ${timeZone}` : 'Owner notices';
+      const heading = hosted ? 'Needs you' : 'Owner notices';
+      noticeHeading.textContent = format ? `${heading} · ${timeZone}` : heading;
       const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
         ['clear', 'Clear'], ['start', 'Start'], ['dismiss', 'Dismiss'], ['release', 'Release']]);
-      noticeGroups.replaceChildren(...groups.map(({workspace, notices}) => {
+      noticeGroups.replaceChildren(...groups.map(({workspace, workspaceKey: key, notices}) => {
         const group = el('div');
         group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
         const rows = el('ul', 'lobby-list');
@@ -275,9 +307,16 @@
               const button = el('button', 'btn quiet', label);
               button.type = 'button';
               button.setAttribute('aria-label', `${label}: ${cause.text}`);
-              button.addEventListener('click', async () => {
+              const act = async () => {
                 if (action === 'open-in-emacs') {
                   notice('In Emacs on the host, run M-x niwa-notices and choose Open.');
+                  return;
+                }
+                // A workspace lobby opens only its own notices; the host link opens any.
+                if (action === 'open' && !hosted && key !== workspaceKey) {
+                  const link = sessions.ownerLobby(key);
+                  if (link) navigate(link, {notice: {key, id: row.id, cause: cause.key}});
+                  else notice('In Emacs on the host, run M-x niwa-notices and choose Open.');
                   return;
                 }
                 if (button.disabled) return;
@@ -288,7 +327,10 @@
                                 cause: cause.key, action}) === false) {
                   noticeResult({reqId, message: 'Not connected; reconnect to act on this notice'});
                 }
-              });
+              };
+              button.addEventListener('click', act);
+              if (action === 'open' && held && held.key === workspaceKey && key === workspaceKey
+                  && held.id === row.id && held.cause === cause.key) pending = act;
               buttons.append(button);
             }
             main.append(buttons);
@@ -299,6 +341,7 @@
         group.append(rows);
         return group;
       }));
+      pending?.();
     }
 
     function noticeResult(frame) {
@@ -417,13 +460,15 @@
 
     function show(frame) {
       timeZone = frame.timeZone;
+      workspaceKey = frame.workspace;
       if (!active) {
         active = true;
         document.body.dataset.lobby = '';
         section.hidden = false;
         // The lobby is the way back from every room it opens, so it is
         // kept where those rooms list the others.
-        sessions.rememberCurrent(`Lobby · ${frame.project || 'project'}`, true);
+        sessions.rememberCurrent(`Lobby · ${frame.project || 'project'}`, true,
+                                 state.owner && typeof frame.host === 'string' ? frame.host : null);
         placeRefresh();
         const wanted = initialTab();
         if (wanted && wanted !== tab) select(wanted);
@@ -451,6 +496,29 @@
       scheduleEmpty.hidden = jobs.length > 0;
     }
 
+    function showHost(frame) {
+      timeZone = frame.timeZone;
+      if (!active) {
+        active = hosted = true;
+        document.body.dataset.lobby = '';
+        document.body.dataset.host = '';
+        section.hidden = false;
+        placeRefresh();
+      }
+      document.title = `Host · ${frame.host || 'host'} · niwa`;
+      // The header names the page; the list's heading follows the notices.
+      title.textContent = 'Host overview';
+      title.hidden = true;
+      projectsHeading.hidden = false;
+      tabs.hidden = true;
+      newButton.hidden = true;
+      schedules.hidden = true;
+      const rows = Array.isArray(frame.projects) ? frame.projects : [];
+      showRows(list, rows, renderProject);
+      empty.textContent = 'No recorded projects on this host.';
+      empty.hidden = rows.length > 0;
+    }
+
     function patchSession(frame) {
       if (!active || !state.writable) return;
       const index = shown.findIndex(row => row.id === frame.id);
@@ -467,15 +535,16 @@
     }
 
     function opened(frame) {
-      const button = opening.get(frame.reqId)?.button;
-      if (!button) return;
+      const request = opening.get(frame.reqId);
+      if (!request) return;
+      const {button} = request;
       opening.delete(frame.reqId);
       if (frame.ok === true && typeof frame.link === 'string') {
         navigate(frame.link);
         return;
       }
       button.disabled = false;
-      button.textContent = 'Open';
+      button.textContent = request.label;
       notice(typeof frame.message === 'string' ? frame.message
              : 'The session could not be opened.');
     }
@@ -526,16 +595,16 @@
       if (!Array.isArray(entries)) return;
       here = new Map(entries.filter(entry => entry && typeof entry.id === 'string')
         .map(entry => [entry.id, entry.n]));
-      if (active) showRows(list, shown, renderRow);
+      if (active && !hosted) showRows(list, shown, renderRow);
     }
 
-    return Object.freeze({show, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
+    return Object.freeze({show, showHost, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
                           showNotices, noticeResult,
                           disconnected: () => {
                             for (const requests of [opening, deleting, renaming, scheduleActions, noticeActions]) requests.clear();
                             showNotices({});
                           },
-                          tab: () => tab, active: () => active});
+                          tab: () => tab, active: () => active, host: () => hosted});
   }
 
   window.niwaLobbyView = Object.freeze({create, age});

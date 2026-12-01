@@ -602,21 +602,25 @@ Include an owner token only for rooms with OWNER access."
     (when (proper-list-p stored)
       (seq-filter #'stringp stored))))
 
-(defun niwa-collaboration--record-root (path root running kind)
-  "Record whether ROOT should restart in PATH.  KIND labels write errors."
+(defun niwa-collaboration--record-root (path root running kind &optional required)
+  "Record whether ROOT should restart in PATH.  KIND labels write errors.
+With REQUIRED, signal read or write failures so the stop is not acknowledged."
   (let* ((roots (niwa-collaboration--recorded-roots path))
          (updated (if running
                       (if (member root roots) roots (append roots (list root)))
                     (remove root roots))))
+    (when (and required (null roots) (file-exists-p path))
+      (user-error "Cannot read %s restore list in %s" kind path))
     (unless (equal updated roots)
       (condition-case err
           (if updated (niwa--write-private-data-file path updated)
             (delete-file path))
         (error
-         (niwa-diagnostic-warning
-          root 'niwa
-          (format "Could not record the %s of %s for the next start: %s"
-                  kind root (error-message-string err))))))))
+         (if required (signal (car err) (cdr err))
+           (niwa-diagnostic-warning
+            root 'niwa
+            (format "Could not record the %s of %s for the next start: %s"
+                    kind root (error-message-string err)))))))))
 
 (defun niwa-collaboration--links
     (web-origin room-id key write-token owner-token)

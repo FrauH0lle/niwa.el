@@ -1207,7 +1207,7 @@ async function main() {
 
   const ids = ['transcript', 'history', 'connection', 'notice', 'live-button', 'pinned-prompt',
                'assistant-working',
-               'terminal-state', 'terminal-title', 'terminal-message', 'terminal-action',
+               'terminal-state', 'terminal-title', 'terminal-message', 'terminal-action', 'terminal-forget',
                'composer', 'composer-input', 'composer-identity',
                'you-menu', 'you-form', 'you-name', 'you-random', 'you-initials', 'you-label',
                'settings', 'settings-attention', 'settings-issues', 'settings-model', 'settings-mode',

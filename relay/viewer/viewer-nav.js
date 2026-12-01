@@ -240,7 +240,9 @@
     function items() {
       const target = lobbyLink();
       const project = [];
-      if (lobby.active()) {
+      if (lobby.host()) {
+        // The host overview's projects are its page; it has no tabs.
+      } else if (lobby.active()) {
         const tab = lobby.tab();
         project.push(item('Sessions', () => { closePanel(); lobby.select('sessions'); },
                           roomURL(state.fragment, {tab: 'sessions'}), tab === 'sessions'));
@@ -257,8 +259,13 @@
       }
       const rooms = sessions.rooms().map(entry => item(entry.name, () => navigate(entry.link), entry.link));
       const manage = sessions.hasRooms() ? [item('Manage rooms…', () => openRooms())] : [];
+      // Owner lobby tabs only; the label tells same-named projects on two hosts apart.
+      const projects = state.owner && lobby.active() ? sessions.projects().map(entry => item(
+        entry.host ? `${entry.name} · ${entry.host}` : entry.name,
+        () => navigate(entry.link), entry.link)) : [];
       return [...group(`Project · ${state.project || 'this project'}`, project),
-              ...group('Rooms', [...rooms, ...manage])];
+              ...group('Rooms', [...rooms, ...manage]),
+              ...group('Projects', projects)];
     }
 
     function openMenu(trigger) {

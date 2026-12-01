@@ -74,6 +74,7 @@ async function unseal(key, bytes) {
 const lobbyRoom = makeRoom('lobbylobbylobby1', 1);
 const sessionRoom = makeRoom('sessionsession01', 2);
 const forkRoom = makeRoom('forkforkforkfork', 3);
+const hostRoom = makeRoom('hosthosthosthost', 4);
 // Both color schemes and no background: the frame shows through its canvas.
 const PAGE_HTML = '<!doctype html><meta name="color-scheme" content="light dark"><h1 id="inside">Inside the artifact</h1>';
 const SECONDARY_TEXT = 'Secondary artifact, not the primary page.';
@@ -159,7 +160,8 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
                ...(frame.ownerToken && {defaultMode: 'edits', models: ['Fixture:example']}),
                sessions: lobbySessions || [
           {id: 's1', name: 'Feature work', updated: 1, preview: 'Hello',
-           live: true, shared: true}]});
+           live: true, shared: true}],
+               ...(frame.ownerToken ? {host: 'desktop'} : {})});
       } else if (frame.t === 'open-session') {
         reply({t: 'open-session', reqId: frame.reqId, ok: true, link: sessionRoom.link});
       } else if (frame.t === 'store-action' && frame.action === 'conversation') {
@@ -191,6 +193,26 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
         reply({t: 'status', name: 'Implement plan', busy: false});
       }
     },
+    [hostRoom.id]: (frame, reply) => {
+      if (frame.t === 'hello' && !frame.ownerToken) {
+        reply({t: 'error', code: 'host-owner-required',
+               message: 'This host overview requires an owner link'});
+      } else if (frame.t === 'hello' || frame.t === 'host-refresh') {
+        reply({t: 'host-overview', host: 'desktop', timeZone: 'UTC', projects: [
+          {id: '/home/o/proj/', project: 'proj', running: true},
+          {id: '/home/o/a-project-with-a-rather-long-name/', project: 'a-project-with-a-rather-long-name',
+           running: false}]});
+        reply({t: 'owner-notices', groups: [
+          {workspace: '/home/o/proj/', workspaceKey: 'ws', notices: [
+            {id: 'n1', createdAt: '2026-07-12T19:00:00+00:00', causes: [
+              {key: 'c', text: 'Dependabot #31: recheck after rebase', actions: ['open', 'clear']}]}]},
+          {workspace: '/home/o/notes/', notices: [
+            {id: 'n2', createdAt: '2026-07-12T19:05:00+00:00', causes: [
+              {key: 'c', text: 'Held: run failed twice', actions: ['open', 'clear']}]}]}]});
+      } else if (frame.t === 'host-open') {
+        reply({t: 'host-open', reqId: frame.reqId, ok: true, link: lobbyRoom.link});
+      }
+    },
   };
 }
 
@@ -201,7 +223,7 @@ async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [],
   const page = await context.newPage();
   const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions);
   const keys = {};
-  for (const room of [lobbyRoom, sessionRoom, forkRoom]) {
+  for (const room of [lobbyRoom, sessionRoom, forkRoom, hostRoom]) {
     keys[room.id] = await crypto.subtle.importKey(
       'raw', room.secret.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
   }
@@ -2453,6 +2475,94 @@ test('a lobby taller than the viewport opens at its top', async () => {
       while (window.heldFrames.length) window.heldFrames.shift().callback(performance.now());
     });
     assert.equal(await page.evaluate(() => scrollY), 0);
+  } finally { await browser.close(); }
+});
+
+test('the host overview fits 375 x 629, opens a lobby, and only owner lobbies switch back', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true});
+    // Invite must never show for a host link, not even before the host answers.
+    await page.addInitScript(() => {
+      window.inviteShown = false;
+      new MutationObserver(() => {
+        if (document.getElementById('invite-button')?.hidden === false) window.inviteShown = true;
+      }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['hidden']});
+    });
+    await page.goto(hostRoom.link);
+    const rows = page.locator('#lobby-list li');
+    await rows.nth(1).waitFor();
+    assert.equal(await title(page), 'Host overview');
+    assert.equal(await page.locator('#room-crumbs .crumb').textContent(), 'desktop ▾');
+    assert.match(await rows.nth(0).innerText(), /proj[\s\S]*lobby running/);
+    assert.match(await rows.nth(1).innerText(), /lobby not running/);
+    // Needs you: the host-wide notices, grouped by workspace.
+    const notices = page.locator('#lobby-notices');
+    await notices.getByText('Held: run failed twice').waitFor();
+    assert.equal(await page.locator('#lobby-notice-heading').textContent(), 'Needs you · UTC');
+    assert.match(await notices.innerText(), /12 Jul 2026, 19:00/);
+    assert.match(await notices.innerText(), /\/home\/o\/proj\/[\s\S]*Dependabot[\s\S]*\/home\/o\/notes\//);
+    // Never offered for sharing; no project tabs, New or schedules.
+    for (const selector of ['#invite-button', '#lobby-tabs', '#lobby-new', '#lobby-schedules']) {
+      assert.equal(await visible(page, selector), false, selector);
+    }
+    assert.equal(await page.evaluate(() => window.inviteShown), false);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth
+                                  <= document.documentElement.clientWidth));
+    await capture(page, 'host-overview-375x629');
+
+    // Every notice route is the host's here, even with no lobby for its workspace.
+    const noticeFrame = new Promise(done => page.on('host-frame', frame => {
+      if (frame.t === 'notice-action') done(frame);
+    }));
+    await notices.getByRole('button', {name: 'Open: Held: run failed twice'}).click();
+    assert.equal((await noticeFrame).workspace, '/home/o/notes/');
+
+    // Start asks the host for that recorded project's lobby, then opens it.
+    const asked = new Promise(done => page.on('host-frame', frame => {
+      if (frame.t === 'host-open') done(frame);
+    }));
+    await page.getByRole('button', {name: 'Start a-project-with-a-rather-long-name'}).click();
+    assert.equal((await asked).id, '/home/o/a-project-with-a-rather-long-name/');
+    await page.locator('#lobby-tabs').waitFor();
+    assert.equal(await title(page), 'Lobby · proj');
+    // Positive control: an admitted owner lobby offers Invite.
+    await page.waitForFunction(() => window.inviteShown);
+
+    // The owner lobby's menu switches to the host overview, by its host label.
+    await page.locator('#room-crumbs .crumb').click();
+    const menu = page.locator('.nav-menu:popover-open');
+    const items = await menu.getByRole('menuitem').allTextContents();
+    assert.deepEqual(items.slice(-1), ['Host overview · desktop']);
+    assert.ok(await page.evaluate(() => {
+      const box = document.querySelector('.nav-menu:popover-open').getBoundingClientRect();
+      return box.right <= innerWidth && box.left >= 0;
+    }));
+    await capture(page, 'owner-lobby-projects-375x629');
+    await menu.getByRole('menuitem', {name: 'Host overview · desktop'}).click();
+    await page.locator('#lobby-list li').nth(1).waitFor();
+    assert.equal(await title(page), 'Host overview');
+
+    // Full and view tabs of the same browser show no switcher or host label.
+    for (const length of [48, 32]) {
+      const guest = await page.context().newPage();
+      await guest.goto(tierLink(lobbyRoom, length));
+      await guest.locator('#lobby-list li').waitFor();
+      await guest.locator('#room-crumbs .crumb').click();
+      const shown = await guest.locator('.nav-menu:popover-open').innerText();
+      assert.doesNotMatch(shown, /Projects|Host overview|desktop/, `tier ${length}`);
+      await guest.close();
+    }
+
+    // A host link below owner tier is refused; the stored link can be forgotten.
+    await page.goto(tierLink(hostRoom, 48));
+    await page.locator('#terminal-state').waitFor();
+    assert.equal(await page.locator('#terminal-message').textContent(),
+                 'This host overview requires an owner link');
+    await page.locator('#terminal-forget').click();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('niwa-rooms'))
+      .some(room => room.hostLink)), false);
+    assert.equal(await visible(page, '#terminal-forget'), false);
   } finally { await browser.close(); }
 });
 

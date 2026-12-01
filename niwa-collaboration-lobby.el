@@ -33,6 +33,10 @@
 (require 'niwa-workspace)
 (require 'niwa-utilities)
 
+;; `niwa-collaboration-host'
+(declare-function niwa-collaboration-host-start "niwa-collaboration-host" ())
+(autoload 'niwa-collaboration-host-start "niwa-collaboration-host")
+
 ;; `niwa-chat'
 (declare-function niwa--workspace-sessions "niwa-chat" (workspace))
 (autoload 'niwa--workspace-sessions "niwa-chat")
@@ -314,17 +318,21 @@ If its damaged file cannot be quarantined privately, nil disables mutations."
   "Return the file listing the roots whose lobbies run until stopped."
   (file-name-concat niwa-user-dir "lobbies.eld"))
 
+(defun niwa-collaboration-host--intent-path ()
+  "Return the marker for restoring the host link on startup."
+  (file-name-concat niwa-user-dir "host-link-enabled"))
+
 (defun niwa-collaboration-lobby--intended ()
   "Return the workspace roots whose lobbies should be running.
 An unreadable or malformed record yields nil."
   (niwa-collaboration--recorded-roots (niwa-collaboration-lobby--intent-path)))
 
-(defun niwa-collaboration-lobby--set-intended (root running)
+(defun niwa-collaboration-lobby--set-intended (root running &optional required)
   "Record whether the lobby of workspace ROOT is RUNNING.
-A recorded lobby is restarted when Emacs next starts.  A record that
-cannot be written is reported, since the lobby itself is unaffected."
+A recorded lobby is restarted when Emacs next starts.  With REQUIRED,
+signal a record failure instead of only warning about it."
   (niwa-collaboration--record-root
-   (niwa-collaboration-lobby--intent-path) root running "lobby"))
+   (niwa-collaboration-lobby--intent-path) root running "lobby" required))
 
 (defun niwa-collaboration-lobby-push-owner-notice ()
   "Wake owner devices through their own lobbies, restoring intended lobbies."
@@ -376,7 +384,7 @@ cannot be written is reported, since the lobby itself is unaffected."
           #'niwa-collaboration-lobby--wake-prompt)
 
 (defun niwa-collaboration-lobby-restore ()
-  "Restart the lobbies that were running when Emacs last exited.
+  "Restart recorded lobbies and the host overview, if enabled.
 Stopping a lobby is what ends it, so a lobby still running at exit
 comes back with its links.  A lobby that cannot start is reported as a
 warning and stays recorded for the next start, unless its directory is
@@ -397,7 +405,13 @@ gone, in which case it is forgotten."
           root 'niwa
           (format (concat "Lobby of %s not restarted: %s "
                           "(/collab lobby stop there ends the retries)")
-                  root (error-message-string err))))))))
+                  root (error-message-string err)))))))
+  (when (file-exists-p (niwa-collaboration-host--intent-path))
+    (condition-case err
+        (niwa-collaboration-host-start)
+      (error
+       (niwa-diagnostic-warning 'global 'niwa
+                                (format "Host link not restarted: %s" (error-message-string err)))))))
 
 
 ;;
@@ -620,19 +634,24 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                                       (symbol-name action)))
                                                   actions)))))))
 
-(defun niwa-collaboration-lobby--send-notices (lobby peer)
-  "Send the host-wide notice snapshot to owner PEER of LOBBY only."
+(defun niwa-collaboration-lobby--send-notices (lobby peer &optional host-roots)
+  "Send the owner PEER in LOBBY the notice snapshot.
+HOST-ROOTS is a vector of recorded roots for a host overview, or nil."
   (when (niwa-collaboration--owner lobby peer)
     (niwa-collaboration--transport-send
      (plist-get lobby :transport) peer
-     (list :t "owner-notices" :groups
+     (list :t "owner-notices" :timeZone (niwa-host-time-zone) :groups
            (vconcat
             (cl-loop for (workspace . notices) in (niwa-notice-groups)
                      for live = (and workspace (gethash workspace niwa-collaboration-lobby--lobbies))
                      collect (list :workspace workspace
+                                   :workspaceKey (and live (niwa-collaboration--workspace-key live))
                                    :notices (vconcat
                                              (mapcar (lambda (notice)
-                                                       (niwa-collaboration-lobby--notice-row notice live))
+                                                       (niwa-collaboration-lobby--notice-row
+                                                        notice (if host-roots
+                                                                   (seq-contains-p host-roots workspace)
+                                                                 live)))
                                                      notices)))))))))
 
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
@@ -650,7 +669,7 @@ An owner also receives launch models and the host default permission mode."
      (plist-get lobby :transport) peer
      (append frame
              (when (plist-get guest :owner)
-               (append (list :models (niwa-collaboration--model-labels)
+               (append (list :host (system-name) :models (niwa-collaboration--model-labels)
                              :defaultMode
                              (symbol-name
                               (default-toplevel-value 'niwa-permission-mode)))
@@ -774,19 +793,21 @@ already; PEER receives the room at its own tier."
   (plist-get (niwa-collaboration--start
               (buffer-local-value 'niwa--session buffer) buffer) :link-owner))
 
-(defun niwa-collaboration-lobby--open-notice (lobby notice cause)
-  "Open NOTICE's stored destination from LOBBY, using CAUSE's session if set."
+(defun niwa-collaboration-lobby--open-notice (lobby open-lobby notice cause)
+  "Open NOTICE's CAUSE in LOBBY, or resolve its lobby with OPEN-LOBBY."
   (let* ((root (plist-get notice :workspace))
-         (target (gethash root niwa-collaboration-lobby--lobbies)))
+         (target (if open-lobby (funcall open-lobby root)
+                   (and (equal root (plist-get lobby :directory)) lobby))))
     (unless target
-      (user-error "This workspace has no running lobby; use M-x niwa-notices in Emacs"))
+      (user-error "Open this notice from its own workspace lobby or in Emacs"))
     (if-let* ((id (plist-get (plist-get cause :action) :session-id)))
         (niwa-collaboration-lobby--share-notice-session
          (niwa-collaboration-lobby-session-buffer (plist-get target :workspace) id))
       (unless (eq lobby target) (plist-get target :link-owner)))))
 
-(defun niwa-collaboration-lobby--notice-action (lobby peer frame)
-  "Apply FRAME's notice action for an admitted owner PEER of LOBBY."
+(defun niwa-collaboration-lobby--notice-action (lobby peer frame &optional open-lobby)
+  "Apply FRAME's notice action for owner PEER of LOBBY.
+OPEN-LOBBY resolves recorded workspaces for a host-connection action only."
   (when-let* (((niwa-collaboration--guest lobby peer))
               (req (plist-get frame :reqId))
               ((niwa-collaboration--request-id-p req)))
@@ -803,7 +824,7 @@ already; PEER receives the room at its own tier."
                                (stringp workspace) (stringp id) (stringp key))
                     (user-error "Invalid notice action"))
                   (let ((link (niwa-notice-act (intern action) workspace id key
-                                              (apply-partially #'niwa-collaboration-lobby--open-notice lobby)
+                                              (apply-partially #'niwa-collaboration-lobby--open-notice lobby open-lobby)
                                               #'niwa-collaboration-lobby--share-notice-session)))
                     (append (list :ok t) (when link (list :link link)))))
               (user-error (list :ok :json-false :message (error-message-string err)))
@@ -814,7 +835,8 @@ already; PEER receives the room at its own tier."
       (niwa-collaboration--transport-send
        (plist-get lobby :transport) peer (append (list :t "notice-action" :reqId req) result))
       (when (eq t (plist-get result :ok))
-        (niwa-collaboration-lobby--send-notices lobby peer)))))
+        (niwa-collaboration-lobby--send-notices
+         lobby peer (when open-lobby (vconcat (niwa-collaboration-lobby--intended))))))))
 
 
 ;;
@@ -1109,9 +1131,10 @@ Its credentials stay stored, so starting it again revives its links.
 Only an exit leaves it recorded as running, to restart with Emacs."
   (let* ((workspace (plist-get lobby :workspace))
          (root (niwa-workspace-root workspace)))
+    (unless (eq reason 'emacs-exit)
+      (niwa-collaboration-lobby--set-intended root nil (eq reason 'user-stop)))
     (remhash root niwa-collaboration-lobby--lobbies)
     (unless (eq reason 'emacs-exit)
-      (niwa-collaboration-lobby--set-intended root nil)
       (ignore-errors (niwa-collaboration--announce-lobby workspace))))
   (when (zerop (hash-table-count niwa-collaboration-lobby--lobbies))
     (remove-hook 'kill-emacs-hook #'niwa-collaboration-lobby--stop-all))
@@ -1205,7 +1228,7 @@ Either way it no longer restarts with Emacs."
       (progn
         (niwa-collaboration-lobby--stop lobby 'user-stop)
         (message "niwa: lobby stopped for %s" (plist-get lobby :project)))
-    (niwa-collaboration-lobby--set-intended root nil)
+    (niwa-collaboration-lobby--set-intended root nil t)
     (message "niwa: lobby of %s no longer restarts" root)))
 
 (defun niwa-collaboration-lobby-stop-every ()
@@ -1224,7 +1247,7 @@ Credentials stay stored, so starting a lobby again revives its links."
                                   lobbies))
                       recorded)))
       (dolist (root forgotten)
-        (niwa-collaboration-lobby--set-intended root nil))
+        (niwa-collaboration-lobby--set-intended root nil t))
       (+ (length lobbies) (length forgotten)))))
 
 
@@ -1261,7 +1284,7 @@ Its links work again once it is."
       ;; A lobby that failed to restart is still recorded to run.
       (when workspace
         (niwa-collaboration-lobby--set-intended
-         (niwa-workspace-root workspace) nil))
+         (niwa-workspace-root workspace) nil t))
       (message "niwa: no lobby is running for this workspace"))))
 
 (defun niwa-collaboration-lobby-rotate ()

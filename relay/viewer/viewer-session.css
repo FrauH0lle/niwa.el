@@ -345,6 +345,11 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
   #lobby-list .lobby-row { flex-wrap: wrap; }
   #lobby-list .lobby-main { flex-basis: 100%; }
 }
+/* The host overview's notices and headings line up with its project rows. */
+@media (max-width: 640px) {
+  body[data-host] #lobby-notices,
+  body[data-host] #lobby-projects { padding-inline: 16px; }
+}
 
 .lobby-preview {
   margin: 0;

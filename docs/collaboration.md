@@ -811,6 +811,32 @@ status was recorded must turn its bell off and on from an owner link.
 Writable guest subscriptions do not receive host notice pushes. The host
 stores the notice before waking devices, sends no notice text through the
 push service, and leaves the notice unread if delivery is unavailable.
+
+### Host link and Projects
+
+**Link scope** is what a link reaches: a session room, a workspace lobby,
+or the host overview. **Tier** is what its holder can do there. An owner
+link to a workspace does not let the holder start other lobbies or obtain
+their links. Invite still shares only session and workspace links.
+
+The **host link** is the owner-only link to the host overview. In Emacs,
+`M-x niwa-collaboration-host-link` starts the overview if needed and prints
+its link. Keep it private: it can start and open any workspace lobby in
+the restore list. The overview lists those projects and the owner's
+unseen notices; it never lists or starts a lobby explicitly stopped in
+Emacs. Opening a project sends its owner link only to the requesting tab.
+
+`M-x niwa-collaboration-host-start` enables the overview across restarts;
+`M-x niwa-collaboration-host-stop` disables it without revoking the link.
+`M-x niwa-collaboration-host-rotate` revokes the host link without changing
+workspace links. Rotating a workspace's links does not affect the host link.
+
+In an owner lobby, **Projects** lists the host overviews and owner lobbies
+already held by this browser at the relay. The host label distinguishes
+same-named projects on different hosts. **Rooms** is still workspace-scoped.
+If the relay refuses a stored link, the browser offers to forget it. Other
+projects are not polled. To follow an owner notice to another workspace,
+use its held lobby link, the host overview, or `M-x niwa-notices` in Emacs.
 Each wake goes through the device's own lobby, starting it without opening
 an Emacs window if it is still recorded to run. Stopped lobbies stay stopped.
 Run notices use this path instead of sending a second wake from a room.

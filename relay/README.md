@@ -113,8 +113,9 @@ republished after rename; `currentSegment` remains frame metadata.
   These instants are ISO 8601 timestamps with an offset. All tiers receive
   the listing's `timeZone` (host's IANA zone, or null when unavailable)
   for display. Only writable peers receive `name`.
-- Owner lobby listings also carry `gateway` and `threadCounts` when the
-  dispatcher is configured. `gateway` contains `state`, `rejected`, and, for
+- Only owner lobby listings carry the `host` display label. They also carry
+  `gateway` and `threadCounts` when the dispatcher is configured. `gateway`
+  contains `state`, `rejected`, and, for
   a supported heartbeat, `lastPoll` and `repositories` with `repo`,
   `lastSuccess`, `lastError`, and `rateRemaining`. `threadCounts` is a sparse
   array of this workspace's `{id, waiting, running, held}` rows (omitted IDs
@@ -122,14 +123,23 @@ republished after rename; `currentSegment` remains frame metadata.
   frame replaces both fields without replacing the schedule or session rows.
 - After a lobby listing on join or refresh, the host sends only validated
   owner peers an `owner-notices` snapshot. Its `groups` are
-  `{workspace, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`;
-  `createdAt` uses the listing's `timeZone` for display. Host-only notices
+  `{workspace, workspaceKey, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`.
+  `workspaceKey` is the live lobby's opaque workspace key, if available;
+  `createdAt` uses the snapshot's `timeZone` for display. Host-only notices
   use a null workspace and have no actions. `open-in-emacs` is a viewer hint,
   not a remote action. A sealed `notice-action` request carries `reqId`,
   `workspace`, notice `id`, cause `key` as `cause`, and `action`. The host
   checks the admitted owner and resolves the exact stored cause. Its targeted
   reply echoes `reqId` with `ok` and optional `message` or `link`, and a
-  success refreshes that peer's notice snapshot.
+  success refreshes that peer's notice snapshot. A workspace connection can
+  open notices in its own workspace only.
+- The host link uses a separate ordinary relay room, with no view or full
+  admission. Owner `hello` and `host-refresh` receive `host-overview` with
+  `host` and `projects: [{id, project, running}]`, followed by `owner-notices`.
+  Only on that room, `host-open` with `reqId` and project `id` can start or
+  open a lobby in the restore list. Its `host-open` reply, with the same
+  `reqId`, `ok` and either `link` or `message`, targets only the requester.
+  The host room also accepts notice Open for workspaces in that list.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

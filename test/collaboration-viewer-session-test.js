@@ -434,6 +434,80 @@ test('A lost peer cannot receive approval; reconnect must not leave a permanent 
                      secret: secretOf(1, 48), workspace: 'ws'}]);
 }
 
+// An owner lobby keeps its host's display label; a later listing's label
+// replaces it.
+{
+  const {controller} = build(64);
+  controller.rememberCurrent('Lobby · niwa', true, 'desktop');
+  controller.rememberCurrent('Lobby · niwa', true, 'laptop');
+  assert.deepEqual(JSON.parse(store.get('niwa-rooms')),
+                   [{room: 'here', name: 'Lobby · niwa', secret: secretOf(1, 64),
+                     workspace: 'ws', lobby: true, host: 'laptop'}]);
+}
+
+// A host link is kept outside every workspace: no Rooms sheet, room list or
+// way back lists it. Invite waits for the host to admit a room or lobby.
+{
+  const {controller, nodes} = build(64);
+  controller.setWorkspace(null);
+  controller.rememberHost('desktop');
+  assert.deepEqual(JSON.parse(store.get('niwa-rooms')),
+                   [{room: 'here', name: 'Host overview', secret: secretOf(1, 64),
+                     workspace: '', hostLink: true, host: 'desktop'}]);
+  const seeded = JSON.parse(store.get('niwa-rooms'));
+  const other = build(64, seeded, [], 'lobby');
+  other.controller.setInviteVisible(true);
+  assert.equal(other.nodes['invite-button'].hidden, false);
+  assert.deepEqual(rooms(other.nodes), []);
+  assert.deepEqual(plain(other.controller.rooms()), []);
+  assert.equal(other.controller.lobbyLink(), null);
+}
+
+// Projects: an owner tab lists the host overviews and the owner lobbies
+// this browser holds across workspaces, with their host labels; never the
+// room it stands in, a lower-tier lobby, or anything for a lower tier.
+{
+  const seed = [
+    {room: 'mine', name: 'Lobby · niwa', secret: secretOf(6, 64), workspace: 'ws',
+     lobby: true, host: 'desktop'},
+    {room: 'twin', name: 'Lobby · niwa', secret: secretOf(7, 64), workspace: 'srv-ws',
+     lobby: true, host: 'server'},
+    {room: 'guest', name: 'Lobby · theirs', secret: secretOf(8, 48), workspace: 'g-ws',
+     lobby: true},
+    {room: 'draw', name: 'draw', secret: secretOf(9, 64), workspace: 'ws'},
+    {room: 'hub', name: 'Host overview', secret: secretOf(5, 64), workspace: '',
+     hostLink: true, host: 'server'}];
+  const {controller} = build(64, seed, [], 'mine');
+  assert.deepEqual(plain(controller.projects()), [
+    {name: 'Host overview', host: 'server', hostLink: true,
+     link: `https://relay.example/#hub.${secretOf(5, 64)}`},
+    {name: 'Lobby · niwa', host: 'server', hostLink: false,
+     link: `https://relay.example/#twin.${secretOf(7, 64)}`}]);
+  // Notices of another workspace open through its held owner lobby.
+  assert.equal(controller.ownerLobby('srv-ws'), `https://relay.example/#twin.${secretOf(7, 64)}`);
+  assert.equal(controller.ownerLobby('g-ws'), null);
+  assert.equal(controller.ownerLobby(''), null);
+  assert.equal(controller.ownerLobby(undefined), null);
+  // The Rooms sheet stays this workspace's.
+  assert.deepEqual(plain(controller.rooms().map(room => room.name)), ['draw']);
+  for (const tier of [32, 48]) {
+    const guest = build(tier, seed, [], 'mine');
+    assert.deepEqual(plain(guest.controller.projects()), []);
+    assert.equal(guest.controller.ownerLobby('srv-ws'), null);
+  }
+}
+
+// A refused link can be forgotten from the page that was refused.
+{
+  const {controller} = build(64, [
+    {room: 'here', name: 'Lobby · old', secret: secretOf(1, 64), workspace: 'ws', lobby: true},
+    {room: 'keep', name: 'draw', secret: secretOf(2, 64), workspace: 'ws'}]);
+  assert.equal(controller.stored(), true);
+  controller.forgetCurrent();
+  assert.deepEqual(JSON.parse(store.get('niwa-rooms')).map(room => room.room), ['keep']);
+  assert.equal(controller.stored(), false);
+}
+
 // The lobby opens the same sheet with its own explanation.
 {
   const {controller, nodes} = build(64);

@@ -109,7 +109,8 @@
     // which replaces whatever name the room was stored under.
     // Rooms are handed out in this tab's workspace: a session requested
     // here is created in it, so nothing is kept before the host names it.
-    function rememberRoom(name, parts, renamed = false, lobby = false) {
+    // HOST is an owner listing's display label: a label, not authority.
+    function rememberRoom(name, parts, renamed = false, lobby = false, host = null) {
       if (!workspace) return;
       // A workspace has one lobby: a new one, such as after its links were
       // rotated, replaces the one kept before, whose link is dead.
@@ -120,7 +121,7 @@
       const existing = rooms.find(room => room.room === parts.roomId);
       if (!existing) {
         rooms.push({room: parts.roomId, name, secret: parts.secret, workspace,
-                    ...(lobby ? {lobby: true} : {})});
+                    ...(lobby ? {lobby: true} : {}), ...(host ? {host} : {})});
       } else if (existing.secret.length < parts.secret.length) {
         // The stronger secret wins -- it is what this browser was
         // actually handed; what a given tab may present is capped when
@@ -128,10 +129,13 @@
         existing.secret = parts.secret;
         existing.name = name;
         if (lobby) existing.lobby = true;
+        if (host) existing.host = host;
       } else if (renamed && existing.name !== name) {
         existing.name = name;
       } else if (lobby && existing.lobby !== true) {
         existing.lobby = true;
+      } else if (host && existing.host !== host) {
+        existing.host = host;
       } else if (!superseded) {
         return;
       }
@@ -141,6 +145,37 @@
     function forgetRoom(id) {
       saveRooms(stored().filter(room => room.room !== id));
       renderRooms();
+    }
+
+    // The host link belongs to no workspace, so no Rooms sheet lists it; only
+    // an owner's Projects menu offers it.
+    function rememberHost(host) {
+      if (!secret || secret.length < TIERS[2].bytes) return;
+      saveRooms([...stored().filter(room => room.room !== roomId),
+                 {room: roomId, name: 'Host overview', secret: encode(secret),
+                  workspace: '', hostLink: true, ...(host ? {host} : {})}]);
+    }
+
+    const ownerTier = room => decode(room.secret)?.length >= TIERS[2].bytes;
+
+    // For an owner tab only: the host overviews, then the owner lobbies of
+    // every workspace, except the room it stands in.
+    function projects() {
+      if (held() < TIERS[2].bytes) return [];
+      return stored().filter(room => room.room !== roomId && ownerTier(room)
+                             && (room.hostLink === true || room.lobby === true))
+        .sort((a, b) => Number(b.hostLink === true) - Number(a.hostLink === true))
+        .map(room => ({name: room.name, host: room.host, hostLink: room.hostLink === true,
+                       link: roomLink(room)}))
+        .filter(room => room.link);
+    }
+
+    // The owner link this browser holds for KEY's lobby, or null.
+    function ownerLobby(key) {
+      if (!key || held() < TIERS[2].bytes) return null;
+      const lobby = stored().find(room => room.workspace === key && room.lobby === true
+                                  && ownerTier(room));
+      return lobby ? roomLink(lobby) : null;
     }
 
     // The room a tab is standing in is kept but never listed: it is not
@@ -639,8 +674,8 @@
 
     // Kept like any other room, so the rooms this one opens can list it,
     // under the name its host currently gives it. LOBBY marks the lobby.
-    function rememberCurrent(name, lobby = false) {
-      if (secret) rememberRoom(name, {roomId, secret: encode(secret)}, true, lobby);
+    function rememberCurrent(name, lobby = false, host = null) {
+      if (secret) rememberRoom(name, {roomId, secret: encode(secret)}, true, lobby, host);
     }
 
     // The fragment is wiped from the URL on connect, so the tiers are
@@ -652,7 +687,8 @@
         ...(credentials.writeToken || []),
         ...(credentials.ownerToken || []),
       ]);
-      setInviteVisible(true);
+      // Invite waits for the host to admit a room or lobby: a host link looks
+      // like any owner link and is never offered for sharing.
       // Nothing can be rendered before this: which room is the current
       // one, and how far a link may be handed out, both come from here.
       render();
@@ -668,7 +704,10 @@
     return Object.freeze({setVisible, setInviteVisible,
                           showResult, showModels, offerRoom, fork, historyAction, historyResult,
                           useCredentials, setWorkspace, disconnected,
-                          rememberCurrent, rememberLobby, lobbyLink, rooms,
+                          rememberCurrent, rememberLobby, rememberHost, lobbyLink, rooms,
+                          projects, ownerLobby,
+                          stored: () => stored().some(room => room.room === roomId),
+                          forgetCurrent: () => forgetRoom(roomId),
                           knownLobby: () => stored().some(room => room.room === roomId && room.lobby === true),
                           hasRooms: () => elsewhere().length > 0, openRooms,
                           openNewSession: open});

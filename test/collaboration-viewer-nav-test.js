@@ -21,7 +21,8 @@ function parse(fragment) {
   return match ? {roomId: match[1]} : null;
 }
 
-function build({lobbyActive = false, lobbyLink = null, rooms = [], state = {}} = {}) {
+function build({lobbyActive = false, lobbyHost = false, lobbyLink = null, rooms = [],
+                projects = [], state = {}} = {}) {
   const ids = ['room-back', 'room-crumbs', 'agent-crumbs', 'artifact-crumbs',
                'agent-close', 'artifact-close', 'editing-close'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -52,7 +53,7 @@ function build({lobbyActive = false, lobbyLink = null, rooms = [], state = {}} =
   load('relay/viewer/viewer-nav.js', {window, document, console, sessionStorage, JSON, Math,
                                     URL, URLSearchParams});
   const lobbyCalls = [];
-  const lobby = {active: () => lobbyActive, tab: () => 'sessions',
+  const lobby = {active: () => lobbyActive, host: () => lobbyHost, tab: () => 'sessions',
                  select: name => lobbyCalls.push(name)};
   const panel = {node: new Element('section'), page: null, closed: 0};
   panel.node.hidden = true;
@@ -63,7 +64,8 @@ function build({lobbyActive = false, lobbyLink = null, rooms = [], state = {}} =
             fragment: 'here.secret', ...state},
     el: (tag, className, text) => element(document, tag, className, text),
     parse, lobby,
-    sessions: {lobbyLink: () => lobbyLink, rooms: () => rooms, hasRooms: () => rooms.length > 0},
+    sessions: {lobbyLink: () => lobbyLink, rooms: () => rooms, hasRooms: () => rooms.length > 0,
+               projects: () => projects},
     openStore: () => sheets.push('store'), openRooms: () => sheets.push('rooms'),
     panels: [{
       node: panel.node,
@@ -352,6 +354,40 @@ const shares = tab => JSON.parse(tab.get('niwa-tab-shares'));
   nav.render();
   click(nodes['room-crumbs'].children[0]);
   assert.deepEqual(menu.children.slice(1).map(textOf), ['Sessions', 'Artifacts']);
+}
+
+// Projects: an owner lobby or host overview lists the places the browser
+// holds across workspaces, each with its host's label; other tabs do not.
+{
+  const projects = [
+    {name: 'Host overview', host: 'server', hostLink: true, link: 'https://relay.example/#hub.k'},
+    {name: 'Lobby · niwa', host: 'server', hostLink: false, link: 'https://relay.example/#twin.k'},
+    {name: 'Lobby · old', hostLink: false, link: 'https://relay.example/#old.k'}];
+  const {nav, nodes, menu, calls} = build({lobbyActive: true, projects,
+                                           state: {owner: true}});
+  nav.enter('here', 'here.secret');
+  nav.render();
+  click(nodes['room-crumbs'].children[0]);
+  assert.deepEqual(menu.children.map(textOf), [
+    'Project · proj', 'Sessions', 'Artifacts', 'Files',
+    'Projects', 'Host overview · server', 'Lobby · niwa · server', 'Lobby · old']);
+  assert.equal(menu.children[6].href, 'https://relay.example/#twin.k');
+  click(menu.children[6]);
+  assert.deepEqual(calls.at(-1), ['push', {room: 'twin'}, '/']);
+  // The host overview has no project pages of its own.
+  const host = build({lobbyActive: true, lobbyHost: true, projects: projects.slice(1),
+                      state: {owner: true, project: 'server'}});
+  host.nav.render();
+  click(host.nodes['room-crumbs'].children[0]);
+  assert.deepEqual(host.menu.children.map(textOf),
+                   ['Projects', 'Lobby · niwa · server', 'Lobby · old']);
+  // Full tabs and owner session rooms show no switcher.
+  for (const options of [{lobbyActive: true, state: {owner: false}}, {state: {owner: true}}]) {
+    const other = build({...options, projects});
+    other.nav.render();
+    click(other.nodes['room-crumbs'].children[0]);
+    assert.ok(!other.menu.children.map(textOf).includes('Projects'));
+  }
 }
 
 console.log('viewer navigation passed');
