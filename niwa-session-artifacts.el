@@ -195,6 +195,7 @@
 (declare-function niwa-session-publication-logical-path-p "niwa-session-publication" (path))
 (declare-function niwa-session-publication-prune-committed "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
+(declare-function niwa-session-publication-retry-pending "niwa-session-publication" (session))
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (declare-function niwa-session-publication-uncommitted-artifact "niwa-session-publication" (session logical))
 (autoload 'niwa-session-publication-committed-p
@@ -1083,7 +1084,8 @@ the new directory when SESSION was moved, nil otherwise."
   "Return non-nil when SESSION may start durable mutation from BUFFER.
 
 A session whose working directory vanished first moves to its workspace root.
-Pending critical publication blocks every session.  A portable session
+Pending critical publication blocks every session unless its automatic
+retry, `niwa-session-publication-retry-pending', commits it.  A portable session
 also materializes its directory when necessary and must own its live lease.
 Every execution target is incarnation-fenced before mutation.  Shallow
 materialization uses SESSION's root buffer, or its durable audit parent's."
@@ -1105,7 +1107,9 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
       (when (and target
                  (niwa-session-codec-portable-authority-p session))
         (niwa-session-recovery-refresh session)))
-    (when (niwa-session-pending-publication session)
+    (when (and (niwa-session-pending-publication session)
+               (progn (require 'niwa-session-publication)
+                      (not (niwa-session-publication-retry-pending session))))
       (user-error "Session has pending publication; retry or abandon it first"))
     (let* ((target (niwa-session-execution-target session))
            (portable-p

@@ -1757,7 +1757,11 @@ previously retained staged sources as one transient local recovery, surfaces
 `Publication pending` in session status, and blocks request and mutation
 admission until `niwa-session-publication-retry` succeeds or the
 user explicitly runs
-`niwa-session-publication-abandon`.  Once the compare-and-set
+`niwa-session-publication-abandon`.  Mutation admission runs that retry itself
+for retained batches without a job or manual recovery, at most once a minute,
+so tools in the session tree recover from a transient failure instead of
+refusing until someone intervenes; the retry reproves the lease, and a
+foreign holder still refuses.  Once the compare-and-set
 succeeds, the transaction is durable even if the final `publishing` to
 `active` lease normalization fails: the client fails closed with visible lease
 loss, consumes the transaction sources, and does not create recovery or
@@ -2061,8 +2065,8 @@ save. It clears the buffer's modified flag only if its character-change tick
 still matches the frozen bytes; model output or user edits during publication
 remain modified for the next checkpoint. A definitive pre-head checkpoint
 failure retains the frozen batch as pending publication before reporting the
-save-failed cue. Further checkpoints do not blindly retry it: explicit retry
-or abandonment resolves recovery first. Retry installs the frozen candidate
+save-failed cue. Further checkpoints do not blindly retry it: retry, explicit
+or from mutation admission, or abandonment resolves recovery first. Retry installs the frozen candidate
 without repeating the failed acknowledgement. Unlike failed mailbox delivery,
 checkpoint recovery does not discard its frozen bytes. Explicit manual saves,
 cold and remote settlement, and close/exit remain synchronous and drain accepted

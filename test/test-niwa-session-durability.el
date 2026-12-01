@@ -4373,10 +4373,8 @@ holder identity is recorded by an owner lease acquired before the call."
                     (mapcar (lambda (artifact)
                               (plist-get artifact :path))
                             artifacts))))
-          (should-error
-           (niwa-session-artifacts-assert-mutation-authority session)
-           :type 'user-error)
-          (should (niwa-session-publication-retry session))
+          ;; The cause is gone, so admission's own retry commits the batch.
+          (should (niwa-session-artifacts-assert-mutation-authority session))
           (should-not (niwa-session-pending-publication session))
           (should
            (equal "terminal transcript"

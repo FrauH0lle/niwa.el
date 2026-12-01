@@ -57,7 +57,8 @@ releasing the parent path.
 
 Serialized publication uses a bounded publishing lease synchronously renewed
 before and checked after every artifact rather than target I/O from timer
-callbacks.  Pre-commit failure retains one local retry transaction.  A
+callbacks.  Pre-commit failure retains one local retry transaction, which
+mutation admission retries at most once a minute before refusing.  A
 successful head commit is terminal even if later lease normalization
 fails, avoiding republishing already committed bytes.  Expired publishing
 takeover warns that a write may still be in flight and requires confirmation
@@ -103,7 +104,7 @@ the old job without rollback or acknowledgement, as described in
 [ADR 0100](0100-portable-project-session-authority.md#2026-11-14-confirmed-takeover-replaces-the-pid-break).
 Other head changes, or an unreadable head without that validated fence, retain
 the job as pending publication for explicit retry or abandonment. Checkpoints
-retain definitive pre-head failures as frozen recovery too; later automatic
+retain definitive pre-head failures as frozen recovery too; later checkpoint
 opportunities do not retry them blindly. Their opaque checkpoint candidate
 installs only after head adoption, and their success-only finish clears a
 buffer's modified flag only if its tick still matches the captured bytes.
@@ -136,6 +137,15 @@ owns the contract; [ADR 0112](0112-debounce-observational-agent-persists.md)
 owns the gate and acknowledgement semantics.
 
 ## Decision history
+
+On 2026-12-01 an automatic checkpoint in a session with about 20 retained
+agents failed on a lapsed lease deadline and became pending publication. Every
+tool of the root and its agents then refused, including the agents that could
+have recovered, and the retry command was reachable only through the editor;
+the owner abandoned the session. Pending recovery had no automatic path, so a
+transient failure became a dead end. Mutation admission now runs the
+documented retry itself, rate-limited, as ADR 0098's automatic re-proof did
+for unsettled mutation; foreign ownership and manual recovery still refuse.
 
 Phase B of the same work moved the remaining main-thread cost of a warm-local
 transcript checkpoint out of its freeze: freeze captures native characters and

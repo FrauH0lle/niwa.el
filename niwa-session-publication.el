@@ -2576,7 +2576,8 @@ REQUIRE-COMMIT is its commit requirement."
   ;; agent callers that do not enter through the root save wrapper.
   (niwa-session-durability-with-transaction
     (niwa-session-recovery-refresh session)
-    (when (niwa-session-pending-publication session)
+    (when (and (niwa-session-pending-publication session)
+               (not (niwa-session-publication-retry-pending session)))
       (user-error "Session has pending publication; retry or abandon it first"))
     (when (and require-commit
                (niwa-session-publication-active-p session))
@@ -2679,6 +2680,35 @@ SCOPE captures diagnostic ownership before publication work starts."
           (niwa-session-publication--publish-critical-batches
            session batches))
       (niwa-session-recovery-refresh-session-buffers session))))
+
+(defconst niwa-session-publication--auto-retry-seconds 60
+  "Least interval between automatic retries of one pending publication.")
+
+(defun niwa-session-publication-retry-pending (session)
+  "Retry SESSION's retained publication on its own; non-nil when none remains.
+Mutation admission calls this so that one failed publication, such as a lease
+deadline that lapsed under load, does not refuse every tool in the session
+tree until someone runs `niwa-session-publication-retry'.  Only retained
+batches qualify, with no job, accepted work or manual recovery, and at most
+once per `niwa-session-publication--auto-retry-seconds'.  The retry reproves
+the lease, so a foreign holder still refuses; its failure is left to the
+caller's refusal, since recording the pending publication already warned."
+  (let ((pending (niwa-session-pending-publication session))
+        (now (float-time)))
+    (when (and pending
+               (plist-get pending :batches)
+               (not (plist-get pending :manual-recovery))
+               (not (niwa-session-publication-busy-p session))
+               (not (niwa-session-publication-active-p session))
+               (> (- now (or (plist-get pending :auto-retried-at) 0))
+                  niwa-session-publication--auto-retry-seconds))
+      (condition-case nil
+          (niwa-session-publication-retry session)
+        (error nil))
+      ;; A retry that fails after its reservation records a fresh plist.
+      (when-let* ((still (niwa-session-pending-publication session)))
+        (plist-put still :auto-retried-at now)))
+    (null (niwa-session-pending-publication session))))
 
 (cl-defun niwa-session-publication-abandon (&optional session &aux scope)
   "Explicitly discard SESSION's pending local recovery material.

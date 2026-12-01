@@ -2296,5 +2296,79 @@ read the target clock again; assert the head outcome."
   :doc "a synchronous recommit whose own deadline lapses fails closed"
   (should (= 2 (car (test-niwa-publication-async--lapsed-sync t)))))
 
+(defun test-niwa-publication-async--pending (session buffer)
+  "Leave SESSION with a retained checkpoint from BUFFER as pending publication."
+  (let ((reserve (symbol-function
+                  'niwa-session-durability-reserve-publication-lease-async))
+        acknowledgements)
+    (cl-letf (((symbol-function
+                'niwa-session-durability-reserve-publication-lease-async)
+               (lambda (owner callback)
+                 (funcall reserve owner
+                          (lambda (_success _error)
+                            (funcall callback nil '(error "Injected refusal")))))))
+      (niwa-session-publication-submit
+       session
+       (lambda ()
+         (test-niwa-publication-async--transcript-artifacts
+          session buffer "segment-9.chat.org" "retained transcript"))
+       (lambda (ok error) (push (list ok error) acknowledgements))
+       nil t)
+      (test-niwa-publication-async--wait (lambda () acknowledgements)))
+    (should (niwa-session-pending-publication session))))
+
+(niwa-deftest niwa-session-publication-retry-pending (:quiet t)
+  ,test
+  (test)
+  :doc "mutation admission commits a retained publication instead of refusing"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((head (plist-get (niwa-session-publication session) :head)))
+       (test-niwa-publication-async--pending session buffer)
+       (should (niwa-session-artifacts-assert-mutation-authority session buffer))
+       (should-not (niwa-session-pending-publication session))
+       (should-not (equal head (plist-get (niwa-session-publication session) :head)))
+       (should (niwa-session-artifacts-artifact-present-p
+                session "segment-9.chat.org" t)))))
+  :doc "a synchronous publication commits a retained one first"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (test-niwa-publication-async--pending session buffer)
+     (niwa-session-publication-publish
+      session (list (list :path (file-name-concat (niwa-session-save-path session)
+                                                  "notes/after.txt")
+                          :content "after")))
+     (should-not (niwa-session-pending-publication session))
+     (should (niwa-session-artifacts-artifact-present-p
+              session "segment-9.chat.org" t))))
+  :doc "a foreign holder still refuses, and the retry waits for its interval"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((directory (niwa-session-save-path session))
+           (retry (symbol-function 'niwa-session-publication-retry))
+           (retries 0))
+       (test-niwa-publication-async--pending session buffer)
+       (let* ((lease (niwa-session-lease session))
+              (niwa-session-durability--client-id (make-string 64 ?b)))
+         (niwa-session-durability--write-plist
+          (niwa-session-durability-record-generation-path
+           (niwa-session-durability--lease-path directory)
+           (plist-get lease :generation))
+          (niwa-session-durability-lease-record
+           "*thief*" (plist-get lease :generation) 'active
+           (plist-get lease :publication-head) nil
+           (plist-get lease :renewed-at))))
+       (cl-letf (((symbol-function 'niwa-session-publication-retry)
+                  (lambda (&rest arguments)
+                    (cl-incf retries)
+                    (apply retry arguments))))
+         (dotimes (_ 2)
+           (should-error (niwa-session-artifacts-assert-mutation-authority
+                          session buffer)
+                         :type 'user-error)))
+       (should (= 1 retries))
+       (should (niwa-session-pending-publication session))
+       (niwa-session-publication-clear-transient session)))))
+
 (provide 'test-niwa-session-publication-async)
 ;;; test-niwa-session-publication-async.el ends here
