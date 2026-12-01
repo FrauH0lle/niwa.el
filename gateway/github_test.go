@@ -280,6 +280,140 @@ func TestGitHubConditionalPaginationRequiresEveryPage(t *testing.T) {
 	}
 }
 
+func TestGitHubPreservesInvalidCheckpoint(t *testing.T) {
+	for _, checkpoint := range []string{
+		``, `null`, `[]`, `{"open_pulls":null}`, `{"open_pulls":[0]}`, `{"open_pulls":[31,31]}`,
+		`{"open_pulls":[31],"pull_ci":{"32":{}}}`, `{"open_pulls":[31],"pull_ci":{"31":null}}`,
+		`{"comments_through":"0001-01-01T00:00:00Z"}`, `{"open_pull":[31]}`,
+	} {
+		t.Run("checkpoint="+checkpoint, func(t *testing.T) {
+			inbox, _, config := testConfig(t, testRepo)
+			g := githubGateway(t, config, func(w http.ResponseWriter, _ *http.Request) {
+				t.Error("requested GitHub with an invalid checkpoint")
+				fmt.Fprint(w, "[]")
+			}, func() time.Time { return testTime })
+			path := g.statePath("checkpoints.json")
+			var saved *string
+			if checkpoint != "" {
+				saved = &checkpoint
+			}
+			original, err := json.Marshal(map[string]*string{testRepo: saved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			runGitHubCycle(t, g)
+			noGitHubEntry(t, inbox)
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+				t.Fatalf("invalid checkpoint changed: %s (%v)", got, err)
+			}
+			if !strings.Contains(g.heartbeat.Repositories[testRepo].LastError, "checkpoint") {
+				t.Fatal("heartbeat did not explain the invalid checkpoint")
+			}
+		})
+	}
+}
+
+func TestGitHubPreservesCheckpointOnPaginationGap(t *testing.T) {
+	inbox, _, config := testConfig(t, testRepo)
+	var phase atomic.Int32
+	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testPulls:
+			if r.URL.Query().Has("page") {
+				t.Error("followed a nonconsecutive page link")
+				fmt.Fprint(w, "[]")
+				return
+			}
+			title := "Original"
+			if phase.Load() == 1 {
+				title = "Partial update"
+				w.Header().Set("Link", `<?page=3>; rel="next"`)
+			}
+			fmt.Fprint(w, "["+pullJSON("open", title, "", "")+"]")
+		default:
+			t.Errorf("unexpected endpoint: %s", r.URL.Path)
+		}
+	}, func() time.Time { return testTime.Add(time.Duration(phase.Load()) * time.Minute) })
+	runGitHubCycle(t, g)
+	takeEntry(t, inbox)
+	path := g.statePath("checkpoints.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase.Store(1)
+	runGitHubCycle(t, g)
+	noGitHubEntry(t, inbox)
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("incomplete poll changed checkpoint: %s (%v)", got, err)
+	}
+}
+
+func TestGitHubPreservesCheckpointOnPollRequestLimit(t *testing.T) {
+	inbox, _, config := testConfig(t, testRepo)
+	var phase, calls atomic.Int32
+	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != testPulls {
+			t.Errorf("unexpected endpoint: %s", r.URL.Path)
+			return
+		}
+		if phase.Load() == 0 {
+			fmt.Fprint(w, "["+pullJSON("open", "Original", "", "")+"]")
+			return
+		}
+		page := calls.Add(1)
+		if page <= githubMaxPollRequests {
+			w.Header().Set("Link", fmt.Sprintf(`<?page=%d>; rel="next"`, page+1))
+		}
+		fmt.Fprintf(w, `[{"number":%d,"state":"open","body":"irrelevant text","user":{"id":2}}]`, 31+page)
+	}, func() time.Time { return testTime.Add(time.Duration(phase.Load()) * time.Minute) })
+	runGitHubCycle(t, g)
+	takeEntry(t, inbox)
+	path := g.statePath("checkpoints.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase.Store(1)
+	runGitHubCycle(t, g)
+	if got := calls.Load(); got != githubMaxPollRequests {
+		t.Fatalf("wanted exactly %d requests, got %d", githubMaxPollRequests, got)
+	}
+	noGitHubEntry(t, inbox)
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("over-budget poll changed checkpoint: %s (%v)", got, err)
+	}
+	if g.heartbeat.Repositories[testRepo].LastError != errGitHubPollLimit.Error() {
+		t.Fatal("heartbeat did not explain the exhausted scan budget")
+	}
+}
+
+func TestGitHubCachedPagesCountAgainstPollByteBudget(t *testing.T) {
+	_, _, config := testConfig(t, testRepo)
+	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" {
+			w.Header().Set("Link", `<?page=2>; rel="next"`)
+		}
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"cached"`)
+		fmt.Fprint(w, "[]")
+	}, func() time.Time { return testTime })
+	s := g.source.(*githubSource)
+	for _, budget := range []int{4, 3} {
+		s.requestsLeft, s.bytesLeft = 2, budget
+		_, err := githubList[githubPull](context.Background(), s, testPulls, url.Values{"per_page": {"100"}})
+		if (budget == 4 && err != nil) || (budget == 3 && err != errGitHubPollLimit) {
+			t.Fatalf("byte budget %d returned %v", budget, err)
+		}
+	}
+}
+
 func TestGitHubRateSignalsPaceTheNextRepository(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

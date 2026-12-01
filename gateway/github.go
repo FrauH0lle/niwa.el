@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,11 @@ import (
 const githubAPI = "https://api.github.com"
 const dependabotID = 49699333
 
+const (
+	githubMaxPollRequests = 1000
+	githubMaxPollBytes    = 128 << 20
+)
+
 // The gateway polls repositories serially, sharing one cache and request deadline.
 type githubSource struct {
 	http          *http.Client
@@ -26,6 +32,8 @@ type githubSource struct {
 	notBefore     time.Time
 	backoff       time.Duration
 	rateRemaining *int
+	requestsLeft  int
+	bytesLeft     int
 }
 
 type githubPage struct {
@@ -48,6 +56,9 @@ func newGitHub(token string, now func() time.Time) *githubSource {
 
 var errGitHubNotFound = errors.New("GitHub object unavailable")
 var errGitHubUnprocessable = errors.New("GitHub could not process request")
+var errGitHubPollLimit = errors.New("GitHub repository scan exceeded its request or response byte limit")
+var errGitHubCheckpoint = errors.New("invalid GitHub checkpoint")
+var errGitHubPagination = errors.New("invalid GitHub pagination link")
 
 func secondsHeader(value string) time.Duration {
 	n, err := strconv.ParseUint(value, 10, 32)
@@ -87,6 +98,10 @@ func (s *githubSource) pace(resp *http.Response) {
 }
 
 func (s *githubSource) get(ctx context.Context, endpoint string, out any) (string, error) {
+	if s.requestsLeft == 0 || s.bytesLeft == 0 {
+		return "", errGitHubPollLimit
+	}
+	s.requestsLeft--
 	if delay := s.notBefore.Sub(s.now()); delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -120,6 +135,10 @@ func (s *githubSource) get(ctx context.Context, endpoint string, out any) (strin
 	case http.StatusUnprocessableEntity:
 		return "", errGitHubUnprocessable
 	case http.StatusNotModified:
+		if len(cached.body) > s.bytesLeft {
+			return "", errGitHubPollLimit
+		}
+		s.bytesLeft -= len(cached.body)
 		if !found || json.Unmarshal(cached.body, out) != nil {
 			return "", errors.New("GitHub returned 304 without a usable cached response")
 		}
@@ -129,7 +148,11 @@ func (s *githubSource) get(ctx context.Context, endpoint string, out any) (strin
 		return "", errors.New("GitHub returned an unexpected status")
 	}
 	const limit = 32 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(min(limit, s.bytesLeft))+1))
+	if len(data) > s.bytesLeft {
+		return "", errGitHubPollLimit
+	}
+	s.bytesLeft -= len(data)
 	if err != nil || len(data) > limit || json.Unmarshal(data, out) != nil {
 		return "", errors.New("invalid GitHub response")
 	}
@@ -156,7 +179,7 @@ func nextGitHubPage(endpoint, links string, current int) (int, error) {
 	if links == "" {
 		return 0, nil
 	}
-	invalid := errors.New("invalid GitHub pagination link")
+	invalid := errGitHubPagination
 	base, _ := url.Parse(githubAPI + endpoint)
 	var next int
 	for _, link := range strings.Split(links, ",") {
@@ -187,7 +210,7 @@ func nextGitHubPage(endpoint, links string, current int) (int, error) {
 			if err != nil || len(query["page"]) != 1 {
 				return 0, invalid
 			}
-			if next, err = strconv.Atoi(query.Get("page")); err != nil || next <= current {
+			if next, err = strconv.Atoi(query.Get("page")); err != nil || next != current+1 {
 				return 0, invalid
 			}
 		}
@@ -197,6 +220,17 @@ func nextGitHubPage(endpoint, links string, current int) (int, error) {
 
 func githubList[T any](ctx context.Context, s *githubSource, endpoint string, query url.Values, envelope ...string) ([]T, error) {
 	var items []T
+	err := githubPages(ctx, s, endpoint, query, func(part []T) error {
+		items = append(items, part...)
+		return nil
+	}, envelope...)
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func githubPages[T any](ctx context.Context, s *githubSource, endpoint string, query url.Values, visit func([]T) error, envelope ...string) error {
 	for page := 1; page != 0; {
 		var part []T
 		var fields map[string]json.RawMessage
@@ -207,24 +241,26 @@ func githubList[T any](ctx context.Context, s *githubSource, endpoint string, qu
 		links, err := s.get(ctx, endpoint+"?"+query.Encode(), out)
 		if err != nil {
 			if page != 1 && errors.Is(err, errGitHubNotFound) {
-				return nil, errors.New("incomplete GitHub list")
+				return errors.New("incomplete GitHub list")
 			}
-			return nil, err
+			return err
 		}
 		if len(envelope) > 0 && json.Unmarshal(fields[envelope[0]], &part) != nil {
-			return nil, errors.New("invalid GitHub list envelope")
+			return errors.New("invalid GitHub list envelope")
 		}
 		if part == nil {
-			return nil, errors.New("incomplete GitHub list")
+			return errors.New("incomplete GitHub list")
 		}
-		items = append(items, part...)
+		if err := visit(part); err != nil {
+			return err
+		}
 		page, err = nextGitHubPage(endpoint, links, page)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		query.Set("page", strconv.Itoa(page))
 	}
-	return items, nil
+	return nil
 }
 
 type githubPull struct {
@@ -261,34 +297,68 @@ type githubCheckpoint struct {
 	CommentsThrough *time.Time             `json:"comments_through,omitempty"`
 }
 
-func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
-	defer func() { batch.RateRemaining = s.rateRemaining }()
-	var prior, next githubCheckpoint
-	if checkpoint != "" && json.Unmarshal([]byte(checkpoint), &prior) != nil {
-		return Batch{}, errors.New("invalid GitHub checkpoint")
+func readGitHubCheckpoint(checkpoint string) (githubCheckpoint, map[int64]bool, error) {
+	var prior githubCheckpoint
+	if checkpoint != "" {
+		data := []byte(checkpoint)
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(data, &fields) != nil || fields == nil || json.Unmarshal(data, &prior) != nil {
+			return prior, nil, errGitHubCheckpoint
+		}
+		for key, value := range fields {
+			if (key != "open_pulls" && key != "pull_ci" && key != "comments_through") || bytes.Equal(value, []byte("null")) {
+				return prior, nil, errGitHubCheckpoint
+			}
+		}
 	}
-	next.PullCI = make(map[int64]githubPullCI)
 	previous := make(map[int64]bool, len(prior.OpenPulls))
 	for _, number := range prior.OpenPulls {
+		if number <= 0 || previous[number] {
+			return prior, nil, errGitHubCheckpoint
+		}
 		previous[number] = true
 	}
-	endpoint := "/repos/" + repo + "/pulls"
-	pulls, err := githubList[githubPull](ctx, s, endpoint, url.Values{"per_page": {"100"}, "state": {"open"}})
+	for number, ci := range prior.PullCI {
+		if !previous[number] || !validDigest(ci.PRHash) ||
+			!(ci.Base.SHA == "unknown" || validGitHubSHA(ci.Base.SHA)) || !ci.Head.validFinals() || !ci.Base.validFinals() {
+			return prior, nil, errGitHubCheckpoint
+		}
+	}
+	if prior.CommentsThrough != nil && prior.CommentsThrough.IsZero() {
+		return prior, nil, errGitHubCheckpoint
+	}
+	return prior, previous, nil
+}
+
+func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
+	defer func() { batch.RateRemaining = s.rateRemaining }()
+	prior, previous, err := readGitHubCheckpoint(checkpoint)
 	if err != nil {
 		return Batch{}, err
 	}
-	seen := make(map[int64]bool, len(pulls))
-	for _, pr := range pulls {
-		if pr.Number <= 0 || pr.State != "open" || seen[pr.Number] {
-			return Batch{}, errors.New("invalid open pull list")
-		}
-		seen[pr.Number] = true
-		if pr.User == nil || pr.User.ID != dependabotID {
-			if previous[pr.Number] {
+	s.requestsLeft, s.bytesLeft = githubMaxPollRequests, githubMaxPollBytes
+	next := githubCheckpoint{PullCI: make(map[int64]githubPullCI)}
+	endpoint := "/repos/" + repo + "/pulls"
+	seen := make(map[int64]bool)
+	var pulls []githubPull
+	err = githubPages(ctx, s, endpoint, url.Values{"per_page": {"100"}, "state": {"open"}}, func(page []githubPull) error {
+		for _, pr := range page {
+			if pr.Number <= 0 || pr.State != "open" || seen[pr.Number] {
+				return errors.New("invalid open pull list")
+			}
+			seen[pr.Number] = true
+			if pr.User != nil && pr.User.ID == dependabotID {
+				pulls = append(pulls, pr)
+			} else if previous[pr.Number] {
 				next.keepPull(pr.Number, prior)
 			}
-			continue
 		}
+		return nil
+	})
+	if err != nil {
+		return Batch{}, err
+	}
+	for _, pr := range pulls {
 		kind := "pr_opened"
 		if previous[pr.Number] {
 			kind = "pr_updated"

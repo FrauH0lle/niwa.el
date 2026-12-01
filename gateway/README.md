@@ -119,7 +119,10 @@ commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
 After the ledger commit, recovery finishes the checkpoint without republishing.
 Each repository advances independently, only after its whole scan succeeds.
-An incomplete poll publishes no entries for that repository.
+An incomplete poll publishes no entries for that repository. Pagination must
+be consecutive; each repository poll is limited to 1,000 requests and
+128 MiB of decoded response bodies, including bodies reused after a 304.
+An invalid repository checkpoint is kept for diagnosis, not reset.
 An invalid ledger or staged batch stops polling and is left in place for
 diagnosis. Do not delete these files to clear an error: that can lose change
 history and lead to duplicate entries.

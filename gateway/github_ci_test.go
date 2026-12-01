@@ -154,6 +154,44 @@ func TestGitHubPublishesFinalCIButNotPendingReruns(t *testing.T) {
 	}
 }
 
+func TestGitHubReportsLatestCompletedCIAlongsideNewerPendingRun(t *testing.T) {
+	inbox, _, config := testConfig(t, testRepo)
+	var phase atomic.Int32
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		step := phase.Load()
+		switch r.URL.Path {
+		case testPulls:
+			fmt.Fprint(w, "["+pullJSON("open", fmt.Sprintf("Bump %d", step), "", "abc")+"]")
+		case testGitHubRepo + "/compare/master...abc":
+			fmt.Fprint(w, `{"behind_by":1,"merge_base_commit":{"sha":"aaa"}}`)
+		case testGitHubRepo + "/actions/runs":
+			fmt.Fprint(w, `{"workflow_runs":[{"id":11,"workflow_id":90,"run_number":1,"status":"completed","conclusion":"success"},`)
+			if step == 0 {
+				fmt.Fprint(w, `{"id":12,"workflow_id":90,"run_number":2,"run_attempt":1,"status":"completed","conclusion":"failure"},
+				{"id":13,"workflow_id":90,"run_number":3,"status":"queued"}]}`)
+			} else {
+				fmt.Fprint(w, `{"id":12,"workflow_id":90,"run_number":2,"run_attempt":2,"status":"queued"}]}`)
+			}
+		case testGitHubRepo + "/actions/runs/12/attempts/1/jobs":
+			fmt.Fprint(w, `{"jobs":[{"name":"unit","conclusion":"failure"}]}`)
+		default:
+			t.Errorf("unexpected endpoint: %s", r.URL.Path)
+		}
+	}
+	for _, kinds := range [][]string{{"pr_opened", "check_failed"}, {"pr_updated"}} {
+		g := githubGateway(t, config, handler, func() time.Time { return testTime.Add(time.Duration(phase.Load()) * time.Minute) })
+		runGitHubCycle(t, g)
+		_, data := takeEntry(t, inbox)
+		var got entry
+		if json.Unmarshal(data, &got) != nil || !slices.Equal(got.Kinds, kinds) ||
+			got.Snapshot.CIConclusion != "failure" || got.Snapshot.MergeBaseCI != "failure" ||
+			!slices.Equal(got.Snapshot.FailingJobs, []string{"unit"}) || !slices.Equal(got.Context.PendingChecks, []string{"queued"}) {
+			t.Fatalf("expected latest completed failure and queued context: %s", data)
+		}
+		phase.Add(1)
+	}
+}
+
 func TestGitHubRetriesIncompleteActionsLists(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	const runs = testGitHubRepo + "/actions/runs"

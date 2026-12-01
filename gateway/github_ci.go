@@ -52,6 +52,18 @@ func (c githubCommitCI) conclusion() string {
 	return "unknown"
 }
 
+func (c githubCommitCI) validFinals() bool {
+	for key, final := range c.Finals {
+		id, event, ok := strings.Cut(key, ":")
+		workflow, err := strconv.ParseInt(id, 10, 64)
+		if !ok || err != nil || workflow <= 0 || len(event) > 64 || !validGitHubSHA(c.SHA) ||
+			final.ID <= 0 || final.Attempt < 0 || !slices.Contains(githubConclusions, final.Conclusion) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *githubSource) pullFacts(ctx context.Context, endpoint string, ob *Observation, prior githubPullCI) (githubPullCI, error) {
 	if err := s.baseFacts(ctx, endpoint, ob); err != nil {
 		return githubPullCI{}, err
@@ -121,32 +133,40 @@ func (s *githubSource) commitCI(ctx context.Context, endpoint, sha, branch strin
 	if err != nil {
 		return next, nil, err
 	}
+	newer := func(r, old run) bool {
+		return r.Number > old.Number || (r.Number == old.Number &&
+			(r.ID > old.ID || (r.ID == old.ID && r.Attempt > old.Attempt)))
+	}
 	latest := make(map[string]run)
+	completed := make(map[string]run)
 	for _, r := range runs {
-		if r.ID <= 0 || r.WorkflowID <= 0 || len(r.Event) > 64 {
+		if r.ID <= 0 || r.WorkflowID <= 0 || r.Number < 0 || r.Attempt < 0 || len(r.Event) > 64 {
 			return next, nil, errors.New("invalid GitHub workflow run")
 		}
 		key := strconv.FormatInt(r.WorkflowID, 10) + ":" + r.Event
-		old := latest[key]
-		if r.Number > old.Number || (r.Number == old.Number && r.ID > old.ID) {
+		if newer(r, latest[key]) {
 			latest[key] = r
+		}
+		if r.Status == "completed" && slices.Contains(githubConclusions, r.Conclusion) && newer(r, completed[key]) {
+			completed[key] = r
 		}
 	}
 	if sha != prior.SHA || branch != prior.Branch {
 		prior.Finals = nil
 	}
-	next.Finals = make(map[string]githubFinal)
+	next.Finals = make(map[string]githubFinal, len(completed))
+	for key, r := range completed {
+		r.githubFinal.Attempt = r.Attempt
+		next.Finals[key] = r.githubFinal
+	}
 	var pending []string
 	for key, r := range latest {
-		if r.Status == "completed" && slices.Contains(githubConclusions, r.Conclusion) {
-			r.githubFinal.Attempt = r.Attempt
-			next.Finals[key] = r.githubFinal
-		}
 		switch r.Status {
 		case "queued", "in_progress", "requested", "waiting", "pending":
 			pending = append(pending, r.Status)
-			// Starting a rerun doesn't undo the last completed result.
-			if final, ok := prior.Finals[key]; ok {
+			// A rerun can replace its completed attempt in the API response.
+			final, fresh := prior.Finals[key], next.Finals[key]
+			if final.ID > fresh.ID || (final.ID == fresh.ID && final.Attempt > fresh.Attempt) {
 				next.Finals[key] = final
 			}
 		}

@@ -2,12 +2,31 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestEntryLimitsContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "contract", "entry-limits-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var limits struct {
+		EntryBytes        int `json:"entry_bytes"`
+		ListItems         int `json:"list_items"`
+		SnapshotTextBytes int `json:"snapshot_text_bytes"`
+	}
+	if err := json.Unmarshal(data, &limits); err != nil {
+		t.Fatal(err)
+	}
+	if limits.EntryBytes != maxEntryBytes || limits.ListItems != maxEntryItems || limits.SnapshotTextBytes != maxSnapshotText {
+		t.Fatalf("shared limits differ from gateway limits: %+v", limits)
+	}
+}
 
 func TestOversizedMetadataRejectsPublicationBeforeStaging(t *testing.T) {
 	for name, oversize := range map[string]func(*Observation){

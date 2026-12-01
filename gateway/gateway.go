@@ -126,7 +126,7 @@ func (g *gateway) cycle(ctx context.Context) error {
 }
 
 func (g *gateway) scan(ctx context.Context, l *ledger) error {
-	checkpoints := make(map[string]string)
+	checkpoints := make(map[string]*string)
 	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
 		return errors.New("cannot read scan checkpoints")
 	}
@@ -145,8 +145,17 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		batch, err := g.source.Poll(ctx, repo, checkpoints[repo])
 		status := g.heartbeat.Repositories[repo]
+		var checkpoint string
+		if saved, exists := checkpoints[repo]; exists {
+			if saved == nil {
+				status.LastError = "invalid repository checkpoint"
+				g.heartbeat.Repositories[repo] = status
+				continue
+			}
+			checkpoint = *saved
+		}
+		batch, err := g.source.Poll(ctx, repo, checkpoint)
 		if batch.RateRemaining != nil {
 			rate := *batch.RateRemaining
 			status.RateRemaining = &rate
@@ -154,8 +163,11 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		status.LastError = ""
 		if err != nil {
 			status.LastError = "repository poll failed"
-			if errors.Is(err, errGitHubNotFound) {
+			switch {
+			case errors.Is(err, errGitHubNotFound):
 				status.LastError = "repository unavailable: no access or gone"
+			case err == errGitHubCheckpoint || err == errGitHubPagination || err == errGitHubPollLimit:
+				status.LastError = err.Error()
 			}
 			g.heartbeat.Repositories[repo] = status
 			continue
@@ -276,7 +288,7 @@ func (g *gateway) validatePending(l *ledger, pending pendingBatch) error {
 	return nil
 }
 
-func (g *gateway) finishBatch(l *ledger, checkpoints map[string]string, pending pendingBatch) error {
+func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending pendingBatch) error {
 	// Retain the exact batch until both commits finish, even if a consumer claims it.
 	if at := pending.Changes[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
 		for _, change := range pending.Changes {
@@ -301,9 +313,9 @@ func (g *gateway) finishBatch(l *ledger, checkpoints map[string]string, pending 
 	return nil
 }
 
-func (g *gateway) commitCheckpoint(checkpoints map[string]string, repo, checkpoint string) error {
-	if checkpoints[repo] != checkpoint {
-		checkpoints[repo] = checkpoint
+func (g *gateway) commitCheckpoint(checkpoints map[string]*string, repo, checkpoint string) error {
+	if saved := checkpoints[repo]; saved == nil || *saved != checkpoint {
+		checkpoints[repo] = &checkpoint
 		if writeJSON(g.statePath(""), g.statePath("checkpoints.json"), checkpoints) != nil {
 			return errors.New("cannot commit scan checkpoints")
 		}
