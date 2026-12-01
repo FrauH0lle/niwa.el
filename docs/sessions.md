@@ -1761,23 +1761,34 @@ user explicitly runs
 for retained batches without a job or manual recovery, at most once a minute,
 never nested in a running retry and not while the transport is busy, so tools
 in the session tree recover from a transient failure instead of refusing
-until someone intervenes.  Admission also refuses while any retry drains,
-since the retry clears the pending record first.  Every retry, explicit or
-automatic, requires the execution target's incarnation acknowledged before
-the failure: a probe without that baseline proves nothing.  Replaying onto a
-replaced target is a separate request, `niwa-session-publication-retry` with
-a prefix argument.  The retry reproves the lease, so a foreign holder still
-refuses, and then reconciles the target head.  Each transaction records its
-candidate head before the compare-and-set, so a head that landed without
-local adoption, for example after a quit, is adopted and its batches
-consumed rather than republished; the session's own prior head replays; any
-other head refuses.  A quit or error inside a drain retains exactly the
-batches no committed marker covers.  One retained transaction warns once
-per cause.  Once the compare-and-set
+until someone intervenes.  A retry takes one recovery claim before anything
+that can yield; while it is held, mutation admission, direct publication and
+every other retry refuse, since the retry clears the pending record before it
+drains.  Every retry, explicit or automatic, and before an unresolved
+asynchronous job can release queued work, requires the execution target's
+incarnation acknowledged before the failure: a probe without that baseline
+proves nothing.  Replaying onto a replaced target is a separate request,
+`niwa-session-publication-retry` with a prefix argument.  The retry then
+renews the lease and observes the target lease head once, binding what it
+saw, so a client whose lease was taken over stops reporting ownership.  That
+one observation decides.  Each transaction records its candidate head before
+the compare-and-set, so a head that landed without local adoption, for
+example after a quit, is adopted and its batches consumed rather than
+republished, owned or not: committed bytes grant no mutation authority.  The
+remaining batches replay only over the session's own prior head while the
+observed lease is this client's, and the reservation's renewal is a
+compare-and-set on that observed generation; any other head refuses.
+Cleanup keys on each batch's committed mark, never on a changed head, so a
+quit or error anywhere in a recovery retains exactly the batches no committed
+marker covers.  Each retained batch warns once per cause, however often
+causes alternate, and an asynchronous checkpoint's acknowledgement receives
+the already reported pending refusal, so auto-save keeps its failure mark
+without warning again.  Once the compare-and-set
 succeeds, the transaction is durable even if the final `publishing` to
 `active` lease normalization fails: the client fails closed with visible lease
 loss, consumes the transaction sources, and does not create recovery or
-republish the committed bytes.  Normal session-buffer closure and Emacs exit
+republish the committed bytes; batches staged after it stay pending.  Normal
+session-buffer closure and Emacs exit
 are refused while recovery is pending, so releasing a lease cannot silently
 turn the only local recovery into an unreachable temporary directory.
 If publication is queued reentrantly while a live publisher is being released,

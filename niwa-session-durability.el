@@ -2841,6 +2841,23 @@ an uncertain commit: nothing is rolled back from a head this has not read."
                      job context report))))))
          (funcall (car job) nil '(error "Session has no save path")))))))
 
+(defun niwa-session-durability-observe-publication-head (session)
+  "Observe SESSION's authoritative lease head synchronously.
+Return the plist `niwa-session-durability-observe-publication-head-async'
+reports.  The head is read before the clock, so `:owned' cannot outlive the
+record it judges.  The lease binding is not changed."
+  (let* ((remote-file-name-inhibit-cache t)
+         (directory (niwa-session-durability--lease-path
+                     (or (niwa-session-save-path session)
+                         (error "Session has no save path"))))
+         (head (niwa-session-durability-lease-head directory))
+         (now (niwa-session-durability-target-time directory)))
+    (list :lease head
+          :publication-head (plist-get head :publication-head)
+          :now now
+          :owned (niwa-session-durability--owned-lease-record-p
+                  head directory now))))
+
 (defun niwa-session-durability-bind-observed-lease (session observed)
   "Bind the head OBSERVED by the publication-head observation to SESSION.
 Return the state bound: `owned' when it is this client's live authority,
