@@ -102,9 +102,11 @@ republished after rename; `currentSegment` remains frame metadata.
   Its `workspace` must match the welcome; `records` contains `{due, short,
   time}` for active jobs, plus `name` for writable links. A reply must carry
   the current socket nonce. Loss of either connection discards that snapshot.
-- The ordinary `lobby` listing includes `schedules` with `id`, `timing`
-  (a cadence label), `status`, and optional `lastOutcome` and `expiresAt`.
-  A one-time row carries `onceAt`; a repeating row can carry `nextRun`.
+- The ordinary `lobby` listing includes `schedules` with `id`, `status`,
+  and optional `lastOutcome` and `expiresAt`. A timed row carries `timing`
+  (a cadence label); one-time rows carry `onceAt`, and repeating rows can
+  carry `nextRun`. An event row carries `eventTrigger` (a public trigger label)
+  instead of `timing` and has neither `onceAt` nor `nextRun`.
   These instants are ISO 8601 timestamps with an offset. All tiers receive
   the listing's `timeZone` (host's IANA zone, or null when unavailable)
   for display. Only writable peers receive `name`.
