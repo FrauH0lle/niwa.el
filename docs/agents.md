@@ -590,6 +590,15 @@ opening tag carries `schedule_id`, `scheduled_at`, `fired_at` and, when late,
 like the records above, and its wake mark is likewise runtime-only. Only the
 root owns wake-ups; a child agent asks the root to schedule one.
 
+Code can queue an external inbox entry in a saved gptel session before its
+first turn with `niwa-agent-control-enqueue-event`. This durable `EVENT` mail
+does not start a turn. In the next request it follows the actual prompt as a
+separate mailbox block marked untrusted, with source, thread, entry ID and
+author facts. The caller supplies snapshot text of at most 64 KiB in UTF-8;
+markup from the entry is escaped. In the transcript, the external event notice
+expands to show the provenance and snapshot, not a user turn. Delivery uses
+the same receipt-based deduplication as other mail.
+
 ## Review and verify commands
 
 `niwa-review` / `/review` and `niwa-verify` / `/verify` run

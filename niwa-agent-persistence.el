@@ -52,6 +52,25 @@
 ;;
 ;;; Sidecar codec
 
+(defun niwa-agent-persistence-event-p (meta snapshot)
+  "Return non-nil if META and SNAPSHOT are valid external event data."
+  (and (proper-list-p meta)
+       (cl-every (lambda (key)
+                   (let ((value (plist-get meta key)))
+                     (and (stringp value) (not (string-empty-p value)))))
+                 '(:source :thread :entry-id))
+       (let ((author (plist-get meta :author)))
+         (and (proper-list-p author)
+              (cl-evenp (length author))
+              (cl-loop for (key value) on author by #'cddr
+                       always (pcase key
+                                (:id (or (stringp value) (integerp value)))
+                                ((or :login :type :association) (stringp value))
+                                (:edited (booleanp value))))))
+       (stringp snapshot)
+       (<= (length snapshot) 65536)
+       (<= (string-bytes (encode-coding-string snapshot 'utf-8-unix)) 65536)))
+
 (defun niwa-agent-persistence-sanitize-mailbox (raw recipient)
   "Return canonical unread records from reverse-order queue RAW for RECIPIENT.
 
@@ -75,11 +94,13 @@ fields such as a record's wake mark are not part of the canonical form."
      for timestamp = (and type (plist-get entry :timestamp))
      when
      (and (stringp id) (not (string-empty-p id))
-          (memq type '(EXECUTION MAIL MONITOR MONITOR_TERMINAL RESULT USER WAKE_UP))
+          (memq type '(EVENT EXECUTION MAIL MONITOR MONITOR_TERMINAL RESULT USER WAKE_UP))
           (equal target recipient)
           (stringp payload)
           (timestamp-p timestamp)
           (pcase type
+            ('EVENT (and (equal sender "/root") (equal recipient "/root")
+                         (niwa-agent-persistence-event-p (plist-get entry :meta) payload)))
             ('USER (and (equal sender "user") (equal recipient "/root")))
             ('WAKE_UP (and (equal sender "/root") (equal recipient "/root")))
             ((or 'MONITOR 'MONITOR_TERMINAL)

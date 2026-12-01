@@ -156,6 +156,7 @@ whether a record is a terminal event."
             (format "Monitor event: %s · %s"
                     (car (split-string (string-trim body) "\n"))
                     (or description "monitor")))
+           ((equal type "EVENT") "External event: untrusted source text")
            ((equal type "MONITOR_TERMINAL")
             (let ((count (niwa-view--mail-attribute open-tag "event_count")))
               (format "Monitor \"%s\" %s%s" (or description "monitor") verb
@@ -433,7 +434,7 @@ classify through this function."
   (cond
    ((eq kind 'agent-result) 'notice)
    ((not (member (niwa-view--mail-attribute open-tag "type")
-                 '("EXECUTION" "MONITOR" "MONITOR_TERMINAL")))
+                 '("EVENT" "EXECUTION" "MONITOR" "MONITOR_TERMINAL")))
     'message)
    ((niwa-view--own-completion-mail-p open-tag sender) 'suppressed)
    (t 'notice)))

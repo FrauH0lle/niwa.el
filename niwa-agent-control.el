@@ -48,7 +48,10 @@
 (declare-function niwa-agent-persistence-ensure-conversation
                   "niwa-agent-persistence"
                   (session record root-buffer &optional readonly-p))
+(declare-function niwa-agent-persistence-event-p
+                  "niwa-agent-persistence" (meta snapshot))
 (autoload 'niwa-agent-persistence-ensure-conversation "niwa-agent-persistence")
+(autoload 'niwa-agent-persistence-event-p "niwa-agent-persistence")
 
 ;; `niwa-agent-runtime'
 (declare-function niwa-agent-runtime-dispatch
@@ -1140,6 +1143,32 @@ together or not at all, so a retry cannot duplicate a partial batch."
      nil acknowledge)
     (when acknowledge (funcall acknowledge t nil))
     t))
+
+(defun niwa-agent-control-enqueue-event (session source thread entry-id author snapshot)
+  "Durably queue non-waking external EVENT mail for saved SESSION's root.
+SOURCE, THREAD and ENTRY-ID identify the inbox entry.  AUTHOR is nil or a
+plist of `:id', `:login', `:type', `:association' and `:edited' facts.
+SNAPSHOT is source text, already bounded to 64 KiB of UTF-8.  Return the
+record after it commits; the caller can then submit the first gptel turn."
+  (unless (niwa-session-save-path session)
+    (error "Event mail requires a saved session"))
+  (let ((meta (list :source source :thread thread :entry-id entry-id :author author)))
+    (unless (niwa-agent-persistence-event-p meta snapshot)
+      (error "Invalid event mail provenance or snapshot"))
+    (setq meta
+          (mapcar (lambda (value)
+                    (cond ((stringp value) (substring-no-properties value))
+                          ((consp value)
+                           (mapcar (lambda (fact)
+                                     (if (stringp fact) (substring-no-properties fact) fact))
+                                   value))
+                          (t value)))
+                  meta))
+    (niwa-agent-control--enqueue
+     session "/root"
+     (list :type 'EVENT :sender "/root" :recipient "/root"
+           :payload (substring-no-properties snapshot)
+           :timestamp (current-time) :meta meta))))
 
 (defun niwa-agent-control-enqueue-wake-up (session note meta acknowledge &optional prepare)
   "Queue a due wake-up's NOTE for SESSION's root as one waking WAKE_UP record.
