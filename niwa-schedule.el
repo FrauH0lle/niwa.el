@@ -241,11 +241,16 @@ Return nil when neither has pending work.  Does not consult either store."
   (format-time-string "%FT%T%:z" seconds))
 
 (defun niwa-schedule-timing-label (timing)
-  "Describe schedule TIMING as a local time, repeating interval, or cron."
+  "Describe schedule TIMING's cadence without formatting a run time."
   (pcase (plist-get timing :kind)
-    ('once (niwa-schedule-format-time (plist-get timing :at)))
+    ('once "Once")
     ('interval (concat "Every " (niwa--duration-label (plist-get timing :seconds))))
-    ('cron (plist-get timing :expression))))
+    ('cron (let ((expression (plist-get timing :expression)))
+             ;; shortcut: label fixed daily cron, expand if other patterns need prose.
+             (if (string-match-p "\\`[0-9]+[[:space:]]+[0-9]+[[:space:]]+[*][[:space:]]+[*][[:space:]]+[*]\\'"
+                                 expression)
+                 "Daily"
+               (concat "Cron: " expression))))))
 
 (defun niwa-schedule--resolve-local (wall)
   "Return the absolute seconds of local wall-clock time WALL.

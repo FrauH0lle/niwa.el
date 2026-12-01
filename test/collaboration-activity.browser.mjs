@@ -17,6 +17,41 @@ async function capture(page, name) {
   await page.screenshot({path: resolve(CAPTURE_DIR, `${name}.png`)});
 }
 
+test('Schedule activity has a visible label with the room styles at desktop and phone widths', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    // Load the room's full stylesheet cascade and the transcript renderer.
+    await page.route('http://viewer.test/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      const type = path.endsWith('.html') ? 'text/html' : path.endsWith('.css') ? 'text/css'
+        : ['/markdown.js', '/renderer.js'].includes(path) ? 'text/javascript' : null;
+      if (!type) return route.fulfill({status: 204});
+      const body = await readFile(resolve(root, 'relay/viewer', `.${path}`));
+      return route.fulfill({body, contentType: type});
+    });
+    await page.goto('http://viewer.test/index.html');
+    const summary = '3 calls: Schedule ×3';
+    await page.evaluate(summary => {
+      const target = document.getElementById('transcript');
+      const renderer = window.niwaTranscriptRenderer;
+      for (const [index, detail] of ['create', 'create', 'change'].entries()) {
+        target.append(renderer.renderRecord({id: `schedule-${index}`, kind: 'tool',
+          activity: {id: 'schedule-0', summary, running: 0, status: 'completed'},
+          presentation: {name: 'Schedule', detail, body: 'ok', collapsed: true}}));
+      }
+      renderer.groupActivity(target);
+    }, summary);
+    const label = page.locator('#transcript .activity-group > summary .activity-label');
+    assert.equal(await label.textContent(), summary);
+    assert.equal(await label.isVisible(), true, 'the desktop dock must not hide the transcript label');
+    await page.setViewportSize({width: 375, height: 629});
+    assert.equal(await label.isVisible(), true);
+    assert.equal(await label.evaluate(node => getComputedStyle(node).textTransform), 'none',
+                 'the phone activity sheet must not restyle the transcript label');
+  } finally { await browser.close(); }
+});
+
 test('activity summaries preserve failures, children and disclosure at phone and desktop widths', async () => {
   const browser = await chromium.launch();
   try {

@@ -35,11 +35,13 @@
 
 (defun niwa-schedules-list--entry (job _context)
   "Return JOB's tabulated entry."
-  (list (plist-get job :id)
-        (vector (plist-get job :name)
-                (niwa-state-cell (symbol-name (plist-get job :status)))
-                (niwa-schedules-list--time (plist-get job :due))
-                (niwa-schedule-timing-label (plist-get job :timing)))))
+  (let ((timing (plist-get job :timing)))
+    (list (plist-get job :id)
+          (vector (plist-get job :name)
+                  (niwa-state-cell (symbol-name (plist-get job :status)))
+                  (niwa-schedules-list--time (or (plist-get timing :at) (plist-get job :due)))
+                  (niwa-schedules-list--time (plist-get job :expires-at))
+                  (niwa-schedule-timing-label timing)))))
 
 (defvar-local niwa-schedules-list--receipts nil
   "Confirmed deliveries by session ID in this cockpit's workspace.")
@@ -98,6 +100,7 @@
                                      (list (cons id (plist-get wake :id))
                                            (vector (plist-get wake :id) (niwa-state-cell "pending")
                                                    (niwa-schedules-list--time (plist-get wake :due))
+                                                   (niwa-schedules-list--time (plist-get wake :expires-at))
                                                    (string-join (split-string (plist-get wake :note)) " ")))))))))
 
 (defun niwa-schedules-list--run-line (workspace run)
@@ -121,15 +124,17 @@
 (defun niwa-schedules-list--details (job context)
   "Return JOB's details and most recent runs first for CONTEXT."
   (let* ((ws (niwa-cockpit-context-workspace context))
-         (id (plist-get job :id)) (runs (niwa-workspace-schedule-runs ws id)))
+         (id (plist-get job :id)) (runs (niwa-workspace-schedule-runs ws id))
+         (timing (plist-get job :timing)) (once-at (plist-get timing :at)))
     (list :title (plist-get job :name) :subtitle id
           :sections (list (list :id 'job :title "Standing job"
                                 :body (niwa-report-fields
                                        (list "Status" (plist-get job :status))
                                        (when-let* ((reason (plist-get job :pause-reason)))
                                          (list "Pause reason" reason))
-                                       (list "Timing" (niwa-schedule-timing-label (plist-get job :timing)))
-                                       (list "Next run" (niwa-schedules-list--time (plist-get job :due)))
+                                       (list "Timing" (niwa-schedule-timing-label timing))
+                                       (list (if once-at "Run time" "Next run")
+                                             (niwa-schedules-list--time (or once-at (plist-get job :due))))
                                        (list "Expires" (niwa-schedules-list--time (plist-get job :expires-at)))))
                           (list :id 'history :title "Run history"
                                 :body (if runs
@@ -167,7 +172,7 @@
     :keys (("p" "Pause job" niwa-schedules-list-pause)
            ("r" "Resume job" niwa-schedules-list-resume)
            ("d" "Delete job" niwa-schedules-list-delete))
-    :format [("Job" 20 t) ("Status" 8 t) ("Next run" 16 t) ("Timing / Note" 16 t)]
+    :format [("Job" 20 t) ("Status" 8 t) ("Run time" 16 t) ("Expires" 16 t) ("Timing / Note" 16 t)]
     :entry niwa-schedules-list--entry
     :details niwa-schedules-list--details
     :setup niwa-schedules-list--discover

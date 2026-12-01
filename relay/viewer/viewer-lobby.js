@@ -15,6 +15,16 @@
       undefined, {month: 'short', day: 'numeric'});
   }
 
+  const scheduleDate = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+  const scheduleClock = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  function scheduleTime(iso) {
+    if (typeof iso !== 'string') return '';
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return '';
+    const day = date.toDateString() === new Date().toDateString() ? 'Today' : scheduleDate.format(date);
+    return `${day} ${scheduleClock.format(date)}`;
+  }
+
   // NAVIGATE opens a room in this tab as a history entry. ON-TAB hears
   // the tab shown, so a reload or Back comes back to it, and INITIAL-TAB
   // names the tab the entry asks for first.
@@ -226,9 +236,14 @@
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
       const name = row.name || row.id;
+      const once = scheduleTime(row.onceAt);
+      const next = scheduleTime(row.nextRun);
+      const expires = scheduleTime(row.expiresAt);
+      const timing = [row.timing, once].filter(Boolean).join(', ');
       main.append(el('span', 'lobby-name', name));
-      main.append(el('span', 'lobby-meta', [row.timing, row.status].filter(Boolean).join(' · ')));
-      if (row.nextRun) main.append(el('span', 'lobby-meta', `Next: ${row.nextRun.replace('T', ' ')}`));
+      main.append(el('span', 'lobby-meta', [timing, row.status].filter(Boolean).join(' · ')));
+      if (next) main.append(el('span', 'lobby-meta', `Next: ${next}`));
+      if (expires) main.append(el('span', 'lobby-meta', `Expires: ${expires}`));
       if (row.lastOutcome) main.append(el('span', 'lobby-meta', `Last run: ${row.lastOutcome}`));
       item.append(main);
       if (state.owner && (row.status === 'active' || row.status === 'paused')) {

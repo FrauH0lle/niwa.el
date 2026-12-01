@@ -20,6 +20,20 @@
 (require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
 
+(niwa-deftest niwa-schedules-list--entry
+  (:doc "one-time and recurring jobs show a single run time and expose expiry")
+  (let* ((once '(:id "once" :name "Check the pilot" :status active :due 1800000000
+                 :timing (:kind once :at 1800000000)))
+         (daily '(:id "daily" :name "Check CI" :status active :due 1800000000
+                  :timing (:kind cron :expression "0 8 * * *") :expires-at 1800050000))
+         (custom '(:id "custom" :name "Custom job" :status paused
+                   :timing (:kind cron :expression "0 9 * * 1-5")))
+         (run (format-time-string "%Y-%m-%d %H:%M" 1800000000))
+         (expiry (format-time-string "%Y-%m-%d %H:%M" 1800050000)))
+    (should (equal (vector run "—" "Once") (substring (cadr (niwa-schedules-list--entry once nil)) 2)))
+    (should (equal (vector run expiry "Daily") (substring (cadr (niwa-schedules-list--entry daily nil)) 2)))
+    (should (equal "Cron: 0 9 * * 1-5" (aref (cadr (niwa-schedules-list--entry custom nil)) 4)))))
+
 (niwa-deftest niwa-schedules-list-open ()
   ,test
   (test)

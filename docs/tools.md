@@ -1844,7 +1844,9 @@ queue then expires and denies each ask, and the run can finish; see
 default and applies to every root session, not only schedule runs.
 
 Use `M-x niwa-schedules-list-open` (Standing jobs in the workspace menu)
-to see the timing, next run and status. Open a row for its history: each run
+to see the cadence, run time, expiry and status. A one-time job shows its
+scheduled time once; a repeating job shows its next run. Dates and times use
+Emacs's local zone. Open a row for its history: each run
 shows when it fired, the outcome, and a link to the run session if one was
 created. `notified` means the run issued a failure notice or a non-duplicate
 `Notify`; it is not a delivery receipt from a desktop or phone. A duplicate

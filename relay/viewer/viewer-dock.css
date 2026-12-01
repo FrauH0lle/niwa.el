@@ -6,7 +6,7 @@
 /* A wider window keeps the dock it has: the sheet's wrappers dissolve and
    leave the background work a dock row. */
 .activity-sheet, .activity-panel { display:contents; }
-.activity-scrim, .activity-head, .activity-label, .activity-note, #activity-queue, #activity-later,
+.activity-scrim, .activity-head, .activity-panel .activity-label, .activity-note, #activity-queue, #activity-later,
 .status-half, .composer-more, .composer-menu { display:none; }
 
 @media (max-width:640px) {
@@ -71,7 +71,7 @@
   .activity-head { display:flex; align-items:center; min-height:44px; margin:2px -10px 0 0; }
   .activity-head h2 { flex:1; margin:0; font-size:17px; font-weight:650; letter-spacing:-.01em; }
   #activity-close { width:44px; height:44px; border:0; background:none; color:var(--muted); font:20px/1 var(--font-ui); cursor:pointer; }
-  .activity-label { display:block; margin:12px 0 2px; font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .activity-panel .activity-label { display:block; margin:12px 0 2px; font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
   .activity-panel:not(:has(> #background-work:not([hidden]))) > .activity-running { display:none; }
   #activity-queue:not([hidden]), #activity-later:not([hidden]) { display:block; }
   .activity-note:not([hidden]) { display:block; margin:6px 0; font-size:13px; color:var(--muted); }

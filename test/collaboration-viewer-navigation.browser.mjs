@@ -194,8 +194,8 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
 
 async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [], sharedItem = null, coldAgent = false,
                               archives = null, agentRecords = null, viewport = {width: 1200, height: 800},
-                              touch = false, lobbySessions = null} = {}) {
-  const context = await browser.newContext({viewport, hasTouch: touch});
+                              touch = false, lobbySessions = null, timezoneId} = {}) {
+  const context = await browser.newContext({viewport, hasTouch: touch, timezoneId});
   const page = await context.newPage();
   const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions);
   const keys = {};
@@ -270,19 +270,22 @@ test('standing schedules show only public metadata at phone width on every lobby
   const browser = await chromium.launch();
   try {
     for (const length of [32, 48, 64]) {
-      const page = await open(browser, {viewport: {width: 375, height: 667}, touch: true});
+      const page = await open(browser, {viewport: {width: 375, height: 667}, touch: true,
+                                        timezoneId: 'Europe/Berlin'});
+      await page.clock.setFixedTime(new Date('2026-11-22T12:00:00Z'));
       await page.goto(tierLink(lobbyRoom, length));
       await page.locator('#lobby-list li').waitFor();
       await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], schedules: [
-        {id: 'ci', name: 'Check CI', timing: 'weekdays at 09:00', nextRun: '2026-11-23T09:00:00+01:00',
+        {id: 's-ci', name: length === 32 ? undefined : 'Check CI', timing: 'Daily',
+         nextRun: '2026-11-23T09:00:00+01:00',
          status: 'active', lastOutcome: 'done', prompt: 'PRIVATE JOB'},
-        {id: 'unnamed', timing: 'every hour', nextRun: null, status: 'paused'}]});
+        {id: 'unnamed', timing: 'Every 1h', status: 'paused'}]});
       const list = page.getByRole('list', {name: 'Schedules'});
       await list.waitFor({timeout: 3000});
       const text = await list.innerText();
-      for (const field of ['Check CI', 'weekdays at 09:00', '2026-11-23', '09:00:00+01:00',
-                           'active', 'done', 'unnamed', 'every hour', 'paused']) assert.ok(text.includes(field), field);
-      assert.doesNotMatch(text, /PRIVATE JOB|null/);
+      for (const field of [length === 32 ? 's-ci' : 'Check CI', 'Daily', 'Next: 23 Nov 2026 09:00',
+                           'active', 'done', 'unnamed', 'Every 1h', 'paused']) assert.ok(text.includes(field), field);
+      assert.doesNotMatch(text, /PRIVATE JOB|null|\+01:00/);
       if (length < 64) assert.equal(await list.getByRole('button').count(), 0);
       assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth));
       await page.context().close();
@@ -380,6 +383,39 @@ test('a transcript answer slower than the poll interval still renders', async ()
   } finally { await browser.close(); }
 });
 
+test('lobby schedules show local times once, with expiry and no horizontal overflow', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true,
+                                      timezoneId: 'Europe/Berlin'});
+    await page.clock.setFixedTime(new Date('2026-12-01T01:00:00Z'));
+    await page.goto(lobbyRoom.link);
+    await page.locator('#lobby-list li').waitFor();
+    await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], schedules: [
+      {id: 'once', name: 'Check the pilot', status: 'active', timing: 'Once',
+       onceAt: '2026-12-01T07:29:00+00:00'},
+      {id: 'daily', name: 'Check CI', status: 'active', timing: 'Daily',
+       nextRun: '2026-12-01T08:00:00+00:00', expiresAt: '2026-12-15T23:15:00+00:00'},
+    ]});
+    const list = page.getByRole('list', {name: 'Schedules'});
+    await list.getByText('Check CI', {exact: true}).waitFor();
+    assert.deepEqual(await list.locator('[data-id="once"] .lobby-meta').allTextContents(),
+                     ['Once, Today 08:29 · active']);
+    assert.deepEqual(await list.locator('[data-id="daily"] .lobby-meta').allTextContents(),
+                     ['Daily · active', 'Next: Today 09:00', 'Expires: 16 Dec 2026 00:15']);
+    for (const [width, height] of [[375, 629], [390, 664], [1200, 800]]) {
+      await page.setViewportSize({width, height});
+      await list.scrollIntoViewIfNeeded();
+      assert.ok(await list.evaluate(node => {
+        const {left, right, top, bottom} = node.getBoundingClientRect();
+        return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+          && node.scrollWidth <= node.clientWidth;
+      }), `schedule list fits at ${width} × ${height}`);
+      await capture(page, `lobby-schedule-${width}`);
+    }
+  } finally { await browser.close(); }
+});
+
 test('owner schedule controls follow host state and send only pause or resume', async () => {
   const browser = await chromium.launch();
   try {
@@ -388,8 +424,8 @@ test('owner schedule controls follow host state and send only pause or resume', 
     await page.locator('#lobby-list li').waitFor();
     const push = page.push[lobbyRoom.id];
     const listing = status => ({t: 'lobby', sessions: [], schedules: [
-      {id: 'ci', name: 'Check CI', timing: 'daily', status},
-      {id: 'needs-approval', timing: 'daily', status: 'pending-approval'}]});
+      {id: 'ci', name: 'Check CI', timing: 'Daily', status},
+      {id: 'needs-approval', timing: 'Daily', status: 'pending-approval'}]});
     await push(listing('active'));
     const list = page.getByRole('list', {name: 'Schedules'});
     for (const [action, ok] of [['pause', false], ['pause', true], ['resume', true]]) {
@@ -426,7 +462,7 @@ test('a schedule status push keeps focus and scroll in either lobby list', async
     await page.locator('#lobby-list li').waitFor();
     const sessions = Array.from({length: 25}, (_, n) => ({id: `s${n}`, name: `Room ${n}`}));
     const push = status => page.push[lobbyRoom.id]({t: 'lobby', sessions, schedules: [
-      {id: 'ci', timing: 'daily', status}]});
+      {id: 'ci', timing: 'Daily', status}]});
     await push('active');
     for (const [before, after, status] of [['Pause ci', 'Resume ci', 'paused'], ['Open Room 15', 'Open Room 15', 'active']]) {
       const button = page.getByRole('button', {name: before, exact: true});

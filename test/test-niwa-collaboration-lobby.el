@@ -1654,7 +1654,7 @@ The list of stopped transports is bound to `stopped'."
         (hello 1 "browser-a" tier)
         (let ((listing (seq-find (lambda (frame) (equal "lobby" (plist-get frame :t))) replies)))
           (should (equal (plist-get listing :schedules)
-                         (vector (append '(:id "s-ab1234" :timing "0 9 * * 1" :nextRun nil
+                         (vector (append '(:id "s-ab1234" :timing "Cron: 0 9 * * 1"
                                            :status "paused" :lastOutcome "skipped")
                                          (unless (eq tier 'view) '(:name "Private job"))))))
           (setq replies nil))))))
@@ -1848,15 +1848,27 @@ The list of stopped transports is bound to `stopped'."
         (hello 2 "browser-b" 'owner)
         (setq reads 0 recipients nil replies nil
               jobs '((:id "s-ab1234" :name "Private" :timing (:kind interval :seconds 900)
-                      :status active :due 3600 :last-outcome private-error)))
+                      :status active :due 3600 :last-outcome private-error)
+                     (:id "s-cd1234" :name "One-time" :timing (:kind once :at 4200)
+                      :status active :due 4200)
+                     (:id "s-ef1234" :name "Recurring" :timing (:kind cron :expression "0 8 * * *")
+                      :status active :due 7200 :expires-at 86400)))
         (run-hook-with-args 'niwa-workspace-schedule-changed-functions workspace)
         (should (= 1 reads))
         (should (equal '(1 2) (sort (copy-sequence recipients) #'<)))
         (cl-loop for frame in replies for peer in recipients
-                 for row = (aref (plist-get frame :schedules) 0) do
+                 for rows = (plist-get frame :schedules)
+                 for row = (aref rows 0) for once = (aref rows 1) for daily = (aref rows 2) do
                  (should (equal (and (= peer 2) "Private") (plist-get row :name)))
                  (should-not (plist-member row :lastOutcome))
-                 (should (= 3600 (float-time (date-to-time (plist-get row :nextRun))))))
+                 (should (= 3600 (float-time (date-to-time (plist-get row :nextRun)))))
+                 (should (equal "Once" (plist-get once :timing)))
+                 (should (= 4200 (float-time (date-to-time (plist-get once :onceAt)))))
+                 (should-not (plist-member once :nextRun))
+                 (should-not (plist-member once :expiresAt))
+                 (should (equal "Daily" (plist-get daily :timing)))
+                 (should (= 7200 (float-time (date-to-time (plist-get daily :nextRun)))))
+                 (should (= 86400 (float-time (date-to-time (plist-get daily :expiresAt))))))
         (setq recipients nil)
         (send 1 '(:t "lobby-refresh"))
         (should (equal '(1) recipients))))))

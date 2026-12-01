@@ -102,6 +102,11 @@ republished after rename; `currentSegment` remains frame metadata.
   Its `workspace` must match the welcome; `records` contains `{due, short,
   time}` for active jobs, plus `name` for writable links. A reply must carry
   the current socket nonce. Loss of either connection discards that snapshot.
+- The ordinary `lobby` listing includes `schedules` with `id`, `timing`
+  (a cadence label), `status`, and optional `lastOutcome` and `expiresAt`.
+  A one-time row carries `onceAt`; a repeating row can carry `nextRun`.
+  These instants are ISO 8601 timestamps with an offset for browser-local
+  display. Only writable peers receive `name`.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.
