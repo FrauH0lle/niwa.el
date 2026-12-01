@@ -305,6 +305,57 @@ sessions, as an Emacs restart would."
           (when (eq 'host-cap-reached (car case))
             (should-error (niwa-workspace-schedule-set-paused workspace id nil) :type 'user-error)))))))
 
+(ert-deftest niwa-workspace-schedule-acp-hold-notice-recovers ()
+  (dolist (stage '(paused settled published delete))
+    (ert-info ((format "Interrupted at %s" stage))
+      (niwa-workspace-schedule-test--with-workspace
+        (let* ((entry (niwa-workspace-schedule-test--create workspace :when "every 1h"))
+               (id (plist-get entry :id))
+               (owner-root (niwa-workspace-root workspace))
+               (commit (symbol-function 'niwa-workspace-schedule--commit))
+               (add (symbol-function 'niwa-notice-store-add))
+               (pushes 0))
+          (setq now (plist-get entry :due))
+          (niwa-schedule-run-due)
+          (let ((run (car (niwa-workspace-schedule-runs workspace id))))
+            (cl-letf (((symbol-function 'niwa-collaboration-lobby-push-owner-notice)
+                       (lambda () (cl-incf pushes))))
+              (should
+               (eq 'crashed
+                   (catch 'crash
+                     (cl-letf (((symbol-function 'niwa-workspace-schedule--commit)
+                                (lambda (target operations)
+                                  (let ((hold-write (and (memq stage '(paused settled delete))
+                                                         (eq 'sync-file-and-directories
+                                                             (plist-get (nth 3 operations) :op)))))
+                                    (prog1 (funcall commit target
+                                                    (if (and hold-write (eq stage 'paused))
+                                                        (butlast operations) operations))
+                                      (when hold-write (throw 'crash 'crashed))))))
+                               ((symbol-function 'niwa-notice-store-add)
+                                (lambda (&rest args)
+                                  (prog1 (apply add args)
+                                    (when (eq stage 'published) (throw 'crash 'crashed))))))
+                       (niwa-workspace-schedule--account workspace run 'failed nil
+                                                         "Budget exhausted" 'limit-reached)))))
+              (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status)))
+              (should (eq (unless (eq stage 'paused) 'failed)
+                          (plist-get (car (niwa-workspace-schedule-runs workspace id)) :outcome)))
+              (should (= (if (eq stage 'published) 1 0) pushes))
+              (when (eq stage 'delete) (niwa-workspace-schedule-delete workspace id))
+              (restart)
+              (dotimes (_ 2) (niwa-workspace-schedule-restore))
+              (let* ((notices (niwa-notice-store-list owner-root))
+                     (causes (plist-get (car notices) :causes))
+                     (job (niwa-workspace-schedule-get workspace id)))
+                (should (= 1 pushes (length notices) (length causes)))
+                (should (string-search "Budget exhausted" (plist-get (car causes) :text)))
+                (should (eq (unless (eq stage 'delete) 'paused) (plist-get job :status)))
+                (should-not (plist-get job :timed-hold-outbox)))
+              (setq now (+ now 3600))
+              (niwa-schedule-run-due)
+              (should (= 1 (length submitted))))))))))
+
 (niwa-deftest niwa-workspace-schedule-set-paused ()
   ,test
   (test)

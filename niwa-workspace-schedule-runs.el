@@ -14,9 +14,6 @@
 (declare-function niwa-model-grant-stop-reason "niwa-model-grant" (state))
 (autoload 'niwa-model-grant-stop-state "niwa-model-grant")
 (autoload 'niwa-model-grant-stop-reason "niwa-model-grant")
-(declare-function niwa-notice-store-add "niwa-notice-store"
-                  (workspace kind text key &rest args))
-(autoload 'niwa-notice-store-add "niwa-notice-store")
 
 (defun niwa-workspace-schedule-check-model-resume (schedule)
   "Refuse to resume SCHEDULE while a known host-cap window still holds.
@@ -88,6 +85,8 @@ MODEL-STOP, if non-nil, holds the schedule for a broker terminal budget state."
                       (pause (and counts failed (= (1+ count) niwa-schedule-max-failures)
                                   (eq 'active (plist-get job :status))
                                   (not (eq 'once (plist-get (plist-get job :timing) :kind)))))
+                      (hold (and model-stop (not (plist-get job :event))
+                                 (format "Schedule %s paused: %s" (plist-get job :name) reason)))
                       (write-job (list :op 'write :path job-path))
                       (write-run (list :op 'write :path run-path)))
                  (setf (plist-get record :outcome) outcome
@@ -104,25 +103,25 @@ MODEL-STOP, if non-nil, holds the schedule for a broker terminal budget state."
                    (setf (plist-get job :status) 'paused
                          (plist-get job :pause-reason)
                          (format "%d consecutive failures: %s" niwa-schedule-max-failures reason)))
-                 (when (and model-stop (not (plist-get job :event)))
+                 (when hold
                    (setf (plist-get job :status) 'paused
                          (plist-get job :pause-reason) reason
-                         (plist-get job :model-stop) (cons model-stop (niwa-schedule-now))))
+                         (plist-get job :model-stop) (cons model-stop (niwa-schedule-now)))
+                   (push (cons (format "timed-model-stop:%s:%d" id at) hold)
+                         (plist-get job :timed-hold-outbox)))
                  (setq write-job (plist-put write-job :content (niwa-workspace-schedule--bytes job))
                        write-run (plist-put write-run :content (niwa-workspace-schedule--bytes record)))
                  (unless (niwa-workspace-schedule--commit
                           workspace (append (list (list :op 'verify :path job-path :content job-bytes)
                                                   (list :op 'verify :path run-path :content run-bytes))
                                             ;; The next trigger cannot see a settled run before a model hold.
-                                            (if model-stop (list write-job write-run) (list write-run write-job))))
+                                            (if hold
+                                                (list write-job
+                                                      (list :op 'sync-file-and-directories :path job-path)
+                                                      write-run)
+                                              (list write-run write-job))))
                    (cond
-                    (model-stop
-                     ;; shortcut: a crash here can lose the push until a durable outbox exists.
-                     (let ((text (format "Schedule %s paused: %s" (plist-get job :name) reason)))
-                       (niwa-notice-store-add
-                        (niwa-workspace-schedule--root workspace) 'hold text
-                        (format "timed-model-stop:%s:%d" id at) :push t :dedupe-text nil)
-                       (niwa-notify (or session workspace) 'failure text t)))
+                    (hold (niwa-notify (or session workspace) 'failure hold t))
                     (failed
                      (niwa-notify (or session workspace) 'failure
                                   (format "Schedule %s failed: %s%s" (plist-get job :name) reason

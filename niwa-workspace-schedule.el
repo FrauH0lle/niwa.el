@@ -514,14 +514,35 @@ FUNCTION receives the current record and returns the new one, as for
    workspace (niwa-workspace-schedule--run-path workspace id scheduled-at)
    #'niwa-workspace-schedule-run-p function))
 
+(defun niwa-workspace-schedule--publish-timed-holds (workspace job path)
+  "Publish JOB's pending hold notices in WORKSPACE from schedule file PATH.
+Return the published entries for acknowledgment."
+  (when-let* ((holds (plist-get job :timed-hold-outbox)))
+    ;; Replay can see the rename of a hold whose sync failed.
+    (when (niwa-workspace-schedule--commit
+           workspace (list (list :op 'sync-file-and-directories :path path)))
+      (error "Schedule changed during hold publication"))
+    (dolist (hold holds)
+      (niwa-notice-store-add (niwa-workspace-schedule--root workspace)
+                             'hold (cdr hold) (car hold) :push t :dedupe-text nil))
+    holds))
+
 (defun niwa-workspace-schedule-delete (workspace id)
   "Delete WORKSPACE's schedule ID with its run records."
-  (unless (niwa-workspace-schedule-get workspace id)
-    (user-error "No workspace schedule with id %s" id))
-  (when (niwa-workspace-schedule--commit
-         workspace (list (list :op 'delete-directory
-                               :path (niwa-workspace-schedule--path workspace id))))
-    (user-error "No workspace schedule with id %s" id))
+  (let* ((directory (niwa-workspace-schedule--path workspace (niwa-workspace-schedule--id id)))
+         (path (file-name-concat directory "schedule.eld")))
+    (cl-loop repeat 5
+             for stored = (niwa-workspace-schedule--read path)
+             for job = (car stored)
+             do (unless (and (niwa-workspace-schedule-entry-p job) (equal (plist-get job :id) id))
+                  (user-error "No workspace schedule with id %s" id))
+             ;; Prove that all holds in the schedule being deleted have been published.
+             (niwa-workspace-schedule--publish-timed-holds workspace job path)
+             unless (niwa-workspace-schedule--commit
+                     workspace (list (list :op 'verify :path path :content (cdr stored))
+                                     (list :op 'delete-directory :path directory)))
+             return nil
+             finally (error "Schedule %s keeps changing; try again" id)))
   (niwa-workspace-schedule--refresh workspace))
 
 
@@ -814,6 +835,24 @@ otherwise drop each other's entry."
          (indexed (or due (seq-some (lambda (job) (and (plist-get job :event)
                                                        (niwa-workspace-schedule--holds-slot-p job)))
                                     jobs))))
+    (dolist (job jobs)
+      (when (plist-get job :timed-hold-outbox)
+        (let ((path (niwa-workspace-schedule--path workspace (plist-get job :id) "schedule.eld")))
+          (condition-case err
+              (let ((sent (niwa-workspace-schedule--publish-timed-holds workspace job path)))
+                (niwa-workspace-schedule--update-file
+                 workspace path #'niwa-workspace-schedule-entry-p
+                 (lambda (current)
+                   (plist-put current :timed-hold-outbox
+                              (seq-remove (lambda (hold) (member hold sent))
+                                          (plist-get current :timed-hold-outbox))))
+                 nil t))
+            (niwa-workspace-schedule-missing nil)
+            (error
+             (setq indexed t)
+             (niwa-diagnostic-warning root 'niwa
+                                      (format "Schedule hold notice will retry: %s"
+                                              (error-message-string err))))))))
     (dolist (job timed) (niwa-workspace-schedule--seed-overlap workspace job))
     (setq niwa-schedule--workspaces
           (cl-remove root niwa-schedule--workspaces :key #'car :test #'equal))
