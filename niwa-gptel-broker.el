@@ -108,7 +108,9 @@
                     (plist-put info :backend
                                (niwa-gptel-broker--request-backend
                                 root backend (gptel--model-name (plist-get info :model))))
-                    (funcall send fsm))
+                    ;; Curl uses a local socket, independent of the selected buffer's directory.
+                    (let ((default-directory "/"))
+                      (funcall send fsm)))
                 (plist-put info :backend backend)))
           (user-error
            (plist-put info :status (error-message-string err))

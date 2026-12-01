@@ -1625,7 +1625,10 @@ Return the actual publication, whose observation time and ID can vary."
 (defun niwa-dispatcher-test--check-first-request (request entry)
   "Check that REQUEST separates approved instructions from source ENTRY."
   (let* ((messages (gethash "messages" request))
-         (texts (seq-map (lambda (item) (or (gethash "content" item) "")) messages))
+         (texts (cl-loop for content in (cons (gethash "system" request)
+                                             (seq-map (lambda (item) (gethash "content" item)) messages))
+                         append (if (stringp content) (list content)
+                                  (seq-map (lambda (block) (gethash "text" block)) content))))
          (turn (seq-find (lambda (s) (and (stringp s) (string-prefix-p "Report findings" s))) texts))
          (mail (seq-filter (lambda (s) (and (stringp s) (string-prefix-p "<agent-message type=\"EVENT\"" s))) texts))
          (snapshot (gethash "snapshot" entry))
@@ -1672,13 +1675,17 @@ Return the actual publication, whose observation time and ID can vary."
          (gptel--known-presets gptel--known-presets)
          (gptel-use-curl t)
          (gptel-stream nil)
-         (niwa-test-allow-provider-requests t) ; Only the loopback backend is used.
+         (niwa-test-allow-provider-requests t) ; The broker upstream is loopback-only.
          (process-environment (copy-sequence process-environment))
          (denied (file-name-concat project "denied/secret"))
          (niwa-read-restriction-host-denials (list (file-name-directory denied)))
          (binary (file-name-concat root "gateway"))
          (config (file-name-concat root "gateway.json"))
-         (niwa-read-restriction-gateway-config-files (list config))
+         (model-config (file-name-concat root "model.json"))
+         (model-inbox (file-name-concat root "model-inbox"))
+         (model-heartbeat (file-name-concat model-inbox "gateway.json"))
+         (socket-dir (file-name-concat root "socket"))
+         (niwa-read-restriction-gateway-config-files (list config model-config))
          (heartbeat (file-name-concat niwa-dispatcher-inbox-directory "gateway.json"))
          (phase-file (file-name-concat root "github-phase"))
          (port-file (file-name-concat root "github-port"))
@@ -1686,7 +1693,7 @@ Return the actual publication, whose observation time and ID can vary."
          (model-go (file-name-concat root "model-go"))
          (log (generate-new-buffer " *report-chain log*"))
          (initial-buffers (buffer-list))
-         fixture gateway workspace)
+         fixture gateway model-gateway workspace)
     (unwind-protect
         (progn
           (dolist (program '("go" "bwrap" "python3" "openssl" "curl"))
@@ -1708,14 +1715,31 @@ Return the actual publication, whose observation time and ID can vary."
           (let ((host (format "127.0.0.1:%s" (string-trim (with-temp-buffer
                                                             (insert-file-contents port-file)
                                                             (buffer-string))))))
-            (gptel-make-openai "acceptance" :key "fixture-model-token" :host host :protocol "http"
-              :curl-args '("--noproxy" "*") :models '((acceptance-model :capabilities (tool))))
-            (let ((token (file-name-concat root "token")))
+            (gptel-make-anthropic "acceptance" :key "niwa-broker-placeholder"
+              :host "niwa-broker.invalid" :protocol "http" :stream nil
+              :models '((acceptance-model :capabilities (tool))))
+            (let* ((token (file-name-concat root "token"))
+                   (key (file-name-concat root "model-key"))
+                   (settings (list :poll_interval "1h" :repositories ["FrauH0lle/niwa.el"] :token_file token)))
               (write-region "fixture-github-token" nil token nil 'silent)
               (set-file-modes token #o600)
-              (write-region (json-serialize (list :inbox niwa-dispatcher-inbox-directory
-                                                  :poll_interval "1h" :repositories ["FrauH0lle/niwa.el"]
-                                                  :token_file token)) nil config nil 'silent))
+              (write-region "fixture-model-token" nil key nil 'silent)
+              (set-file-modes key #o600)
+              (make-directory socket-dir)
+              (write-region (json-serialize (cl-list* :inbox niwa-dispatcher-inbox-directory settings))
+                            nil config nil 'silent)
+              (write-region (json-serialize
+                             (cl-list* :inbox model-inbox
+                                       :broker (list :socket (file-name-concat socket-dir "model.sock")
+                                                     :isolation "container" :model_key_file key
+                                                     :max_run_tokens 2000000 :host_cap_tokens 10000000
+                                                     :test_upstream (concat "http://" host))
+                                       settings))
+                            nil model-config nil 'silent))
+            (setq model-gateway (make-process :name "report-chain-model" :buffer log :noquery t
+                                               :sentinel #'ignore
+                                               :command (list binary "-config" model-config "-test-mode")))
+            (niwa-test--await 10 (with-current-buffer log (buffer-string)) (file-exists-p model-heartbeat))
             (niwa-tools-register)
             (niwa-define-preset dispatcher-acceptance
               :description "Intake acceptance" :tools ((:tool "Read") (:tool "Notify")))
@@ -1739,10 +1763,14 @@ Return the actual publication, whose observation time and ID can vary."
                                                  :sentinel #'ignore :command (list binary "-config" config))))
                    (niwa-test--await 10 (with-current-buffer log (buffer-string))
                      (file-exists-p heartbeat))
-                   (let* ((repos (gethash "repositories" (niwa-dispatcher-test--json heartbeat)))
+                   (let* ((data (niwa-dispatcher-test--json heartbeat))
+                          (repos (gethash "repositories" data))
                           (status (gethash "FrauH0lle/niwa.el" repos)))
                      (should (equal (gethash "last_error" status) ""))
-                     (should (stringp (gethash "last_success" status)))))
+                     (should (stringp (gethash "last_success" status)))
+                     ;; The model broker shares grants with intake but publishes its own heartbeat.
+                     (puthash "broker" (gethash "broker" (niwa-dispatcher-test--json model-heartbeat)) data)
+                     (niwa--write-file-atomically heartbeat (json-serialize data))))
                  (requests () (niwa-dispatcher-test--requests requests-file))
                  (first-request (index entry)
                    (niwa-test--await 10
@@ -1797,7 +1825,7 @@ Return the actual publication, whose observation time and ID can vary."
                 (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: comment" t)
                 (niwa-dispatcher-scan)
                 (should (= (length (requests)) 6))))))
-      (dolist (process (list gateway fixture))
+      (dolist (process (list gateway model-gateway fixture))
         (when (process-live-p process) (delete-process process)))
       (dolist (buffer (seq-difference (buffer-list) initial-buffers))
         (when-let* ((session (buffer-local-value 'niwa--session buffer)))

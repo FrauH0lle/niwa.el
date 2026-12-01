@@ -1,4 +1,4 @@
-"""Loopback GitHub CONNECT and chat completions for dispatcher acceptance."""
+"""Loopback GitHub CONNECT and Anthropic Messages for dispatcher acceptance."""
 
 import json
 import ssl
@@ -83,7 +83,7 @@ class GitHub(JSONHandler):
 
 
 def tool_call(call_id, name, **args):
-    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+    return {"id": call_id, "type": "tool_use", "name": name, "input": args}
 
 
 class Fixture(JSONHandler):
@@ -97,37 +97,42 @@ class Fixture(JSONHandler):
             GitHub(tunnel, self.client_address, self.server)
 
     def do_POST(self):
-        if self.path != "/v1/chat/completions":
+        if self.path != "/v1/messages":
             return self.send_error(404)
+        if (self.headers.get("X-Api-Key") != "fixture-model-token"
+                or "X-Niwa-Run" in self.headers or "Authorization" in self.headers):
+            return self.send_error(403, "Expected the gateway key only")
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= 16 * 1024 * 1024:
                 return self.send_error(400, "Invalid request length")
             request = json.loads(self.rfile.read(size))
-            results = [m.get("tool_call_id") for m in request["messages"] if m["role"] == "tool"]
+            results = [block["tool_use_id"] for message in request["messages"]
+                       if isinstance(message["content"], list) for block in message["content"]
+                       if block["type"] == "tool_result"]
         except (ValueError, KeyError, TypeError):
-            return self.send_error(400, "Invalid chat request")
+            return self.send_error(400, "Invalid Messages request")
         with (root / "model-requests.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(request) + "\n")
         gate = root / "model-go"
-        message = {"role": "assistant", "content": None}
+        reason = "tool_use"
         if not results:
             until = time.monotonic() + 15
             while not gate.exists():
                 if time.monotonic() >= until:
                     return self.send_error(504, "Timed out waiting for model-go")
                 time.sleep(0.05)
-            message["tool_calls"] = [tool_call(f"call_{name}", "Read", file_path=str(root / "project" / path))
-                                     for name, path in [("allowed", "allowed"), ("denied", "denied/secret")]]
+            content = [tool_call(f"call_{name}", "Read", file_path=str(root / "project" / path))
+                       for name, path in [("allowed", "allowed"), ("denied", "denied/secret")]]
         elif "call_notify" not in results:
             if not {"call_allowed", "call_denied"}.issubset(results):
                 return self.send_error(400, "Missing Read results")
-            message["tool_calls"] = [tool_call("call_notify", "Notify", text=f"Report ready: {gate.read_text().strip()}")]
+            content = [tool_call("call_notify", "Notify", text=f"Report ready: {gate.read_text().strip()}")]
         else:
-            message["content"] = "Done."
-        reason = "tool_calls" if "tool_calls" in message else "stop"
-        self.reply({"id": "chatcmpl-fixture", "object": "chat.completion", "model": request.get("model"),
-                    "choices": [{"index": 0, "message": message, "finish_reason": reason}]})
+            content, reason = [{"type": "text", "text": "Done."}], "end_turn"
+        self.reply({"id": "msg_fixture", "type": "message", "role": "assistant", "model": request["model"],
+                    "content": content, "stop_reason": reason, "stop_sequence": None,
+                    "usage": {"input_tokens": 30, "output_tokens": 6}})
 
 
 cert = root / "github-cert.pem"

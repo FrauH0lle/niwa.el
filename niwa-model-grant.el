@@ -1,8 +1,8 @@
-;;; niwa-model-grant.el --- Process-scoped model broker grants -*- lexical-binding: t -*-
+;;; niwa-model-grant.el --- Scoped model broker grants -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Publish short-lived grants for isolated ACP processes and read the gateway's
-;; authoritative accounting for their shared root allowance.
+;; Publish short-lived grants for isolated ACP processes and gptel requests.
+;; Read the gateway's authoritative accounting for their shared root allowance.
 
 ;;; Code:
 

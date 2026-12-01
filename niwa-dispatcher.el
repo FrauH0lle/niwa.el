@@ -148,10 +148,10 @@ Use Customize or `setopt' to change this after startup."
 
 (defcustom niwa-dispatcher-backend nil
   "Name of the host's broker-backed gptel backend for event assignments.
-Nil disables event approval and launch.  Register the backend first, then
+Nil disables gptel event approval and launch.  Register the backend first, then
 set this with Customize or `setopt'.  Subscription logins are not supported.
 Start with gptel uses this backend for the new chat.
-Only Anthropic Messages is supported.  Keep the API key in the gateway."
+Use Anthropic Messages or OpenAI Responses.  Keep the API key in the gateway."
   :type '(choice (const :tag "Not configured" nil) string)
   :set (lambda (symbol value)
          (when value (niwa-dispatcher-validate-backend value))
