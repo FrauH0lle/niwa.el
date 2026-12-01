@@ -485,7 +485,7 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
             (:discoverable read)
             (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
             (:tool "Eval")
-            (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
+            (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify") (:tool "Propose")
             (:tool "Schedule")
             (:tool "ToolSearch") (:tool "ToolCall")
             (:discoverable util)

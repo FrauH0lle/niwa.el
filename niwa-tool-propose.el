@@ -1,0 +1,199 @@
+;;; niwa-tool-propose.el --- Owner-reviewed publication -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Publish committed session work through the owner-only permission queue.
+
+;;; Code:
+
+(require 'niwa-permission-queue)
+(require 'niwa-structs)
+(require 'niwa-tool-registry)
+(require 'niwa-turn)
+
+;; `niwa-propose-checks'
+(autoload 'niwa-propose-workspace-repository "niwa-propose-checks")
+;; `niwa-propose-publisher'
+(autoload 'niwa-propose-build "niwa-propose-publisher")
+(autoload 'niwa-propose-publish "niwa-propose-publisher")
+(autoload 'niwa-propose-checkout-tip "niwa-propose-publisher")
+(autoload 'niwa-propose-unpin "niwa-propose-publisher")
+;; `niwa-propose-review'
+(autoload 'niwa-propose-review "niwa-propose-review")
+;; `niwa-session-artifacts'
+(autoload 'niwa-session-artifacts-assert-mutation-authority "niwa-session-artifacts")
+;; `niwa-workspace-schedule'
+(autoload 'niwa-workspace-schedule-active-run "niwa-workspace-schedule")
+
+(defvar-local niwa-propose-session-source nil
+  "Trusted launch context for a suggestion's private checkout.
+Host launch code sets a plist with :repository and :start, and :source-pr
+for a pull request.  Optional :thread is its canonical forge thread key.
+Model arguments never set these fields.")
+
+(defvar-local niwa-tool-propose--busy nil
+  "Set to `preparing' or `publishing', not while waiting for review.")
+
+(defvar-local niwa-tool-propose--reviewed nil
+  "The current proposal in the root session's owner card.")
+
+(defun niwa-tool-propose--release (proposal buffer)
+  "Release PROPOSAL's pin unless BUFFER's replacement uses the same commit."
+  (let ((current (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (when (eq niwa-tool-propose--reviewed proposal)
+                       (setq niwa-tool-propose--reviewed nil)
+                       (when (eq niwa-tool-propose--busy 'publishing)
+                         (setq niwa-tool-propose--busy nil)))
+                     niwa-tool-propose--reviewed))))
+    (unless (equal (plist-get current :commit) (plist-get proposal :commit))
+      (niwa-propose-unpin proposal))))
+
+(defun niwa-propose-request-review (proposal authorize callback &optional checkout)
+  "Queue owner-only review of ready PROPOSAL in the current root session.
+Use AUTHORIZE as the host predicate for each write.  Call CALLBACK with a
+publisher result or a stopped result for denial, feedback or cancellation.
+Optional CHECKOUT discloses excluded changes for a session proposal."
+  (let* ((buffer (current-buffer))
+         (session niwa--session)
+         (request niwa--current-request)
+         (digest (plist-get proposal :digest))
+         (review (niwa-propose-review proposal checkout))
+         (blocked (plist-get review :blocked)))
+    (when checkout
+      (when (eq niwa-tool-propose--busy 'publishing)
+        (niwa-tool-propose--release proposal buffer)
+        (user-error "The earlier proposal is publishing; call Propose again after it settles"))
+      (setq niwa-tool-propose--reviewed proposal))
+    (niwa-permission-request
+     (list :kind 'proposal :tool-name "Propose" :origin "/root"
+           :owner-only t :approval-blocked blocked
+           :replace-key (and checkout (plist-get proposal :key))
+           :card-body-kind "diff" :card-text (plist-get review :body)
+           :data-buffer (current-buffer) :workspace (niwa-session-workspace session)
+           :request request :request-id (and request (niwa-request-id request))
+           :callback
+           (lambda (outcome)
+             (if (and (eq outcome 'allow-once) (not blocked))
+                 (progn
+                   (when (and checkout (buffer-live-p buffer))
+                     (with-current-buffer buffer (setq niwa-tool-propose--busy 'publishing)))
+                   ;; Neither an interactive key nor a guest frame waits on GitHub.
+                   (run-at-time
+                    0 nil (lambda ()
+                            (funcall callback
+                                     (unwind-protect
+                                         (niwa-propose-publish proposal digest authorize)
+                                       (when checkout (niwa-tool-propose--release proposal buffer)))))))
+               (when checkout (niwa-tool-propose--release proposal buffer))
+               (funcall callback
+                        (list :status 'stopped :reason 'not-approved
+                              :message
+                              (cond ((eq outcome 'superseded) "A newer proposal replaced this review.")
+                                    (blocked blocked)
+                                    ((eq outcome 'aborted) "Proposal review cancelled.")
+                                    ((eq (car-safe outcome) 'feedback)
+                                     (format "Owner declined: %s" (cdr outcome)))
+                                    (t "Owner declined publication.")))))))
+     session)))
+
+(defun niwa-tool-propose--input (session args)
+  "Build trusted publisher input for SESSION and model-supplied PR text ARGS."
+  (when (or (niwa-session-source-text-unattended-p session)
+            (niwa-workspace-schedule-active-run))
+    (user-error "This scheduled run cannot publish from an owner session"))
+  (let* ((workspace (niwa-session-workspace session))
+         (root (and workspace (niwa-workspace-root workspace)))
+         (checkout (niwa-session-working-directory session))
+         (source niwa-propose-session-source)
+         (title (plist-get args :title))
+         (body (plist-get args :body)))
+    (unless (and root checkout (not (file-remote-p root)) (not (file-remote-p checkout)))
+      (user-error "Propose needs a local workspace and session checkout"))
+    (let ((repository (niwa-propose-workspace-repository root)))
+      (unless repository
+        (user-error "Set this workspace's GitHub upstream in niwa-propose-workspace-repositories"))
+      (when (and (niwa-session-source-text-p session) (not source))
+        (user-error "This source session has no recorded proposal checkout; start a new session from the suggestion"))
+      (when source
+        (unless (and (stringp (plist-get source :repository))
+                     (string-equal-ignore-case repository (plist-get source :repository)))
+          (user-error "The source thread repository differs from the configured proposal upstream"))
+        (unless (and (plist-get source :start) (not (file-equal-p root checkout)))
+          (user-error "The source session needs its private checkout and recorded start")))
+      (unless (and (stringp title) (stringp body))
+        (user-error "Propose needs a title and body"))
+      (list :key (list 'session root (niwa-session-session-id session))
+            :repository (copy-sequence repository) :checkout (copy-sequence checkout)
+            :title (copy-sequence title) :body (copy-sequence body)
+            :start (and source (copy-sequence (plist-get source :start)))
+            :source-pr (plist-get source :source-pr)
+            :thread (when-let* ((thread (plist-get source :thread))) (copy-sequence thread))))))
+
+(defun niwa-tool-propose--result (result)
+  "Return the model and transcript outcome for publisher RESULT."
+  (if (eq (plist-get result :status) 'published)
+      (list :result (plist-get result :url))
+    (list :status 'error :result (concat "Error: " (plist-get result :message)))))
+
+(defun niwa-tool-propose--render (name _args result _render-data)
+  "Render the published PR URL RESULT as a transcript link for NAME."
+  (list :header (concat name ": Pull request published")
+        :body (concat "<" result ">") :body-mode 'markdown-mode))
+
+(defun niwa-tool-propose--handle (callback args)
+  "Review and publish the root checkout, then answer CALLBACK using ARGS."
+  (unless (and niwa--session (equal (niwa-current-origin) "/root"))
+    (user-error "Propose is available only in the root session"))
+  (let ((buffer (current-buffer))
+        (session niwa--session)
+        (request niwa--current-request))
+    (when niwa-tool-propose--busy
+      (user-error "Wait for the current preparation or publication to finish"))
+    (setq niwa-tool-propose--busy 'preparing)
+    (unwind-protect
+        (progn
+          (niwa-session-artifacts-assert-mutation-authority session buffer)
+          (let* ((input (niwa-tool-propose--input session args))
+                 (checkout (plist-get input :checkout))
+                 (epoch (niwa-session-ownership-epoch session))
+                 (finish (lambda (result) (funcall callback (niwa-tool-propose--result result))))
+                 (authorize
+                  (lambda (proposal)
+                    (and (buffer-live-p buffer)
+                         (with-current-buffer buffer
+                           (and (eq niwa--session session)
+                                (= epoch (niwa-session-ownership-epoch session))
+                                (not (niwa-session-publication-stopping-p session))
+                                (or (not request) (not (niwa-request-cancelled-p request)))
+                                (condition-case nil
+                                    (and (equal input (niwa-tool-propose--input session args))
+                                         (equal (plist-get proposal :checkout-tip)
+                                                (niwa-propose-checkout-tip checkout)))
+                                  (error nil)))))))
+                 (proposal (niwa-propose-build input)))
+            (if (eq 'ready (plist-get proposal :status))
+                (if (funcall authorize proposal)
+                    (niwa-propose-request-review proposal authorize finish checkout)
+                  (niwa-tool-propose--release proposal buffer)
+                  (funcall finish '(:status stopped :message "Proposal inputs changed; call Propose again.")))
+              (funcall finish proposal))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when (eq niwa-tool-propose--busy 'preparing)
+            (setq niwa-tool-propose--busy nil)))))))
+
+(defun niwa-tool-propose-register ()
+  "Register Propose for gptel and native engines."
+  (niwa-define-tool
+    :name "Propose"
+    :description "Ask the owner to publish the session's committed changes as a pull request. Does not stage, commit, or merge."
+    :args ((title string "Pull request title.") (body string "Pull request body."))
+    :handler #'niwa-tool-propose--handle
+    :async-p t
+    ;; Preparation cannot publish; the owner card gates the write itself.
+    :read-only-p t
+    :groups (edit)
+    :renderer '((success . niwa-tool-propose--render))))
+
+(provide 'niwa-tool-propose)
+;;; niwa-tool-propose.el ends here

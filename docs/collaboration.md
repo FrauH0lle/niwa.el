@@ -1836,6 +1836,15 @@ background-work control described above.
 
 ## Remote interactions
 
+`Propose` shows an owner-only publish card, even in Full Auto. Review shows
+the pinned commit, destination fork and branch, upstream base, exact PR text
+and identities, inherited commits, and the complete diff with per-file stats.
+It also names excluded checkout changes and flags workflow-file changes. If
+the disclosure is too large or cannot be rendered, the card explains why
+and offers only Deny and Feedback. The host checks the answering peer's owner
+credential and the reviewed proposal before publication. The resulting PR
+URL appears in the transcript; merging stays on the forge.
+
 Full-link guests are also presented pending interactions as `ui-request`
 frames — generic requests (approve/deny/feedback), permission prompts
 (one-shot allow-once/deny-once/feedback; session, workspace, and always

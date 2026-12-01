@@ -281,7 +281,7 @@ When TOOL is nil, check the registered tool."
 CALL-NAME is the unambiguous name from `niwa-tool-call-name'.
 Web authority exists only for SESSION's approved active root run in BUFFER.
 Use TOOL to verify the implementation if the caller already resolved it."
-  (or (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify"
+  (or (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify" "Propose"
                          "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
                          "ToolCall" "ToolSearch"))
       (and session (niwa-session-source-text-unattended-p session)

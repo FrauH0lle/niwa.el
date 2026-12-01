@@ -426,18 +426,18 @@ prompt without one is returned whole."
       (niwa-permission-queue-redraw session))))
 
 (defun niwa-permission--prompt-body
-    (content include-always &optional suppress-allow-session once-only toggle)
+    (content include-always &optional suppress-allow-session once-only toggle blocked)
   "Return the permission prompt body for CONTENT.
 INCLUDE-ALWAYS enables persistent allow.  SUPPRESS-ALLOW-SESSION hides
 session allow.  ONCE-ONLY hides every session-scoped choice.  TOGGLE is
-`collapsed' or `expanded' when TAB toggles the card's details."
+`collapsed' or `expanded' when TAB toggles details.  BLOCKED hides approval."
   (niwa--prompt-framed-body
    (concat
     content
     (niwa-permission--anchor
      (concat
       (niwa--prompt-keys
-       (list '("RET" . "allow once")
+       (list (unless blocked '("RET" . "allow once"))
              (unless (or suppress-allow-session once-only)
                '("s" . "remember for session"))
              (when (and include-always (not once-only))
@@ -637,10 +637,11 @@ workspace approval would store."
       (niwa-queue--entry-metadata-put entry :view-buffer target-buf))
     (with-current-buffer target-buf
       (let ((map (make-sparse-keymap)))
-        (define-key map "a" #'niwa-permission--prompt-approve-once)
-        (define-key map (kbd "RET") #'niwa-permission--prompt-approve-once)
-        (define-key map (kbd "<return>")
-                    #'niwa-permission--prompt-approve-once)
+        (unless (plist-get entry :approval-blocked)
+          (define-key map "a" #'niwa-permission--prompt-approve-once)
+          (define-key map (kbd "RET") #'niwa-permission--prompt-approve-once)
+          (define-key map (kbd "<return>")
+                      #'niwa-permission--prompt-approve-once))
         (unless (or suppress-allow-session once-only)
           (define-key map "s" #'niwa-permission--prompt-approve-session))
         (when (and include-always (not once-only))
@@ -683,7 +684,7 @@ workspace approval would store."
                                            'font-lock-face 'warning)))
                             include-always
                             suppress-allow-session once-only
-                            toggle)
+                            toggle (plist-get entry :approval-blocked))
                      :keymap map
                      :help-echo (if once-only
                                     "One-time permission prompt"
@@ -708,9 +709,12 @@ workspace approval would store."
         (overlay-put ov 'niwa--remote
                      (list :body (substring-no-properties
                                   (concat remote-content parent-active-warning))
-                           :options '((allow-once . "Allow once")
-                                      (deny-once . "Deny"))
+                           :body-kind (plist-get entry :card-body-kind)
+                           :options (if (plist-get entry :approval-blocked)
+                                        '((deny-once . "Deny"))
+                                      '((allow-once . "Allow once") (deny-once . "Deny")))
                            :audience (and (plist-get entry :owner-only) 'owner)
+                           :verify-owner (eq (plist-get entry :kind) 'proposal)
                            :feedback t))
         (unless entry
           (cl-pushnew ov niwa--prompt-overlays :test #'eq)
@@ -811,6 +815,9 @@ CONT receives the user's outcome; the caller owns queue settlement."
       (plist-get entry :justification) origin cont count entry))
     ('schedule
      (niwa-permission--prompt-async-schedule origin cont count entry))
+    ('proposal
+     (niwa-permission--prompt-async-card
+      (lambda (_remote-p) (plist-get entry :card-text)) nil cont count entry t t))
     (_ (error "Unknown permission card kind: %s" (plist-get entry :kind)))))
 
 (defun niwa-permission--prompt-async-card

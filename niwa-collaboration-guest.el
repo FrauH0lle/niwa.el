@@ -761,7 +761,12 @@ answer can execute the same path the host key binding would."
                (integerp request-id)
                ;; A guessable id grants no authority, even for a stale card.
                (niwa-collaboration--audience-peer-p
-                room peer (plist-get remote :audience)))
+                room peer (plist-get remote :audience))
+               (or (not (plist-get remote :verify-owner))
+                   (and (plist-get guest :owner)
+                        (when-let* ((token (plist-get room :owner-token)))
+                          (equal (plist-get guest :owner-proof)
+                                 (secure-hash 'sha256 token))))))
       (if (not (and overlay (buffer-live-p (overlay-buffer overlay))))
           (niwa-collaboration--transport-send
            (plist-get room :transport) peer
@@ -861,6 +866,7 @@ Authority comes only from the tokens FRAME proves it holds."
                          (equal claimed-owner (plist-get room :owner-token))))
              (guest (append
                      (list :name name :writable writable :owner owner
+                           :owner-proof (and owner (secure-hash 'sha256 claimed-owner))
                            :ready t
                            :guest-id (niwa-collaboration--sanitize-guest-id
                                       (plist-get frame :guestId)))

@@ -23,6 +23,7 @@
 (require 'niwa-notify)
 (require 'niwa-queue)
 (require 'niwa-utilities)
+(require 'seq)
 
 (declare-function niwa-dispatcher-map-records "niwa-dispatcher" (function))
 (declare-function niwa-notice-store-add "niwa-notice-store"
@@ -607,7 +608,8 @@ When no session is available, settle ENTRY as aborted; the queue's
 ordering and coalesce semantics require a session struct.
 
 ENTRY plist keys:
-  :kind                  -- `generic' / `bash' / `eval' / `sandbox'
+  :kind                  -- `generic', `bash', `eval', `sandbox',
+                            `schedule' or `proposal'
   :tool-name             -- string, filled from :kind when absent
   :eval-mode             -- `live' / `fresh' / `sandbox' (Eval only, derived)
   :args                  -- keyword plist
@@ -635,6 +637,8 @@ ENTRY plist keys:
   :justification         -- optional model-supplied reason, any kind
   :review-fallback       -- why automatic review left the card to the user
   :owner-only            -- a one-call decision, never settled by approval rules
+  :approval-blocked      -- why this one-call decision cannot offer approval
+  :replace-key           -- replace an unapproved entry with this key
   :callback              -- function: (lambda (outcome) ...)"
   (let ((origin (plist-get entry :origin)))
     (unless (niwa-agent-path-p origin)
@@ -697,9 +701,11 @@ ENTRY plist keys:
              ((niwa-permission-queue--deny-if-held entry session))
              (t
               (niwa-permission-queue--ensure-settled-cell entry)
-              (niwa-permission-queue--set
-               (append (niwa-permission-queue--get session) (list entry))
-               session)
+              (let* ((queue (niwa-permission-queue--get session))
+                     (key (plist-get entry :replace-key))
+                     (old (and key (seq-find (lambda (item) (equal (plist-get item :replace-key) key)) queue))))
+                (niwa-permission-queue--set (append (remq old queue) (list entry)) session)
+                (when old (niwa-permission-queue--safe-settle old 'superseded 'superseded)))
               (cond
                ((niwa-permission-queue--unattended-owner-p entry session)
                 (niwa-permission-queue--disarm session)
@@ -802,6 +808,8 @@ Validation precedes settlement and persistence.  Native, live Eval and
 unconfined access need no child mount.  A covering tree grant may
 subsume an exact grant, but this function never broadens selected authority."
   (when (memq outcome '(allow allow-once allow-session always-allow))
+    (when-let* ((reason (plist-get entry :approval-blocked)))
+      (user-error "%s" reason))
     (let ((grants (or (car (plist-get entry :resource-selection-cell))
                      (plist-get (plist-get entry :requested-additional-permissions)
                                 :file-system))))

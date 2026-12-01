@@ -235,17 +235,21 @@ Return verified metadata with :ok t and :message, or :reason, :message and
 :fix on refusal.  Never return a credential.  Intended for background work."
   (niwa-propose-with-checked-agent repository (lambda (result _token) result)))
 
-(defun niwa-propose-check-workspace (workspace-root)
-  "Check the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
+(defun niwa-propose-workspace-repository (workspace-root)
+  "Return the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
   (let* ((root (directory-file-name (expand-file-name workspace-root)))
          (entry (seq-find (lambda (setting)
                             (equal root (directory-file-name (expand-file-name (car setting)))))
                           (default-value 'niwa-propose-workspace-repositories))))
-    (if (cdr entry)
-        (niwa-propose-check (cdr entry))
+    (cdr entry)))
+
+(defun niwa-propose-check-workspace (workspace-root)
+  "Check the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
+  (if-let* ((repository (niwa-propose-workspace-repository workspace-root)))
+      (niwa-propose-check repository)
       (list :reason 'workspace-repository
             :message "This workspace has no configured proposal upstream."
-            :fix "Set its GitHub OWNER/REPO in niwa-propose-workspace-repositories."))))
+            :fix "Set its GitHub OWNER/REPO in niwa-propose-workspace-repositories.")))
 
 (defun niwa-propose-git-environment (fork token)
   "Return a child environment for Git HTTPS to verified FORK using TOKEN.

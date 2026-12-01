@@ -199,6 +199,8 @@ Chat / view
   niwa-permissions-list.el remembered authority cockpit and per-row revoke
   niwa-worktree.el         Git worktrees, status/list surfaces, fork plumbing
   niwa-propose-publisher.el host Git commit construction and fork/PR write reconciliation
+  niwa-propose-review.el pinned proposal disclosure and fail-closed review budget
+  niwa-tool-propose.el owner-session Propose tool and one-call publish card
   niwa-instruction-registry.el workspace instruction buckets, IDs, links
   niwa-overlays.el         instruction geometry, tags, context, prompts
   niwa-note-source.el note anchor/presentation lifecycle and command-scoped replacement
