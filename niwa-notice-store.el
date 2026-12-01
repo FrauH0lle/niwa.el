@@ -84,17 +84,24 @@ Read or quarantine filesystem errors other than absence propagate."
        nil))))
 
 (defun niwa-notice-store--call (file function)
-  "Call FUNCTION with the durable state in FILE under the host lock."
+  "Call FUNCTION with FILE's state and the held host lock."
   (let ((default-directory "/"))
     (with-file-modes #o700 (make-directory (file-name-directory file) t))
     (niwa-session-control-fs-call-with-locks
      (list (file-name-directory file))
-     (lambda (_lock) (funcall function (niwa-notice-store--read file))))))
+     (lambda (lock) (funcall function (niwa-notice-store--read file) lock)))))
 
-(defun niwa-notice-store--write (file state)
-  "Atomically write STATE to FILE with private permissions."
+(defun niwa-notice-store--sync (file lock)
+  "Confirm FILE and its directory entries are durable under LOCK."
+  (niwa-session-control-fs-program-value
+   (car (niwa-session-control-fs-run-program
+         (list (list :op 'sync-file-and-directories :path file)) lock))))
+
+(defun niwa-notice-store--write (file state lock)
+  "Atomically write and sync STATE to private FILE under LOCK."
   (let ((print-length nil) (print-level nil) (print-circle nil))
-    (niwa--write-file-atomically file (prin1-to-string state) 'utf-8-unix #o600)))
+    (niwa--write-file-atomically file (prin1-to-string state) 'utf-8-unix #o600))
+  (niwa-notice-store--sync file lock))
 
 (defun niwa-notice-store--drop-causes (state predicate)
   "Remove causes matching PREDICATE, called with the notice and cause.
@@ -139,8 +146,10 @@ DEDUPE-TEXT nil bypass text suppression."
          result)
     (niwa-notice-store--call
      file
-     (lambda (state)
-       (unless (member key (plist-get state :keys))
+     (lambda (state lock)
+       (if (member key (plist-get state :keys))
+           ;; A previous rename can be visible even when its sync failed.
+           (niwa-notice-store--sync file lock)
          (let ((state (or state (list :workspace workspace)))
                (proposal (eq kind 'proposal))
                (now (niwa-schedule-now)))
@@ -171,7 +180,7 @@ DEDUPE-TEXT nil bypass text suppression."
                                   (cl-position (plist-get cause :kind) niwa-notice-store--kinds))))
                (unless existing (plist-put state :notices (cons notice notices)))
                (setq result (list :id (plist-get notice :id) :push send))))
-           (niwa-notice-store--write file state)))))
+           (niwa-notice-store--write file state lock)))))
     (when (plist-get result :push)
       (condition-case err
           (niwa-collaboration-lobby-push-owner-notice)
@@ -189,14 +198,14 @@ Prune run notices seen at least 14 days ago."
     (cl-loop for file in files append
              (niwa-notice-store--call
               file
-              (lambda (state)
+              (lambda (state lock)
                 (let ((cutoff (- (niwa-schedule-now) (* 14 86400))))
                   (when (niwa-notice-store--drop-causes
                          state (lambda (notice cause)
                                  (let ((seen-at (plist-get notice :seen-at)))
                                    (and seen-at (<= seen-at cutoff)
                                         (eq 'notify (plist-get cause :kind))))))
-                    (niwa-notice-store--write file state)))
+                    (niwa-notice-store--write file state lock)))
                 (plist-get state :notices))))))
 
 (defun niwa-notice-store-mark-seen (workspace id)
@@ -204,12 +213,13 @@ Prune run notices seen at least 14 days ago."
   (let ((file (niwa-notice-store--file workspace)))
     (niwa-notice-store--call
      file
-     (lambda (state)
+     (lambda (state lock)
        (when-let* ((notice (cl-find id (plist-get state :notices) :test #'equal
                                     :key (lambda (n) (plist-get n :id)))))
-         (unless (plist-get notice :seen-at)
+         (if (plist-get notice :seen-at)
+             (niwa-notice-store--sync file lock)
            (plist-put notice :seen-at (niwa-schedule-now))
-           (niwa-notice-store--write file state))
+           (niwa-notice-store--write file state lock))
          t)))))
 
 (defun niwa-notice-store-remove-cause (workspace key)
@@ -217,11 +227,13 @@ Prune run notices seen at least 14 days ago."
 Remove its notice if it was the last cause; retain the replay receipt."
   (let ((file (niwa-notice-store--file workspace)))
     (niwa-notice-store--call
-     file (lambda (state)
-            (when (niwa-notice-store--drop-causes
-                   state (lambda (_notice cause) (equal key (plist-get cause :key))))
-              (niwa-notice-store--write file state)
-              t)))))
+     file (lambda (state lock)
+            (if (niwa-notice-store--drop-causes
+                 state (lambda (_notice cause) (equal key (plist-get cause :key))))
+                (progn (niwa-notice-store--write file state lock) t)
+              (when (member key (plist-get state :keys))
+                (niwa-notice-store--sync file lock))
+              nil)))))
 
 (provide 'niwa-notice-store)
 ;;; niwa-notice-store.el ends here

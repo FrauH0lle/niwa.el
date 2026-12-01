@@ -72,13 +72,16 @@ List every nonstandard config to deny its credentials and broker socket."
                '("/dev" "/proc" "/sys" "/run"))))
 
 (defun niwa-read-restriction--gateway-field (object name)
-  "Return canonical JSON field NAME in OBJECT or refuse case variants."
-  ;; Go also accepts case-insensitive JSON keys.
-  (maphash (lambda (key _)
-             (when (and (equal (downcase key) name) (not (equal key name)))
-               (error "Noncanonical gateway configuration key")))
-           object)
-  (gethash name object))
+  "Return JSON field NAME in OBJECT, refusing ambiguous keys."
+  ;; Go accepts case variants and merges repeated object fields.
+  (let (found (case-fold-search nil))
+    (dolist (entry (unless (eq object :null) object))
+      (unless (string-match-p "\\`[a-z0-9_]+\\'" (symbol-name (car entry)))
+        (error "Noncanonical gateway configuration key"))
+      (when (eq (car entry) name)
+        (when found (error "Duplicate gateway configuration key"))
+        (setq found entry)))
+    (if found (cdr found) :null)))
 
 (defun niwa-read-restriction--gateway-denials (config home)
   "Return denied paths from gateway configs under CONFIG and HOME."
@@ -96,14 +99,19 @@ List every nonstandard config to deny its credentials and broker socket."
                                 (insert-file-contents canonical nil 0 65537)
                                 (when (> (buffer-size) 65536)
                                   (error "Gateway config exceeds the inspection limit"))
-                                (let* ((data (json-parse-string (buffer-string) :null-object nil))
-                                       (token (niwa-read-restriction--gateway-field data "token_file"))
-                                       (broker (niwa-read-restriction--gateway-field data "broker")))
+                                (let* ((data (json-parse-string (buffer-string) :object-type 'alist))
+                                       (token (niwa-read-restriction--gateway-field data 'token_file))
+                                       (broker (niwa-read-restriction--gateway-field data 'broker))
+                                       (forge (niwa-read-restriction--gateway-field broker 'forge)))
                                   (mapcar #'niwa-read-restriction--path
-                                          (cons token
-                                                (when broker
-                                                  (list (niwa-read-restriction--gateway-field broker "socket")
-                                                        (niwa-read-restriction--gateway-field broker "model_key_file")))))))
+                                          (append (list token)
+                                                  (unless (eq broker :null)
+                                                    (list (niwa-read-restriction--gateway-field broker 'socket)
+                                                          (niwa-read-restriction--gateway-field broker 'model_key_file)))
+                                                  (cl-loop for field in '(pat_file app_key_file)
+                                                           for value = (niwa-read-restriction--gateway-field forge field)
+                                                           unless (member value '(:null ""))
+                                                           collect value)))))
                             (error (error "Cannot determine the restricted gateway credential path or broker socket")))))))
 
 (defun niwa-read-restriction--host-denials ()

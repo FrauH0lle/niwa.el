@@ -127,6 +127,10 @@ def run(request):
 
 
 def main():
+    if sys.argv[1:] == ["--self-check"]:
+        # Confirm imports and initialization without reading a request or using the network.
+        sys.stdout.write("niwa-web-guard ready\n")
+        return
     try:
         run(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     except Exception as err:

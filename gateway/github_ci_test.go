@@ -15,6 +15,26 @@ import (
 
 const testGitHubRepo = "/repos/" + testRepo
 
+func TestGitHubCIConclusionContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "contract", "ci-conclusions-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var colors map[string]string
+	if err := json.Unmarshal(data, &colors); err != nil {
+		t.Fatal(err)
+	}
+	if len(colors) != len(githubConclusions)+1 {
+		t.Fatal("fixture must cover every final conclusion plus unknown")
+	}
+	for _, conclusion := range append(slices.Clone(githubConclusions), "unknown") {
+		color, ok := colors[conclusion]
+		if got := githubFailed(conclusion); !ok || got != (color == "red") {
+			t.Errorf("%q: githubFailed = %t, fixture color = %q", conclusion, got, color)
+		}
+	}
+}
+
 func TestGitHubBasePushAndRebase(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	steps := []struct {

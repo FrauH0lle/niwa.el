@@ -1,0 +1,12 @@
+{
+  "action_required": "red",
+  "cancelled": "unknown",
+  "failure": "red",
+  "neutral": "unknown",
+  "skipped": "unknown",
+  "stale": "red",
+  "startup_failure": "red",
+  "success": "green",
+  "timed_out": "red",
+  "unknown": "unknown"
+}

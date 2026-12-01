@@ -1760,6 +1760,61 @@ The list of stopped transports is bound to `stopped'."
           (should (eq t (plist-get (received "notice-action") :ok)))
           (should (equal [] (plist-get (received "owner-notices") :groups)))))))))
 
+(niwa-deftest niwa-collaboration-lobby/conflict-notices
+  (:doc "authenticated host and workspace peers receive different conflict details")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((other-root (file-name-as-directory (file-name-concat niwa-user-dir "second-project")))
+           (other (niwa-collaboration-lobby-test--workspace other-root))
+           (process-environment (copy-sequence process-environment))
+           (niwa-collaboration-host--room nil)
+           (scopes (list (list root lobby callbacks "Alpha card" "s-111111"))))
+      (setenv "XDG_STATE_HOME" (file-name-concat niwa-user-dir "state"))
+      (make-directory other-root)
+      (cl-letf (((symbol-function 'niwa-workspace)
+                 (lambda (&optional dir)
+                   (if (file-equal-p (or dir default-directory) other-root) other workspace))))
+        (let ((second (niwa-collaboration-lobby-start other-root)))
+          (setq scopes (append scopes (list (list other-root second callbacks "Beta card" "s-222222")))))
+        (cl-loop for (_ lobby _ name id) in scopes do
+                 (niwa-workspace-schedule-create
+                  (plist-get lobby :workspace)
+                  (list :id id :name name :prompt "Report" :created-at 1 :status 'paused
+                        :preset 'niwa-implement :overlap 'skip
+                        :policy '(:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
+                        :event '(:source "github" :repositories ["acme/project"]
+                                 :kinds ["pr_opened"] :senders ["dependabot"] :ceiling "report"))))
+        (niwa-dispatcher--publish-conflict
+         "acme/project/pull/42" "thread" "conflict"
+         (mapcar (lambda (scope) (cons (car scope) (nth 4 scope))) scopes) (mapcar #'car scopes)))
+      (unwind-protect
+          (cl-flet ((payload (room peer)
+                      (setq replies nil recipients nil)
+                      (send peer (list :t "hello" :proto niwa-collaboration--protocol-version
+                                       :guestId (number-to-string peer)
+                                       :writeToken (niwa-collaboration--base64url (plist-get room :write-token))
+                                       :ownerToken (niwa-collaboration--base64url (plist-get room :owner-token))))
+                      (let ((frames (cl-loop for frame in replies for recipient in recipients
+                                             when (equal (plist-get frame :t) "owner-notices")
+                                             collect (cons recipient frame))))
+                        (should (equal (mapcar #'car frames) (list peer)))
+                        (cdar frames))))
+            (let* ((host (niwa-collaboration-host-start))
+                   (frame (payload host 1))
+                   (full (json-encode frame)))
+              (should (length= (plist-get frame :groups) 1))
+              (cl-loop for (_ room handlers name id) in scopes for peer from 2
+                       for local = (progn (setq callbacks handlers) (json-encode (payload room peer)))
+                       do (should (string-search name full)) (should (string-search id full))
+                       (should (string-search name local)) (should (string-search id local))
+                       (dolist (scope scopes)
+                         (unless (eq room (nth 1 scope))
+                           (dolist (private (list (nth 3 scope) (nth 4 scope)
+                                                  (file-name-nondirectory (directory-file-name (car scope)))))
+                             (should-not (string-search private local)))))))
+            (niwa-notice-store-add other-root 'conflict "Legacy detail" "legacy")
+            (should-not (string-search "Legacy detail" (json-encode (payload (nth 1 (cadr scopes)) 4)))))
+        (niwa-collaboration-host-stop)))))
+
 (niwa-deftest niwa-collaboration-lobby/proposal-notices
   (:doc "owners can open review and act on the current proposal, never a replaced cause")
   (niwa-collaboration-lobby-test--with-relay

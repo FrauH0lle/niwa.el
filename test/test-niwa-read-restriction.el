@@ -273,28 +273,50 @@
                     (should (niwa-read-restriction-test--read ordinary path))
                     (should-not (niwa-read-restriction-test--read restricted path))))))))
       (delete-directory parent t)))
-  :doc "denies canonical tokens outside gateway state and refuses invalid config"
+  :doc "denies configured gateway and forge credentials outside gateway state"
   (let* ((parent (make-temp-file "niwa-restricted-gateway-" t))
          (root (file-name-concat parent "project"))
          (config (file-name-concat parent "config"))
          (gateway (file-name-concat config "niwa-gateway/config.json"))
          (token (file-name-concat root "token"))
          (alias (file-name-concat root "link"))
+         (pat (file-name-concat root "pat"))
+         (key (file-name-concat root "app.pem"))
+         (key-alias (file-name-concat root "app-link"))
          (workspace (niwa-workspace--create :root root))
          (restricted (niwa-session--create :workspace workspace :source-text-p t))
          (process-environment (copy-sequence process-environment)))
     (unwind-protect
         (progn
-          (niwa-read-restriction-test--write token)
-          (make-symbolic-link token alias)
           (setenv "XDG_CONFIG_HOME" config)
-          (should (niwa-read-restriction-test--read restricted token))
+          (dolist (path (list token pat key))
+            (niwa-read-restriction-test--write path)
+            (should (niwa-read-restriction-test--read restricted path)))
+          (make-symbolic-link token alias)
+          (make-symbolic-link key key-alias)
           (make-directory (file-name-directory gateway) t)
-          (write-region (format "{\"token_file\":%S}" alias) nil gateway nil 'silent)
-          (dolist (path (list token alias))
-            (should-not (niwa-read-restriction-test--read restricted path)))
+          (with-temp-file gateway
+            (insert (json-serialize
+                     `((token_file . ,alias)
+                       (broker . ((socket . ,(file-name-concat config "model.sock"))
+                                  (model_key_file . ,(file-name-concat config "model.key"))
+                                  (forge . ((pat_file . ,pat) (app_key_file . ,key-alias)))))))))
+          (let ((policy (niwa-read-restriction-paths restricted)))
+            (dolist (path (list token alias pat key key-alias))
+              (should-error (niwa-read-restriction-check-path path policy))
+              (should-not (niwa-read-restriction-test--read restricted path))))
           (should (niwa-read-restriction-test--read
                    restricted (niwa-read-restriction-test--write (file-name-concat root "readme"))))
+          (dolist (forge '("\"forge\":{\"pat_file\":\"relative\"}"
+                           "\"forge\":{\"app_key_file\":{}}"
+                           "\"Forge\":{}"
+                           "\"forge\":{},\"forge\":{}"))
+            (with-temp-file gateway
+              (insert (format "{\"token_file\":%s,\"broker\":{\"socket\":%s,\"model_key_file\":%s,%s}}"
+                              (json-serialize alias)
+                              (json-serialize (file-name-concat config "model.sock"))
+                              (json-serialize (file-name-concat config "model.key")) forge)))
+            (should-error (niwa-read-restriction-paths restricted)))
           (write-region "{}" nil gateway nil 'silent)
           (let ((result (niwa-sandbox-prepare '("true") root (list root) nil nil 'required nil nil nil restricted)))
             (should (eq 'refused (plist-get result :state)))

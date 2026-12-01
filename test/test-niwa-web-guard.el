@@ -66,7 +66,30 @@
       (setq-local exec-path nil)
       (should (niwa-web-guard-available-p)))
     (cl-letf (((symbol-function 'executable-find) #'ignore))
-      (should-not (niwa-web-guard-available-p)))))
+      (should-not (niwa-web-guard-available-p))))
+
+  :doc "rejects a readable helper that cannot confirm readiness"
+  (let ((niwa-web-guard--script (make-temp-file "niwa-guard-" nil ".py")))
+    (unwind-protect
+        (progn
+          (skip-unless (executable-find "python3"))
+          (dolist (source '("" "raise ImportError('broken helper')\n"))
+            (write-region source nil niwa-web-guard--script nil 'silent)
+            (should-not (niwa-web-guard-available-p))))
+      (delete-file niwa-web-guard--script)))
+
+  :doc "times out and reaps a helper that does not finish"
+  (let ((niwa-web-guard--script
+         (make-temp-file "niwa-guard-" nil ".py" "import time\ntime.sleep(30)\n"))
+        (niwa-web-guard--probe-timeout 0.3)
+        (start (float-time)))
+    (unwind-protect
+        (progn
+          (skip-unless (executable-find "python3"))
+          (should-not (niwa-web-guard-available-p))
+          (should (< 0.25 (- (float-time) start) 3))
+          (should-not (get-process "niwa-web-guard-probe")))
+      (delete-file niwa-web-guard--script))))
 
 (niwa-deftest niwa-web-guard-retrieve ()
   ,test

@@ -25,7 +25,9 @@
 (declare-function gptel-openai-oauth-p "ext:gptel-openai-oauth" (backend) t)
 
 ;; `niwa-dispatcher'
-(declare-function niwa-dispatcher-update-record "niwa-dispatcher" (thread function))
+(declare-function niwa-dispatcher--commit-record "niwa-dispatcher" (thread function allow-delete &optional lock))
+(declare-function niwa-dispatcher-directory "niwa-dispatcher" ())
+(declare-function niwa-dispatcher-read-record "niwa-dispatcher" (thread))
 (defvar niwa-dispatcher-backend)
 
 ;; `niwa-models'
@@ -53,12 +55,21 @@
 (declare-function niwa-sandbox-read-restriction-probe "niwa-sandbox" (&optional workdir))
 
 ;; `niwa-schedule'
+(declare-function niwa-schedule--absent-p "niwa-schedule" (directory))
 (declare-function niwa-schedule-now "niwa-schedule" ())
 
+;; `niwa-session-control-fs'
+(declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs" (directories function))
+(declare-function niwa-session-control-fs-program-value "niwa-session-control-fs" (result))
+(declare-function niwa-session-control-fs-run-program "niwa-session-control-fs" (operations &optional lock-directory))
+
 ;; `niwa-workspace-schedule'
+(declare-function niwa-workspace-schedule--bytes "niwa-workspace-schedule" (value))
+(declare-function niwa-workspace-schedule--path "niwa-workspace-schedule" (workspace &rest names))
+(declare-function niwa-workspace-schedule--read "niwa-workspace-schedule" (path))
 (declare-function niwa-workspace-schedule--root "niwa-workspace-schedule" (workspace))
+(declare-function niwa-workspace-schedule-entry-p "niwa-workspace-schedule" (entry))
 (declare-function niwa-workspace-schedule-get "niwa-workspace-schedule" (workspace id))
-(declare-function niwa-workspace-schedule-update "niwa-workspace-schedule" (workspace id function))
 
 (defcustom niwa-dispatcher-dedicated-execution-host nil
   "Whether this Emacs runs on a dedicated unattended execution host.
@@ -189,29 +200,84 @@ non-nil.  A failed propose mandate signals; a failed preference does not."
       (user-error "%s" (plist-get readiness :unavailable)))
     readiness))
 
+(defun niwa-dispatcher--support-pause-card (thread intent lock workspace schedule reason)
+  "Settle or admit THREAD's support pause under dispatcher LOCK.
+INTENT replays a pause; WORKSPACE, SCHEDULE and REASON admit a new one.
+Return (INTENT . PAUSED) if a notice is due."
+  (let* ((store (or (plist-get intent :store) (niwa-workspace-schedule--path workspace)))
+         (id (or (plist-get intent :id) (plist-get schedule :id)))
+         (path (file-name-concat store id "schedule.eld")))
+    (unless (niwa-schedule--absent-p store)
+      ;; Common order with launch claims: dispatcher -> workspace schedules.
+      (niwa-session-control-fs-call-with-locks
+       (list store)
+       (lambda (schedule-lock)
+         (let* ((stored (niwa-workspace-schedule--read path))
+                (current (car stored))
+                (bytes (cdr stored))
+                (expiry (plist-get current :expires-at))
+                (live (and bytes (or (not expiry) (< (niwa-schedule-now) expiry))))
+                (hash (and bytes (secure-hash 'sha256 bytes))))
+           (when (and bytes (not (niwa-workspace-schedule-entry-p current)))
+             (error "Invalid schedule during support pause"))
+           (when (and (not intent) live (equal current schedule))
+             (setq intent (list :store store :id id :root (niwa-workspace-schedule--root workspace)
+                                :name (plist-get schedule :name) :reason reason :hash hash
+                                :key (make-temp-name "niwa-support-pause-")))
+             (niwa-dispatcher--commit-record
+              thread (lambda (record) (plist-put record :support-pause-outbox intent)) nil lock))
+           (when intent
+             (let* ((key (plist-get intent :key))
+                    (write (and live (equal hash (plist-get intent :hash))))
+                    (paused (or write (and (eq 'paused (plist-get current :status))
+                                           (equal key (plist-get current :support-pause))))))
+               (when paused
+                 ;; The receipt survives an owner resume, unlike a status-only change.
+                 (mapc #'niwa-session-control-fs-program-value
+                       (niwa-session-control-fs-run-program
+                        (append (when write
+                                  (list (list :op 'verify :path path :content bytes)
+                                        (list :op 'write :path path :content
+                                              (niwa-workspace-schedule--bytes
+                                               (plist-put (plist-put current :status 'paused)
+                                                          :support-pause key)))))
+                                (list (list :op 'sync-file-and-directories :path path)))
+                        schedule-lock)))
+               (cons intent paused)))))))))
+
+(defun niwa-dispatcher-reconcile-support-pause (thread &optional workspace schedule reason)
+  "Deliver THREAD's pending pause, or pause SCHEDULE in WORKSPACE for REASON."
+  (require 'niwa-notice-store)
+  (require 'niwa-workspace-schedule)
+  (niwa-session-control-fs-call-with-locks
+   (list (niwa-dispatcher-directory))
+   (lambda (lock)
+     (let* ((record (niwa-dispatcher-read-record thread))
+            (pending (plist-get record :support-pause-outbox)))
+       (when (or pending (and record schedule (not (plist-get record :ended-at))))
+         ;; A failed sync may have left the intent's rename visible.
+         (when pending (niwa-dispatcher--commit-record thread #'identity nil lock))
+         (pcase-let ((`(,intent . ,paused)
+                      (or (niwa-dispatcher--support-pause-card thread pending lock workspace schedule reason)
+                          (and pending (list pending)))))
+           (when intent
+             (let ((key (plist-get intent :key)) (root (plist-get intent :root))
+                   (id (plist-get intent :id)))
+               (niwa-notice-store-add
+                root 'summary
+                (format "Assignment %s (%s) %s: %s" (plist-get intent :name) id
+                        (if paused "paused" "lost support (approval changed, expired or was removed)")
+                        (plist-get intent :reason))
+                key :thread thread)
+               (niwa-dispatcher--commit-record
+                thread (lambda (current)
+                         (setf (alist-get (cons root id) (plist-get current :support-pauses) nil nil #'equal) key)
+                         (plist-put current :support-pause-outbox nil))
+                nil lock)))))))))
+
 (defun niwa-dispatcher--pause-unsupported (workspace thread schedule reason)
   "Pause unchanged SCHEDULE in WORKSPACE and record its THREAD notice for REASON."
-  (let ((id (plist-get schedule :id)))
-    ;; shortcut: a crash after pausing can lose the notice, until an outbox can replay it.
-    (when (catch 'stale
-            (niwa-workspace-schedule-update
-             workspace id (lambda (current)
-                            (unless (equal current schedule) (throw 'stale nil))
-                            (plist-put current :status 'paused))))
-      (require 'niwa-notice-store)
-      (let* ((root (niwa-workspace-schedule--root workspace))
-             (assignment (cons root id))
-             (key (make-temp-name "niwa-support-pause-")))
-        (niwa-dispatcher-update-record
-         thread (lambda (record)
-                  (unless record (error "Missing dispatcher record for support pause"))
-                  (setf (alist-get assignment (plist-get record :support-pauses) nil nil #'equal)
-                        key)
-                  record))
-        (niwa-notice-store-add root 'summary
-                               (format "Assignment %s (%s) paused: %s"
-                                       (plist-get schedule :name) id reason)
-                               key :thread thread)))))
+  (niwa-dispatcher-reconcile-support-pause thread workspace schedule reason))
 
 ;;;###autoload
 (defun niwa-dispatcher-check-launch (workspace thread schedule)

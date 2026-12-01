@@ -15,8 +15,10 @@
 
 ;; `niwa-dispatcher-support'
 (declare-function niwa-dispatcher-default-acp-p "niwa-dispatcher-support" ())
+(declare-function niwa-dispatcher-reconcile-support-pause "niwa-dispatcher-support" (thread &optional workspace schedule reason))
 (declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
 (autoload 'niwa-dispatcher-default-acp-p "niwa-dispatcher-support")
+(autoload 'niwa-dispatcher-reconcile-support-pause "niwa-dispatcher-support")
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
 
 ;; `niwa-dispatcher-runs'
@@ -108,7 +110,7 @@
              (string-to-number (concat fraction (make-string (- 9 (length fraction)) ?0)))))))))
 
 (defvar niwa-dispatcher--started nil
-  "Non-nil after the host has initialized dispatcher intake.")
+  "Dispatcher polling state: t when started, `stopped' after an explicit stop.")
 
 (defvar niwa-dispatcher--scanning nil
   "Non-nil during an intake scan, preventing timer reentry.")
@@ -128,7 +130,7 @@
 (defun niwa-dispatcher--set-inbox (symbol value)
   "Set inbox option SYMBOL to VALUE and refresh polling if initialized."
   (set-default symbol value)
-  (when niwa-dispatcher--started
+  (when (eq niwa-dispatcher--started t)
     (niwa-dispatcher-start)))
 
 (defcustom niwa-dispatcher-inbox-directory nil
@@ -225,10 +227,11 @@ A dedupe-only tombstone has a non-nil `:ended-at' timestamp."
      (niwa-dispatcher--record-bytes (niwa-dispatcher--record-path directory thread))
      thread)))
 
-(defun niwa-dispatcher-map-records (function)
+(defun niwa-dispatcher-map-records (function &optional directory)
   "Call FUNCTION on each work record, including tombstones.
+Read DIRECTORY, defaulting to the current dispatcher store.
 Signal on unreadable or damaged records instead of returning a partial view."
-  (when-let* ((directory (niwa-dispatcher-directory)))
+  (when-let* ((directory (or directory (niwa-dispatcher-directory))))
     (require 'niwa-session-control-fs)
     (dolist (path (niwa-session-control-fs-list-directory
                    directory (rx bos (= 64 (in "0-9a-f")) ".eld" eos)))
@@ -451,7 +454,10 @@ as ASSIGNMENTS."
     (cond
      ((length= (plist-get routes :matches) 1) record)
      ((niwa-dispatcher--suggestible-p entry assignments)
-      (plist-put record :unassigned (append (plist-get record :unassigned) (list entry))))
+      (unless (seq-some (lambda (item) (equal (gethash "id" item) (gethash "id" entry)))
+                        (plist-get record :unassigned))
+        (setq record (plist-put record :unassigned (append (plist-get record :unassigned) (list entry)))))
+      record)
      (t (niwa-dispatcher--consume-entries record (list entry))))))
 
 (defun niwa-dispatcher--consume-entries (record entries)
@@ -469,25 +475,38 @@ as ASSIGNMENTS."
     (setf (plist-get record :close-causes) (remove cause (plist-get record :close-causes))))
   record)
 
+(defun niwa-dispatcher--entry-in-mandate-p (entry field assignment)
+  "Return whether ENTRY fits FIELD (`:waiting' or `:context') under ASSIGNMENT."
+  (plist-get (niwa-dispatcher-match-entry entry (and assignment (list assignment)))
+             (if (eq field :waiting) :matches :context)))
+
 (defun niwa-dispatcher--rematch-waiting (record assignments)
-  "Re-route RECORD's waiting entries for assignments absent from ASSIGNMENTS."
+  "Re-route RECORD's waiting and context entries no longer allowed by ASSIGNMENTS."
   ;; Settlement still owns the entries of a live run, even if its card is gone.
-  (let ((running-key (plist-get (plist-get record :run) :assignment)))
+  (let ((running-key (plist-get (plist-get record :run) :assignment)) withdrawn)
     (dolist (pair (plist-get record :assignments))
-      (unless (or (equal (car pair) running-key) (assoc (car pair) assignments))
+      (unless (equal (car pair) running-key)
         (let* ((section (cdr pair))
+               (assignment (assoc (car pair) assignments))
                (publication (plist-get section :publication))
                (proposal (plist-get section :proposal)))
-          (when-let* ((cause (plist-get (plist-get section :hold) :key)))
-            (setq record (niwa-dispatcher--retire-hold-cause record (caar pair) cause)))
-          (when (and (plist-get section :checkout) (not (or proposal (plist-get publication :pending))))
-            (cl-pushnew (car pair) (plist-get record :pending-checkouts) :test #'equal))
-          (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal)
-                (when (or proposal (plist-get publication :pending))
-                  (list :publication publication :proposal proposal :checkout (plist-get section :checkout))))
-          (dolist (entry (plist-get section :waiting))
-            (setq record (niwa-dispatcher--route-entry record entry assignments)))
-          (setq record (niwa-dispatcher--consume-entries record (plist-get section :context)))))))
+          (dolist (field '(:waiting :context))
+            (when-let* ((entries (plist-get section field)))
+              (setf (plist-get section field)
+                    (seq-filter (lambda (entry)
+                                  (or (niwa-dispatcher--entry-in-mandate-p entry field assignment)
+                                      (progn (push entry withdrawn) nil)))
+                                entries))))
+          (unless assignment
+            (when-let* ((cause (plist-get (plist-get section :hold) :key)))
+              (setq record (niwa-dispatcher--retire-hold-cause record (caar pair) cause)))
+            (when (and (plist-get section :checkout) (not (or proposal (plist-get publication :pending))))
+              (cl-pushnew (car pair) (plist-get record :pending-checkouts) :test #'equal))
+            (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal)
+                  (when (or proposal (plist-get publication :pending))
+                    (list :publication publication :proposal proposal :checkout (plist-get section :checkout))))))))
+    (dolist (entry (nreverse withdrawn))
+      (setq record (niwa-dispatcher--route-entry record entry assignments))))
   record)
 
 (defun niwa-dispatcher--suggestion-workspace (entry assignments)
@@ -540,11 +559,14 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
                                (reverse (plist-get record :unassigned)))))
            (root (or (caar conflicts) (niwa-dispatcher--suggestion-workspace entry assignments)))
            (thread (plist-get record :thread)))
-      (list (file-name-as-directory (or root (niwa-dispatcher-directory)))
-            (cond (conflicts 'conflict) (direct 'direct-request) (t 'suggestion))
-            (truncate-string-to-width (replace-regexp-in-string "[[:cntrl:]]" " " thread) 200)
-            (unless conflicts (if root '(:start t :dismiss t) '(:host-only t)))
-            conflicts (and direct (gethash "id" direct))))))
+      (append (list (file-name-as-directory (or root (niwa-dispatcher-directory)))
+                    (cond (conflicts 'conflict) (direct 'direct-request) (t 'suggestion))
+                    (truncate-string-to-width (replace-regexp-in-string "[[:cntrl:]]" " " thread) 200)
+                    (unless conflicts (if root '(:start t :dismiss t) '(:host-only t)))
+                    conflicts (and direct (gethash "id" direct)))
+              (when conflicts
+                (list (delete-dups (mapcar (lambda (key) (file-name-as-directory (car key)))
+                                          conflicts))))))))
 
 (defun niwa-dispatcher--assignment-label (key)
   "Return the name and ID of the assignment designated by KEY."
@@ -554,32 +576,53 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
     (format "%s (%s/%s)" (or name "Assignment")
             (file-name-nondirectory (directory-file-name root)) id)))
 
+(defun niwa-dispatcher--routing-causes (spec key)
+  "Return the workspace and receipt KEY pairs for routing SPEC."
+  (mapcar (lambda (root) (cons root key)) (or (nth 6 spec) (list (car spec)))))
+
 (defun niwa-dispatcher--set-routing-notice (record spec key)
   "Update RECORD to notice SPEC with fresh KEY, retiring the previous cause."
   (let ((old (plist-get record :routing-notice)))
     (unless (equal (plist-get old :spec) spec)
       (when old
-        (let ((cause (cons (car (plist-get old :spec)) (plist-get old :key))))
+        (dolist (cause (niwa-dispatcher--routing-causes (plist-get old :spec) (plist-get old :key)))
           (push cause (plist-get record :pending-close-causes))
           (setf (plist-get record :close-causes) (remove cause (plist-get record :close-causes)))))
       (setf (plist-get record :routing-notice) (and spec (list :spec spec :key key :pending t)))
-      (when spec (push (cons (car spec) key) (plist-get record :close-causes))))
+      (when spec
+        (setf (plist-get record :close-causes)
+              (append (niwa-dispatcher--routing-causes spec key) (plist-get record :close-causes)))))
     record))
+
+(defun niwa-dispatcher--publish-conflict (label thread key conflicts roots)
+  "Publish the conflict LABEL for THREAD under KEY, with CONFLICTS scoped to ROOTS."
+  (let* ((labels (mapcar (lambda (card) (cons (file-name-as-directory (car card))
+                                            (niwa-dispatcher--assignment-label card))) conflicts))
+         (prefix (format "Assignment conflict on %s: " label))
+         (primary (car roots)))
+    ;; Durably publish every workspace view before the host's one push.
+    (dolist (root (append (cdr roots) (list primary)))
+      (let* ((cards (seq-filter (lambda (item) (equal (car item) root)) labels))
+             (local (concat prefix (mapconcat #'cdr cards "; "))))
+        (if (equal root primary)
+            (niwa-notice-store-add root 'conflict (concat prefix (mapconcat #'cdr labels "; ")) key
+                                   :thread thread :action (list :workspace-text local) :push t)
+          (niwa-notice-store-add root 'conflict local key :thread thread
+                                 :action '(:workspace-only t)))))))
 
 (defun niwa-dispatcher--publish-routing-notice (record lock)
   "Publish RECORD's committed routing cause and acknowledge it under LOCK."
   (let ((notice (plist-get record :routing-notice))
         (thread (plist-get record :thread)))
     (when (plist-get notice :pending)
-      (pcase-let* ((`(,root ,kind ,label ,action ,conflicts ,_) (plist-get notice :spec))
-                   (text (pcase kind
-                           ('conflict
-                            (format "Assignment conflict on %s: %s" label
-                                    (mapconcat #'niwa-dispatcher--assignment-label conflicts "; ")))
-                           ('direct-request (format "Direct request: %s" label))
-                           (_ (format "Unassigned event: %s" label)))))
-        (niwa-notice-store-add root kind text (plist-get notice :key)
-                               :thread thread :action action :push (not (eq kind 'suggestion))))
+      (pcase-let* ((spec (plist-get notice :spec))
+                   (`(,root ,kind ,label ,action ,conflicts . ,_) spec)
+                   (key (plist-get notice :key)))
+        (if (eq kind 'conflict)
+            (niwa-dispatcher--publish-conflict label thread key conflicts (or (nth 6 spec) (list root)))
+          (let ((direct (eq kind 'direct-request)))
+            (niwa-notice-store-add root kind (format (if direct "Direct request: %s" "Unassigned event: %s") label)
+                                   key :thread thread :action action :push direct))))
       (niwa-dispatcher--commit-record
        thread (lambda (current)
                 (setf (plist-get (plist-get current :routing-notice) :pending) nil)
@@ -592,6 +635,7 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
           (null record)
           (plist-get record :run)
           (plist-get record :proposal-outbox)
+          (plist-get record :support-pause-outbox)
           (seq-some (lambda (pair) (or (plist-get (cdr pair) :waiting)
                                       (plist-get (cdr pair) :proposal)
                                       (plist-get (plist-get (cdr pair) :publication) :pending)))
@@ -957,26 +1001,51 @@ Return its previous boolean value."
                                   (error-message-string err)))
        nil))))
 
+(defun niwa-dispatcher--release-idle-leases ()
+  "Release stopped dispatcher ownership when no run needs to settle."
+  (when (and (eq niwa-dispatcher--started 'stopped) (not niwa-dispatcher--scanning))
+    (dolist (pair niwa-dispatcher--leases)
+      (when (condition-case err
+                (or (not (process-live-p (cdr pair)))
+                    (catch 'busy
+                      (niwa-dispatcher-map-records
+                       (lambda (record)
+                         (when-let* ((run (plist-get record :run))
+                                     ((equal (plist-get run :instance) niwa-dispatcher--instance)))
+                           (throw 'busy nil)))
+                       (car pair))
+                      t))
+              (error
+               (niwa-diagnostic-message 'global "Dispatcher ownership retained: %s"
+                                        (error-message-string err))
+               nil))
+        (setq niwa-dispatcher--leases (delq pair niwa-dispatcher--leases))
+        (niwa-session-control-fs-lock-session-close (cdr pair))))))
+
 (defun niwa-dispatcher-scan ()
   "Recover claims and drain the inbox only while owning its dispatcher store."
   (when-let* (((not niwa-dispatcher--scanning))
+              ((not (eq niwa-dispatcher--started 'stopped)))
               (directory (niwa-dispatcher-directory)))
-    (let* ((niwa-dispatcher--scanning t)
-           (current (alist-get directory niwa-dispatcher--leases nil nil #'equal))
-           (lease (if (process-live-p current) current
-                    (when current (niwa-session-control-fs-lock-session-close current))
-                    (niwa-dispatcher--lease directory)))
-           (retain (or (eq current lease) niwa-dispatcher--started
-                       (default-value 'niwa-dispatcher-unattended))))
-      (when lease
-        (when retain
-          (unless niwa-dispatcher--instance
-            (setq niwa-dispatcher--instance (make-temp-name (format "%s/" (current-time)))))
-          (setf (alist-get directory niwa-dispatcher--leases nil nil #'equal) lease))
-        (unwind-protect
-            (niwa-dispatcher--scan-owned)
-          ;; One-shot scans that cannot launch leave no background helper.
-          (unless retain (niwa-session-control-fs-lock-session-close lease)))))))
+    (unwind-protect
+        (let* ((niwa-dispatcher--scanning t)
+               (current (alist-get directory niwa-dispatcher--leases nil nil #'equal))
+               (lease (if (process-live-p current) current
+                        (when current (niwa-session-control-fs-lock-session-close current))
+                        (niwa-dispatcher--lease directory)))
+               (retain (or (eq current lease) (eq niwa-dispatcher--started t)
+                           (default-value 'niwa-dispatcher-unattended))))
+          (when lease
+            (when retain
+              (unless niwa-dispatcher--instance
+                (setq niwa-dispatcher--instance (make-temp-name (format "%s/" (current-time)))))
+              (setf (alist-get directory niwa-dispatcher--leases nil nil #'equal) lease))
+            (unwind-protect
+                (unless (eq niwa-dispatcher--started 'stopped)
+                  (niwa-dispatcher--scan-owned))
+              ;; One-shot scans that cannot launch leave no background helper.
+              (unless retain (niwa-session-control-fs-lock-session-close lease)))))
+      (niwa-dispatcher--release-idle-leases))))
 
 (defun niwa-dispatcher--scan-owned ()
   "Recover and reconcile dispatcher work while holding the origin lease."
@@ -986,6 +1055,11 @@ Return its previous boolean value."
     (condition-case err
         (niwa-dispatcher-map-records
          (lambda (record)
+           (when (plist-get record :support-pause-outbox)
+             (condition-case err
+                 (niwa-dispatcher-reconcile-support-pause (plist-get record :thread))
+               (error (niwa-diagnostic-message
+                       'global "Dispatcher support pause recovery will retry (%s)" (car err)))))
            (when (or (plist-get record :run)
                      (seq-some (lambda (pair)
                                  (let ((hold (plist-get (cdr pair) :hold)))
@@ -1057,9 +1131,13 @@ Return its previous boolean value."
 
 (defun niwa-dispatcher-stop ()
   "Stop dispatcher polling, retaining ownership for in-flight reports."
-  (setq niwa-dispatcher--started nil)
+  (setq niwa-dispatcher--started
+        (when (or niwa-dispatcher-inbox-directory niwa-dispatcher--leases
+                  niwa-dispatcher--scanning)
+          'stopped))
   (cancel-function-timers #'niwa-propose-reconcile-startup)
-  (cancel-function-timers #'niwa-dispatcher-scan))
+  (cancel-function-timers #'niwa-dispatcher-scan)
+  (niwa-dispatcher--release-idle-leases))
 
 (with-eval-after-load 'niwa-notice-actions
   (niwa-notice-register-action 'start #'niwa-dispatcher-start-suggestion)

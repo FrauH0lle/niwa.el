@@ -6,7 +6,9 @@
 ;;; Code:
 
 (require 'niwa-notice-store)
+(require 'niwa-collaboration-lobby)
 (require 'niwa-schedule)
+(require 'niwa-session-control-fs)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -33,6 +35,32 @@
       (should (equal (plist-get notice :workspace) workspace))
       (should (equal (plist-get notice :thread) "pull/1"))
       (should (equal (plist-get (car (plist-get notice :causes)) :action) '(:kind start))))))
+
+(niwa-deftest niwa-notice-store/durable-admission
+  (:doc "a visible rename is not durable admission or permission to push")
+  (let* ((process-environment (copy-sequence process-environment))
+         (workspace (expand-file-name "project/"))
+         (program (symbol-function 'niwa-session-control-fs-run-program))
+         (fail t) events)
+    (setenv "XDG_STATE_HOME" (expand-file-name "state"))
+    (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
+               (lambda (operations &optional lock)
+                 (when (eq (plist-get (car operations) :op) 'sync-file-and-directories)
+                   (should (file-exists-p (plist-get (car operations) :path)))
+                   (push 'sync events)
+                   (when fail (signal 'file-error '("Injected sync failure"))))
+                 (funcall program operations lock)))
+              ((symbol-function 'niwa-collaboration-lobby-push-owner-notice)
+               (lambda () (push 'push events))))
+      (dotimes (_ 2)
+        (should-error (niwa-notice-store-add workspace 'conflict "Conflict" "one" :push t)
+                      :type 'file-error))
+      (setq fail nil)
+      (should-not (niwa-notice-store-add workspace 'conflict "Conflict" "one" :push t))
+      (should (length= (niwa-notice-store-list workspace) 1))
+      (should (equal events '(sync sync sync)))
+      (should (plist-get (niwa-notice-store-add workspace 'hold "Held" "two" :push t) :push))
+      (should (equal events '(push sync sync sync sync))))))
 
 (niwa-deftest niwa-notice-store/thread ()
   ,test

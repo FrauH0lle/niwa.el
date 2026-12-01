@@ -92,8 +92,8 @@ to PRESENT and return its value.  Mark the notice seen after opening review."
 
 (defun niwa-notice-groups (&optional include-seen workspace)
   "Group owner notices by workspace, retaining seen proposal causes.
-INCLUDE-SEEN retains all other seen causes too.  Read only WORKSPACE's
-notices when non-nil.
+INCLUDE-SEEN retains all other seen causes too.  WORKSPACE sees only its
+local causes and local conflict text; the host sees the full conflict once.
 Host-only suggestions group under nil, without publishing a state path."
   (seq-group-by
    (lambda (notice)
@@ -101,10 +101,20 @@ Host-only suggestions group under nil, without publishing a state path."
                        (plist-get notice :causes))
        (plist-get notice :workspace)))
    (cl-loop for notice in (niwa-notice-store-list workspace)
-            if (or include-seen (not (plist-get notice :seen-at))) collect notice
-            else when (seq-filter (lambda (cause) (eq 'proposal (plist-get cause :kind)))
-                                  (plist-get notice :causes))
-            collect (plist-put (copy-sequence notice) :causes it))))
+            for unseen = (or include-seen (not (plist-get notice :seen-at)))
+            for causes =
+            (cl-loop for cause in (plist-get notice :causes)
+                     for action = (plist-get cause :action)
+                     for local = (plist-get action :workspace-text)
+                     when (or unseen (eq 'proposal (plist-get cause :kind)))
+                     append (cond
+                             ((not workspace) (unless (plist-get action :workspace-only) (list cause)))
+                             ((plist-get action :host-only) nil)
+                             ((stringp local) (list (plist-put (copy-sequence cause) :text local)))
+                             ;; Conflicts written before scoping have no safe local text.
+                             ((or (not (eq 'conflict (plist-get cause :kind)))
+                                  (plist-get action :workspace-only)) (list cause))))
+            when causes collect (plist-put (copy-sequence notice) :causes causes))))
 
 (defun niwa-notice--open-in-emacs (notice cause)
   "Display NOTICE's CAUSE session in Emacs when it has one."

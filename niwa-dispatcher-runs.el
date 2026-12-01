@@ -299,7 +299,8 @@ Return the notice store receipt, or nil if it already accepted KEY."
          (condition-case err
              (niwa-dispatcher--clear-closed-causes saved lock)
            (error (niwa-diagnostic-message root "Released report; notice cleanup will retry (%s)" (car err)))))))
-    (run-at-time 0 nil #'niwa-dispatcher-scan)))
+    (unless (eq niwa-dispatcher--started 'stopped)
+      (run-at-time 0 nil #'niwa-dispatcher-scan))))
 
 (defun niwa-dispatcher-settle-run (run outcome)
   "Settle RUN's current claim with OUTCOME, consuming mail only on success."
@@ -336,14 +337,18 @@ Return the notice store receipt, or nil if it already accepted KEY."
                     (setf (alist-get key (plist-get record :assignments) nil nil #'equal) section))
                   (setq record (plist-put record :run nil))))
               record))))
-      (when (and settled (not (memq outcome '(setup-error interrupted)))
-                 (default-value 'niwa-dispatcher-unattended))
-        ;; Leave request cleanup before running the normal admission scan again.
-        (run-at-time 0 nil #'niwa-dispatcher-scan))
       (when settled
-        (condition-case err
-            (niwa-dispatcher--publish-hold record)
-          (error (niwa-diagnostic-message 'global "Dispatcher hold notice will retry (%s)" (car err)))))
+        (unwind-protect
+            (progn
+              (when (and (not (memq outcome '(setup-error interrupted)))
+                         (not (eq niwa-dispatcher--started 'stopped))
+                         (default-value 'niwa-dispatcher-unattended))
+                ;; Leave request cleanup before running the normal admission scan again.
+                (run-at-time 0 nil #'niwa-dispatcher-scan))
+              (condition-case err
+                  (niwa-dispatcher--publish-hold record)
+                (error (niwa-diagnostic-message 'global "Dispatcher hold notice will retry (%s)" (car err)))))
+          (niwa-dispatcher--release-idle-leases)))
       record)))
 
 (defun niwa-dispatcher-reconcile-run (record)
@@ -375,30 +380,45 @@ Return the notice store receipt, or nil if it already accepted KEY."
     (cl-loop for entry in waiting
              minimize (niwa-dispatcher--utc-nanoseconds (gethash "published_at" entry)))))
 
-(defun niwa-dispatcher--claim-run (thread key session-id queued-at started-at &optional checkout-p)
+(defun niwa-dispatcher--claim-run (thread key workspace schedule session-id queued-at)
   "Claim THREAD for KEY and SESSION-ID if still waiting since QUEUED-AT.
-Record STARTED-AT and reserve a host slot before any launch side effects.
-CHECKOUT-P records the assignment's ownership of a private checkout."
+Prove WORKSPACE's SCHEDULE is still approved and reserve a host slot."
   (niwa-session-control-fs-call-with-locks
-   (list (niwa-dispatcher-directory))
-   (lambda (lock)
+   ;; Anyone taking both locks must take the dispatcher lock first.
+   (list (niwa-dispatcher-directory) (niwa-workspace-schedule--path workspace))
+   (lambda (lock _schedule-lock)
      ;; Count and reserve under the same lock used by every record writer.
      (let ((active 0))
        (niwa-dispatcher-map-records
         (lambda (record) (when (plist-get record :run) (cl-incf active))))
-       (when (and (default-value 'niwa-dispatcher-unattended)
-                  (< active (default-value 'niwa-dispatcher-run-limit)))
+       (when-let* (((< active (default-value 'niwa-dispatcher-run-limit)))
+                   (mandate (plist-get schedule :event))
+                   ((eq (plist-get schedule :status) 'active))
+                   ((equal schedule (niwa-workspace-schedule-get workspace (cdr key)))))
          (niwa-dispatcher--commit-record
           thread
           (lambda (record)
-            (let ((section (cdr (assoc key (plist-get record :assignments)))))
-              (if (and (not (plist-get record :run))
+            (let ((section (cdr (assoc key (plist-get record :assignments))))
+                  (assignment (cons key mandate))
+                  (expiry (plist-get schedule :expires-at))
+                  (started-at (niwa-schedule-now)))
+              (if (and (not (eq niwa-dispatcher--started 'stopped))
+                       (default-value 'niwa-dispatcher-unattended)
+                       (or (not expiry) (< started-at expiry))
+                       (not (plist-get record :run))
                        (not (member key (plist-get record :pending-checkouts)))
+                       (not (plist-get record :support-pause-outbox))
                        (not (niwa-dispatcher--thread-held-p record))
                        (niwa-dispatcher--section-runnable-p section started-at)
-                       (equal queued-at (niwa-dispatcher--waiting-since section)))
+                       (equal queued-at (niwa-dispatcher--waiting-since section))
+                       (seq-every-p
+                        (lambda (field)
+                          (seq-every-p (lambda (entry)
+                                         (niwa-dispatcher--entry-in-mandate-p entry field assignment))
+                                       (plist-get section field)))
+                        '(:waiting :context)))
                   (progn
-                    (when checkout-p
+                    (when (equal "propose" (plist-get mandate :ceiling))
                       (setf (alist-get key (plist-get record :assignments) nil nil #'equal)
                             (plist-put section :checkout t)))
                     (plist-put record :run
@@ -417,8 +437,7 @@ CHECKOUT-P records the assignment's ownership of a private checkout."
                       (niwa-session-artifacts-sessions-dir workspace)))
          (claimed
           (niwa-dispatcher--claim-run
-           thread key session-id queued-at (niwa-schedule-now)
-           (equal "propose" (plist-get (plist-get schedule :event) :ceiling)))))
+           thread key workspace schedule session-id queued-at)))
     (when (equal session-id (plist-get (plist-get claimed :run) :session-id))
       (let* ((section (cdr (assoc key (plist-get claimed :assignments))))
              (entries (append (plist-get section :waiting) (plist-get section :context)))
@@ -445,7 +464,8 @@ CHECKOUT-P records the assignment's ownership of a private checkout."
 
 (defun niwa-dispatcher-start-runs (assignments)
   "Start eligible runs for indexed event ASSIGNMENTS, oldest waiting mail first."
-  (when (default-value 'niwa-dispatcher-unattended)
+  (when (and (not (eq niwa-dispatcher--started 'stopped))
+             (default-value 'niwa-dispatcher-unattended))
     (let ((slots (default-value 'niwa-dispatcher-run-limit))
           (now (niwa-schedule-now))
           queue)

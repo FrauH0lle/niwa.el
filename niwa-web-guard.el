@@ -36,6 +36,9 @@
 (defvar niwa-web-guard--timeout 30
   "Socket timeout in seconds for one guarded hop.")
 
+(defvar niwa-web-guard--probe-timeout 1.0
+  "Maximum seconds to wait for the offline helper self-check.")
+
 (defmacro niwa-web-guard--on-host (&rest body)
   "Run BODY with the Emacs host's defaults, not workspace-local ones.
 A buffer-local variable `exec-path' or `process-environment', or a
@@ -51,7 +54,34 @@ helper."
 (defun niwa-web-guard-available-p ()
   "Return non-nil when guarded web retrieval can run on the Emacs host."
   (niwa-web-guard--on-host
-    (and (executable-find "python3") (file-readable-p niwa-web-guard--script) t)))
+    (condition-case nil
+        (when-let* (((not (file-remote-p niwa-web-guard--script)))
+                    (python (executable-find "python3"))
+                    ((file-readable-p niwa-web-guard--script)))
+          (let ((deadline (+ (float-time) niwa-web-guard--probe-timeout))
+                (ready "niwa-web-guard ready\n")
+                (reply "") process remaining)
+            (unwind-protect
+                (progn
+                  (setq process
+                        (make-process
+                         :name "niwa-web-guard-probe" :noquery t
+                         :connection-type 'pipe :coding 'binary
+                         :command (list python "-I" niwa-web-guard--script "--self-check")
+                         :sentinel #'ignore
+                         :filter (lambda (_ chunk)
+                                   (setq reply
+                                         (when (and reply (<= (+ (length reply) (length chunk))
+                                                              (length ready)))
+                                           (concat reply chunk))))))
+                  (while (and (> (setq remaining (- deadline (float-time))) 0)
+                              (or (accept-process-output process remaining nil 1)
+                                  (process-live-p process))))
+                  (and (eq (process-status process) 'exit)
+                       (zerop (process-exit-status process))
+                       (equal reply ready)))
+              (when process (delete-process process)))))
+      (error nil))))
 
 (defun niwa-web-guard--start (url request callback cbargs)
   "Run the helper on REQUEST for URL; return its response buffer.
