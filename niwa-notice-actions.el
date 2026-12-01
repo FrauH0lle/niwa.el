@@ -1,0 +1,140 @@
+;;; niwa-notice-actions.el --- Owner notice actions -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Share durable notice selection and actions between Emacs and owner lobbies.
+
+;;; Code:
+
+(require 'button)
+(require 'cl-lib)
+(require 'seq)
+(require 'niwa-notice-store)
+(require 'niwa-utilities)
+
+;; `niwa-chat'
+(declare-function niwa--display-chat-buffer "niwa-chat" (chat-buffer))
+(autoload 'niwa--display-chat-buffer "niwa-chat")
+
+;; `niwa-collaboration-lobby'
+(declare-function niwa-collaboration-lobby-session-buffer
+                  "niwa-collaboration-lobby" (workspace id))
+(autoload 'niwa-collaboration-lobby-session-buffer "niwa-collaboration-lobby")
+
+;; `niwa-workspace'
+(declare-function niwa-workspace-for-directory "niwa-workspace" (directory))
+(autoload 'niwa-workspace-for-directory "niwa-workspace")
+
+(defvar niwa-notice--handlers nil
+  "Registered owner actions, as an alist of action symbol to handler.")
+
+(defun niwa-notice-register-action (action function)
+  "Register FUNCTION for the owner ACTION `start', `dismiss' or `release'.
+FUNCTION takes the stored notice and cause, with `default-directory' bound
+to the notice's workspace.  Signal `user-error' when the action is refused.
+A `start' handler may return the newly created session's live data buffer
+to present it in the requesting viewer or Emacs.
+A cause advertises ACTION with the corresponding keyword in its `:action'
+plist, which can also carry handler data and an optional `:session-id'."
+  (unless (memq action '(start dismiss release))
+    (error "Unknown notice action: %s" action))
+  (setf (alist-get action niwa-notice--handlers) function))
+
+(defun niwa-notice-cause-actions (cause)
+  "Return the actions available to an owner for stored CAUSE."
+  (let ((data (plist-get cause :action)))
+    (unless (plist-get data :host-only)
+      (cons 'open
+            (if (eq (plist-get cause :kind) 'notify)
+                '(clear)
+              (cl-loop for (action . _) in niwa-notice--handlers
+                       when (plist-get data (intern (format ":%s" action)))
+                       collect action))))))
+
+(defun niwa-notice-act (action workspace id key open present)
+  "Run ACTION on cause KEY in notice ID of WORKSPACE.
+Resolve the exact stored cause before calling a handler.  For `open', call
+OPEN with the notice and cause before marking it seen, and return its value.
+For `start', pass a returned live session buffer to PRESENT and return
+its value."
+  (let* ((notice (cl-find-if (lambda (item)
+                               (and (equal workspace (plist-get item :workspace))
+                                    (equal id (plist-get item :id))))
+                             (niwa-notice-store-list)))
+         (cause (cl-find key (plist-get notice :causes) :test #'equal
+                         :key (lambda (item) (plist-get item :key)))))
+    (unless (and cause (memq action (niwa-notice-cause-actions cause)))
+      (user-error "This notice action is no longer available; refresh the list"))
+    (let ((default-directory (plist-get notice :workspace)))
+      (pcase action
+        ('open (prog1 (funcall open notice cause)
+                 (niwa-notice-store-mark-seen workspace id)))
+        ('clear (niwa-notice-store-remove-cause workspace key) nil)
+        (_ (let ((result (funcall (alist-get action niwa-notice--handlers) notice cause)))
+             (when (and (eq action 'start) (buffer-live-p result))
+               (funcall present result))))))))
+
+(defun niwa-notice-groups (&optional include-seen)
+  "Group owner notices by workspace; INCLUDE-SEEN also shows retained notices.
+Host-only suggestions group under nil, without publishing a state path."
+  (seq-group-by
+   (lambda (notice)
+     (unless (cl-every (lambda (cause) (plist-get (plist-get cause :action) :host-only))
+                       (plist-get notice :causes))
+       (plist-get notice :workspace)))
+   (seq-filter (lambda (notice) (or include-seen (not (plist-get notice :seen-at))))
+               (niwa-notice-store-list))))
+
+(defun niwa-notice--open-in-emacs (notice cause)
+  "Display NOTICE's CAUSE session in Emacs when it has one."
+  (when-let* ((id (plist-get (plist-get cause :action) :session-id)))
+    (niwa--display-chat-buffer
+     (niwa-collaboration-lobby-session-buffer
+      (niwa-workspace-for-directory (plist-get notice :workspace)) id))))
+
+(defun niwa-notice--list-button (action notice cause)
+  "Insert a button for ACTION on the stored NOTICE and CAUSE."
+  (let ((workspace (plist-get notice :workspace))
+        (id (plist-get notice :id))
+        (key (plist-get cause :key))
+        (list-buffer (current-buffer)))
+    (insert "  ")
+    (insert-text-button
+     (capitalize (symbol-name action)) 'follow-link t
+     'action (lambda (_button)
+               (niwa-with-diagnostic-errors workspace
+                 (niwa-notice-act action workspace id key #'niwa-notice--open-in-emacs
+                                  #'niwa--display-chat-buffer)
+                 (with-current-buffer list-buffer (niwa-notice--render-list)))))))
+
+(defun niwa-notice--render-list (&rest _)
+  "Refresh the current notice list, including retained seen notices."
+  (let ((groups (niwa-with-diagnostic-errors 'global (niwa-notice-groups t)))
+        (inhibit-read-only t))
+    (erase-buffer)
+    (unless groups (insert "No owner notices.\n"))
+    (dolist (group groups)
+      (insert (propertize (or (car group) "Unassigned repository") 'face 'bold) "\n")
+      (dolist (notice (cdr group))
+        (insert (format-time-string "%F %R %Z" (plist-get notice :created-at))
+                (if (plist-get notice :seen-at) "  (seen)\n" "\n"))
+        (dolist (cause (plist-get notice :causes))
+          (insert "  " (plist-get cause :text) "\n")
+          (dolist (action (niwa-notice-cause-actions cause))
+            (niwa-notice--list-button action notice cause))
+          (insert "\n")))
+      (insert "\n"))
+    (goto-char (point-min))))
+
+;;;###autoload
+(defun niwa-notices ()
+  "List owner notices from all workspaces, with buttons to act on them."
+  (interactive)
+  (let ((buffer (get-buffer-create "*Niwa Notices*")))
+    (with-current-buffer buffer
+      (special-mode)
+      (setq-local revert-buffer-function #'niwa-notice--render-list)
+      (niwa-notice--render-list))
+    (pop-to-buffer buffer)))
+
+(provide 'niwa-notice-actions)
+;;; niwa-notice-actions.el ends here

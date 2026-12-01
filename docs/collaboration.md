@@ -864,6 +864,15 @@ when no assignment exists. Without a unique workspace or a mapping, the notice
 is unscoped and offers no workspace action. Dismissing a workspace suggestion
 discards its unassigned entries without re-admitting them on replay.
 
+An owner lobby also shows unseen owner notices from the entire host, grouped
+by workspace and dated in the host's time zone. Full-control and view guests
+receive neither the list nor permission to act on it. **Open** marks a notice
+seen and opens its session if one is attached. For another workspace without
+a running lobby, **Open in Emacs** points to `M-x niwa-notices` instead of
+starting sharing. That command lists the same notices, including seen notices
+still retained in the store. **Clear** removes a run notice cause, leaving any
+other causes on the same thread intact. Open and clear persist across reconnects.
+
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due
 time (with the date if not today) and `+N` for additional pending wake-ups.

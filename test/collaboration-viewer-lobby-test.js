@@ -14,7 +14,8 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
-             'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway'];
+             'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway', 'lobby-notices',
+             'lobby-notice-heading', 'lobby-notice-groups'];
 
 function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -86,6 +87,43 @@ const listing = {
 function openButton(nodes, index) {
   const row = nodes['lobby-list'].children[index];
   return row.children[row.children.length - 1];
+}
+
+// Only owners see host-wide notices; controls send the stored workspace and cause.
+{
+  const frame = {t: 'owner-notices', groups: ['/active/', '/stopped/'].map((workspace, index) => ({
+    workspace, notices: [{id: `n${index}`, createdAt: '2026-07-12T19:00:00+00:00', causes: [
+      {key: `run${index}`, text: '<Review>', actions: [index ? 'open-in-emacs' : 'open', 'clear']},
+    ]}],
+  }))};
+  const {lobby, nodes, sent, notices, followed} = build({owner: true});
+  lobby.show({...listing, timeZone: 'Europe/Berlin'});
+  lobby.showNotices(frame);
+  const groups = nodes['lobby-notice-groups'].children;
+  assert.equal(groups.length, 2);
+  assert.match(textOf(groups[0]), /\/active\/.*21:00.*<Review>/);
+  assert.match(textOf(nodes['lobby-notice-heading']), /Europe\/Berlin/);
+  const buttons = node => node.tagName === 'button' ? [node] : node.children.flatMap(buttons);
+  const button = (group, index) => buttons(group)[index];
+  assert.equal(textOf(button(groups[1], 0)), 'Open in Emacs');
+  button(groups[1], 0).dispatch('click');
+  assert.match(notices.pop(), /M-x niwa-notices/);
+  assert.deepEqual(sent, []);
+  button(groups[1], 1).dispatch('click');
+  assert.deepEqual(plain(sent[0]), {t: 'notice-action', reqId: 1, workspace: '/stopped/',
+                                  id: 'n1', cause: 'run1', action: 'clear'});
+  lobby.noticeResult({reqId: 1, ok: false, message: 'Please refresh'});
+  assert.equal(notices.pop(), 'Please refresh');
+  button(groups[0], 0).dispatch('click');
+  lobby.noticeResult({reqId: 2, ok: true, link: 'https://relay.example/#room.secret'});
+  assert.deepEqual(followed, ['https://relay.example/#room.secret']);
+  lobby.disconnected();
+  assert.equal(nodes['lobby-notices'].hidden, true);
+  const guest = build();
+  guest.lobby.show(listing);
+  guest.lobby.showNotices(frame);
+  assert.equal(guest.nodes['lobby-notices'].hidden, true);
+  assert.equal(guest.nodes['lobby-notice-groups'].children.length, 0);
 }
 
 // The first listing turns the page into the lobby and keeps it among the

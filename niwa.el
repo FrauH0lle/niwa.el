@@ -294,6 +294,8 @@ See `niwa-library-provenance' for how installation methods are covered.")
                   "niwa-collaboration-lobby" ())
 (autoload 'niwa-collaboration-lobby-restore "niwa-collaboration-lobby")
 
+(autoload 'niwa-notices "niwa-notice-actions" nil t)
+
 ;; `niwa-compact'
 (declare-function niwa--compact-transform-auto
                   "niwa-compact" (continue fsm))

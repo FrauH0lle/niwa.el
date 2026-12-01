@@ -297,6 +297,7 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 .lobby-main { flex: 1; min-width: 0; display: grid; gap: .15rem; }
 .lobby-name { font-weight: 600; overflow-wrap: anywhere; }
 .lobby-meta { color: var(--muted); font-size: .85rem; }
+.lobby-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 /* Reserve space for live patches, including a notice wrapping on phones. */
 .lobby-wake-up { min-height: 1lh; }
 .lobby-late-delivery {

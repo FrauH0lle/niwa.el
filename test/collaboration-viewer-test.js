@@ -1241,6 +1241,7 @@ async function main() {
                'new-session-create', 'new-session-lede',
                'invites', 'invite-button', 'invite', 'invite-tiers',
                'lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
+               'lobby-notices', 'lobby-notice-heading', 'lobby-notice-groups',
                'lobby-title', 'lobby-new', 'lobby-refresh',
                'lobby-tabs', 'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
                'lobby-sessions', 'lobby-artifacts', 'lobby-store-list', 'lobby-store-empty',

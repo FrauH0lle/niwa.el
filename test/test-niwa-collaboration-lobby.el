@@ -19,6 +19,8 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'cl-lib)
+(require 'niwa)
+(require 'niwa-chat)
 (require 'niwa-session-catalog)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-lobby)
@@ -26,7 +28,10 @@
 (require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-share)
 (require 'niwa-collaboration-transport)
+(require 'button)
 (require 'niwa-dispatcher)
+(require 'niwa-notice-actions)
+(require 'niwa-notice-store)
 (require 'niwa-schedule)
 (require 'niwa-session-persistence)
 (require 'niwa-session-durability)
@@ -430,7 +435,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                            (niwa-collaboration-lobby--delete-failure
                             lobby '(:owner t) "hidden")))
             (should (buffer-live-p buffer))
-            (should-error (niwa-collaboration-lobby--session-buffer lobby "hidden"))
+            (should-error (niwa-collaboration-lobby-session-buffer workspace "hidden"))
             (niwa-collaboration-lobby--handle-rename
              lobby 1 '(:reqId 1 :id "hidden" :name "forged"))
             (should (eq :json-false (plist-get reply :ok)))
@@ -453,7 +458,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
         (should (string-prefix-p "{\"t\":\"lobby\",\"project\":\"proj\",\"workspace\":\"key-w\",\"sessions\":[{"
                                  (json-encode frame)))))))
 
-(niwa-deftest niwa-collaboration-lobby--session-buffer (:quiet t)
+(niwa-deftest niwa-collaboration-lobby-session-buffer (:quiet t)
   ,test
   (test)
   :doc "uses a live session, restores a listed one, and refuses others"
@@ -475,17 +480,12 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                      (lambda (dir _source _override workspace)
                        (setq restored (list dir workspace))
                        'restored-buffer)))
-            (let ((lobby '(:workspace ws)))
-              (should (eq live (niwa-collaboration-lobby--session-buffer
-                                lobby "s1")))
-              (should-not restored)
-              (should (eq 'restored-buffer
-                          (niwa-collaboration-lobby--session-buffer
-                           lobby "s2")))
-              (should (equal '("/sessions/s2/" ws) restored))
-              ;; An id is a selection among listed sessions, never a path.
-              (should-error (niwa-collaboration-lobby--session-buffer
-                             lobby "../../etc")))))
+            (should (eq live (niwa-collaboration-lobby-session-buffer 'ws "s1")))
+            (should-not restored)
+            (should (eq 'restored-buffer (niwa-collaboration-lobby-session-buffer 'ws "s2")))
+            (should (equal '("/sessions/s2/" ws) restored))
+            ;; An id is a selection among listed sessions, never a path.
+            (should-error (niwa-collaboration-lobby-session-buffer 'ws "../../etc"))))
       (kill-buffer live)))
   :doc "opens a session whose same-host holder died, without asking"
   (niwa-collaboration-lobby-test--should-open
@@ -589,8 +589,8 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
           (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
                      (lambda (_transport peer frame)
                        (push (cons peer frame) sent) t))
-                    ((symbol-function 'niwa-collaboration-lobby--session-buffer)
-                     (lambda (_lobby id)
+                    ((symbol-function 'niwa-collaboration-lobby-session-buffer)
+                     (lambda (_workspace id)
                        (pcase id
                          ("s1" buffer)
                          ("asks" (signal 'inhibited-interaction nil))
@@ -788,8 +788,9 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                           (make-string 16 ?w))
              :ownerToken (niwa-collaboration--base64url
                           (make-string 16 ?o))))
-      (should (equal '(2 :t "lobby" :models ["Codex:gpt-6-luna"]) (car sent)))
-      (setq sent (cdr sent))
+      (should (equal '(2 :t "lobby" :models ["Codex:gpt-6-luna"])
+                     (seq-find (lambda (item) (equal (plist-get (cdr item) :t) "lobby")) sent)))
+      (setq sent nil)
       (niwa-collaboration-lobby--on-frame "/root/" 1 '(:t "open-session"))
       (niwa-collaboration-lobby--on-frame "/root/" 1 '(:t "new-session"))
       (niwa-collaboration-lobby--on-frame "/root/" 1 '(:t "delete-session"))
@@ -1343,6 +1344,97 @@ The list of stopped transports is bound to `stopped'."
                                                       (plist-get lobby :owner-token))) fields))))
            ,@body)))))
 
+(niwa-deftest niwa-collaboration-lobby/owner-notices
+  (:doc "only validated owners see and act on durable notices across workspaces")
+  (niwa-collaboration-lobby-test--with-relay
+    (let ((process-environment (copy-sequence process-environment))
+          (other (file-name-as-directory (expand-file-name "other" niwa-user-dir))))
+      (setenv "XDG_STATE_HOME" (expand-file-name "state" niwa-user-dir))
+      (let ((here (plist-get (niwa-notice-store-add root 'notify "Here" "run-here") :id))
+            (there (plist-get (niwa-notice-store-add other 'notify "There" "run-there") :id)))
+        (cl-labels ((received (type)
+                      (seq-find (lambda (frame) (equal type (plist-get frame :t))) replies))
+                    (groups () (plist-get (received "owner-notices") :groups))
+                    (actions (workspace)
+                      (let* ((group (seq-find (lambda (group) (equal workspace (plist-get group :workspace)))
+                                              (groups)))
+                             (row (aref (plist-get group :notices) 0)))
+                        (plist-get (aref (plist-get row :causes) 0) :actions)))
+                    (act (peer workspace id cause action)
+                      (setq replies nil recipients nil)
+                      (send peer (list :t "notice-action" :reqId 8 :workspace workspace
+                                       :id id :cause cause :action action :owner t))
+                      (plist-get (received "notice-action") :ok)))
+          (hello 1 "owner" 'owner)
+          (should (= 2 (length (groups))))
+          (should (equal ["open" "clear"] (actions root)))
+          (should (equal ["open-in-emacs" "clear"] (actions other)))
+          (setq replies nil)
+          (hello 2 "writable" 'full :ownerToken "bad-token")
+          (should-not (received "owner-notices"))
+          (should (eq :json-false (act 2 root here "run-here" "clear")))
+          (should (eq :json-false (act 1 other there "run-there" "open")))
+          (should (eq :json-false (act 1 other here "run-here" "clear")))
+          (should (eq t (act 1 root here "run-here" "open")))
+          (should (equal '(1) (delete-dups recipients)))
+          (should (eq t (act 1 other there "run-there" "clear")))
+          (funcall (plist-get callbacks :on-control) 'peer-left 1)
+          (setq replies nil)
+          (hello 3 "owner-reconnected" 'owner)
+          (should (equal [] (groups)))
+          (should (plist-get (car (niwa-notice-store-list root)) :seen-at))
+          (should-not (niwa-notice-store-list other))
+          (let ((niwa-notice--handlers nil)
+                (host (file-name-as-directory (expand-file-name "dispatcher" niwa-user-dir)))
+                handled)
+            (niwa-notice-register-action
+             'dismiss (lambda (notice cause)
+                        (setq handled (list default-directory (plist-get notice :thread)
+                                            (plist-get cause :key)))
+                        (niwa-notice-store-remove-cause (plist-get notice :workspace)
+                                                        (plist-get cause :key))))
+            (niwa-notice-store-add host 'suggestion "Host-only item" "host" :action '(:host-only t))
+            (let ((suggestion (plist-get (niwa-notice-store-add
+                                          other 'suggestion "Suggestion" "suggestion"
+                                          :thread "thread" :action '(:dismiss t :start t)) :id)))
+              (setq replies nil)
+              (send 3 '(:t "lobby-refresh"))
+              (should-not (string-search host (json-encode (groups))))
+              (should (equal [] (actions nil)))
+              (should (equal ["open-in-emacs" "dismiss"] (actions other)))
+              (should (eq :json-false (act 3 other suggestion "suggestion" "clear")))
+              (should (eq :json-false (act 3 other suggestion "suggestion" "start")))
+              (should-not handled)
+              (should (eq t (act 3 other suggestion "suggestion" "dismiss")))
+              (should (equal (list other "thread" "suggestion") handled))
+              (should-not (niwa-notice-store-list other)))))))))
+
+(niwa-deftest niwa-notices
+  (:doc "the Emacs list opens and clears the same durable notices without a lobby")
+  (niwa-collaboration-lobby-test--with-root root
+    (let ((process-environment (copy-sequence process-environment))
+          (other (file-name-as-directory (expand-file-name "other" niwa-user-dir))))
+      (setenv "XDG_STATE_HOME" (expand-file-name "state" niwa-user-dir))
+      (niwa-notice-store-add root 'notify "First run message" "first")
+      (niwa-notice-store-add other 'suggestion "Other work message" "second")
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (call-interactively 'niwa-notices)
+              (should (string-search root (buffer-string)))
+              (should (string-search other (buffer-string)))
+              (goto-char (point-min))
+              (search-forward "First run message")
+              (button-activate (next-button (point)))
+              (should (plist-get (car (niwa-notice-store-list root)) :seen-at))
+              (goto-char (point-min))
+              (search-forward "First run message")
+              (button-activate (next-button (button-end (next-button (point)))))
+              (should-not (niwa-notice-store-list root))
+              (should-not (string-search "First run message" (buffer-string)))
+              (should (string-search "Other work message" (buffer-string))))
+          (when-let* ((buffer (get-buffer "*Niwa Notices*"))) (kill-buffer buffer)))))))
+
 (niwa-deftest niwa-collaboration-lobby/pending-wake-ups
   (:doc "admission and row patches show only timing and count for listed closed sessions")
   (niwa-collaboration-lobby-test--with-relay
@@ -1421,7 +1513,7 @@ The list of stopped transports is bound to `stopped'."
                 (dolist (peer '(1 2 3))
                   (setq replies nil)
                   (send peer '(:t "lobby-refresh"))
-                  (let* ((frame (car replies))
+                  (let* ((frame (seq-find (lambda (item) (equal (plist-get item :t) "lobby")) replies))
                          (row (aref (plist-get frame :sessions) 0)))
                     (should (equal id (plist-get row :id)))
                     (should (eq :json-false (plist-get row :live)))

@@ -44,7 +44,7 @@
            sent resolved)
       (puthash 1 (list :owner t :writable t) guests)
       (puthash 2 (list :writable t) guests)
-      (cl-letf (((symbol-function 'niwa-collaboration-lobby--session-buffer)
+      (cl-letf (((symbol-function 'niwa-collaboration-lobby-session-buffer)
                  (lambda (_lobby id)
                    (setq resolved t)
                    (unless (equal id "listed") (error "No such session"))

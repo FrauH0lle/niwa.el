@@ -117,6 +117,16 @@ republished after rename; `currentSegment` remains frame metadata.
   array of this workspace's `{id, waiting, running, held}` rows (omitted IDs
   have zero counts; null means unavailable). The owner-only `lobby-dispatcher`
   frame replaces both fields without replacing the schedule or session rows.
+- After a lobby listing on join or refresh, the host sends only validated
+  owner peers an `owner-notices` snapshot. Its `groups` are
+  `{workspace, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`;
+  `createdAt` uses the listing's `timeZone` for display. Host-only notices
+  use a null workspace and have no actions. `open-in-emacs` is a viewer hint,
+  not a remote action. A sealed `notice-action` request carries `reqId`,
+  `workspace`, notice `id`, cause `key` as `cause`, and `action`. The host
+  checks the admitted owner and resolves the exact stored cause. Its targeted
+  reply echoes `reqId` with `ok` and optional `message` or `link`, and a
+  success refreshes that peer's notice snapshot.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

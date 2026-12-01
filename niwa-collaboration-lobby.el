@@ -28,6 +28,7 @@
 
 (require 'cl-lib)
 (require 'niwa-collaboration)
+(require 'niwa-notice-actions)
 (require 'niwa-workspace)
 (require 'niwa-utilities)
 
@@ -68,6 +69,9 @@
 (autoload 'niwa-collaboration--model-labels "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--request-id-p "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--workspace-key "niwa-collaboration-guest")
+
+;; `niwa-collaboration-owner'
+(declare-function niwa-collaboration--owner "niwa-collaboration-owner" (room peer))
 
 ;; `niwa-collaboration-presence'
 (declare-function niwa-collaboration-presence-publish
@@ -529,6 +533,38 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                           (vconcat (cl-loop for (key . row) across counts
                                            when (equal root (car key)) collect row))))))
 
+(defun niwa-collaboration-lobby--notice-row (notice live)
+  "Project NOTICE for an owner; LIVE means its workspace has a lobby."
+  (list :id (plist-get notice :id)
+        :createdAt (niwa-schedule-format-time (plist-get notice :created-at))
+        :causes
+        (vconcat
+         (cl-loop for cause in (plist-get notice :causes)
+                  for actions = (niwa-notice-cause-actions cause)
+                  collect (list :key (and actions (plist-get cause :key))
+                                :text (plist-get cause :text)
+                                :actions (vconcat
+                                          (mapcar (lambda (action)
+                                                    (if (and (eq action 'open) (not live))
+                                                        "open-in-emacs"
+                                                      (symbol-name action)))
+                                                  actions)))))))
+
+(defun niwa-collaboration-lobby--send-notices (lobby peer)
+  "Send the host-wide notice snapshot to owner PEER of LOBBY only."
+  (when (niwa-collaboration--owner lobby peer)
+    (niwa-collaboration--transport-send
+     (plist-get lobby :transport) peer
+     (list :t "owner-notices" :groups
+           (vconcat
+            (cl-loop for (workspace . notices) in (niwa-notice-groups)
+                     for live = (and workspace (gethash workspace niwa-collaboration-lobby--lobbies))
+                     collect (list :workspace workspace
+                                   :notices (vconcat
+                                             (mapcar (lambda (notice)
+                                                       (niwa-collaboration-lobby--notice-row notice live))
+                                                     notices)))))))))
+
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.
 An owner also receives the models it may create a session on."
@@ -612,17 +648,14 @@ through its artifact."
                   (plist-get (plist-get entry :summary) :session-id))
            :test #'equal))
 
-(defun niwa-collaboration-lobby--session-buffer (lobby id)
-  "Return the data buffer for LOBBY's session ID, restoring it if saved.
-Signal an error when ID names no session of LOBBY's workspace."
-  (let ((workspace (plist-get lobby :workspace)))
-    (or (cddr (assoc id (niwa-collaboration-lobby--live-sessions
-                         workspace)))
-        (if-let* ((entry (niwa-collaboration-lobby--saved-entry
-                          workspace id)))
-            (niwa-session-persistence-restore
-             (plist-get entry :save-path) nil nil workspace)
-          (error "No such session")))))
+(defun niwa-collaboration-lobby-session-buffer (workspace id)
+  "Return WORKSPACE's data buffer for session ID, restoring it if saved.
+Only sessions listed by a lobby qualify.  Do not start a relay room."
+  (or (cddr (assoc id (niwa-collaboration-lobby--live-sessions workspace)))
+      (if-let* ((entry (niwa-collaboration-lobby--saved-entry workspace id)))
+          (niwa-session-persistence-restore
+           (plist-get entry :save-path) nil nil workspace)
+        (user-error "This session is no longer available"))))
 
 (defun niwa-collaboration-lobby--open-reply (lobby peer request-id &rest keys)
   "Send PEER in LOBBY the outcome KEYS of open REQUEST-ID."
@@ -646,8 +679,8 @@ already; PEER receives the room at its own tier."
         (setq failure "No session named"))
        (t
         (condition-case err
-            (let* ((buffer (niwa-collaboration-lobby--session-buffer
-                            lobby id))
+            (let* ((buffer (niwa-collaboration-lobby-session-buffer
+                            (plist-get lobby :workspace) id))
                    (room (niwa-collaboration--start
                           (buffer-local-value 'niwa--session buffer)
                           buffer)))
@@ -662,6 +695,53 @@ already; PEER receives the room at its own tier."
            lobby peer request-id :ok t :link link)
         (niwa-collaboration-lobby--open-reply
          lobby peer request-id :ok :json-false :message failure)))))
+
+(defun niwa-collaboration-lobby--share-notice-session (buffer)
+  "Share the session in BUFFER and return its owner link."
+  (plist-get (niwa-collaboration--start
+              (buffer-local-value 'niwa--session buffer) buffer) :link-owner))
+
+(defun niwa-collaboration-lobby--open-notice (lobby notice cause)
+  "Open NOTICE's stored destination from LOBBY, using CAUSE's session if set."
+  (let* ((root (plist-get notice :workspace))
+         (target (gethash root niwa-collaboration-lobby--lobbies)))
+    (unless target
+      (user-error "This workspace has no running lobby; use M-x niwa-notices in Emacs"))
+    (if-let* ((id (plist-get (plist-get cause :action) :session-id)))
+        (niwa-collaboration-lobby--share-notice-session
+         (niwa-collaboration-lobby-session-buffer (plist-get target :workspace) id))
+      (unless (eq lobby target) (plist-get target :link-owner)))))
+
+(defun niwa-collaboration-lobby--notice-action (lobby peer frame)
+  "Apply FRAME's notice action for an admitted owner PEER of LOBBY."
+  (when-let* (((niwa-collaboration--guest lobby peer))
+              (req (plist-get frame :reqId))
+              ((niwa-collaboration--request-id-p req)))
+    (let* ((action (plist-get frame :action))
+           (workspace (plist-get frame :workspace))
+           (id (plist-get frame :id))
+           (key (plist-get frame :cause))
+           (result
+            (condition-case err
+                (progn
+                  (unless (niwa-collaboration--owner lobby peer)
+                    (user-error "Only an owner link can act on notices"))
+                  (unless (and (member action '("open" "clear" "start" "dismiss" "release"))
+                               (stringp workspace) (stringp id) (stringp key))
+                    (user-error "Invalid notice action"))
+                  (let ((link (niwa-notice-act (intern action) workspace id key
+                                              (apply-partially #'niwa-collaboration-lobby--open-notice lobby)
+                                              #'niwa-collaboration-lobby--share-notice-session)))
+                    (append (list :ok t) (when link (list :link link)))))
+              (user-error (list :ok :json-false :message (error-message-string err)))
+              (inhibited-interaction (list :ok :json-false :message niwa-collaboration-needs-host-message))
+              (error
+               (niwa-diagnostic-warning 'global 'niwa (error-message-string err))
+               (list :ok :json-false :message "Notice action failed; check Emacs")))))
+      (niwa-collaboration--transport-send
+       (plist-get lobby :transport) peer (append (list :t "notice-action" :reqId req) result))
+      (when (eq t (plist-get result :ok))
+        (niwa-collaboration-lobby--send-notices lobby peer)))))
 
 
 ;;
@@ -712,7 +792,7 @@ already; PEER receives the room at its own tier."
                        (name (niwa-collaboration--guest-text (plist-get frame :name))))
                    (unless (and (stringp id) (not (string-empty-p id)) name)
                      (user-error "A session and nonempty name are required"))
-                   (let ((buffer (niwa-collaboration-lobby--session-buffer lobby id)))
+                   (let ((buffer (niwa-collaboration-lobby-session-buffer (plist-get lobby :workspace) id)))
                      (niwa-session-naming-rename
                       (buffer-local-value 'niwa--session buffer) buffer name)))
                  nil)
@@ -800,12 +880,14 @@ returns; for the lobby's own types the value is unspecified."
        (if (plist-member frame :scheduleWorkspace)
            (niwa-collaboration-lobby--publish-schedules lobby peer)
          (niwa-collaboration-lobby--send-listing lobby peer)
-         (niwa-collaboration-presence-publish lobby))))
+         (niwa-collaboration-presence-publish lobby)
+         (niwa-collaboration-lobby--send-notices lobby peer))))
     ((guard (when-let* ((subscribers (plist-get lobby :schedule-guests)))
               (gethash peer subscribers))) nil)
     ("lobby-refresh"
      (when (niwa-collaboration--guest lobby peer)
-       (niwa-collaboration-lobby--send-listing lobby peer)))
+       (niwa-collaboration-lobby--send-listing lobby peer)
+       (niwa-collaboration-lobby--send-notices lobby peer)))
     ((or "push-subscribe" "push-unsubscribe" "push-state")
      (condition-case refusal
          (niwa-collaboration--handle-push-subscription
@@ -820,6 +902,8 @@ returns; for the lobby's own types the value is unspecified."
      (niwa-collaboration-lobby--handle-delete lobby peer frame))
     ("schedule-action"
      (niwa-collaboration-lobby--schedule-action lobby peer frame))
+    ("notice-action"
+     (niwa-collaboration-lobby--notice-action lobby peer frame))
     ("rename-session"
      (niwa-collaboration-lobby--handle-rename lobby peer frame))
     ("files"

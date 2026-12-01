@@ -1954,6 +1954,10 @@
       lobby.renamed(frame);
     } else if (frame.t === 'schedule-action') {
       lobby.scheduleResult(frame);
+    } else if (frame.t === 'owner-notices') {
+      lobby.showNotices(frame);
+    } else if (frame.t === 'notice-action') {
+      lobby.noticeResult(frame);
     } else if (frame.t === 'files') {
       files.listed(frame);
     } else if (frame.t === 'file') {

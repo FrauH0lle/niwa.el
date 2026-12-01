@@ -56,6 +56,9 @@
     const scheduleList = document.getElementById('lobby-schedule-list');
     const scheduleEmpty = document.getElementById('lobby-schedule-empty');
     const gatewayStatus = document.getElementById('lobby-gateway');
+    const ownerNotices = document.getElementById('lobby-notices');
+    const noticeHeading = document.getElementById('lobby-notice-heading');
+    const noticeGroups = document.getElementById('lobby-notice-groups');
     const title = document.getElementById('lobby-title');
     const newButton = document.getElementById('lobby-new');
     const uploadButton = document.getElementById('files-upload');
@@ -71,6 +74,8 @@
     const deleting = new Map();
     const renaming = new Map();
     const scheduleActions = new Map();
+    const noticeActions = new Map();
+    let timeZone;
     // How many browsers are in each live session, by session id.
     let here = new Map();
     let shown = [];
@@ -244,6 +249,67 @@
       return item;
     }
 
+    function showNotices(frame) {
+      const groups = active && state.owner && Array.isArray(frame.groups) ? frame.groups : [];
+      ownerNotices.hidden = !groups.length;
+      const format = groups.length && scheduleFormat(timeZone);
+      noticeHeading.textContent = format ? `Owner notices · ${timeZone}` : 'Owner notices';
+      const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
+        ['clear', 'Clear'], ['start', 'Start'], ['dismiss', 'Dismiss'], ['release', 'Release']]);
+      noticeGroups.replaceChildren(...groups.map(({workspace, notices}) => {
+        const group = el('div');
+        group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
+        const rows = el('ul', 'lobby-list');
+        for (const row of notices) {
+          const item = el('li', 'lobby-row');
+          const main = el('div', 'lobby-main');
+          const time = el('time', 'lobby-meta', scheduleTime(row.createdAt, format));
+          time.dateTime = row.createdAt;
+          main.append(time);
+          for (const cause of row.causes) {
+            main.append(el('div', 'lobby-notice-text', cause.text));
+            const buttons = el('div');
+            for (const action of cause.actions) {
+              if (!labels.has(action)) continue;
+              const label = labels.get(action);
+              const button = el('button', 'btn quiet', label);
+              button.type = 'button';
+              button.setAttribute('aria-label', `${label}: ${cause.text}`);
+              button.addEventListener('click', async () => {
+                if (action === 'open-in-emacs') {
+                  notice('In Emacs on the host, run M-x niwa-notices and choose Open.');
+                  return;
+                }
+                if (button.disabled) return;
+                const reqId = ++requestSequence;
+                button.disabled = true;
+                noticeActions.set(reqId, button);
+                if (await send({t: 'notice-action', reqId, workspace, id: row.id,
+                                cause: cause.key, action}) === false) {
+                  noticeResult({reqId, message: 'Not connected; reconnect to act on this notice'});
+                }
+              });
+              buttons.append(button);
+            }
+            main.append(buttons);
+          }
+          item.append(main);
+          rows.append(item);
+        }
+        group.append(rows);
+        return group;
+      }));
+    }
+
+    function noticeResult(frame) {
+      const button = noticeActions.get(frame.reqId);
+      if (!button) return;
+      noticeActions.delete(frame.reqId);
+      button.disabled = false;
+      if (frame.ok !== true) notice(frame.message || 'Notice action refused');
+      else if (typeof frame.link === 'string') navigate(frame.link);
+    }
+
     function scheduleRow(row, format) {
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
@@ -350,6 +416,7 @@
     }
 
     function show(frame) {
+      timeZone = frame.timeZone;
       if (!active) {
         active = true;
         document.body.dataset.lobby = '';
@@ -463,8 +530,10 @@
     }
 
     return Object.freeze({show, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
+                          showNotices, noticeResult,
                           disconnected: () => {
-                            for (const requests of [opening, deleting, renaming, scheduleActions]) requests.clear();
+                            for (const requests of [opening, deleting, renaming, scheduleActions, noticeActions]) requests.clear();
+                            showNotices({});
                           },
                           tab: () => tab, active: () => active});
   }
