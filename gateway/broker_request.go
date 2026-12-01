@@ -1,0 +1,116 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+type modelObject map[string]json.RawMessage
+
+func (o *modelObject) UnmarshalJSON(data []byte) error {
+	invalid := errors.New("invalid model object")
+	d := json.NewDecoder(bytes.NewReader(data))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return invalid
+	}
+	fields := make(modelObject)
+	for d.More() {
+		token, err := d.Token()
+		key, ok := token.(string)
+		var value json.RawMessage
+		if err != nil || !ok || fields[key] != nil || d.Decode(&value) != nil {
+			return invalid
+		}
+		fields[key] = value
+	}
+	if end, err := d.Token(); err != nil || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+		return invalid
+	}
+	*o = fields
+	return nil
+}
+
+func (o modelObject) text(key string) string {
+	var text string
+	json.Unmarshal(o[key], &text)
+	return text
+}
+
+func modelRequest(body []byte) (string, int64, bool) {
+	var fields modelObject
+	if json.Unmarshal(body, &fields) != nil {
+		return "", 0, false
+	}
+	for key := range fields {
+		switch key {
+		case "model", "max_tokens", "messages", "system", "tools", "stream",
+			"temperature", "top_p", "top_k", "stop_sequences", "metadata", "thinking",
+			"tool_choice", "cache_control", "service_tier", "context_management", "output_config", "output_format", "speed":
+		default:
+			return "", 0, false
+		}
+	}
+	model := fields.text("model")
+	var maxTokens int64
+	var messages, tools []modelObject
+	if model == "" || json.Unmarshal(fields["max_tokens"], &maxTokens) != nil || maxTokens <= 0 || maxTokens > maxTokenCount ||
+		json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 ||
+		fields["tools"] != nil && json.Unmarshal(fields["tools"], &tools) != nil {
+		return "", 0, false
+	}
+	for _, tool := range tools {
+		if tool["type"] != nil && tool.text("type") != "custom" {
+			return "", 0, false
+		}
+	}
+	images, ok := modelContent(fields["system"], false)
+	if !ok {
+		return "", 0, false
+	}
+	for _, message := range messages {
+		n, ok := modelContent(message["content"], true)
+		if !ok {
+			return "", 0, false
+		}
+		images += n
+	}
+	// shortcut: estimate inline input plus framing and image padding; revisit with measured usage.
+	units := (int64(len(body))+1024+images*16384)*25 + maxTokens*20
+	return model, units, true
+}
+
+func modelContent(content json.RawMessage, toolResults bool) (int64, bool) {
+	if len(content) == 0 || content[0] == '"' {
+		return 0, true
+	}
+	var blocks []modelObject
+	if json.Unmarshal(content, &blocks) != nil {
+		return 0, false
+	}
+	var images int64
+	for _, block := range blocks {
+		switch block.text("type") {
+		case "text", "thinking", "redacted_thinking", "tool_use":
+		case "image":
+			var source modelObject
+			if json.Unmarshal(block["source"], &source) != nil || source.text("type") != "base64" {
+				return 0, false
+			}
+			images++
+		case "tool_result":
+			if !toolResults {
+				return 0, false
+			}
+			n, ok := modelContent(block["content"], false)
+			if !ok {
+				return 0, false
+			}
+			images += n
+		default:
+			return 0, false
+		}
+	}
+	return images, true
+}

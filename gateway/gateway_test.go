@@ -53,7 +53,7 @@ func startGateway(t *testing.T, config string, f fakeSource, now func() time.Tim
 			t.Fatal("source did not receive the token file contents")
 		}
 		return f
-	}, now)
+	}, now, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestStartupRefusesLooseTokenFile(t *testing.T) {
 		_, err := openGateway(config, func(string) source {
 			t.Fatal("constructed a source with an unsafe token file")
 			return nil
-		}, time.Now)
+		}, time.Now, false)
 		if err == nil || !strings.Contains(err.Error(), "chmod 600") || strings.Contains(err.Error(), testToken) {
 			t.Fatal("startup must explain how to fix the token mode without exposing the token")
 		}

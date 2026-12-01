@@ -17,10 +17,11 @@ import (
 )
 
 type config struct {
-	Inbox        string   `json:"inbox"`
-	PollInterval string   `json:"poll_interval"`
-	Repositories []string `json:"repositories"`
-	TokenFile    string   `json:"token_file"`
+	Inbox        string        `json:"inbox"`
+	PollInterval string        `json:"poll_interval"`
+	Repositories []string      `json:"repositories"`
+	TokenFile    string        `json:"token_file"`
+	Broker       *brokerConfig `json:"broker"`
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
@@ -99,7 +100,7 @@ func readToken(path string) (string, error) {
 	return token, nil
 }
 
-func openGateway(path string, makeSource func(string) source, now func() time.Time) (*gateway, error) {
+func openGateway(path string, makeSource func(string) source, now func() time.Time, testMode bool) (*gateway, error) {
 	c, interval, err := readConfig(path)
 	if err != nil {
 		return nil, err
@@ -130,8 +131,7 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 			PollInterval: interval.String(), Repositories: make(map[string]repoStatus),
 		},
 	}
-	encoded, _ := json.Marshal(token)
-	g.credential = encoded[1 : len(encoded)-1]
+	g.credentials = [][]byte{jsonStringContents(token)}
 	if g.containsCredential(c.Repositories) {
 		return nil, errors.New("repository configuration contains credential material")
 	}
@@ -143,29 +143,58 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 			return nil, errors.New("cannot create inbox directories")
 		}
 	}
-	g.source = makeSource(token)
+	if c.Broker != nil {
+		g.broker, err = openBroker(*c.Broker, inbox, testMode, now)
+		if err != nil {
+			return nil, err
+		}
+		g.credentials = append(g.credentials, jsonStringContents(g.broker.key))
+		if g.broker.key == token || g.containsCredential(g.broker.heartbeat()) || g.containsCredential(c.Repositories) {
+			g.broker.close()
+			return nil, errors.New("gateway configuration contains credential material")
+		}
+	}
+	if makeSource != nil {
+		g.source = makeSource(token)
+	}
 	return g, nil
+}
+
+func jsonStringContents(value string) []byte {
+	encoded, _ := json.Marshal(value)
+	return encoded[1 : len(encoded)-1]
 }
 
 func main() {
 	flags := flag.NewFlagSet("niwa-gateway", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "path to the gateway JSON config")
+	testMode := flags.Bool("test-mode", false, "allow a loopback broker upstream for hermetic tests")
 	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *configPath == "" {
 		if errors.Is(err, flag.ErrHelp) {
-			log.Print("usage: niwa-gateway -config PATH")
+			log.Print("usage: niwa-gateway -config PATH [-test-mode]")
 			return
 		}
-		log.Fatal("usage: niwa-gateway -config PATH")
+		log.Fatal("usage: niwa-gateway -config PATH [-test-mode]")
 	}
-	g, err := openGateway(*configPath, func(token string) source { return newGitHub(token, time.Now) }, time.Now)
+	makeSource := func(token string) source { return newGitHub(token, time.Now) }
+	if *testMode {
+		makeSource = nil
+	}
+	g, err := openGateway(*configPath, makeSource, time.Now, *testMode)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if g.broker != nil {
+		defer g.broker.close()
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	for ctx.Err() == nil {
 		if err := g.cycle(ctx); err != nil {
+			if g.broker != nil {
+				g.broker.close()
+			}
 			log.Fatal(err)
 		}
 		select {

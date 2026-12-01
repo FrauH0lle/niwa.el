@@ -38,7 +38,7 @@ func TestStartupRefusesTokenInSharedInbox(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			data, err := json.Marshal(config{inboxPath, "30s", []string{testRepo}, tokenPath})
+			data, err := json.Marshal(config{Inbox: inboxPath, PollInterval: "30s", Repositories: []string{testRepo}, TokenFile: tokenPath})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -47,7 +47,7 @@ func TestStartupRefusesTokenInSharedInbox(t *testing.T) {
 			_, err = openGateway(path, func(string) source {
 				opened = true
 				return nil
-			}, time.Now)
+			}, time.Now, false)
 			if opened || err == nil || !strings.Contains(err.Error(), "outside the inbox") || strings.Contains(err.Error(), testToken) {
 				t.Fatalf("token path was not refused safely: source opened=%v, error=%v", opened, err)
 			}

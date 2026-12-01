@@ -184,4 +184,5 @@ type heartbeat struct {
 	PollInterval     string                `json:"poll_interval"`
 	CommittedThrough *time.Time            `json:"committed_through"`
 	Repositories     map[string]repoStatus `json:"repositories"`
+	Broker           *brokerHeartbeat      `json:"broker,omitempty"`
 }

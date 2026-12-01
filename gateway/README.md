@@ -137,3 +137,82 @@ The poll interval is a duration string. See the shared
 [schema-1 fixtures](testdata/contract/) for exact field names and types.
 GitHub's rate-limit and polling headers may delay a request beyond the
 configured interval; conditional response caches are kept only in memory.
+
+## Model broker
+
+To enable the model route, add a `broker` object to the gateway config:
+
+```json
+{
+  "socket": "/srv/niwa/shared/model/anthropic.sock",
+  "isolation": "container",
+  "model_key_file": "/run/niwa-credentials/anthropic-key",
+  "max_run_tokens": 2000000,
+  "host_cap_tokens": 10000000
+}
+```
+
+Use a scoped Anthropic API key, separate from the GitHub token. The key file
+must be in the gateway's private credential volume, mode `0600` or stricter.
+Run the gateway in a container or as a separate user to keep the key out of
+the Emacs user's reach. `isolation` declares `container`, `separate_user`, or
+`same_user`; it is not an isolation test. `same_user` does not protect the key
+from an unrestricted Emacs process.
+
+`grants/` and `grants-status/` sit beside the inbox on the shared volume.
+Provision ownership and group access before starting a split-user deployment:
+
+| Path | Writer | Reader |
+| --- | --- | --- |
+| `grants/` (and each grant file) | Niwa host | Gateway |
+| `grants-status/` and socket directory | Gateway | Niwa host via shared group |
+| `inbox/.gateway/` | Gateway only | Gateway only |
+
+Use shared-group setgid directories (for example `2750`), group-readable grant
+files, and parent directories that do not let an untrusted process replace
+these paths. The gateway writes status files and the heartbeat as `0640` when
+the broker is enabled, and the listener as `0660`. Grant writers must publish
+by atomic rename. Pass only the socket, not its parent, credentials, grant
+directories, or inbox, into a restricted adapter box. Do not mount the broker
+socket in its tool sandboxes.
+
+`inbox/gateway.json` reports `broker.socket`, `broker.isolation`, and
+`broker.routes.model.{up,key_configured}` when enabled. The broker accepts only
+`POST /v1/messages` (including the CLI's literal `?beta=true` form) with a 32 MiB
+body limit. It passes `Anthropic-Version` and `Anthropic-Beta`, uses the gateway
+key instead of the caller's authorization, and never follows redirects. Only
+inline model input and client-defined tools are admitted; remote content
+references, provider-hosted tools and MCP servers are not part of this route.
+
+[`model-grant-v1.json`](testdata/contract/model-grant-v1.json) describes a grant
+file named `<lowercase SHA-256 of X-Niwa-Run>.json`. `session_id` identifies the
+adapter's session, `allowance` identifies its root run, and `run_key` is for
+display only. `model` and `limit` are required for `routes` containing `model`.
+Deleting a grant prevents the next request, but does not stop a stream already
+admitted. Children and replacement grants on the same allowance share one
+budget. A request waits for the current one to settle for at most five minutes,
+then returns `429` with `Retry-After` without spending.
+
+[`model-status-v1.json`](testdata/contract/model-status-v1.json) describes
+`grants-status/<allowance>.json`. The gateway records admission before sending
+the request, and settles usage before emitting the final message event.
+Input and output each weigh 1, cache creation 1.25, and cache reads 0.1. A run
+at its limit stops on the next request. An interrupted or unaccounted request
+holds the allowance as `usage_unknown`. The three non-retryable spending
+refusals are `403` with error type `budget_exhausted`, `usage_unknown` or
+`host_cap_reached`. Status files expire after 30 days without a request.
+
+The host cap uses confirmed usage over a rolling 24-hour window plus durable
+admission reservations. The broker estimates inline input pessimistically from
+body size and reserves `max_tokens` for output; unaccounted requests keep their
+reservation through the window, including after a crash. This is a token cap,
+not an exact provider bill: the input estimate is not a provider-guaranteed
+bound. Set the provider-side spend limit as a backstop. Keep
+`inbox/.gateway/model-spend.json` and `grants-status/` across restarts; deleting
+them loses accounting evidence.
+
+For hermetic tests only, start `niwa-gateway -config PATH -test-mode` with
+`broker.test_upstream` set to a loopback HTTP origin with an explicit port.
+The executable skips GitHub polling in this mode and refuses a configured
+broker without the fake upstream. Without `-test-mode` the override is refused
+and the model upstream is fixed to `https://api.anthropic.com`.

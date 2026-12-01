@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "session_id": "2026-12-01T10-00-0123456789ab",
+  "allowance": "2026-12-01T09-00-fedcba987654",
+  "run_key": null,
+  "routes": ["model"],
+  "model": "claude-pinned",
+  "limit": 200,
+  "expires_at": "2026-12-02T10:00:00Z"
+}

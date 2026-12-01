@@ -65,7 +65,7 @@ func githubGatewayWithComments(t *testing.T, config string, handler http.Handler
 			return server.Client().Transport.RoundTrip(forward)
 		})
 		return gh
-	}, now)
+	}, now, false)
 	if err != nil {
 		t.Fatal(err)
 	}

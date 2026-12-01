@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "state": "limit_reached",
+  "limit": 30,
+  "input_tokens": 10,
+  "cache_creation_input_tokens": 8,
+  "cache_read_input_tokens": 41,
+  "output_tokens": 6,
+  "weighted_total": 30.1,
+  "request_count": 1,
+  "last_request_at": "2026-12-01T10:00:00Z",
+  "in_flight": false
+}

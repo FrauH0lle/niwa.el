@@ -25,13 +25,14 @@ type Batch struct {
 }
 
 type gateway struct {
-	inbox      string
-	repos      []string
-	interval   time.Duration
-	source     source
-	now        func() time.Time
-	credential []byte
-	heartbeat  heartbeat
+	inbox       string
+	repos       []string
+	interval    time.Duration
+	source      source
+	now         func() time.Time
+	credentials [][]byte
+	heartbeat   heartbeat
+	broker      *broker
 }
 
 type objectVersion struct {
@@ -113,13 +114,19 @@ func (g *gateway) readLedger() (ledger, error) {
 
 func (g *gateway) cycle(ctx context.Context) error {
 	l, err := g.readLedger()
-	if err == nil {
+	if err == nil && g.source != nil {
 		err = g.scan(ctx, &l)
 	}
 	if !l.CommittedThrough.IsZero() {
 		g.heartbeat.CommittedThrough = &l.CommittedThrough
 	}
-	if writeJSON(filepath.Join(g.inbox, "tmp"), filepath.Join(g.inbox, "gateway.json"), g.heartbeat) != nil {
+	tmp, mode := filepath.Join(g.inbox, "tmp"), os.FileMode(0600)
+	if g.broker != nil {
+		g.broker.prune()
+		g.heartbeat.Broker = g.broker.heartbeat()
+		tmp, mode = g.inbox, 0640
+	}
+	if writeJSONMode(tmp, filepath.Join(g.inbox, "gateway.json"), g.heartbeat, mode) != nil {
 		return errors.Join(err, errors.New("cannot write gateway heartbeat"))
 	}
 	return err
@@ -206,7 +213,12 @@ func (g *gateway) statePath(name string) string {
 
 func (g *gateway) containsCredential(value any) bool {
 	data, _ := json.Marshal(value)
-	return bytes.Contains(data, g.credential)
+	for _, credential := range g.credentials {
+		if bytes.Contains(data, credential) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, error) {
@@ -338,11 +350,19 @@ func readState(path string, dest any) error {
 }
 
 func writeJSON(tmp, path string, value any) error {
+	return writeJSONMode(tmp, path, value, 0600)
+}
+
+func writeJSONMode(tmp, path string, value any, mode os.FileMode) error {
 	f, err := os.CreateTemp(tmp, ".write-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
 	enc := json.NewEncoder(f)
 	enc.SetIndent("", "  ")
 	err = enc.Encode(value)
