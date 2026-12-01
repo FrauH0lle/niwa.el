@@ -17,7 +17,7 @@
 (autoload 'niwa-collaboration-lobby-push-owner-notice "niwa-collaboration-lobby")
 
 (defconst niwa-notice-store--kinds
-  '(hold conflict permission direct-request notify suggestion summary)
+  '(hold conflict permission proposal direct-request notify suggestion summary)
   "Cause kinds ordered from most to least urgent.")
 
 (defun niwa-notice-store-directory ()
@@ -96,9 +96,9 @@ Read or quarantine filesystem errors other than absence propagate."
   (let ((print-length nil) (print-level nil) (print-circle nil))
     (niwa--write-file-atomically file (prin1-to-string state) 'utf-8-unix #o600)))
 
-(defun niwa-notice-store--drop-causes (file state predicate)
+(defun niwa-notice-store--drop-causes (state predicate)
   "Remove causes matching PREDICATE, called with the notice and cause.
-Commit changed STATE to FILE and return non-nil on change."
+Return non-nil if STATE changed."
   (let ((notices (plist-get state :notices)) changed)
     (dolist (notice notices)
       (let* ((causes (plist-get notice :causes))
@@ -108,7 +108,6 @@ Commit changed STATE to FILE and return non-nil on change."
           (plist-put notice :causes kept))))
     (when changed
       (plist-put state :notices (cl-remove-if-not (lambda (n) (plist-get n :causes)) notices))
-      (niwa-notice-store--write file state)
       t)))
 
 (defun niwa-notice-store--claim-text (state text now)
@@ -120,15 +119,19 @@ Commit changed STATE to FILE and return non-nil on change."
       (plist-put state :receipts (cons (cons digest now) receipts))
       t)))
 
-(cl-defun niwa-notice-store-add (workspace kind text key &key thread action push run-id (dedupe-text t))
+(cl-defun niwa-notice-store-add (workspace kind text key &key thread action push run-id replace (dedupe-text t))
   "Add a cause of KIND with TEXT and idempotency KEY to WORKSPACE.
 Coalesce with the unseen notice for THREAD, if any, and retain ACTION with
 this cause.  PUSH can request delivery only for eligible kinds; `notify'
-can claim at most one push per RUN-ID.  Request delivery after committing.
+can claim at most one push per RUN-ID.  A `proposal' can push independently
+of other causes.  REPLACE removes the previous cause key in the same commit
+and suppresses delivery; it is safe if the previous cause is already absent.
+Request delivery after committing.
 Return (:id ID :push BOOLEAN) on admission, nil on replay or 24-hour text
-suppression without a THREAD.  With DEDUPE-TEXT nil, distinct keys may
-admit threadless notices with the same text."
+suppression without a THREAD.  Proposals, replacements, and calls with
+DEDUPE-TEXT nil bypass text suppression."
   (unless (and (memq kind niwa-notice-store--kinds) (stringp text) (stringp key)
+               (or (null replace) (stringp replace))
                (or (null thread) (stringp thread)) (or (null run-id) (stringp run-id)))
     (error "Invalid notice cause"))
   (let* ((workspace (file-name-as-directory (expand-file-name workspace)))
@@ -139,9 +142,13 @@ admit threadless notices with the same text."
      (lambda (state)
        (unless (member key (plist-get state :keys))
          (let ((state (or state (list :workspace workspace)))
+               (proposal (eq kind 'proposal))
                (now (niwa-schedule-now)))
            (plist-put state :keys (cons key (plist-get state :keys)))
-           (when (or thread (not dedupe-text) (niwa-notice-store--claim-text state text now))
+           (when replace
+             (niwa-notice-store--drop-causes
+              state (lambda (_notice cause) (equal replace (plist-get cause :key)))))
+           (when (or thread proposal replace (not dedupe-text) (niwa-notice-store--claim-text state text now))
              (let* ((notices (plist-get state :notices))
                     (existing (and thread (cl-find-if (lambda (notice)
                                                        (and (not (plist-get notice :seen-at))
@@ -150,9 +157,9 @@ admit threadless notices with the same text."
                     (notice (or existing (list :id (secure-hash 'sha256 key) :workspace workspace
                                                :thread thread :pushed nil :causes nil :seen-at nil
                                                :created-at now)))
-                    (eligible (and push (not (memq kind '(suggestion summary))) t))
+                    (eligible (and push (not replace) (not (memq kind '(suggestion summary))) t))
                     (run (and (eq kind 'notify) run-id))
-                    (send (and eligible (not (plist-get notice :pushed))
+                    (send (and eligible (or proposal (not (plist-get notice :pushed)))
                                (not (and run (member run (plist-get state :runs)))))))
                (when eligible (plist-put notice :pushed t))
                (when (and send run) (plist-put state :runs (cons run (plist-get state :runs))))
@@ -184,11 +191,12 @@ Prune run notices seen at least 14 days ago."
               file
               (lambda (state)
                 (let ((cutoff (- (niwa-schedule-now) (* 14 86400))))
-                  (niwa-notice-store--drop-causes
-                   file state (lambda (notice cause)
-                                (let ((seen-at (plist-get notice :seen-at)))
-                                  (and seen-at (<= seen-at cutoff)
-                                       (eq 'notify (plist-get cause :kind)))))))
+                  (when (niwa-notice-store--drop-causes
+                         state (lambda (notice cause)
+                                 (let ((seen-at (plist-get notice :seen-at)))
+                                   (and seen-at (<= seen-at cutoff)
+                                        (eq 'notify (plist-get cause :kind))))))
+                    (niwa-notice-store--write file state)))
                 (plist-get state :notices))))))
 
 (defun niwa-notice-store-mark-seen (workspace id)
@@ -210,8 +218,10 @@ Remove its notice if it was the last cause; retain the replay receipt."
   (let ((file (niwa-notice-store--file workspace)))
     (niwa-notice-store--call
      file (lambda (state)
-            (niwa-notice-store--drop-causes
-             file state (lambda (_notice cause) (equal key (plist-get cause :key))))))))
+            (when (niwa-notice-store--drop-causes
+                   state (lambda (_notice cause) (equal key (plist-get cause :key))))
+              (niwa-notice-store--write file state)
+              t)))))
 
 (provide 'niwa-notice-store)
 ;;; niwa-notice-store.el ends here

@@ -122,8 +122,9 @@ republished after rename; `currentSegment` remains frame metadata.
   have zero counts; null means unavailable). The owner-only `lobby-dispatcher`
   frame replaces both fields without replacing the schedule or session rows.
 - After a lobby listing on join or refresh, the host sends only validated
-  owner peers an `owner-notices` snapshot of that workspace's unseen notices.
-  Its `groups` are `{workspace, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`.
+  owner peers an `owner-notices` snapshot of that workspace's unseen notices
+  and retained proposals. Its `groups` are
+  `{workspace, notices: [{id, createdAt, causes: [{key, text, actions, prUrl}]}]}`.
   `createdAt` uses the snapshot's `timeZone` for display. Host-only notices
   appear only on the host link, use a null workspace, and have no actions.
   `open-in-emacs` is a viewer hint, not a remote action. A sealed `notice-action`
@@ -132,6 +133,9 @@ republished after rename; `currentSegment` remains frame metadata.
   stored cause. Its targeted reply echoes `reqId` with `ok` and optional `message` or `link`, and a
   success refreshes that peer's notice snapshot. `start-gptel` is the explicit
   gptel choice offered on startable notices when the default engine is ACP.
+  Proposal causes remain in the snapshot after being seen. `publish` opens
+  owner review without granting approval; `discard` targets the exact cause
+  version. A published result can carry a canonical GitHub PR URL in `prUrl`.
 - The host link uses a separate ordinary relay room, with no view or full
   admission. Owner `hello` and `host-refresh` receive `host-overview` with
   `host` and `projects: [{id, project, running}]`, followed by `owner-notices`

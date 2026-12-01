@@ -29,6 +29,17 @@
 (autoload 'niwa-dispatcher-start-suggestion "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
+;; `niwa-propose-assignment'
+(autoload 'niwa-propose-assignment-authorize "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-discard "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-maintain "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-published "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-review "niwa-propose-assignment")
+
+;; `niwa-propose-publisher'
+(defvar niwa-propose-assignment-recovery-authorizer)
+(autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
+
 ;; `niwa-notice-actions'
 (declare-function niwa-notice-register-action "niwa-notice-actions" (action function &optional available))
 
@@ -573,6 +584,7 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
   (if (or (plist-get record :ended-at)
           (null record)
           (plist-get record :run)
+          (plist-get record :proposal-outbox)
           (seq-some (lambda (pair) (or (plist-get (cdr pair) :waiting)
                                       (plist-get (cdr pair) :proposal)
                                       (plist-get (plist-get (cdr pair) :publication) :pending)))
@@ -711,6 +723,9 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                  (when (and (plist-get current :routing-notice) (not (plist-get current :unassigned)))
                    (setq current (niwa-dispatcher--set-routing-notice current nil nil)))
                  (niwa-dispatcher--age-record (niwa-dispatcher--end-if-idle current now) cutoff now))))
+         (when (or (plist-get record :proposal-outbox)
+                   (seq-some (lambda (pair) (plist-get (cdr pair) :proposal)) (plist-get record :assignments)))
+           (niwa-propose-assignment-maintain record (funcall get-assignments)))
          (when (or (plist-get record :pending-close-causes)
                    (plist-get (plist-get record :routing-notice) :pending)
                    (not (equal record (funcall maintain (copy-tree record)))))
@@ -1013,8 +1028,6 @@ Return its previous boolean value."
                     'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
     (niwa-dispatcher--update-lobby-snapshot inbox)))
 
-(autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
-
 (defun niwa-dispatcher-start ()
   "Recover the configured inbox and start its independent 30-second poll."
   (setq niwa-dispatcher--started t)
@@ -1039,7 +1052,13 @@ Return its previous boolean value."
                                (lambda (notice cause) (niwa-dispatcher-start-suggestion notice cause t))
                                #'niwa-dispatcher-default-acp-p)
   (niwa-notice-register-action 'dismiss #'niwa-dispatcher-dismiss-suggestion)
-  (niwa-notice-register-action 'release #'niwa-dispatcher-release-hold))
+  (niwa-notice-register-action 'release #'niwa-dispatcher-release-hold)
+  (niwa-notice-register-action 'publish #'niwa-propose-assignment-review)
+  (niwa-notice-register-action 'discard #'niwa-propose-assignment-discard))
+
+(with-eval-after-load 'niwa-propose-publisher
+  (setq niwa-propose-assignment-recovery-authorizer #'niwa-propose-assignment-authorize)
+  (add-hook 'niwa-propose-recovery-functions #'niwa-propose-assignment-published))
 
 (provide 'niwa-dispatcher)
 ;;; niwa-dispatcher.el ends here

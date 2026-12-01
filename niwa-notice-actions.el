@@ -31,13 +31,14 @@
   "Register FUNCTION for the owner ACTION.
 FUNCTION takes the stored notice and cause, with `default-directory' bound
 to the notice's workspace.  Signal `user-error' when the action is refused.
-A `start' handler may return the newly created session's live data buffer
-to present it in the requesting viewer or Emacs.
+A `start' or `publish' handler may return a live session data buffer to
+present it in the requesting viewer or Emacs.  `publish' opens review only;
+it must not approve or publish the proposal.
 A cause advertises ACTION with the corresponding keyword in its `:action'
 plist, which can also carry handler data and an optional `:session-id'.
 `start-gptel' shares the `:start' flag but requires explicit selection.
 Optional AVAILABLE is a predicate narrowing where the action appears."
-  (unless (memq action '(start start-gptel dismiss release))
+  (unless (memq action '(start start-gptel dismiss release publish discard))
     (error "Unknown notice action: %s" action))
   (setf (alist-get action niwa-notice--handlers) (list function available)))
 
@@ -58,8 +59,8 @@ Optional AVAILABLE is a predicate narrowing where the action appears."
   "Run ACTION on cause KEY in notice ID of WORKSPACE.
 Resolve the exact stored cause before calling a handler.  For `open', call
 OPEN with the notice and cause before marking it seen, and return its value.
-For a start action, pass a returned live session buffer to PRESENT and return
-its value."
+For `start', `start-gptel', or `publish', pass a returned live session buffer
+to PRESENT and return its value.  Mark the notice seen after opening review."
   (let* ((notice (cl-find-if (lambda (item)
                                (and (equal workspace (plist-get item :workspace))
                                     (equal id (plist-get item :id))))
@@ -74,20 +75,36 @@ its value."
                  (niwa-notice-store-mark-seen workspace id)))
         ('clear (niwa-notice-store-remove-cause workspace key) nil)
         (_ (let ((result (funcall (car (alist-get action niwa-notice--handlers)) notice cause)))
-             (when (and (memq action '(start start-gptel)) (buffer-live-p result))
-               (funcall present result))))))))
+             (when (and (memq action '(start start-gptel publish)) (buffer-live-p result))
+               (prog1 (funcall present result)
+                 (when (eq action 'publish)
+                   (niwa-notice-store-mark-seen workspace id))))))))))
+
+(defun niwa-notice-cause-pr-url (cause)
+  "Return CAUSE's PR URL if it is a canonical GitHub pull request link."
+  (let ((url (plist-get (plist-get cause :action) :pr-url))
+        (case-fold-search nil))
+    (when (and (stringp url)
+               (string-match-p
+                "\\`https://github\\.com/[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+/pull/[1-9][0-9]*\\'" url)
+               (not (string-match-p "/\\.\\.?/" url)))
+      url)))
 
 (defun niwa-notice-groups (&optional include-seen workspace)
-  "Group owner notices by workspace; INCLUDE-SEEN also shows retained notices.
-Read only WORKSPACE's notices when non-nil.
+  "Group owner notices by workspace, retaining seen proposal causes.
+INCLUDE-SEEN retains all other seen causes too.  Read only WORKSPACE's
+notices when non-nil.
 Host-only suggestions group under nil, without publishing a state path."
   (seq-group-by
    (lambda (notice)
      (unless (cl-every (lambda (cause) (plist-get (plist-get cause :action) :host-only))
                        (plist-get notice :causes))
        (plist-get notice :workspace)))
-   (seq-filter (lambda (notice) (or include-seen (not (plist-get notice :seen-at))))
-               (niwa-notice-store-list workspace))))
+   (cl-loop for notice in (niwa-notice-store-list workspace)
+            if (or include-seen (not (plist-get notice :seen-at))) collect notice
+            else when (seq-filter (lambda (cause) (eq 'proposal (plist-get cause :kind)))
+                                  (plist-get notice :causes))
+            collect (plist-put (copy-sequence notice) :causes it))))
 
 (defun niwa-notice--open-in-emacs (notice cause)
   "Display NOTICE's CAUSE session in Emacs when it has one."
@@ -104,7 +121,10 @@ Host-only suggestions group under nil, without publishing a state path."
         (list-buffer (current-buffer)))
     (insert "  ")
     (insert-text-button
-     (if (eq action 'start-gptel) "Start with gptel" (capitalize (symbol-name action)))
+     (pcase action
+       ('start-gptel "Start with gptel")
+       ('discard "Discard proposal")
+       (_ (capitalize (symbol-name action))))
      'follow-link t
      'action (lambda (_button)
                (niwa-with-diagnostic-errors workspace
@@ -127,6 +147,10 @@ Host-only suggestions group under nil, without publishing a state path."
           (insert "  " (plist-get cause :text) "\n")
           (dolist (action (niwa-notice-cause-actions cause))
             (niwa-notice--list-button action notice cause))
+          (when-let* ((url (niwa-notice-cause-pr-url cause)))
+            (insert "  ")
+            (insert-text-button "Open PR" 'follow-link t
+                                'action (lambda (_button) (browse-url url))))
           (insert "\n")))
       (insert "\n"))
     (goto-char (point-min))))

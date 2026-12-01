@@ -50,11 +50,12 @@
       (error "Private checkout's Git alternates moved"))
     (list host target)))
 
-(defun niwa-propose-checkout-prepare (workspace thread session-id &optional assignment)
+(defun niwa-propose-checkout-prepare (workspace thread session-id &optional assignment target-start)
   "Fetch THREAD into WORKSPACE and prepare a private checkout for SESSION-ID.
 With ASSIGNMENT, reuse the checkout for (ASSIGNMENT, THREAD), keeping its
 original :start for computing the agent's change.  :source-head is the
-freshly fetched head.  Return trusted source metadata including :checkout."
+freshly fetched head.  With TARGET-START, use the default branch after a
+verified source PR merge.  Return trusted metadata including :checkout."
   (let ((case-fold-search nil))
     (unless (and (not (file-remote-p workspace))
                  (string-match
@@ -87,7 +88,7 @@ freshly fetched head.  Return trusted source metadata including :checkout."
     (niwa-propose-checkout--git
      workspace "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance"
      "--no-write-fetch-head" "--refmap=" (format "https://github.com/%s.git" repository)
-     (format "+%s:%s/source" (if source-pr (format "refs/pull/%d/head" source-pr) "HEAD") git-ref))
+     (format "+%s:%s/source" (if (and source-pr (not target-start)) (format "refs/pull/%d/head" source-pr) "HEAD") git-ref))
     (setq head (niwa-propose-checkout--git workspace "rev-parse" (concat git-ref "/source^{commit}")))
     (unless source
       (when (or (file-exists-p checkout) (file-symlink-p checkout))

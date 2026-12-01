@@ -27,6 +27,10 @@
 ;; `niwa-tool-propose'
 (defvar niwa-propose-session-source)
 
+;; `niwa-propose-assignment'
+(autoload 'niwa-propose-assignment-discard "niwa-propose-assignment")
+(autoload 'niwa-propose-assignment-restart "niwa-propose-assignment")
+
 (defvar-local niwa-dispatcher--lift-status nil
   "Non-nil while waiting for the first suggestion turn or its owner lift card.")
 
@@ -51,11 +55,20 @@
             color (if (and (eq behind t) (equal color "red"))
                       "; stale: recheck after rebase" ""))))
 
-(defun niwa-dispatcher--event-prompt (schedule key thread entries)
-  "Return approved SCHEDULE instructions plus header for KEY, THREAD and ENTRIES."
+(defun niwa-dispatcher--event-prompt (schedule key thread entries publication)
+  "Return SCHEDULE instructions, KEY, THREAD, ENTRIES and known PUBLICATION state."
   (let ((print-escape-newlines t) (print-escape-control-characters t))
-    (format "%s\n\nEvent report\nAssignment: %S / %S\nThread: %S\nEntries:\n%s"
+    (format "%s\n\nEvent run\nAssignment: %S / %S\nThread: %S%s\nEntries:\n%s"
             (plist-get schedule :prompt) (car key) (cdr key) thread
+            (let* ((last (plist-get publication :last))
+                   (pr (plist-get last :pr))
+                   (push-tip (or (plist-get (plist-get publication :pending) :observed-push)
+                                 (and last (not (plist-get last :complete))
+                                      (plist-get (plist-get last :proposal) :commit)))))
+              (concat (when (plist-get last :complete)
+                        (format "\nPublished proposal PR: %S" (plist-get pr :url)))
+                      (when push-tip
+                        (format "\nFork tip %S was pushed; the PR write is not complete." push-tip))))
             (mapconcat #'niwa-dispatcher--event-header-line entries "\n"))))
 
 (defun niwa-dispatcher--enqueue-run-event (session thread entry)
@@ -79,8 +92,11 @@
 Only explicit USE-GPTEL consent replaces an unsupported default engine."
   (let* ((default-directory (plist-get notice :workspace))
          (thread (plist-get notice :thread))
-         (entries (niwa-dispatcher-suggestion-entries
-                   (niwa-dispatcher-read-record thread) notice cause :start))
+         (conflict (when (plist-get (plist-get cause :action) :proposal-assignment)
+                     (niwa-propose-assignment-restart notice cause)))
+         (entries (if conflict (plist-get conflict :entries)
+                    (niwa-dispatcher-suggestion-entries
+                     (niwa-dispatcher-read-record thread) notice cause :start)))
          (backend (default-value 'gptel-backend))
          (model (default-value 'gptel-model))
          workspace session-id source buffer committed)
@@ -95,7 +111,7 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
     (setq workspace (niwa-workspace-schedule-workspace default-directory)
           session-id (niwa-session-persistence-allocate-session-id
                       (niwa-session-artifacts-sessions-dir workspace))
-          source (niwa-propose-checkout-prepare default-directory thread session-id))
+          source (niwa-propose-checkout-prepare default-directory thread session-id nil (plist-get conflict :closure)))
     (unwind-protect
         (progn
           (setq buffer (niwa-chat-create-fresh
@@ -109,13 +125,17 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
             ;; Mail must be durable before the notice is retired; only the winner submits.
             (dolist (entry entries)
               (niwa-dispatcher--enqueue-run-event niwa--session thread entry))
-            (niwa-dispatcher--remove-suggestion
-             notice cause :start (mapcar (lambda (entry) (gethash "id" entry)) entries))
+            (if conflict
+                (niwa-propose-assignment-discard notice cause)
+              (niwa-dispatcher--remove-suggestion
+               notice cause :start (mapcar (lambda (entry) (gethash "id" entry)) entries)))
             (setq committed t)
             (setq niwa-dispatcher--lift-status 'after-turn)
             (condition-case err
                 (niwa--submit-generated-turn
-                 "Summarize what happened in the attached EVENT mail and identify anything that needs my attention.")
+                 (if conflict
+                     "A prior proposal could not be re-applied. Use the attached EVENT mail and current checkout to assess and prepare the change again."
+                   "Summarize what happened in the attached EVENT mail and identify anything that needs my attention."))
               (error
                (setq niwa-dispatcher--lift-status nil)
                (niwa-diagnostic-message default-directory "First event request could not start: %s"
@@ -373,7 +393,7 @@ CHECKOUT-P records the assignment's ownership of a private checkout."
               (condition-case err
                   (niwa-workspace-schedule-launch-event
                    workspace schedule thread session-id
-                   (niwa-dispatcher--event-prompt schedule key thread entries)
+                   (niwa-dispatcher--event-prompt schedule key thread entries (plist-get section :publication))
                    (lambda (session)
                      (dolist (entry entries)
                        (niwa-dispatcher--enqueue-run-event session thread entry))))

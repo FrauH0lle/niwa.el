@@ -68,3 +68,19 @@ it in Git config or invoking inherited credential helpers. The
 [restricted child profile](permissions.md#restricted-child-processes)
 excludes auth-source files and isolates `/proc`; this does not protect the
 credential from unrestricted code running as the same host user.
+
+## Review a proposal from an assignment
+
+When a run has a current `propose` mandate, `Propose` holds its committed
+change on the host. The run can finish while the proposal awaits you.
+Choose **Publish** in owner notices to open the review card. Opening it does
+not publish: only approving the exact diff, PR text, and destination does.
+**Discard proposal** removes the pending change without publishing it.
+
+The proposal stays listed after being seen, even if the assignment is
+paused. A newer proposal on the same thread replaces it and invalidates the
+old card. A source PR closed without merging ends the proposal. When the
+source PR merges into the target, Niwa re-applies just the held change; it
+offers fresh review, reports that the change is already included, or offers
+**Start** if the changes conflict. If an earlier forge write is unconfirmed,
+Niwa keeps the record rather than overwriting or repeating the write.

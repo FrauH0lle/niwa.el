@@ -262,6 +262,7 @@ Prompt / presets / agents
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
   niwa-dispatcher-runs.el   thread-scoped claims and restricted event runs
   niwa-propose-checkout.el private checkouts, trusted source heads, and checkout lifetime
+  niwa-propose-assignment.el pending assignment proposals, owner review, and notice outbox
   niwa-schedules-list.el   standing jobs cockpit and linked run history
   niwa-review.el           /review picker, reviewer output parsing, parent transcript injection
 

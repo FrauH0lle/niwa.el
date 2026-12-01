@@ -342,7 +342,8 @@
       noticeHeading.textContent = format ? `Needs you · ${timeZone}` : 'Needs you';
       const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
         ['clear', 'Clear'], ['start', 'Start'], ['start-gptel', 'Start with gptel'],
-        ['dismiss', 'Dismiss'], ['release', 'Release']]);
+        ['dismiss', 'Dismiss'], ['release', 'Release'],
+        ['publish', 'Publish'], ['discard', 'Discard proposal']]);
       noticeGroups.replaceChildren(...groups.map(({workspace, notices}) => {
         const group = el('div');
         group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
@@ -377,6 +378,16 @@
                 }
               });
               buttons.append(button);
+            }
+            const url = cause.prUrl;
+            if (typeof url === 'string'
+                && /^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+\/pull\/[1-9][0-9]*$/.test(url)
+                && !/\/\.\.?\//.test(url)) {
+              const link = el('a', 'btn quiet', 'Open PR');
+              link.href = url;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              buttons.append(link);
             }
             main.append(buttons);
           }

@@ -692,6 +692,7 @@ and optional BUFFERS with live buffers by session ID."
                   for actions = (niwa-notice-cause-actions cause)
                   collect (list :key (and actions (plist-get cause :key))
                                 :text (plist-get cause :text)
+                                :prUrl (and actions (niwa-notice-cause-pr-url cause))
                                 :actions (vconcat
                                           (mapcar (lambda (action)
                                                     (if (and (eq action 'open) (not can-open))
@@ -938,7 +939,8 @@ OPEN-LOBBY resolves recorded workspaces for a host-connection action only."
                 (progn
                   (unless (niwa-collaboration--owner lobby peer)
                     (user-error "Only an owner link can act on notices"))
-                  (unless (and (member action '("open" "clear" "start" "start-gptel" "dismiss" "release"))
+                  (unless (and (member action '("open" "clear" "start" "start-gptel" "dismiss" "release"
+                                                "publish" "discard"))
                                (stringp workspace) (stringp id) (stringp key))
                     (user-error "Invalid notice action"))
                   (unless (or open-lobby (equal workspace (plist-get lobby :directory)))

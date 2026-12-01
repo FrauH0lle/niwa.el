@@ -17,8 +17,8 @@
          (expand-file-name "helpers" (file-name-directory load-file-name)))
 (require 'niwa-permission-queue-test-support
          (expand-file-name "niwa-permission-queue-test-support" (file-name-directory load-file-name)))
-(require 'test-niwa-propose-publisher
-         (expand-file-name "test-niwa-propose-publisher" (file-name-directory load-file-name)))
+(require 'niwa-propose-publisher-test-support
+         (expand-file-name "niwa-propose-publisher-test-support" (file-name-directory load-file-name)))
 
 (defconst niwa-tool-propose-test--acp-peer
   (expand-file-name "fixtures/acp-agent.py" (file-name-directory load-file-name)))

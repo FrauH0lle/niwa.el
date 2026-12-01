@@ -12,6 +12,8 @@
 
 ;; `niwa-propose-checks'
 (autoload 'niwa-propose-workspace-repository "niwa-propose-checks")
+;; `niwa-propose-assignment'
+(autoload 'niwa-propose-assignment-hold "niwa-propose-assignment")
 ;; `niwa-propose-checkout'
 (autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
 ;; `niwa-propose-publisher'
@@ -50,11 +52,12 @@ Model arguments never set these fields.")
     (unless (equal (plist-get current :commit) (plist-get proposal :commit))
       (niwa-propose-unpin proposal))))
 
-(defun niwa-propose-request-review (proposal authorize callback &optional checkout)
+(defun niwa-propose-request-review (proposal authorize callback &optional checkout version)
   "Queue owner-only review of ready PROPOSAL in the current root session.
 Use AUTHORIZE as the host predicate for each write.  Call CALLBACK with a
 publisher result or a stopped result for denial, feedback or cancellation.
-Optional CHECKOUT discloses excluded changes for a session proposal."
+Optional CHECKOUT discloses excluded changes for a session proposal.
+VERSION is the held assignment proposal's notice key."
   (let* ((buffer (current-buffer))
          (session niwa--session)
          (request niwa--current-request)
@@ -84,7 +87,8 @@ Optional CHECKOUT discloses excluded changes for a session proposal."
                     0 nil (lambda ()
                             (funcall callback
                                      (unwind-protect
-                                         (niwa-propose-publish proposal digest authorize)
+                                         (if version (niwa-propose-publish proposal digest authorize version)
+                                           (niwa-propose-publish proposal digest authorize))
                                        (when checkout (niwa-tool-propose--release proposal buffer)))))))
                (when checkout (niwa-tool-propose--release proposal buffer))
                (funcall callback
@@ -133,14 +137,17 @@ Optional CHECKOUT discloses excluded changes for a session proposal."
 
 (defun niwa-tool-propose--result (result)
   "Return the model and transcript outcome for publisher RESULT."
-  (if (eq (plist-get result :status) 'published)
-      (list :result (plist-get result :url))
-    (list :status 'error :result (concat "Error: " (plist-get result :message)))))
+  (pcase (plist-get result :status)
+    ('published (list :result (plist-get result :url)))
+    ('pending (list :result (plist-get result :message)))
+    (_ (list :status 'error :result (concat "Error: " (plist-get result :message))))))
 
 (defun niwa-tool-propose--render (name _args result _render-data)
-  "Render the published PR URL RESULT as a transcript link for NAME."
-  (list :header (concat name ": Pull request published")
-        :body (concat "<" result ">") :body-mode 'markdown-mode))
+  "Render NAME's pending RESULT or a link to the published PR."
+  (if (string-prefix-p "https://github.com/" result)
+      (list :header (concat name ": Pull request published")
+            :body (concat "<" result ">") :body-mode 'markdown-mode)
+    (list :header (concat name ": " result))))
 
 (defun niwa-tool-propose--handle (callback args)
   "Review and publish the root checkout, then answer CALLBACK using ARGS."
@@ -155,7 +162,9 @@ Optional CHECKOUT discloses excluded changes for a session proposal."
     (unwind-protect
         (progn
           (niwa-session-artifacts-assert-mutation-authority session buffer)
-          (let* ((input (niwa-tool-propose--input session args))
+          (if-let* ((run (niwa-workspace-schedule-active-run)) ((plist-get run :thread)))
+              (funcall callback (niwa-tool-propose--result (niwa-propose-assignment-hold run session args)))
+            (let* ((input (niwa-tool-propose--input session args))
                  (checkout (plist-get input :checkout))
                  (epoch (niwa-session-ownership-epoch session))
                  (finish (lambda (result) (funcall callback (niwa-tool-propose--result result))))
@@ -178,7 +187,7 @@ Optional CHECKOUT discloses excluded changes for a session proposal."
                     (niwa-propose-request-review proposal authorize finish checkout)
                   (niwa-tool-propose--release proposal buffer)
                   (funcall finish '(:status stopped :message "Proposal inputs changed; call Propose again.")))
-              (funcall finish proposal))))
+              (funcall finish proposal)))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
           (when (eq niwa-tool-propose--busy 'preparing)

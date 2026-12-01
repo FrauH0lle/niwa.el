@@ -73,7 +73,10 @@ class Forge(BaseHTTPRequestHandler):
             return self.respond(200, {
                 "number": 31, "state": state.get("source_state", "open"),
                 "merged": state.get("source_merged", False),
+                "merge_commit_sha": state.get("source_merge_sha"),
                 "head": {"sha": sha("upstream", "refs/pull/31/head")},
+                "base": {"ref": state.get("source_base", "main"),
+                         "repo": {"full_name": state.get("source_repo", "owner/project")}},
             })
         if self.command == "GET" and path == "/repos/owner/project/pulls":
             branch = parse_qs(parsed.query).get("head", [""])[0].removeprefix("agent:")

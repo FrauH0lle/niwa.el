@@ -92,6 +92,38 @@ function openButton(nodes, index) {
   return row.children[row.children.length - 1];
 }
 
+// Only an owner gets proposal actions and canonical GitHub PR links.
+{
+  const {lobby, nodes, sent} = build({owner: true});
+  const valid = 'https://github.com/acme/project/pull/42';
+  const frame = {groups: [{workspace: '/here/', workspaceKey: 'here', notices: [{
+    id: 'notice', createdAt: '2026-12-01T22:00:00Z', causes: [
+      {key: 'pending', text: 'Ready to review', actions: ['publish', 'discard']},
+      {key: 'published', text: 'Published', actions: [], prUrl: valid},
+      ...['javascript:alert(1)', 'https://github.com.evil/acme/project/pull/42',
+        'https://github.com/acme/../pull/42', `${valid}?query`, `${valid}\n`].map(prUrl => ({
+        text: 'Invalid link', actions: [], prUrl,
+      })),
+    ],
+  }]}]};
+  lobby.show(listing);
+  lobby.showNotices(frame);
+  const children = nodes['lobby-notice-groups'].children[0].children[1].children[0].children[0].children;
+  const buttons = children[2].children;
+  assert.deepEqual(buttons.map(button => button.textContent), ['Publish', 'Discard proposal']);
+  assert.equal(sent.length, 0, 'rendering does not cause an action');
+  buttons[0].dispatch('click');
+  assert.deepEqual(plain(sent[0]), {t: 'notice-action', reqId: 1, workspace: '/here/',
+    id: 'notice', cause: 'pending', action: 'publish'});
+  const links = children.flatMap(child => child.children).filter(child => child.tagName === 'a');
+  assert.deepEqual(links.map(link => link.href), [valid]);
+  assert.equal(links[0].rel, 'noopener noreferrer');
+  const guest = build();
+  guest.lobby.show(listing);
+  guest.lobby.showNotices(frame);
+  assert.equal(guest.nodes['lobby-notice-groups'].children.length, 0);
+}
+
 // Writable lobby frames change one row in place; view links have no state UI.
 {
   const frame = {...listing, sessions: listing.sessions.map((row, i) => ({

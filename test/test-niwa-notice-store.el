@@ -128,5 +128,31 @@
     (should (niwa-notice-store-add workspace 'notify "CI red" "four" :run-id "run-2"))
     (should-not (niwa-notice-store-add workspace 'notify "CI red" "three" :run-id "run-2"))))
 
+(niwa-deftest niwa-notice-store/proposal-replacement
+  (:doc "proposal versions can replace a seen cause silently without dropping other causes")
+  (let* ((process-environment (copy-sequence process-environment))
+         (workspace (expand-file-name "project/")))
+    (setenv "XDG_STATE_HOME" (expand-file-name "state"))
+    (niwa-notice-store-add workspace 'permission "Needs permission" "permission"
+                           :thread "pull/1" :push t)
+    (let ((first (niwa-notice-store-add workspace 'proposal "Review change" "v1"
+                                        :thread "pull/1" :push t :action '(:publish t))))
+      (should (plist-get first :push))
+      (should (equal '(permission proposal)
+                     (mapcar (lambda (cause) (plist-get cause :kind))
+                             (plist-get (car (niwa-notice-store-list workspace)) :causes))))
+      (niwa-notice-store-mark-seen workspace (plist-get first :id))
+      (let ((next (niwa-notice-store-add workspace 'proposal "Review change" "v2"
+                                         :thread "pull/1" :push t :replace "v1")))
+        (should (plist-get next :id))
+        (should-not (plist-get next :push)))
+      (should-not (niwa-notice-store-add workspace 'proposal "Replay" "v2" :replace "v1"))
+      (should-not (niwa-notice-store-remove-cause workspace "v1"))
+      (should (equal '("v2" "permission")
+                     (mapcan (lambda (notice)
+                               (mapcar (lambda (cause) (plist-get cause :key))
+                                       (plist-get notice :causes)))
+                             (niwa-notice-store-list workspace)))))))
+
 (provide 'test-niwa-notice-store)
 ;;; test-niwa-notice-store.el ends here

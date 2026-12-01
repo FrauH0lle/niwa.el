@@ -1548,6 +1548,62 @@ The list of stopped transports is bound to `stopped'."
           (should (eq t (plist-get (received "notice-action") :ok)))
           (should (equal [] (plist-get (received "owner-notices") :groups)))))))))
 
+(niwa-deftest niwa-collaboration-lobby/proposal-notices
+  (:doc "owners can open review and act on the current proposal, never a replaced cause")
+  (niwa-collaboration-lobby-test--with-relay
+    (let ((process-environment (copy-sequence process-environment))
+          (niwa-notice--handlers nil)
+          reviewed discarded)
+      (setenv "XDG_STATE_HOME" (expand-file-name "state" niwa-user-dir))
+      (niwa-notice-register-action 'publish
+       (lambda (_notice cause) (setq reviewed (plist-get cause :key)) (current-buffer)))
+      (niwa-notice-register-action 'discard
+       (lambda (_notice cause) (setq discarded (plist-get cause :key))))
+      (cl-labels ((received (type)
+                    (seq-find (lambda (frame) (equal type (plist-get frame :t))) replies))
+                  (cause ()
+                    (let ((group (aref (plist-get (received "owner-notices") :groups) 0)))
+                      (aref (plist-get (aref (plist-get group :notices) 0) :causes) 0)))
+                  (act (peer id key action)
+                    (setq replies nil)
+                    (send peer (list :t "notice-action" :reqId 8 :workspace root
+                                     :id id :cause key :action action :owner t))
+                    (received "notice-action")))
+        (let ((old (plist-get (niwa-notice-store-add root 'proposal "Review change" "v1"
+                                                   :action '(:publish t :discard t)) :id)))
+          (hello 1 "owner" 'owner)
+          (should (member "publish" (append (plist-get (cause) :actions) nil)))
+          (setq replies nil)
+          (hello 2 "writer" 'full)
+          (should-not (received "owner-notices"))
+          (should (eq :json-false (plist-get (act 2 old "v1" "publish") :ok)))
+          (should (eq t (plist-get (act 1 old "v1" "open") :ok)))
+          (should-not reviewed)
+          (should (equal "v1" (plist-get (cause) :key)))
+          (let ((new (plist-get (niwa-notice-store-add root 'proposal "Review change" "v2"
+                                                     :replace "v1" :action '(:publish t :discard t)) :id)))
+            (dolist (action '("publish" "discard"))
+              (should (eq :json-false (plist-get (act 1 old "v1" action) :ok))))
+            (should-not reviewed)
+            (should-not discarded)
+            (cl-letf (((symbol-function 'niwa-collaboration-lobby--share-notice-session)
+                       (lambda (buffer) (should (buffer-live-p buffer)) "owner-session-link")))
+              (should (equal "owner-session-link" (plist-get (act 1 new "v2" "publish") :link))))
+            (should (equal "v2" reviewed))
+            (should (equal "v2" (plist-get (cause) :key)))
+            (should (eq t (plist-get (act 1 new "v2" "discard") :ok)))
+            (should (equal "v2" discarded))
+            (niwa-notice-store-add root 'notify "Published" "published" :replace "v2"
+                                   :action '(:pr-url "https://github.com/acme/project/pull/42"))
+            (setq replies nil)
+            (send 1 '(:t "lobby-refresh"))
+            (should (equal "https://github.com/acme/project/pull/42" (plist-get (cause) :prUrl)))
+            (niwa-notice-store-add root 'notify "Unsafe URL" "unsafe" :replace "published"
+                                   :action '(:pr-url "https://github.com.evil/acme/project/pull/42"))
+            (setq replies nil)
+            (send 1 '(:t "lobby-refresh"))
+            (should-not (plist-get (cause) :prUrl))))))))
+
 (niwa-deftest niwa-notices
   (:doc "the Emacs list opens and clears the same durable notices without a lobby")
   (niwa-collaboration-lobby-test--with-root root
