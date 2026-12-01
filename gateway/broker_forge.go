@@ -72,7 +72,9 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	for repo, p := range c.Repositories {
 		if !validRepository(repo) || repo != strings.ToLower(repo) || !validRepository(p.Fork) ||
 			strings.EqualFold(repo, p.Fork) || p.AgentID <= 0 || p.Base == "" || len(p.Branches) == 0 ||
-			!slices.Equal(p.Operations, []string{forgeKind}) {
+			len(p.Operations) == 0 || slices.ContainsFunc(p.Operations, func(kind string) bool {
+			return kind != forgeKind && kind != forgePush
+		}) {
 			return nil, nil, errors.New("invalid forge repository policy")
 		}
 		for _, pattern := range p.Branches {
@@ -113,6 +115,7 @@ type forgeScope struct {
 	Operations []string `json:"operations"`
 	Branch     string   `json:"branch"`
 	Head       string   `json:"head"`
+	Lease      string   `json:"lease"`
 }
 
 type forgeGrant struct {
@@ -140,26 +143,39 @@ type forgeOperation struct {
 	Thread      string    `json:"thread"`
 	Branch      string    `json:"branch"`
 	Head        string    `json:"head"`
-	PullRequest int64     `json:"pull_request"`
-	Previous    forgeText `json:"previous"`
-	Approved    forgeText `json:"approved"`
+	PullRequest int64     `json:"pull_request,omitempty"`
+	Previous    forgeText `json:"previous,omitzero"`
+	Approved    forgeText `json:"approved,omitzero"`
+	Fork        string    `json:"fork,omitempty"`
+	Lease       string    `json:"lease,omitempty"`
 }
 
 func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 	var fields brokerObject
-	keys := []string{"schema", "operation_id", "kind", "repository", "thread", "branch", "head", "pull_request", "previous", "approved"}
 	invalid := errors.New("invalid forge operation")
-	if json.Unmarshal(data, &fields) != nil || len(fields) != len(keys) {
+	if json.Unmarshal(data, &fields) != nil {
+		return invalid
+	}
+	keys := []string{"schema", "operation_id", "kind", "repository", "thread", "branch", "head"}
+	switch fields.text("kind") {
+	case forgeKind:
+		keys = append(keys, "pull_request", "previous", "approved")
+		for _, key := range []string{"previous", "approved"} {
+			var text brokerObject
+			if json.Unmarshal(fields[key], &text) != nil || len(text) != 2 || text["title"] == nil || text["body"] == nil {
+				return invalid
+			}
+		}
+	case forgePush:
+		keys = append(keys, "fork", "lease")
+	default:
+		return invalid
+	}
+	if len(fields) != len(keys) {
 		return invalid
 	}
 	for _, key := range keys {
 		if fields[key] == nil {
-			return invalid
-		}
-	}
-	for _, key := range []string{"previous", "approved"} {
-		var text brokerObject
-		if json.Unmarshal(fields[key], &text) != nil || len(text) != 2 || text["title"] == nil || text["body"] == nil {
 			return invalid
 		}
 	}
@@ -168,45 +184,64 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 }
 
 func (o forgeOperation) valid() bool {
-	return o.Schema == schema && allowanceName.MatchString(o.ID) && o.Kind == forgeKind && validRepository(o.Repository) &&
-		o.Thread != "" && len(o.Thread) <= 512 && !strings.ContainsAny(o.Thread, "\r\n\x00") &&
-		len(o.Branch) <= 512 && forgeBranchName.MatchString(o.Branch) && forgeHead.MatchString(o.Head) &&
-		o.PullRequest > 0 && o.Previous.valid() && o.Approved.valid()
+	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !validRepository(o.Repository) ||
+		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") ||
+		len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
+		return false
+	}
+	switch o.Kind {
+	case forgeKind:
+		return o.PullRequest > 0 && o.Previous.valid() && o.Approved.valid()
+	case forgePush:
+		return validRepository(o.Fork) && forgeHead.MatchString(o.Lease) && o.Head != gitZero && o.Head != o.Lease
+	default:
+		return false
+	}
 }
 
-func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
+func (f *forgeBroker) grantScope(nonce string) (forgeScope, bool) {
 	var g forgeGrant
 	now := f.broker.now()
 	if !f.broker.readGrant(nonce, &g) || !g.live(now) || g.ExpiresAt.After(now.Add(forgeTTL)) ||
 		!slices.Equal(g.Routes, []string{"forge"}) || g.Model != nil || g.Limit != nil {
+		return forgeScope{}, false
+	}
+	return g.Forge, true
+}
+
+func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
+	s, ok := f.grantScope(nonce)
+	if !ok || (o.Kind == forgePush && (s.Lease != o.Lease || s.Branch != o.Branch || s.Head != o.Head)) {
 		return false
 	}
-	s := g.Forge
 	return strings.EqualFold(s.Repository, o.Repository) && s.Thread == o.Thread && slices.Contains(s.Operations, o.Kind) &&
 		(s.Branch != "" || s.Head != "") && (s.Branch == "" || s.Branch == o.Branch) && (s.Head == "" || s.Head == o.Head)
 }
 
 func (f *forgeBroker) permits(o forgeOperation) bool {
 	p := f.broker.config.Forge.Repositories[o.Repository]
-	return slices.Contains(p.Operations, o.Kind) && slices.ContainsFunc(p.Branches, func(pattern string) bool {
+	return (o.Kind != forgePush || p.Fork == o.Fork) && slices.Contains(p.Operations, o.Kind) && slices.ContainsFunc(p.Branches, func(pattern string) bool {
 		match, _ := path.Match(pattern, o.Branch)
 		return match
 	})
 }
 
 func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.servePush(w, r) {
+		return
+	}
 	if r.Method != http.MethodPost || r.RequestURI != forgeRoute {
 		modelError(w, 403, "permission_error", "forge route not allowed")
 		return
 	}
 	var o forgeOperation
-	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || !o.valid() {
+	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || o.Kind != forgeKind || !o.valid() {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
 		return
 	}
 	o.Repository = strings.ToLower(o.Repository)
-	content, _ := json.Marshal(o)
-	if len(content) > forgeLimit || bytes.Contains(content, jsonStringContents(f.pat)) || bytes.Contains(content, jsonStringContents(f.broker.key)) {
+	content, ok := f.operationContent(o)
+	if !ok {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
 		return
 	}
@@ -221,7 +256,17 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, "permission_error", "forge operation not authorized")
 		return
 	}
-	receipt, refusal := f.perform(r.Context(), nonce, o, content)
+	receipt, refusal := f.perform(r.Context(), nonce, o, content, f.patchPR)
+	writeForgeResult(w, receipt, refusal)
+}
+
+func (f *forgeBroker) operationContent(o forgeOperation) ([]byte, bool) {
+	content, _ := json.Marshal(o)
+	return content, len(content) <= forgeLimit && !bytes.Contains(content, jsonStringContents(f.pat)) &&
+		!bytes.Contains(content, jsonStringContents(f.broker.key))
+}
+
+func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal string) {
 	switch refusal {
 	case "":
 		w.Header().Set("Content-Type", "application/json")
@@ -230,6 +275,8 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 409, refusal, "forge operation conflicts with the operation ledger")
 	case "permission_error":
 		modelError(w, 403, refusal, "forge operation not authorized")
+	case "operation_not_found":
+		modelError(w, 404, refusal, "forge operation has no recorded intent")
 	default:
 		modelError(w, 503, "forge_unavailable", "cannot verify durable forge operation state")
 	}
@@ -268,6 +315,16 @@ func (f *forgeBroker) upstream(ctx context.Context, o forgeOperation, method str
 }
 
 func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
+	if o.Kind == forgePush {
+		switch f.pushRef(ctx, o) {
+		case o.Head:
+			return forgeDone
+		case o.Lease:
+			return forgeNotDone
+		default:
+			return forgeUnknown
+		}
+	}
 	r, err := f.upstream(ctx, o, http.MethodGet, nil)
 	if err != nil {
 		return forgeUnknown
@@ -288,4 +345,24 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 		return forgeNotDone
 	}
 	return forgeUnknown
+}
+
+func (f *forgeBroker) patchPR(ctx context.Context, o forgeOperation) bool {
+	// shortcut: GitHub's PR PATCH has no compare-and-swap; recheck before sending until it supports one.
+	payload, _ := json.Marshal(o.Approved)
+	response, err := f.upstream(context.WithoutCancel(ctx), o, http.MethodPatch, payload)
+	if err != nil {
+		return false
+	}
+	response.Body.Close()
+	return forgeHTTPRejection(response.StatusCode)
+}
+
+func forgeHTTPRejection(status int) bool {
+	switch status {
+	case 400, 401, 403, 404, 422:
+		return true
+	default:
+		return false
+	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,7 +115,8 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 	return held, nil
 }
 
-func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte) (forgeReceipt, string) {
+// send reports whether the write is known not to land; nil only recovers existing intent.
+func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte, send func(context.Context, forgeOperation) bool) (forgeReceipt, string) {
 	unavailable := "forge_unavailable"
 	result := func(receipt forgeReceipt, err error) (forgeReceipt, string) {
 		if err != nil {
@@ -138,6 +138,9 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 	case !errors.Is(err, os.ErrNotExist):
 		return forgeReceipt{}, unavailable
 	}
+	if send == nil {
+		return forgeReceipt{}, "operation_not_found"
+	}
 	held, err := f.clearPending(context.WithoutCancel(ctx), o)
 	if err != nil {
 		return forgeReceipt{}, unavailable
@@ -156,7 +159,6 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 	if observation != forgeNotDone {
 		return result(f.finish(entry, observation))
 	}
-	// shortcut: GitHub's PR PATCH has no compare-and-swap; recheck before sending until it supports one.
 	entry.State = forgeSent
 	if f.save(entry) != nil {
 		return forgeReceipt{}, unavailable
@@ -168,19 +170,13 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		}
 		return forgeReceipt{}, "permission_error"
 	}
-	settle := context.WithoutCancel(ctx)
-	payload, _ := json.Marshal(o.Approved)
-	if response, err := f.upstream(settle, o, http.MethodPatch, payload); err == nil {
-		response.Body.Close()
-		switch response.StatusCode {
-		case 400, 401, 403, 404, 422:
-			entry.State = forgeRejected
-			if f.save(entry) != nil {
-				return forgeReceipt{}, unavailable
-			}
+	if send(ctx, o) {
+		entry.State = forgeRejected
+		if f.save(entry) != nil {
+			return forgeReceipt{}, unavailable
 		}
 	}
-	return result(f.finish(entry, f.observe(settle, o)))
+	return result(f.finish(entry, f.observe(context.WithoutCancel(ctx), o)))
 }
 
 func (f *forgeBroker) prune() {

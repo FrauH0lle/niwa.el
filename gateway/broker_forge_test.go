@@ -305,6 +305,47 @@ func TestForgeCrashChild(t *testing.T) {
 	t.Fatal("parent did not crash the child")
 }
 
+func startForgeCrashChild(t *testing.T, c brokerConfig, inbox string) func() {
+	t.Helper()
+	root := filepath.Dir(inbox)
+	secret, cfg := filepath.Join(root, "poll-key"), filepath.Join(root, "config.json")
+	if err := os.WriteFile(secret, []byte("poll-fixture-key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(root, cfg, config{Inbox: inbox, PollInterval: "1m", Repositories: []string{"owner/project"}, TokenFile: secret, Broker: &c}); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	child := exec.Command(os.Args[0], "-test.run=^TestForgeCrashChild$")
+	child.Env = append(os.Environ(), "NIWA_TEST_FORGE_CRASH_CONFIG="+cfg)
+	child.Stdout, child.Stderr = &logs, &logs
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { child.Process.Kill(); child.Wait() })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		conn, err := net.DialTimeout("unix", c.Forge.Socket, 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child did not open the forge socket")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() {
+		t.Helper()
+		if err := child.Process.Kill(); err != nil || child.Wait() == nil {
+			t.Fatal("did not crash the broker child", err)
+		}
+		if strings.Contains(logs.String(), fakeForgePAT) {
+			t.Fatal("credential in child logs")
+		}
+	}
+}
+
 func TestForgeCrashRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, crashAt, state, want string
@@ -355,34 +396,7 @@ func TestForgeCrashRecovery(t *testing.T) {
 				}
 				forgeTestPR(w, text, op.Head, op.Branch)
 			})
-			root := filepath.Dir(inbox)
-			secret, cfg := filepath.Join(root, "poll-key"), filepath.Join(root, "config.json")
-			if err := os.WriteFile(secret, []byte("poll-fixture-key"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := writeJSON(root, cfg, config{Inbox: inbox, PollInterval: "1m", Repositories: []string{"owner/project"}, TokenFile: secret, Broker: &c}); err != nil {
-				t.Fatal(err)
-			}
-			var logs bytes.Buffer
-			child := exec.Command(os.Args[0], "-test.run=^TestForgeCrashChild$")
-			child.Env = append(os.Environ(), "NIWA_TEST_FORGE_CRASH_CONFIG="+cfg)
-			child.Stdout, child.Stderr = &logs, &logs
-			if err := child.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { child.Process.Kill(); child.Wait() })
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				conn, err := net.DialTimeout("unix", c.Forge.Socket, 100*time.Millisecond)
-				if err == nil {
-					conn.Close()
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("child did not open the forge socket")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			crash := startForgeCrashChild(t, c, inbox)
 			client := brokerClient(t, c.Forge.Socket)
 			start := make(chan error, 1)
 			go func() {
@@ -401,12 +415,7 @@ func TestForgeCrashRecovery(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("operation did not reach crash window")
 			}
-			if err := child.Process.Kill(); err != nil || child.Wait() == nil {
-				t.Fatal("did not crash the broker child", err)
-			}
-			if logs.Len() != 0 && strings.Contains(logs.String(), fakeForgePAT) {
-				t.Fatal("credential in child logs")
-			}
+			crash()
 			if err := <-start; err == nil {
 				t.Fatal("operation returned before the crash")
 			}

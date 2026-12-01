@@ -240,7 +240,7 @@ Add this optional `forge` object inside `broker` for a loopback fake GitHub:
       "agent_id": 123,
       "base": "main",
       "branches": ["niwa/s/*", "niwa/a/*/*"],
-      "operations": ["pr_update"]
+      "operations": ["pr_update", "push"]
     }
   }
 }
@@ -282,3 +282,29 @@ where `digest` is lowercase SHA-256 of `lowercase(repository) + "\n" + operation
 Give the host group read access to `forge-receipts/`; the gateway writes receipts
 as `0640` and prunes them after 30 days without a write. Receipt pruning does
 not remove ledger evidence, and a replay can restore a missing receipt.
+
+### Push the approved commit
+
+On the forge socket, use `/v1/forge/git` as the Git smart-HTTP remote path.
+Send `X-Niwa-Run` and `X-Niwa-Operation` (the retry-stable operation ID) on
+both Git requests: `GET /v1/forge/git/info/refs?service=git-receive-pack` and
+`POST /v1/forge/git/git-receive-pack`. The socket is not a TCP Git remote.
+The host transport must carry the HTTP requests over that Unix socket.
+
+Use a [push grant](testdata/contract/forge-push-grant-v1.json) with `push`
+in `forge.operations`, an exact `branch`, the approved SHA-1 in `head`, and
+the previously recorded SHA-1 in `lease` (40 zeroes for a new ref). Push only
+`<head>:refs/heads/<branch>` with `--force-with-lease=refs/heads/<branch>:<lease>`
+(an empty Git lease argument expects an absent ref). The broker advertises
+only that branch and accepts exactly one matching create or update command.
+It builds the authenticated request for the configured fork and streams the
+pack. It does not support deletes, tags, push options, or other Git services.
+
+Whether Git succeeds, fails, or loses the connection, obtain the durable
+outcome from the receipt file or `GET /v1/forge/git/receipt` with the same ID
+and a fresh matching grant. The GET only reconciles existing intent; `404`
+means none was recorded. The approved remote SHA means `done`. The lease SHA
+(or absence for a new branch) means `not_done` only if the write is known not
+to land. Anything else is `outcome_unknown` and holds further writes on the
+thread. Recovery never sends another push. The Git response reports only the
+broker's conclusion, not raw upstream diagnostics.

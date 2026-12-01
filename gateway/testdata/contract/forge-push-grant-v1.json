@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "session_id": "2026-12-01T10-00-0123456789ab",
+  "allowance": "e02-publication",
+  "run_key": null,
+  "routes": ["forge"],
+  "expires_at": "2026-12-01T10:05:00Z",
+  "forge": {
+    "repository": "owner/project",
+    "thread": "github:owner/project/issue/12",
+    "operations": ["push"],
+    "branch": "niwa/a/assignment/issue-12",
+    "lease": "fedcba9876543210fedcba9876543210fedcba98",
+    "head": "0123456789abcdef0123456789abcdef01234567"
+  }
+}
