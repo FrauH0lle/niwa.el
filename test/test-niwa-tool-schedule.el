@@ -482,7 +482,7 @@ presets are registered.  `workspace' is the session's workspace."
       (cl-letf (((symbol-function 'niwa-propose-check)
                  (lambda (repo)
                    (push repo checked)
-                   '(:ok t :agent-login "review-agent" :agent-id 42))))
+                   '(:ok t :account "review-agent" :account-id 42))))
         (let* ((created (niwa-tool-schedule-test--call
                          "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Prepare fixes.\" :event '(:source \"github\" :repositories [\"octo/project\" \"octo/other\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]))"))
                (entry (car (niwa-workspace-schedule-list workspace)))
@@ -502,7 +502,7 @@ presets are registered.  `workspace' is the session's workspace."
                  (lambda (repository)
                    (if (equal repository "octo/private")
                        (list :reason 'fork-policy :message reason :fix fix)
-                     '(:ok t :agent-login "review-agent" :agent-id 42)))))
+                     '(:ok t :account "review-agent" :account-id 42)))))
         (let* ((call "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Triage.\" :event '(:source \"github\" :repositories [\"octo/project\" \"octo/private\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]%s))")
                (explicit (niwa-tool-schedule-test--call (format call " :ceiling \"propose\""))))
           (should (eq 'error (plist-get explicit :status)))
@@ -550,10 +550,10 @@ presets are registered.  `workspace' is the session's workspace."
 
   :doc "a card for one agent cannot approve a different agent after the setting changes"
   (let ((niwa-dispatcher-dedicated-execution-host t)
-        (identity '(:ok t :agent-login "first-agent" :agent-id 42)))
+        (identity '(:ok t :account "first-agent" :account-id 42)))
     (niwa-tool-schedule-test--with-workspace-card
         (lambda (_number _card)
-          (setq identity '(:ok t :agent-login "other-agent" :agent-id 43))
+          (setq identity '(:ok t :account "other-agent" :account-id 43))
           '(allow-once))
       (cl-letf (((symbol-function 'niwa-propose-check) (lambda (_) identity)))
         (let ((result (niwa-tool-schedule-test--create-event nil nil nil "propose")))
@@ -892,7 +892,7 @@ presets are registered.  `workspace' is the session's workspace."
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-propose-check)
                      (lambda (_)
-                       (if ready '(:ok t :agent-login "review-agent" :agent-id 42)
+                       (if ready '(:ok t :account "review-agent" :account-id 42)
                          '(:reason fork-missing :message "The agent's fork is missing."
                            :fix "Provision a same-named fork in the agent account.")))))
             (setenv "XDG_STATE_HOME" state)

@@ -1142,7 +1142,8 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
   (setq niwa-dispatcher--started t)
   (cancel-function-timers #'niwa-dispatcher-scan)
   (cancel-function-timers #'niwa-propose-reconcile-startup)
-  (when (bound-and-true-p niwa-propose-agent-login)
+  (when (or (bound-and-true-p niwa-propose-bot-account)
+            (bound-and-true-p niwa-propose-owner-account))
     (run-with-idle-timer 0 nil #'niwa-propose-reconcile-startup))
   (if niwa-dispatcher-inbox-directory
       (progn (run-at-time 30 30 #'niwa-dispatcher-scan)

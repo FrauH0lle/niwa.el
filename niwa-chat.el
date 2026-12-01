@@ -118,6 +118,7 @@
 
 ;; `niwa-pending-inputs'
 (defvar niwa-view--pending-guest-attribution)
+(defvar niwa-turn--input-attribution)
 
 ;; `niwa-permission-persistence'
 (declare-function niwa-permission-validate-persistent-stores
@@ -1214,7 +1215,10 @@ DISPLAY-TEXT is shown in the view instead of PROMPT.  PROMPT-SUBMISSION owns
 accepted hook context until the turn is inserted.  PREPARED-OUTCOME carries
 skill-expanded model input and transcript render data.  TRIGGER names the
 automatic initiator; omit it for user-started turns."
-  (let* ((hook-context
+  (let* ((niwa-turn--input-attribution
+          (or (bound-and-true-p niwa-view--pending-guest-attribution)
+              (bound-and-true-p niwa-turn--input-attribution)))
+         (hook-context
           (and prompt-submission
                (niwa-prompt-submission-context prompt-submission)))
          (preparation (or niwa-implementation-policy--admission-preparation

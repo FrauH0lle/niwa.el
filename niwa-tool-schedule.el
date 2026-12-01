@@ -164,8 +164,8 @@ READINESS describes the verified agent or why the ceiling defaults to report."
                       (cons "Web tools" (if (eq t (plist-get event :guarded-web))
                                             "WebFetch and WebSearch: public addresses only"
                                           "Refused")))
-                (cond ((plist-get readiness :agent-login)
-                       (list (cons "Agent account" (plist-get readiness :agent-login))
+                (cond ((plist-get readiness :account)
+                       (list (cons "Bot account" (plist-get readiness :account))
                              (cons "Publication" "Publication waits for owner approval of each proposal.")))
                       ((plist-get readiness :unavailable)
                        (list (cons "Why report" (plist-get readiness :unavailable))))))
@@ -215,7 +215,7 @@ tool result once the person answers; nothing is stored unless approved."
         (progn
           (setq readiness (niwa-dispatcher-require-assignment-support
                            (niwa-workspace-root workspace) entry prefer-propose)
-                proposal (and (plist-get readiness :agent-login) readiness))
+                proposal (and (plist-get readiness :account) readiness))
           (when (and prefer-propose proposal)
             (setf (plist-get event :ceiling) "propose"))
           (cl-remf entry :timed-acp-approved))

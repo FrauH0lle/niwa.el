@@ -1,7 +1,7 @@
-;;; niwa-tool-propose.el --- Owner-reviewed publication -*- lexical-binding: t -*-
+;;; niwa-tool-propose.el --- Owner-authorized publication -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Publish committed session work through the owner-only permission queue.
+;; Publish committed session work, with owner review for source-text runs.
 
 ;;; Code:
 
@@ -120,7 +120,7 @@ retry or discard an already journaled owner proposal."
      session)))
 
 (defun niwa-tool-propose--input (session args)
-  "Build trusted publisher input for SESSION and model-supplied PR text ARGS."
+  "Build trusted publisher input for SESSION and model-supplied text ARGS."
   (when (or (niwa-session-source-text-unattended-p session)
             (niwa-workspace-schedule-active-run))
     (user-error "This scheduled run cannot publish from an owner session"))
@@ -134,7 +134,7 @@ retry or discard an already journaled owner proposal."
       (user-error "Propose needs a local workspace and session checkout"))
     (let ((repository (niwa-propose-workspace-repository root)))
       (unless repository
-        (user-error "Set this workspace's GitHub upstream in niwa-propose-workspace-repositories"))
+        (user-error "Set this workspace's forge upstream in niwa-propose-workspace-repositories"))
       (when (and (niwa-session-source-text-p session) (not source))
         (user-error "This source session has no recorded proposal checkout; start a new session from the suggestion"))
       (when source
@@ -147,31 +147,48 @@ retry or discard an already journaled owner proposal."
         (user-error "Propose needs a title and body"))
       (list :key (list 'session root (niwa-session-session-id session))
             :repository (copy-sequence repository) :checkout (copy-sequence checkout)
+            :allow-owner (and (not (niwa-session-source-text-p session)) (not source))
             :title (copy-sequence title) :body (copy-sequence body)
             :start (and source (copy-sequence (plist-get source :start)))
-            :source-pr (plist-get source :source-pr)
+            :source-change-request (plist-get source :source-pr)
             :thread (when-let* ((thread (plist-get source :thread))) (copy-sequence thread))))))
 
 (defun niwa-tool-propose--result (result)
   "Return the model and transcript outcome for publisher RESULT."
   (pcase (plist-get result :status)
-    ('published (list :result (plist-get result :url)))
+    ('published (list :result (plist-get result :url)
+                      :render-data (when-let* ((fork (plist-get result :fork))) (list :fork fork))))
     ('pending (list :result (plist-get result :message)))
     (_ (list :status 'error :result
              (string-join (delq nil (list (concat "Error: " (plist-get result :message))
                                           (plist-get result :fix))) " ")))))
 
-(defun niwa-tool-propose--render (name _args result _render-data)
-  "Render NAME's pending RESULT or a link to the published PR."
-  (if (string-prefix-p "https://github.com/" result)
-      (list :header (concat name ": Pull request published")
+(defun niwa-tool-propose--render (name _args result render-data)
+  "Render NAME's pending RESULT or its published link and fork from RENDER-DATA."
+  (if (string-match-p "\\`https://[^[:space:]<>]+\\'" result)
+      (list :header (concat name ": Change request published"
+                            (when-let* ((fork (plist-get render-data :fork))) (concat " — fork: " fork)))
             :body (concat "<" result ">") :body-mode 'markdown-mode)
     (list :header (concat name ": " result))))
+
+(defun niwa-tool-propose--publish-direct (proposal authorize finish buffer)
+  "Publish PROPOSAL after checking AUTHORIZE and report to FINISH from BUFFER."
+  (setq niwa-tool-propose--busy 'publishing)
+  (run-at-time
+   0 nil (lambda ()
+           (funcall finish
+                    (unwind-protect
+                        (niwa-propose-publish proposal (plist-get proposal :digest) authorize)
+                      (niwa-tool-propose--release proposal buffer)
+                      (when (buffer-live-p buffer)
+                        (with-current-buffer buffer (setq niwa-tool-propose--busy nil))))))))
 
 (defun niwa-tool-propose--handle (callback args)
   "Review and publish the root checkout, then answer CALLBACK using ARGS."
   (unless (and niwa--session (equal (niwa-current-origin) "/root"))
     (user-error "Propose is available only in the root session"))
+  (when (niwa-plan-read-only-p niwa--session)
+    (user-error "Propose is not available in a read-only Plan turn"))
   (let ((buffer (current-buffer))
         (session niwa--session)
         (request niwa--current-request))
@@ -187,6 +204,9 @@ retry or discard an already journaled owner proposal."
                           (eq 'needs-new-run (plist-get result :reason)))
                   (niwa-turn-end-at-boundary (niwa-engine-owner request) 'assignment-proposal-held))
                 (funcall callback (niwa-tool-propose--result result)))
+            (when (and request (or (niwa-request-non-owner-input-p request)
+                                   (niwa-request-one-shot-mutations-p request)))
+              (user-error "Ask the owner to run Propose"))
             (let* ((input (niwa-tool-propose--input session args))
                  (checkout (plist-get input :checkout))
                  (key (plist-get input :key))
@@ -209,10 +229,22 @@ retry or discard an already journaled owner proposal."
                                   (error nil)))))))
                  (proposal (if recovery (niwa-propose-retry-review key) (niwa-propose-build input))))
             (if (eq 'ready (plist-get proposal :status))
-                (if (or recovery (funcall authorize proposal))
-                    (niwa-propose-request-review proposal authorize finish checkout nil recovery)
+                (cond
+                 ((and recovery (not (plist-get input :allow-owner)))
+                  (niwa-propose-request-review proposal authorize finish checkout nil recovery))
+                 ((not (funcall authorize proposal))
                   (niwa-tool-propose--release proposal buffer)
                   (funcall finish '(:status stopped :message "Proposal inputs changed; call Propose again.")))
+                 ((and recovery
+                       (not (and (plist-get proposal :allow-owner)
+                                 (equal (plist-get proposal :title) (string-trim (plist-get input :title)))
+                                 (equal (plist-get proposal :body)
+                                        (format "Niwa proposal\n\n- Session: `%s`\n\n%s"
+                                                (nth 2 key) (plist-get input :body))))))
+                  (funcall finish '(:status stopped :message "Retry with the earlier proposal title and body.")))
+                 ((plist-get input :allow-owner)
+                  (niwa-tool-propose--publish-direct proposal authorize finish buffer))
+                 (t (niwa-propose-request-review proposal authorize finish checkout)))
               (funcall finish proposal)))))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
@@ -223,11 +255,11 @@ retry or discard an already journaled owner proposal."
   "Register Propose for gptel and native engines."
   (niwa-define-tool
     :name "Propose"
-    :description "Ask the owner to publish the session's committed changes as a pull request. Does not stage, commit, or merge."
-    :args ((title string "Pull request title.") (body string "Pull request body."))
+    :description "Publish the session's committed changes as a change request when asked by the owner. Work from source text awaits owner review. Does not stage, commit, or merge."
+    :args ((title string "Change request title.") (body string "Change request body."))
     :handler #'niwa-tool-propose--handle
     :async-p t
-    ;; Preparation cannot publish; the owner card gates the write itself.
+    ;; Assignment and source-text preparation publishes only after owner review.
     :read-only-p t
     :groups (edit)
     :renderer '((success . niwa-tool-propose--render))))

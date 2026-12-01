@@ -754,6 +754,7 @@ Created at request start, cleared in the termination handler."
   untracked-effects ; alist: source -> reason capture cannot be complete
   plan-read-only    ; immutable Plan capability boundary for this request
   one-shot-mutations-p ; non-read-only tools require one-time approval
+  non-owner-input-p ; this turn originated from a collaboration guest without owner authority
   ephemeral-p       ; suppress request-owned durable conversation artifacts
   cancellers        ; list of zero-arg thunks; each drains a primitive's pending overlays with 'aborted
   cancelled-p       ; terminal teardown has begun; later registrations cancel immediately

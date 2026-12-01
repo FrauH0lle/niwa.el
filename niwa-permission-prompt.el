@@ -714,7 +714,7 @@ workspace approval would store."
                            :options (cond ((plist-get entry :approval-blocked)
                                            '((deny-once . "Deny")))
                                           ((eq (plist-get entry :kind) 'proposal)
-                                           '((allow-once . "Publish PR") (deny-once . "Deny")))
+                                           '((allow-once . "Publish change request") (deny-once . "Deny")))
                                           (t '((allow-once . "Allow once") (deny-once . "Deny"))))
                            :audience (and (plist-get entry :owner-only) 'owner)
                            :options-owner-only (plist-get entry :owner-only)

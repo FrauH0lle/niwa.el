@@ -83,7 +83,7 @@ VERSION, when present, is the notice key captured by the owner card."
 
 (defun niwa-propose-assignment--change (thread assignment old held text &optional url check keep-intent)
   "CAS ASSIGNMENT's proposal on THREAD from OLD to HELD and queue TEXT.
-With URL, replace the cause with a published PR link.  CHECK is an extra
+With URL, replace the cause with a change request link.  CHECK is an extra
 predicate of the current record and section, evaluated before the CAS.
 KEEP-INTENT permits updating only the notice of a matching pending write."
   (let* ((root (car assignment))
@@ -180,7 +180,7 @@ KEEP-INTENT permits updating only the notice of a matching pending write."
                  (digest (plist-get (plist-get held :review) :digest)))
       (when (and digest (equal digest (plist-get result :digest)))
         (niwa-propose-assignment--change
-         thread assignment held nil "Pull request published." (plist-get result :url))))))
+         thread assignment held nil "Change request published." (plist-get result :url))))))
 
 (defun niwa-propose-assignment--publication-stop (thread assignment held message &optional retryable)
   "Set HELD's stop MESSAGE and whether it is RETRYABLE for ASSIGNMENT on THREAD."
@@ -258,13 +258,13 @@ KEEP-INTENT permits updating only the notice of a matching pending write."
          (niwa-propose-assignment--change
           thread assignment held (plist-put (plist-put (plist-put (copy-sequence held) :review result)
                                                      :publication-stop nil) :closure closure)
-          (if closed "Source PR merged; proposal re-applied for fresh owner review."
+          (if closed "Source change request merged; proposal re-applied for fresh owner review."
             "Proposal inputs moved; fresh owner review required.") nil
           (lambda (current _section) (equal (plist-get record :state-at) (plist-get current :state-at))))))
       (_
        (pcase (plist-get result :reason)
          ('source-closed
-          (niwa-propose-assignment--discard thread assignment held "Proposal ended: the source PR closed without merging."))
+          (niwa-propose-assignment--discard thread assignment held "Proposal ended: the source change request closed without merging."))
          ('empty
           (niwa-propose-assignment--discard thread assignment held "Proposal already included at the current start point."))
          ('needs-new-run
@@ -345,7 +345,7 @@ KEEP-INTENT permits updating only the notice of a matching pending write."
                          (when (eq 'source-closed
                                    (plist-get (niwa-propose-source-closure (plist-get held :input)) :reason))
                            (niwa-propose-assignment--discard
-                            thread assignment held "Proposal ended: the source PR closed without merging."))))
+                            thread assignment held "Proposal ended: the source change request closed without merging."))))
                       ((and (plist-get held :publication-stop) (not (plist-get journal :pending)))
                        (niwa-propose-assignment--refresh record assignment held))))
             ;; A failed forge read is not proof of closure or a failed write.

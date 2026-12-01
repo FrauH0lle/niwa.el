@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Drive an owner request over sealed lobby and room links with an offline
-;; model and forge.  Keep approval, projection, and the Git push real.
+;; model and forge.  Keep publication, projection, and the Git push real.
 
 ;;; Code:
 
@@ -112,47 +112,22 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
           (niwa-phone-test--send owner '(:t "lobby-refresh"))
           (niwa-phone-test--frame
            owner "lobby" (lambda (frame) (seq-some wait-row (plist-get frame :sessions))))
-          (niwa-propose-publisher-test--write
-           release "go\n")
-          (niwa-phone-test--frame
-           owner "lobby-session-patch"
-           (lambda (frame) (and (funcall wait-row frame) (equal "needs-you" (plist-get frame :state)))))
-          (let* ((room-owner (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets))
-                 (card (niwa-phone-test--frame room-owner "ui-request"))
-                 (approval (seq-find (lambda (option) (equal "Publish PR" (plist-get option :label)))
-                                     (plist-get card :options)))
-                 (response (list :t "ui-response" :reqId (plist-get card :reqId)
-                                 :option (plist-get approval :id)))
-                 (before (niwa-propose-publisher-test--read calls)))
-            (should approval)
-            (should (equal "diff" (plist-get card :bodyKind)))
-            (should (string-search "@@ -0,0 +1,2 @@\n+reviewed\n+second line\n" (plist-get card :body)))
-            (should (string-search "Permission mode at admission: full-auto" (plist-get card :body)))
-            (niwa-phone-test--send room-full response)
-            ;; A reply on the same connection proves the forged answer was dispatched.
-            (niwa-phone-test--send room-full '(:t "session-models"))
-            (niwa-phone-test--frame room-full "session-models")
-            (websocket-close (plist-get room-owner :ws))
-            (setq room-owner (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets))
-            (let ((again (niwa-phone-test--frame room-owner "ui-request")))
-              (should (equal (plist-get card :reqId) (plist-get again :reqId)))
-              (should (equal (plist-get card :body) (plist-get again :body))))
-            (setf (plist-get owner :frames) nil)
-            (niwa-phone-test--send owner '(:t "lobby-refresh"))
-            (niwa-phone-test--frame owner "lobby")
-            (should-not (seq-find (lambda (frame) (equal "ui-request" (plist-get frame :t)))
-                                  (plist-get room-full :frames)))
-            (should (equal (list (cons (format "/r/%s?role=host" (plist-get lobby :room-id))
-                                       '(:t "push" :guestIds ("owner-phone"))))
-                           (seq-filter (lambda (event) (equal "push" (plist-get (cdr event) :t)))
-                                       (car controls))))
-            (should (equal before (niwa-propose-publisher-test--read calls)))
-            (should-not (file-exists-p (file-name-concat root "writes")))
+          (let ((room-owner (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets)))
+            (should-not (file-exists-p calls))
             (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
-            (niwa-phone-test--send room-owner response))
-          (niwa-phone-test--frame
-           owner "lobby-session-patch"
-           (lambda (frame) (and (funcall wait-row frame) (equal "finished" (plist-get frame :state)))))
+            (niwa-propose-publisher-test--write release "go\n")
+            (unless (niwa-relay-test--pump
+                     (lambda () (file-exists-p (file-name-concat root "writes"))))
+              (ert-fail (list "Phone publication did not reach the forge"
+                              (with-current-buffer (plist-get room :data-buffer)
+                                (buffer-substring-no-properties (point-min) (point-max))))))
+            (niwa-phone-test--frame
+             owner "lobby-session-patch"
+             (lambda (frame) (and (funcall wait-row frame) (equal "finished" (plist-get frame :state)))))
+            (dolist (phone (list room-owner room-full))
+              (should-not (seq-find (lambda (frame) (equal "ui-request" (plist-get frame :t)))
+                                    (plist-get phone :frames))))
+            (websocket-close (plist-get room-owner :ws)))
           (should (equal "reviewed\nsecond line"
                          (niwa-propose-publisher-test--git
                           fork "show" (format "niwa/s/%s:result" session-id))))

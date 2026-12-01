@@ -32,7 +32,7 @@ class Forge(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("X-OAuth-Scopes", "public_repo")
+        self.send_header("X-OAuth-Scopes", "public_repo, workflow")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -87,8 +87,12 @@ class Forge(BaseHTTPRequestHandler):
             log.write(f"{self.command} {self.path}\n")
         if self.command == "POST" and self.path == "/agent/project.git/git-receive-pack":
             return self.receive_pack()
-        if self.headers.get("Authorization") != "Bearer ghp_fixture":
+        account = {"Bearer ghp_fixture": "agent", "Bearer github_pat_owner": "owner"}.get(
+            self.headers.get("Authorization")
+        )
+        if not account:
             return self.respond(401, {})
+        account_id = 99 if account == "agent" else 98
         parsed = urlsplit(self.path)
         path = unquote(parsed.path)
         state = json.loads(state_file.read_text())
@@ -97,19 +101,22 @@ class Forge(BaseHTTPRequestHandler):
             with (root / "writes").open("a") as log:
                 log.write(f"{self.command} {path}\n")
         if self.command == "GET" and path == "/user":
-            return self.respond(200, {"login": "agent", "id": 99})
+            return self.respond(200, {"login": account, "id": account_id})
         if self.command == "GET" and path == "/repos/owner/project":
             return self.respond(200, {
                 "id": 1, "full_name": "owner/project", "private": False,
                 "default_branch": "main", "permissions": {
-                    "push": state.get("agent_can_push", False), "admin": False,
+                    "push": (state.get("owner_can_push", True) if account == "owner"
+                             else state.get("agent_can_push", False)), "admin": False,
                 },
             })
         if self.command == "GET" and path == "/repos/agent/project":
+            if state.get("fork_missing"):
+                return self.respond(404, {})
             return self.respond(200, {
                 "full_name": "agent/project", "fork": True,
                 "owner": {"login": "agent", "id": 99},
-                "parent": {"id": 1, "full_name": "owner/project"},
+                "parent": {"id": state.get("fork_parent", 1), "full_name": "owner/project"},
                 "permissions": {"push": True},
             })
         if self.command == "GET" and "/git/matching-refs/heads/" in path:
@@ -139,27 +146,35 @@ class Forge(BaseHTTPRequestHandler):
                         pr["head"]["sha"] = sha("fork", f"refs/heads/{pr['head']['ref']}")
                     return self.respond(200, pr)
         if self.command == "GET" and path == "/repos/owner/project/pulls":
-            branch = parse_qs(parsed.query).get("head", [""])[0].removeprefix("agent:")
-            results = [pr for pr in prs if pr["head"]["ref"] == branch]
+            branch = parse_qs(parsed.query).get("head", [""])[0].removeprefix(f"{account}:")
+            results = [pr for pr in prs if pr["head"]["ref"] == branch and pr["user"]["id"] == account_id]
             for pr in results:
                 if pr["state"] == "open":
-                    pr["head"]["sha"] = sha("fork", f"refs/heads/{branch}")
+                    pr["head"]["sha"] = sha("fork" if account == "agent" else "upstream", f"refs/heads/{branch}")
             return self.respond(200, results)
-        if self.command == "POST" and path == "/repos/owner/project/pulls":
+        if self.command == "POST" and path == "/repos/owner/project/forks":
+            if account != "agent" or not state.get("fork_missing"):
+                return self.respond(422, {})
+            self.request_json()
+            state["fork_missing"] = False
+            pr, status = {}, 202
+        elif self.command == "POST" and path == "/repos/owner/project/pulls":
             if state.get("disconnect_before_write"):
                 self.close_connection = True
                 return
             data = self.request_json()
-            branch = data["head"].removeprefix("agent:")
+            if (account == "agent") != data["head"].startswith("agent:"):
+                return self.respond(422, {})
+            branch = data["head"].removeprefix(f"{account}:")
             if any(pr["head"]["ref"] == branch for pr in prs):
                 return self.respond(422, {})
-            oid = sha("fork", f"refs/heads/{branch}")
-            if oid and data["maintainer_can_modify"] is False:
+            oid = sha("fork" if account == "agent" else "upstream", f"refs/heads/{branch}")
+            if oid and (account == "owner" or data["maintainer_can_modify"] is False):
                 pr = {
                     "number": len(prs) + 1, "state": "open", "closed_at": None,
                     "merged_at": None, "title": data["title"], "body": data["body"],
-                    "user": {"id": 99},
-                    "head": {"ref": branch, "sha": oid, "repo": {"full_name": "agent/project"}},
+                    "user": {"id": account_id},
+                    "head": {"ref": branch, "sha": oid, "repo": {"full_name": f"{account}/project"}},
                     "base": {"ref": data["base"], "repo": {"full_name": "owner/project"}},
                 }
                 prs.append(pr)
@@ -178,7 +193,7 @@ class Forge(BaseHTTPRequestHandler):
         temp = state_file.with_suffix(".tmp")
         temp.write_text(json.dumps(state))
         os.replace(temp, state_file)
-        if state.get("disconnect") == self.command:
+        if state.get("disconnect") in (self.command, path):
             self.close_connection = True
             return
         self.respond(status, pr)

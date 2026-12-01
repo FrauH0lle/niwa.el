@@ -164,15 +164,17 @@ KEY selects the host launch record for a restricted checkout."
          (previous (plist-get proposal :previous-commit))
          (previous-start (plist-get proposal :previous-start))
          (recorded-start (plist-get proposal :recorded-start))
-         (pr (plist-get proposal :expected-pr))
+         (pr (plist-get proposal :expected-change-request))
          (closed (plist-get proposal :predecessor))
          (destination
           (niwa-propose-review--visible
-           (format "%s %s\nDestination: %s:%s -> %s:%s\nFork: %s\nBase tip: %s\nPR comparison: %s\nStart: %s\nCommit: %s\n"
-                   (if pr "Update" "Open") (or (plist-get pr :url) "a pull request")
-                   (plist-get meta :agent-login) (plist-get proposal :branch)
+           (format "%s %s\nDestination: %s:%s -> %s:%s\n%s: %s\nBase tip: %s\nChange request comparison: %s\nStart: %s\nCommit: %s\n"
+                   (if pr "Update" "Open") (or (plist-get pr :url) "a change request")
+                   (plist-get meta :account) (plist-get proposal :branch)
                    (plist-get meta :repository) (plist-get meta :default-branch)
-                   (plist-get meta :fork) base comparison start commit)))
+                   (cond ((plist-get meta :fork-needed) "Create fork")
+                         ((plist-get meta :owner-p) "Upstream") (t "Fork"))
+                   (plist-get meta :destination) base comparison start commit)))
          (range (concat base ".." start))
          (count (string-trim (niwa-propose-review--git directory (list "rev-list" "--count" range))))
          (log (niwa-propose-review--visible
@@ -185,7 +187,7 @@ KEY selects the host launch record for a restricted checkout."
          (excluded (and checkout (niwa-propose-review--excluded
                                   directory checkout (plist-get proposal :checkout-tip)
                                   (and (plist-get proposal :restricted) (plist-get proposal :key)))))
-         (diffs (delq nil (list (niwa-propose-review--diff directory comparison commit "Complete PR diff")
+         (diffs (delq nil (list (niwa-propose-review--diff directory comparison commit "Complete change request diff")
                                 (unless (equal comparison start)
                                   (niwa-propose-review--diff directory start commit "Agent change only"))
                                 (when previous
@@ -203,10 +205,10 @@ KEY selects the host launch record for a restricted checkout."
                   (format "Last published start moved: %s -> %s\n" previous-start start))
                 (when closed (format "Closed predecessor: %s%s\n" (plist-get closed :url)
                                      (if (plist-get closed :merged) " (merged)" " (not merged)")))
-                identities (format "Title: %s\n\nPR body:\n%s\n" title text)
+                identities (format "Title: %s\n\nChange request body:\n%s\n" title text)
                 (format "\nInherited commits: %s\n%s" count log)
-                (when (equal comparison start) "The complete PR diff is the agent change.\n")
-                (when (memq 'workflow niwa-propose-review--warnings) "Warning: GitHub workflow files change.\n")
+                (when (equal comparison start) "The complete change request diff is the agent change.\n")
+                (when (memq 'workflow niwa-propose-review--warnings) "Warning: Forge workflow files change.\n")
                 (when (memq 'invisible niwa-propose-review--warnings)
                   "Warning: Invisible or bidirectional characters are marked [U+XXXX].\n")
                 (when (memq 'checkout-gitlink niwa-propose-review--warnings)

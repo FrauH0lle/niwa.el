@@ -34,7 +34,7 @@
   `(let* ((default-directory (file-name-as-directory (make-temp-file "niwa-propose-" t)))
           (auth-file (file-name-concat default-directory ".authinfo"))
           (auth-sources (list auth-file))
-          (niwa-propose-agent-login "agent")
+          (niwa-propose-bot-account "agent")
           (niwa-propose-author-name "An Owner")
           (niwa-propose-author-email "123+owner@users.noreply.github.com")
           (responses (append ,overrides
@@ -62,7 +62,7 @@
                           (when code
                             (with-current-buffer (generate-new-buffer " *Fake GitHub HTTP*")
                               (insert (format "HTTP/1.1 %d\n%s\n\n%s" code
-                                              (or (car headers) "X-OAuth-Scopes: public_repo")
+                                              (or (car headers) "X-OAuth-Scopes: public_repo, workflow")
                                               json))
                               (setq-local url-http-response-status code)
                               (goto-char (point-min))
@@ -80,9 +80,16 @@
     (let ((result (niwa-propose-check "owner/project")))
       (should (equal result
                      '(:ok t :message "Propose available" :repository "Owner/Project"
-                       :fork "Agent/Project" :default-branch "main" :agent-login "Agent"
-                       :agent-id 42 :author-name "An Owner"
-                       :author-email "123+owner@users.noreply.github.com")))))
+                       :repository-id 19 :default-branch "main" :account "Agent" :account-id 42
+                       :owner-p nil :author-name "An Owner" :author-email "123+owner@users.noreply.github.com"
+                       :committer-name "Agent" :committer-email "42+Agent@users.noreply.github.com"
+                       :destination "Agent/Project")))))
+  :doc "accepts a missing fork without creating it"
+  (niwa-propose-test--with-github '(("/repos/Agent/Project" 404 "not found"))
+    (let ((result (niwa-propose-check "owner/project")))
+      (should (plist-get result :ok))
+      (should (equal "Agent/Project" (plist-get result :destination)))
+      (should (plist-get result :fork-needed))))
   :doc "requires an owner credential decision even for a forkable private organization repository"
   (niwa-propose-test--with-github
       `(("/user" 200 "{\"login\":\"Agent\",\"id\":42}" "X-OAuth-Scopes: repo")
@@ -93,6 +100,8 @@
   :doc "names the failed evidence and provides a setup action without exposing the token"
   (dolist (case `((wrong-token-owner ("/user" 200 "{\"login\":\"Owner\",\"id\":19}"))
                   (token-rejected ("/user" 401 "expired"))
+                  (token-scope ("/user" 200 "{\"login\":\"Agent\",\"id\":42}"
+                                "X-OAuth-Scopes: public_repo"))
                   (token-scope ("/user" 200 "{\"login\":\"Agent\",\"id\":42}"
                                 "X-OAuth-Scopes: read:user"))
                   (token-scope ("/user" 200 "{\"login\":\"Agent\",\"id\":42}"
@@ -112,7 +121,6 @@
                   (pr-policy ("/repos/owner/project" 200
                               ,(concat "{\"pull_request_creation_policy\":\"collaborators_only\","
                                        (substring niwa-propose-test--upstream 1))))
-                  (fork-missing ("/repos/Agent/Project" 404 "not found"))
                   (fork-parent ("/repos/Agent/Project" 200
                                 ,(string-replace "\"id\":19" "\"id\":30" niwa-propose-test--fork)))
                   (fork-permissions ("/repos/Agent/Project" 200
@@ -126,7 +134,7 @@
   :doc "refuses missing host setup before making authenticated requests"
   (niwa-propose-test--with-github '(("/user" 500 "not expected"))
     (should (eq (plist-get (niwa-propose-check "//other.example/project") :reason) 'repository))
-    (let ((niwa-propose-agent-login nil))
+    (let ((niwa-propose-bot-account nil))
       (should (eq (plist-get (niwa-propose-check "owner/project") :reason) 'agent-login)))
     (let ((niwa-propose-author-email nil))
       (should (eq (plist-get (niwa-propose-check "owner/project") :reason) 'author-identity)))
@@ -145,12 +153,12 @@
       (should (equal (niwa-propose-check-workspace default-directory)
                      '(:reason workspace-repository
                        :message "This workspace has no configured proposal upstream."
-                       :fix "Set its GitHub OWNER/REPO in niwa-propose-workspace-repositories."))))
+                       :fix "Set its forge OWNER/REPO in niwa-propose-workspace-repositories."))))
     (let ((niwa-propose-workspace-repositories
            (list (cons (directory-file-name default-directory) "owner/project"))))
       (should (plist-get (niwa-propose-check-workspace default-directory) :ok)))))
 
-(niwa-deftest niwa-propose-with-checked-agent nil
+(niwa-deftest niwa-propose-with-checked-account nil
   ,test
   (test)
   :doc "does not lend the credential after GitHub reports a gained write right"
@@ -158,7 +166,7 @@
                                   niwa-propose-test--upstream)))
     (niwa-propose-test--with-github `(("/repos/owner/project" 200 ,upstream))
       (should (eq (plist-get
-                   (niwa-propose-with-checked-agent
+                   (niwa-propose-with-checked-account
                     "owner/project" (lambda (&rest _) (ert-fail "called on refusal")))
                    :reason)
                   'upstream-permissions)))))
@@ -196,10 +204,10 @@
            (process-environment (cons "GIT_TRACE_CURL=1" process-environment))
            child)
       (unwind-protect
-          (niwa-propose-with-checked-agent
+          (niwa-propose-with-checked-account
            "owner/project"
            (lambda (result token)
-             (let* ((environment (niwa-propose-git-environment (plist-get result :fork) token))
+             (let* ((environment (niwa-propose-git-environment (plist-get result :destination) token))
                     (pid (let ((process-environment environment))
                            (setq child
                                  (make-process :name "proposal-git-test" :buffer nil :noquery t

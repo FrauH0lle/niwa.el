@@ -138,6 +138,9 @@
                   "niwa-pending-inputs" (fsm))
 (autoload 'niwa-pending-inputs-cockpit-holds-p "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-offer-event-after-turn "niwa-pending-inputs")
+(defvar niwa-view--pending-guest-attribution)
+(defvar niwa-turn--input-attribution nil
+  "Host attribution for the prompt being submitted to an engine.")
 (autoload 'niwa-pending-inputs-requeue-steering "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-schedule-held-input-delivery "niwa-pending-inputs")
 (autoload 'niwa-view--schedule-follow-up-drain "niwa-pending-inputs")
@@ -549,6 +552,11 @@ recovery state alone."
                    :turn (1+ (or (niwa-session-turn-count session) 0))
                    :file-snapshots (make-hash-table :test #'equal)
                    :untracked-effects nil
+                   :non-owner-input-p
+                   (let ((attribution (or niwa-turn--input-attribution
+                                          (bound-and-true-p niwa-view--pending-guest-attribution))))
+                     (and (eq (plist-get attribution :type) 'guest-prompt)
+                          (not (eq (plist-get attribution :role) 'owner))))
                    :plan-read-only
                    (if (plist-member options :plan-read-only)
                        (plist-get options :plan-read-only)

@@ -817,7 +817,7 @@ push service, and leaves the notice unread if delivery is unavailable.
 Open the project's owner lobby link and tap **New**. Enter the request,
 attach any files, and tap **Start**. Under **Options** you can choose the
 permission mode before the first turn. This starts an ordinary owner session;
-asking it to propose a change does not approve publishing it.
+when you ask it to propose a change, your request authorizes publication.
 
 **Working** means the session is active, **Needs you** means your link can
 answer a waiting card, and **Needs Emacs** means the phone cannot answer it.
@@ -825,9 +825,9 @@ Turn on the [lobby bell](#notifications-and-browser-storage) to get a wake
 when a new card needs your answer. The notification opens the lobby; tap the
 waiting session under **Needs you**.
 
-On the [Propose card](#remote-interactions), tap **Review** to see the full
-diff before choosing **Publish PR**. If the full diff does not fit, approval
-requires Emacs. After publication, open the pull request link in the
+For source-text proposals, tap **Review** on the [Propose card](#remote-interactions)
+to see the full diff before choosing **Publish change request**. If the full
+diff does not fit, approval requires Emacs. After publication, open the link in the
 transcript to review or merge on the forge. **Finished** means the turn ended,
 not that it succeeded.
 
@@ -1956,17 +1956,19 @@ background-work control described above.
 
 ## Remote interactions
 
-`Propose` shows an owner-only publish card, even in Full Auto. In the browser,
+When a session took in source text, `Propose` shows an owner-only publish
+card, even in Full Auto. An ordinary owner session publishes on the owner's
+request without a card. In the browser,
 **Review…** opens the full disclosure: the pinned commit, destination fork
-and branch, upstream base, exact PR title and body, author and committer,
+and branch, upstream base, exact change request title and body, author and committer,
 inherited-commit count, and complete diff with per-file stats. The review
 also names excluded checkout changes and flags workflow-file changes.
-**Publish PR** stays visible below the scrolling review. If the disclosure
+**Publish change request** stays visible below the scrolling review. If the disclosure
 does not fit or cannot be rendered, the card says what is missing and that
 it needs full review in Emacs. Only **Deny** and **Feedback** are available.
 The host rechecks the answering peer's owner credential and verifies the
-reviewed proposal before publication. Open the **Propose: Pull request
-published** transcript entry for the PR link; merging stays on the forge.
+reviewed proposal before publication. Open the **Propose: Change request
+published** transcript entry for the link; merging stays on the forge.
 
 Full-link guests are also presented pending interactions as `ui-request`
 frames — generic requests (approve/deny/feedback), permission prompts

@@ -273,6 +273,7 @@ reports failure without stopping ROOM."
                            created-buffer prompt
                            :guest-name (plist-get guest :name)
                            :guest-id (plist-get guest :guest-id)
+                           :guest-role 'owner
                            :paths paths)
                     (dolist (path paths) (ignore-errors (delete-file path)))
                     (error "Could not queue the approved first prompt")))))

@@ -70,7 +70,7 @@
     (format "%s\n\nEvent run\nAssignment: %S / %S\nThread: %S%s\nEntries:\n%s"
             (plist-get schedule :prompt) (car key) (cdr key) thread
             (let* ((last (plist-get publication :last))
-                   (pr (plist-get last :pr))
+                   (pr (plist-get last :change-request))
                    (push-tip (or (plist-get (plist-get publication :pending) :observed-push)
                                  (and last (not (plist-get last :complete))
                                       (plist-get (plist-get last :proposal) :commit)))))

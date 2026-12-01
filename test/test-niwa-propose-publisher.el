@@ -11,6 +11,34 @@
 (require 'niwa-propose-checks)
 (require 'niwa-propose-publisher)
 (require 'niwa-propose-review)
+
+(ert-deftest niwa-propose-publisher-reconciles-one-fork-before-push ()
+  (niwa-propose-publisher-test--with-forge
+    (niwa-propose-publisher-test--write
+     state "{\"fork_missing\":true,\"disconnect\":\"/repos/owner/project/forks\"}")
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (writes (file-name-concat root "writes")))
+      (niwa-propose-publisher-test--commit private "Change" "result" "reviewed\n")
+      (let* ((proposal (niwa-propose-build input))
+             (digest (plist-get proposal :digest))
+             (key (plist-get input :key)))
+        (should (eq 'ready (plist-get proposal :status)))
+        (should (string-search "Create fork: agent/project" (plist-get (niwa-propose-review proposal) :body)))
+        (should-not (file-exists-p writes))
+        (should (eq 'stopped (plist-get (niwa-propose-publish proposal digest #'always) :status)))
+        (should (equal "POST /repos/owner/project/forks\n" (niwa-propose-publisher-test--read writes)))
+        (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
+        (niwa-propose-publisher-test--write state "{\"fork_parent\":9}")
+        (should (eq 'fork-parent (plist-get (niwa-propose-reconcile key #'always) :reason)))
+        (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
+        (niwa-propose-publisher-test--write state "{}")
+        (should (eq 'published (plist-get (niwa-propose-reconcile key #'always) :status)))
+        (should (equal "reviewed" (niwa-propose-publisher-test--git fork "show" "niwa/s/abc:result")))
+        (should (string-search "https://github.com/owner/project/issues/31"
+                               (niwa-propose-publisher-test--read state)))
+        (should (equal "POST /repos/owner/project/forks\nPOST /repos/owner/project/pulls\n"
+                       (niwa-propose-publisher-test--read writes)))))))
 (require 'helpers (file-name-concat (file-name-directory load-file-name) "helpers"))
 
 (require 'niwa-propose-publisher-test-support
@@ -69,7 +97,7 @@
     (let* ((proposal (niwa-propose-build input)) (review (niwa-propose-review proposal)))
       (should-not (plist-get review :blocked))
       (dolist (text '("old mode 100644" "new mode 100755" "new file mode 120000" "+base"
-                      "GitHub workflow" "bidirectional" "visible[U+202E]text"))
+                      "Forge workflow" "bidirectional" "visible[U+202E]text"))
         (should (string-search text (plist-get review :body))))
       (should-not (string-search (string #x202e) (plist-get review :body))))
     (niwa-propose-publisher-test--commit checkout "Oversize" "large" (make-string 40000 ?a))
@@ -193,6 +221,10 @@
       (unwind-protect
           (cl-letf (((symbol-function 'auth-source-search)
                      (lambda (&rest _) (ert-fail "A brokered publication tried to read auth-source"))))
+            (let ((niwa-propose-bot-account nil))
+              (should (eq 'agent-login
+                          (plist-get (niwa-propose-build (plist-put (copy-sequence input) :allow-owner t))
+                                     :reason))))
             (delete-file auth-file)
             (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
             (let ((facts (niwa-propose-broker-read "owner/project" "check")))
@@ -287,7 +319,7 @@
           (let* ((review (niwa-propose-review default-stale)) (body (plist-get review :body)))
             (should-not (plist-get review :blocked))
             (dolist (text '("Inherited commits: 1" "Upstream advances" "Recorded start moved"
-                            "Complete PR diff" "Agent change only" "+preserve me" "+work"))
+                            "Complete change request diff" "Agent change only" "+preserve me" "+work"))
               (should (string-search text body))))
           (niwa-propose-publisher-test--git writer "push" upstream "HEAD:refs/heads/main")
           (should (eq (plist-get (niwa-propose-publisher-test--publish default-stale) :reason) 'stale))

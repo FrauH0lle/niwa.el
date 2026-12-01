@@ -156,11 +156,11 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
                      (list :unavailable (format "Propose unavailable for %s: %s %s"
                                                 repository (plist-get result :message)
                                                 (plist-get result :fix)))))
-            (let ((identity (list :agent-login (plist-get result :agent-login)
-                                  :agent-id (plist-get result :agent-id))))
+            (let ((identity (list :account (plist-get result :account)
+                                  :account-id (plist-get result :account-id))))
               (when (and agent (not (equal agent identity)))
                 (throw 'unavailable
-                       '(:unavailable "The proposal agent changed during verification; retry with one configured agent account.")))
+                       '(:unavailable "The proposal agent changed during verification; retry with one configured bot account.")))
               (setq agent identity))))
         agent))))
 

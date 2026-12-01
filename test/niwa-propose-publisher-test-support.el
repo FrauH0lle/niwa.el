@@ -51,7 +51,7 @@ With ASSIGNMENT, use it for the assignment key instead of a session key."
     (let ((source (niwa-propose-checkout-prepare workspace thread id assignment)))
       (append (list :key (if assignment (list 'assignment workspace assignment thread) key)
                     :checkout (plist-get source :checkout) :start (plist-get source :start)
-                    :source-pr (plist-get source :source-pr) :thread thread)
+                    :source-change-request (plist-get source :source-pr) :thread thread)
               input))))
 
 (defmacro niwa-propose-publisher-test--with-forge (&rest body)
@@ -66,7 +66,8 @@ With ASSIGNMENT, use it for the assignment key instead of a session key."
           (capture (generate-new-buffer " *niwa-proposal-test-forge*"))
           (process-environment (copy-sequence process-environment))
           (auth-sources (list auth-file))
-          (niwa-propose-agent-login "agent")
+          (niwa-propose-bot-account "agent")
+          (niwa-propose-owner-account "owner")
           (niwa-propose-author-name "An Owner")
           (niwa-propose-author-email "owner@example.org")
           (niwa-propose-workspace-repositories (list (cons checkout "owner/project")))
@@ -87,7 +88,9 @@ With ASSIGNMENT, use it for the assignment key instead of a session key."
            (niwa-propose-publisher-test--git root "clone" "--bare" checkout fork)
            (niwa-propose-publisher-test--write state "{}")
            (with-file-modes #o600
-             (niwa-propose-publisher-test--write auth-file "machine api.github.com port https login agent password ghp_fixture\n"))
+             (niwa-propose-publisher-test--write
+              auth-file (concat "machine api.github.com port https login agent password ghp_fixture\n"
+                                "machine api.github.com port https login owner password github_pat_owner\n")))
            (setq server (make-process :name "niwa-fake-github" :command (list "python3" "-u" niwa-propose-publisher-test--forge root)
                                       :buffer capture :connection-type 'pipe :noquery t :sentinel #'ignore))
            (let ((deadline (+ (float-time) 5)))

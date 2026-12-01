@@ -1,24 +1,25 @@
-# GitHub proposal readiness
+# Forge proposal setup and readiness
 
-Niwa's host-side preflight checks whether a dedicated agent account can
-propose a change from its fork without being able to push to the upstream
-repository. The preflight makes only authenticated GitHub reads; it never
-creates a fork or changes repository settings.
+Niwa publishes committed changes as change requests. GitHub is the supported
+forge. Preflight makes only authenticated reads and never creates a fork or
+changes repository settings.
 
-## Set up the agent account
+## Set up the optional bot account
 
 1. Create a dedicated GitHub machine user. Do not give it push, maintain, or
    admin rights through a collaborator role, team, or organization default.
 2. As the machine user, create a **classic** personal access token with an
-   expiry and `public_repo` scope. Do not grant the broader `repo` scope.
+   expiry and the `public_repo` and `workflow` scopes. Do not grant broader
+   scopes such as `repo`.
    Private organization assignments stay at `report` until the owner
    explicitly chooses a credential policy for private repositories. Private
    personal repositories are not supported.
-3. Fork the upstream directly into the agent account, keeping the repository
-   name. Niwa checks the fork's owner, immediate parent, and push access.
+3. Niwa creates the bot's same-named fork on the first approved publication
+   if it does not exist. You may instead create it yourself. In either case,
+   Niwa verifies its owner, immediate parent, and push access before pushing.
 4. Put the token in a local, file-backed Emacs `auth-source` entry, preferably
    `~/.authinfo.gpg` with mode `0600`. The default lookup is `api.github.com`,
-   the configured agent login, and port `https`. For example:
+   the configured bot account, and port `https`. For example:
 
    ```text
    machine api.github.com login my-proposal-agent port https password TOKEN
@@ -32,7 +33,7 @@ creates a fork or changes repository settings.
    proposals. Niwa does not consult the checkout's `origin` for this setting.
 
    ```elisp
-   (setq niwa-propose-agent-login "my-proposal-agent"
+   (setq niwa-propose-bot-account "my-proposal-agent"
          niwa-propose-author-name "My Name"
          niwa-propose-author-email "12345+my-login@users.noreply.github.com"
          niwa-propose-workspace-repositories
@@ -48,9 +49,9 @@ creates a fork or changes repository settings.
 
 | Authenticated REST read | Evidence |
 |---|---|
-| `GET /user` | The token identifies the configured login and has `public_repo`, not `repo`. |
-| `GET /repos/{owner}/{repo}` | The upstream is public, and the caller's `permissions.push` and `permissions.admin` are explicitly false. |
-| `GET /repos/{agent}/{repo}` | The agent owns and can push to the fork, and the fork's immediate `parent` matches the upstream. |
+| `GET /user` | The token identifies the configured account. A bot token has only `public_repo` and `workflow`. |
+| `GET /repos/{owner}/{repo}` | The bot has no upstream write access and external change requests are allowed. The owner path instead requires upstream push access and an enabled change request feature. |
+| `GET /repos/{bot}/{repo}` | Either the bot owns and can push to the fork and its immediate `parent` matches the upstream, or the fork is absent and can be created. |
 
 The [repository read endpoint](https://docs.github.com/en/rest/repos/repos#get-a-repository)
 provides this caller permission evidence without the privileged
@@ -60,11 +61,30 @@ preflight refuses and returns a setup action. Readiness is a point-in-time
 check, not proof GitHub will accept a particular push or pull request.
 
 The ordinary check result contains no credential. The host can lend the
-verified token to a Git child as a fork-scoped HTTPS header without storing
+verified token to a Git child as a destination-scoped HTTPS header without storing
 it in Git config or invoking inherited credential helpers. The
 [restricted child profile](permissions.md#restricted-child-processes)
 excludes auth-source files and isolates `/proc`; this does not protect the
 credential from unrestricted code running as the same host user.
+
+## Publish from your own session
+
+When you ask `Propose` to publish committed changes in an owner session that
+did not take in source text, your request is the approval. Niwa publishes
+without a card and puts the change request URL in the transcript. If it
+creates the bot's fork, the transcript names that fork too. A session started
+from a suggestion still requires an owner-only card, which names any fork
+to be created. The change request body links to the source thread when there
+is one; Niwa does not post a thread comment.
+
+On the Emacs route, without a bot, set `niwa-propose-owner-account` to your forge login and keep
+the author and workspace settings above. Put an expiring fine-grained token
+for that account in the matching host `auth-source` entry. Select the
+upstream repository and grant **Contents: Read and write** and **Pull requests:
+Read and write**; grant **Workflows: Read and write** if you publish workflow
+changes. Niwa will push just the session's `niwa/s/<session-id>` branch with
+an exact lease. You are both the author and committer. Without a bot account,
+source-text sessions cannot publish and assignments cannot select `propose`.
 
 ## Cut over GitHub to the broker
 
@@ -81,7 +101,9 @@ the proposal PAT; keep the Emacs publisher on that host.
    not mount the forge socket in any run.
 3. Configure `niwa-propose-broker-forges` to include `"github.com"` in host
    Emacs. Check readiness and verify a new test proposal via the broker.
-   A cut-over forge never falls back to Emacs on failure.
+   A cut-over forge never falls back to Emacs on failure. The broker needs
+   a configured `niwa-propose-bot-account` and an existing verified fork.
+   It neither creates forks nor uses owner credentials.
 4. Revoke the old agent PAT in GitHub and confirm it is rejected there.
    Provision the replacement only in the gateway's private volume, restart
    the gateway, verify readiness again, and delete the old auth-source
@@ -104,7 +126,7 @@ The host still needs to pass the dispatcher engine, preset, and restricted
 execution checks. This setting does not enable unattended execution.
 
 A new event assignment defaults to `propose` only when every named repository
-passes preflight on that host. Its Schedule card names the verified agent and
+passes preflight on that host. Its Schedule card names the verified bot and
 explains that publication awaits separate owner approval. If preflight fails,
 the card defaults to `report` and explains why; an explicit `propose` is
 refused rather than downgraded. Explicit and existing `report` mandates stay
@@ -117,7 +139,7 @@ When a run has a current `propose` mandate, `Propose` holds its committed
 change on the host and frees the run slot without waiting for another model
 response.
 Choose **Publish** in owner notices to open the review card. Opening it does
-not publish: only approving the exact diff, PR text, and destination does.
+not publish: only approving the exact diff, change request text, and destination does.
 **Discard proposal** removes the pending change without publishing it.
 
 The proposal stays listed after being seen, even if the assignment is

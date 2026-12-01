@@ -1182,7 +1182,7 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                    (with-current-buffer data-buffer
                      (setq niwa-view--pending-guest-attribution
                            (when-let* ((name (plist-get entry :guest-name)))
-                             (append (list :type 'guest-prompt :name name)
+                             (append (list :type 'guest-prompt :name name :role (plist-get entry :guest-role))
                                      (when-let* ((shared (plist-get entry :shared-question)))
                                        (list :shared shared))))))
                    ;; Delivery is asynchronous and the entry stays queued

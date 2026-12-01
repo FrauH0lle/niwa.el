@@ -124,6 +124,7 @@
 
 ;; `niwa-pending-inputs'
 (defvar niwa-view--pending-guest-attribution)
+(defvar niwa-turn--input-attribution)
 (defvar niwa-view--pending-input-edit)
 (defvar niwa-view--turn-guest-attribution)
 
@@ -2705,6 +2706,7 @@ asynchronous preparation ran is left alone instead of cleared."
          (niwa-view--activate-dropped-file-grants
           dropped-file-grants session)
          (let ((gptel-send--handlers (copy-tree gptel-send--handlers))
+               (niwa-turn--input-attribution guest-attribution)
                startup-fsm)
            ;; Capture the send's FSM before admission: startup can reenter and
            ;; install a different request before signaling an error.

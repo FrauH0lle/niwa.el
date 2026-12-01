@@ -76,21 +76,58 @@
           (should tool)
           (funcall (gptel-tool-function (niwa-tool-gptel-tool tool))
                    (lambda (value) (setq answer value)) "Fix result" "Review this.")
-          (let ((card (niwa-pq-test--card view)))
-            (should-not answer)
-            (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
-            (should (string-search "owner@example.org" (plist-get card :text)))
-            (niwa-pq-test--press card "RET")
-            (niwa-test--await 5 "Propose did not answer" answer)
-            (should (string-search "https://github.com/owner/project/pull/" answer))
-            (should (equal "reviewed" (niwa-propose-publisher-test--git
-                                      fork "show" "niwa/s/abc:result")))))))))
+          (should-not (niwa-pq-test--cards view))
+          (niwa-test--await 5 "Propose did not answer" answer)
+          (should (string-search "https://github.com/owner/project/pull/" answer))
+          (should (equal "reviewed" (niwa-propose-publisher-test--git
+                                    fork "show" "niwa/s/abc:result"))))))))
+
+(ert-deftest niwa-tool-propose-without-bot-publishes-only-owner-work ()
+  (niwa-propose-publisher-test--with-forge
+    (let* ((niwa-propose-bot-account nil)
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace checkout "abc")))
+      (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
+      (niwa-pq-test--with-session-view session view
+        (let ((invoke (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose"))))
+              denied answer)
+          (niwa-propose-publisher-test--write state "{\"owner_can_push\":false}")
+          (funcall invoke (lambda (value) (setq denied value)) "Fix result" "Review this.")
+          (should (string-search "Contents and Pull requests write" denied))
+          (should-not (file-exists-p (file-name-concat root "writes")))
+          (niwa-propose-publisher-test--write state "{}")
+          (funcall invoke (lambda (value) (setq answer value)) "Fix result" "Review this.")
+          (niwa-test--await 5 "Propose did not answer" answer)
+          (should-not (niwa-pq-test--cards view))
+          (should (string-prefix-p "https://github.com/owner/project/pull/" answer))
+          (should (equal "An Owner <owner@example.org> | An Owner <owner@example.org>"
+                         (niwa-propose-publisher-test--git upstream "log" "-1"
+                                                          "--format=%an <%ae> | %cn <%ce>" "niwa/s/abc")))
+          (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))))
+      (let* ((input (niwa-propose-publisher-test--private
+                     (plist-put input :key (list 'session checkout "source"))
+                     "github:owner/project/issues/31" upstream))
+             (private (plist-get input :checkout))
+             (session (niwa-session-create "source proposal" workspace private "source"))
+             answer)
+        (setf (niwa-session-source-text-p session) t)
+        (niwa-propose-publisher-test--commit private "Source work" "result" "unreviewed\n")
+        (niwa-pq-test--with-session-view session view
+          (funcall (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose")))
+                   (lambda (value) (setq answer value)) "Fix result" "Review this.")
+          (should (string-search "Set niwa-propose-bot-account" answer))
+          (should-not (niwa-pq-test--cards view))))
+      (should (equal "POST /repos/owner/project/pulls\n"
+                     (niwa-propose-publisher-test--read (file-name-concat root "writes")))))))
 
 (ert-deftest niwa-tool-propose-declines-stale-or-denied-owner-review ()
   (niwa-propose-publisher-test--with-forge
-    (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
-    (let* ((workspace (niwa-workspace--create :root checkout))
-           (session (niwa-session-create "proposal" workspace checkout "abc")))
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace private "abc")))
+      (setf (niwa-session-source-text-p session) t)
+      (niwa-propose-publisher-test--commit private "Local work" "result" "reviewed\n")
       (niwa-pq-test--with-session-view session view
         (let ((invoke (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose"))))
               (title (copy-sequence "Review this")))
@@ -99,7 +136,7 @@
               (funcall invoke (lambda (value) (setq answer value)) title "Proposed body")
               (let ((card (niwa-pq-test--card view)))
                 (pcase change
-                  ('head (niwa-propose-publisher-test--commit checkout "New work" "result" "unseen\n"))
+                  ('head (niwa-propose-publisher-test--commit private "New work" "result" "unseen\n"))
                   ('title (aset title 0 ?X))
                   ('destination (setq niwa-propose-workspace-repositories (list (cons checkout "elsewhere/project")))))
                 (niwa-pq-test--press card (if (eq change 'deny) "d" "RET"))
@@ -110,18 +147,23 @@
 
 (ert-deftest niwa-tool-propose-owner-credential-is-checked-at-response ()
   (niwa-propose-publisher-test--with-forge
-    (make-directory (file-name-concat checkout ".github/workflows") t)
-    (niwa-propose-publisher-test--commit checkout "Local work" ".github/workflows/check.yml" "reviewed\n")
-    (niwa-propose-publisher-test--write (file-name-concat checkout "draft.txt") "excluded\n")
-    (let* ((workspace (niwa-workspace--create :root checkout))
-           (session (niwa-session-create "proposal" workspace checkout "abc"))
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace private "abc"))
            (token "current-owner-token")
            (room (list :owner-token token :guests (make-hash-table)
                        :ui-requests (make-hash-table) :data-buffer nil))
+           (niwa-permission-reviewer 'auto)
            (niwa-collaboration-remote-interactions t)
            (niwa-interaction-prompt-created-hook '(niwa-collaboration--on-prompt-created))
            (niwa-interaction-prompt-settled-hook '(niwa-collaboration--on-prompt-settled))
            sent answer)
+      (setf (niwa-session-source-text-p session) t
+            (niwa-session-permission-mode session) 'full-auto)
+      (make-directory (file-name-concat private ".github/workflows") t)
+      (niwa-propose-publisher-test--commit private "Local work" ".github/workflows/check.yml" "reviewed\n")
+      (niwa-propose-publisher-test--write (file-name-concat private "draft.txt") "excluded\n")
       (niwa-pq-test--with-session-view session view
         (plist-put room :data-buffer (current-buffer))
         (puthash 'guest '(:writable t :ready t :name "Guest") (plist-get room :guests))
@@ -139,12 +181,12 @@
               (should (eq t (plist-get frame :proposal)))
               (should (eq t (plist-get frame :optionsOwnerOnly)))
               (should (equal "diff" (plist-get frame :bodyKind)))
-              (should (equal '(("id" . 0) ("label" . "Publish PR") ("role" . "allow"))
+              (should (equal '(("id" . 0) ("label" . "Publish change request") ("role" . "allow"))
                              (aref (plist-get frame :options) 0)))
               (dolist (field '("Destination: agent:niwa/s/abc -> owner/project:main" "Base tip:"
-                               "Title: Fix result" "PR body:\nNiwa proposal" "Review this."
+                               "Title: Fix result" "Change request body:\nNiwa proposal" "Review this."
                                "Author: An Owner <owner@example.org>"
-                               "Committer:" "Inherited commits: 0" "Warning: GitHub workflow files change."
+                               "Committer:" "Inherited commits: 0" "Warning: Forge workflow files change."
                                "Excluded from publication:" "draft.txt\n"
                                "+1 -0  .github/workflows/check.yml" "+reviewed"))
                 (should (string-search field (plist-get frame :body))))
@@ -162,9 +204,12 @@
 
 (ert-deftest niwa-tool-propose-replaces-an-unapproved-card ()
   (niwa-propose-publisher-test--with-forge
-    (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
-    (let* ((workspace (niwa-workspace--create :root checkout))
-           (session (niwa-session-create "proposal" workspace checkout "abc")))
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace private "abc")))
+      (setf (niwa-session-source-text-p session) t)
+      (niwa-propose-publisher-test--commit private "Local work" "result" "reviewed\n")
       (niwa-pq-test--with-session-view session view
         (let ((invoke (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose"))))
               first second)
@@ -184,6 +229,7 @@
 
 (ert-deftest niwa-tool-propose-acp-returns-pr-in-transcript ()
   (niwa-propose-publisher-test--with-forge
+    (niwa-propose-publisher-test--write state "{\"fork_missing\":true}")
     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
     (let* ((workspace (niwa-workspace--create :root checkout))
            (session (niwa-session-create "proposal" workspace checkout "abc")))
@@ -207,24 +253,27 @@
                                                       (args . ((title . "Fix result") (body . "Review this.")))
                                                       (id . "proposal-1"))]]))))
                    [((type . "text") (text . "Propose the changes"))] (list tool))
-                  (niwa-test--await 5 "ACP did not show a proposal card" (niwa-pq-test--cards view))
-                  (niwa-pq-test--press (niwa-pq-test--card view) "RET")
                   (niwa-test--await 5 "ACP did not settle" (not (niwa-turn-busy-p buffer)))
+                  (should-not (niwa-pq-test--cards view))
                   (let* ((records (niwa-collaboration--project-records (list :data-buffer buffer)))
                          (tool-record (seq-find (lambda (record) (equal (plist-get record :name) "Propose")) records))
                          (presentation (plist-get tool-record :presentation)))
                     (should (equal "markdown" (plist-get presentation :format)))
+                    (should (string-search "fork: agent/project" (plist-get presentation :header)))
                     (should (string-match-p "\\`<https://github\\.com/owner/project/pull/[0-9]+>\\'"
                                             (plist-get presentation :body)))))
               (niwa-execution-teardown-session session))))))))
 
 (ert-deftest niwa-tool-propose-incomplete-card-has-no-approve ()
   (niwa-propose-publisher-test--with-forge
-    (niwa-propose-publisher-test--commit checkout "Large diff" "result"
-                                         (concat (make-string (* 40 1024) ?x) "\n"))
-    (let* ((workspace (niwa-workspace--create :root checkout))
-           (session (niwa-session-create "proposal" workspace checkout "abc"))
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace private "abc"))
            answer)
+      (setf (niwa-session-source-text-p session) t)
+      (niwa-propose-publisher-test--commit private "Large diff" "result"
+                                           (concat (make-string (* 40 1024) ?x) "\n"))
       (niwa-pq-test--with-session-view session view
         (funcall (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose")))
                  (lambda (value) (setq answer value)) "Fix result" "Review this.")
@@ -253,6 +302,24 @@
         (should (string-search "source thread repository differs" answer))
         (should-not (niwa-pq-test--cards view))
         (should-not (file-exists-p (file-name-concat root "writes")))))))
+
+(ert-deftest niwa-tool-propose-refuses-non-owner-root-request ()
+  (niwa-propose-publisher-test--with-forge
+    (niwa-propose-publisher-test--commit checkout "Local work" "result" "must not publish\n")
+    (let* ((workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace checkout "abc")))
+      (niwa-pq-test--with-session-view session view
+        (let ((request (let ((niwa-turn--input-attribution '(:type guest-prompt :role full)))
+                         (niwa-request-begin session)))
+              answer)
+          (unwind-protect
+              (progn
+                (funcall (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose")))
+                         (lambda (value) (setq answer value)) "Fix result" "Review this.")
+                (should (string-search "Ask the owner" answer))
+                (should-not (niwa-pq-test--cards view))
+                (should-not (file-exists-p (file-name-concat root "writes"))))
+            (when (eq niwa--current-request request) (niwa-request-end))))))))
 
 (provide 'test-niwa-tool-propose)
 ;;; test-niwa-tool-propose.el ends here
