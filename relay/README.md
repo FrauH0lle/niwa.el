@@ -105,8 +105,9 @@ republished after rename; `currentSegment` remains frame metadata.
 - The ordinary `lobby` listing includes `schedules` with `id`, `timing`
   (a cadence label), `status`, and optional `lastOutcome` and `expiresAt`.
   A one-time row carries `onceAt`; a repeating row can carry `nextRun`.
-  These instants are ISO 8601 timestamps with an offset for browser-local
-  display. Only writable peers receive `name`.
+  These instants are ISO 8601 timestamps with an offset. All tiers receive
+  the listing's `timeZone` (host's IANA zone, or null when unavailable)
+  for display. Only writable peers receive `name`.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

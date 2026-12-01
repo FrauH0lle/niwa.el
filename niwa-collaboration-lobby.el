@@ -401,7 +401,8 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
         :project (plist-get lobby :project)
         :workspace (niwa-collaboration--workspace-key lobby)
         :sessions (vconcat (seq-take rows niwa-collaboration-lobby--max-sessions))
-        :omitted (max 0 (- (length rows) niwa-collaboration-lobby--max-sessions))))
+        :omitted (max 0 (- (length rows) niwa-collaboration-lobby--max-sessions))
+        :timeZone (niwa-host-time-zone)))
 
 (defun niwa-collaboration-lobby--wake-up (workspace id)
   "Return the public pending wake-up summary for session ID of WORKSPACE."

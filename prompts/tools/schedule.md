@@ -21,7 +21,8 @@ schedules.
   units d, h, m, s) or a local time `YYYY-MM-DD HH:MM` for one wake-up;
   `every 20m` (at least a minute) or 5-field cron in local time
   (`0 9 * * 1-5`; numbers, `*`, ranges, steps and lists) to repeat. Every
-  result reports the current local time as `now`. Write `note` for your
+  result reports the host's local time and UTC offset as `now` and its named
+  zone as `time_zone` when known. Write `note` for your
   future self: what to check and when to tell the user. `expires` (a
   duration or local time) drops a wake-up that could not be delivered in
   time; repeating wake-ups expire after 7 days unless `expires` sets up to 30.

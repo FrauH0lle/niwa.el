@@ -72,10 +72,10 @@ session's."
           :status (symbol-name (plist-get entry :status)))))
 
 (defun niwa-tool-schedule--result (key value)
-  "Return a tool result reporting KEY as VALUE with the current local time."
+  "Return a tool result reporting KEY as VALUE with the host time and zone."
   (list :result
         (json-serialize
-         (list key value
+         (list key value :time_zone (niwa-host-time-zone)
                :now (niwa-schedule-format-time (niwa-schedule-now)))
          :null-object nil)))
 
@@ -114,6 +114,7 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
                        (plist-get (plist-get previous :policy) :permission-mode)
                      (niwa-session-permission-mode session)))
          (expires (plist-get entry :expires-at))
+         (timing (plist-get entry :timing))
          (changed (and previous
                        (cl-loop for key in '(:name :prompt :timing :expires-at :preset :policy)
                                 unless (equal (plist-get entry key) (plist-get previous key))
@@ -129,8 +130,10 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
           (append
            (and previous (list (cons "Changed" (if changed (string-join changed ", ") "nothing"))))
            (list (cons "Name" (plist-get entry :name))
-                 (cons "Timing" (or (niwa-schedule-repeat-label (plist-get entry :timing))
-                                    "once"))
+                 (cons "Timing" (if (eq 'cron (plist-get timing :kind))
+                                    (niwa-schedule-timing-label timing)
+                                  (format "%s (%s)" (niwa-schedule-timing-label timing)
+                                          (or (niwa-host-time-zone) "host time"))))
                  (cons "Next run" (niwa-schedule-format-time (plist-get entry :due)))
                  (cons "Preset" (plist-get entry :preset))
                  (cons "Model" (plist-get policy :model-provider))

@@ -382,7 +382,7 @@ test('a transcript answer slower than the poll interval still renders', async ()
   } finally { await browser.close(); }
 });
 
-test('lobby schedules show local times once, with expiry and no horizontal overflow', async () => {
+test('lobby schedules show host times once, with expiry and no horizontal overflow', async () => {
   const browser = await chromium.launch();
   try {
     const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true});
@@ -391,28 +391,29 @@ test('lobby schedules show local times once, with expiry and no horizontal overf
     await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
     await page.goto(lobbyRoom.link);
     await page.locator('#lobby-list li').waitFor();
-    const listing = {t: 'lobby', sessions: [], schedules: [
+    const listing = {t: 'lobby', timeZone: 'Europe/Berlin', sessions: [], schedules: [
       {id: 'once', name: 'Check the pilot', status: 'active', timing: 'Once',
        onceAt: '2026-12-01T07:29:00+00:00'},
-      {id: 'weekdays', name: 'Check CI', status: 'active', timing: 'Weekdays at 08:00 (host time)',
-       nextRun: '2026-12-01T08:00:00+00:00', expiresAt: '2026-12-15T23:15:00+00:00'},
-      {id: 'daily', name: 'Morning job', status: 'expired', timing: 'Daily at 08:00 (host time)'},
+      {id: 'weekdays', name: 'Check CI', status: 'active', timing: 'Weekdays at 08:00 Europe/Berlin',
+       nextRun: '2026-12-01T07:00:00+00:00', expiresAt: '2026-12-15T23:15:00+00:00'},
+      {id: 'daily', name: 'Morning job', status: 'expired', timing: 'Daily at 08:00 Europe/Berlin'},
     ]};
     await page.push[lobbyRoom.id](listing);
     const list = page.getByRole('list', {name: 'Schedules'});
     await list.getByText('Next: 1 Dec 2026, 08:00', {exact: true}).waitFor();
+    assert.ok(await page.getByRole('heading', {name: 'Schedules · Europe/Berlin'}).isVisible());
     await page.clock.setFixedTime(new Date('2026-12-02T12:00:00Z'));
     assert.deepEqual(await list.locator('[data-id="once"] .lobby-meta').allTextContents(),
-                     ['Once, 1 Dec 2026, 07:29 · active']);
-    await cdp.send('Emulation.setTimezoneOverride', {timezoneId: 'Europe/Berlin'});
-    await page.push[lobbyRoom.id](listing);
-    await list.getByText('Next: 1 Dec 2026, 09:00', {exact: true}).waitFor();
-    assert.deepEqual(await list.locator('[data-id="once"] .lobby-meta').allTextContents(),
                      ['Once, 1 Dec 2026, 08:29 · active']);
+    await cdp.send('Emulation.setTimezoneOverride', {timezoneId: 'America/New_York'});
+    await page.push[lobbyRoom.id]({ ...listing, timeZone: 'Asia/Tokyo' });
+    await list.getByText('Next: 1 Dec 2026, 16:00', {exact: true}).waitFor();
+    await page.push[lobbyRoom.id](listing);
+    await list.getByText('Next: 1 Dec 2026, 08:00', {exact: true}).waitFor();
     assert.deepEqual(await list.locator('[data-id="weekdays"] .lobby-meta').allTextContents(),
-                     ['Weekdays at 08:00 (host time) · active', 'Next: 1 Dec 2026, 09:00', 'Expires: 16 Dec 2026, 00:15']);
+                     ['Weekdays at 08:00 Europe/Berlin · active', 'Next: 1 Dec 2026, 08:00', 'Expires: 16 Dec 2026, 00:15']);
     assert.deepEqual(await list.locator('[data-id="daily"] .lobby-meta').allTextContents(),
-                     ['Daily at 08:00 (host time) · expired']);
+                     ['Daily at 08:00 Europe/Berlin · expired']);
     for (const [width, height] of [[375, 629], [390, 664], [1200, 800]]) {
       await page.setViewportSize({width, height});
       await list.scrollIntoViewIfNeeded();
@@ -423,6 +424,9 @@ test('lobby schedules show local times once, with expiry and no horizontal overf
       }), `schedule list fits at ${width} x ${height}`);
       await capture(page, `lobby-schedule-${width}`);
     }
+    // Unknown zones must not turn a host-stamped instant into device time.
+    await page.push[lobbyRoom.id]({ ...listing, timeZone: 'unknown/zone' });
+    await list.getByText('Next: 2026-12-01T07:00:00+00:00', {exact: true}).waitFor();
   } finally { await browser.close(); }
 });
 

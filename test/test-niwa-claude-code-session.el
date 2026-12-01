@@ -1175,7 +1175,10 @@
   ,test
   (test)
   :doc "Claude delivers and records first-turn observations after user input, like gptel"
-  (let (gptel-types claude-types gptel-data)
+  (let ((process-environment (copy-sequence process-environment))
+        (date-line "Today's date: [0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9] (Europe/Berlin)")
+        gptel-types claude-types gptel-data)
+    (setenv "TZ" "Europe/Berlin")
     ;; gptel delivers changed observations as a recorded turn-start injection.
     (niwa-engine-test--with-session
       (let* ((gptel--known-backends nil)
@@ -1200,6 +1203,7 @@
                (first (niwa-context-delivery--message-text (aref messages 0)))
                (reminders (niwa-context-delivery--message-text (aref messages 1))))
           (should (string-search "Parity task" first))
+          (should (string-match-p date-line reminders))
           (dolist (record (niwa-transcript-audit-records (buffer-string) 'injected-reminders))
             (should (eq 'turn-start (plist-get record :phase)))
             (dolist (item (plist-get record :items))
@@ -1224,6 +1228,9 @@
           (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
           (setq claude-types (test-niwa-claude-code-session--observation-types (buffer-string)))
           (should (equal (plist-get gptel-data :system) (car systems)))
+          (should (seq-some (lambda (part)
+                              (string-match-p date-line (or (alist-get 'text part) "")))
+                            (substring (car prompts) 1)))
           ;; Recorded observations reach the model after authored user input,
           ;; never through the native system prompt.
           (dolist (record (niwa-transcript-audit-records (buffer-string) 'injected-reminders))

@@ -1722,15 +1722,17 @@ a new `when` is timed from now, while the 30-day cap still counts from the
 wake-up's creation, so changes cannot extend it.
 Every result is JSON carrying the affected entry or the list, each
 with `id`, `time` (the next run), `repeat` (`every 20m 00s`, the cron
-expression, or null), `note`, `expires` and `status`, plus the current local
-time as `now`. `list` shows wake-ups (`target` `session`) followed by the
+expression, or null), `note`, `expires` and `status`, plus `now` (the host's
+local time with a UTC offset) and `time_zone` (its IANA zone when known). Set
+the Emacs process's `TZ` to an IANA name such as `Europe/Berlin` to name the
+clock explicitly. `list` shows wake-ups (`target` `session`) followed by the
 workspace's schedules (`target` `workspace`).
 
 Local times follow one daylight-saving rule for one-shot and cron timing: a
 time in an hour the clock skips fires at the first valid minute after the gap
 (02:30 on a spring-forward night fires at 03:00), and a time in an hour the
-clock repeats fires once, at its first occurrence. Fire times are stored as
-absolute seconds, so a later zone change does not move a computed run.
+clock repeats fires once, at its first occurrence. Session wake-ups store fire
+times as absolute seconds, so a later zone change does not move a computed run.
 
 A polling wake-up can run cheaper: `create` also takes an optional `model` (a
 tier or `BACKEND:MODEL`, as for `Agent`) and `effort`. Both are
@@ -1847,7 +1849,10 @@ Use `M-x niwa-schedules-list-open` (Standing jobs in the workspace menu)
 to see the cadence, run time, expiry and status. A one-time job shows its
 scheduled time once; a repeating job shows its next run when one is scheduled.
 Cron rules with a fixed time and `*` in both the day-of-month and month fields
-also show their configured host hour, even when paused or expired.
+also show their configured host hour and zone, even when paused or expired.
+At startup the host recomputes future workspace cron runs in its current zone;
+an already due run keeps its saved time and fires once through the overdue
+path. One-shot and interval schedules keep their saved instants.
 Dates and times use Emacs's local zone. Open a row for its history: each run
 shows when it fired, the outcome, and a link to the run session if one was
 created. `notified` means the run issued a failure notice or a non-duplicate

@@ -18,7 +18,20 @@
   function scheduleTime(iso, format) {
     if (typeof iso !== 'string') return '';
     const date = new Date(iso);
-    return Number.isFinite(date.getTime()) ? format(date) : '';
+    return Number.isFinite(date.getTime()) ? (format ? format(date) : iso) : '';
+  }
+
+  function scheduleFormat(timeZone) {
+    if (typeof timeZone !== 'string') return null;
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone,
+      }).format;
+    } catch (error) {
+      // Keep the host's offset-bearing stamp if this browser doesn't know its zone.
+      if (!(error instanceof RangeError)) throw error;
+      return null;
+    }
   }
 
   // NAVIGATE opens a room in this tab as a history entry. ON-TAB hears
@@ -39,6 +52,7 @@
     const empty = document.getElementById('lobby-empty');
     const omitted = document.getElementById('lobby-omitted');
     const schedules = document.getElementById('lobby-schedules');
+    const scheduleHeading = document.getElementById('lobby-schedule-heading');
     const scheduleList = document.getElementById('lobby-schedule-list');
     const scheduleEmpty = document.getElementById('lobby-schedule-empty');
     const title = document.getElementById('lobby-title');
@@ -319,10 +333,8 @@
       omitted.textContent = more ? `${more} older sessions not shown.` : '';
       schedules.hidden = !Array.isArray(frame.schedules);
       const jobs = Array.isArray(frame.schedules) ? frame.schedules : [];
-      // Capture the browser's current zone on each listing, not at page load.
-      const format = jobs.length && new Intl.DateTimeFormat('en-GB', {
-        dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
-      }).format;
+      const format = jobs.length && scheduleFormat(frame.timeZone);
+      scheduleHeading.textContent = format ? `Schedules · ${frame.timeZone}` : 'Schedules';
       showRows(scheduleList, jobs, row => scheduleRow(row, format));
       scheduleEmpty.hidden = jobs.length > 0;
     }

@@ -84,6 +84,7 @@
   :doc "stored one-time, paused and expired jobs show the right timing and expiry"
   (save-window-excursion
     (let* ((root (make-temp-file "niwa-jobs-cockpit-" t))
+           (process-environment (copy-sequence process-environment))
            (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
            (ws (niwa-workspace--create :type 'project :id "timing" :name "Timing" :root root))
            (niwa-schedule-clock (lambda () 1800020000))
@@ -96,6 +97,7 @@
                     :timing (:kind cron :expression "0 8 * * 1-5") :expires-at 1800050000)
                    (:id "s-a00002" :name "Morning job" :status expired
                     :timing (:kind cron :expression "0 8 * * *")))))
+      (setenv "TZ" "Europe/Berlin")
       (unwind-protect
           (progn
             (dolist (job jobs)
@@ -107,8 +109,8 @@
             (niwa-schedules-list-open (niwa-cockpit-workspace-context ws (current-buffer)))
             (dolist (row (list (list "Check the pilot" (format-time-string "%Y-%m-%d %H:%M" 1800000000) "Once")
                                (list "Check CI" (format-time-string "%Y-%m-%d %H:%M" 1800050000)
-                                     "Weekdays at 08:00 (host time)")
-                               '("Morning job" "Daily at 08:00 (host time)")))
+                                     "Weekdays at 08:00 Europe/Berlin")
+                               '("Morning job" "Daily at 08:00 Europe/Berlin")))
               (goto-char (point-min))
               (search-forward (car row))
               (let ((line (thing-at-point 'line t)))

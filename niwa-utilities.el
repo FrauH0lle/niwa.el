@@ -1439,6 +1439,16 @@ means that the resulting color is the same as the TINT-COLOR-NAME color."
                             tint)))
     (apply #'color-rgb-to-hex `(,@result 2))))
 
+(defun niwa-host-time-zone ()
+  "Return the host's named time zone, or nil if it cannot be identified.
+Use the process's TZ when set, otherwise a system zoneinfo symlink."
+  (save-match-data
+    (when-let* ((zone (or (getenv "TZ") (file-symlink-p "/etc/localtime")))
+                ((string-match
+                  "\\`\\(?:.*/zoneinfo/\\|:\\)?\\([A-Za-z][A-Za-z0-9_+-]*\\(?:/[A-Za-z][A-Za-z0-9_+-]*\\)*\\)\\'"
+                  zone)))
+      (match-string 1 zone))))
+
 (defun niwa--environment-info-string
     (&optional workspace working-directory execution-target)
   "Return formatted environment information for WORKSPACE.
@@ -1497,7 +1507,7 @@ The string includes:
               (expand-file-name dir)))
          (virtualization (plist-get readiness :virtualization))
          (date (format-time-string "%Y-%m-%d")))
-    (format "Execution target: %s\nWorking directory: %s\nPlatform: %s\nOS Version: %s\n%sEmacs version: %s\nToday's date: %s"
+    (format "Execution target: %s\nWorking directory: %s\nPlatform: %s\nOS Version: %s\n%sEmacs version: %s\nToday's date: %s (%s)"
             (niwa-execution-target-label execution-target dir)
             display-directory
             platform
@@ -1506,7 +1516,7 @@ The string includes:
                 (format "Virtualization: %s\n" virtualization)
               "")
             emacs-version
-            date)))
+            date (or (niwa-host-time-zone) "host time"))))
 
 (defun niwa--fill-label-string (string &optional prefix-string padding buffer)
   "Fill STRING into its label.

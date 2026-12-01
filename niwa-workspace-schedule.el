@@ -577,14 +577,41 @@ otherwise drop each other's entry."
     (run-hook-with-args 'niwa-workspace-schedule-changed-functions workspace)
     due))
 
+(defun niwa-workspace-schedule--future-cron-p (job now)
+  "Return non-nil if JOB has an active cron run strictly after NOW."
+  (and (eq 'active (plist-get job :status))
+       (eq 'cron (plist-get (plist-get job :timing) :kind))
+       (> (plist-get job :due) now)))
+
 (defun niwa-workspace-schedule--restore-workspace (workspace)
-  "Reconcile WORKSPACE's runs and timer.  Return non-nil if still indexed."
-  (let (pending)
+  "Reconcile WORKSPACE's runs and timer in the current time zone.
+Return non-nil if still indexed."
+  (let ((now (niwa-schedule-now)) pending)
     (dolist (job (niwa-workspace-schedule-list workspace))
-      (dolist (run (niwa-workspace-schedule-runs workspace (plist-get job :id)))
-        (unless (or (plist-get run :outcome)
-                    (niwa-workspace-schedule-reconcile-run workspace run))
-          (setq pending t))))
+      (let ((id (plist-get job :id)))
+        (dolist (run (niwa-workspace-schedule-runs workspace id))
+          (unless (or (plist-get run :outcome)
+                      (niwa-workspace-schedule-reconcile-run workspace run))
+            (setq pending t)))
+        (when (niwa-workspace-schedule--future-cron-p job now)
+          (condition-case nil
+              (niwa-workspace-schedule--update-file
+               workspace (niwa-workspace-schedule--path workspace id "schedule.eld")
+               #'niwa-workspace-schedule-entry-p
+               (lambda (current)
+                 ;; Leave any due occurrence for the ordinary overdue path.
+                 (when (niwa-workspace-schedule--future-cron-p current now)
+                   (let ((next (niwa-schedule-next-run
+                                (plist-get current :timing)
+                                (max now (or (plist-get current :last-scheduled-at) now))))
+                         (expires (plist-get current :expires-at)))
+                     (if (and next (or (not expires) (<= next expires)))
+                         (setf (plist-get current :due) next)
+                       (setf (plist-get current :status) 'expired
+                             (plist-get current :due) nil))))
+                 current)
+               nil t)
+            (niwa-workspace-schedule-missing nil)))))
     (or (niwa-workspace-schedule--refresh workspace)
         (when pending
           (niwa-workspace-schedule--index (niwa-workspace-schedule--root workspace))

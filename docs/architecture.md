@@ -791,6 +791,9 @@ destination. Local mounts such as SSHFS remain `local`; the label describes
 execution relative to Emacs. Labels use existing target metadata or parse the
 working directory without probing. Container, VM, and WSL environments beyond
 what the TRAMP method identifies are not detected.
+The date describes the Emacs host's calendar, with its named zone when known
+(for example, `Today's date: 2026-12-01 (Europe/Berlin)`). Both gptel and Claude
+Code/ACP deliver it when their selected context includes Environment.
 
 Environment, active Goal, the specialist tool listing, skills, memory, journal and
 resource availability are retained as independent current-state sections. If one

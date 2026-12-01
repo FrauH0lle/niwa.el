@@ -584,6 +584,36 @@ sessions, as an Emacs restart would."
           (should-error (niwa-workspace-schedule-restore) :type 'file-error))
       (delete-directory niwa-user-dir t)))
 
+  :doc "a zone change realigns future cron only and fires overdue cron once"
+  (niwa-workspace-schedule-test--with-workspace
+    (let ((process-environment (copy-sequence process-environment)))
+      (setq now (time-convert (encode-time '(0 0 0 1 12 2026 nil nil t)) 'integer))
+      (setenv "TZ" "America/New_York")
+      (let* ((future (niwa-workspace-schedule-test--create workspace :when "0 12 * * *"))
+             (past (niwa-workspace-schedule-test--create workspace :when "0 1 * * *"))
+             (once (niwa-workspace-schedule-test--create workspace :when "10h"))
+             (every (niwa-workspace-schedule-test--create workspace :when "every 12h"))
+             (expiring (niwa-workspace-schedule-test--create workspace :when "0 7 * * *" :expires "13h"))
+             (past-due (plist-get past :due)))
+        (setq now (1+ past-due))
+        (restart)
+        (setenv "TZ" "Europe/Berlin")
+        (niwa-schedule-restore)
+        (cl-flet ((due (job)
+                    (plist-get (niwa-workspace-schedule-get workspace (plist-get job :id)) :due)))
+          (should (equal "2026-12-01 11:00" (format-time-string "%F %R" (due future) t)))
+          (should (= past-due (due past)))
+          (should (= (plist-get once :due) (due once)))
+          (should (= (plist-get every :due) (due every)))
+          (should (eq 'expired (plist-get (niwa-workspace-schedule-get workspace (plist-get expiring :id)) :status)))
+          (niwa-schedule-run-due)
+          (niwa-schedule-run-due)
+          (should (= 1 (length submitted)))
+          (should (equal (list past-due)
+                         (mapcar (lambda (run) (plist-get run :scheduled-at))
+                                 (niwa-workspace-schedule-runs workspace (plist-get past :id)))))
+          (should (equal "2026-12-02 01:00" (format-time-string "%F %R" (due past))))))))
+
   :doc "an active schedule fires after a restart and stale index entries are dropped"
   (niwa-workspace-schedule-test--with-workspace
     (let* ((schedule (niwa-workspace-schedule-test--create workspace :when "30m"))

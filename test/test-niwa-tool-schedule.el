@@ -383,7 +383,7 @@ presets are registered.  `workspace' is the session's workspace."
            (card (car (niwa-tool-schedule-test--card-texts))))
       (should (eq 'success (plist-get outcome :status)))
       (should (= 1 (length niwa-pq-test--driven)))
-      (dolist (text '("Triage" "0 7 * * 1-5" "2026-11-23T07:00:00+01:00" "niwa-implement"
+      (dolist (text '("Triage" "Weekdays at 07:00 Europe/Berlin" "2026-11-23T07:00:00+01:00" "niwa-implement"
                       "ws-models:ws-main" "low" "full-auto"
                       "Triage new issues; Notify only release blockers."
                       "previous run" "never"))
@@ -394,7 +394,10 @@ presets are registered.  `workspace' is the session's workspace."
                      (plist-get stored :policy)))
       (should (eq 'niwa-implement (plist-get stored :preset)))
       (should-not (plist-get stored :expires-at))
-      (should (string-search (plist-get stored :id) (plist-get outcome :result)))))
+      (let ((result (json-parse-string (plist-get outcome :result) :object-type 'plist)))
+        (should (equal (plist-get stored :id) (plist-get (plist-get result :created) :id)))
+        (should (equal "Europe/Berlin" (plist-get result :time_zone)))
+        (should (equal "2026-11-20T13:00:00+01:00" (plist-get result :now))))))
 
   :doc "a mode above the creating session's is flagged, and denying creates nothing"
   (niwa-tool-schedule-test--with-workspace-card '(deny-once)

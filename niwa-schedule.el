@@ -241,24 +241,25 @@ Return nil when neither has pending work.  Does not consult either store."
   (format-time-string "%FT%T%:z" seconds))
 
 (defun niwa-schedule-timing-label (timing)
-  "Describe TIMING's cadence, naming fixed cron hours in host time."
+  "Describe TIMING's cadence, naming the host zone for cron rules."
   (pcase (plist-get timing :kind)
     ('once "Once")
     ('interval (concat "Every " (niwa--duration-label (plist-get timing :seconds))))
     ('cron
-     (let ((expression (plist-get timing :expression)))
+     (let ((expression (plist-get timing :expression))
+           (zone (or (niwa-host-time-zone) "(host time)")))
        (pcase (niwa-schedule--parse-cron expression)
          (`((,minute) (,hour) t t ,days)
-          (format "%s at %02d:%02d (host time)"
+          (format "%s at %02d:%02d %s"
                   (pcase days
                     ((or 't '(0 1 2 3 4 5 6)) "Daily")
                     ('(1 2 3 4 5) "Weekdays")
                     ('(0 6) "Weekends")
                     (_ (mapconcat (lambda (day) (aref ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"] day))
                                   days ", ")))
-                  hour minute))
+                  hour minute zone))
          ;; shortcut: leave other cron rules exact until they need prose.
-         (_ (concat "Cron: " expression)))))))
+         (_ (format "Cron: %s %s" expression zone)))))))
 
 (defun niwa-schedule-job-run-time (job)
   "Return JOB's scheduled instant if one-time, or its next run if active."

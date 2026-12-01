@@ -107,15 +107,16 @@
 
 (niwa-deftest niwa-schedule-timing-label
   (:doc "interpret fixed cron times and numeric day sets without changing their meaning")
-  (dolist (case '(("5 8 * * *" . "Daily at 08:05 (host time)")
-                  ("0 8 * * 0-7" . "Daily at 08:00 (host time)")
-                  ("0 9 * * 1-5" . "Weekdays at 09:00 (host time)")
-                  ("0 9 * * 5,4,3,2,1" . "Weekdays at 09:00 (host time)")
-                  ("0 9 * * 6,7" . "Weekends at 09:00 (host time)")
-                  ("0 9 * * 1,3" . "Mon, Wed at 09:00 (host time)")
-                  ("0 9 13 * 1-5" . "Cron: 0 9 13 * 1-5")
-                  ("*/15 8 * * *" . "Cron: */15 8 * * *")))
-    (should (equal (cdr case) (niwa-schedule-timing-label (list :kind 'cron :expression (car case)))))))
+  (niwa-schedule-timing-test--in-zone "Europe/Berlin"
+    (dolist (case '(("5 8 * * *" . "Daily at 08:05 Europe/Berlin")
+                    ("0 8 * * 0-7" . "Daily at 08:00 Europe/Berlin")
+                    ("0 9 * * 1-5" . "Weekdays at 09:00 Europe/Berlin")
+                    ("0 9 * * 5,4,3,2,1" . "Weekdays at 09:00 Europe/Berlin")
+                    ("0 9 * * 6,7" . "Weekends at 09:00 Europe/Berlin")
+                    ("0 9 * * 1,3" . "Mon, Wed at 09:00 Europe/Berlin")
+                    ("0 9 13 * 1-5" . "Cron: 0 9 13 * 1-5 Europe/Berlin")
+                    ("*/15 8 * * *" . "Cron: */15 8 * * * Europe/Berlin")))
+      (should (equal (cdr case) (niwa-schedule-timing-label (list :kind 'cron :expression (car case))))))))
 
 (niwa-deftest niwa-schedule-parse-timing ()
   ,test
