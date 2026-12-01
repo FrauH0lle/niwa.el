@@ -147,15 +147,6 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 	return g, nil
 }
 
-// unavailableSource keeps the core runnable until a repository adapter is wired in.
-type unavailableSource struct{}
-
-var errSourceUnavailable = errors.New("source unavailable")
-
-func (unavailableSource) Poll(context.Context, string, string) (Batch, error) {
-	return Batch{}, errSourceUnavailable
-}
-
 func main() {
 	flags := flag.NewFlagSet("niwa-gateway", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -167,7 +158,7 @@ func main() {
 		}
 		log.Fatal("usage: niwa-gateway -config PATH")
 	}
-	g, err := openGateway(*configPath, func(string) source { return unavailableSource{} }, time.Now)
+	g, err := openGateway(*configPath, func(token string) source { return newGitHub(token, time.Now) }, time.Now)
 	if err != nil {
 		log.Fatal(err)
 	}

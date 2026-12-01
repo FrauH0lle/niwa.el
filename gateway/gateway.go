@@ -65,6 +65,12 @@ func (v objectVersion) id(key string) string {
 	return digest([]any{key, v.Counter, v.Hash})
 }
 
+type pendingBatch struct {
+	Repo       string        `json:"repo"`
+	Checkpoint *string       `json:"checkpoint"`
+	Changes    []publication `json:"changes"`
+}
+
 func digest(v any) string {
 	data, _ := json.Marshal(v)
 	sum := sha256.Sum256(data)
@@ -120,22 +126,21 @@ func (g *gateway) cycle(ctx context.Context) error {
 }
 
 func (g *gateway) scan(ctx context.Context, l *ledger) error {
-	var pending []publication
+	checkpoints := make(map[string]string)
+	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
+		return errors.New("cannot read scan checkpoints")
+	}
+	var pending pendingBatch
 	if err := readState(g.statePath("pending.json"), &pending); err == nil {
 		if err := g.validatePending(l, pending); err != nil {
 			return err
 		}
-		if err := g.publish(l, pending); err != nil {
+		if err := g.finishBatch(l, checkpoints, pending); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	checkpoints := make(map[string]string)
-	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
-		return errors.New("cannot read scan checkpoints")
-	}
-	failed := false
 	for _, repo := range g.repos {
 		if ctx.Err() != nil {
 			return nil
@@ -149,42 +154,36 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		status.LastError = ""
 		if err != nil {
 			status.LastError = "repository poll failed"
-			if errors.Is(err, errSourceUnavailable) {
-				status.LastError = "repository source not configured in this build"
+			if errors.Is(err, errGitHubNotFound) {
+				status.LastError = "repository unavailable: no access or gone"
 			}
 			g.heartbeat.Repositories[repo] = status
-			failed = true
 			continue
 		}
 		changes, err := g.prepare(repo, batch, l)
 		if err != nil {
 			status.LastError = err.Error()
 			g.heartbeat.Repositories[repo] = status
-			failed = true
 			continue
 		}
 		if len(changes) > 0 {
-			if writeJSON(g.statePath(""), g.statePath("pending.json"), changes) != nil {
+			pending := pendingBatch{repo, &batch.Checkpoint, changes}
+			if writeJSON(g.statePath(""), g.statePath("pending.json"), pending) != nil {
 				err = errors.New("cannot stage inbox entries for crash replay")
 			} else {
-				err = g.publish(l, changes)
+				err = g.finishBatch(l, checkpoints, pending)
 			}
-			if err != nil {
-				status.LastError = err.Error()
-				g.heartbeat.Repositories[repo] = status
-				return err
-			}
+		} else {
+			err = g.commitCheckpoint(checkpoints, repo, batch.Checkpoint)
 		}
-		checkpoints[repo] = batch.Checkpoint
+		if err != nil {
+			status.LastError = err.Error()
+			g.heartbeat.Repositories[repo] = status
+			return err
+		}
 		success := g.now().UTC()
 		status.LastSuccess = &success
 		g.heartbeat.Repositories[repo] = status
-	}
-	if failed || ctx.Err() != nil {
-		return nil
-	}
-	if err := writeJSON(g.statePath(""), g.statePath("checkpoints.json"), checkpoints); err != nil {
-		return errors.New("cannot commit scan checkpoints")
 	}
 	return nil
 }
@@ -239,19 +238,20 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 	return changes, nil
 }
 
-func (g *gateway) validatePending(l *ledger, pending []publication) error {
+func (g *gateway) validatePending(l *ledger, pending pendingBatch) error {
 	invalid := errors.New("invalid staged publication batch")
-	if len(pending) == 0 {
+	if len(pending.Changes) == 0 || !validRepository(pending.Repo) ||
+		pending.Checkpoint == nil || g.containsCredential(*pending.Checkpoint) {
 		return invalid
 	}
-	first := pending[0].Entry
-	if first.PublishedAt.IsZero() || first.PublishedAt.Before(l.CommittedThrough) || !validRepository(first.Repo) {
+	first := pending.Changes[0].Entry
+	if first.PublishedAt.IsZero() || first.PublishedAt.Before(l.CommittedThrough) {
 		return invalid
 	}
 	seen := make(map[string]bool)
-	for _, change := range pending {
+	for _, change := range pending.Changes {
 		e, v := change.Entry, change.Version
-		if e.Schema != schema || e.Source != "github" || e.Repo != first.Repo || !e.PublishedAt.Equal(first.PublishedAt) ||
+		if e.Schema != schema || e.Source != "github" || e.Repo != pending.Repo || !e.PublishedAt.Equal(first.PublishedAt) ||
 			!validObjectIdentity(change.ObjectKind, change.ObjectID) || change.Key != objectKey(e.Source, e.Repo, change.ObjectKind, change.ObjectID) ||
 			seen[change.Key] || v.Counter == 0 || !validDigest(v.Hash) || e.ID != v.id(change.Key) ||
 			e.checkLimits() != nil || g.containsCredential(change) {
@@ -270,10 +270,10 @@ func (g *gateway) validatePending(l *ledger, pending []publication) error {
 	return nil
 }
 
-func (g *gateway) publish(l *ledger, pending []publication) error {
-	// Retain the exact batch until the ledger commits, even if a consumer claims it.
-	if at := pending[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
-		for _, change := range pending {
+func (g *gateway) finishBatch(l *ledger, checkpoints map[string]string, pending pendingBatch) error {
+	// Retain the exact batch until both commits finish, even if a consumer claims it.
+	if at := pending.Changes[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
+		for _, change := range pending.Changes {
 			e := change.Entry
 			if err := writeJSON(filepath.Join(g.inbox, "tmp"), filepath.Join(g.inbox, "new", e.ID+".json"), e); err != nil {
 				return errors.New("cannot publish inbox entry")
@@ -286,8 +286,21 @@ func (g *gateway) publish(l *ledger, pending []publication) error {
 		}
 		l.CommittedThrough = at
 	}
+	if err := g.commitCheckpoint(checkpoints, pending.Repo, *pending.Checkpoint); err != nil {
+		return err
+	}
 	if err := os.Remove(g.statePath("pending.json")); err != nil {
 		return errors.New("cannot clear committed publication batch")
+	}
+	return nil
+}
+
+func (g *gateway) commitCheckpoint(checkpoints map[string]string, repo, checkpoint string) error {
+	if checkpoints[repo] != checkpoint {
+		checkpoints[repo] = checkpoint
+		if writeJSON(g.statePath(""), g.statePath("checkpoints.json"), checkpoints) != nil {
+			return errors.New("cannot commit scan checkpoints")
+		}
 	}
 	return nil
 }

@@ -1,9 +1,10 @@
 # niwa event gateway
 
-The gateway publishes bounded, untrusted snapshots of repository changes to
-niwa's host inbox. It runs separately from Emacs. This core build has no
-GitHub adapter: it validates configuration and writes a heartbeat reporting
-that the repository source is not configured, but does not contact GitHub.
+The gateway publishes bounded, untrusted snapshots of open, edited, and closed
+GitHub Dependabot pull requests to niwa's host inbox. It runs separately from
+Emacs and reads only the configured repositories. A pull request missing from
+the open list stays tracked until GitHub confirms it closed or merged. Polling
+observes current state, not transitions that come and go between scans.
 
 ## Build and configuration
 
@@ -26,9 +27,12 @@ Save `~/.config/niwa-gateway/config.json`. Use absolute paths and replace
 }
 ```
 
-Keep the token outside the inbox in `~/.config/niwa-gateway/token`, mode
-`0600`. The gateway refuses inbox paths (including symlink aliases) for the
-token and any group or other permissions on its file. It never accepts
+Use a fine-grained GitHub PAT scoped to the configured repositories with
+**Pull requests: read**. Keep it outside the inbox in
+`~/.config/niwa-gateway/token`, mode `0600`. The gateway sends it only in
+GET requests to `https://api.github.com` and does not follow redirects.
+The gateway refuses inbox paths (including symlink aliases) for the token and
+any group or other permissions on its file. It never accepts
 a token in the config, on the command line, or from the environment. Keep the
 desktop config, token, and inbox on the restricted-run deny list. These modes
 do not hide the credential from other processes running as your user.
@@ -90,8 +94,9 @@ stage replay batch -> publish to new/ -> commit ledger -> advance checkpoints
 Keep `.gateway/` when restarting. If publication stops before the ledger
 commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
-After the ledger commit, replay is no longer needed. Checkpoints advance only
-after a complete cycle; incomplete polls publish no entries for that repo.
+After the ledger commit, recovery finishes the checkpoint without republishing.
+Each repository advances independently, only after its whole scan succeeds.
+An incomplete poll publishes no entries for that repository.
 An invalid ledger or staged batch stops polling and is left in place for
 diagnosis. Do not delete these files to clear an error: that can lose change
 history and lead to duplicate entries.
@@ -102,3 +107,5 @@ the first publication. Per-repository success and rate are null until known
 in the current process, and an empty `last_error` means no current error.
 The poll interval is a duration string. See the shared
 [schema-1 fixtures](testdata/contract/) for exact field names and types.
+GitHub's rate-limit and polling headers may delay a request beyond the
+configured interval; conditional response caches are kept only in memory.

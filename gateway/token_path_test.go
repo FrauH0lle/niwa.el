@@ -46,7 +46,7 @@ func TestStartupRefusesTokenInSharedInbox(t *testing.T) {
 			opened := false
 			_, err = openGateway(path, func(string) source {
 				opened = true
-				return unavailableSource{}
+				return nil
 			}, time.Now)
 			if opened || err == nil || !strings.Contains(err.Error(), "outside the inbox") || strings.Contains(err.Error(), testToken) {
 				t.Fatalf("token path was not refused safely: source opened=%v, error=%v", opened, err)

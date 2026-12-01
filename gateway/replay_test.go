@@ -11,37 +11,36 @@ import (
 )
 
 func TestReplayRefusesInvalidBatchWithoutWritingOrRemovingIt(t *testing.T) {
-	for name, corrupt := range map[string]func([]publication, *ledger) []publication{
-		"empty":         func(p []publication, l *ledger) []publication { return p[:0] },
-		"null":          func(p []publication, l *ledger) []publication { return nil },
-		"destination":   func(p []publication, l *ledger) []publication { p[1].Entry.ID = "not-derived"; return p },
-		"duplicate key": func(p []publication, l *ledger) []publication { p[1] = p[0]; return p },
-		"foreign repository identity": func(p []publication, l *ledger) []publication {
-			for i := range p {
-				p[i].Entry.Repo = "owner/other"
+	for name, corrupt := range map[string]func(*pendingBatch, *ledger){
+		"empty":               func(p *pendingBatch, l *ledger) { p.Changes = p.Changes[:0] },
+		"null":                func(p *pendingBatch, l *ledger) { p.Changes = nil },
+		"missing checkpoint":  func(p *pendingBatch, l *ledger) { p.Checkpoint = nil },
+		"wrong envelope repo": func(p *pendingBatch, l *ledger) { p.Repo = "owner/other" },
+		"destination":         func(p *pendingBatch, l *ledger) { p.Changes[1].Entry.ID = "not-derived" },
+		"duplicate key":       func(p *pendingBatch, l *ledger) { p.Changes[1] = p.Changes[0] },
+		"foreign repository identity": func(p *pendingBatch, l *ledger) {
+			p.Repo = "owner/other"
+			for i := range p.Changes {
+				p.Changes[i].Entry.Repo = p.Repo
 			}
-			return p
 		},
-		"mixed times": func(p []publication, l *ledger) []publication {
-			p[1].Entry.PublishedAt = p[0].Entry.PublishedAt.Add(time.Nanosecond)
-			return p
+		"mixed times": func(p *pendingBatch, l *ledger) {
+			p.Changes[1].Entry.PublishedAt = p.Changes[0].Entry.PublishedAt.Add(time.Nanosecond)
 		},
-		"ledger mismatch at equal time": func(p []publication, l *ledger) []publication {
-			l.CommittedThrough = p[0].Entry.PublishedAt
-			l.Objects[p[0].Key] = p[0].Version
-			return p
+		"ledger mismatch at equal time": func(p *pendingBatch, l *ledger) {
+			l.CommittedThrough = p.Changes[0].Entry.PublishedAt
+			l.Objects[p.Changes[0].Key] = p.Changes[0].Version
 		},
-		"older than ledger": func(p []publication, l *ledger) []publication {
-			l.CommittedThrough = p[0].Entry.PublishedAt.Add(time.Nanosecond)
-			for _, change := range p {
+		"older than ledger": func(p *pendingBatch, l *ledger) {
+			l.CommittedThrough = p.Changes[0].Entry.PublishedAt.Add(time.Nanosecond)
+			for _, change := range p.Changes {
 				l.Objects[change.Key] = change.Version
 			}
-			return p
 		},
-		"skipped counter": func(p []publication, l *ledger) []publication {
-			p[1].Version.Counter++
-			p[1].Entry.ID = digest([]any{p[1].Key, p[1].Version.Counter, p[1].Version.Hash})
-			return p
+		"skipped counter": func(p *pendingBatch, l *ledger) {
+			c := &p.Changes[1]
+			c.Version.Counter++
+			c.Entry.ID = c.Version.id(c.Key)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,9 +57,11 @@ func TestReplayRefusesInvalidBatchWithoutWritingOrRemovingIt(t *testing.T) {
 			if err != nil || len(p) != 2 {
 				t.Fatalf("could not prepare test batch: %v", err)
 			}
-			p = corrupt(p, &l)
+			checkpoint := "valid scan"
+			pending := pendingBatch{testRepo, &checkpoint, p}
+			corrupt(&pending, &l)
 			original := map[string][]byte{}
-			for name, value := range map[string]any{"pending.json": p, "ledger.json": l} {
+			for name, value := range map[string]any{"pending.json": pending, "ledger.json": l} {
 				data, err := json.Marshal(value)
 				if err != nil {
 					t.Fatal(err)
@@ -74,6 +75,9 @@ func TestReplayRefusesInvalidBatchWithoutWritingOrRemovingIt(t *testing.T) {
 			if files, err := os.ReadDir(filepath.Join(inbox, "new")); err != nil || len(files) != 0 {
 				t.Errorf("invalid batch touched inbox: %v (%v)", files, err)
 			}
+			if _, err := os.Stat(g.statePath("checkpoints.json")); !os.IsNotExist(err) {
+				t.Errorf("invalid batch touched checkpoints: %v", err)
+			}
 			for name, want := range original {
 				if got, err := os.ReadFile(g.statePath(name)); err != nil || !bytes.Equal(got, want) {
 					t.Errorf("invalid batch changed %s: %v", name, err)
@@ -85,8 +89,12 @@ func TestReplayRefusesInvalidBatchWithoutWritingOrRemovingIt(t *testing.T) {
 
 func TestReplayClearsCommittedBatchWithoutRepublishing(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
-	g := startGateway(t, config, func(_ context.Context, _, _ string) (Batch, error) {
-		return Batch{}, nil
+	checkpoint := "valid scan"
+	g := startGateway(t, config, func(_ context.Context, _, got string) (Batch, error) {
+		if got != checkpoint {
+			t.Fatalf("replay checkpoint = %q; want %q", got, checkpoint)
+		}
+		return Batch{Checkpoint: got}, nil
 	}, func() time.Time { return testTime })
 	l := ledger{Objects: make(map[string]objectVersion)}
 	p, err := g.prepare(testRepo, Batch{Observations: []Observation{observedPR("Committed")}}, &l)
@@ -94,14 +102,15 @@ func TestReplayClearsCommittedBatchWithoutRepublishing(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := g.statePath("pending.json")
-	if err := writeJSON(g.statePath(""), path, p); err != nil {
+	pending := pendingBatch{testRepo, &checkpoint, p}
+	if err := writeJSON(g.statePath(""), path, pending); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.cycle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	takeEntry(t, inbox)
-	if err := writeJSON(g.statePath(""), path, p); err != nil {
+	if err := writeJSON(g.statePath(""), path, pending); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.cycle(context.Background()); err != nil {

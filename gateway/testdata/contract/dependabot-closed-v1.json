@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "339ff259ac668d88fe9f0adfd8adb21491f5cc0e35069feebcaf21ada7aafb09",
+  "source": "github",
+  "repo": "FrauH0lle/niwa.el",
+  "published_at": "2026-12-01T12:08:00Z",
+  "thread": "github:FrauH0lle/niwa.el/pull/31",
+  "kinds": [
+    "pr_closed"
+  ],
+  "url": "https://github.com/FrauH0lle/niwa.el/pull/31",
+  "author": {
+    "id": 49699333,
+    "login": "dependabot[bot]",
+    "type": "Bot",
+    "association": "CONTRIBUTOR",
+    "edited": false
+  },
+  "mentions": [],
+  "mentions_truncated": false,
+  "snapshot": {
+    "title": "Bump again",
+    "body": "Revised description.",
+    "state": "closed",
+    "head_sha": "def456",
+    "base_ref": "master"
+  },
+  "context": {}
+}

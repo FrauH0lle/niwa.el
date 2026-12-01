@@ -129,7 +129,7 @@ func TestRestartReplaysUncommittedPublicationBeforePolling(t *testing.T) {
 		if err := os.Mkdir(ledger, 0700); err != nil {
 			t.Fatal(err)
 		}
-		return Batch{Observations: []Observation{observedPR("Original")}, Checkpoint: "incomplete"}, nil
+		return Batch{Observations: []Observation{observedPR("Original")}, Checkpoint: "original scan"}, nil
 	}, func() time.Time { return testTime })
 	if err := g.cycle(context.Background()); err == nil {
 		t.Fatal("ledger commit to a directory succeeded")
@@ -139,8 +139,8 @@ func TestRestartReplaysUncommittedPublicationBeforePolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	g = startGateway(t, config, func(_ context.Context, _, checkpoint string) (Batch, error) {
-		if checkpoint != "" {
-			t.Fatalf("failed cycle advanced checkpoint: %q", checkpoint)
+		if checkpoint != "original scan" {
+			t.Fatalf("replay did not finish the original scan before polling: %q", checkpoint)
 		}
 		replay, data := takeEntry(t, inbox)
 		if replay != name || !bytes.Equal(data, original) {
@@ -203,8 +203,12 @@ func TestFailedPollUpdatesHeartbeatWithoutAdvancingCheckpoint(t *testing.T) {
 	cycle := 0
 	g := startGateway(t, config, func(_ context.Context, repo, checkpoint string) (Batch, error) {
 		rate := 45 - cycle
-		if cycle > 0 && checkpoint != "first complete" {
-			t.Fatalf("%s lost last complete checkpoint: %q", repo, checkpoint)
+		wantCheckpoint := "first complete"
+		if cycle == 2 && repo == testRepo {
+			wantCheckpoint = "next complete"
+		}
+		if cycle > 0 && checkpoint != wantCheckpoint {
+			t.Fatalf("%s checkpoint = %q; want %q", repo, checkpoint, wantCheckpoint)
 		}
 		if cycle == 1 && repo == secondRepo {
 			return Batch{
