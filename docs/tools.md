@@ -1788,7 +1788,8 @@ Emacs restart; the index, startup restore and lease rule are described under
 
 `create` with `target` `workspace` makes a workspace schedule: each run starts
 a new session with `note` as its first message. It also requires a one-line
-`name` of at most 80 characters and takes the same `when` forms as a wake-up.
+`name` of at most 80 characters. For a timed schedule, `when` takes the same
+forms as a wake-up.
 There is no default expiry; an optional `expires` drops runs after it, and
 `expires` `never` on a change removes it. The
 schedule stores a base `preset` (default `niwa-implement`) and one
@@ -1798,6 +1799,10 @@ exact `BACKEND:MODEL` and effort resolved at creation from `model` and
 the session's current mode). A workspace holds at most 50 active or paused
 schedules, counting a change that reactivates a finished or expired one; the
 tool checks this before showing the card and the store again under its lock.
+
+For a report-only GitHub event assignment, supply `event` instead of `when`.
+Approval currently stores the assignment only; it does not start monitoring,
+matching, or runs. Event assignments have no next run time.
 
 Creating or changing one always asks the user through a
 [`schedule` card](permissions.md#prompt-queues), also in Full Access; the tool

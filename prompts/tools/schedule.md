@@ -61,7 +61,8 @@ schedules.
   conversation comment, requiring a `handle` such as `"@agent"`). Senders are
   stable author IDs as decimal strings, `dependabot`, or `owner` (requires a
   host author ID). The only ceiling is `report`, also the default. Event
-  assignments have no next run time.
+  assignments have no next run time. Approval currently stores the assignment
+  only; it does not start monitoring, matching, or runs.
 - The user approves every creation and `change` on a card, even in Full
   Access; the result arrives after they answer. A declined card stores
   nothing. `change` takes the `id` and only the fields to change.

@@ -137,6 +137,7 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
            (list (cons "Name" (plist-get entry :name)))
            (if event
                (list (cons "Trigger" "Event")
+                     (cons "Approval" "Approval stores the assignment only; it does not start monitoring or runs.")
                      (cons "Status" (plist-get entry :status))
                      (cons "Source" (plist-get event :source))
                      (cons "Repositories" (mapconcat #'identity (plist-get event :repositories) ", "))

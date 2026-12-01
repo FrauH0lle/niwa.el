@@ -372,7 +372,10 @@ presets are registered.  `workspace' is the session's workspace."
   "Return the texts of the cards answered so far, oldest first."
   (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
 
-(ert-deftest niwa-tool-schedule-event-card-and-list ()
+(niwa-deftest niwa-tool-schedule--handle/workspace ()
+  ,test
+  (test)
+  :doc "the owner sees the event mandate on the approval card and the stored assignment in the list"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (let* ((created (niwa-tool-schedule-test--call
                      "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :note \"Report blockers.\" :expires \"2h\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\" \"pr_updated\" \"check_failed\" \"comment\"] :senders [\"dependabot\" \"1234\"] :handle \"@agent\"))"))
@@ -391,15 +394,19 @@ presets are registered.  `workspace' is the session's workspace."
                       "ws-models:ws-main" "low" "ask" "Expires"))
         (ert-info (text) (should (string-search text card))))
       (should-not (string-search "Next run" card))
+      (should (equal t (and (string-search "CI recovery" card)
+                            (string-search "becoming behind the base branch" card) t)))
+      (should (equal t (and (string-search "stores the assignment only" card)
+                            (string-search "does not start monitoring" card) t)))
       (let* ((response (niwa-tool-schedule-test--call "(Schedule :action \"list\")"))
              (listed (aref (plist-get (json-parse-string (plist-get response :result)
                                                         :object-type 'plist)
                                       :schedules) 0)))
         (should (equal "event" (plist-get listed :trigger)))
         (should (equal "report" (plist-get (plist-get listed :event) :ceiling)))
-        (should-not (plist-member listed :time))))))
+        (should-not (plist-member listed :time)))))
 
-(ert-deftest niwa-tool-schedule-event-invalid-mandates ()
+  :doc "invalid event mandates fail before showing a card or storing a schedule"
   (niwa-tool-schedule-test--with-workspace-card nil
     (let ((niwa-workspace-schedule-owner-author-ids nil)
           (base '(:source "github" :repositories ["octo/project"] :kinds ["pr_opened"]
@@ -419,9 +426,9 @@ presets are registered.  `workspace' is the session's workspace."
             (should (eq 'error (plist-get result :status)))
             (should (string-search reason (plist-get result :result))))))
       (should-not niwa-pq-test--driven)
-      (should-not (niwa-workspace-schedule-list workspace)))))
+      (should-not (niwa-workspace-schedule-list workspace))))
 
-(ert-deftest niwa-tool-schedule-event-change-needs-current-owner-approval ()
+  :doc "event changes need current owner approval and refuse to overwrite a concurrent change"
   (let ((niwa-permission-reviewer 'auto)
         (niwa-workspace-schedule-owner-author-ids '(("github" . "1234")))
         concurrent-change)
@@ -456,11 +463,8 @@ presets are registered.  `workspace' is the session's workspace."
         (let ((current (niwa-workspace-schedule-get workspace id)))
           (should (eq 'active (plist-get current :status)))
           (should (equal ["octo/other"] (plist-get (plist-get current :event) :repositories)))
-          (should-not (plist-member current :due)))))))
+          (should-not (plist-member current :due))))))
 
-(niwa-deftest niwa-tool-schedule--handle/workspace ()
-  ,test
-  (test)
   :doc "creating a workspace schedule in Full Access still shows the card, and approving stores it"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (setf (niwa-session-permission-mode session) 'full-auto)

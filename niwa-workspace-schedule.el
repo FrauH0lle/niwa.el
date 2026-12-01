@@ -89,7 +89,8 @@ For example, ((\"github\" . \"1234\")); do not use account logins."
   :group 'niwa)
 
 (defconst niwa-workspace-schedule-event-kind-labels
-  '(("pr_opened" . "PR opened") ("pr_updated" . "PR updated")
+  '(("pr_opened" . "PR opened")
+    ("pr_updated" . "PR updated (head changes, title/body edits, CI recovery, or becoming behind the base branch)")
     ("check_failed" . "Check failed") ("comment" . "Conversation comment"))
   "Supported event kinds and their approval labels.")
 
