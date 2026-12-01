@@ -85,6 +85,8 @@
     return transport ? transport.send(frame) : Promise.resolve(false);
   }
 
+  const ownerDevices = window.niwaOwnerDevices.create({send, el, encode: base64urlEncode, decode: base64urlDecode});
+
   const notifications = notificationsApi.create({
     state, button: notifyButton, send, flash: flashNotice,
     decode: base64urlDecode,
@@ -165,6 +167,7 @@
     connection.className = `conn ${className || ''}`;
     history.connection(className === 'connected');
     if (className !== 'connected') {
+      ownerDevices.disconnect();
       roomWorkspace = null;
       watchLobbySchedules(null);
       sessions.disconnected();
@@ -1789,6 +1792,13 @@
 
   function handleFrame(frame) {
     if (!frame || typeof frame.t !== 'string') return;
+    if (state.owner && frame.nonce) {
+      if (frame.t === 'host-overview' || frame.t === 'welcome' || frame.t === 'lobby') {
+        ownerDevices.scope(frame.t, credentials.roomId, frame.ownerDevices === true);
+      } else if (frame.t === 'owner-device') {
+        ownerDevices.receive(frame);
+      }
+    }
     if (frame.t === 'recovery') {
       renderRecovery(frame);
     } else if (frame.t === 'welcome' && frame.room === 'artifact') {

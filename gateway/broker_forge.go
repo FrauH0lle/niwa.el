@@ -124,7 +124,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	if err := os.MkdirAll(f.receipts, 0750); err != nil || !brokerOwnedDir(f.receipts, 0022) {
 		return nil, nil, errors.New("forge receipts require a protected gateway-owned directory")
 	}
-	listener, err := listenBrokerSocket(c.Socket)
+	listener, err := listenBrokerSocket(c.Socket, 0660)
 	if err != nil {
 		return nil, nil, err
 	}

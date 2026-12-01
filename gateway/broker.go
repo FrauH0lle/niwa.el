@@ -31,13 +31,14 @@ const (
 )
 
 type brokerConfig struct {
-	Socket        string       `json:"socket"`
-	Isolation     string       `json:"isolation"`
-	ModelKeyFile  string       `json:"model_key_file"`
-	MaxRunTokens  int64        `json:"max_run_tokens"`
-	HostCapTokens int64        `json:"host_cap_tokens"`
-	TestUpstream  string       `json:"test_upstream"`
-	Forge         *forgeConfig `json:"forge"`
+	Socket        string              `json:"socket"`
+	Isolation     string              `json:"isolation"`
+	ModelKeyFile  string              `json:"model_key_file"`
+	MaxRunTokens  int64               `json:"max_run_tokens"`
+	HostCapTokens int64               `json:"host_cap_tokens"`
+	TestUpstream  string              `json:"test_upstream"`
+	Forge         *forgeConfig        `json:"forge"`
+	OwnerDevices  *ownerDevicesConfig `json:"owner_devices"`
 	wait          time.Duration
 }
 
@@ -93,6 +94,9 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	if c.Forge != nil {
 		shared = append(shared, filepath.Dir(c.Forge.Socket), filepath.Join(filepath.Dir(inbox), "forge-receipts"))
 	}
+	if c.OwnerDevices != nil {
+		shared = append(shared, filepath.Dir(c.OwnerDevices.Socket))
+	}
 	key, err := readBrokerCredential(c.ModelKeyFile, "model key", shared...)
 	if err != nil {
 		return nil, err
@@ -131,7 +135,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 		lock.Close()
 		return nil, err
 	}
-	listener, err := listenBrokerSocket(c.Socket)
+	listener, err := listenBrokerSocket(c.Socket, 0660)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -149,9 +153,21 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 			return nil, err
 		}
 	}
+	stopDevices := func() {}
+	if c.OwnerDevices != nil {
+		stopDevices, err = openOwnerDevices(ctx, *c.OwnerDevices, inbox, c.Isolation, shared, now)
+		if err != nil {
+			cancel()
+			listener.Close()
+			stopForge()
+			lock.Close()
+			return nil, err
+		}
+	}
 	b.stop = func() {
 		cancel()
 		listener.Close()
+		stopDevices()
 		stopForge()
 		server.Shutdown(context.Background())
 		transport.CloseIdleConnections()
@@ -197,7 +213,7 @@ func brokerOwnedDir(path string, forbidden os.FileMode) bool {
 		info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
-func listenBrokerSocket(path string) (*net.UnixListener, error) {
+func listenBrokerSocket(path string, mode os.FileMode) (*net.UnixListener, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return nil, errors.New("broker socket path exists and is not a socket")
@@ -217,7 +233,7 @@ func listenBrokerSocket(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, errors.New("cannot listen on broker socket")
 	}
-	if os.Chmod(path, 0660) != nil {
+	if os.Chmod(path, mode) != nil {
 		l.Close()
 		return nil, errors.New("cannot set broker socket mode")
 	}

@@ -240,6 +240,87 @@ The executable skips GitHub polling in this mode and refuses a configured
 broker without the fake upstream. Without `-test-mode` the override is refused
 and the model upstream is fixed to `https://api.anthropic.com`.
 
+## Owner devices
+
+Add this optional `owner_devices` object inside `broker`:
+
+```json
+{
+  "socket": "/var/lib/niwa/owner-device.sock",
+  "admin_socket": "/var/lib/niwa-owner-devices/admin.sock",
+  "state_dir": "/var/lib/niwa-owner-devices"
+}
+```
+
+Use `container` or `separate_user` broker isolation. Keep `state_dir` on a
+gateway-only persistent volume, owned by the gateway user and mode `0700`.
+The admin socket inside it is `0600`; **never mount the directory or admin
+socket into Emacs or any run**. Give the Emacs host access only to the `0660`
+carrier socket, in a gateway-owned directory that only the gateway can write.
+Protect the parent paths against replacement. No owner-device state goes into
+the inbox. Preserve `state_dir/registry.json` (mode `0600`); it holds the stable
+host ID and active keys. An unreadable or invalid registry stops startup rather
+than resetting it.
+
+Run the following on the server shell with access to the gateway's admin socket:
+
+```sh
+admin=/var/lib/niwa-owner-devices/admin.sock
+niwa-gateway -owner-devices code -owner-device-socket "$admin"
+niwa-gateway -owner-devices list -owner-device-socket "$admin"
+niwa-gateway -owner-devices activate -owner-device-socket "$admin" -fingerprint "$fingerprint"
+niwa-gateway -owner-devices remove -owner-device-socket "$admin" -fingerprint "$fingerprint"
+```
+
+`code` prints 16 space-separated words; use that one line as the payload for a
+local QR encoder if needed. The code is valid for 10 minutes and at most five
+attempts. A successful proof consumes it and creates an inactive candidate,
+visible only as a `pending FINGERPRINT` line in `list`, until the original
+deadline. Set `fingerprint` to the exact value shown by the viewer and compare
+it against the shell before activating. `list` also prints an
+`active FINGERPRINT` line per active key. Fingerprints are the first 16 bytes of
+SHA-256 of the public key, upper-case hex in groups of four separated by `-`.
+If all browsers have lost their keys, request another code: it replaces any
+old code/candidate, not the active keys. Remove lost keys explicitly.
+
+The carrier accepts `POST /v1/owner/device`, with a JSON body up to 2 KiB:
+
+| `action` | Other fields | Success |
+| --- | --- | --- |
+| `state` | none | `{host, devices: [{key}], pending: [{key, challenge}], bootstrap?: challenge}` |
+| `bootstrap` | `key`, `challenge`, `proof` | `{}` (shell activation still required) |
+| `request` | `key` | `{}` (creates or reuses a 10-minute pending challenge, with an active device required) |
+| `add` | `key`, `signer`, `challenge`, `proof` | `{}` |
+| `prepare-remove` | `key`, `signer` | `{challenge}` (10 minutes) |
+| `remove` | `key`, `signer`, `challenge`, `proof` | `{}` |
+
+Each of the active and pending lists is capped at 64; replies are under 16 KiB.
+The admin route is not available on the carrier. Carrier errors use the broker
+JSON error envelope. `bootstrap_refused` requires a fresh shell code;
+`no_enrolled_device` requires shell recovery; `device_proof_refused` means
+refresh the device state before trying again. Only the owner-validated viewer
+connection should use this carrier; a carrier caller cannot activate a key
+without an enrolled device's proof or separate shell activation.
+
+Host IDs and challenges are 32 bytes, `key` and `signer` are 65-byte uncompressed
+SEC1 P-256 keys, and all use unpadded base64url, as do proofs. Authenticate the UTF-8 bytes
+`niwa-owner-device-v1\nACTION\nHOST\nCHALLENGE\nKEY` (literal newlines, none at
+the end). `bootstrap` uses HMAC-SHA256 with the 16 raw code bytes as the key;
+the high nibble selects a prefix, the low nibble a suffix, concatenated with
+no delimiter. The ordered lists are:
+
+```text
+ash blue bright clay cloud dawn dusk fern frost gold green grey oak red snow white
+bank bell bird brook cliff field fish hill leaf moon peak pine reed rock shore stone
+```
+
+`add` and `remove` use WebCrypto ECDSA SHA-256 with 64-byte raw `r || s` proofs.
+The signer must be active and cannot remove itself. Mutations are serialized;
+challenges do not survive restart. An accepted bootstrap candidate and active
+key changes are committed by atomic rename and directory sync before success.
+If a write fails, the registry stops serving until restart; an interrupted
+client can check the shell list or carrier state instead of assuming success.
+
 ## Forge broker (test mode)
 
 Add this optional `forge` object inside `broker` for a loopback fake GitHub:

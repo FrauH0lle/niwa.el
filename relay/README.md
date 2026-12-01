@@ -83,6 +83,14 @@ The viewer groups lazy segment disclosures by those descriptors, rather than
 inferring `/clear` boundaries from compaction segments. The live chat title is
 republished after rename; `currentSegment` remains frame metadata.
 
+On the host overview only, `host-overview.ownerDevices` indicates that the
+gateway carrier is configured. A validated host owner can send a sealed
+`{t:"owner-device", reqId, request}`; the peer-bound reply echoes `reqId` with
+`ok` and either `result` or `message`. See the
+[owner-device API](../gateway/README.md#owner-devices) for the closed gateway
+request fields. The enrollment words and device private key never enter a
+frame. The viewer signs only in response to a local tap, not a received frame.
+
 ## Wire contract
 
 - `GET /` — the bundled viewer (`viewer/`, embedded via `go:embed`).

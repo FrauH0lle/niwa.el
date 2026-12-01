@@ -844,6 +844,18 @@ or project setup hook. A failed transfer leaves no project directory. After
 a successful clone, the host records and starts the lobby, and opens it in
 the requesting tab. If lobby startup fails, the checkout stays on disk.
 
+When a gateway is configured for owner devices, the host overview also shows
+**Owner devices**. The first device needs a one-time code from the server
+shell and remains inactive until you compare its fingerprint with the shell's
+and activate it there. To add another device, request enrollment in its
+viewer, compare its fingerprint with the one shown on an enrolled viewer,
+and tap add there. A host link alone cannot activate a device. Losing browser
+storage means enrolling again; remove the old key from another enrolled
+viewer or the server shell. Rotating the host link also requires enrollment
+on the new link: the viewer binds the local key to both the link's room and
+the gateway and does not carry it to another room. Rotation does not remove
+the old key from the gateway. See the [gateway setup](../gateway/README.md#owner-devices).
+
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes
 same-named projects on different hosts. **Rooms** is still workspace-scoped.

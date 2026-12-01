@@ -1,0 +1,259 @@
+/* Chromium at phone size, with a sealed D05 carrier and an independent gateway oracle. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash, createHmac, createPublicKey, generateKeyPairSync, verify, webcrypto} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+
+const {chromium} = createRequire(new URL('../shared-editing/package.json', import.meta.url))('playwright');
+const types = {html: 'text/html', css: 'text/css', js: 'text/javascript'};
+const hostId = Buffer.alloc(32, 10).toString('base64url');
+const bootstrap = Buffer.alloc(32, 20).toString('base64url');
+const code = 'ashbank bluebell brightbird claybrook cloudcliff dawnfield duskfish fernhill '
+  + 'frostleaf goldmoon greenpeak greypine oakreed redrock snowshore whitestone';
+const tuple = (action, host, challenge, key) =>
+  Buffer.from(`niwa-owner-device-v1\n${action}\n${host}\n${challenge}\n${key}`);
+const fingerprint = key => createHash('sha256').update(Buffer.from(key, 'base64url'))
+  .digest('hex').slice(0, 32).toUpperCase().match(/.{4}/g).join('-');
+function randomKey() {
+  const {x, y} = generateKeyPairSync('ec', {namedCurve: 'prime256v1'}).publicKey.export({format: 'jwk'});
+  return Buffer.concat([Buffer.of(4), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]).toString('base64url');
+}
+
+async function fixture(t) {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    const asset = path === '/' ? '/index.html' : path;
+    const type = types[asset.split('.').pop()];
+    try {
+      const body = type ? await readFile(new URL(`../relay/viewer${asset}`, import.meta.url)) : '';
+      res.writeHead(type ? 200 : 204, type ? {'content-type': type} : {}).end(body);
+    } catch { res.writeHead(404).end(); }
+  }).unref().listen(0, '127.0.0.1');
+  await new Promise(done => server.once('listening', done));
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  return async (answer, {owner = true, room = 'hosthosthosthost'} = {}) => {
+    const context = await browser.newContext({viewport: {width: 375, height: 629}, hasTouch: true});
+    const page = await context.newPage();
+    page.setDefaultTimeout(3000);
+    const secret = Buffer.alloc(owner ? 64 : 48, 7);
+    const key = await webcrypto.subtle.importKey('raw', secret.subarray(0, 32), 'AES-GCM', false,
+                                               ['encrypt', 'decrypt']);
+    const requests = [];
+    let reply;
+    await page.routeWebSocket('**/r/*?role=guest', socket => {
+      let nonce, last = 0;
+      let inbound = Promise.resolve(), outbound = Promise.resolve();
+      const push = frame => outbound = outbound.then(async () => {
+        const iv = webcrypto.getRandomValues(new Uint8Array(12));
+        const sealed = await webcrypto.subtle.encrypt({name: 'AES-GCM', iv}, key,
+                                                     Buffer.from(JSON.stringify(frame)));
+        socket.send(Buffer.concat([Buffer.alloc(4), iv, Buffer.from(sealed)]));
+      });
+      push({t: 'challenge', challenge: 'connection'});
+      socket.onMessage(message => {
+        inbound = inbound.then(async () => {
+          const plain = await webcrypto.subtle.decrypt(
+            {name: 'AES-GCM', iv: message.subarray(4, 16)}, key, message.subarray(16));
+          const frame = JSON.parse(Buffer.from(plain));
+          assert.equal(frame.challenge, 'connection');
+          assert.ok(frame.seq > last);
+          last = frame.seq;
+          if (!nonce) {
+            assert.equal(frame.t, 'hello');
+            nonce = frame.nonce;
+            assert.equal(Boolean(frame.ownerToken), owner);
+            reply = frame => push({...frame, nonce});
+          }
+          assert.equal(frame.nonce, nonce);
+          if (frame.t === 'owner-device') requests.push(frame.request);
+          await answer(frame, reply);
+        });
+      });
+    });
+    const base = `http://127.0.0.1:${server.address().port}/`;
+    await page.goto(`${base}#${room}.${secret.toString('base64url')}`);
+    return {page, requests, push: frame => reply(frame)};
+  };
+}
+
+const overview = {t: 'host-overview', host: 'Test host', projects: [], ownerDevices: true};
+const response = (frame, result) => ({t: 'owner-device', ok: true, reqId: frame.reqId, result});
+const deviceButton = page => page.getByRole('button', {name: 'Owner devices'});
+const panel = page => page.getByRole('dialog', {name: 'Owner devices'});
+
+test('first device submits the word code MAC, compares the shell fingerprint, and keeps its key on reload', async t => {
+  const open = await fixture(t);
+  let host = hostId;
+  let enrolled;
+  const {page, requests} = await open((frame, reply) => {
+    if (frame.t === 'hello') return reply(overview);
+    if (frame.request?.action === 'state') {
+      return reply(response(frame, {host, devices: [], pending: [],
+        ...(enrolled ? {} : {bootstrap})}));
+    }
+    if (frame.request?.action === 'bootstrap') {
+      const {key, challenge, proof} = frame.request;
+      const raw = Buffer.from(key, 'base64url');
+      assert.equal(raw.length, 65);
+      assert.equal(raw[0], 4);
+      assert.equal(challenge, bootstrap);
+      assert.equal(proof, createHmac('sha256', Buffer.from('00112233445566778899aabbccddeeff', 'hex'))
+        .update(tuple('bootstrap', hostId, bootstrap, key)).digest('base64url'));
+      enrolled = key;
+      return reply(response(frame, {}));
+    }
+  });
+  await deviceButton(page).waitFor();
+  assert.deepEqual(requests, [], 'receiving overview does not start enrollment');
+  await deviceButton(page).tap();
+  await panel(page).getByRole('textbox', {name: 'Enrollment code'}).fill(code);
+  await panel(page).getByRole('button', {name: 'Enroll with server code'}).tap();
+  await panel(page).getByText(/activate it on the server shell/i).waitFor();
+  await panel(page).getByText(fingerprint(enrolled), {exact: true}).waitFor();
+  await page.reload();
+  await deviceButton(page).tap();
+  await panel(page).getByText(fingerprint(enrolled), {exact: true}).waitFor();
+  assert.deepEqual(requests.map(({action}) => action), ['state', 'bootstrap', 'state']);
+  host = Buffer.alloc(32, 99).toString('base64url');
+  await panel(page).getByRole('button', {name: 'Refresh'}).tap();
+  await panel(page).getByText(/gateway identity changed/i).waitFor();
+  assert.equal(await panel(page).getByText(fingerprint(enrolled), {exact: true}).count(), 0);
+});
+
+test('one trusted tap adds or removes the exact displayed device key', async t => {
+  const open = await fixture(t);
+  const devices = [];
+  const pending = [];
+  const challenge = Buffer.alloc(32, 30).toString('base64url');
+  const removal = Buffer.alloc(32, 40).toString('base64url');
+  const answer = (frame, reply) => {
+    if (frame.t === 'hello') return reply(overview);
+    const request = frame.request;
+    if (!request) return;
+    if (request.action === 'state') {
+      return reply(response(frame, {host: hostId, devices, pending, ...(devices.length ? {} : {bootstrap})}));
+    }
+    if (request.action === 'bootstrap') devices.push({key: request.key}); // The shell activates it below.
+    if (request.action === 'request') pending.push({key: request.key, challenge});
+    if (request.action === 'add') {
+      assert.deepEqual({key: request.key, challenge: request.challenge}, pending[0]);
+      checkSignature(request, devices[0].key);
+      devices.push({key: pending.shift().key});
+    }
+    if (request.action === 'prepare-remove') {
+      assert.deepEqual(request, {action: 'prepare-remove', key: devices[1].key, signer: devices[0].key});
+      return reply(response(frame, {challenge: removal}));
+    }
+    if (request.action === 'remove') {
+      assert.equal(request.key, devices[1].key);
+      assert.equal(request.challenge, removal);
+      checkSignature(request, devices[0].key);
+      devices.pop();
+    }
+    return reply(response(frame, {}));
+  };
+  const first = await open(answer);
+  await deviceButton(first.page).tap();
+  await panel(first.page).getByRole('textbox', {name: 'Enrollment code'}).fill(code);
+  await panel(first.page).getByRole('button', {name: 'Enroll with server code'}).tap();
+  await panel(first.page).getByText(/activate it on the server shell/i).waitFor();
+  // Reload proves the first device can sign with its persisted private key.
+  await first.page.reload();
+  const second = await open(answer);
+  await deviceButton(second.page).tap();
+  await panel(second.page).getByRole('button', {name: 'Request pairing'}).tap();
+  await panel(second.page).getByText(/compare this fingerprint on an enrolled device/i).waitFor();
+  const shown = fingerprint(pending[0].key);
+  await panel(second.page).getByText(shown, {exact: true}).waitFor();
+  await deviceButton(first.page).tap();
+  await panel(first.page).getByText(shown, {exact: true}).waitFor();
+  assert.equal(await panel(first.page).evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight;
+  }), true, 'the device panel fits the phone viewport');
+  const approve = panel(first.page).getByRole('button', {name: 'Add this device'});
+  await approve.dispatchEvent('click');
+  const substitute = {key: randomKey(), challenge};
+  const invitation = {t: 'owner-device', ok: true, reqId: 1,
+    result: {host: hostId, devices, pending: [substitute]}};
+  await first.push(invitation);
+  const delivered = await first.page.evaluate(message => new Promise(resolve => {
+    const frame = Object.assign(document.createElement('iframe'), {
+      sandbox: 'allow-scripts', srcdoc: `<script>parent.postMessage(${JSON.stringify(message)}, '*')</script>`,
+    });
+    const listener = event => {
+      if (event.source !== frame.contentWindow) return;
+      removeEventListener('message', listener);
+      frame.remove();
+      resolve({origin: event.origin, message: event.data});
+    };
+    addEventListener('message', listener);
+    document.body.append(frame);
+  }), invitation);
+  assert.deepEqual(delivered, {origin: 'null', message: invitation});
+  await first.push({...overview, host: 'Frame processed'});
+  await first.page.waitForFunction(() => document.title.includes('Frame processed'));
+  assert.ok(!first.requests.some(({action}) => action === 'add'));
+  assert.equal(await panel(first.page).getByText(fingerprint(substitute.key), {exact: true}).count(), 0);
+  await approve.tap();
+  await panel(first.page).getByText('Device added.', {exact: true}).waitFor();
+  assert.equal(first.requests.filter(({action}) => action === 'add').length, 1);
+  await panel(second.page).getByRole('button', {name: 'Refresh'}).tap();
+  await panel(second.page).getByText('This browser is enrolled.', {exact: true}).waitFor();
+  const target = panel(first.page).getByRole('group', {name: shown});
+  await target.getByRole('button', {name: 'Remove device'}).tap();
+  await panel(first.page).getByText('Device removed.', {exact: true}).waitFor();
+  assert.deepEqual(first.requests.filter(({action}) => action.endsWith('remove')).map(({action}) => action),
+    ['prepare-remove', 'remove']);
+  assert.equal(await panel(first.page).getByRole('button', {name: 'Remove device'}).count(), 0,
+               'the last enrolled device cannot remove itself');
+  await panel(second.page).getByRole('button', {name: 'Refresh'}).tap();
+  await panel(second.page).getByRole('button', {name: 'Request pairing'}).waitFor();
+});
+
+test('a fresh browser can recover from the shell while lost device keys remain active', async t => {
+  const open = await fixture(t);
+  const lost = {key: randomKey()};
+  const {page, requests} = await open((frame, reply) => {
+    if (frame.t === 'hello') return reply(overview);
+    if (frame.request?.action === 'state') {
+      return reply(response(frame, {host: hostId, devices: [lost], pending: [], bootstrap}));
+    }
+    if (frame.request?.action === 'bootstrap') return reply(response(frame, {}));
+  });
+  await deviceButton(page).tap();
+  await panel(page).getByRole('textbox', {name: 'Enrollment code'}).fill(code);
+  await panel(page).getByRole('button', {name: 'Enroll with server code'}).tap();
+  await panel(page).getByText(/activate it on the server shell/i).waitFor();
+  await panel(page).getByText(fingerprint(requests[1].key), {exact: true}).waitFor();
+});
+
+test('guest and workspace owner connections do not expose the device panel or send requests', async t => {
+  const open = await fixture(t);
+  for (const owner of [false, true]) {
+    const {page, requests, push} = await open((frame, reply) => {
+      if (frame.t === 'hello') reply({t: 'lobby', project: 'Workspace', sessions: []});
+    }, {owner, room: 'lobbylobbylobby1'});
+    await page.waitForFunction(() => document.title.includes('Workspace'));
+    await push(overview);
+    await page.waitForFunction(() => document.title.includes('Test host'));
+    assert.equal(await deviceButton(page).count(), 0);
+    assert.equal(await panel(page).count(), 0);
+    assert.deepEqual(requests, []);
+  }
+});
+
+function checkSignature(request, signer) {
+  const raw = Buffer.from(signer, 'base64url');
+  const publicKey = createPublicKey({format: 'jwk', key: {
+    kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'),
+    y: raw.subarray(33).toString('base64url'),
+  }});
+  assert.equal(request.signer, signer);
+  assert.equal(verify('sha256', tuple(request.action, hostId, request.challenge, request.key),
+    {key: publicKey, dsaEncoding: 'ieee-p1363'}, Buffer.from(request.proof, 'base64url')), true);
+}

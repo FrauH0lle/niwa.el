@@ -176,12 +176,26 @@ func main() {
 	flags.SetOutput(io.Discard)
 	configPath := flags.String("config", "", "path to the gateway JSON config")
 	testMode := flags.Bool("test-mode", false, "allow a loopback broker upstream for hermetic tests")
-	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *configPath == "" {
-		if errors.Is(err, flag.ErrHelp) {
-			log.Print("usage: niwa-gateway -config PATH [-test-mode]")
-			return
+	deviceAction := flags.String("owner-devices", "", "code, list, activate, or remove owner devices")
+	deviceSocket := flags.String("owner-device-socket", "", "path to the owner device admin Unix socket")
+	fingerprint := flags.String("fingerprint", "", "owner device fingerprint for activate or remove")
+	const usage = "usage: niwa-gateway -config PATH [-test-mode] or -owner-devices code|list|activate|remove -owner-device-socket PATH [-fingerprint FP]"
+	err := flags.Parse(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		log.Print(usage)
+		return
+	}
+	if err != nil || flags.NArg() != 0 {
+		log.Fatal(usage)
+	}
+	if *deviceAction != "" && *configPath == "" && !*testMode {
+		if err := ownerDeviceCLI(os.Stdout, *deviceAction, *deviceSocket, *fingerprint); err != nil {
+			log.Fatal(err)
 		}
-		log.Fatal("usage: niwa-gateway -config PATH [-test-mode]")
+		return
+	}
+	if *configPath == "" || *deviceAction != "" || *deviceSocket != "" || *fingerprint != "" {
+		log.Fatal(usage)
 	}
 	makeSource := func(token string) source { return newGitHub(token, time.Now) }
 	if *testMode {

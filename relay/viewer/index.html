@@ -81,6 +81,7 @@
           <button id="lobby-tab-files" class="lobby-tab" type="button" role="tab" aria-selected="false" aria-controls="lobby-files">Files</button>
         </div>
         <div class="lobby-actions">
+          <button id="owner-devices" class="btn quiet" type="button" aria-haspopup="dialog" hidden>Owner devices</button>
           <span id="lobby-need-count" role="status"></span>
           <button id="lobby-refresh" class="btn quiet" type="button">Refresh</button>
           <button id="lobby-new" class="btn" type="button" hidden aria-label="New session"><span aria-hidden="true">+</span> New<span class="lobby-new-what"> session</span></button>
@@ -481,6 +482,17 @@
           </menu>
         </form>
       </dialog>
+      <dialog id="owner-device-panel" class="sheet" aria-labelledby="owner-device-title">
+        <div class="sheet-form">
+          <h2 id="owner-device-title" class="sheet-title">Owner devices</h2>
+          <p id="owner-device-status" role="status"></p>
+          <div id="owner-device-content"></div>
+          <menu class="sheet-actions">
+            <li><button id="owner-device-refresh" class="btn quiet" type="button">Refresh</button></li>
+            <li><button id="owner-device-close" class="btn" type="button">Close</button></li>
+          </menu>
+        </div>
+      </dialog>
       <dialog id="settings" class="sheet settings" aria-labelledby="settings-title">
         <form method="dialog" class="sheet-form">
           <h2 id="settings-title" class="sheet-title">Session settings</h2>
@@ -594,6 +606,7 @@
     <script src="/viewer-files.js" defer></script>
     <script src="/viewer-store.js" defer></script>
     <script src="/viewer-lobby.js" defer></script>
+    <script src="/viewer-owner-device.js" defer></script>
     <script src="/viewer-nav.js" defer></script>
     <script src="/viewer-editing.js" defer></script>
     <script src="/viewer-presence.js" defer></script>

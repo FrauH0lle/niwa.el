@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'json)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-owner)
@@ -44,7 +45,8 @@ Nil disables cloning.  Use a directory controlled by the Emacs host owner."
     (niwa-collaboration--transport-send
      (plist-get room :transport) peer
      (list :t "host-overview" :host (system-name) :timeZone (niwa-host-time-zone)
-           :cloneEnabled (if niwa-collaboration-host-projects-root t :json-false) :projects
+           :cloneEnabled (if niwa-collaboration-host-projects-root t :json-false)
+           :ownerDevices (if (niwa-collaboration-host--device-socket) t :json-false) :projects
            (vconcat
             (mapcar (lambda (root)
                       (let ((lobby (gethash root niwa-collaboration-lobby--lobbies)))
@@ -194,6 +196,102 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
              (funcall reply '(:status "failed" :message "Could not start Git clone; check Emacs"))))
         (when (and staging (not started)) (delete-directory staging t))))))
 
+(defun niwa-collaboration-host--device-socket ()
+  "Return the configured local gateway carrier socket when present."
+  (when-let* ((socket (getenv "NIWA_OWNER_DEVICE_SOCKET"))
+              ((file-name-absolute-p socket))
+              ((not (file-remote-p socket)))
+              ((file-exists-p socket)))
+    socket))
+
+(defun niwa-collaboration-host--device-request-p (request)
+  "Accept only REQUEST fields used by the gateway's device carrier."
+  (when (proper-list-p request)
+    (let ((fields (pcase (plist-get request :action)
+                    ("state" '(:action))
+                    ("request" '(:action :key))
+                    ("bootstrap" '(:action :key :challenge :proof))
+                    ("prepare-remove" '(:action :key :signer))
+                    ((or "add" "remove") '(:action :key :signer :challenge :proof))))
+          (action (plist-get request :action)))
+      (and fields
+           (equal (length request) (* 2 (length fields)))
+           (seq-every-p
+            (lambda (field)
+              (let ((value (plist-get request field)))
+                (or (eq field :action)
+                    (and (stringp value)
+                         (= (length value)
+                            (pcase field
+                              ((or :key :signer) 87)
+                              (:challenge 43)
+                              (:proof (if (equal action "bootstrap") 43 86))))
+                         (string-match-p "\\`[A-Za-z0-9_-]+\\'" value)))))
+            fields)))))
+
+(defun niwa-collaboration-host--device-result (process)
+  "Read PROCESS's bounded gateway reply without forwarding raw errors."
+  (let* ((body (with-current-buffer (process-buffer process)
+                 (goto-char (point-min))
+                 (ignore-errors (json-parse-buffer :array-type 'array))))
+         (status (process-exit-status process))
+         (error-body (and (hash-table-p body) (gethash "error" body))))
+    (if (and (zerop status) (hash-table-p body) (not error-body))
+        (list :ok t :result body)
+      (list :ok :json-false :message
+            (pcase (and (= status 22) (hash-table-p error-body) (gethash "type" error-body))
+              ("bootstrap_refused" "Enrollment code was refused. Get a fresh code on the server shell.")
+              ("no_enrolled_device" "No device is enrolled. Start enrollment on the server shell.")
+              ("device_proof_refused" "Device approval expired or was refused. Refresh and compare again.")
+              ("device_conflict" "Device state changed. Refresh and try again.")
+              ("device_limit" "Device limit reached. Remove an old device or wait for pending requests to expire.")
+              (_ "Owner device gateway unavailable or request refused. Refresh to try again."))))))
+
+(defun niwa-collaboration-host--device-fetch (socket request reply)
+  "Send REQUEST to SOCKET using a bounded local process; call REPLY once."
+  (let ((output (generate-new-buffer " *niwa-owner-device*")) process
+        (default-directory temporary-file-directory))
+    (condition-case nil
+        (progn
+          (setq process
+                (make-process
+                 :name "niwa-owner-device" :buffer output :noquery t
+                 :connection-type 'pipe :coding 'utf-8-unix
+                 :command (list "curl" "-q" "--silent" "--fail-with-body" "--max-time" "5"
+                                "--max-filesize" "65536" "--noproxy" "*" "--unix-socket" socket
+                                "-H" "Content-Type: application/json" "--data-binary" "@-"
+                                "http://localhost/v1/owner/device")
+                 :sentinel (lambda (proc _event)
+                             (when (and (memq (process-status proc) '(exit signal))
+                                        (buffer-live-p output))
+                               (let ((result (niwa-collaboration-host--device-result proc)))
+                                 (kill-buffer output)
+                                 (funcall reply result))))))
+          (process-send-string process (json-serialize request))
+          (process-send-eof process))
+      (error
+       (when (buffer-live-p output)
+         (kill-buffer output)
+         (when process (delete-process process))
+         (funcall reply (list :ok :json-false :message "Could not reach the owner device gateway.")))))))
+
+(defun niwa-collaboration-host--owner-device (room peer frame)
+  "Carry FRAME for owner PEER of ROOM, with no enrollment authority of its own."
+  (when-let* ((req (plist-get frame :reqId))
+              ((niwa-collaboration--request-id-p req)))
+    (let* ((guest (niwa-collaboration--guest room peer))
+           (request (plist-get frame :request))
+           (socket (niwa-collaboration-host--device-socket))
+           (reply (lambda (result)
+                    (when (and (eq room niwa-collaboration-host--room)
+                               (eq guest (niwa-collaboration--guest room peer)))
+                      (niwa-collaboration--transport-send
+                       (plist-get room :transport) peer
+                       (append (list :t "owner-device" :reqId req) result))))))
+      (if (and socket (niwa-collaboration-host--device-request-p request))
+          (niwa-collaboration-host--device-fetch socket request reply)
+        (funcall reply (list :ok :json-false :message "Owner device request invalid or gateway not configured."))))))
+
 (defun niwa-collaboration-host--dispatch (room peer frame)
   "Handle FRAME from PEER, exclusively on the running host ROOM."
   (when (eq room niwa-collaboration-host--room)
@@ -212,6 +310,7 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
           ("host-refresh" (niwa-collaboration-host--send-overview room peer))
           ("host-open" (niwa-collaboration-host--open room peer frame))
           ("host-clone" (niwa-collaboration-host--clone room peer frame))
+          ("owner-device" (niwa-collaboration-host--owner-device room peer frame))
           ("notice-action"
            (niwa-collaboration-lobby--notice-action
             room peer frame #'niwa-collaboration-host--open-lobby)))))))

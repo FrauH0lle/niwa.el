@@ -1543,6 +1543,85 @@ The list of stopped transports is bound to `stopped'."
         (delete-process server)
         (kill-buffer output)))))
 
+(niwa-deftest niwa-collaboration-host/owner-devices
+  (:doc "only validated host owners can send typed requests to the local gateway")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((niwa-collaboration-host--room nil)
+           (process-environment (copy-sequence process-environment))
+           (workspace-callbacks callbacks)
+           (path (file-name-concat niwa-user-dir "e05.sock"))
+           (request '(:t "owner-device" :reqId 8 :request (:action "state")))
+           (bootstrap (list :action "bootstrap" :key (make-string 87 ?A)
+                            :challenge (make-string 43 ?B) :proof (make-string 43 ?C)))
+           (body "{\"host\":\"A-gateway\",\"devices\":[],\"pending\":[]}")
+           (failure "{\"error\":{\"type\":\"bootstrap_refused\",\"message\":\"Internal detail\"}}")
+           calls connections
+           (gateway
+            (make-network-process
+             :name "e05-gateway" :family 'local :service path :server t :noquery t
+             :coding 'utf-8-unix :sentinel #'ignore
+             :log (lambda (_server peer _message) (push peer connections))
+             :filter (lambda (peer packet)
+                       (let ((input (concat (process-get peer 'input) packet)))
+                         (process-put peer 'input input)
+                         (when-let* ((response
+                                      (cond ((string-suffix-p "{\"action\":\"state\"}" input) body)
+                                            ((string-suffix-p (json-serialize bootstrap) input) failure))))
+                           (push input calls)
+                           (process-send-string
+                            peer (format "HTTP/1.1 %s\r\nContent-Length: %d\r\n\r\n%s"
+                                         (if (eq response body) "200 OK" "403 Forbidden")
+                                         (length response) response))))))))
+      (setenv "NIWA_OWNER_DEVICE_SOCKET" path)
+      (unwind-protect
+          (let* ((host (niwa-collaboration-host-start))
+                 (host-callbacks callbacks)
+                 (hello (list :t "hello" :proto niwa-collaboration--protocol-version
+                              :writeToken (niwa-collaboration--base64url
+                                           (plist-get host :write-token)))))
+            (setq callbacks workspace-callbacks)
+            (hello 1 "workspace-owner" 'owner)
+            (setq replies nil)
+            (send 1 request)
+            (should-not replies)
+            (setq callbacks host-callbacks)
+            (send 1 hello)
+            (should (equal "host-owner-required" (plist-get (car replies) :code)))
+            (setq replies nil)
+            (send 1 (list :t "owner-device" :reqId 7 :request bootstrap))
+            (should-not replies)
+            (send 2 (append hello (list :ownerToken (niwa-collaboration--base64url
+                                                    (plist-get host :owner-token)))))
+            (should (seq-some (lambda (reply) (eq t (plist-get reply :ownerDevices))) replies))
+            (setq replies nil recipients nil)
+            (send 2 '(:t "owner-device" :reqId 9 :request (:action "state" :code "no secrets")))
+            (should (eq :json-false (plist-get (car replies) :ok)))
+            (should-not calls)
+            (setq replies nil recipients nil)
+            (send 2 request)
+            (let ((deadline (+ (float-time) 5)))
+              (while (and (not replies) (< (float-time) deadline))
+                (accept-process-output nil 0.05)))
+            (should (equal '(2) recipients))
+            (should (equal 8 (plist-get (car replies) :reqId)))
+            (should (eq t (plist-get (car replies) :ok)))
+            (should (equal body (json-serialize (plist-get (car replies) :result))))
+            (should (= 1 (length calls)))
+            (should (string-prefix-p "POST /v1/owner/device HTTP/1.1\r\n" (car calls)))
+            (setq replies nil recipients nil)
+            (send 2 (list :t "owner-device" :reqId 10 :request bootstrap))
+            (let ((deadline (+ (float-time) 5)))
+              (while (and (not replies) (< (float-time) deadline))
+                (accept-process-output nil 0.05)))
+            (should (= 2 (length calls)))
+            (should (equal '(2) recipients))
+            (should (equal 10 (plist-get (car replies) :reqId)))
+            (should (eq :json-false (plist-get (car replies) :ok)))
+            (should (string-match-p "fresh code" (plist-get (car replies) :message))))
+        (niwa-collaboration-host-stop)
+        (mapc #'delete-process connections)
+        (delete-process gateway)))))
+
 (niwa-deftest niwa-collaboration-host/owner-notices
   (:doc "the host owner sees and can act on grouped notices from both workspaces")
   (niwa-collaboration-lobby-test--with-relay

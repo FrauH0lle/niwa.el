@@ -5,6 +5,10 @@
    in the row, their popover a mere wrapper, and Progress is a plain list. */
 .sheet-close,.lobby-more,.task-fold,.section-count { display:none; }
 .lobby-facts,.lobby-row-menu { display:contents; color:inherit; }
+#owner-device-content { display:grid; gap:8px; }
+.owner-device-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+#owner-device-content code { overflow-wrap:anywhere; }
+#owner-device-content textarea { display:block; width:100%; }
 @media (min-width:641px) {
   #activity > summary { pointer-events:none; cursor:default; }
   #session-box #activity > summary::after { content:none; }

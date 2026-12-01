@@ -1247,6 +1247,8 @@ async function main() {
                'lobby-title', 'lobby-new', 'lobby-refresh',
                'lobby-clone-action', 'lobby-clone', 'clone-project', 'clone-project-form', 'clone-project-url',
                'clone-project-submit', 'clone-project-status',
+               'owner-devices', 'owner-device-panel', 'owner-device-status', 'owner-device-content',
+               'owner-device-refresh', 'owner-device-close',
                'lobby-tabs', 'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
                'lobby-sessions', 'lobby-artifacts', 'lobby-store-list', 'lobby-store-empty',
                'store-button', 'store-sheet', 'store-list', 'store-empty',
@@ -1455,6 +1457,7 @@ async function main() {
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-files.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-store.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-lobby.js', 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-owner-device.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-nav.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-editing.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-presence.js', 'utf8'), context);
