@@ -803,7 +803,18 @@ stays the job's for cleanup either way."
             (niwa-session-publication--job-phase job) 'head)
       (setf (niwa-session-publication--job-waiting-p job) t)
       (niwa-session-durability-commit-publication-head-async
-       session head (apply-partially #'niwa-session-publication--job-result job 'adopt)))))
+       session head
+       (lambda (success error)
+         (if (and (eq 'niwa-session-durability-prelude-failed (car-safe error))
+                  (eq 'mismatch (plist-get (nth (length operations) (cadr error))
+                                           :status)))
+             ;; The deadline lapsed while the generation was written, as in
+             ;; `niwa-session-publication--commit-marker-publication'.  The
+             ;; generation is complete; the `head' phase commits it once more
+             ;; from a fresh clock, without riders, and still fails closed on a
+             ;; foreign holder or a lapsed held window.
+             (niwa-session-publication--job-result job 'head t nil)
+           (niwa-session-publication--job-result job 'adopt success error)))))))
 
 (defun niwa-session-publication--project-staged-sidecar (session marker checkpoint)
   "Refresh the staged sidecar MARKER of SESSION through its checkpoint owner.

@@ -176,6 +176,14 @@ protocol, extraction directory, or generic resolver cache is needed.
 
 ## Decision history
 
+- **The asynchronous job dropped the lapsed-deadline recommit (2026-12-01).**
+  The warm-local publication job carried the generation as its head commit's
+  prelude but treated a lapsed `before-time` as a definitive failure. In a live
+  session with about 20 retained agents and a lagging event loop, an automatic
+  checkpoint failed that way and became pending publication, blocking every
+  tool in the session tree. The job now commits the completed generation's head
+  again from a fresh reading, as the synchronous publisher already did.
+
 - **Two more read-coalescing sites, and the limit of caller batching
   (2026-11-14).** Counting programs per user-level memory operation on the
   real carrier found no dominant site: starting a memory pass took about 97

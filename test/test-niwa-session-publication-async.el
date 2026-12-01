@@ -11,6 +11,7 @@
 (require 'niwa-agent-control)
 (require 'niwa-session-checkpoint)
 (require 'niwa-session-collection)
+(require 'niwa-session-control-fs)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
 (require 'niwa-transport)
@@ -2148,6 +2149,83 @@ QUEUED adds a second completion while the first job is unresolved."
                       (error-message-string (cadar acknowledgements))))
        (should (eq 'user-error (car (cadar acknowledgements))))
        (should-not (niwa-session-publication-busy-p session))))))
+
+(defun test-niwa-publication-async--lapsed-head (thief)
+  "Lapse the head commit's deadline once while its generation is written.
+The first program proving `before-time' receives a deadline the target clock
+already passed, as when the program waited for a busy transport for longer
+than the commit's lease window.  With THIEF another client then holds the
+publishing generation.  Return (ACKNOWLEDGEMENTS LAPSES HEAD-BEFORE)."
+  (let (result)
+    (test-niwa-publication-async--fixture
+     (lambda (session buffer)
+       (let* ((directory (niwa-session-save-path session))
+              (head (plist-get (niwa-session-publication-read directory) :head))
+              (run (symbol-function 'niwa-session-control-fs-run-program-async))
+              (lapses 0) acknowledgements)
+         (cl-letf (((symbol-function 'niwa-session-control-fs-run-program-async)
+                    (lambda (operations &rest rest)
+                      (when (and (zerop lapses)
+                                 (assq 'before-time
+                                       (mapcar (lambda (op) (cons (plist-get op :op) op))
+                                               operations)))
+                        (cl-incf lapses)
+                        (setq operations
+                              (mapcar (lambda (op)
+                                        (if (eq 'before-time (plist-get op :op))
+                                            (plist-put (copy-sequence op) :content "1")
+                                          op))
+                                      operations))
+                        (when thief
+                          (let* ((lease (niwa-session-lease session))
+                                 (niwa-session-durability--client-id
+                                  (make-string 64 ?b)))
+                            (niwa-session-durability--write-plist
+                             (niwa-session-durability-record-generation-path
+                              (niwa-session-durability--lease-path directory)
+                              (plist-get lease :generation))
+                             (niwa-session-durability-lease-record
+                              "*thief*" (plist-get lease :generation) 'publishing
+                              (plist-get lease :publication-head) nil
+                              (plist-get lease :renewed-at))))))
+                      (apply run operations rest))))
+           ;; Retained like an automatic checkpoint's frozen work.
+           (niwa-session-publication-submit
+            session
+            (lambda ()
+              (test-niwa-publication-async--transcript-artifacts
+               session buffer "segment-9.chat.org" "lapsed transcript"))
+            (lambda (ok error) (push (list ok error) acknowledgements))
+            nil t)
+           (test-niwa-publication-async--wait (lambda () acknowledgements)))
+         (setq result (list acknowledgements lapses head))
+         (if thief
+             (progn
+               (should (equal head (plist-get (niwa-session-publication-read directory)
+                                              :head)))
+               ;; Foreign authority keeps the frozen work for explicit recovery.
+               (should (niwa-session-pending-publication session))
+               (niwa-session-publication-clear-transient session))
+           (should-not (niwa-session-pending-publication session))
+           (should-not (equal head (plist-get (niwa-session-publication-read directory)
+                                              :head)))
+           (should (niwa-session-artifacts-artifact-present-p
+                    session "segment-9.chat.org" t))
+           (should (eq 'active (plist-get (niwa-session-lease session) :status)))))))
+    result))
+
+(niwa-deftest niwa-session-publication--job-generation/lapsed-deadline (:quiet t)
+  ,test
+  (test)
+  :doc "a deadline lapsed while the generation was written commits its head afresh"
+  (pcase-let ((`(,acks ,lapses ,_) (test-niwa-publication-async--lapsed-head nil)))
+    (should (= 1 lapses))
+    (should (equal '((t nil)) acks)))
+  :doc "a foreign holder after the lapse still refuses the head commit"
+  (pcase-let ((`(,acks ,lapses ,_) (test-niwa-publication-async--lapsed-head t)))
+    (should (= 1 lapses))
+    (should (= 1 (length acks)))
+    (should-not (caar acks))))
 
 (provide 'test-niwa-session-publication-async)
 ;;; test-niwa-session-publication-async.el ends here
