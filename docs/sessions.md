@@ -1759,9 +1759,13 @@ admission until `niwa-session-publication-retry` succeeds or the
 user explicitly runs
 `niwa-session-publication-abandon`.  Mutation admission runs that retry itself
 for retained batches without a job or manual recovery, at most once a minute,
-so tools in the session tree recover from a transient failure instead of
-refusing until someone intervenes; the retry reproves the lease, and a
-foreign holder still refuses.  Once the compare-and-set
+never nested in a running retry and not while the transport is busy, so tools
+in the session tree recover from a transient failure instead of refusing
+until someone intervenes.  It first requires the execution target's bound
+incarnation; the retry reproves the lease, and a foreign holder still
+refuses.  A recovery cancelled by quit keeps its batches but is uncertain:
+automatic replay waits until the target head still equals the session's own,
+and any other head is left to explicit recovery.  Once the compare-and-set
 succeeds, the transaction is durable even if the final `publishing` to
 `active` lease normalization fails: the client fails closed with visible lease
 loss, consumes the transaction sources, and does not create recovery or

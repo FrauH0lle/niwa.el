@@ -989,6 +989,36 @@ prevent observing target identity."
             readiness)
         (error (niwa-execution-target-probe target t sandbox-mode))))))
 
+(defun niwa-session-artifacts--probe-target-incarnation (target)
+  "Refresh TARGET's incarnation observation unless a change is already seen.
+Signal when a remote TARGET is not ready."
+  (unless (niwa-execution-target-incarnation-changed-p target)
+    (if (niwa-execution-target-remote-p target)
+        (let ((readiness
+               (or (niwa-session-artifacts--observe-target-incarnation
+                    ;; Reuse connection readiness without changing its
+                    ;; confinement requirement at every identity fence.
+                    target (or (plist-get (niwa-execution-target-readiness target)
+                                          :sandbox-mode)
+                               'off))
+                   (niwa-execution-target-readiness target))))
+          (unless (or (eq 'ready (plist-get readiness :status))
+                      (eq 'sandbox-unavailable (plist-get readiness :reason)))
+            (user-error "Execution target is not ready: %s"
+                        (or (plist-get readiness :error)
+                            (plist-get readiness :reason)
+                            "probe failed"))))
+      (niwa-execution-target-refresh-incarnation target))))
+
+(defun niwa-session-artifacts-target-incarnation-unchanged-p (session)
+  "Return non-nil when SESSION's execution target is its bound incarnation.
+Probe as the mutation fence does, without fencing or publishing a
+replacement, so automatic recovery never replays work onto a replaced target."
+  (let ((target (niwa-session-execution-target session)))
+    (or (null target)
+        (progn (niwa-session-artifacts--probe-target-incarnation target)
+               (not (niwa-execution-target-incarnation-changed-p target))))))
+
 (defun niwa-session-artifacts-check-target-incarnation
     (session buffer)
   "Fence and publish a replacement execution target for SESSION.
@@ -1009,23 +1039,7 @@ every durable mutation boundary; unchanged targets take no durability I/O."
           (niwa-session-control-transfer-register-root-buffer
            session buffer)))
       (when-let* ((target (niwa-session-execution-target session)))
-        (unless (niwa-execution-target-incarnation-changed-p target)
-          (if (niwa-execution-target-remote-p target)
-              (let ((readiness
-                     (or (niwa-session-artifacts--observe-target-incarnation
-                          ;; Reuse connection readiness without changing its
-                          ;; confinement requirement at every identity fence.
-                          target (or (plist-get (niwa-execution-target-readiness target)
-                                                :sandbox-mode)
-                                     'off))
-                         (niwa-execution-target-readiness target))))
-                (unless (or (eq 'ready (plist-get readiness :status))
-                            (eq 'sandbox-unavailable (plist-get readiness :reason)))
-                  (user-error "Execution target is not ready: %s"
-                              (or (plist-get readiness :error)
-                                  (plist-get readiness :reason)
-                                  "probe failed"))))
-            (niwa-execution-target-refresh-incarnation target)))
+        (niwa-session-artifacts--probe-target-incarnation target)
         (when (niwa-execution-target-incarnation-changed-p target)
           (let ((root-buffer
                  (niwa-session-persistence-root-buffer-for-session

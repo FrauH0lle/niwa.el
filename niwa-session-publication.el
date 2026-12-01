@@ -2506,33 +2506,39 @@ as the reservation that opens a publication does."
                        (setf (niwa-session-pending-publication session) nil)
                        ;; The reservation that just ran proved ownership.
                        (niwa-session-publication--drain session batches t)) token)))
-          (error
-           (unless (niwa-session-pending-publication session)
-             (let* ((committed-p
-                     (not (equal publication-before
-                                 (niwa-session-publication session))))
-                    (recovery
-                     (cl-remove-if-not
-                      #'niwa-session-publication--batch-live-p
-                      (delete-dups
-                       (append
-                        (niwa-session-publication-uncommitted-batches session)
-                        (unless committed-p batches)
-                        (niwa-session-publication-queue session))))))
-               (setf (niwa-session-publication-uncommitted-batches session)
-                     nil
-                     (niwa-session-publication-queue session) nil)
-               (when committed-p
-                 (niwa-session-publication--delete-batches batches))
-               (when recovery
-                 (niwa-session-publication--record-pending
-                  session recovery err))))
-           ;; A changed captured head proves the marker CAS committed.  Its local
-           ;; sources are terminal even when final lease normalization failed.
-           (when (and (not (equal publication-before
-                                  (niwa-session-publication session)))
-                      (not (niwa-session-pending-publication session)))
-             (setf (niwa-session-publication-uncommitted-batches session) nil))
+          ((error quit)
+           ;; A second quit must not interrupt retaining the frozen work.
+           (let ((inhibit-quit t))
+             (unless (niwa-session-pending-publication session)
+               (let* ((committed-p
+                       (not (equal publication-before
+                                   (niwa-session-publication session))))
+                      (recovery
+                       (cl-remove-if-not
+			#'niwa-session-publication--batch-live-p
+			(delete-dups
+			 (append
+                          (niwa-session-publication-uncommitted-batches session)
+                          (unless committed-p batches)
+                          (niwa-session-publication-queue session))))))
+		 (setf (niwa-session-publication-uncommitted-batches session)
+                       nil
+                       (niwa-session-publication-queue session) nil)
+		 (when committed-p
+                   (niwa-session-publication--delete-batches batches))
+		 (when recovery
+                   (niwa-session-publication--record-pending
+                    session recovery err))))
+             ;; A cancelled head commit may have landed: reconcile before replay.
+             (when-let* (((eq 'quit (car err)))
+			 (pending (niwa-session-pending-publication session)))
+               (plist-put pending :uncertain t))
+             ;; A changed captured head proves the marker CAS committed.  Its local
+             ;; sources are terminal even when final lease normalization failed.
+             (when (and (not (equal publication-before
+                                    (niwa-session-publication session)))
+			(not (niwa-session-pending-publication session)))
+               (setf (niwa-session-publication-uncommitted-batches session) nil)))
            (signal (car err) (cdr err))))
         (plist-get outcome :result))
     (niwa-session-checkpoint-release-proofs session)))
@@ -2684,30 +2690,57 @@ SCOPE captures diagnostic ownership before publication work starts."
 (defconst niwa-session-publication--auto-retry-seconds 60
   "Least interval between automatic retries of one pending publication.")
 
+(defvar niwa-session-publication--auto-retries
+  (make-hash-table :test #'eq :weakness 'key)
+  "Session to (STARTED-AT . RUNNING) of its last automatic publication retry.
+Kept apart from the pending record, which a failed retry replaces.")
+
+(declare-function niwa-session-artifacts-target-incarnation-unchanged-p
+                  "niwa-session-artifacts" (session))
+
+(defun niwa-session-publication--replay-safe-p (session pending)
+  "Return non-nil when SESSION may replay PENDING without reconciling first.
+A cancelled recovery is uncertain: its head commit may have landed.  Replay
+then waits for the target head to still equal SESSION's own; any other head
+is left to explicit recovery."
+  (or (not (plist-get pending :uncertain))
+      (equal (niwa-session-durability-publication-head
+              (niwa-session-save-path session))
+             (plist-get (niwa-session-publication session) :head))))
+
 (defun niwa-session-publication-retry-pending (session)
   "Retry SESSION's retained publication on its own; non-nil when none remains.
 Mutation admission calls this so that one failed publication, such as a lease
 deadline that lapsed under load, does not refuse every tool in the session
 tree until someone runs `niwa-session-publication-retry'.  Only retained
-batches qualify, with no job, accepted work or manual recovery, and at most
-once per `niwa-session-publication--auto-retry-seconds'.  The retry reproves
-the lease, so a foreign holder still refuses; its failure is left to the
-caller's refusal, since recording the pending publication already warned."
-  (let ((pending (niwa-session-pending-publication session))
-        (now (float-time)))
+batches qualify, with no job, accepted work, manual recovery or busy
+transport, at most once per `niwa-session-publication--auto-retry-seconds'
+and never nested in a retry already running.  The target must still be the
+bound incarnation and an uncertain head must reconcile first.  The retry
+reproves the lease, so a foreign holder still refuses; its failure is left
+to the caller's refusal, since recording the pending publication warned."
+  (let* ((pending (niwa-session-pending-publication session))
+         (now (float-time))
+         (claim (gethash session niwa-session-publication--auto-retries)))
     (when (and pending
                (plist-get pending :batches)
                (not (plist-get pending :manual-recovery))
+               (not (cdr claim))
+               (> (- now (or (car claim) 0))
+                  niwa-session-publication--auto-retry-seconds)
                (not (niwa-session-publication-busy-p session))
                (not (niwa-session-publication-active-p session))
-               (> (- now (or (plist-get pending :auto-retried-at) 0))
-                  niwa-session-publication--auto-retry-seconds))
-      (condition-case nil
-          (niwa-session-publication-retry session)
-        (error nil))
-      ;; A retry that fails after its reservation records a fresh plist.
-      (when-let* ((still (niwa-session-pending-publication session)))
-        (plist-put still :auto-retried-at now)))
+               (not (niwa-transport-busy-p (niwa-session-save-path session))))
+      ;; Claimed before the first call that can yield to the event loop.
+      (puthash session (cons now t) niwa-session-publication--auto-retries)
+      (unwind-protect
+          (condition-case nil
+              (when (and (niwa-session-artifacts-target-incarnation-unchanged-p
+                          session)
+                         (niwa-session-publication--replay-safe-p session pending))
+                (niwa-session-publication-retry session))
+            (error nil))
+        (puthash session (cons now nil) niwa-session-publication--auto-retries)))
     (null (niwa-session-pending-publication session))))
 
 (cl-defun niwa-session-publication-abandon (&optional session &aux scope)
