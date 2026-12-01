@@ -27,7 +27,8 @@ investigations, and reports.
 
 Each `.el` file also describes its purpose in its `;;; Commentary:` block.
 
-Before working in `relay/`, `shared-editing/` or `remote-artifact/`, read
+Before working in `gateway/`, `relay/`, `shared-editing/` or `remote-artifact/`, read
+[gateway/AGENTS.md](gateway/AGENTS.md),
 [relay/AGENTS.md](relay/AGENTS.md),
 [shared-editing/AGENTS.md](shared-editing/AGENTS.md) or
 [remote-artifact/AGENTS.md](remote-artifact/AGENTS.md), respectively, for

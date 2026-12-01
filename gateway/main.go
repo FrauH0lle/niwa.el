@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type config struct {
+	Inbox        string   `json:"inbox"`
+	PollInterval string   `json:"poll_interval"`
+	Repositories []string `json:"repositories"`
+	TokenFile    string   `json:"token_file"`
+}
+
+var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
+
+func readConfig(path string) (config, time.Duration, error) {
+	var c config
+	f, err := os.Open(path)
+	if err != nil {
+		return c, 0, errors.New("cannot open config file")
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if dec.Decode(&c) != nil || dec.Decode(new(any)) != io.EOF {
+		return c, 0, errors.New("invalid gateway config JSON")
+	}
+	interval, err := time.ParseDuration(c.PollInterval)
+	if err != nil || interval <= 0 {
+		return c, 0, errors.New("poll_interval must be a positive duration such as 30s")
+	}
+	if !filepath.IsAbs(c.Inbox) || !filepath.IsAbs(c.TokenFile) || len(c.Repositories) == 0 {
+		return c, 0, errors.New("provide absolute inbox and token_file paths and at least one repository")
+	}
+	seen := make(map[string]bool)
+	for _, repo := range c.Repositories {
+		key := strings.ToLower(repo)
+		if !repoName.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") || seen[key] {
+			return c, 0, errors.New("repositories must be distinct OWNER/NAME pairs")
+		}
+		seen[key] = true
+	}
+	return c, interval, nil
+}
+
+func readToken(path string) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("cannot open token file")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("token file must be a regular file")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return "", errors.New("token file must not grant group or other permissions; use chmod 600")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	token := strings.TrimSpace(string(data))
+	if err != nil || len(data) > 4096 || token == "" {
+		return "", errors.New("cannot read a nonempty token from token file")
+	}
+	return token, nil
+}
+
+func openGateway(path string, makeSource func(string) source, now func() time.Time) (*gateway, error) {
+	c, interval, err := readConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	token, err := readToken(c.TokenFile)
+	if err != nil {
+		return nil, err
+	}
+	g := &gateway{
+		inbox: c.Inbox, repos: c.Repositories, interval: interval, now: now,
+		heartbeat: heartbeat{
+			Version: "0.1.0", SupportedSchemas: []int{schema}, StartedAt: now().UTC(),
+			PollInterval: interval.String(), Repositories: make(map[string]repoStatus),
+		},
+	}
+	encoded, _ := json.Marshal(token)
+	g.credential = encoded[1 : len(encoded)-1]
+	if g.containsCredential(c.Repositories) {
+		return nil, errors.New("repository configuration contains credential material")
+	}
+	for _, repo := range c.Repositories {
+		g.heartbeat.Repositories[repo] = repoStatus{}
+	}
+	for _, dir := range []string{"tmp", "new", "cur", ".gateway"} {
+		if err := os.MkdirAll(filepath.Join(c.Inbox, dir), 0700); err != nil {
+			return nil, errors.New("cannot create inbox directories")
+		}
+	}
+	g.source = makeSource(token)
+	return g, nil
+}
+
+// unavailableSource keeps the core runnable until a repository adapter is wired in.
+type unavailableSource struct{}
+
+var errSourceUnavailable = errors.New("source unavailable")
+
+func (unavailableSource) Poll(context.Context, string, string) (Batch, error) {
+	return Batch{}, errSourceUnavailable
+}
+
+func main() {
+	flags := flag.NewFlagSet("niwa-gateway", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	configPath := flags.String("config", "", "path to the gateway JSON config")
+	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *configPath == "" {
+		if errors.Is(err, flag.ErrHelp) {
+			log.Print("usage: niwa-gateway -config PATH")
+			return
+		}
+		log.Fatal("usage: niwa-gateway -config PATH")
+	}
+	g, err := openGateway(*configPath, func(string) source { return unavailableSource{} }, time.Now)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	for ctx.Err() == nil {
+		if err := g.cycle(ctx); err != nil {
+			log.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(g.interval):
+		}
+	}
+}

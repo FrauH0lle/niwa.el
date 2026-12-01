@@ -46,6 +46,8 @@ dist/
 __pycache__/
 *.py[codz]
 *$py.class
+/gateway/gateway
+/gateway/niwa-gateway
 /relay/niwa-relay
 /relay/relay
 

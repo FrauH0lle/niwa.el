@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "6d0463b3d4b20aa677ba593fc849bd08cf9a75da54529ee89a963f97b4d98aac",
+  "source": "github",
+  "repo": "FrauH0lle/niwa.el",
+  "published_at": "2026-12-01T12:00:00Z",
+  "thread": "github:FrauH0lle/niwa.el/pull/31",
+  "kinds": [
+    "pr_opened"
+  ],
+  "url": "https://github.com/FrauH0lle/niwa.el/pull/31",
+  "author": {
+    "id": 49699333,
+    "login": "dependabot[bot]",
+    "type": "Bot",
+    "association": "CONTRIBUTOR",
+    "edited": false
+  },
+  "mentions": [],
+  "mentions_truncated": false,
+  "snapshot": {
+    "title": "Bump package",
+    "body": "Update dependencies.",
+    "state": "open",
+    "head_sha": "abc123",
+    "base_ref": "master"
+  },
+  "context": {}
+}
