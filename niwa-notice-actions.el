@@ -25,19 +25,21 @@
 (autoload 'niwa-workspace-for-directory "niwa-workspace")
 
 (defvar niwa-notice--handlers nil
-  "Registered owner actions, as an alist of action symbol to handler.")
+  "Registered owner actions as (ACTION FUNCTION AVAILABLE) entries.")
 
-(defun niwa-notice-register-action (action function)
-  "Register FUNCTION for the owner ACTION `start', `dismiss' or `release'.
+(defun niwa-notice-register-action (action function &optional available)
+  "Register FUNCTION for the owner ACTION.
 FUNCTION takes the stored notice and cause, with `default-directory' bound
 to the notice's workspace.  Signal `user-error' when the action is refused.
 A `start' handler may return the newly created session's live data buffer
 to present it in the requesting viewer or Emacs.
 A cause advertises ACTION with the corresponding keyword in its `:action'
-plist, which can also carry handler data and an optional `:session-id'."
-  (unless (memq action '(start dismiss release))
+plist, which can also carry handler data and an optional `:session-id'.
+`start-gptel' shares the `:start' flag but requires explicit selection.
+Optional AVAILABLE is a predicate narrowing where the action appears."
+  (unless (memq action '(start start-gptel dismiss release))
     (error "Unknown notice action: %s" action))
-  (setf (alist-get action niwa-notice--handlers) function))
+  (setf (alist-get action niwa-notice--handlers) (list function available)))
 
 (defun niwa-notice-cause-actions (cause)
   "Return the actions available to an owner for stored CAUSE."
@@ -46,15 +48,17 @@ plist, which can also carry handler data and an optional `:session-id'."
       (cons 'open
             (if (eq (plist-get cause :kind) 'notify)
                 '(clear)
-              (cl-loop for (action . _) in niwa-notice--handlers
-                       when (plist-get data (intern (format ":%s" action)))
+              (cl-loop for (action _ available) in niwa-notice--handlers
+                       when (and (plist-get data (if (eq action 'start-gptel) :start
+                                                   (intern (format ":%s" action))))
+                                 (or (not available) (funcall available)))
                        collect action))))))
 
 (defun niwa-notice-act (action workspace id key open present)
   "Run ACTION on cause KEY in notice ID of WORKSPACE.
 Resolve the exact stored cause before calling a handler.  For `open', call
 OPEN with the notice and cause before marking it seen, and return its value.
-For `start', pass a returned live session buffer to PRESENT and return
+For a start action, pass a returned live session buffer to PRESENT and return
 its value."
   (let* ((notice (cl-find-if (lambda (item)
                                (and (equal workspace (plist-get item :workspace))
@@ -69,8 +73,8 @@ its value."
         ('open (prog1 (funcall open notice cause)
                  (niwa-notice-store-mark-seen workspace id)))
         ('clear (niwa-notice-store-remove-cause workspace key) nil)
-        (_ (let ((result (funcall (alist-get action niwa-notice--handlers) notice cause)))
-             (when (and (eq action 'start) (buffer-live-p result))
+        (_ (let ((result (funcall (car (alist-get action niwa-notice--handlers)) notice cause)))
+             (when (and (memq action '(start start-gptel)) (buffer-live-p result))
                (funcall present result))))))))
 
 (defun niwa-notice-groups (&optional include-seen)
@@ -99,7 +103,8 @@ Host-only suggestions group under nil, without publishing a state path."
         (list-buffer (current-buffer)))
     (insert "  ")
     (insert-text-button
-     (capitalize (symbol-name action)) 'follow-link t
+     (if (eq action 'start-gptel) "Start with gptel" (capitalize (symbol-name action)))
+     'follow-link t
      'action (lambda (_button)
                (niwa-with-diagnostic-errors workspace
                  (niwa-notice-act action workspace id key #'niwa-notice--open-in-emacs

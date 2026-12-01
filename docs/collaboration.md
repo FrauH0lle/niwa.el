@@ -841,6 +841,13 @@ Each wake goes through the device's own lobby, starting it without opening
 an Emacs window if it is still recorded to run. Stopped lobbies stay stopped.
 Run notices use this path instead of sending a second wake from a room.
 
+**Start** on a workspace event suggestion saves a new chat with the
+[read restriction](permissions.md#restricted-child-processes), delivers the
+thread's unassigned entries as untrusted `EVENT` mail for its first request,
+and removes the suggestion. When the host defaults to ACP, **Start** refuses
+and **Start with gptel** offers the configured `niwa-dispatcher-backend` for
+that chat only. Neither action changes the host default.
+
 Link tiers keep their meaning. A view link lists sessions and the
 workspace's [artifacts](#artifact-viewing), and opens artifacts; a full link
 can also open sessions, change artifacts, and use the

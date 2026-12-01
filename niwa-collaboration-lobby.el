@@ -943,7 +943,7 @@ OPEN-LOBBY resolves recorded workspaces for a host-connection action only."
                 (progn
                   (unless (niwa-collaboration--owner lobby peer)
                     (user-error "Only an owner link can act on notices"))
-                  (unless (and (member action '("open" "clear" "start" "dismiss" "release"))
+                  (unless (and (member action '("open" "clear" "start" "start-gptel" "dismiss" "release"))
                                (stringp workspace) (stringp id) (stringp key))
                     (user-error "Invalid notice action"))
                   (let ((link (niwa-notice-act (intern action) workspace id key

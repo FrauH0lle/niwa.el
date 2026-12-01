@@ -94,7 +94,13 @@ restriction in place for every subsequent invocation.
 
 Ordinary sessions retain their existing behavior. The session flag persists
 when saved; lifting it altogether is a separate owner decision available only
-in an interactive session.
+in an interactive session. A session started from an event suggestion offers
+the **Lift read restriction** card after its first turn settles. In Emacs,
+`M-x niwa-dispatcher-request-lift` can request the card again in that chat.
+Only the owner can approve it; neither standing approval nor the automatic
+reviewer can lift the restriction. Approval changes only that saved session,
+whose history still contains untrusted event text. Unattended runs cannot lift
+their restriction.
 
 ### Restricted native tools
 

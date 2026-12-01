@@ -299,6 +299,7 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-collaboration-lobby-restore "niwa-collaboration-lobby")
 
 (autoload 'niwa-notices "niwa-notice-actions" nil t)
+(autoload 'niwa-dispatcher-request-lift "niwa-dispatcher-runs" nil t)
 
 ;; `niwa-compact'
 (declare-function niwa--compact-transform-auto

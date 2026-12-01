@@ -132,7 +132,8 @@ republished after rename; `currentSegment` remains frame metadata.
   checks the admitted owner and resolves the exact stored cause. Its targeted
   reply echoes `reqId` with `ok` and optional `message` or `link`, and a
   success refreshes that peer's notice snapshot. A workspace connection can
-  open notices in its own workspace only.
+  open notices in its own workspace only. `start-gptel` is the explicit
+  gptel choice offered on startable notices when the default engine is ACP.
 - The host link uses a separate ordinary relay room, with no view or full
   admission. Owner `hello` and `host-refresh` receive `host-overview` with
   `host` and `projects: [{id, project, running}]`, followed by `owner-notices`.

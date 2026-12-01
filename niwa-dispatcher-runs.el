@@ -7,12 +7,20 @@
 ;;; Code:
 
 (require 'niwa-agent-control)
+(require 'niwa-chat)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
+(require 'niwa-models)
+(require 'niwa-permission-queue)
+(require 'niwa-read-restriction)
+(require 'niwa-sandbox)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
 (require 'niwa-utilities)
 (require 'niwa-workspace-schedule)
+
+(defvar-local niwa-dispatcher--lift-status nil
+  "Non-nil while waiting for the first suggestion turn or its owner lift card.")
 
 (defun niwa-dispatcher--event-header-line (entry)
   "Render only schema facts from ENTRY, never source prose."
@@ -57,6 +65,96 @@
      (if snapshot
          (niwa--truncate-bytes (json-serialize snapshot) 65536 "\n[Snapshot truncated]")
        ""))))
+
+(defun niwa-dispatcher-start-suggestion (notice cause &optional use-gptel)
+  "Start owner NOTICE's CAUSE in a restricted session, returning its data buffer.
+Only explicit USE-GPTEL consent replaces an unsupported default engine."
+  (let* ((default-directory (plist-get notice :workspace))
+         (thread (plist-get notice :thread))
+         (entries (niwa-dispatcher-suggestion-entries
+                   (niwa-dispatcher-read-record thread) notice cause :start))
+         (backend (default-value 'gptel-backend))
+         (model (default-value 'gptel-model))
+         buffer committed)
+    (when (niwa-engine-external-p backend)
+      (unless use-gptel
+        (user-error "ACP cannot enforce the read restriction; choose Start with gptel"))
+      (setq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend))
+            model (car (gptel-backend-models backend))))
+    (let ((probe (niwa-sandbox-read-restriction-probe default-directory)))
+      (unless (plist-get probe :available)
+        (user-error "Event read restriction unavailable: %s" (plist-get probe :reason))))
+    (unwind-protect
+        (progn
+          (setq buffer (niwa-chat-create-fresh
+                        "Event suggestion" (niwa-workspace-schedule-workspace default-directory)
+                        default-directory '(:source-text-p t)))
+          (with-current-buffer buffer
+            (niwa--ensure-chat-preset buffer)
+            (niwa-model-set-session-provider niwa--session (list :backend backend :model model))
+            (niwa-session-artifacts-save niwa--session buffer nil t)
+            ;; Mail must be durable before the notice is retired; only the winner submits.
+            (dolist (entry entries)
+              (niwa-dispatcher--enqueue-run-event niwa--session thread entry))
+            (niwa-dispatcher--remove-suggestion
+             notice cause :start (mapcar (lambda (entry) (gethash "id" entry)) entries))
+            (setq committed t)
+            (setq niwa-dispatcher--lift-status 'after-turn)
+            (condition-case err
+                (niwa--submit-generated-turn
+                 "Summarize what happened in the attached EVENT mail and identify anything that needs my attention.")
+              (error
+               (setq niwa-dispatcher--lift-status nil)
+               (niwa-diagnostic-message default-directory "First event request could not start: %s"
+                                        (error-message-string err)))))
+          buffer)
+      (unless committed (niwa-chat-discard-buffers buffer)))))
+
+;;;###autoload
+(defun niwa-dispatcher-request-lift ()
+  "Ask the owner whether to lift this chat's interactive read restriction."
+  (interactive)
+  (let ((buffer (or (bound-and-true-p niwa--data-buffer) (current-buffer))))
+    (with-current-buffer buffer
+      (let ((session niwa--session))
+        (unless (and session (eq (niwa-session-root-buffer session) buffer)
+                     (niwa-session-source-text-p session)
+                     (not (niwa-session-source-text-unattended-p session))
+                     (not (niwa-session-audit-session session)))
+          (user-error "This chat has no owner-liftable read restriction"))
+        (when niwa-dispatcher--lift-status
+          (user-error "Wait for the first event turn or answer the pending lift card"))
+        (niwa-session-artifacts-assert-new-mutation-authority session)
+        (setq niwa-dispatcher--lift-status 'pending)
+        (condition-case err
+            (niwa-permission-request
+             (list :kind 'generic :tool-name "Lift read restriction" :owner-only t :origin "/root"
+                   :detail "Allow this session to read host data normally available to Niwa, even though its history contains untrusted event text."
+                   :callback
+                   (lambda (outcome)
+                     (when (buffer-live-p buffer)
+                       (with-current-buffer buffer
+                         (setq niwa-dispatcher--lift-status nil)
+                         (when (and (eq outcome 'allow-once) (eq niwa--session session))
+                           (niwa-session-artifacts-assert-new-mutation-authority session)
+                           (niwa-read-restriction--clear session 'owner-card)
+                           (condition-case failure
+                               (niwa-session-artifacts-save session buffer nil t)
+                             (error
+                              (setf (niwa-session-source-text-p session) t)
+                              (signal (car failure) (cdr failure)))))))))
+             session)
+          (error
+           (setq niwa-dispatcher--lift-status nil)
+           (signal (car err) (cdr err))))))))
+
+(defun niwa-dispatcher--suggestion-turn-settled (_outcome)
+  "Offer the lift card after the first restricted request settles."
+  (when (eq niwa-dispatcher--lift-status 'after-turn)
+    (setq niwa-dispatcher--lift-status nil)
+    (niwa-dispatcher-request-lift)))
+
+(add-hook 'niwa-turn-settled-functions #'niwa-dispatcher--suggestion-turn-settled)
 
 (defun niwa-dispatcher-settle-run (run outcome)
   "Clear the thread's RUN if it still owns the claim, consuming mail on success.

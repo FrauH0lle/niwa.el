@@ -64,6 +64,10 @@
       (user-error "The dispatcher backend key does not resolve; configure its key in host Emacs"))
     backend))
 
+(defun niwa-dispatcher-default-acp-p ()
+  "Return non-nil if the host's default engine cannot start a suggestion."
+  (niwa-engine-external-p (default-value 'gptel-backend)))
+
 (defun niwa-dispatcher--assignment-tool-covered-p (call-name schedule)
   "Return non-nil if CALL-NAME is covered for event SCHEDULE."
   (or (niwa-read-restriction-tool-covered-p call-name)

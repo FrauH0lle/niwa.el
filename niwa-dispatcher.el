@@ -14,15 +14,19 @@
 (require 'time-date)
 
 ;; `niwa-dispatcher-support'
+(declare-function niwa-dispatcher-default-acp-p "niwa-dispatcher-support" ())
 (declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
+(autoload 'niwa-dispatcher-default-acp-p "niwa-dispatcher-support")
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
 
 ;; `niwa-dispatcher-runs'
+(declare-function niwa-dispatcher-start-suggestion "niwa-dispatcher-runs" (notice cause &optional use-gptel))
 (declare-function niwa-dispatcher-start-runs "niwa-dispatcher-runs" (assignments))
+(autoload 'niwa-dispatcher-start-suggestion "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
 ;; `niwa-notice-actions'
-(declare-function niwa-notice-register-action "niwa-notice-actions" (action function))
+(declare-function niwa-notice-register-action "niwa-notice-actions" (action function &optional available))
 
 ;; `niwa-notice-store'
 (declare-function niwa-notice-store-add "niwa-notice-store"
@@ -111,6 +115,7 @@ Use Customize or `setopt' to change this after startup."
   "Name of the host's gptel API-key backend for event assignments.
 Nil disables event approval and launch.  Register the backend first, then
 set this with Customize or `setopt'.  Subscription logins are not supported.
+When ACP is the default, Start with gptel uses this backend for the new chat.
 Keep the key in host auth-source or another path hidden from restricted runs."
   :type '(choice (const :tag "Not configured" nil) string)
   :set (lambda (symbol value)
@@ -570,9 +575,20 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
                                 (plist-get current :pending-close-causes)))))
      t lock)))
 
-(defun niwa-dispatcher-dismiss-suggestion (notice cause)
-  "Dismiss the unassigned entries represented by owner NOTICE and CAUSE.
-Reject a stale action rather than dismissing the replacement suggestion."
+(defun niwa-dispatcher-suggestion-entries (record notice cause action)
+  "Return RECORD's unassigned entries if NOTICE and CAUSE still offer ACTION."
+  (let* ((current (plist-get record :routing-notice))
+         (spec (plist-get current :spec)))
+    (unless (and (plist-get (nth 3 spec) action)
+                 (equal (car spec) (plist-get notice :workspace))
+                 (equal (plist-get current :key) (plist-get cause :key))
+                 (plist-get record :unassigned))
+      (user-error "Suggestion is no longer available"))
+    (plist-get record :unassigned)))
+
+(defun niwa-dispatcher--remove-suggestion (notice cause action &optional expected-ids)
+  "Consume NOTICE's CAUSE for ACTION if it still represents EXPECTED-IDS.
+When EXPECTED-IDS is nil, consume all current unassigned entries."
   (let* ((thread (plist-get notice :thread))
          (directory (niwa-dispatcher-directory)))
     (unless (and directory (stringp thread))
@@ -584,17 +600,25 @@ Reject a stale action rather than dismissing the replacement suggestion."
               (niwa-dispatcher--commit-record
                thread
                (lambda (record)
-                 (let* ((current (plist-get record :routing-notice))
-                        (spec (plist-get current :spec)))
-                   (unless (and (plist-get (nth 3 spec) :dismiss)
-                                (equal (car spec) (plist-get notice :workspace))
-                                (equal (plist-get current :key) (plist-get cause :key))
-                                (plist-get record :unassigned))
-                     (user-error "Suggestion is no longer available"))
-                   (setq record (niwa-dispatcher--consume-entries record (plist-get record :unassigned)))
+                 (let ((entries (niwa-dispatcher-suggestion-entries record notice cause action)))
+                   (when (and expected-ids
+                              (not (equal expected-ids (mapcar (lambda (entry) (gethash "id" entry)) entries))))
+                     (user-error "The suggestion changed during setup; start it again"))
+                   (setq record (niwa-dispatcher--consume-entries record entries))
                    (niwa-dispatcher--set-routing-notice (plist-put record :unassigned nil) nil nil)))
                nil lock)))
-         (niwa-dispatcher--clear-closed-causes saved lock))))))
+         ;; A committed Start must still open its saved session if notice removal fails.
+         (if (eq action :start)
+             (condition-case err
+                 (niwa-dispatcher--clear-closed-causes saved lock)
+               (error (niwa-diagnostic-message (plist-get notice :workspace)
+                                               "Event notice cleanup failed: %s"
+                                               (error-message-string err))))
+           (niwa-dispatcher--clear-closed-causes saved lock)))))))
+
+(defun niwa-dispatcher-dismiss-suggestion (notice cause)
+  "Dismiss the unassigned entries represented by owner NOTICE and CAUSE."
+  (niwa-dispatcher--remove-suggestion notice cause :dismiss))
 
 (defun niwa-dispatcher--age-record (record cutoff now)
   "Age RECORD's receipts at NOW using the pre-drain CUTOFF, if known."
@@ -902,6 +926,10 @@ Reject a stale action rather than dismissing the replacement suggestion."
   (cancel-function-timers #'niwa-dispatcher-scan))
 
 (with-eval-after-load 'niwa-notice-actions
+  (niwa-notice-register-action 'start #'niwa-dispatcher-start-suggestion)
+  (niwa-notice-register-action 'start-gptel
+                               (lambda (notice cause) (niwa-dispatcher-start-suggestion notice cause t))
+                               #'niwa-dispatcher-default-acp-p)
   (niwa-notice-register-action 'dismiss #'niwa-dispatcher-dismiss-suggestion))
 
 (provide 'niwa-dispatcher)

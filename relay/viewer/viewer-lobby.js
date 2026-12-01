@@ -347,7 +347,8 @@
       const format = groups.length && scheduleFormat(timeZone);
       noticeHeading.textContent = format ? `Needs you · ${timeZone}` : 'Needs you';
       const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
-        ['clear', 'Clear'], ['start', 'Start'], ['dismiss', 'Dismiss'], ['release', 'Release']]);
+        ['clear', 'Clear'], ['start', 'Start'], ['start-gptel', 'Start with gptel'],
+        ['dismiss', 'Dismiss'], ['release', 'Release']]);
       noticeGroups.replaceChildren(...groups.map(({workspace, workspaceKey: key, notices}) => {
         const group = el('div');
         group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
