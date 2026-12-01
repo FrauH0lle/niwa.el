@@ -21,6 +21,7 @@
 (require 'niwa-pending-inputs)
 (require 'niwa-permission-review)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-durability)
 (require 'niwa-tools)
 (require 'niwa-transcript)
 (require 'niwa-transcript-restore)
@@ -162,6 +163,14 @@ the reported mailbox record.  Both transcript writers use the same block."
           (niwa-model-set-session-provider
            session (list :backend backend :model 'event-mail-test) buffer)
           (niwa-session-artifacts-save session buffer)
+          (let* ((directory (niwa-session-save-path session))
+                 (head (niwa-session-durability-publication-head directory)))
+            (should head)
+            (should-error
+             (niwa-agent-control-enqueue-event session "github" "thread" "entry" nil "Event"))
+            (should (equal head (niwa-session-durability-publication-head directory)))
+            (should-not (niwa-agent-control-context-mailbox session)))
+          (setf (niwa-session-source-text-p session) t)
           (should-error
            (niwa-agent-control-enqueue-event
             session "github" "github:owner/repo/pull/31" "entry-too-big" nil
@@ -227,7 +236,16 @@ the reported mailbox record.  Both transcript writers use the same block."
                 (insert transcript)
                 (niwa-view-mailbox-decorate (point-min) (point-max))
                 (should (string-search "External event: untrusted source text" (buffer-string)))
-                (should (string-search "octocat" (buffer-string)))))))
+                (should (string-search "octocat" (buffer-string)))))
+            (let ((unread (niwa-agent-control-enqueue-event
+                           session "github" "thread" "entry-after-lift" nil "Undelivered event"))
+                  (data (list :messages [])))
+              (setf (niwa-session-source-text-p session) nil)
+              (niwa-tools--handle-message-inject
+               (gptel-make-fsm :info (list :buffer buffer :backend backend :data data)))
+              (should (equal [] (plist-get data :messages)))
+              (should (equal (list unread) (niwa-agent-control-context-mailbox session)))
+              (should-not (string-search "Undelivered event" (buffer-string))))))
       (when (buffer-live-p buffer)
         (test-niwa-session-persistence--release-and-kill buffer session))
       (niwa-workspace-clear-registry)

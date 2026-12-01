@@ -590,17 +590,20 @@ opening tag carries `schedule_id`, `scheduled_at`, `fired_at` and, when late,
 like the records above, and its wake mark is likewise runtime-only. Only the
 root owns wake-ups; a child agent asks the root to schedule one.
 
-Code can queue an external inbox entry in a saved gptel session before its
-first turn with `niwa-agent-control-enqueue-event`. This durable `EVENT` mail
-does not start a turn. In the next request it follows the actual prompt as a
-separate mailbox block marked untrusted, with source, thread, entry ID and
-author facts. The mailbox accepts up to 4 KiB of provenance text and 64 KiB of
-snapshot text, measured in UTF-8. Provenance cannot contain duplicate or
-unknown fields. Markup from the entry is escaped. In the transcript, the
-external event notice expands to show the provenance and snapshot, not a user
-turn. Delivery uses the same receipt-based deduplication as other mail.
-Claude Code/ACP sessions reject new `EVENT` mail and leave restored `EVENT`
-mail queued without delivering or acknowledging it.
+Code can queue an external inbox entry in a live, saved session with the
+[source-text restriction](permissions.md#restricted-child-processes) on
+either engine before its first turn with `niwa-agent-control-enqueue-event`.
+This durable `EVENT` mail does not start a turn. It follows the actual prompt
+as a separate mailbox block marked untrusted, with source, thread, entry ID
+and author facts. Claude Code/ACP carries it in the first prompt of the turn,
+never in hook context. The mailbox accepts up to 4 KiB of provenance text
+and 64 KiB of snapshot text, measured in UTF-8. Provenance cannot contain
+duplicate or unknown fields. Markup from the entry is escaped. In the
+transcript, the external event notice expands to show the provenance and
+snapshot, not a user turn. Delivery uses the same receipt-based deduplication
+as other mail. Both engines reject new `EVENT` mail before writing if the
+restriction is off. If the owner lifts the restriction before delivery,
+the `EVENT` mail stays queued and is not acknowledged.
 
 ## Review and verify commands
 

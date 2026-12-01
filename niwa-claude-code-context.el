@@ -339,6 +339,7 @@ context, and include complete mail without the hook limit.  Observations that
 changed since the native conversation last received them join tool-boundary
 batches and, when PROMPT-P is `start', the turn's first prompt; a
 continuation prompt leaves them to its pending delivery or the next boundary.
+EVENT mail is only eligible for the turn's first prompt.
 EXTRA is an optional plist of further typed `:entries' and their `:commits'."
   (let* ((info (niwa-engine-info owner))
          (pending (plist-get info :niwa-claude-context-pending)))
@@ -375,7 +376,8 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                 (or steering
                                     (not (niwa-claude-code-context-hook-fits-p body)))))
                  (messages (and context (niwa-tools--mailbox-new-messages
-                                         context (plist-get info :buffer) 'EVENT)))
+                                         context (plist-get info :buffer)
+                                         (not (eq prompt-p 'start)))))
                  selected)
             (while (and messages
                         (let ((block (concat (niwa-tools--message-delivery-block (car messages)) "\n")))

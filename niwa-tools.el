@@ -691,14 +691,16 @@ their normal user-visible communication blocks."
                       '(EVENT EXECUTION MAIL MONITOR MONITOR_TERMINAL RESULT USER WAKE_UP))
             (niwa-agent-control-message-receipt message))))
 
-(defun niwa-tools--mailbox-new-messages (context buffer &optional excluded-type)
+(defun niwa-tools--mailbox-new-messages (context buffer &optional skip-event)
   "Return CONTEXT's FIFO mail not already represented in BUFFER.
 Restored durable mail can overlap a receiving transcript that committed before
 its mailbox projection.  Consume that overlap by identity, not payload text.
-Skip mail of EXCLUDED-TYPE before deduplicating, leaving it queued."
+Leave EVENT mail queued unless CONTEXT is a restricted root session and
+SKIP-EVENT is nil, even if a receipt already exists."
   (let ((messages (niwa-agent-control-context-mailbox context)))
-    (when excluded-type
-      (setq messages (cl-remove excluded-type messages
+    (unless (and (not skip-event) (niwa-session-p context)
+                 (niwa-session-source-text-p context))
+      (setq messages (cl-remove 'EVENT messages
                                 :key (lambda (msg) (plist-get msg :type)))))
     (if (not (and messages (buffer-live-p buffer)))
         messages

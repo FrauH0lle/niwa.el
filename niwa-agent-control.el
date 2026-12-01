@@ -25,9 +25,7 @@
   (require 'niwa-agents))
 
 ;; `gptel'
-(defvar gptel-backend)
 (declare-function gptel-backend-name "ext:gptel" (backend))
-(declare-function gptel-backend-p "ext:gptel-request" (backend))
 
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-fenced-p
@@ -144,9 +142,7 @@
 (autoload 'niwa-context-summary-generate "niwa-context-summary")
 
 ;; `niwa-engine'
-(declare-function niwa-engine-external-p "niwa-engine" (backend))
 (declare-function niwa-engine-info "niwa-engine" (owner))
-(autoload 'niwa-engine-external-p "niwa-engine")
 
 ;; `niwa-models'
 (declare-function niwa-model-parse-effort "niwa-models" (value))
@@ -1149,19 +1145,18 @@ together or not at all, so a retry cannot duplicate a partial batch."
     t))
 
 (defun niwa-agent-control-enqueue-event (session source thread entry-id author snapshot)
-  "Queue non-waking external EVENT mail for live, saved gptel SESSION's root.
+  "Queue non-waking external EVENT mail for live, saved, restricted SESSION.
 SOURCE, THREAD and ENTRY-ID identify the inbox entry.  AUTHOR is nil or a
 plist of `:id', `:login', `:type', `:association' and `:edited' facts.
 Provenance text is limited to 4 KiB and SNAPSHOT to 64 KiB, both in UTF-8.
-Return the record after it commits; the caller can then submit the first
-gptel turn."
+Return the record after it commits to the root mailbox; the caller can then
+submit the first turn."
+  (unless (niwa-session-source-text-p session)
+    (error "Event mail requires a source-text restricted session"))
   (unless (niwa-session-save-path session)
     (error "Event mail requires a saved session"))
-  (let* ((buffer (niwa-session-root-buffer session))
-         (backend (and (buffer-live-p buffer) (boundp 'gptel-backend)
-                       (buffer-local-value 'gptel-backend buffer))))
-    (unless (and backend (gptel-backend-p backend) (not (niwa-engine-external-p backend)))
-      (error "Event mail requires a live gptel session")))
+  (unless (buffer-live-p (niwa-session-root-buffer session))
+    (error "Event mail requires a live session"))
   (let ((meta (list :source source :thread thread :entry-id entry-id :author author)))
     (unless (niwa-agent-persistence-event-p meta snapshot)
       (error "Invalid event mail provenance or snapshot"))
