@@ -1559,12 +1559,14 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
            (visible (plist-get policy :roots))
            (opaque (plist-get policy :opaque-roots))
            (denials (plist-get policy :denials))
+           (checkout (plist-get policy :checkout))
            (workdir (niwa-read-restriction--path workdir))
            (marker (make-temp-name "NIWA_SANDBOX_STARTED_"))
            missing masks mounts sealed)
-      (unless (and (niwa-read-restriction--under-p workdir root)
-                   (not (niwa-read-restriction--under-p workdir state)))
-        (error "Restricted Bash requires a working directory within its workspace"))
+      (unless (or (and checkout (niwa-read-restriction--under-p workdir checkout))
+                  (and (niwa-read-restriction--under-p workdir root)
+                       (not (niwa-read-restriction--under-p workdir state))))
+        (error "Restricted Bash requires a working directory in its workspace or private checkout"))
       ;; The read-only workspace mount must already have a state mask mountpoint.
       (unless (file-directory-p state) (make-directory state))
       (setq missing (cl-remove-if #'file-exists-p (append denials opaque)))
@@ -1579,7 +1581,8 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
       (dolist (path (sort (delete-dups (append visible opaque nil))
                           (lambda (a b) (< (length a) (length b)))))
         (cond
-         ((not (member path opaque)) (push (list "--ro-bind" path path) mounts))
+         ((not (member path opaque))
+          (push (list (if (equal path checkout) "--bind" "--ro-bind") path path) mounts))
          ((niwa-sandbox--restricted-visible-p path visible (remove path opaque))
           (push (list "--tmpfs" path) mounts)
           (push (list "--remount-ro" path) sealed))))
@@ -1596,6 +1599,9 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
                     (list (plist-get availability :executable))
                     niwa-sandbox--restricted-namespaces
                     (apply #'append (nreverse mounts))
+                    ;; The alternates source must not come from the writable checkout.
+                    (when-let* ((alternates (plist-get policy :checkout-alternates)))
+                      (cons "--ro-bind" alternates))
                     (cl-mapcan
                      (lambda (path)
                        (when-let* ((link (file-symlink-p path))

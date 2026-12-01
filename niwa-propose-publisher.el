@@ -19,6 +19,11 @@
 (defvar url-http-end-of-headers)
 (defvar url-http-response-status)
 
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-retire-owner "niwa-propose-checkout")
+;; `niwa-session-artifacts'
+(autoload 'niwa-session-artifacts-sessions-dir "niwa-session-artifacts")
+
 (defvar niwa-propose-publisher--active (make-hash-table :test #'equal))
 (defvar niwa-propose-publisher--dispatched nil
   "Non-nil once the current write called its transport.")
@@ -347,6 +352,11 @@ from the host's verified upstream store, not from checkout alternates."
   (if (eq (car key) 'assignment)
       (niwa-propose-publisher--assignment-state (niwa-dispatcher-read-record (nth 3 key)) key)
     (niwa-propose-publisher--decode (niwa-propose-publisher--owner-bytes key))))
+
+(defun niwa-propose-publication-unresolved-p (key)
+  "Return non-nil if KEY has an active or unresolved publication."
+  (or (gethash key niwa-propose-publisher--active)
+      (plist-get (niwa-propose-publisher--journal key) :pending)))
 
 (defun niwa-propose-publisher--save (key previous journal)
   "Replace KEY's PREVIOUS journal with JOURNAL using the owning store's CAS."
@@ -781,7 +791,15 @@ See AUTHORIZE in `niwa-propose-publish'.  Without it, recovery only observes.")
 (defun niwa-propose-publisher--recover (key authorize)
   "Reconcile one startup KEY using AUTHORIZE, isolating errors from other keys."
   (condition-case nil
-      (run-hook-with-args 'niwa-propose-recovery-functions key (niwa-propose-reconcile key authorize))
+      (let ((result (niwa-propose-reconcile key authorize)))
+        (run-hook-with-args 'niwa-propose-recovery-functions key result)
+        (when (and (eq (car key) 'session) (not (niwa-propose-publication-unresolved-p key)))
+          (let* ((root (nth 1 key))
+                 (id (nth 2 key))
+                 (sessions (niwa-session-artifacts-sessions-dir (niwa-workspace--create :root root))))
+            (when (and (file-accessible-directory-p sessions)
+                       (not (member id (directory-files sessions nil nil t))))
+              (niwa-propose-checkout-retire-owner root id)))))
     (error (message "Could not reconcile a proposal journal; its state is unchanged."))))
 
 (defun niwa-propose-reconcile-startup ()

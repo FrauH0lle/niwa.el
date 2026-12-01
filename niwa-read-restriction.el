@@ -13,6 +13,10 @@
 (require 'niwa-utilities)
 (require 'niwa-tool-registry)
 
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
+(declare-function niwa-propose-checkout-alternates "niwa-propose-checkout" (source))
+
 ;; `niwa-dispatcher'
 (defvar niwa-dispatcher-inbox-directory)
 
@@ -164,7 +168,8 @@ List every nonstandard config to deny its credentials and broker socket."
 
 (defun niwa-read-restriction-paths (session)
   "Return canonical readable roots and host denials for restricted SESSION.
-:opaque-roots are private state except for explicit :roots below them."
+:opaque-roots are private state except for explicit :roots below them.
+:checkout, when present, is the one writable private checkout."
   (require 'niwa-system)
   (let* ((workspace (niwa-session-workspace session))
          (root (and workspace (niwa-workspace-root workspace)))
@@ -199,6 +204,8 @@ List every nonstandard config to deny its credentials and broker socket."
                                    (mapcar (lambda (name)
                                              (niwa-read-restriction--path (file-name-concat dir name)))
                                            '("shared" "sessions")))))
+         (source (niwa-propose-checkout-session-source session))
+         (checkout (plist-get source :checkout))
          roots)
     (when (or (niwa-read-restriction--private-mount-p root)
               (file-symlink-p state)
@@ -240,7 +247,15 @@ List every nonstandard config to deny its credentials and broker socket."
                                  (niwa-read-restriction--under-p (directory-file-name path) dir))
                                host-state)))
         (push (directory-file-name path) roots)))
+    (when source
+      (dolist (path (list checkout (plist-get source :objects)))
+        (when (or (not (equal (niwa-read-restriction--path path) path))
+                  (niwa-read-restriction--private-mount-p path)
+                  (cl-some (lambda (deny) (niwa-read-restriction--under-p path deny)) denials))
+          (error "Private checkout overlaps denied state"))
+        (push path roots)))
     (list :workspace root :workspace-state state :opaque-roots opaque :denials denials
+          :checkout checkout :checkout-alternates (and source (niwa-propose-checkout-alternates source))
           :roots (cl-remove-if
                   (lambda (path)
                     (cl-some (lambda (deny) (niwa-read-restriction--under-p path deny)) denials))

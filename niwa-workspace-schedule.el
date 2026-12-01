@@ -984,12 +984,12 @@ Emacs fired it."
               (niwa-schedule-format-time (plist-get run :scheduled-at))
               (niwa--duration-label late)))))
 
-(defun niwa-workspace-schedule--fresh-run (workspace name &optional launch)
-  "Create a windowless run in WORKSPACE with unique NAME and LAUNCH policy."
+(defun niwa-workspace-schedule--fresh-run (workspace name &optional launch workdir)
+  "Create a windowless run in WORKSPACE with unique NAME, LAUNCH and WORKDIR."
   (let ((base name) (count 1))
     (while (assoc name (niwa--workspace-sessions workspace))
       (setq name (format "%s (%d)" base (cl-incf count)))))
-  (niwa-chat-create-fresh name workspace (niwa-workspace-root workspace) launch))
+  (niwa-chat-create-fresh name workspace (or workdir (niwa-workspace-root workspace)) launch))
 
 (defun niwa-workspace-schedule--save-fresh-run (schedule &optional provider)
   "Apply SCHEDULE's approved policy and optional resolved PROVIDER, then save."
@@ -1003,6 +1003,11 @@ Emacs fired it."
     (niwa-permission-mode-transition (plist-get policy :permission-mode))
     (niwa-session-artifacts-save session (current-buffer) nil t)))
 
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-prepare "niwa-propose-checkout")
+;; `niwa-tool-propose'
+(defvar niwa-propose-session-source)
+
 (defun niwa-workspace-schedule-launch-event (workspace schedule thread session-id prompt prepare)
   "Start SCHEDULE of WORKSPACE for THREAD in a fresh session with SESSION-ID.
 The dispatcher must already have checked support and durably claimed the run.
@@ -1013,23 +1018,29 @@ submit PROMPT.  Return the data buffer or signal on setup failure."
                     (plist-get (plist-get schedule :policy) :model-provider)))
          (root (niwa-workspace-schedule--root workspace))
          (id (plist-get schedule :id))
-         buffer complete)
+         (event (plist-get schedule :event))
+         source buffer complete)
     (unless (and (plist-get schedule :event) (stringp session-id)
                  (eq (plist-get provider :backend)
                      (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend))))
       (error "Event launch does not use the designated dispatcher backend"))
+    (when (equal "propose" (plist-get event :ceiling))
+      (setq source (niwa-propose-checkout-prepare root thread session-id id)))
     (unwind-protect
         (progn
           (setq buffer (niwa-workspace-schedule--fresh-run
                         workspace (plist-get schedule :name)
-                        (list :session-id session-id :source-text-p t :source-text-unattended-p t)))
+                        (list :session-id session-id :source-text-p t :source-text-unattended-p t)
+                        (plist-get source :checkout)))
           (with-current-buffer buffer
+            (setq-local niwa-propose-session-source source)
             (niwa-workspace-schedule--save-fresh-run schedule provider)
             (funcall prepare niwa--session)
             (setq-local niwa-workspace-schedule-run
                         (list :workspace root :schedule-id id :assignment (cons root id)
                               :thread thread :session-id session-id
-                              :guarded-web (eq t (plist-get (plist-get schedule :event) :guarded-web)))
+                              :guarded-web (eq t (plist-get event :guarded-web))
+                              :proposal-source source)
                         niwa-workspace-schedule--run-active t)
             (niwa--submit-generated-turn
              prompt nil nil nil (list :turn-trigger 'workspace-schedule

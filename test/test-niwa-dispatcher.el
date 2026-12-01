@@ -15,10 +15,13 @@
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-runs)
 (require 'niwa-dispatcher-support)
+(require 'niwa-execution)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
 (require 'niwa-permission-queue)
 (require 'niwa-permission-review)
+(require 'niwa-propose-checkout)
+(require 'niwa-tool-propose)
 (require 'niwa-read-restriction)
 (require 'niwa-sandbox)
 (require 'niwa-session-control-fs)
@@ -119,7 +122,9 @@
     result))
 
 (niwa-deftest niwa-notice-act/start-suggestion
-  (:doc "Start opens a restricted session with unassigned EVENT mail" :quiet t)
+  (:doc "Start opens a restricted session with unassigned EVENT mail" :quiet t
+   :before-each (let ((probe (niwa-sandbox-read-restriction-probe)))
+                  (unless (plist-get probe :available) (ert-skip (plist-get probe :reason)))))
   (let* ((root (make-temp-file "niwa-dispatcher-start-" t))
          (project (file-name-as-directory (file-name-concat root "project")))
          (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
@@ -134,10 +139,19 @@
          (niwa-tool--registry (make-hash-table :test #'equal))
          (gptel-use-curl t)
          (denied (file-name-concat root "denied"))
-         backend buffer request other fallback)
+         backend buffer request other fallback assignment-run)
     (unwind-protect
         (progn
-          (make-directory (file-name-concat project ".git") t)
+          (make-directory project t)
+          (let ((default-directory project))
+            (should (equal 0 (call-process "git" nil nil nil "init" "-b" "main")))
+            (write-region "workspace\n" nil "base.txt" nil 'silent)
+            (should (equal 0 (call-process "git" nil nil nil "add" "base.txt")))
+            (should (equal 0 (call-process "git" nil nil nil "-c" "user.name=Fixture" "-c"
+                                           "user.email=test@example.invalid" "commit" "-m" "Base")))
+            (should (equal 0 (call-process "git" nil nil nil "update-ref" "refs/pull/31/head" "HEAD")))
+            (should (equal 0 (call-process "git" nil nil nil "config" (concat "url." project ".insteadOf")
+                                           "https://github.com/FrauH0lle/niwa.el.git"))))
           (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
           (write-region "denied-content" nil denied nil 'silent)
           (niwa-tools-register)
@@ -177,6 +191,18 @@
               (with-current-buffer buffer
                 (should (niwa-session-source-text-p niwa--session))
                 (should-not (niwa-session-source-text-unattended-p niwa--session))
+                (let* ((checkout (niwa-session-working-directory niwa--session))
+                       (main (file-name-concat project "base.txt"))
+                       (result (niwa-execution-run-one-shot
+                                :session niwa--session :name "suggestion checkout" :timeout 5
+                                :workdir checkout :writable-roots (list checkout)
+                                :command (list "sh" "-c" "echo private >base.txt && ! (echo denied >\"$1\")"
+                                               "test" main))))
+                  (should-not (file-equal-p project checkout))
+                  (should (equal (plist-get niwa-propose-session-source :source-pr) 31))
+                  (should (file-equal-p project (niwa-workspace-root (niwa-session-workspace niwa--session))))
+                  (should (equal 0 (plist-get result :exit-code)))
+                  (should (equal "workspace\n" (with-temp-buffer (insert-file-contents main) (buffer-string)))))
                 (should (string-search "Restricted read boundary"
                                        (niwa-dispatcher-test--call "Read" (list :file_path denied))))
                 (let* ((view niwa--view-buffer)
@@ -214,7 +240,26 @@
               (should (eq (plist-get request :buffer) fallback))
               (should (eq (plist-get request :backend) backend))
               (should (niwa-engine-external-p gptel-backend))
-              (should-not (niwa-notice-store-list project)))))
+              (should-not (niwa-notice-store-list project)))
+            (cl-letf (((symbol-function 'gptel-curl-get-response)
+                       (lambda (fsm) (setq request (gptel-fsm-info fsm)))))
+              (setq assignment-run
+                    (niwa-workspace-schedule-launch-event
+                     (niwa-workspace-schedule-workspace project)
+                     '(:id "s-111111" :name "Propose fixture" :preset niwa-implement
+                       :policy (:model-provider "suggestion-test:suggestion-test-model" :permission-mode full-auto)
+                       :event (:ceiling "propose"))
+                     "github:FrauH0lle/niwa.el/issues/9" "s-c05005" "Prepare a proposal" #'ignore)))
+            (with-current-buffer assignment-run
+              (let* ((run (niwa-workspace-schedule-active-run))
+                     (source (plist-get run :proposal-source)))
+                (should (eq assignment-run (plist-get request :buffer)))
+                (should (equal source niwa-propose-session-source))
+                (should (niwa-session-source-text-unattended-p niwa--session))
+                (should-not (plist-get source :source-pr))
+                (should (file-equal-p (plist-get source :checkout)
+                                      (niwa-session-working-directory niwa--session)))
+                (should (file-readable-p (file-name-concat (plist-get source :checkout) "base.txt")))))))
       (when (buffer-live-p buffer)
         (test-niwa-session-persistence--release-and-kill
          buffer (buffer-local-value 'niwa--session buffer)))
@@ -222,6 +267,9 @@
       (when (buffer-live-p fallback)
         (test-niwa-session-persistence--release-and-kill
          fallback (buffer-local-value 'niwa--session fallback)))
+      (when (buffer-live-p assignment-run)
+        (test-niwa-session-persistence--release-and-kill
+         assignment-run (buffer-local-value 'niwa--session assignment-run)))
       (niwa-workspace-clear-registry)
       (delete-directory root t))))
 
@@ -958,7 +1006,7 @@
       (should (eq (plist-get record :state) 'open))
       (should-not (plist-get record :ended-at))
       (should (equal (niwa-dispatcher-test--ids (plist-get record :unassigned)) '("reopen")))))
-  :doc "ages out an idle thread at 30 days, but not while a run exists"
+  :doc "ages out an idle thread at 30 days only after runs and proposals settle"
   (let* ((thread niwa-dispatcher-test--thread)
          (now (time-convert (date-to-time "2026-12-31T11:59:59Z") 'integer))
          (niwa-schedule-clock (lambda () now)))
@@ -969,7 +1017,19 @@
     (cl-incf now)
     (niwa-dispatcher-scan)
     (should-not (plist-get (niwa-dispatcher-read-record thread) :ended-at))
-    (niwa-dispatcher-update-record thread (lambda (record) (plist-put record :run nil)))
+    (niwa-dispatcher-update-record
+     thread (lambda (record)
+              (plist-put (plist-put record :run nil) :assignments
+                         `(((,(expand-file-name "project") . "s-111111") :proposal (:status pending))))))
+    (niwa-dispatcher-scan)
+    (should-not (plist-get (niwa-dispatcher-read-record thread) :ended-at))
+    (niwa-dispatcher-update-record
+     thread (lambda (record)
+              (plist-put record :assignments
+                         `(((,(expand-file-name "project") . "s-111111") :publication (:pending t))))))
+    (niwa-dispatcher-scan)
+    (should-not (plist-get (niwa-dispatcher-read-record thread) :ended-at))
+    (niwa-dispatcher-update-record thread (lambda (record) (plist-put record :assignments nil)))
     (niwa-dispatcher-scan)
     (should (= (plist-get (niwa-dispatcher-read-record thread) :ended-at) now)))
   :doc "overlapping kinds match a paused assignment, and a replay does not queue twice"

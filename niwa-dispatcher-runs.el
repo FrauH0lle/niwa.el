@@ -13,6 +13,7 @@
 (require 'niwa-models)
 (require 'niwa-notice-store)
 (require 'niwa-permission-queue)
+(require 'niwa-propose-checkout)
 (require 'niwa-read-restriction)
 (require 'niwa-sandbox)
 (require 'niwa-session-artifacts)
@@ -22,6 +23,9 @@
 (require 'niwa-turn)
 (require 'niwa-utilities)
 (require 'niwa-workspace-schedule)
+
+;; `niwa-tool-propose'
+(defvar niwa-propose-session-source)
 
 (defvar-local niwa-dispatcher--lift-status nil
   "Non-nil while waiting for the first suggestion turn or its owner lift card.")
@@ -79,7 +83,7 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
                    (niwa-dispatcher-read-record thread) notice cause :start))
          (backend (default-value 'gptel-backend))
          (model (default-value 'gptel-model))
-         buffer committed)
+         workspace session-id source buffer committed)
     (when (niwa-engine-external-p backend)
       (unless use-gptel
         (user-error "ACP cannot enforce the read restriction; choose Start with gptel"))
@@ -88,12 +92,17 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
     (let ((probe (niwa-sandbox-read-restriction-probe default-directory)))
       (unless (plist-get probe :available)
         (user-error "Event read restriction unavailable: %s" (plist-get probe :reason))))
+    (setq workspace (niwa-workspace-schedule-workspace default-directory)
+          session-id (niwa-session-persistence-allocate-session-id
+                      (niwa-session-artifacts-sessions-dir workspace))
+          source (niwa-propose-checkout-prepare default-directory thread session-id))
     (unwind-protect
         (progn
           (setq buffer (niwa-chat-create-fresh
-                        "Event suggestion" (niwa-workspace-schedule-workspace default-directory)
-                        default-directory '(:source-text-p t)))
+                        "Event suggestion" workspace (plist-get source :checkout)
+                        (list :source-text-p t :session-id session-id)))
           (with-current-buffer buffer
+            (setq-local niwa-propose-session-source source)
             (niwa--ensure-chat-preset buffer)
             (niwa-model-set-session-provider niwa--session (list :backend backend :model model))
             (niwa-session-artifacts-save niwa--session buffer nil t)
@@ -112,7 +121,10 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
                (niwa-diagnostic-message default-directory "First event request could not start: %s"
                                         (error-message-string err)))))
           buffer)
-      (unless committed (niwa-chat-discard-buffers buffer)))))
+      (unless committed
+        (niwa-chat-discard-buffers buffer)
+        (with-demoted-errors "niwa: could not retire unused suggestion checkout: %S"
+          (niwa-propose-checkout-retire default-directory thread session-id))))))
 
 ;;;###autoload
 (defun niwa-dispatcher-request-lift ()
@@ -311,9 +323,10 @@ Return the notice store receipt, or nil if it already accepted KEY."
     (cl-loop for entry in waiting
              minimize (niwa-dispatcher--utc-nanoseconds (gethash "published_at" entry)))))
 
-(defun niwa-dispatcher--claim-run (thread key session-id queued-at started-at)
+(defun niwa-dispatcher--claim-run (thread key session-id queued-at started-at &optional checkout-p)
   "Claim THREAD for KEY and SESSION-ID if still waiting since QUEUED-AT.
-Record STARTED-AT and reserve a host slot before any launch side effects."
+Record STARTED-AT and reserve a host slot before any launch side effects.
+CHECKOUT-P records the assignment's ownership of a private checkout."
   (niwa-session-control-fs-call-with-locks
    (list (niwa-dispatcher-directory))
    (lambda (lock)
@@ -331,13 +344,17 @@ Record STARTED-AT and reserve a host slot before any launch side effects."
                        (not (niwa-dispatcher--thread-held-p record))
                        (niwa-dispatcher--section-runnable-p section started-at)
                        (equal queued-at (niwa-dispatcher--waiting-since section)))
-                  (plist-put record :run
-                             (list :assignment key :session-id session-id :started-at started-at
-                                   :instance niwa-dispatcher--instance
-                                   :entries (mapcar (lambda (entry) (gethash "id" entry))
-                                                    (append (plist-get section :waiting)
-                                                            (plist-get section :context)))
-                                   :state 'starting))
+                  (progn
+                    (when checkout-p
+                      (setf (alist-get key (plist-get record :assignments) nil nil #'equal)
+                            (plist-put section :checkout t)))
+                    (plist-put record :run
+                               (list :assignment key :session-id session-id :started-at started-at
+                                     :instance niwa-dispatcher--instance
+                                     :entries (mapcar (lambda (entry) (gethash "id" entry))
+                                                      (append (plist-get section :waiting)
+                                                              (plist-get section :context)))
+                                     :state 'starting)))
                 record)))
           t lock))))))
 
@@ -345,7 +362,10 @@ Record STARTED-AT and reserve a host slot before any launch side effects."
   "Claim THREAD for KEY waiting since QUEUED-AT and launch SCHEDULE in WORKSPACE."
   (let* ((session-id (niwa-session-persistence-allocate-session-id
                       (niwa-session-artifacts-sessions-dir workspace)))
-         (claimed (niwa-dispatcher--claim-run thread key session-id queued-at (niwa-schedule-now))))
+         (claimed
+          (niwa-dispatcher--claim-run
+           thread key session-id queued-at (niwa-schedule-now)
+           (equal "propose" (plist-get (plist-get schedule :event) :ceiling)))))
     (when (equal session-id (plist-get (plist-get claimed :run) :session-id))
       (let* ((section (cdr (assoc key (plist-get claimed :assignments))))
              (entries (append (plist-get section :waiting) (plist-get section :context)))

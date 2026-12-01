@@ -47,6 +47,15 @@ configured in `niwa-memory-dirs` (including user-wide memory) are readable by
 default, not writable. Memory roots that redirect through symlinks are not
 mounted. Shared notes and other sessions remain hidden.
 
+A propose assignment run or a session started from a suggestion works in a
+private Git checkout under the workspace's hidden state. Only its own checkout
+is writable; the original workspace and borrowed Git objects remain read-only,
+and other checkouts and launch records are hidden. Host Git fetches the source
+PR head (or the default branch for an issue) before the request. The child has
+no network and commits locally with a placeholder identity. Repeated assignment
+runs keep their checkout and its original base so moving upstream commits are not
+mistaken for draft edits. Reuse fetches the current source head separately.
+
 `niwa-read-restriction-system-roots` lists host toolchain paths, and
 `niwa-read-restriction-workspace-roots` accepts owner-approved paths per
 workspace. For an approved project root, `.niwa/` remains hidden except for

@@ -1103,7 +1103,7 @@ through their owners before deletion; failure may retain approved omissions."
                               (niwa-session-persistence--cleanup-reasons assessment))
 			 "saved session data")))
 	(condition-case err
-            (niwa-session-durability-discard-session
+            (when (niwa-session-durability-discard-session
              session
              (lambda ()
                (niwa-session-persistence--discard-identity workspace entry session)
@@ -1122,8 +1122,19 @@ through their owners before deletion; failure may retain approved omissions."
 		 (unless (niwa-session-durability-set-unsettled-mutation session nil)
                    (user-error "Could not acknowledge unresolved mutation")))
                (niwa-session-persistence--discard-identity workspace entry session)))
+              (niwa-session-catalog--retire-owner-checkout workspace directory))
           (error (user-error "Session retained; approved recovery/capture actions may have completed: %s"
                              (error-message-string err))))))))
+
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-retire-owner "niwa-propose-checkout")
+
+(defun niwa-session-catalog--retire-owner-checkout (workspace directory)
+  "Retire WORKSPACE's private checkout after deletion of session DIRECTORY."
+  (with-demoted-errors "niwa: could not retire deleted session checkout: %S"
+    (niwa-propose-checkout-retire-owner (niwa-workspace-root workspace)
+                                       (file-name-nondirectory (directory-file-name directory))))
+  t)
 
 (cl-defun niwa-session-persistence--delete-saved
     (workspace save-path max-age-seconds
@@ -1156,8 +1167,8 @@ Return non-nil only when the directory was deleted."
                 (member (plist-get sidecar :session-id) note-session-ids)
                 (member (file-name-nondirectory (directory-file-name save-path))
                         note-session-ids)))))
-       (niwa-session-durability-delete-abandoned
-        save-path max-age-seconds)))
+       (niwa-session-durability-delete-abandoned save-path max-age-seconds)
+       (niwa-session-catalog--retire-owner-checkout workspace save-path)))
 
 (defun niwa-session-persistence-delete (workspace save-path)
   "Delete WORKSPACE's saved session at SAVE-PATH now.

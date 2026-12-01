@@ -12,6 +12,8 @@
 
 ;; `niwa-propose-checks'
 (autoload 'niwa-propose-workspace-repository "niwa-propose-checks")
+;; `niwa-propose-checkout'
+(autoload 'niwa-propose-checkout-session-source "niwa-propose-checkout")
 ;; `niwa-propose-publisher'
 (autoload 'niwa-propose-build "niwa-propose-publisher")
 (autoload 'niwa-propose-publish "niwa-propose-publisher")
@@ -104,7 +106,7 @@ Optional CHECKOUT discloses excluded changes for a session proposal."
   (let* ((workspace (niwa-session-workspace session))
          (root (and workspace (niwa-workspace-root workspace)))
          (checkout (niwa-session-working-directory session))
-         (source niwa-propose-session-source)
+         (source (or niwa-propose-session-source (niwa-propose-checkout-session-source session)))
          (title (plist-get args :title))
          (body (plist-get args :body)))
     (unless (and root checkout (not (file-remote-p root)) (not (file-remote-p checkout)))
