@@ -1148,8 +1148,9 @@ together or not at all, so a retry cannot duplicate a partial batch."
   "Durably queue non-waking external EVENT mail for saved SESSION's root.
 SOURCE, THREAD and ENTRY-ID identify the inbox entry.  AUTHOR is nil or a
 plist of `:id', `:login', `:type', `:association' and `:edited' facts.
-SNAPSHOT is source text, already bounded to 64 KiB of UTF-8.  Return the
-record after it commits; the caller can then submit the first gptel turn."
+Provenance text is limited to 4 KiB and SNAPSHOT to 64 KiB, both in UTF-8.
+Return the record after it commits; the caller can then submit the first
+gptel turn."
   (unless (niwa-session-save-path session)
     (error "Event mail requires a saved session"))
   (let ((meta (list :source source :thread thread :entry-id entry-id :author author)))

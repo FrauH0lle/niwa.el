@@ -53,23 +53,38 @@
 ;;; Sidecar codec
 
 (defun niwa-agent-persistence-event-p (meta snapshot)
-  "Return non-nil if META and SNAPSHOT are valid external event data."
-  (and (proper-list-p meta)
-       (cl-every (lambda (key)
-                   (let ((value (plist-get meta key)))
-                     (and (stringp value) (not (string-empty-p value)))))
-                 '(:source :thread :entry-id))
-       (let ((author (plist-get meta :author)))
-         (and (proper-list-p author)
-              (cl-evenp (length author))
-              (cl-loop for (key value) on author by #'cddr
-                       always (pcase key
-                                (:id (or (stringp value) (integerp value)))
-                                ((or :login :type :association) (stringp value))
-                                (:edited (booleanp value))))))
-       (stringp snapshot)
-       (<= (length snapshot) 65536)
-       (<= (string-bytes (encode-coding-string snapshot 'utf-8-unix)) 65536)))
+  "Validate META (4 KiB of text) and SNAPSHOT (64 KiB), measured in UTF-8."
+  (let ((remaining 4096))
+    (cl-labels ((fields-p (fields keys)
+                  (let ((count (proper-list-p fields)))
+                    (and count (cl-evenp count) (<= count (* 2 (length keys)))
+                         (cl-loop with seen
+                                  for key in fields by #'cddr
+                                  always (and (memq key keys)
+                                              (not (memq key seen))
+                                              (push key seen))))))
+                (text-p (value)
+                  (and (stringp value) (<= (length value) remaining)
+                       (>= (cl-decf remaining
+                                    (string-bytes (encode-coding-string value 'utf-8-unix)))
+                           0))))
+      (and (fields-p meta '(:source :thread :entry-id :author))
+           (cl-every (lambda (key)
+                       (let ((value (plist-get meta key)))
+                         (and (text-p value) (not (string-empty-p value)))))
+                     '(:source :thread :entry-id))
+           (let ((author (plist-get meta :author)))
+             (and (fields-p author '(:id :login :type :association :edited))
+                  (cl-loop for (key value) on author by #'cddr
+                           always (pcase key
+                                    (:id (or (text-p value)
+                                             (and (integerp value)
+                                                  (<= (- (ash 1 63)) value (1- (ash 1 63))))))
+                                    ((or :login :type :association) (text-p value))
+                                    (:edited (booleanp value))))))
+           (stringp snapshot)
+           (<= (length snapshot) 65536)
+           (<= (string-bytes (encode-coding-string snapshot 'utf-8-unix)) 65536)))))
 
 (defun niwa-agent-persistence-sanitize-mailbox (raw recipient)
   "Return canonical unread records from reverse-order queue RAW for RECIPIENT.

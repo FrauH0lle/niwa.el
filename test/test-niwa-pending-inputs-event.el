@@ -16,6 +16,7 @@
                load-file-name
                byte-compile-current-file))
           "helpers"))
+(require 'niwa-agent-persistence)
 (require 'niwa-chat)
 (require 'niwa-pending-inputs)
 (require 'niwa-permission-review)
@@ -165,6 +166,15 @@ the reported mailbox record.  Both transcript writers use the same block."
            (niwa-agent-control-enqueue-event
             session "github" "github:owner/repo/pull/31" "entry-too-big" nil
             (make-string 32769 #xe9)))
+          (dolist (provenance
+                   (list (list (make-string 2049 #xe9) "entry" nil)
+                         (list "thread" (make-string 4097 ?x) nil)
+                         (list (make-string 1500 ?t) (make-string 1500 ?e)
+                               (list :login (make-string 1500 ?a)))
+                         (list "thread" "entry" '(:login "a" :login "b"))))
+            (should-error
+             (apply #'niwa-agent-control-enqueue-event
+                    session "github" (append provenance '("")))))
           (should-not (niwa-agent-control-context-mailbox session))
           (niwa-agent-control-enqueue-event
            session "github" "github:owner/repo/pull/31" "entry-31"
@@ -222,6 +232,24 @@ the reported mailbox record.  Both transcript writers use the same block."
         (test-niwa-session-persistence--release-and-kill buffer session))
       (niwa-workspace-clear-registry)
       (delete-directory root t))))
+
+(niwa-deftest niwa-agent-persistence-sanitize-mailbox/event
+  (:doc "restored EVENT mail has bounded and recognized provenance even without a snapshot")
+  (let ((record '(:id "mail" :type EVENT :sender "/root" :recipient "/root"
+                  :payload "" :timestamp 1))
+        (meta '(:source "github" :thread "thread" :entry-id "entry")))
+    (should
+     (niwa-agent-persistence-sanitize-mailbox
+      (list (append record (list :meta (append meta '(:author (:id 123))))))
+      "/root"))
+    (dolist (extra (list (list :author (list :id (ash 1 64)))
+                        (list :author (list :association (make-string 4097 ?x)))
+                        (list :author '(:edited t :edited nil))
+                        (list :unknown (make-string 4097 ?x))))
+      (should-not
+       (niwa-agent-persistence-sanitize-mailbox
+        (list (append record (list :meta (append meta extra))))
+        "/root")))))
 
 (provide 'test-niwa-pending-inputs-event)
 ;;; test-niwa-pending-inputs-event.el ends here

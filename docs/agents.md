@@ -594,10 +594,11 @@ Code can queue an external inbox entry in a saved gptel session before its
 first turn with `niwa-agent-control-enqueue-event`. This durable `EVENT` mail
 does not start a turn. In the next request it follows the actual prompt as a
 separate mailbox block marked untrusted, with source, thread, entry ID and
-author facts. The caller supplies snapshot text of at most 64 KiB in UTF-8;
-markup from the entry is escaped. In the transcript, the external event notice
-expands to show the provenance and snapshot, not a user turn. Delivery uses
-the same receipt-based deduplication as other mail.
+author facts. The mailbox accepts up to 4 KiB of provenance text and 64 KiB of
+snapshot text, measured in UTF-8. Provenance cannot contain duplicate or
+unknown fields. Markup from the entry is escaped. In the transcript, the
+external event notice expands to show the provenance and snapshot, not a user
+turn. Delivery uses the same receipt-based deduplication as other mail.
 
 ## Review and verify commands
 
