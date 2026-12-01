@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 )
 
 type source interface {
@@ -44,9 +45,24 @@ type ledger struct {
 }
 
 type publication struct {
-	Key     string        `json:"key"`
-	Version objectVersion `json:"version"`
-	Entry   entry         `json:"entry"`
+	Key        string        `json:"key"`
+	ObjectKind string        `json:"object_kind"`
+	ObjectID   string        `json:"object_id"`
+	Version    objectVersion `json:"version"`
+	Entry      entry         `json:"entry"`
+}
+
+func objectKey(source, repo, kind, id string) string {
+	return digest([4]string{source, repo, kind, id})
+}
+
+func validObjectIdentity(kind, id string) bool {
+	return kind != "" && id != "" && len(kind) <= 1024 && len(id) <= 1024 &&
+		utf8.ValidString(kind) && utf8.ValidString(id)
+}
+
+func (v objectVersion) id(key string) string {
+	return digest([]any{key, v.Counter, v.Hash})
 }
 
 func digest(v any) string {
@@ -55,9 +71,45 @@ func digest(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func validDigest(s string) bool {
+	if len(s) != 2*sha256.Size {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *gateway) readLedger() (ledger, error) {
+	var stored struct {
+		Objects          map[string]objectVersion `json:"objects"`
+		CommittedThrough *time.Time               `json:"committed_through"`
+	}
+	err := readState(g.statePath("ledger.json"), &stored)
+	if errors.Is(err, os.ErrNotExist) {
+		return ledger{Objects: make(map[string]objectVersion)}, nil
+	}
+	invalid := errors.New("cannot read publication ledger")
+	if err != nil || stored.Objects == nil || stored.CommittedThrough == nil ||
+		(len(stored.Objects) == 0) != stored.CommittedThrough.IsZero() {
+		return ledger{}, invalid
+	}
+	for key, v := range stored.Objects {
+		if !validDigest(key) || v.Counter == 0 || !validDigest(v.Hash) {
+			return ledger{}, invalid
+		}
+	}
+	return ledger{stored.Objects, *stored.CommittedThrough}, nil
+}
+
 func (g *gateway) cycle(ctx context.Context) error {
-	l := ledger{Objects: make(map[string]objectVersion)}
-	err := g.scan(ctx, &l)
+	l, err := g.readLedger()
+	if err == nil {
+		err = g.scan(ctx, &l)
+	}
 	if !l.CommittedThrough.IsZero() {
 		g.heartbeat.CommittedThrough = &l.CommittedThrough
 	}
@@ -68,18 +120,19 @@ func (g *gateway) cycle(ctx context.Context) error {
 }
 
 func (g *gateway) scan(ctx context.Context, l *ledger) error {
-	if err := readState(g.statePath("ledger.json"), l); err != nil || l.Objects == nil {
-		return errors.New("cannot read publication ledger")
-	}
 	var pending []publication
-	if err := readState(g.statePath("pending.json"), &pending); err != nil {
-		return err
-	}
-	if err := g.publish(l, pending); err != nil {
+	if err := readState(g.statePath("pending.json"), &pending); err == nil {
+		if err := g.validatePending(l, pending); err != nil {
+			return err
+		}
+		if err := g.publish(l, pending); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	checkpoints := make(map[string]string)
-	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil || checkpoints == nil {
+	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
 		return errors.New("cannot read scan checkpoints")
 	}
 	failed := false
@@ -156,11 +209,11 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 		return nil, errors.New("source checkpoint contains credential material")
 	}
 	for _, ob := range batch.Observations {
-		if g.containsCredential(ob) {
+		if g.containsCredential(ob) || g.containsCredential([2]string{ob.ObjectKind, ob.ObjectID}) {
 			return nil, errors.New("source observation contains credential material")
 		}
-		key := digest([4]string{"github", repo, ob.ObjectKind, ob.ObjectID})
-		if seen[key] || ob.ObjectKind == "" || ob.ObjectID == "" {
+		key := objectKey("github", repo, ob.ObjectKind, ob.ObjectID)
+		if seen[key] || !validObjectIdentity(ob.ObjectKind, ob.ObjectID) {
 			return nil, errors.New("invalid or duplicate source object")
 		}
 		seen[key] = true
@@ -170,20 +223,54 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 			continue
 		}
 		version := objectVersion{prior.Counter + 1, hash}
-		id := digest([]any{key, version.Counter, hash})
+		if version.Counter == 0 {
+			return nil, errors.New("publication counter exhausted")
+		}
 		ob.Snapshot = ob.Snapshot.bounded()
 		if ob.Mentions == nil {
 			ob.Mentions = []string{}
 		}
-		changes = append(changes, publication{key, version, entry{schema, id, "github", repo, now, ob}})
+		e := entry{schema, version.id(key), "github", repo, now, ob}
+		if err := e.checkLimits(); err != nil {
+			return nil, err
+		}
+		changes = append(changes, publication{key, ob.ObjectKind, ob.ObjectID, version, e})
 	}
 	return changes, nil
 }
 
-func (g *gateway) publish(l *ledger, pending []publication) error {
+func (g *gateway) validatePending(l *ledger, pending []publication) error {
+	invalid := errors.New("invalid staged publication batch")
 	if len(pending) == 0 {
-		return nil
+		return invalid
 	}
+	first := pending[0].Entry
+	if first.PublishedAt.IsZero() || first.PublishedAt.Before(l.CommittedThrough) || !validRepository(first.Repo) {
+		return invalid
+	}
+	seen := make(map[string]bool)
+	for _, change := range pending {
+		e, v := change.Entry, change.Version
+		if e.Schema != schema || e.Source != "github" || e.Repo != first.Repo || !e.PublishedAt.Equal(first.PublishedAt) ||
+			!validObjectIdentity(change.ObjectKind, change.ObjectID) || change.Key != objectKey(e.Source, e.Repo, change.ObjectKind, change.ObjectID) ||
+			seen[change.Key] || v.Counter == 0 || !validDigest(v.Hash) || e.ID != v.id(change.Key) ||
+			e.checkLimits() != nil || g.containsCredential(change) {
+			return invalid
+		}
+		seen[change.Key] = true
+		prior := l.Objects[change.Key]
+		if first.PublishedAt.Equal(l.CommittedThrough) {
+			if prior != v {
+				return invalid
+			}
+		} else if v.Counter != prior.Counter+1 || v.Hash == prior.Hash {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func (g *gateway) publish(l *ledger, pending []publication) error {
 	// Retain the exact batch until the ledger commits, even if a consumer claims it.
 	if at := pending[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
 		for _, change := range pending {
@@ -208,7 +295,10 @@ func (g *gateway) publish(l *ledger, pending []publication) error {
 func readState(path string, dest any) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		// A dangling link is existing state, not permission to start fresh.
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return os.ErrNotExist
+		}
 	}
 	if err != nil || json.Unmarshal(data, dest) != nil {
 		return errors.New("cannot read gateway state")

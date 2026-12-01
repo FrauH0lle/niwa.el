@@ -1,0 +1,7 @@
+{
+  "accepted": ["FrauH0lle/niwa.el", "owner-2/.github", "A/Name_1", "owner/repo-"],
+  "rejected": [
+    "owner/.", "owner/..", "-owner/repo", "owner_2/repo", "owner/", "/repo",
+    "owner/repo/extra", "owner/répo", "owner/repo\n", "https://github.com/owner/repo"
+  ]
+}

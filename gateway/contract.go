@@ -1,12 +1,20 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
 const schema = 1
+
+const (
+	maxEntryBytes   = 512 * 1024
+	maxEntryItems   = 128
+	maxSnapshotText = 64 * 1024
+)
 
 type Observation struct {
 	ObjectKind, ObjectID string   `json:"-"`
@@ -49,8 +57,22 @@ func (s Snapshot) changeHash() string {
 	return digest([]any{s.Title, s.Body, s.State, s.HeadSHA, s.CIConclusion, s.Behind, s.MergeBaseCI, s.CommentBody})
 }
 
+func (s *Snapshot) textFields() []struct {
+	name string
+	text *string
+} {
+	return []struct {
+		name string
+		text *string
+	}{
+		{"state", &s.State}, {"head_sha", &s.HeadSHA}, {"base_ref", &s.BaseRef},
+		{"ci_conclusion", &s.CIConclusion}, {"merge_base", &s.MergeBase}, {"merge_base_ci", &s.MergeBaseCI},
+		{"parent", &s.Parent}, {"title", &s.Title}, {"body", &s.Body}, {"comment_body", &s.CommentBody},
+	}
+}
+
 func (s Snapshot) bounded() Snapshot {
-	remaining := 64 * 1024
+	remaining := maxSnapshotText
 	s.Truncated = nil
 	clip := func(text string) (string, bool) {
 		text = strings.ToValidUTF8(text, "\uFFFD")
@@ -65,14 +87,7 @@ func (s Snapshot) bounded() Snapshot {
 		remaining -= n
 		return text[:n], true
 	}
-	for _, field := range []struct {
-		name string
-		text *string
-	}{
-		{"state", &s.State}, {"head_sha", &s.HeadSHA}, {"base_ref", &s.BaseRef},
-		{"ci_conclusion", &s.CIConclusion}, {"merge_base", &s.MergeBase}, {"merge_base_ci", &s.MergeBaseCI},
-		{"parent", &s.Parent}, {"title", &s.Title}, {"body", &s.Body}, {"comment_body", &s.CommentBody},
-	} {
+	for _, field := range s.textFields() {
 		text, cut := clip(*field.text)
 		*field.text = text
 		if cut {
@@ -82,6 +97,10 @@ func (s Snapshot) bounded() Snapshot {
 	jobs := s.FailingJobs
 	s.FailingJobs = nil
 	for _, job := range jobs {
+		if len(s.FailingJobs) == maxEntryItems {
+			s.Truncated = append(s.Truncated, "failing_jobs")
+			break
+		}
 		text, cut := clip(job)
 		if text != "" {
 			s.FailingJobs = append(s.FailingJobs, text)
@@ -106,6 +125,30 @@ type entry struct {
 	Repo        string    `json:"repo"`
 	PublishedAt time.Time `json:"published_at"`
 	Observation
+}
+
+func (e entry) checkLimits() error {
+	for _, list := range [][]string{e.Kinds, e.Mentions, e.Snapshot.FailingJobs, e.Snapshot.Truncated, e.Context.PendingChecks} {
+		if len(list) > maxEntryItems {
+			return errors.New("inbox entry exceeds collection limit")
+		}
+	}
+	var textBytes int
+	for _, field := range e.Snapshot.textFields() {
+		textBytes += len(*field.text)
+	}
+	for _, job := range e.Snapshot.FailingJobs {
+		textBytes += len(job)
+	}
+	if textBytes > maxSnapshotText {
+		return errors.New("inbox entry exceeds snapshot text limit")
+	}
+	// Count the actual indented JSON and its final newline, including escape expansion.
+	data, err := json.MarshalIndent(e, "", "  ")
+	if err != nil || len(data)+1 > maxEntryBytes {
+		return errors.New("inbox entry exceeds encoded size limit")
+	}
+	return nil
 }
 
 type repoStatus struct {

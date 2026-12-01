@@ -27,7 +27,8 @@ Save `~/.config/niwa-gateway/config.json`. Use absolute paths and replace
 ```
 
 Keep the token outside the inbox in `~/.config/niwa-gateway/token`, mode
-`0600`. The gateway refuses any group or other permissions. It never accepts
+`0600`. The gateway refuses inbox paths (including symlink aliases) for the
+token and any group or other permissions on its file. It never accepts
 a token in the config, on the command line, or from the environment. Keep the
 desktop config, token, and inbox on the restricted-run deny list. These modes
 do not hide the credential from other processes running as your user.
@@ -67,7 +68,10 @@ directories and files. Share the inbox with the consumer under the same UID
 Each schema-1 change is `new/<id>.json`. Consumers treat the ID as opaque
 and deduplicate it separately from the thread key. Source and author text is
 untrusted. `snapshot.truncated` lists the fields clipped to fit the combined
-64 KiB UTF-8 snapshot text budget, measured before JSON escaping.
+64 KiB UTF-8 snapshot text budget, measured before JSON escaping, and marks
+failing job lists clipped to 128 items. Each entry is limited to 512 KiB on
+disk and 128 items per list. An oversized entry rejects that poll rather than
+advancing its checkpoint.
 
 After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's
 absolute inbox path with Customize or `setopt`. One Niwa host consumes the
@@ -88,6 +92,9 @@ commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
 After the ledger commit, replay is no longer needed. Checkpoints advance only
 after a complete cycle; incomplete polls publish no entries for that repo.
+An invalid ledger or staged batch stops polling and is left in place for
+diagnosis. Do not delete these files to clear an error: that can lose change
+history and lead to duplicate entries.
 
 `gateway.json` is atomically replaced after each cycle. Times are UTC;
 `committed_through` is the latest committed publication time, or null before

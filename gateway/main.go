@@ -25,6 +25,10 @@ type config struct {
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
 
+func validRepository(repo string) bool {
+	return repoName.MatchString(repo) && !strings.HasSuffix(repo, "/.") && !strings.HasSuffix(repo, "/..")
+}
+
 func readConfig(path string) (config, time.Duration, error) {
 	var c config
 	f, err := os.Open(path)
@@ -47,12 +51,31 @@ func readConfig(path string) (config, time.Duration, error) {
 	seen := make(map[string]bool)
 	for _, repo := range c.Repositories {
 		key := strings.ToLower(repo)
-		if !repoName.MatchString(repo) || strings.HasSuffix(repo, "/.") || strings.HasSuffix(repo, "/..") || seen[key] {
+		if !validRepository(repo) || seen[key] {
 			return c, 0, errors.New("repositories must be distinct OWNER/NAME pairs")
 		}
 		seen[key] = true
 	}
 	return c, interval, nil
+}
+
+func resolveInbox(path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
+	}
+	// The inbox need not exist yet, but an existing parent can be an alias.
+	parent := filepath.Dir(path)
+	if parent == path {
+		return "", err
+	}
+	resolved, err = resolveInbox(parent)
+	return filepath.Join(resolved, filepath.Base(path)), err
+}
+
+func pathInside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func readToken(path string) (string, error) {
@@ -81,12 +104,27 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 	if err != nil {
 		return nil, err
 	}
-	token, err := readToken(c.TokenFile)
+	inbox, err := resolveInbox(c.Inbox)
+	if err != nil {
+		return nil, errors.New("cannot resolve inbox path")
+	}
+	tokenPath, err := filepath.EvalSymlinks(c.TokenFile)
+	if err != nil {
+		return nil, errors.New("cannot resolve token file path")
+	}
+	tokenParent, err := filepath.EvalSymlinks(filepath.Dir(c.TokenFile))
+	if err != nil {
+		return nil, errors.New("cannot resolve token file directory")
+	}
+	if pathInside(c.Inbox, c.TokenFile) || pathInside(inbox, tokenPath) || pathInside(inbox, tokenParent) {
+		return nil, errors.New("token_file must be outside the inbox, including symlink aliases")
+	}
+	token, err := readToken(tokenPath)
 	if err != nil {
 		return nil, err
 	}
 	g := &gateway{
-		inbox: c.Inbox, repos: c.Repositories, interval: interval, now: now,
+		inbox: inbox, repos: c.Repositories, interval: interval, now: now,
 		heartbeat: heartbeat{
 			Version: "0.1.0", SupportedSchemas: []int{schema}, StartedAt: now().UTC(),
 			PollInterval: interval.String(), Repositories: make(map[string]repoStatus),
@@ -101,7 +139,7 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 		g.heartbeat.Repositories[repo] = repoStatus{}
 	}
 	for _, dir := range []string{"tmp", "new", "cur", ".gateway"} {
-		if err := os.MkdirAll(filepath.Join(c.Inbox, dir), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Join(inbox, dir), 0700); err != nil {
 			return nil, errors.New("cannot create inbox directories")
 		}
 	}
