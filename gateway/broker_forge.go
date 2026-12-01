@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,6 +53,7 @@ type forgeBroker struct {
 	broker    *broker
 	pat       string
 	app       *forgeApp
+	owners    atomic.Pointer[ownerDevices]
 	client    http.Client
 	api       string
 	git       string
@@ -188,6 +190,8 @@ type forgeOperation struct {
 	Fork        string    `json:"fork,omitempty"`
 	Lease       string    `json:"lease,omitempty"`
 	Base        string    `json:"base,omitempty"`
+	Method      string    `json:"method,omitempty"`
+	Author      string    `json:"author,omitempty"`
 }
 
 func (o *forgeOperation) UnmarshalJSON(data []byte) error {
@@ -206,6 +210,8 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		keys = append(keys, "fork", "base", "approved")
 	case forgePush:
 		keys, texts = append(keys, "fork", "lease"), nil
+	case "merge":
+		keys, texts = append(keys, "pull_request", "base", "method", "author"), nil
 	default:
 		return invalid
 	}
@@ -228,6 +234,12 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 }
 
 func (o forgeOperation) valid() bool {
+	if o.Kind == "merge" {
+		return o.Schema == schema && allowanceName.MatchString(o.ID) && validRepository(o.Repository) &&
+			mergeThread(o.Repository, o.PullRequest) == o.Thread && forgeHead.MatchString(o.Head) &&
+			o.Branch == "" && o.PullRequest > 0 && validOwnerRef(o.Base) && ownerAuthor.MatchString(o.Author) &&
+			(o.Method == "merge" || o.Method == "squash" || o.Method == "rebase")
+	}
 	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !validRepository(o.Repository) ||
 		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") ||
 		len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
@@ -279,6 +291,10 @@ func (p forgeRepository) branchAllowed(branch string) bool {
 }
 
 func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.RequestURI == forgeMergeRoute {
+		f.serveMerge(w, r)
+		return
+	}
 	if f.servePush(w, r) {
 		return
 	}
@@ -295,7 +311,7 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var o forgeOperation
-	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || o.Kind == forgePush || !o.valid() {
+	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || (o.Kind != forgeKind && o.Kind != forgeOpen) || !o.valid() {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
 		return
 	}
@@ -340,6 +356,8 @@ func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal strin
 		json.NewEncoder(w).Encode(receipt)
 	case "operation_conflict", "thread_held":
 		modelError(w, 409, refusal, "forge operation conflicts with the operation ledger")
+	case "head_changed":
+		modelError(w, 409, refusal, "pull request head no longer matches the signed head")
 	case "permission_error":
 		modelError(w, 403, refusal, "forge operation not authorized")
 	case "operation_not_found":

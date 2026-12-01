@@ -73,6 +73,8 @@
 (declare-function niwa-dispatcher-settle-run "niwa-dispatcher-runs" (run outcome))
 (autoload 'niwa-dispatcher-settle-run "niwa-dispatcher-runs")
 
+(autoload 'niwa-merge-install-run-tool "niwa-merge")
+
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
 (autoload 'niwa-model-resolve-provider "niwa-models")
@@ -1213,9 +1215,13 @@ submit PROMPT.  Return the data buffer or signal on setup failure."
             (setq-local niwa-workspace-schedule-run
                         (list :workspace root :schedule-id id :assignment (cons root id)
                               :thread thread :session-id session-id
+                              :signed-merge (and (equal "apply" (plist-get event :ceiling))
+                                                 (equal thread (plist-get (plist-get schedule :signed-mandate) :thread)))
                               :guarded-web (eq t (plist-get event :guarded-web))
                               :proposal-source source)
                         niwa-workspace-schedule--run-active t)
+            (when (plist-get niwa-workspace-schedule-run :signed-merge)
+              (niwa-merge-install-run-tool))
             (niwa--submit-generated-turn
              prompt nil nil nil (list :turn-trigger 'workspace-schedule
                                       :workspace-schedule-run niwa-workspace-schedule-run)))

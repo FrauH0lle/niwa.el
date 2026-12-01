@@ -120,7 +120,11 @@ func (f *forgeBroker) serveAppCheck(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("{\"ready\":true}\n"))
 }
 
-func (f *forgeBroker) checkAppReadiness(ctx context.Context, repo, kind string) (err error) {
+func (f *forgeBroker) checkAppReadiness(ctx context.Context, repo, kind string) error {
+	return f.withAppToken(ctx, repo, kind, nil)
+}
+
+func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use func(string) error) (err error) {
 	if f.app == nil {
 		return appUnconfigured
 	}
@@ -198,6 +202,9 @@ func (f *forgeBroker) checkAppReadiness(ctx context.Context, repo, kind string) 
 	}
 	if ctx.Err() != nil {
 		return appUnavailable
+	}
+	if use != nil {
+		return use(minted.Token)
 	}
 	return nil
 }

@@ -979,7 +979,7 @@ OPEN-LOBBY resolves recorded workspaces for a host-connection action only."
                   (unless (niwa-collaboration--owner lobby peer)
                     (user-error "Only an owner link can act on notices"))
                   (unless (and (member action '("open" "clear" "start" "start-acp" "start-gptel" "dismiss" "release"
-                                                "publish" "discard"))
+                                                "publish" "discard" "forge-approve" "forge-reconcile" "forge-close"))
                                (stringp workspace) (stringp id) (stringp key))
                     (user-error "Invalid notice action"))
                   (unless (or open-lobby (equal workspace (plist-get lobby :directory)))

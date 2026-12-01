@@ -69,9 +69,10 @@ type ownerDevices struct {
 	pending   map[string]ownerChallenge
 	removals  map[ownerPair]ownerChallenge
 	approvals map[string]ownerApprovalChallenge
+	forge     *forgeBroker
 }
 
-func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox string, shared []string, heartbeat func() *brokerHeartbeat, now func() time.Time) (func(), error) {
+func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox string, shared []string, heartbeat func() *brokerHeartbeat, now func() time.Time, forge *forgeBroker) (func(), error) {
 	if !mandateIsolated(heartbeat().Isolation) {
 		return nil, errors.New("owner devices require container or separate_user isolation")
 	}
@@ -138,6 +139,10 @@ func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox string, s
 	}
 	publicServer := brokerServer(ctx, d.handler(ownerDeviceRoute))
 	adminServer := brokerServer(ctx, d.handler(ownerDeviceAdmin))
+	d.forge = forge
+	if forge != nil {
+		forge.owners.Store(d)
+	}
 	go publicServer.Serve(carrier)
 	go adminServer.Serve(admin)
 	return func() {

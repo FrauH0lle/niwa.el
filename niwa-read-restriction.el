@@ -324,6 +324,13 @@ Use TOOL to verify the implementation if the caller already resolved it."
   (or (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify" "Propose"
                          "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
                          "ToolCall" "ToolSearch"))
+      (and (equal call-name "Merge") session (niwa-session-source-text-unattended-p session)
+           (buffer-live-p buffer) (fboundp 'niwa-workspace-schedule-active-run)
+           (eq 'niwa-merge--handle (niwa-tool-handler (or tool (niwa-tool-for-call call-name))))
+           (with-current-buffer buffer
+             (let ((run (niwa-workspace-schedule-active-run)))
+               (and (eq session niwa--session) (plist-get run :signed-merge)
+                    (equal (niwa-session-session-id session) (plist-get run :session-id))))))
       (and session (niwa-session-source-text-unattended-p session)
            (niwa-read-restriction-web-tool-p call-name tool)
            (buffer-live-p buffer)

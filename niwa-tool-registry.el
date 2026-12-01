@@ -152,6 +152,7 @@ created as a side effect of registration and handles serialization."
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
     ("Notify" niwa-tool-notify niwa-tool-notify-register)
     ("Propose" niwa-tool-propose niwa-tool-propose-register)
+    ("Merge" niwa-merge niwa-merge-register)
     ("WebFetch" "WebSearch"
      niwa-tool-web-registration niwa-tool-web--register))
   "Built-in tool names followed by their feature and registrar.")

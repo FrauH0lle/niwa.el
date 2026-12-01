@@ -18,12 +18,18 @@ const (
 	forgeDone     = "done"
 	forgeNotDone  = "not_done"
 	forgeUnknown  = "outcome_unknown"
+	forgeWaiting  = "waiting_review"
+	forgeObserved = "observed"
+	forgeIncident = "incident"
+	forgeClosed   = "closed"
 )
 
 type forgeEntry struct {
 	Operation   forgeOperation `json:"operation"`
 	Fingerprint string         `json:"fingerprint"`
 	State       string         `json:"state"`
+	ActualBase  string         `json:"actual_base,omitempty"`
+	Evidence    string         `json:"evidence,omitempty"`
 }
 
 type forgeReceipt struct {
@@ -33,6 +39,7 @@ type forgeReceipt struct {
 	Repository string `json:"repository"`
 	Thread     string `json:"thread"`
 	Outcome    string `json:"outcome"`
+	ActualBase string `json:"actual_base,omitempty"`
 }
 
 func forgeDigest(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
@@ -46,7 +53,11 @@ func (o forgeOperation) ledgerName() string {
 }
 
 func (e forgeEntry) final() bool {
-	return e.State == forgeDone || e.State == forgeNotDone || e.State == forgeUnknown
+	switch e.State {
+	case forgeDone, forgeNotDone, forgeUnknown, forgeWaiting, forgeObserved, forgeIncident, forgeClosed:
+		return true
+	}
+	return false
 }
 
 func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
@@ -55,7 +66,8 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 	}
 	content, _ := json.Marshal(e.Operation)
 	if !e.Operation.valid() || e.Operation.ledgerName() != name || e.Fingerprint != forgeDigest(string(content)) ||
-		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected) {
+		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected &&
+			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
 	}
 	return nil
@@ -67,7 +79,7 @@ func (f *forgeBroker) save(e forgeEntry) error {
 
 func (f *forgeBroker) writeReceipt(e forgeEntry) (forgeReceipt, error) {
 	o := e.Operation
-	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Repository: o.Repository, Thread: o.Thread, Outcome: e.State}
+	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Repository: o.Repository, Thread: o.Thread, Outcome: e.State, ActualBase: e.ActualBase}
 	return r, writeJSONMode(f.receipts, filepath.Join(f.receipts, o.receiptName()), r, 0640)
 }
 
@@ -110,7 +122,7 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 			}
 			prior.State = r.Outcome
 		}
-		held = held || prior.State == forgeUnknown
+		held = held || prior.State == forgeUnknown || prior.State == forgeIncident
 	}
 	return held, nil
 }

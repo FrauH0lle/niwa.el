@@ -314,6 +314,8 @@ Signal a user error on refusal or unavailability."
            (raw (and (proper-list-p request) (equal "submit-sign" (plist-get request :action))
                      (plist-get request :payload)))
            (card (plist-get room :signed-card))
+           (approvals (plist-get room :forge-approvals))
+           (approval (and raw approvals (gethash raw approvals)))
            (reply (lambda (result)
                     (when (and (eq t (plist-get result :ok)) card (equal (car card) raw))
                       (when (eq card (plist-get room :signed-card))
@@ -333,29 +335,50 @@ Signal a user error on refusal or unavailability."
       (cond
        ((not (and socket (niwa-collaboration-host--device-request-p request)))
         (funcall reply (list :ok :json-false :message "Owner device request invalid or gateway not configured.")))
+       (approval
+        (remhash raw approvals)
+        (condition-case err
+            (funcall approval raw (plist-get request :signer) (plist-get request :proof) reply)
+          (user-error (funcall reply (list :ok :json-false :message (error-message-string err))))
+          (error
+           (niwa-diagnostic-warning 'global 'niwa (error-message-string err))
+           (funcall reply (list :ok :json-false :message "Could not start the approved forge operation.")))))
+       ((and raw (equal "approval" (plist-get (ignore-errors (json-parse-string raw :object-type 'plist)) :kind)))
+        (funcall reply (list :ok :json-false :message "This approval is no longer current. Open the notice again.")))
        ((and raw (not (equal (car card) raw))
              (equal "mandate" (ignore-errors (plist-get (json-parse-string raw :object-type 'plist) :kind))))
         (funcall reply (list :ok :json-false :message "This mandate card is no longer current. Offer it again from Standing Jobs.")))
        (t (niwa-collaboration-host--device-fetch socket request reply))))))
 
-(defun niwa-collaboration-host-offer-approval (peer payload &optional reply)
-  "Ask the gateway to prepare PAYLOAD for host owner PEER to review.
-PAYLOAD is the typed mandate or approval without a host ID or challenge.
-Return non-nil if started.  Call optional REPLY with the gateway result."
+(defun niwa-collaboration-host-offer-approval (peer payload &optional reply signed)
+  "Prepare typed approval PAYLOAD for owner PEER, or all host owners if nil.
+Return non-nil if started.  Call optional REPLY with the preparation result.
+Call SIGNED with canonical payload, signer, proof and reply callback; the
+forge consumes the proof at the write, not the device endpoint."
   (when-let* ((room niwa-collaboration-host--room)
-              ((niwa-collaboration--owner room peer))
-              (guest (niwa-collaboration--guest room peer))
+              (peers (seq-filter (lambda (id) (niwa-collaboration--owner room id))
+                                 (if peer (list peer) (hash-table-keys (plist-get room :guests)))))
+              (guests (mapcar (lambda (id) (cons id (niwa-collaboration--guest room id))) peers))
               (socket (niwa-collaboration-host--device-socket)))
     (niwa-collaboration-host--device-fetch
      socket (list :action "prepare-sign" :payload payload)
      (lambda (result)
-       (when (and (eq t (plist-get result :ok))
-                  (eq room niwa-collaboration-host--room)
-                  (eq guest (niwa-collaboration--guest room peer)))
-         (when-let* ((raw (gethash "payload" (plist-get result :result)))
-                     ((stringp raw)))
-           (niwa-collaboration--transport-send
-            (plist-get room :transport) peer (list :t "owner-approval" :payload raw))))
+       (when-let* (((eq t (plist-get result :ok)))
+                   ((eq room niwa-collaboration-host--room))
+                   (raw (gethash "payload" (plist-get result :result)))
+                   ((stringp raw))
+                   (card (if signed (ignore-errors (json-parse-string raw :object-type 'plist)) t))
+                   ((or (not signed)
+                        (and (integerp (plist-get card :expiresAt))
+                             (equal (plist-get card :viewerOrigin) (cdr (niwa-collaboration--relay-origins)))))))
+         (when signed
+           (let ((table (plist-get room :forge-approvals)))
+             (puthash raw signed table)
+             (run-at-time (max 1 (- (plist-get card :expiresAt) (float-time))) nil #'remhash raw table)))
+         (dolist (guest guests)
+           (when (eq (cdr guest) (niwa-collaboration--guest room (car guest)))
+             (niwa-collaboration--transport-send
+              (plist-get room :transport) (car guest) (list :t "owner-approval" :payload raw)))))
        (when reply (funcall reply result))))
     t))
 
@@ -434,7 +457,8 @@ Call SIGNED with the exact canonical payload only after gateway acceptance."
              (link (plist-get (niwa-collaboration--links
                               (cdr origins) id key (plist-get credentials :write-token)
                               (plist-get credentials :owner-token)) :link-owner))
-             (room (append (list :transport nil :guests guests :link-owner link) credentials))
+             (room (append (list :transport nil :guests guests :link-owner link
+                                 :forge-approvals (make-hash-table :test #'equal)) credentials))
              (intent (niwa-collaboration-host--intent-path)))
         (unless (file-exists-p intent) (niwa--write-private-data-file intent t))
         (setf (plist-get room :transport)

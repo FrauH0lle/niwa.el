@@ -38,9 +38,16 @@ A cause advertises ACTION with the corresponding keyword in its `:action'
 plist, which can also carry handler data and an optional `:session-id'.
 `start-acp' and `start-gptel' share the `:start' flag, but are explicit choices.
 Optional AVAILABLE takes the notice and narrows where the action appears."
-  (unless (memq action '(start start-acp start-gptel dismiss release publish discard))
+  (unless (memq action '(start start-acp start-gptel dismiss release publish discard
+                              forge-approve forge-reconcile forge-close))
     (error "Unknown notice action: %s" action))
   (setf (alist-get action niwa-notice--handlers) (list function available)))
+
+(autoload 'niwa-forge-action-approve "niwa-forge-action")
+(autoload 'niwa-forge-action-recover "niwa-forge-action")
+(niwa-notice-register-action 'forge-approve #'niwa-forge-action-approve)
+(niwa-notice-register-action 'forge-reconcile (apply-partially #'niwa-forge-action-recover "reconcile"))
+(niwa-notice-register-action 'forge-close (apply-partially #'niwa-forge-action-recover "close"))
 
 (defun niwa-notice-cause-actions (cause &optional notice)
   "Return the actions available to an owner for CAUSE in NOTICE."
@@ -106,7 +113,8 @@ Host-only suggestions group under nil, without publishing a state path."
             (cl-loop for cause in (plist-get notice :causes)
                      for action = (plist-get cause :action)
                      for local = (plist-get action :workspace-text)
-                     when (or unseen (eq 'proposal (plist-get cause :kind)))
+                     when (or unseen (eq 'proposal (plist-get cause :kind))
+                              (plist-get action :forge-close) (plist-get action :forge-incident))
                      append (cond
                              ((not workspace) (unless (plist-get action :workspace-only) (list cause)))
                              ((plist-get action :host-only) nil)
@@ -135,6 +143,9 @@ Host-only suggestions group under nil, without publishing a state path."
        ('start-acp "Start with Claude Code (scoped API key and budget)")
        ('start-gptel "Start with gptel")
        ('discard "Discard proposal")
+       ('forge-approve "Approve")
+       ('forge-reconcile "Reconcile")
+       ('forge-close "Close without retry")
        (_ (capitalize (symbol-name action))))
      'follow-link t
      'action (lambda (_button)

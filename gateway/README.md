@@ -394,8 +394,9 @@ approval. No merge or dispatch write can be in flight in this slice.
 Preserve `mandate-*.json` in `state_dir`: each atomically stores the latest
 signed version and its pause or revocation state. Never delete these files to
 revoke: a revoked, expired, or superseded version never falls back to an older
-one. A new signed version must increase the version number. This carrier
-does not authorize forge writes; merge and dispatch remain unavailable.
+one. A new signed version must increase the version number. Device-carrier
+submission does not authorize an independent forge write. A merge consumes
+its one-call challenge on the forge socket, with the original signed bytes.
 
 ## Forge broker
 
@@ -543,3 +544,25 @@ the token even when the check fails or the caller disconnects. If the gateway
 dies or loses the mint response before it learns the token, GitHub's one-hour
 expiration is the backstop. The key, JWT and tokens are never returned or
 persisted by the broker. This check grants no merge or dispatch write.
+
+### Merge an approved pull request
+
+Send `POST /v1/forge/merge` on the forge socket with `X-Niwa-Run` naming a
+fresh forge-only grant scoped to the exact repository, PR thread, `merge`
+operation and head SHA. The JSON body contains `schema: 1`, `operation_id`,
+`repository`, `thread`, and the one-call approval's canonical `payload`
+string, `signer` and `proof`. Preparing the signature alone makes no forge
+write. A changed head returns 409 and needs a new request.
+
+The broker verifies the current mandate and device, mints and checks an App
+token for that repository, reads the PR, and persists the intent before it
+sends `PUT /repos/{owner}/{repo}/pulls/{number}/merge` with `sha` and the signed
+method. GitHub enforces branch rules and reviews. The merge API pins the head,
+not the base: the broker checks the base before and after the write and
+records an incident hold, including the actual base, if it no longer matches.
+
+The ledger distinguishes confirmed, observed, not done, waiting for review,
+unknown and incident outcomes. For an unknown outcome, send the same ID,
+repository and thread with `action: "reconcile"` or `action: "close"`, a fresh
+forge grant, and no signature fields. Reconciliation only reads GitHub;
+closing does not retry the merge or erase an incident hold.

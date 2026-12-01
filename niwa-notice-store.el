@@ -126,13 +126,15 @@ Return non-nil if STATE changed."
       (plist-put state :receipts (cons (cons digest now) receipts))
       t)))
 
-(cl-defun niwa-notice-store-add (workspace kind text key &key thread action push run-id replace (dedupe-text t))
+(cl-defun niwa-notice-store-add (workspace kind text key
+                                         &key thread action push run-id replace require-replace (dedupe-text t))
   "Add a cause of KIND with TEXT and idempotency KEY to WORKSPACE.
 Coalesce with the unseen notice for THREAD, if any, and retain ACTION with
 this cause.  PUSH can request delivery only for eligible kinds; `notify'
 can claim at most one push per RUN-ID.  A `proposal' can push independently
 of other causes.  REPLACE removes the previous cause key in the same commit
-and suppresses delivery; it is safe if the previous cause is already absent.
+and suppresses delivery.  With REQUIRE-REPLACE, admit and deliver only if
+the previous cause is present under the same lock.
 Request delivery after committing.
 Return (:id ID :push BOOLEAN) on admission, nil on replay or 24-hour text
 suppression without a THREAD.  Proposals, replacements, and calls with
@@ -147,14 +149,19 @@ DEDUPE-TEXT nil bypass text suppression."
     (niwa-notice-store--call
      file
      (lambda (state lock)
-       (if (member key (plist-get state :keys))
+       (cond
+        ((member key (plist-get state :keys))
            ;; A previous rename can be visible even when its sync failed.
-           (niwa-notice-store--sync file lock)
+         (niwa-notice-store--sync file lock))
+        ((and require-replace
+              (not (niwa-notice-store--drop-causes
+                    state (lambda (_notice cause) (equal replace (plist-get cause :key)))))) nil)
+        (t
          (let ((state (or state (list :workspace workspace)))
                (proposal (eq kind 'proposal))
                (now (niwa-schedule-now)))
            (plist-put state :keys (cons key (plist-get state :keys)))
-           (when replace
+               (when (and replace (not require-replace))
              (niwa-notice-store--drop-causes
               state (lambda (_notice cause) (equal replace (plist-get cause :key)))))
            (when (or thread proposal replace (not dedupe-text) (niwa-notice-store--claim-text state text now))
@@ -166,7 +173,8 @@ DEDUPE-TEXT nil bypass text suppression."
                     (notice (or existing (list :id (secure-hash 'sha256 key) :workspace workspace
                                                :thread thread :pushed nil :causes nil :seen-at nil
                                                :created-at now)))
-                    (eligible (and push (not replace) (not (memq kind '(suggestion summary))) t))
+                    (eligible (and push (or (not replace) require-replace)
+                                   (not (memq kind '(suggestion summary))) t))
                     (run (and (eq kind 'notify) run-id))
                     (send (and eligible (or proposal (not (plist-get notice :pushed)))
                                (not (and run (member run (plist-get state :runs)))))))
@@ -180,7 +188,7 @@ DEDUPE-TEXT nil bypass text suppression."
                                   (cl-position (plist-get cause :kind) niwa-notice-store--kinds))))
                (unless existing (plist-put state :notices (cons notice notices)))
                (setq result (list :id (plist-get notice :id) :push send))))
-           (niwa-notice-store--write file state lock)))))
+         (niwa-notice-store--write file state lock))))))
     (when (plist-get result :push)
       (condition-case err
           (niwa-collaboration-lobby-push-owner-notice)

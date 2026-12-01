@@ -391,7 +391,8 @@
         ['start-acp', 'Start with Claude Code (scoped API key and budget)'],
         ['start-gptel', 'Start with gptel'],
         ['dismiss', 'Dismiss'], ['release', 'Release'],
-        ['publish', 'Publish'], ['discard', 'Discard proposal']]);
+        ['publish', 'Publish'], ['discard', 'Discard proposal'], ['forge-approve', 'Approve'],
+        ['forge-reconcile', 'Reconcile'], ['forge-close', 'Close without retry']]);
       noticeGroups.replaceChildren(...groups.map(({workspace, notices}) => {
         const group = el('div');
         group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
