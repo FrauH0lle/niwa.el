@@ -315,7 +315,7 @@ def main():
         if code:
             print(f'Discovery failed (exit {code}); see {output / "inventory.log"}', file=sys.stderr)
             return code if code > 0 else 1
-        discovered = json.loads((output / 'inventory.json').read_text())
+        discovered = json.loads((output / 'inventory.json').read_text(encoding='utf-8'))
         names = discovered['inventory']
         defining = dict(zip(names, discovered['files']))
     if not args.fresh_files and not replay:
@@ -353,7 +353,7 @@ def main():
         code, seconds = run_logged(worker_command, output / f'{index}.log', worker_env)
         error = None
         try:
-            data = json.loads(results.read_text())
+            data = json.loads(results.read_text(encoding='utf-8'))
             if args.fresh_files:
                 groups[index] = data['inventory']
                 if not groups[index] or len(set(groups[index])) != len(groups[index]):

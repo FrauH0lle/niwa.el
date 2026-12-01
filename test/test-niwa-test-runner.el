@@ -54,7 +54,7 @@
                           (plist-get discovered :files))))))
       (delete-file output)))
 
-  :doc "rejects changed or invalid assignments and retains unexpected failures"
+  :doc "rejects invalid assignments and retains Unicode failure conditions"
   (let* ((process-environment (copy-sequence process-environment))
          (directory (make-temp-file "niwa-test-partition-" t))
          (input (file-name-concat directory "partition.json"))
@@ -62,7 +62,8 @@
     (unwind-protect
         (progn
           (ert-deftest niwa-test-runner--passing-fixture () (should t))
-          (ert-deftest niwa-test-runner--failing-fixture () (should nil))
+          (ert-deftest niwa-test-runner--failing-fixture ()
+            (error "Encoding probe: \u03bb \U0001F427"))
           (setenv "NIWA_TEST_PARTITION" input)
           (setenv "NIWA_TEST_RESULTS" output)
           (let* ((inventory
@@ -86,11 +87,19 @@
             (with-temp-file input
               (insert (json-serialize (list :inventory inventory :tests names))))
             (let* ((stats
-                    (niwa-test-runner-dispatch
-                     (lambda (selector) (ert-run-tests selector #'ignore))))
-                   (data (with-temp-buffer
-                           (insert-file-contents output)
-                           (json-parse-buffer :object-type 'plist :array-type 'list)))
+                    (let ((priorities (coding-system-priority-list))
+                          (coding-system-for-write nil))
+                      (unwind-protect
+                          (cl-letf (((default-value 'buffer-file-coding-system)
+                                     'iso-latin-1-unix))
+                            (set-coding-system-priority 'iso-latin-1)
+                            (niwa-test-runner-dispatch
+                             (lambda (selector) (ert-run-tests selector #'ignore))))
+                        (apply #'set-coding-system-priority priorities))))
+                   (data (let ((coding-system-for-read 'utf-8-unix))
+                           (with-temp-buffer
+                             (insert-file-contents output)
+                             (json-parse-buffer :object-type 'plist :array-type 'list))))
                    (rows (plist-get data :tests)))
               (should (= 2 (length (ert--stats-tests stats))))
               (should (equal (append names nil)
@@ -100,7 +109,7 @@
               (should (equal "ert-test-failed" (plist-get (cadr rows) :status)))
               ;; Only the unexpected result carries its condition for the summary.
               (should-not (plist-member (car rows) :condition))
-              (should (string-match-p "(should nil)"
+              (should (string-match-p (regexp-quote "Encoding probe: \u03bb \U0001F427")
                                       (plist-get (cadr rows) :condition)))
               (should (>= (plist-get data :ert_seconds) 0)))))
       (dolist (name '(niwa-test-runner--passing-fixture

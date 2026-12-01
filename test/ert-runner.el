@@ -44,13 +44,14 @@ NIWA_TEST_FRESH_FILE requests running that file's inventory immediately."
           (mapcar (lambda (test) (symbol-name (ert-test-name test))) tests)))
     (if (and (not input) (not (getenv "NIWA_TEST_FRESH_FILE")))
         (progn
-          (with-temp-file output
-            (insert (json-serialize
-                     (list :inventory (vconcat inventory)
-                           :files (vconcat
-                                   (mapcar (lambda (test)
-                                             (or (ert-test-file-name test) ""))
-                                           tests))))))
+          (let ((coding-system-for-write 'utf-8-unix))
+            (with-temp-file output
+              (insert (json-serialize
+                       (list :inventory (vconcat inventory)
+                             :files (vconcat
+                                     (mapcar (lambda (test)
+                                               (or (ert-test-file-name test) ""))
+                                             tests)))))))
           ;; Returning through ERT, rather than exiting here, lets its batch
           ;; driver remove the native-compilation cache it created.
           (funcall original '(member)))
@@ -83,11 +84,12 @@ NIWA_TEST_FRESH_FILE requests running that file's inventory immediately."
                                    (if (ert-test-result-expected-p test result) t :false))
                              (and condition (list :condition condition)))
                             rows))
-          (with-temp-file output
-            (insert (json-serialize
-                     (list :inventory (vconcat inventory)
-                           :ert_seconds (float-time (time-since start))
-                           :tests (vconcat (nreverse rows))))))
+          (let ((coding-system-for-write 'utf-8-unix))
+            (with-temp-file output
+              (insert (json-serialize
+                       (list :inventory (vconcat inventory)
+                             :ert_seconds (float-time (time-since start))
+                             :tests (vconcat (nreverse rows)))))))
           stats)))))
 
 (when (getenv "NIWA_TEST_RESULTS")
