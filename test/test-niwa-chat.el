@@ -1913,7 +1913,11 @@
                   (should-not (file-writable-p publications))
                   (niwa-test--with-captured-diagnostics diagnostics
                     (niwa-abort buffer))
-                  (should (string-search "Could not auto-save" diagnostics)))
+                  ;; Retaining the failure reports it once; the save does not
+                  ;; warn again about the same cause.
+                  (should (string-search "Critical session publication failed"
+                                         diagnostics))
+                  (should-not (string-search "Could not auto-save" diagnostics)))
               (set-file-modes publications #o700))
             (should niwa-session--save-failed)
             (should (equal head (plist-get

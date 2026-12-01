@@ -124,6 +124,14 @@ Errors are reported and do not stop the queue.")
                    '(taken-over following)))
     (list 'user-error "Session lease taken over")))
 
+(defun niwa-session-publication--refusal (session)
+  "Return the error refusing new asynchronous work for SESSION, or nil.
+Lost authority refuses it, and so does a running recovery; work accepted
+before the recovery's claim still drains in its barrier."
+  (or (niwa-session-publication--takeover-error session)
+      (and (niwa-session-publication-recovering-p session)
+           (list 'niwa-session-publication-pending))))
+
 (defun niwa-session-publication--fail-preparation (session entry err)
   "Decline queued ENTRY for SESSION with ERR, isolating its failure handler."
   (condition-case handler-error
@@ -181,7 +189,7 @@ Errors are reported and do not stop the queue.")
 PREPARATION receives the gate token; FAILURE receives any error it signals.
 Unlike `niwa-session-publication-defer', always queue, even at an idle gate.
 Synchronous saves and teardown drain this accepted work through the barrier."
-  (if-let* ((err (niwa-session-publication--takeover-error session)))
+  (if-let* ((err (niwa-session-publication--refusal session)))
       (niwa-session-publication--fail-preparation session (cons preparation failure) err)
     (setf (niwa-session-publication-preparations session)
           (nconc (niwa-session-publication-preparations session)
@@ -234,7 +242,10 @@ TOKEN authorizes only the preparation currently running for this session."
 
 (defun niwa-session-publication-stopping (session)
   "Stop new asynchronous admissions and drain SESSION before teardown.
-Refuse teardown while frozen publication recovery remains unresolved."
+Refuse teardown while frozen publication recovery remains unresolved or a
+recovery runs: it may yet return pending work, and it holds this stack."
+  (when (niwa-session-publication-recovering-p session)
+    (signal 'niwa-session-publication-pending nil))
   (setf (niwa-session-publication-stopping-p session) t)
   (niwa-session-publication-barrier session)
   (when (niwa-session-pending-publication session)
@@ -282,7 +293,7 @@ which a no-op would otherwise consume.  Every staged batch belongs to the job
 until acknowledgement.  A superseded uncertain job is retired without an
 acknowledgement and calls SUPERSEDED, if non-nil, without arguments to release
 local waits.  Never-launched queued work receives a definitive failure."
-  (if-let* ((err (niwa-session-publication--takeover-error session)))
+  (if-let* ((err (niwa-session-publication--refusal session)))
       (funcall acknowledge nil err)
     (when (niwa-session-publication-stopping-p session)
       (user-error "Session publication is stopping"))
@@ -998,8 +1009,12 @@ cost a process start inside every committing publication."
 Warn once per retained batch and cause: each batch keeps the set of causes
 already reported until it is consumed, so a retry of the same BATCHES that
 fails with any cause seen before reports nothing new, while another cause or
-newly retained work still warns."
-  (let ((reason (error-message-string err)))
+newly retained work still warns.  After control loss nothing is retained:
+`niwa-session-control-transfer-taken-over' discards unpublished work for
+good, so BATCHES are deleted instead."
+  (if (niwa-session-publication--takeover-error session)
+      (niwa-session-publication--delete-batches batches)
+   (let ((reason (error-message-string err)))
     (setf (niwa-session-pending-publication session)
           (list :batches batches
                 :failed-at (format-time-string "%FT%T%z")
@@ -1016,7 +1031,7 @@ newly retained work still warns."
                 "The completed work is retained locally; retry or explicitly "
                 "abandon recovery before starting another turn.")
         reason)
-       :error))))
+       :error)))))
 
 
 (defun niwa-session-publication--current-session ()
@@ -2125,6 +2140,15 @@ another name."
                        (niwa-session-durability-record-bytes
                         manifest)))))))
 
+(defun niwa-session-publication--adopt (session captured checkpoint replacement)
+  "Adopt CAPTURED as SESSION's committed publication.
+Install its CHECKPOINT candidate, or seed REPLACEMENT history.  Repeating an
+interrupted adoption is harmless."
+  (setf (niwa-session-publication session) captured)
+  (cond
+   (checkpoint (niwa-session-checkpoint-install session checkpoint))
+   (replacement (niwa-session-checkpoint-seed session replacement))))
+
 (defun niwa-session-publication--commit-marker-publication
     (session batches marker)
   "Commit retained and current BATCHES for SESSION at sidecar MARKER."
@@ -2187,12 +2211,8 @@ another name."
                          session-dir (list :head head
                                            :sidecar "session.meta.eld"
                                            :artifacts overlaid)))
-                       (adopt
-                        (lambda ()
-                          (setf (niwa-session-publication session) captured)
-                          (cond
-                           (checkpoint (niwa-session-checkpoint-install session checkpoint))
-                           (replacement (niwa-session-checkpoint-seed session replacement)))))
+                       (adopt (apply-partially #'niwa-session-publication--adopt
+                                               session captured checkpoint replacement))
                        (committed nil))
             (when (and checkpoint
                        (not (niwa-session-checkpoint-valid-p session checkpoint)))
@@ -2240,10 +2260,13 @@ another name."
               ('lost
                (user-error "Portable session lease was lost before publication commit"))
               (_
-               ;; Accounting keys on this mark, never on a changed head.
+               (funcall adopt)
+               ;; Accounting keys on this mark, never on a changed head.  It
+               ;; follows adoption: until then the transaction stays
+               ;; recoverable and a retry re-adopts its landed candidate,
+               ;; so no later publication builds on the predecessor head.
                (dolist (batch batches)
                  (plist-put batch :committed head))
-               (funcall adopt)
                ;; A first root turn can run for hours while agents
                ;; checkpoint.  Waiting for root settlement lets those
                ;; superseded transcripts grow unbounded.  Its error reaches
@@ -2703,8 +2726,17 @@ Anything else signals and keeps the batches pending."
         (funcall (cdr (plist-get (nth landed batches) :candidate)))
         (niwa-session-publication--delete-batches (seq-take batches (1+ landed)))
         (setq batches (nthcdr (1+ landed) batches))
-        (setf (niwa-session-pending-publication session)
-              (and batches (plist-put pending :batches batches))))
+        (let ((current (niwa-session-pending-publication session)))
+          (if (and (eq current pending)
+                   (not (niwa-session-publication--takeover-error session)))
+              (setf (niwa-session-pending-publication session)
+                    (and batches (plist-put pending :batches batches)))
+            ;; Control loss or abandonment discarded the rest while this
+            ;; recovery yielded, and that discard is final.
+            (niwa-session-publication--delete-batches batches)
+            (setq batches nil)
+            (when (eq current pending)
+              (setf (niwa-session-pending-publication session) nil)))))
       ;; Cleanup only: the candidate is already consumed.
       (condition-case cleanup
           (niwa-session-collection-schedule session)

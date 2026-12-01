@@ -1128,10 +1128,23 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
         (niwa-session-recovery-refresh session)))
     (require 'niwa-session-publication)
     ;; A running recovery cleared the pending record before draining it.
-    (when (or (niwa-session-publication-recovering-p session)
-              (and (niwa-session-pending-publication session)
-                   (not (niwa-session-publication-retry-pending session))))
+    (when (niwa-session-publication-recovering-p session)
       (signal 'niwa-session-publication-pending nil))
+    (when (niwa-session-pending-publication session)
+      (unless (niwa-session-publication-retry-pending session)
+        (signal 'niwa-session-publication-pending nil))
+      ;; Recovery yielded, and adopting a landed head writes no lease, so
+      ;; the binding it left proves nothing: observe generation, holder,
+      ;; expiry and head afresh.
+      (when (and (niwa-session-save-path session)
+                 (niwa-session-codec-portable-authority-p session))
+        (let ((observation (niwa-session-durability-observe-publication-head
+                            session)))
+          (unless (and (eq 'owned (niwa-session-durability-bind-observed-lease
+                                   session observation))
+                       (equal (plist-get observation :publication-head)
+                              (plist-get (niwa-session-publication session) :head)))
+            (user-error "Portable session lease changed during publication recovery")))))
     (let* ((target (niwa-session-execution-target session))
            (portable-p
             (and target

@@ -2167,26 +2167,29 @@ describes for TOKEN, and nests inside an enclosing synchronous window."
               (setq entered t
                     result (funcall function)))
           (error (setq failure err)))
-      (when (and entered
-                 (not (niwa-session-durability--finish-publication-lease
-                       session))
-                 (not failure))
-        (setq failure
-              '(user-error
-                "Portable session lease was lost during publication")))
-      (setf (niwa-session-publication-active-p session) nil)
-      ;; The pending-release drain lives in the cleanup: a quit or throw
-      ;; out of FUNCTION is not an `error' the condition-case sees, and
-      ;; it must not strand a lease another client already asked for.
-      ;; It runs after the active flag clears, because release defers
-      ;; itself behind that flag.
-      (when (plist-get (niwa-session-lease session) :release-pending)
-        (condition-case err
-            (niwa-session-durability-lease-release
-             (niwa-session-save-path session) session)
-          (error
-           (unless failure
-             (setq failure err))))))
+      ;; A quit inside the finish must not strand the active flag: every
+      ;; later renewal would report the cached binding without target I/O.
+      (unwind-protect
+          (when (and entered
+                     (not (niwa-session-durability--finish-publication-lease
+                           session))
+                     (not failure))
+            (setq failure
+                  '(user-error
+                    "Portable session lease was lost during publication")))
+        (setf (niwa-session-publication-active-p session) nil)
+        ;; The pending-release drain lives in the cleanup: a quit or throw
+        ;; out of FUNCTION is not an `error' the condition-case sees, and
+        ;; it must not strand a lease another client already asked for.
+        ;; It runs after the active flag clears, because release defers
+        ;; itself behind that flag.
+        (when (plist-get (niwa-session-lease session) :release-pending)
+          (condition-case err
+              (niwa-session-durability-lease-release
+               (niwa-session-save-path session) session)
+            (error
+             (unless failure
+               (setq failure err)))))))
     (when failure
       (signal (car failure) (cdr failure)))
     result))
@@ -2844,14 +2847,15 @@ an uncertain commit: nothing is rolled back from a head this has not read."
 (defun niwa-session-durability-observe-publication-head (session)
   "Observe SESSION's authoritative lease head synchronously.
 Return the plist `niwa-session-durability-observe-publication-head-async'
-reports.  The head is read before the clock, so `:owned' cannot outlive the
-record it judges.  The lease binding is not changed."
+reports.  The clock is read before the head: a takeover after the clock
+reading then shows up as a newer head, never as this client's record judged
+by a later clock.  The lease binding is not changed."
   (let* ((remote-file-name-inhibit-cache t)
          (directory (niwa-session-durability--lease-path
                      (or (niwa-session-save-path session)
                          (error "Session has no save path"))))
-         (head (niwa-session-durability-lease-head directory))
-         (now (niwa-session-durability-target-time directory)))
+         (now (niwa-session-durability-target-time directory))
+         (head (niwa-session-durability-lease-head directory)))
     (list :lease head
           :publication-head (plist-get head :publication-head)
           :now now
