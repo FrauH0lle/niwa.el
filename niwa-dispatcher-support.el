@@ -7,6 +7,7 @@
 
 (require 'gptel-request)
 (require 'niwa-engine)
+(require 'niwa-gptel-broker)
 (require 'niwa-structs)
 (require 'seq)
 (require 'subr-x)
@@ -20,9 +21,6 @@
 
 ;; `niwa-claude-code-backend'
 (declare-function niwa-claude-code-pin-model "niwa-claude-code-backend" (model))
-
-;; `gptel'
-(declare-function gptel-openai-oauth-p "ext:gptel-openai-oauth" (backend) t)
 
 ;; `niwa-dispatcher'
 (declare-function niwa-dispatcher--commit-record "niwa-dispatcher" (thread function allow-delete &optional lock))
@@ -87,18 +85,12 @@ This does not enable unattended execution or replace its restriction checks."
   "Return the registered gptel backend NAME or refuse unattended use."
   (let ((backend (and (stringp name) (ignore-errors (gptel-get-backend name)))))
     (unless backend
-      (user-error "No dispatcher backend is registered; set niwa-dispatcher-backend to a registered API-key backend"))
+      (user-error "No dispatcher backend is registered; set niwa-dispatcher-backend to a registered broker backend"))
     (when (niwa-engine-external-p backend)
-      (user-error "The dispatcher backend must use gptel, not ACP; choose an API-key backend"))
-    (when (and (fboundp 'gptel-openai-oauth-p) (gptel-openai-oauth-p backend))
-      (user-error "The dispatcher backend uses a subscription login; choose an API-key backend"))
-    (unless (with-temp-buffer
-              (let ((gptel-backend backend) (inhibit-interaction t))
-                (ignore-errors
-                  (when-let* ((source (gptel-backend-key backend))
-                              (key (gptel--get-api-key source)))
-                    (and (stringp key) (not (string-blank-p key)))))))
-      (user-error "The dispatcher backend key does not resolve; configure its key in host Emacs"))
+      (user-error "The dispatcher backend must use gptel, not ACP; choose a broker backend"))
+    (when (niwa-gptel-broker-oauth-p backend)
+      (user-error "The dispatcher backend uses a subscription login; choose a broker backend"))
+    (niwa-gptel-broker-require-backend backend)
     backend))
 
 (defun niwa-dispatcher-default-acp-p ()

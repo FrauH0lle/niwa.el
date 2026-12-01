@@ -147,11 +147,11 @@ Use Customize or `setopt' to change this after startup."
   :group 'niwa)
 
 (defcustom niwa-dispatcher-backend nil
-  "Name of the host's gptel API-key backend for event assignments.
+  "Name of the host's broker-backed gptel backend for event assignments.
 Nil disables event approval and launch.  Register the backend first, then
 set this with Customize or `setopt'.  Subscription logins are not supported.
-When ACP is the default, Start with gptel uses this backend for the new chat.
-Keep the key in host auth-source or another path hidden from restricted runs."
+Start with gptel uses this backend for the new chat.
+Only Anthropic Messages is supported.  Keep the API key in the gateway."
   :type '(choice (const :tag "Not configured" nil) string)
   :set (lambda (symbol value)
          (when value (niwa-dispatcher-validate-backend value))

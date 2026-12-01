@@ -238,6 +238,13 @@ namespace. All endpoints are loopback fakes or test Unix sockets. The real
 adapter streams a model reply and returns the MCP results; its model grant
 cannot authorize a forge operation, while a host call with a forge grant can.
 
+To exercise the dispatcher through gptel's native curl transport, the real
+gateway and a fake Anthropic upstream (no ACP runtime required), run:
+
+```bash
+python3 test/restricted-acp.broker.py RestrictedAcp.test_dispatcher_gptel
+```
+
 #### Artifact-link acceptance
 
 Changes to artifact links (the origin's artifact room, the `remote-artifact/`

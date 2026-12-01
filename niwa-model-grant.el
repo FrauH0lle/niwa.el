@@ -21,7 +21,7 @@
 (autoload 'niwa-dispatcher--poll-seconds "niwa-dispatcher")
 
 (defcustom niwa-model-grant-limit 2000000
-  "Requested weighted-token limit per root ACP run, subject to the gateway cap."
+  "Requested weighted-token limit per root run, subject to the gateway cap."
   :type 'integer :group 'niwa)
 
 (defconst niwa-model-grant--hour 3600)
@@ -201,8 +201,9 @@ A malformed or unreadable record returns (:state unavailable)."
      nil #o640)))
 
 (defun niwa-model-grant--open (directory key root record process self-test)
-  "Publish RECORD in DIRECTORY for ROOT and return the ACP process scope.
-KEY identifies the replacement slot; PROCESS returns its live ACP process.
+  "Publish RECORD in DIRECTORY for ROOT; return (NONCE . REVOKE).
+KEY identifies the replacement slot.  PROCESS, if supplied, returns the
+live process.
 SELF-TEST grants are never refreshed."
   (when-let* ((revoke (gethash key niwa-model-grant--live))) (funcall revoke))
   (let* ((nonce (niwa-model-grant--nonce))
@@ -221,7 +222,7 @@ SELF-TEST grants are never refreshed."
                     (niwa-model-grant--update-budget root allowance limit))))
           (puthash key revoke niwa-model-grant--live)
           (niwa-model-grant--write path record self-test)
-          (unless self-test
+          (when (and process (not self-test))
             (setq refresh
                   (run-at-time niwa-model-grant--hour niwa-model-grant--hour
                                (lambda ()
@@ -234,18 +235,20 @@ SELF-TEST grants are never refreshed."
                                        (funcall revoke))))))))
           (niwa-model-grant--update-budget root allowance limit)
           (setq opened t)
-          (cons (list (concat "ANTHROPIC_CUSTOM_HEADERS=X-Niwa-Run: " nonce)) revoke))
+          (cons nonce revoke))
       (unless opened (funcall revoke)))))
 
-(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot self-test)
+(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot self-test gptel)
   "Prepare grant launch fields for ROOT's allowance, pinning MODEL.
 SESSION-ID defaults to ROOT's ID.  RUN-KEY is JSON data for display only.
 Reuse SLOT for process replacement; by default each distinct SESSION-ID has
 one slot.  Concurrent helpers on the same session need distinct slots.
 SELF-TEST grants expire quickly and budget only one nonempty request.
-Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
+Return :model, :broker-socket, and :process-scope for `niwa-acp-open'.
+For GPTEL, return :request-scope instead; call it to obtain (NONCE . REVOKE)."
   (when-let* ((state (niwa-model-grant-stop-state root)))
-    (user-error "Claude Code stopped: %s" (niwa-model-grant-stop-reason state)))
+    (user-error "%s stopped: %s" (if gptel "gptel" "Claude Code")
+                (niwa-model-grant-stop-reason state)))
   (let* ((allowance (niwa-session-session-id root))
          (session-id (or session-id allowance))
          (key (cons allowance (or slot session-id)))
@@ -254,11 +257,12 @@ Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
          (broker (niwa-model-grant--broker inbox))
          (routes (and broker (gethash "routes" broker)))
          (route (and (hash-table-p routes) (gethash "model" routes)))
-         (model (niwa-claude-code-pin-model model))
+         (model (if gptel model (niwa-claude-code-pin-model model)))
          ;; The broker lets one admitted stream finish even when it overshoots.
          (limit (if self-test 1 niwa-model-grant-limit)))
     (unless (and (niwa-model-grant--allowance-p allowance)
                  (stringp session-id) (not (string-empty-p session-id))
+                 (stringp model) (not (string-empty-p model))
                  (natnump limit) (<= 1 limit 1000000000000))
       (error "Invalid model grant identity or limit"))
     (unless (and (hash-table-p route) (eq t (gethash "up" route))
@@ -270,9 +274,16 @@ Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
     (let ((record `((schema . 1) (session_id . ,session-id) (allowance . ,allowance)
                     (run_key . ,(or run-key :null)) (routes . ["model"])
                     (model . ,model) (limit . ,limit))))
-      (list :model model :broker-socket (niwa-model-grant--socket broker)
-            :process-scope (lambda (process)
-                             (niwa-model-grant--open directory key root record process self-test))))))
+      (append (list :model model :broker-socket (niwa-model-grant--socket broker))
+              (if gptel
+                  (list :request-scope (lambda ()
+                                         (niwa-model-grant--open directory key root record nil self-test)))
+                (list :process-scope
+                      (lambda (process)
+                        (pcase-let ((`(,nonce . ,revoke)
+                                     (niwa-model-grant--open directory key root record process self-test)))
+                          (cons (list (concat "ANTHROPIC_CUSTOM_HEADERS=X-Niwa-Run: " nonce))
+                                revoke)))))))))
 
 (provide 'niwa-model-grant)
 ;;; niwa-model-grant.el ends here

@@ -16,6 +16,7 @@
 (require 'niwa-dispatcher-proof)
 (require 'niwa-dispatcher-runs)
 (require 'niwa-dispatcher-support)
+(require 'niwa-gptel-broker)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
 (require 'niwa-propose-publisher)
@@ -137,6 +138,7 @@
              (gptel-make-openai "assignment-test" :key "fixture" :models '(assignment-model))
              (niwa-define-preset assignment-test :description "Assignment test" :tools ((:tool "Propose")))
              (cl-letf (((symbol-function 'niwa-dispatcher-proof--current-p) (lambda (_) t))
+                       ((symbol-function 'niwa-gptel-broker-require-backend) #'ignore)
                        ((symbol-function 'gptel-curl-get-response) (lambda (fsm) (push fsm requests))))
                (niwa-workspace-schedule-create
                 workspace (list :id "s-111111" :name "Assignment" :prompt "Handle the event"

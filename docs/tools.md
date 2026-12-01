@@ -1875,20 +1875,32 @@ Before approving an active event assignment, the card checks that the
 workspace is local and the Linux restricted-execution probe passes. Choose
 one of these model routes:
 
-- **gptel:** use a registered API-key backend named by
-  `niwa-dispatcher-backend`. The key must resolve in host Emacs. Keep it in
-  host auth-source or another path denied to restricted runs. OpenAI
-  subscription logins are not supported for event assignments.
+- **gptel:** use the Anthropic Messages broker backend named by
+  `niwa-dispatcher-backend`, configured below.
 - **Claude Code:** use a gateway with a model key in a container or separate
   OS user. Run `M-x niwa-claude-code-restricted-self-test` for the installed
   CLI and adapter and the current gateway route. Each run gets a scoped
   grant and a model budget; the isolated adapter never uses the owner's
   Claude login. Niwa revokes the grant when the turn settles.
 
-If the Claude Code budget is spent, usage cannot be determined, or the host
+If the run's budget is spent, usage cannot be determined, or the host
 spending cap is reached, the dispatcher holds the thread immediately and
 sends one push notice with the reason. It does not retry automatically.
 Releasing the hold starts a new run with a fresh allowance.
+
+Register the gptel backend before setting the option with Customize or `setopt`:
+
+```elisp
+(gptel-make-anthropic "Dispatcher"
+  :host "niwa-broker.invalid" :protocol "http"
+  :key "niwa-broker-placeholder" :stream t)
+(setopt niwa-dispatcher-backend "Dispatcher")
+```
+
+The host must have curl and a reachable gateway model socket. Niwa adds the
+socket and a run grant to gptel's request; the gateway supplies the API key.
+Remove the old dispatcher API key from Emacs. Direct Anthropic endpoints,
+OpenAI API backends and subscription logins are refused for this option.
 
 Use a preset that declares only tools covered by the read policy, including
 discoverable tools and host extras. WebFetch and WebSearch require an explicit

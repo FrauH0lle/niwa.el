@@ -132,6 +132,9 @@ class Upstream(http.server.BaseHTTPRequestHandler):
 
 class RestrictedAcp(unittest.TestCase):
     def setUp(self):
+        if self._testMethodName == "test_dispatcher_gptel":
+            self.start_gateway()
+            return
         if not all(map(shutil.which, ("bwrap", "node", "go"))):
             self.skipTest("needs bubblewrap, Node and Go")
         cli, adapter = (os.getenv("NIWA_TEST_ACP_CLI"), os.getenv("NIWA_TEST_ACP_ADAPTER"))
@@ -146,7 +149,6 @@ class RestrictedAcp(unittest.TestCase):
             self.assertTrue(binary and Path(binary).is_absolute() and Path(binary).is_file()
                             and os.access(binary, os.X_OK), f"checked runtime executable unavailable: {binary}")
         self.cli, self.adapter = Path(cli).resolve(), Path(adapter).resolve()
-        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="niwa-acp-")))
         self.box = ["bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
                     "--clearenv", "--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc"]
         for path in ("/bin", "/sbin", "/lib", "/lib64"):
@@ -157,6 +159,25 @@ class RestrictedAcp(unittest.TestCase):
         probe = subprocess.run(self.box + ["--", "/usr/bin/true"], capture_output=True)
         if probe.returncode:
             self.skipTest(f"bubblewrap unavailable: {probe.stderr.decode().strip()}")
+        self.start_gateway()
+        self.box += ["--chdir", "/state", "--tmpfs", "/tmp",
+                     "--ro-bind", self.socket, "/broker.sock",
+                     "--ro-bind", self.cli, "/runtime/claude"]
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": "/state", "CLAUDE_CONFIG_DIR": "/state",
+                    "CLAUDE_CODE_EXECUTABLE": "/runtime/claude",
+                    "ANTHROPIC_BASE_URL": "http://niwa-broker.invalid",
+                    "ANTHROPIC_UNIX_SOCKET": "/broker.sock", "ANTHROPIC_AUTH_TOKEN": "placeholder",
+                    "ANTHROPIC_CUSTOM_HEADERS": f"X-Niwa-Run: {NONCE}",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": "5000"}
+        for name in ("MODEL", "SMALL_FAST_MODEL", "DEFAULT_HAIKU_MODEL", "DEFAULT_SONNET_MODEL",
+                     "DEFAULT_OPUS_MODEL"):
+            self.env["ANTHROPIC_" + name] = MODEL
+        # bwrap inherits the allowlisted environment; the nonce never enters argv.
+        self.box.remove("--clearenv")
+
+    def start_gateway(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="niwa-broker-")))
         self.server = self.enterContext(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream))
         self.server.requests = []
         self.server.egress_results = []
@@ -209,21 +230,24 @@ class RestrictedAcp(unittest.TestCase):
         self.grant.write_text(json.dumps({"schema": 1, "session_id": "fixture", "allowance": "fixture",
                                          "routes": ["model"], "model": MODEL, "limit": 500000,
                                          "expires_at": expires.isoformat()}))
-        self.box += ["--chdir", "/state", "--tmpfs", "/tmp",
-                     "--ro-bind", self.socket, "/broker.sock",
-                     "--ro-bind", self.cli, "/runtime/claude"]
-        self.env = {"PATH": "/usr/bin:/bin", "HOME": "/state", "CLAUDE_CONFIG_DIR": "/state",
-                    "CLAUDE_CODE_EXECUTABLE": "/runtime/claude",
-                    "ANTHROPIC_BASE_URL": "http://niwa-broker.invalid",
-                    "ANTHROPIC_UNIX_SOCKET": "/broker.sock", "ANTHROPIC_AUTH_TOKEN": "placeholder",
-                    "ANTHROPIC_CUSTOM_HEADERS": f"X-Niwa-Run: {NONCE}",
-                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-                    "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": "5000"}
-        for name in ("MODEL", "SMALL_FAST_MODEL", "DEFAULT_HAIKU_MODEL", "DEFAULT_SONNET_MODEL",
-                     "DEFAULT_OPUS_MODEL"):
-            self.env["ANTHROPIC_" + name] = MODEL
-        # bwrap inherits the allowlisted environment; the nonce never enters argv.
-        self.box.remove("--clearenv")
+
+    def test_dispatcher_gptel(self):
+        home = self.directory / "home"
+        env = dict(os.environ, NIWA_TEST_GPTEL_BROKER=str(self.directory))
+        settings = {"HOME": str(home), "XDG_RUNTIME_DIR": str(home / "runtime"),
+                    **{f"XDG_{key}_HOME": str(home / key.lower())
+                       for key in ("CACHE", "DATA", "CONFIG", "STATE")}}
+        isolation = "(progn (setq load-prefer-newer t) " + "".join(f"(setenv {json.dumps(k)} {json.dumps(v)})"
+                                         for k, v in settings.items()) + ")"
+        result = subprocess.run(["eask", "emacs", "-Q", "--batch", "-L", ".", "--eval", isolation, "-l",
+                                 "test/test-niwa-dispatcher.el", "--eval",
+                                 "(ert-run-tests-batch-and-exit 'niwa-dispatcher-gptel-broker)"],
+                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+        self.assertRegex(result.stderr, r"passed\s+1/1\s+niwa-dispatcher-gptel-broker\b",
+                         result.stdout + result.stderr)
+        self.assertEqual(0, result.returncode)
+        self.assert_upstream()
+        self.assertEqual(2, len(self.server.requests))
 
     @staticmethod
     def stop(process):

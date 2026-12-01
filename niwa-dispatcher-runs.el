@@ -123,13 +123,13 @@ ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
          (thread (plist-get notice :thread))
          (provider
           (cond ((eq engine 'acp) (niwa-dispatcher--suggestion-acp-provider default-directory))
-                (engine
-                 (let ((backend (niwa-dispatcher-validate-backend
-                                 (default-value 'niwa-dispatcher-backend))))
-                   (list :backend backend :model (car (gptel-backend-models backend)))))
-                ((niwa-dispatcher-default-acp-p)
+                ((and (not engine) (niwa-dispatcher-default-acp-p))
                  (user-error "Choose Start with Claude Code (scoped key and budget) or Start with gptel"))
-                (t (list :backend (default-value 'gptel-backend) :model (default-value 'gptel-model)))))
+                (t (let ((backend (niwa-dispatcher-validate-backend
+                                   (default-value 'niwa-dispatcher-backend))))
+                     (list :backend backend :model (if (eq backend (default-value 'gptel-backend))
+                                                      (default-value 'gptel-model)
+                                                    (car (gptel-backend-models backend))))))))
          (conflict (when (plist-get (plist-get cause :action) :proposal-assignment)
                      (niwa-propose-assignment-restart notice cause)))
          (entries (if conflict (plist-get conflict :entries)
