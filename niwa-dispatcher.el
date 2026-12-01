@@ -21,6 +21,11 @@
 (autoload 'niwa-dispatcher-reconcile-support-pause "niwa-dispatcher-support")
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
 
+;; `niwa-dispatcher-proof'
+(declare-function niwa-dispatcher-unattended-p "niwa-dispatcher-proof" (&optional roots))
+(autoload 'niwa-dispatcher-unattended-p "niwa-dispatcher-proof")
+(autoload 'niwa-dispatcher-prove-host-credentials "niwa-dispatcher-proof" nil t)
+
 ;; `niwa-dispatcher-runs'
 (declare-function niwa-dispatcher-reconcile-run "niwa-dispatcher-runs" (record))
 (declare-function niwa-dispatcher-release-hold "niwa-dispatcher-runs" (notice cause))
@@ -154,9 +159,18 @@ Keep the key in host auth-source or another path hidden from restricted runs."
   :group 'niwa)
 
 (defcustom niwa-dispatcher-unattended nil
-  "Whether this host starts restricted event report runs.
-When nil, inbox matching, records and suggestions still work."
+  "Whether this host requests restricted unattended event runs.
+Starts also require a current `niwa-dispatcher-prove-host-credentials' pass.
+Inbox matching, records and suggestions work without unattended starts."
   :type 'boolean
+  :group 'niwa)
+
+(defcustom niwa-dispatcher-extra-credential-paths nil
+  "Host-local absolute credential paths to include in the unattended proof.
+List any nonstandard relay, lobby, Git, model or gateway credential locations
+not discovered by the restricted read policy.  This setting tests paths; to
+explicitly hide them, use `niwa-read-restriction-host-denials'."
+  :type '(repeat file)
   :group 'niwa)
 
 (defcustom niwa-dispatcher-run-limit 2
@@ -966,16 +980,15 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                                          (string-join items "; "))
                                  key :dedupe-text nil))))))
 
-(defun niwa-dispatcher-observe-unattended ()
-  "Summarize an off-to-on change and persist the host's unattended setting.
-Return its previous boolean value."
+(defun niwa-dispatcher-observe-unattended (enabled)
+  "Persist the host's effective unattended state ENABLED and summarize switch-ons."
   (require 'niwa-session-control-fs)
   (let* ((directory (niwa-dispatcher-directory))
          (path (file-name-concat directory "unattended"))
          (before (condition-case nil
                      (niwa-session-control-fs-read-file path nil 4)
                    (niwa-session-control-fs-absent nil)))
-         (after (if (default-value 'niwa-dispatcher-unattended) "on\n" "off\n")))
+         (after (if enabled "on\n" "off\n")))
     (unless (equal before after)
       (when (and (equal before "off\n") (equal after "on\n"))
         ;; Keep the off marker until every notice is durable; retries reuse its key.
@@ -1108,11 +1121,13 @@ Return its previous boolean value."
                      (setq assignments (niwa-workspace-schedule-event-assignments)))
                    assignments)
                  cutoff)
-                (niwa-dispatcher-observe-unattended)
-                (when (default-value 'niwa-dispatcher-unattended)
-                  (when (eq assignments 'unread)
-                    (setq assignments (niwa-workspace-schedule-event-assignments)))
-                  (niwa-dispatcher-start-runs assignments)))
+                (when (and (default-value 'niwa-dispatcher-unattended) (eq assignments 'unread))
+                  (setq assignments (niwa-workspace-schedule-event-assignments)))
+                (let ((enabled (niwa-dispatcher-unattended-p
+                                (unless (eq assignments 'unread)
+                                  (delete-dups (mapcar #'caar assignments))))))
+                  (niwa-dispatcher-observe-unattended enabled)
+                  (when enabled (niwa-dispatcher-start-runs assignments))))
             (error (niwa-diagnostic-message
                     'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
     (niwa-dispatcher--update-lobby-snapshot inbox)))

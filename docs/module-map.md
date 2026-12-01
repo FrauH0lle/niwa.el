@@ -261,6 +261,7 @@ Prompt / presets / agents
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
   niwa-dispatcher-runs.el   thread-scoped claims and restricted event runs
+  niwa-dispatcher-proof.el, niwa-dispatcher-proof-probes.el   host credential denial proof and unattended admission
   niwa-propose-checkout.el private checkouts, trusted source heads, and checkout lifetime
   niwa-propose-assignment.el pending assignment proposals, owner review, and notice outbox
   niwa-schedules-list.el   standing jobs cockpit and linked run history

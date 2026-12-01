@@ -12,6 +12,7 @@
 (require 'niwa-claude-code-self-test)
 (require 'niwa-dispatcher-support)
 (require 'niwa-dispatcher)
+(require 'niwa-dispatcher-proof)
 (require 'niwa-model-grant)
 (require 'niwa-presets)
 (require 'niwa-sandbox)
@@ -279,7 +280,7 @@
     (write-region (json-serialize entry) nil
                   (file-name-concat niwa-dispatcher-inbox-directory "new" (concat id ".json")))
     (unwind-protect
-        (progn
+        (cl-letf (((symbol-function 'niwa-dispatcher-proof--current-p) (lambda (_) t)))
           (niwa-dispatcher-scan)
           (setq run-id (plist-get (plist-get (niwa-dispatcher-read-record thread) :run) :session-id)
                 buffer (niwa-session-control-transfer-root-buffer-for-id run-id))

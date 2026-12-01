@@ -403,7 +403,6 @@ Prove WORKSPACE's SCHEDULE is still approved and reserve a host slot."
                   (expiry (plist-get schedule :expires-at))
                   (started-at (niwa-schedule-now)))
               (if (and (not (eq niwa-dispatcher--started 'stopped))
-                       (default-value 'niwa-dispatcher-unattended)
                        (or (not expiry) (< started-at expiry))
                        (not (plist-get record :run))
                        (not (member key (plist-get record :pending-checkouts)))
@@ -416,7 +415,8 @@ Prove WORKSPACE's SCHEDULE is still approved and reserve a host slot."
                           (seq-every-p (lambda (entry)
                                          (niwa-dispatcher--entry-in-mandate-p entry field assignment))
                                        (plist-get section field)))
-                        '(:waiting :context)))
+                        '(:waiting :context))
+                       (niwa-dispatcher-unattended-p (list (car key))))
                   (progn
                     (when (equal "propose" (plist-get mandate :ceiling))
                       (setf (alist-get key (plist-get record :assignments) nil nil #'equal)

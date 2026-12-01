@@ -1833,8 +1833,18 @@ Event assignments have no next run time. When the host configures
 `niwa-dispatcher-inbox-directory`, the dispatcher matches gateway entries and
 stores one work record per thread. Pausing an assignment keeps its waiting
 entries; deleting it or letting it expire makes those entries eligible for
-matching again. Intake continues even when `niwa-dispatcher-unattended` is
-off. When the dispatcher observes a change from off to on, it first adds one
+matching again. Intake continues even when unattended starts are blocked.
+Setting `niwa-dispatcher-unattended` requests starts; it does not authorize them.
+Run `M-x niwa-dispatcher-prove-host-credentials` in the host Emacs to verify
+the restricted read paths and local Git credential use without a network push.
+List nonstandard credential locations in `niwa-dispatcher-extra-credential-paths`
+and explicitly hide them with `niwa-read-restriction-host-denials` if needed.
+The dated `host-credential-proof.json` beside the dispatcher records contains
+paths and probe outcomes, never credential contents. Missing, failed or stale
+proofs block starts. Rerun after changing the deployed code, restriction
+settings, credential paths or adding an assignment in a new workspace.
+
+When the dispatcher observes a change from off to on, it first adds one
 list-only notice per workspace with waiting threads, giving a count for each
 assignment with waiting work. The last observed setting is stored on the host,
 so restarting while it is already on does not add another summary. Separate
