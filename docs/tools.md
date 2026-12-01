@@ -1801,8 +1801,18 @@ schedules, counting a change that reactivates a finished or expired one; the
 tool checks this before showing the card and the store again under its lock.
 
 For a report-only GitHub event assignment, supply `event` instead of `when`.
-Approval currently stores the assignment only; it does not start monitoring,
-matching, or runs. Event assignments have no next run time.
+Event assignments have no next run time. When the host configures
+`niwa-dispatcher-inbox-directory`, the dispatcher matches gateway entries and
+stores one work record per thread. Pausing an assignment keeps its waiting
+entries; deleting it or letting it expire makes those entries eligible for
+matching again. Intake does not start runs.
+
+A closed thread with nothing running or waiting ends its work record. An idle
+record also ends after 30 days without a new entry. Ended records drop event
+bodies but retain their entry IDs for at least seven days so a replay does not
+reopen them. The dispatcher can age out IDs only after draining its inbox and
+only for publications strictly before the cutoff it read from the gateway
+heartbeat before the drain. If that cutoff is unknown, it drops no IDs.
 
 Creating or changing one always asks the user through a
 [`schedule` card](permissions.md#prompt-queues), also in Full Access; the tool
