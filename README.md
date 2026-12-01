@@ -598,7 +598,7 @@ memory roots, the configured plans directory, and manually configured roots.
 | `niwa`                         | Start or switch to a chat session; prefix arg prompts for directory/session. |
 | `niwa-in-directory`            | Start or switch to a chat session rooted in a workspace subdirectory. |
 | `niwa-init`                    | Bootstrap or refresh project instruction files.                       |
-| `niwa-inspect-effective-prompt` | Inspect the live prompt components, exact prompt, and effective tools. |
+| `niwa-inspect-effective-prompt` | Toggle the read-only system prompt report for gptel or Claude Code. |
 | `niwa-abort`                   | Abort any active request in the current buffer.                       |
 | `niwa-version`                 | Show (or insert with prefix arg) the current niwa version.         |
 
@@ -1494,6 +1494,8 @@ awaited fork completes.
 Built-in local slash commands include `/help`, `/clear`, `/tokens`, `/usage`, `/model`,
 `/compact`, `/btw`, `/buddy`, `/mode`, `/edits`, `/goal`, `/init`, `/prompt`,
 `/review`, and `/verify`.
+`/prompt` toggles a read-only preview of the session's configured system
+prompt on both engines. Press `q` in the report to return to the chat.
 `/usage` (or `U Usage` in the session cockpit) opens account-wide
 subscription quotas for all configured Codex OAuth and Claude Code backends,
 with the session's backend first when applicable.

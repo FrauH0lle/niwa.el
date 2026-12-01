@@ -9,10 +9,12 @@
 
 (require 'cl-lib)
 (require 'gptel-request)
+(require 'niwa-claude-code-backend)
 (require 'niwa-execution-target)
 (require 'niwa-goal)
 (require 'niwa-structs)
 (require 'niwa-skills-prompt)
+(require 'niwa-skills-ui)
 (require 'niwa-tool-registry)
 (require 'niwa-workspace)
 (require 'niwa-utilities)
@@ -234,6 +236,53 @@
       (when (buffer-live-p inspector) (kill-buffer inspector))
       (when (buffer-live-p data) (kill-buffer data))
       (niwa-tool-clear-registry)
+      (delete-directory root t)))
+
+  :doc "toggles a local, read-only system prompt preview for both engines"
+  (let* ((gptel--known-backends nil)
+         (root (make-temp-file "niwa-prompt-toggle-" t))
+         (workspace (niwa-workspace--create :root (file-name-as-directory root)))
+         (backends (list (gptel-make-openai "Inspector API" :key "test" :models '(test))
+                         (niwa-claude-code-register))))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (dolist (backend backends)
+            (let* ((data (generate-new-buffer " *niwa-prompt-toggle*"))
+                   (native (niwa-claude-code-backend-p backend))
+                   (prompt (if native "Claude system text" "gptel system text"))
+                   inspector)
+              (unwind-protect
+                  (progn
+                    (switch-to-buffer data)
+                    (setq-local niwa--workspace workspace
+                                niwa--session (niwa-session-create "main" workspace root)
+                                gptel-backend backend
+                                gptel-model (car (gptel-backend-models backend))
+                                gptel-system-prompt
+                                (if native prompt (list prompt "Template user message")))
+                    (insert "/prompt")
+                    (should (eq 'local (niwa-skills--dispatch-slash-command)))
+                    (setq inspector (current-buffer))
+                    (should-not (eq inspector data))
+                    (should buffer-read-only)
+                    (should (string-search (gptel-backend-name backend) (buffer-string)))
+                    (should (string-search "Configured System Prompt" (buffer-string)))
+                    (should (string-search prompt (buffer-string)))
+                    (should-not (string-search "Template user message" (buffer-string)))
+                    (when native
+                      (should (string-search "custom system prompt" (buffer-string))))
+                    (call-interactively #'niwa-inspect-effective-prompt)
+                    (should-not (buffer-live-p inspector))
+                    (should (eq data (current-buffer)))
+                    (setq inspector (niwa-inspect-effective-prompt))
+                    (with-current-buffer data
+                      (insert "/prompt")
+                      (should (eq 'local (niwa-skills--dispatch-slash-command))))
+                    (should-not (buffer-live-p inspector))
+                    (should (eq data (current-buffer))))
+                (when (buffer-live-p inspector) (kill-buffer inspector))
+                (kill-buffer data)))))
       (delete-directory root t))))
 
 (niwa-deftest niwa-system--tool-prompt-source

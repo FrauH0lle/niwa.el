@@ -11,6 +11,7 @@
 
 (require 'niwa-utilities)
 
+(require 'niwa-engine)
 (require 'niwa-report)
 (require 'niwa-structs)
 
@@ -22,6 +23,7 @@
 
 ;; `gptel'
 (declare-function gptel--model-name "ext:gptel" (model))
+(declare-function gptel--parse-directive "ext:gptel-request" (directive &optional raw))
 (declare-function gptel--parse-tools "ext:gptel-request" (backend tools))
 (declare-function gptel-backend-name "ext:gptel" (cl-x) t)
 (declare-function gptel-tool-args "ext:gptel-request" (cl-x) t)
@@ -973,14 +975,15 @@ to conversation delivery, leaving only the stable system contract."
 ;;; Effective prompt inspector
 
 (defvar-local niwa-system--prompt-inspector-data-buffer nil
-  "Live niwa data buffer rendered by this prompt inspector.")
+  "Niwa data buffer rendered by this prompt inspector.")
+
+(defvar-local niwa-system--prompt-inspector-buffer nil
+  "Prompt inspector for this niwa data buffer.")
 
 (defun niwa-system--prompt-inspector-data-buffer ()
   "Return the active niwa data buffer for prompt inspection."
   (let ((buffer
          (cond
-          ((and (buffer-live-p niwa-system--prompt-inspector-data-buffer)
-                niwa-system--prompt-inspector-data-buffer))
           ((buffer-live-p niwa--data-buffer)
            niwa--data-buffer)
           ((bound-and-true-p niwa--session) (current-buffer)))))
@@ -996,13 +999,12 @@ to conversation delivery, leaving only the stable system contract."
     (_ nil)))
 
 (defun niwa-system--effective-system-prompt ()
-  "Return the current buffer's evaluated gptel system prompt."
-  (let ((prompt (and (boundp 'gptel-system-prompt) gptel-system-prompt)))
-    (condition-case err
-        (cond ((functionp prompt) (funcall prompt))
-              ((stringp prompt) prompt)
-              (t ""))
-      (error (format "[prompt unavailable: %s]" (error-message-string err))))))
+  "Return the current buffer's evaluated system instructions."
+  (condition-case err
+      (let ((prompt (car (gptel--parse-directive gptel-system-prompt 'raw))))
+        (cl-check-type prompt (or null string))
+        (or prompt ""))
+    (error (format "[prompt unavailable: %s]" (error-message-string err)))))
 
 (defun niwa-system--tool-prompt-source (tool)
   "Return a human-readable prompt provenance label for gptel TOOL."
@@ -1026,7 +1028,7 @@ to conversation delivery, leaving only the stable system contract."
       (error nil))))
 
 (defun niwa-system--effective-prompt-report (data-buffer)
-  "Return the exact effective prompt report for DATA-BUFFER."
+  "Return the configured prompt report for DATA-BUFFER."
   (with-current-buffer data-buffer
     (let* ((session niwa--session)
            (policy (niwa-skills-request-model-policy))
@@ -1039,9 +1041,10 @@ to conversation delivery, leaving only the stable system contract."
            (preset (niwa-session-preset-name session))
            (profile (niwa-system--prompt-profile-for-preset preset))
            (prompt (niwa-system--effective-system-prompt))
+           (external (niwa-engine-external-p gptel-backend))
            (tools (and (boundp 'gptel-tools) gptel-tools))
-           (schema (niwa-system--provider-tool-schema
-                    (and (boundp 'gptel-backend) gptel-backend) tools))
+           (schema (unless external
+                     (niwa-system--provider-tool-schema gptel-backend tools)))
            (components
             (and profile
                  (niwa-system-prompt-component-report
@@ -1062,6 +1065,7 @@ to conversation delivery, leaving only the stable system contract."
                   (error (format "%S" gptel-model)))
               "none")))
       (list :title "Effective Prompt" :identity session
+            :subtitle "Preview: request-time additions and provider-side instructions are not shown."
             :diagnostic-scope (niwa-diagnostic-scope session)
             :refresh (lambda () (niwa-system--effective-prompt-report data-buffer))
             :validate (lambda ()
@@ -1079,7 +1083,8 @@ to conversation delivery, leaving only the stable system contract."
 									 permission-mode
                                                                  sandbox-mode
 									 (niwa-session-sandbox-mode session)))
-							 (insert "External instructions: no separately exposed external instruction channel\n\n")
+                                 (when external
+                                   (insert "Claude Code receives Niwa's instructions as a custom system prompt; its runtime additions and MCP tool schema are not shown.\n"))
 							 (buffer-string)))
              (list :id 'components :title "Ordered Components" :folded (and components t)
                    :body (with-temp-buffer
@@ -1098,8 +1103,10 @@ to conversation delivery, leaving only the stable system contract."
 						 (or (plist-get component :value) ""))))
 			     (insert "Profile unknown; component breakdown unavailable.\n\n"))
 			   (buffer-string)))
-             (list :id 'prompt :title "Exact Final System Prompt" :body prompt :mode 'markdown-mode)
-             (list :id 'tools :title "Effective Next-Request Tools" :folded (and tools t)
+             (list :id 'prompt :title "Configured System Prompt"
+                   :body (if (string-empty-p prompt) "No system prompt configured." prompt)
+                   :mode 'markdown-mode)
+             (list :id 'tools :title "Configured Tools" :folded (and tools t)
                    :body (with-temp-buffer
 			   (if tools
 			       (dolist (tool tools)
@@ -1114,7 +1121,7 @@ to conversation delivery, leaving only the stable system contract."
 						   (length schema-text) (string-bytes schema-text)
 						   (niwa-system--estimated-tokens schema-text)
 						   description schema-text))))
-			     (insert "No tools are effective for the next request.\n\n"))
+				     (insert "No tools are configured.\n\n"))
 			   (buffer-string)))
              (list :id 'totals :title "Totals" :body (with-temp-buffer
 						       (if schema
@@ -1129,17 +1136,27 @@ to conversation delivery, leaving only the stable system contract."
 									 (niwa-system--estimated-tokens prompt))))
 						       (buffer-string))))))))
 
+;;;###autoload
 (defun niwa-inspect-effective-prompt ()
-  "Display the current session's effective prompt and tool report."
+  "Toggle the current session's read-only system prompt and tool report."
   (interactive)
-  (let* ((data-buffer (niwa-system--prompt-inspector-data-buffer))
-         (buffer (niwa-report-show "*niwa effective prompt*"
-                                      (niwa-system--effective-prompt-report data-buffer))))
-    (with-current-buffer buffer
-      (setq-local niwa-system--prompt-inspector-data-buffer data-buffer
-                  revert-buffer-function (lambda (_ignore-auto _noconfirm)
-                                           (niwa-report-refresh))))
-    buffer))
+  (if niwa-system--prompt-inspector-data-buffer
+      (niwa-report-quit)
+    (let* ((data-buffer (niwa-system--prompt-inspector-data-buffer))
+           (buffer (buffer-local-value 'niwa-system--prompt-inspector-buffer data-buffer)))
+      (if (and (buffer-live-p buffer) (get-buffer-window buffer t))
+          (with-current-buffer buffer (niwa-report-quit))
+        (let ((report (niwa-system--effective-prompt-report data-buffer)))
+          (unless (buffer-live-p buffer)
+            (setq buffer (generate-new-buffer "*niwa effective prompt*"))
+            (with-current-buffer data-buffer
+              (setq-local niwa-system--prompt-inspector-buffer buffer)))
+          (niwa-report-show buffer report)
+          (with-current-buffer buffer
+            (setq-local niwa-system--prompt-inspector-data-buffer data-buffer
+                        revert-buffer-function (lambda (_ignore-auto _noconfirm)
+                                                 (niwa-report-refresh))))
+          buffer)))))
 
 (provide 'niwa-system)
 ;;; niwa-system.el ends here

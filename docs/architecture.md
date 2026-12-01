@@ -277,9 +277,12 @@ resume resets local-history owners, and retained-agent compaction resets that
 agent. Native-history owners keep their learned scopes across reopening and
 re-send only changed instruction contents in later prompts.
 
-`M-x niwa-inspect-effective-prompt` and `/prompt` open the same read-only
-report of the live preset, profile, prompt components, exact final prompt,
-effective tools, prompt provenance, and provider-schema size estimate.
+`M-x niwa-inspect-effective-prompt` and `/prompt` toggle a read-only report
+for either engine. It shows the configured system prompt, preset, components,
+and tools, with a provider-schema size estimate for gptel where available.
+Claude Code receives Niwa's instructions as a custom system prompt. The report
+is a preview, not a request capture: it excludes request-time additions such
+as selected context, provider-side instructions, and Claude Code's MCP schema.
 
 ```
 Data buffer (authoritative gptel/org buffer; holds niwa--workspace,

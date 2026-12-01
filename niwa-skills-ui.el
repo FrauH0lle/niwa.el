@@ -321,7 +321,7 @@
     ("goal" . " [command] objective | budget N|none | edit OBJECTIVE | pause | resume [steering] | clear")
     ("plan" . " [command] optional prompt; enter Plan mode")
     ("buddy" . " [command] optional brief | off; let Buddy guide your own implementation")
-    ("prompt" . " [command] no args; inspect the effective prompt and tools")
+    ("prompt" . " [command] no args; toggle the system prompt report")
     ("mode" . " [command] ask | edits | full-auto")
     ("skills" . " [command] list | help NAME | enable NAME | disable NAME")
     ("tools" . " [command] list")
@@ -816,7 +816,7 @@ Routes through the lifecycle-aware permission transition path."
   'niwa-view-sent)
 
 (defun niwa-cmd--prompt (_args)
-  "Inspect the current session's effective prompt and tools."
+  "Toggle the current session's system prompt report."
   (niwa-inspect-effective-prompt))
 
 (defun niwa-cmd--collab (args)
