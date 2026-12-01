@@ -43,6 +43,10 @@
 (autoload 'niwa--submit-generated-turn "niwa-chat")
 (autoload 'niwa--workspace-sessions "niwa-chat")
 
+;; `niwa-dispatch'
+(declare-function niwa-dispatch-install-run-tool "niwa-dispatch" (schedule prompt))
+(autoload 'niwa-dispatch-install-run-tool "niwa-dispatch")
+
 ;; `niwa-dispatcher'
 (defvar niwa-dispatcher-backend)
 
@@ -1218,10 +1222,14 @@ submit PROMPT.  Return the data buffer or signal on setup failure."
                               :signed-merge (and (equal "apply" (plist-get event :ceiling))
                                                  (equal thread (plist-get (plist-get schedule :signed-mandate) :thread)))
                               :guarded-web (eq t (plist-get event :guarded-web))
+                              :signed-dispatch (and (plist-get schedule :signed-mandate)
+                                                    (equal "operate" (plist-get event :ceiling)))
                               :proposal-source source)
                         niwa-workspace-schedule--run-active t)
             (when (plist-get niwa-workspace-schedule-run :signed-merge)
               (niwa-merge-install-run-tool))
+            (when (plist-get niwa-workspace-schedule-run :signed-dispatch)
+              (setq prompt (niwa-dispatch-install-run-tool schedule prompt)))
             (niwa--submit-generated-turn
              prompt nil nil nil (list :turn-trigger 'workspace-schedule
                                       :workspace-schedule-run niwa-workspace-schedule-run)))

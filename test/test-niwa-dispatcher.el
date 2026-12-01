@@ -1706,7 +1706,7 @@ Return the actual publication, whose observation time and ID can vary."
           (write-region "must-not-reach-model" nil denied nil 'silent)
           (let ((default-directory (file-name-as-directory
                                     (file-name-concat niwa-test--worktree-root "gateway"))))
-            (should (equal 0 (call-process "go" nil log nil "build" "-o" binary "."))))
+            (should (equal 0 (call-process "go" nil log nil "build" "-modcacherw" "-o" binary "."))))
           (setq fixture (make-process
                          :name "report-chain-http" :buffer log :noquery t :sentinel #'ignore
                          :command (list "python3" (file-name-concat niwa-test--worktree-root

@@ -142,7 +142,7 @@
          (key (file-name-concat credentials "model"))
          (default-directory (expand-file-name "../../gateway/" (file-name-directory niwa-propose-publisher-test--forge))))
     (with-temp-buffer
-      (unless (eq 0 (call-process "go" nil (list t t) nil "build" "-o" binary "."))
+      (unless (eq 0 (call-process "go" nil (list t t) nil "build" "-modcacherw" "-o" binary "."))
         (ert-fail (buffer-string))))
     (dolist (directory (list model forge credentials (file-name-concat root "grants")))
       (make-directory directory))

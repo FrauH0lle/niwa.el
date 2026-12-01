@@ -882,8 +882,8 @@ destination, target base, method and short head SHA; tap the SHA to see all
 device's existing key, with no second confirmation. The viewer only accepts
 signing requests on the host overview and only when the signed viewer origin
 matches the current page's origin exactly. It shows the signed origin and
-deployment build and builds the GitHub link itself. Running a merge or workflow
-dispatch from a mandate is not yet available; signing does not run the operation.
+deployment build and builds the GitHub link itself. Signing a mandate does not
+run the operation.
 
 In Emacs, select an active event assignment with a future expiry in
 **Standing Jobs** and use `a` (**Sign event ceiling**). Choose **apply**
@@ -896,6 +896,17 @@ or separate-user gateway, an advertised forge route, and a passing admission
 record for the deployed build and viewer origin. Losing support at launch
 pauses the assignment with a notice. Pause, resume, and deletion do not ask
 for a signature; a resume keeps the signed version but not outstanding approvals.
+
+An **operate** card lists the workflow files, their branch or tag refs and
+the fixed or allowed input values. An evolving ref may move; the card accepts a
+reviewed revision only on an immutable release tag. The workflow must declare
+and echo the broker's operation marker in `run-name` (see the
+[workflow setup](../gateway/README.md#dispatch-a-signed-workflow)). An assigned
+run or an owner session on the same thread can request `Dispatch`. The notice
+leads to a separate one-call review of the exact workflow, ref and chosen inputs.
+**Workflow run created** is list-only and does not mean the workflow succeeded.
+An unknown outcome offers **Reconcile** or **Close without retry**. Neither
+action starts another run.
 
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes

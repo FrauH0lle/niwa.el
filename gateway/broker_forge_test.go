@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -173,12 +174,12 @@ func TestForgeSocketAuthorizationLedgerAndReceipt(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		status, data := forgeTestPost(t, forge, fakeNonce, body)
 		var got forgeReceipt
-		if status != 200 || json.Unmarshal(data, &got) != nil || got != want {
+		if status != 200 || json.Unmarshal(data, &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("expected golden receipt, got HTTP %d: %s", status, data)
 		}
 		file := filepath.Join(b.forge.receipts, op.receiptName())
 		published, err := os.ReadFile(file)
-		if err != nil || bytes.Contains(published, []byte(fakeForgePAT)) || json.Unmarshal(published, &got) != nil || got != want {
+		if err != nil || bytes.Contains(published, []byte(fakeForgePAT)) || json.Unmarshal(published, &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Fatal("receipt file differs from golden", err)
 		}
 		if i == 0 {

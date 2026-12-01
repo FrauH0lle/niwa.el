@@ -32,6 +32,8 @@
       (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(value) ||
        /^github:([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)(?:\/(?:pull|issues)\/|:)[1-9][0-9]*$/.exec(value)?.[1].toLowerCase() ===
          repository.toLowerCase());
+    const hasFields = (object, names) => Object.keys(object).length === names.length &&
+      names.every(name => Object.hasOwn(object, name));
     const fields = ['kind', 'host', 'challenge', 'build', 'viewerOrigin', 'mandateId', 'version',
       'repository', 'thread', 'operation', 'expiresAt'];
     if (!['mandate', 'approval'].includes(p.kind) ||
@@ -52,14 +54,31 @@
         if (!positive(p.pr) || !text(p.head, /^[0-9a-f]{40}$/) || !author(p.author)) return;
       }
     } else if (p.operation === 'dispatch') {
-      fields.push('workflow', 'ref', 'refKind', 'inputs');
-      if (!text(p.workflow, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$/) || !ref(p.ref) ||
-          !['branch', 'tag'].includes(p.refKind) || !p.inputs || typeof p.inputs !== 'object' || Array.isArray(p.inputs)) return;
-      const inputs = Object.entries(p.inputs);
-      if (inputs.length > 10 || !inputs.every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key) &&
-          key !== 'niwa_op' && (typeof value === 'boolean' || Number.isSafeInteger(value) || text(value, /^[ -~]{0,256}$/)))) return;
+      const mandate = p.kind === 'mandate';
+      const scopeFields = ['workflow', 'ref', 'refKind', 'refMode', 'inputs'];
+      fields.push(...(mandate ? ['workflows'] : scopeFields));
+      const scopes = mandate ? p.workflows : [p];
+      if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > 8) return;
+      const scalar = value => typeof value === 'boolean' || Number.isSafeInteger(value) || text(value, /^[ -~]{0,256}$/);
+      const seen = new Set();
+      for (const scope of scopes) {
+        if (!scope || (mandate && !hasFields(scope, scopeFields))) return;
+        const {workflow, ref: name, refKind, refMode, inputs} = scope;
+        if (!text(workflow, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$/) || !ref(name) ||
+            !['branch', 'tag'].includes(refKind) || !(refMode === 'evolving' || (refMode === 'reviewed' && refKind === 'tag')) ||
+            !inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return;
+        const tuple = JSON.stringify([workflow, name, refKind]);
+        if (seen.has(tuple)) return;
+        seen.add(tuple);
+        const entries = Object.entries(inputs);
+        const inputNames = new Set(entries.map(([key]) => key.toLowerCase()));
+        if (entries.length > 9 || inputNames.size !== entries.length || inputNames.has('niwa_op') ||
+            !entries.every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key) &&
+            (scalar(value) || (mandate && Array.isArray(value) && value.length >= 1 &&
+              value.length <= 16 && value.every(scalar) && new Set(value).size === value.length)))) return;
+      }
     } else return;
-    if (Object.keys(p).length === fields.length && fields.every(field => Object.hasOwn(p, field))) return p;
+    if (hasFields(p, fields)) return p;
   }
 
   function openStore() {
@@ -199,15 +218,20 @@
       if (!key || key.host !== p.host) throw new Error('Use an enrolled device for this gateway.');
       const mandate = p.kind === 'mandate';
       const merge = p.operation === 'merge';
-      const destination = el('a', '', p.pr ? `${p.repository} #${p.pr}` : p.repository);
-      destination.href = `https://github.com/${p.repository}`
-        + (p.pr ? `/pull/${p.pr}/commits/${p.head}` : merge ? '' : `/actions/workflows/${p.workflow}`);
-      destination.target = '_blank';
-      destination.rel = 'noopener noreferrer';
+      function link(label, path = '') {
+        const node = el('a', '', label);
+        node.href = `https://github.com/${p.repository}${path}`;
+        node.target = '_blank';
+        node.rel = 'noopener noreferrer';
+        return node;
+      }
       const fields = el('dl', 'owner-approval-fields');
-      function field(label, value) { fields.append(el('dt', '', label), el('dd', '', value)); }
-      fields.append(el('dt', '', 'Destination'), el('dd', ''));
-      fields.lastChild.append(destination);
+      function field(label, value, list = fields) {
+        const cell = el('dd', '');
+        cell.append(value);
+        list.append(el('dt', '', label), cell);
+      }
+      field('Destination', p.pr ? link(`${p.repository} #${p.pr}`, `/pull/${p.pr}/commits/${p.head}`) : link(p.repository));
       field('Assignment / version', `${p.mandateId} / ${p.version}`);
       field('Thread', p.thread);
       if (merge) {
@@ -217,14 +241,26 @@
         if (!mandate) {
           const head = el('details', '');
           head.append(el('summary', '', p.head.slice(0, 7)), el('code', '', p.head));
-          fields.append(el('dt', '', 'Head SHA'), el('dd', ''));
-          fields.lastChild.append(head);
+          field('Head SHA', head);
         }
-      } else {
-        field('Workflow', p.workflow);
-        field('Ref', `${p.ref} (${p.refKind})`);
-        for (const [name, value] of Object.entries(p.inputs)) field(`Input: ${name}`, JSON.stringify(value));
       }
+      const workflows = (merge ? [] : mandate ? p.workflows : [p]).map(({workflow, ref, refKind, refMode, inputs}) => {
+        const group = el('div', '');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', `Workflow ${workflow}`);
+        const list = el('dl', 'owner-approval-fields');
+        field('Workflow', link(workflow, `/actions/workflows/${workflow}`), list);
+        field('Ref', `${ref} (${refKind})`, list);
+        field('Ref mode', refMode, list);
+        const entries = Object.entries(inputs);
+        if (!entries.length) field('Inputs', 'None', list);
+        for (const [name, value] of entries) {
+          const label = `Input: ${name}${Array.isArray(value) ? ' (allowed choices)' : ''}`;
+          field(label, el('code', 'owner-approval-input', JSON.stringify(value)), list);
+        }
+        group.append(list);
+        return group;
+      });
       field('Expires (UTC)', new Date(p.expiresAt * 1000).toISOString());
       field('Viewer origin', p.viewerOrigin);
       field('Build', p.build);
@@ -245,11 +281,9 @@
         status.textContent = mandate ? 'Mandate signed.' : 'Approval signed.';
       });
       status.textContent = '';
-      if (mandate) {
-        const operation = merge ? 'a merge' : 'a workflow dispatch';
-        content.append(el('p', '', `Running ${operation} from a mandate is not yet available.`));
-      }
-      content.append(fields, details, approve);
+      if (mandate) content.append(el('p', '', merge ? 'Running a merge from a mandate is not yet available.'
+        : 'Each workflow dispatch requires a separate signed approval.'));
+      content.append(fields, ...workflows, details, approve);
     }
 
     async function render(session, state, message) {

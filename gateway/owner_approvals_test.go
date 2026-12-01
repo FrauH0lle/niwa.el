@@ -174,12 +174,9 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	post(approvalPacket("submit-sign", fresh, otherKey, approvalProof(t, otherPriv, fresh)), 403, nil)
 	submit(fresh, 200)
 
-	dispatch := `{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"dispatch","expiresAt":1796119500,"workflow":"run.yml","ref":"releases/stable","refKind":"tag","inputs":{"dryRun":true,"port":17,"label":"<b>literal</b>"}}`
-	submit(prepare(dispatch, 200), 200)
+	ops := `{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"merge","expiresAt":1796119500,"base":"main","method":"squash","authors":["octocat"]}`
+	submit(prepare(ops, 200), 200)
 	control("resume", `{"mandateId":"ops","version":1}`, 200, nil)
-	run := strings.Replace(dispatch, `"kind":"mandate"`, `"kind":"approval"`, 1)
-	prepare(strings.Replace(run, `"port":17`, `"port":"17"`, 1), 403)
-	submit(prepare(run, 200), 200)
 	forge := brokerClient(t, c.Forge.Socket)
 	assertNoSignedWrite := func() {
 		t.Helper()

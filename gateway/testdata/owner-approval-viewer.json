@@ -1,14 +1,14 @@
 [
   {
     "action": "submit-sign",
-    "payload": "{\"kind\":\"approval\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:36771\",\"mandateId\":\"weekly\",\"version\":1,\"repository\":\"octo/project\",\"thread\":\"github:octo/project/pull/17\",\"operation\":\"merge\",\"expiresAt\":1893456000,\"base\":\"main\",\"method\":\"squash\",\"author\":\"octocat\",\"pr\":17,\"head\":\"0123456789abcdef0123456789abcdef01234567\"}",
-    "signer": "BJlTeoqxTff7YGosk-7L_I3nl0PNYTIUqhGVuTF11b3Dvzc1h63C4tyDCInQ4EFxGaxZXLESlehJkGSW1f2sSUk",
-    "proof": "Pa1dp25cljbDv6-nNtTFyZOkE3YbUdPYGR7GF1pvNm6IfgLRpjw5ZtryC5z3lznhIi4gPZA3kOPcd12xL116kg"
+    "payload": "{\"kind\":\"approval\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:36759\",\"mandateId\":\"weekly\",\"version\":1,\"repository\":\"octo/project\",\"thread\":\"github:octo/project/pull/17\",\"operation\":\"merge\",\"expiresAt\":1893456000,\"base\":\"main\",\"method\":\"squash\",\"author\":\"octocat\",\"pr\":17,\"head\":\"0123456789abcdef0123456789abcdef01234567\"}",
+    "signer": "BMbQ8Ut4a9mWnfEIFraiiURZQkm-ghpAf-KmLsogsAq3yWbjz-F9OQQ6RajTyRKVxa87xWza8Wp9fCniwZkQWnc",
+    "proof": "FerpBsxlvSlR7Z5z3op2xgGsLuDgQAZ2iObXVV1FHNM1m5qaFLAxaUywtYEJx9Ftdno0a_qFhOe2FIq5XON4hQ"
   },
   {
     "action": "submit-sign",
-    "payload": "{\"kind\":\"mandate\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:36771\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"inputs\":{\"dryRun\":true,\"label\":\"\\u003cb\\u003eplain\\u003c/b\\u003e\"}}",
-    "signer": "BJlTeoqxTff7YGosk-7L_I3nl0PNYTIUqhGVuTF11b3Dvzc1h63C4tyDCInQ4EFxGaxZXLESlehJkGSW1f2sSUk",
-    "proof": "Lh-FhxkBpRXz1JGyxogNsbGIKWRLcxKNl-Z51E6TXgNRlCoz1qES5Pl58VMrUfqCzN5VkE74rFtcTE9Ujk3Udg"
+    "payload": "{\"kind\":\"mandate\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:36759\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflows\":[{\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"refMode\":\"evolving\",\"inputs\":{\"dryRun\":true,\"target\":[\"1\",1,false]}},{\"workflow\":\"Deploy.yml\",\"ref\":\"v2\",\"refKind\":\"tag\",\"refMode\":\"reviewed\",\"inputs\":{\"label\":\"\\u003cb\\u003eplain  text\\u003c/b\\u003e\"}}]}",
+    "signer": "BMbQ8Ut4a9mWnfEIFraiiURZQkm-ghpAf-KmLsogsAq3yWbjz-F9OQQ6RajTyRKVxa87xWza8Wp9fCniwZkQWnc",
+    "proof": "yE8y20D58ZOaJnHNVOtVVNVNCcQsUtwSAfcBFPRoT8V6YJnk3bguqLd7bdI0ZAT_bSSsGfz_poSqwO2cOERzHA"
   }
 ]

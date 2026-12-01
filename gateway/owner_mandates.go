@@ -118,13 +118,15 @@ func (d *ownerDevices) mandateAction(req ownerDeviceRequest, now time.Time) (any
 		if failure := d.mandateSupport(); failure != nil {
 			return nil, failure
 		}
-		if !d.activeMandate(m, saved, now) {
+		if !d.activeMandate(m, saved, now) || req.Action == "mandate-status" && saved.State != "" {
 			return nil, ownerApprovalRefused
 		}
-		if req.Action == "mandate-status" {
-			if saved.State != "" {
-				return nil, ownerApprovalRefused
+		if m.Operation == forgeDispatch {
+			if failure := d.checkDispatchCard(m); failure != nil {
+				return nil, failure
 			}
+		}
+		if req.Action == "mandate-status" {
 			return map[string]string{"payload": saved.Payload}, nil
 		}
 	case "mandate-pause", "mandate-revoke":

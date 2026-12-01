@@ -119,7 +119,7 @@ func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox string, s
 		lock.Close()
 		return nil, errors.New("cannot take exclusive owner device state lock")
 	}
-	d := &ownerDevices{path: filepath.Join(statePath, ownerRegistryFile), now: now, config: c, heartbeat: heartbeat,
+	d := &ownerDevices{path: filepath.Join(statePath, ownerRegistryFile), now: now, config: c, heartbeat: heartbeat, forge: forge,
 		pending: make(map[string]ownerChallenge), removals: make(map[ownerPair]ownerChallenge),
 		approvals: make(map[string]ownerApprovalChallenge)}
 	if err := d.load(); err != nil {

@@ -11,9 +11,11 @@
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-collaboration-transport)
+(require 'niwa-dispatch)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
 (require 'niwa-models)
+(require 'niwa-notice-actions)
 (require 'niwa-notice-store)
 (require 'niwa-signed-assignment)
 (require 'niwa-workspace-schedule-runs)
@@ -42,21 +44,37 @@
                  (prog1 (json-parse-string (match-string 1))
                    (delete-region (point-min) (point))))))
    seconds))
-(niwa-deftest niwa-signed-assignment-offer
-  (:doc "A signed card gates launches, lost admission pauses once, and owner controls reach the broker" :quiet t)
+
+(defun niwa-signed-assignment-test--with-fixture (mode exercise)
+  "Start the real broker in MODE and call EXERCISE with its process."
+  (unless (and (executable-find "go") (executable-find "curl"))
+    (ert-skip "Go and curl are required for the broker fixture"))
   (let* ((default-directory niwa-signed-assignment-test--gateway)
-         (process-environment (append '("GOTOOLCHAIN=local" "GOPROXY=off") process-environment))
-         (binary (progn (skip-unless (and (executable-find "go") (executable-find "curl")))
-                        (make-temp-file "signed-assignment-")))
+         (process-environment (append '("GOTOOLCHAIN=local" "GOPROXY=https://proxy.golang.org")
+                                      process-environment))
+         (binary (make-temp-file "signed-assignment-"))
          (output (generate-new-buffer " *signed-assignment fixture*")) process)
-    (setenv "NIWA_TEST_SIGNED_ASSIGNMENT_FIXTURE" "1")
+    (setenv "NIWA_TEST_SIGNED_ASSIGNMENT_FIXTURE" mode)
     (unwind-protect
         (progn
-          (unless (eq 0 (call-process "go" nil (list output t) nil "test" "-c" "-o" binary))
+          (unless (eq 0 (call-process "go" nil (list output t) nil "test" "-modcacherw" "-c" "-o" binary))
             (ert-fail (with-current-buffer output (buffer-string))))
           (setq process (make-process :name "signed-assignment-fixture" :buffer output
                                       :command (list binary "-test.run=^TestSignedAssignmentERTFixture$" "-test.timeout=90s")
                                       :connection-type 'pipe :noquery t :sentinel #'ignore))
+          (funcall exercise process)
+          (process-send-eof process)
+          (niwa-signed-assignment-test--await process (lambda () (not (process-live-p process))))
+          (should (= (process-exit-status process) 0)))
+      (when (process-live-p process) (process-send-eof process) (accept-process-output process 1))
+      (when (process-live-p process) (delete-process process))
+      (kill-buffer output)
+      (delete-file binary))))
+
+(niwa-deftest niwa-signed-assignment-offer
+  (:doc "A signed card gates launches, lost admission pauses once, and owner controls reach the broker" :quiet t)
+  (niwa-signed-assignment-test--with-fixture
+   "1" (lambda (process)
           (let* ((fixture (niwa-signed-assignment-test--read process 60))
                  (niwa-dispatcher-inbox-directory (gethash "inbox" fixture))
                  (admission (gethash "admission" fixture))
@@ -129,12 +147,126 @@
               (niwa-workspace-schedule-set-paused workspace id nil)
               (niwa-workspace-schedule-delete workspace id)
               (should-not (niwa-workspace-schedule-get workspace id))
-              (should-error (niwa-signed-assignment-control signed "mandate-resume") :type 'user-error)))
-          (process-send-eof process)
-          (niwa-signed-assignment-test--await process (lambda () (not (process-live-p process))))
-          (should (= (process-exit-status process) 0)))
-      (when (process-live-p process) (process-send-eof process) (accept-process-output process 1))
-      (when (process-live-p process) (delete-process process))
-      (kill-buffer output))))
+              (should-error (niwa-signed-assignment-control signed "mandate-resume") :type 'user-error))))))
+
+(defun niwa-signed-assignment-test--sign (process raw fixture)
+  "Have PROCESS sign RAW and submit it as the owner enrolled in FIXTURE."
+  (process-send-string process (concat raw "\n"))
+  (niwa-collaboration-host--dispatch
+   niwa-collaboration-host--room 1
+   (list :t "owner-device" :reqId 1
+         :request (list :action "submit-sign" :payload raw :signer (gethash "signer" fixture)
+                        :proof (niwa-signed-assignment-test--read process)))))
+
+(defun niwa-signed-assignment-test--act (root action)
+  "Activate owner ACTION from ROOT's actual pending notice."
+  (cl-loop for notice in (niwa-notice-store-list root)
+           thereis (cl-loop for cause in (plist-get notice :causes)
+                            when (memq action (niwa-notice-cause-actions cause notice))
+                            do (niwa-notice-act action root (plist-get notice :id)
+                                                (plist-get cause :key) #'ignore #'ignore)
+                            and return t)))
+
+(niwa-deftest niwa-signed-assignment-dispatch
+  (:doc "Dispatch waits for proof, creates a run and recovers a hold without replay" :quiet t)
+  (niwa-signed-assignment-test--with-fixture
+   "dispatch"
+   (lambda (process)
+     (let* ((fixture (niwa-signed-assignment-test--read process 60))
+            (niwa-dispatcher-inbox-directory (gethash "inbox" fixture))
+            (niwa-collaboration-relay-url "wss://viewer.example")
+            (guests (make-hash-table))
+            (niwa-collaboration-host--room
+             (list :transport 'test :guests guests :signed-card nil :forge-approvals (make-hash-table :test #'equal)))
+            (root (file-name-as-directory (make-temp-file "assignment-dispatch-" t)))
+            (id "s-111111") (repo "owner/project") (thread "github:owner/project/issues/42")
+            (scope (list :repository repo :thread thread :operation "dispatch"
+                         :workflows (json-parse-string
+                                     "[{\"workflow\":\"deploy.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"refMode\":\"evolving\",\"inputs\":{\"target\":[\"test\",\"production\"]}}]")))
+            (expiry (+ (niwa-schedule-now) 3600)) workspace initial signed frames)
+       (setenv "NIWA_OWNER_DEVICE_SOCKET" (gethash "socket" fixture))
+       (puthash 1 '(:owner t) guests)
+       (unwind-protect
+           (progn
+             (make-directory (file-name-concat root ".git"))
+             (setq workspace (niwa-workspace-schedule-workspace root)
+                   initial (niwa-workspace-schedule-create
+                            workspace (list :id id :name "Operate" :prompt "Deploy when requested" :created-at 1
+                                            :status 'active :expires-at expiry :preset 'niwa-implement :overlap 'skip
+                                            :policy '(:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
+                                            :event (list :source "github" :repositories (vector repo)
+                                                         :kinds ["comment"] :senders ["1"]
+                                                         :handle "@niwa" :ceiling "report"))))
+             (cl-letf (((symbol-function 'niwa-model-resolve-provider) (lambda (&rest _) '(:backend test)))
+                       ((symbol-function 'niwa-dispatcher-validate-backend) (lambda (_) 'test))
+                       ((symbol-function 'niwa-dispatcher--require-isolation) #'ignore)
+                       ((symbol-function 'niwa-dispatcher--require-covered-preset) #'ignore)
+                       ((symbol-function 'niwa-collaboration--transport-send)
+                        (lambda (_transport peer frame) (should (= peer 1)) (push frame frames))))
+               (with-file-modes #o600
+                 (with-temp-file (gethash "admission" fixture)
+                   (insert "{\"build\":\"e07-fixture\",\"viewer_origin\":\"https://viewer.example\",\"device\":\"phone\",\"browser\":\"test\",\"result\":\"pass\"}")))
+               (niwa-signed-assignment-offer workspace initial scope)
+               (niwa-signed-assignment-test--sign
+                process (plist-get (niwa-signed-assignment-test--await process (lambda () (car frames))) :payload)
+                fixture)
+               (niwa-signed-assignment-test--await
+                process (lambda () (setq signed (niwa-workspace-schedule-get workspace id))
+                          (plist-get signed :signed-mandate)))
+               (niwa-signed-assignment-check signed)
+               (process-send-string process "mode no-marker\n")
+               (niwa-signed-assignment-test--read process)
+               (let ((failure (should-error (niwa-signed-assignment-check signed) :type 'user-error)))
+                 (should (string-search "niwa_op in run-name" (error-message-string failure))))
+               (with-temp-buffer
+                 (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "s-222222"))
+                 (should-error (niwa-dispatch-request thread "deploy.yml" "main" "branch"
+                                                      [(:name "target" :value "other")])
+                               :type 'user-error)
+                 (dolist (mode '("id" "unknown"))
+                   (setf (niwa-session-session-id niwa--session) (if (equal mode "id") "s-222222" "s-333333"))
+                   (when (equal mode "unknown")
+                     (setq-local niwa-workspace-schedule--run-active t
+                                 niwa-workspace-schedule-run
+                                 (list :thread thread :session-id "s-333333" :signed-dispatch t
+                                       :assignment (cons (niwa-workspace-root workspace) id)))
+                     (let ((prompt (niwa-dispatch-install-run-tool signed "Deploy when requested")))
+                       (should (string-search "deploy.yml" prompt))
+                       (should (memq (niwa-tool-gptel-tool (niwa-tool-ensure "Dispatch")) gptel-tools)))
+                     (should-error (niwa-dispatch-request "github:owner/project/issues/43" "deploy.yml"
+                                                          "main" "branch" [(:name "target" :value "test")])
+                                   :type 'user-error))
+                   (process-send-string process (concat "mode " mode "\n"))
+                   (niwa-signed-assignment-test--read process)
+                   (setq frames nil)
+                   (funcall (niwa-tool-handler (niwa-tool-ensure "Dispatch"))
+                            (list :thread thread :workflow "deploy.yml" :ref "main" :ref-kind "branch"
+                                  :inputs [(:name "target" :value "test")]))
+                   (should (niwa-signed-assignment-test--act root 'forge-approve))
+                   (let ((card (niwa-signed-assignment-test--await
+                                process (lambda () (cl-find "owner-approval" frames :test #'equal
+                                                             :key (lambda (frame) (plist-get frame :t)))))))
+                     (should (equal (plist-get card :t) "owner-approval"))
+                     (process-send-string process "writes\n")
+                     (should (= (niwa-signed-assignment-test--read process) (if (equal mode "id") 0 1)))
+                     (niwa-signed-assignment-test--sign process (plist-get card :payload) fixture)
+                     (let ((ack (niwa-signed-assignment-test--await
+                                 process (lambda () (cl-find 1 frames :key (lambda (frame) (plist-get frame :reqId)))))))
+                       (should (eq t (plist-get ack :ok)))))
+                   (niwa-signed-assignment-test--await
+                    process (lambda () (cl-find (if (equal mode "id") "done" "outcome_unknown")
+                                               (niwa-dispatch-receipts signed) :test #'equal
+                                               :key (lambda (receipt) (gethash "outcome" receipt))))))
+                 (let ((receipt (cl-find "done" (niwa-dispatch-receipts signed) :test #'equal
+                                         :key (lambda (record) (gethash "outcome" record)))))
+                   (should (equal "Workflow run created (run 101)" (niwa-dispatch-receipt-text receipt))))
+                 (niwa-signed-assignment-test--await
+                  process (lambda () (niwa-signed-assignment-test--act root 'forge-close)))
+                 (niwa-signed-assignment-test--await
+                  process (lambda () (cl-find "closed" (niwa-dispatch-receipts signed) :test #'equal
+                                              :key (lambda (receipt) (gethash "outcome" receipt)))))
+                 (process-send-string process "writes\n")
+                 (should (= 2 (niwa-signed-assignment-test--read process))))))
+         (delete-directory root t))))))
 
 ;;; test-niwa-signed-assignment.el ends here

@@ -258,7 +258,7 @@ function checkSignature(request, signer) {
     {key: publicKey, dsaEncoding: 'ieee-p1363'}, Buffer.from(request.proof, 'base64url')), true);
 }
 
-test('one tap signs exactly the merge shown on a narrow owner viewer', async t => {
+test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer', async t => {
   const open = await fixture(t);
   let signer;
   const {page, requests, push} = await open((frame, reply) => {
@@ -364,21 +364,67 @@ test('one tap signs exactly the merge shown on a narrow owner viewer', async t =
     document.getElementById('artifact-panel').hidden = true;
   });
   await signing.getByRole('button', {name: 'Close'}).tap();
-  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","build":"${build}","viewerOrigin":"${viewerOrigin}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflow":"run.yml","ref":"main","refKind":"branch","inputs":{"dryRun":true,"label":"\u003cb\u003eplain\u003c/b\u003e"}}`;
+  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","build":"${build}","viewerOrigin":"${viewerOrigin}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflows":[`
+    + `{"workflow":"run.yml","ref":"main","refKind":"branch","refMode":"evolving","inputs":{"dryRun":true,"target":["1",1,false]}},`
+    + String.raw`{"workflow":"Deploy.yml","ref":"v2","refKind":"tag","refMode":"reviewed","inputs":{"label":"\u003cb\u003eplain  text\u003c/b\u003e"}}]}`;
   await push({t: 'owner-approval', payload: mandate});
   await review.tap();
   const mandateSheet = page.getByRole('dialog', {name: 'Sign dispatch mandate'});
-  await mandateSheet.getByText('Running a workflow dispatch from a mandate is not yet available.', {exact: true}).waitFor();
-  await mandateSheet.getByText('"<b>plain</b>"', {exact: true}).waitFor();
+  await mandateSheet.getByText('Each workflow dispatch requires a separate signed approval.', {exact: true}).waitFor();
+  for (const [workflow, ref, mode] of [
+    ['run.yml', 'main (branch)', 'evolving'], ['Deploy.yml', 'v2 (tag)', 'reviewed'],
+  ]) {
+    const scope = mandateSheet.getByRole('group', {name: `Workflow ${workflow}`});
+    assert.equal(await scope.getByRole('link', {name: workflow}).getAttribute('href'),
+      `https://github.com/octo/project/actions/workflows/${workflow}`);
+    await scope.getByText(ref, {exact: true}).waitFor();
+    await scope.getByText(mode, {exact: true}).waitFor();
+  }
+  await mandateSheet.getByText('Input: target (allowed choices)', {exact: true}).waitFor();
+  await mandateSheet.getByText('["1",1,false]', {exact: true}).waitFor();
+  assert.equal(await mandateSheet.getByText('"<b>plain text</b>"', {exact: true}).innerText(), '"<b>plain  text</b>"');
   await mandateSheet.getByText('true', {exact: true}).waitFor();
   assert.equal(await mandateSheet.locator('b').count(), 0);
-  assert.equal(await mandateSheet.getByRole('link').getAttribute('href'), 'https://github.com/octo/project/actions/workflows/run.yml');
   assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 1);
   await mandateSheet.getByRole('button', {name: 'Sign mandate'}).tap();
   await mandateSheet.getByText('Mandate signed.').waitFor();
   const signedMandate = requests.filter(({action}) => action === 'submit-sign')[1];
   assert.equal(signedMandate.payload, mandate);
   assert.ok(verifies(mandate, signedMandate.proof));
+  await mandateSheet.getByRole('button', {name: 'Close'}).tap();
+
+  const dispatch = JSON.stringify({kind: 'approval', host: hostId, challenge: bootstrap,
+    build, viewerOrigin, mandateId: 'weekly', version: 2, repository: 'octo/project',
+    thread: 'deps', operation: 'dispatch', expiresAt: 1893456000,
+    workflow: 'run.yml', ref: 'main', refKind: 'branch', refMode: 'evolving', inputs: {dryRun: true, target: 1}});
+  for (const [invalid, label] of [
+    [mandate.replace('Deploy.yml","ref":"v2","refKind":"tag","refMode":"reviewed',
+      'run.yml","ref":"main","refKind":"branch","refMode":"evolving'), 'Duplicate workflow scope'],
+    [mandate.replace('["1",1,false]', '["1",1,1]'), 'Duplicate input choice'],
+    [dispatch.replace('"evolving"', '"reviewed"'), 'Reviewed branch'],
+    [dispatch.replace('"target":1', '"target":[1]'), 'Approval with choices'],
+    [dispatch.replace('"target":1', '"niwa_op":1'), 'Reserved input'],
+  ]) {
+    await push({t: 'owner-approval', payload: invalid});
+    await push({...overview, host: label});
+    await page.waitForFunction(label => document.title.includes(label), label);
+    assert.equal(await review.isVisible(), false, label);
+  }
+  await push({t: 'owner-approval', payload: dispatch});
+  await review.tap();
+  const dispatchSheet = page.getByRole('dialog', {name: 'Approve dispatch'});
+  const selected = dispatchSheet.getByRole('group', {name: 'Workflow run.yml'});
+  await selected.getByText('main (branch)', {exact: true}).waitFor();
+  await selected.getByText('evolving', {exact: true}).waitFor();
+  await selected.getByText('1', {exact: true}).waitFor();
+  assert.equal(await dispatchSheet.getByRole('group', {name: /^Workflow /}).count(), 1);
+  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 2);
+  await dispatchSheet.getByRole('button', {name: 'Sign approval'}).tap();
+  await dispatchSheet.getByText('Approval signed.').waitFor();
+  const signedDispatch = requests.filter(({action}) => action === 'submit-sign')[2];
+  assert.equal(signedDispatch.payload, dispatch);
+  assert.ok(verifies(dispatch, signedDispatch.proof));
+
   if (process.env.NIWA_WRITE_APPROVAL_GOLDEN) {
     await writeFile(new URL('../gateway/testdata/owner-approval-viewer.json', import.meta.url),
       JSON.stringify([signed[0], signedMandate], null, 2) + '\n');

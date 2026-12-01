@@ -34,27 +34,29 @@ var (
 )
 
 type ownerApproval struct {
-	Kind         string          `json:"kind"`
-	Host         string          `json:"host,omitempty"`
-	Challenge    string          `json:"challenge,omitempty"`
-	Build        string          `json:"build,omitempty"`
-	ViewerOrigin string          `json:"viewerOrigin,omitempty"`
-	MandateID    string          `json:"mandateId"`
-	Version      int64           `json:"version"`
-	Repository   string          `json:"repository"`
-	Thread       string          `json:"thread"`
-	Operation    string          `json:"operation"`
-	ExpiresAt    int64           `json:"expiresAt"`
-	Base         string          `json:"base,omitempty"`
-	Method       string          `json:"method,omitempty"`
-	Authors      []string        `json:"authors,omitempty"`
-	Author       string          `json:"author,omitempty"`
-	PR           int64           `json:"pr,omitempty"`
-	Head         string          `json:"head,omitempty"`
-	Workflow     string          `json:"workflow,omitempty"`
-	Ref          string          `json:"ref,omitempty"`
-	RefKind      string          `json:"refKind,omitempty"`
-	Inputs       *map[string]any `json:"inputs,omitempty"`
+	Kind         string               `json:"kind"`
+	Host         string               `json:"host,omitempty"`
+	Challenge    string               `json:"challenge,omitempty"`
+	Build        string               `json:"build,omitempty"`
+	ViewerOrigin string               `json:"viewerOrigin,omitempty"`
+	MandateID    string               `json:"mandateId"`
+	Version      int64                `json:"version"`
+	Repository   string               `json:"repository"`
+	Thread       string               `json:"thread"`
+	Operation    string               `json:"operation"`
+	ExpiresAt    int64                `json:"expiresAt"`
+	Base         string               `json:"base,omitempty"`
+	Method       string               `json:"method,omitempty"`
+	Authors      []string             `json:"authors,omitempty"`
+	Author       string               `json:"author,omitempty"`
+	PR           int64                `json:"pr,omitempty"`
+	Head         string               `json:"head,omitempty"`
+	Workflow     string               `json:"workflow,omitempty"`
+	Ref          string               `json:"ref,omitempty"`
+	RefKind      string               `json:"refKind,omitempty"`
+	RefMode      string               `json:"refMode,omitempty"`
+	Inputs       *map[string]any      `json:"inputs,omitempty"`
+	Workflows    []ownerWorkflowScope `json:"workflows,omitempty"`
 }
 
 type ownerApprovalChallenge struct {
@@ -88,7 +90,7 @@ func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 	}
 	switch p.Operation {
 	case "merge":
-		if p.Workflow != "" || p.Ref != "" || p.RefKind != "" || p.Inputs != nil || !validOwnerRef(p.Base) ||
+		if !p.dispatchFieldsEmpty() || len(p.Workflows) != 0 || !validOwnerRef(p.Base) ||
 			(p.Method != "merge" && p.Method != "squash" && p.Method != "rebase") {
 			return p, false
 		}
@@ -106,32 +108,7 @@ func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 		}
 		return p, true
 	case "dispatch":
-		if p.Base != "" || p.Method != "" || len(p.Authors) != 0 || p.Author != "" || p.PR != 0 || p.Head != "" ||
-			!ownerWorkflow.MatchString(p.Workflow) || !validOwnerRef(p.Ref) ||
-			(p.RefKind != "branch" && p.RefKind != "tag") || p.Inputs == nil || len(*p.Inputs) > 10 {
-			return p, false
-		}
-		for key, value := range *p.Inputs {
-			if !ownerInput.MatchString(key) || key == "niwa_op" {
-				return p, false
-			}
-			switch value := value.(type) {
-			case bool:
-			case string:
-				if !ownerInputText.MatchString(value) {
-					return p, false
-				}
-			case json.Number:
-				n, err := value.Int64()
-				if err != nil || n < -ownerSafeInteger || n > ownerSafeInteger {
-					return p, false
-				}
-				(*p.Inputs)[key] = n
-			default:
-				return p, false
-			}
-		}
-		return p, true
+		return p, p.Base == "" && p.Method == "" && len(p.Authors) == 0 && p.Author == "" && p.PR == 0 && p.Head == "" && p.validDispatch()
 	}
 	return p, false
 }
@@ -164,18 +141,12 @@ func (d *ownerDevices) checkApproval(p ownerApproval, now time.Time) *ownerDevic
 				return nil
 			}
 		case "dispatch":
-			if p.Workflow == m.Workflow && p.Ref == m.Ref && p.RefKind == m.RefKind &&
-				bytes.Equal(ownerInputJSON(p), ownerInputJSON(m)) {
+			if slices.ContainsFunc(m.Workflows, p.dispatchScope().within) {
 				return nil
 			}
 		}
 	}
 	return ownerApprovalRefused
-}
-
-func ownerInputJSON(p ownerApproval) []byte {
-	b, _ := json.Marshal(p.Inputs)
-	return b
 }
 
 func (d *ownerDevices) prepareApproval(data []byte, now time.Time) (any, *ownerDeviceError) {
@@ -193,6 +164,11 @@ func (d *ownerDevices) prepareApproval(data []byte, now time.Time) (any, *ownerD
 	}
 	if failure := d.checkApproval(p, now); failure != nil {
 		return nil, failure
+	}
+	if p.Operation == "dispatch" {
+		if failure := d.checkDispatchCard(p); failure != nil {
+			return nil, failure
+		}
 	}
 	for nonce, c := range d.approvals {
 		if !c.expires.After(now) {
@@ -219,7 +195,7 @@ func (d *ownerDevices) submitApproval(req ownerDeviceRequest, now time.Time) *ow
 	}
 	p, ok := parseOwnerApproval([]byte(payload))
 	c := d.approvals[p.Challenge]
-	if !ok || p.Host != d.registry.Host || c.payload != payload || !c.expires.After(now) ||
+	if !ok || (p.Kind == "approval" && p.Operation == forgeDispatch) || p.Host != d.registry.Host || c.payload != payload || !c.expires.After(now) ||
 		!slices.Contains(d.registry.Keys, req.Signer) || !verifyOwnerApproval(req.Signer, payload, req.Proof) {
 		return ownerApprovalRefused
 	}

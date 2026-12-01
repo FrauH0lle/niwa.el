@@ -319,7 +319,7 @@ When TOOL is nil, check the registered tool."
 (defun niwa-read-restriction-tool-covered-p (call-name &optional session buffer tool)
   "Return non-nil if CALL-NAME is covered in a restricted session.
 CALL-NAME is the unambiguous name from `niwa-tool-call-name'.
-Web authority exists only for SESSION's approved active root run in BUFFER.
+Web and Dispatch require SESSION's approved active root run in BUFFER.
 Use TOOL to verify the implementation if the caller already resolved it."
   (or (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify" "Propose"
                          "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
@@ -332,7 +332,7 @@ Use TOOL to verify the implementation if the caller already resolved it."
                (and (eq session niwa--session) (plist-get run :signed-merge)
                     (equal (niwa-session-session-id session) (plist-get run :session-id))))))
       (and session (niwa-session-source-text-unattended-p session)
-           (niwa-read-restriction-web-tool-p call-name tool)
+           (or (equal call-name "Dispatch") (niwa-read-restriction-web-tool-p call-name tool))
            (buffer-live-p buffer)
            (fboundp 'niwa-workspace-schedule-active-run)
            (with-current-buffer buffer
@@ -340,8 +340,12 @@ Use TOOL to verify the implementation if the caller already resolved it."
                          (id (plist-get run :session-id)))
                (and (eq session niwa--session) (plist-get run :thread)
                     (equal id (niwa-session-session-id session))
-                    (eq t (plist-get run :guarded-web))
-                    (niwa-web-guard-available-p)))))))
+                    (if (equal call-name "Dispatch")
+                        (and (plist-get run :signed-dispatch)
+                             (eq (niwa-tool-handler (or tool (niwa-tool-for-call call-name)))
+                                 'niwa-dispatch--handle))
+                      (and (eq t (plist-get run :guarded-web))
+                           (niwa-web-guard-available-p)))))))))
 
 (provide 'niwa-read-restriction)
 ;;; niwa-read-restriction.el ends here

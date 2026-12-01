@@ -32,6 +32,9 @@
 (autoload 'niwa-workspace-schedule-set-paused "niwa-workspace-schedule-runs")
 (declare-function niwa-signed-assignment-offer "niwa-signed-assignment" (workspace schedule scope))
 (autoload 'niwa-signed-assignment-offer "niwa-signed-assignment")
+(declare-function niwa-dispatch-receipts "niwa-dispatch" (job))
+(autoload 'niwa-dispatch-receipts "niwa-dispatch")
+(declare-function niwa-dispatch-receipt-text "niwa-dispatch" (receipt))
 
 (defun niwa-schedules-list--time (seconds)
   "Format SECONDS as a local date and time, or a dash when absent."
@@ -145,8 +148,11 @@
                                          (list "Timing" (niwa-schedules-list--trigger job)))
                                        (when (plist-get job :signed-mandate)
                                          (list "Signed ceiling"
-                                               (format "%s (operation not yet available)"
-                                                       (plist-get (plist-get job :event) :ceiling))))
+                                               (plist-get (plist-get job :event) :ceiling)))
+                                       (when (equal "operate" (plist-get (plist-get job :event) :ceiling))
+                                         (list "Workflow receipts"
+                                               (buttonize "View receipts…"
+                                                          (lambda (_) (niwa-schedules-list--workflow-receipts job)))))
                                        (when timing
                                          (list (if (eq (plist-get timing :kind) 'once) "Run time" "Next run")
                                                (niwa-schedules-list--time (niwa-schedule-job-run-time job))))
@@ -156,6 +162,16 @@
                                           (mapconcat (lambda (run) (niwa-schedules-list--run-line ws run))
                                                      (reverse runs) "\n")
                                         "No runs yet."))))))
+
+(defun niwa-schedules-list--workflow-receipts (job)
+  "Open a read-only list of broker workflow receipts for JOB."
+  (niwa-report-show
+   "*niwa workflow receipts*"
+   (list :title "Workflow receipts" :subtitle (plist-get job :name)
+         :sections (list (list :id 'workflow-receipts :title "Workflow dispatch"
+                               :body (if-let* ((receipts (niwa-dispatch-receipts job)))
+                                         (mapconcat #'niwa-dispatch-receipt-text receipts "\n")
+                                       "No workflow receipts yet."))))))
 
 (defun niwa-schedules-list--set-paused (paused)
   "Set the selected job's PAUSED state and refresh its row."
@@ -170,7 +186,7 @@
     (unless (and event (eq 'active (plist-get job :status))
                  (not (plist-get job :signed-mandate)))
       (user-error "Select a current active event assignment that has not been signed"))
-    (let* ((ceiling (completing-read "Device-signed ceiling (operations not yet available): "
+    (let* ((ceiling (completing-read "Device-signed ceiling: "
                                      '("apply" "operate") nil t))
            (merge (equal ceiling "apply"))
            (repo (completing-read "Repository: " (append (plist-get event :repositories) nil) nil t))
@@ -186,12 +202,13 @@
                          :method (completing-read "Merge method: " '("merge" "squash" "rebase") nil t)
                          :authors (vconcat (split-string (read-string "Allowed GitHub logins (comma separated): ")
                                                          "[,[:space:]]+" t)))
-                 (let* ((workflow (read-string "Workflow filename: "))
-                        (ref-kind (completing-read "Ref type: " '("branch" "tag") nil t))
-                        (ref (read-string "Ref: "))
-                        (inputs (json-parse-string (read-string "Fixed inputs (JSON object): " "{}"))))
-                   (unless (hash-table-p inputs) (user-error "Fixed inputs must be a JSON object"))
-                   (list :workflow workflow :refKind ref-kind :ref ref :inputs inputs))))))))
+                 (let ((workflows
+                        (json-parse-string
+                         (read-string (concat "Workflows (JSON array: workflow, ref, refKind, "
+                                              "refMode, inputs with fixed values or choices): ")))))
+                   (unless (and (vectorp workflows) (<= 1 (length workflows) 8))
+                     (user-error "Give one to eight workflows as a JSON array"))
+                   (list :workflows workflows))))))))
 
 (defun niwa-schedules-list-pause ()
   "Pause the selected standing job."

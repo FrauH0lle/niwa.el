@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -25,21 +26,31 @@ const (
 )
 
 type forgeEntry struct {
-	Operation   forgeOperation `json:"operation"`
-	Fingerprint string         `json:"fingerprint"`
-	State       string         `json:"state"`
-	ActualBase  string         `json:"actual_base,omitempty"`
-	Evidence    string         `json:"evidence,omitempty"`
+	Operation   forgeOperation         `json:"operation"`
+	Fingerprint string                 `json:"fingerprint"`
+	State       string                 `json:"state"`
+	ActualBase  string                 `json:"actual_base,omitempty"`
+	Evidence    string                 `json:"evidence,omitempty"`
+	Dispatch    *forgeDispatchEvidence `json:"dispatch,omitempty"`
+}
+
+type forgeDispatchEvidence struct {
+	Started    time.Time `json:"started"`
+	Actor      string    `json:"actor"`
+	RunID      int64     `json:"run_id,omitempty"`
+	Candidates []int64   `json:"candidate_runs,omitempty"`
 }
 
 type forgeReceipt struct {
-	Schema     int    `json:"schema"`
-	ID         string `json:"operation_id"`
-	Kind       string `json:"kind"`
-	Repository string `json:"repository"`
-	Thread     string `json:"thread"`
-	Outcome    string `json:"outcome"`
-	ActualBase string `json:"actual_base,omitempty"`
+	Schema     int     `json:"schema"`
+	ID         string  `json:"operation_id"`
+	Kind       string  `json:"kind"`
+	Repository string  `json:"repository"`
+	Thread     string  `json:"thread"`
+	Outcome    string  `json:"outcome"`
+	ActualBase string  `json:"actual_base,omitempty"`
+	RunID      int64   `json:"run_id,omitempty"`
+	Candidates []int64 `json:"candidate_runs,omitempty"`
 }
 
 func forgeDigest(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
@@ -70,6 +81,10 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
 	}
+	if e.Operation.Kind == forgeDispatch && (e.Dispatch == nil || e.Dispatch.Started.IsZero() || !ownerAuthor.MatchString(e.Dispatch.Actor) ||
+		!strings.HasSuffix(e.Dispatch.Actor, "[bot]") || (e.State == forgeDone) != (e.Dispatch.RunID > 0) || len(e.Dispatch.Candidates) > dispatchRunLimit) {
+		return errors.New("invalid dispatch evidence")
+	}
 	return nil
 }
 
@@ -80,6 +95,9 @@ func (f *forgeBroker) save(e forgeEntry) error {
 func (f *forgeBroker) writeReceipt(e forgeEntry) (forgeReceipt, error) {
 	o := e.Operation
 	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Repository: o.Repository, Thread: o.Thread, Outcome: e.State, ActualBase: e.ActualBase}
+	if e.Dispatch != nil {
+		r.RunID, r.Candidates = e.Dispatch.RunID, e.Dispatch.Candidates
+	}
 	return r, writeJSONMode(f.receipts, filepath.Join(f.receipts, o.receiptName()), r, 0640)
 }
 
@@ -113,6 +131,9 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 			continue
 		}
 		if !prior.final() {
+			if prior.Operation.Kind == forgeDispatch {
+				return true, nil
+			}
 			if !f.permits(prior.Operation) {
 				return true, nil
 			}

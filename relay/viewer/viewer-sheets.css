@@ -10,6 +10,7 @@
 .owner-approval-fields { display:grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap:.3rem .6rem; margin:.4rem 0; }
 .owner-approval-fields dd { margin:0; }
 .owner-approval-fields,.owner-approval-technical { overflow-wrap:anywhere; }
+.owner-approval-input { white-space:break-spaces; }
 .owner-approval-technical { margin-bottom:.75rem; }
 #owner-device-content code { overflow-wrap:anywhere; }
 #owner-device-content textarea { display:block; width:100%; }

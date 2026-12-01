@@ -247,13 +247,15 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
               ("device_proof_refused" "Device approval expired or was refused. Refresh and compare again.")
               ("approval_refused" "Signing request refused or expired. Ask for a fresh approval.")
               ("mandate_unsupported" (gethash "message" error-body "Signed mandates are not supported."))
+              ("workflow_not_ready" (gethash "message" error-body "The workflow is not ready for dispatch."))
               ("device_conflict" "Device state changed. Refresh and try again.")
               ("device_limit" "Device limit reached. Remove an old device or wait for pending requests to expire.")
               (_ "Owner device gateway unavailable or request refused. Refresh to try again."))))))
 
-(defun niwa-collaboration-host--device-command (socket)
-  "Return the bounded curl command for the local owner device SOCKET."
-  (list "curl" "-q" "--silent" "--fail-with-body" "--max-time" "5"
+(defun niwa-collaboration-host--device-command (socket action)
+  "Return the bounded curl command for ACTION on the owner device SOCKET."
+  (list "curl" "-q" "--silent" "--fail-with-body" "--max-time"
+        (if (member action '("prepare-sign" "mandate-status" "mandate-resume")) "30" "5")
         "--max-filesize" "65536" "--noproxy" "*" "--unix-socket" socket
         "-H" "Content-Type: application/json" "--data-binary" "@-"
         "http://localhost/v1/owner/device"))
@@ -268,7 +270,7 @@ Signal a user error on refusal or unavailability."
         (coding-system-for-write 'utf-8-unix))
     (with-temp-buffer
       (insert (json-serialize (append (list :action action) (when selector (list :payload selector)))))
-      (let* ((command (niwa-collaboration-host--device-command socket))
+      (let* ((command (niwa-collaboration-host--device-command socket action))
              (status (condition-case nil
                          (apply #'call-process-region (point-min) (point-max)
                                 (car command) t (list t nil) nil (cdr command))
@@ -288,7 +290,7 @@ Signal a user error on refusal or unavailability."
                 (make-process
                  :name "niwa-owner-device" :buffer output :noquery t
                  :connection-type 'pipe :coding 'utf-8-unix
-                 :command (niwa-collaboration-host--device-command socket)
+                 :command (niwa-collaboration-host--device-command socket (plist-get request :action))
                  :sentinel (lambda (proc _event)
                              (when (and (memq (process-status proc) '(exit signal))
                                         (buffer-live-p output))

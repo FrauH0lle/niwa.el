@@ -366,10 +366,14 @@ ID), positive `version`, `repository` (`owner/repo`), exact `thread`, `operation
 (`merge` or `dispatch`), and `expiresAt` (Unix seconds). For `merge`, include
 `base` and `method` (`merge`, `squash` or `rebase`); a mandate also carries
 `authors`, while an approval gives `author`, `pr`, and the full `head` SHA.
-For `dispatch`, include the `workflow` filename, `ref`, `refKind` (`branch`
-or `tag`), and fixed `inputs` (bounded printable ASCII strings, booleans,
-or safe integers; no broker-reserved `niwa_op`). These signatures do not
-attest that a branch or tag is immovable.
+For `dispatch`, a mandate lists up to eight `workflows`. Each entry has
+the `workflow` filename, `ref`, `refKind` (`branch` or `tag`), `refMode`
+(`evolving` or `reviewed`), and `inputs`. Each input is a fixed value or a
+nonempty array of allowed values. The one-call approval has these fields
+directly and chooses one value per input. Values are bounded printable ASCII
+strings, booleans, or safe integers; `niwa_op` is reserved for the broker.
+An evolving ref may move. Reviewed mode requires a tag that GitHub reports
+as an immutable published release, not a branch or an ordinary tag.
 
 The gateway adds `host` and `challenge`. Sign the UTF-8 bytes of
 `niwa-owner-approval-v1\n` followed by the exact returned JSON string (up
@@ -389,14 +393,15 @@ and revoke still work when support is lost. Submission stores a mandate
 paused; the host attaches it to the existing assignment before resuming it,
 so a lost submit response leaves no active mandate. After pause, resume preserves
 the mandate signature but requires a fresh challenge for each one-call
-approval. No merge or dispatch write can be in flight in this slice.
+approval. The gateway orders pause acknowledgement against starting dispatch
+under the registry lock; an already-sent dispatch can still create a run.
 
 Preserve `mandate-*.json` in `state_dir`: each atomically stores the latest
 signed version and its pause or revocation state. Never delete these files to
 revoke: a revoked, expired, or superseded version never falls back to an older
 one. A new signed version must increase the version number. Device-carrier
-submission does not authorize an independent forge write. A merge consumes
-its one-call challenge on the forge socket, with the original signed bytes.
+submission does not authorize an independent forge write. Merge and dispatch
+consume the one-call challenge on the forge socket, with the original signed bytes.
 
 ## Forge broker
 
@@ -566,3 +571,32 @@ unknown and incident outcomes. For an unknown outcome, send the same ID,
 repository and thread with `action: "reconcile"` or `action: "close"`, a fresh
 forge grant, and no signature fields. Reconciliation only reads GitHub;
 closing does not retry the merge or erase an incident hold.
+
+### Dispatch a signed workflow
+
+The workflow must declare `workflow_dispatch.inputs.niwa_op` as `string`
+and use `${{ inputs.niwa_op }}` in `run-name`, with the marker separate from
+other text (for example `run-name: Deploy ${{ inputs.niwa_op }}`). Declare
+all other dispatch inputs in the signed scope, even if they have defaults.
+The broker checks the workflow at its explicit branch or tag on the card,
+at assignment launch, and again before sending. An evolving ref can move
+between check and send; the owner is approving that ref, not a specific revision.
+
+Send `POST /v1/forge/dispatch` with a live grant for the exact repository and
+thread, `forge.operations: ["dispatch"]`, and no grant branch, head, or lease.
+The request contains `schema: 1`, `operation_id`, `action: "dispatch"`,
+`repository`, `thread`, and the challenge's exact `payload`, `signer`, and
+`proof`. The broker verifies them against the active mandate and consumes
+the challenge at the write boundary. Use `action: "reconcile"` or `"close"`
+with the same ID and a fresh grant, omitting the three proof fields. Neither
+recovery action dispatches a workflow.
+
+The broker records intent before the request. A returned run ID is recorded
+as `run_id`. Otherwise, only a unique matching marker in `display_title`
+for the App actor, `workflow_dispatch` event, and a run created since intent
+counts as evidence. If it cannot prove the outcome, the broker holds the
+thread as `outcome_unknown`, with up to 20 `candidate_runs` IDs. The owner can
+reconcile with later evidence or close without retry. A restart restores
+recent missing receipts from the ledger, projecting an interrupted request
+as unknown, never resending it. A `done` receipt means **workflow run
+created**, not workflow succeeded. Keep secrets out of input values.

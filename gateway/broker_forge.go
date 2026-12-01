@@ -138,6 +138,9 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	if err := os.MkdirAll(f.receipts, 0750); err != nil || !brokerOwnedDir(f.receipts, 0022) {
 		return nil, nil, errors.New("forge receipts require a protected gateway-owned directory")
 	}
+	if err := f.restoreDispatchReceipts(); err != nil {
+		return nil, nil, errors.New("cannot restore dispatch receipts")
+	}
 	listener, err := listenBrokerSocket(c.Socket, 0660)
 	if err != nil {
 		return nil, nil, err
@@ -177,21 +180,22 @@ func (t forgeText) same(other forgeText) bool {
 }
 
 type forgeOperation struct {
-	Schema      int       `json:"schema"`
-	ID          string    `json:"operation_id"`
-	Kind        string    `json:"kind"`
-	Repository  string    `json:"repository"`
-	Thread      string    `json:"thread"`
-	Branch      string    `json:"branch"`
-	Head        string    `json:"head"`
-	PullRequest int64     `json:"pull_request,omitempty"`
-	Previous    forgeText `json:"previous,omitzero"`
-	Approved    forgeText `json:"approved,omitzero"`
-	Fork        string    `json:"fork,omitempty"`
-	Lease       string    `json:"lease,omitempty"`
-	Base        string    `json:"base,omitempty"`
-	Method      string    `json:"method,omitempty"`
-	Author      string    `json:"author,omitempty"`
+	Schema      int                 `json:"schema"`
+	ID          string              `json:"operation_id"`
+	Kind        string              `json:"kind"`
+	Repository  string              `json:"repository"`
+	Thread      string              `json:"thread"`
+	Branch      string              `json:"branch"`
+	Head        string              `json:"head"`
+	PullRequest int64               `json:"pull_request,omitempty"`
+	Previous    forgeText           `json:"previous,omitzero"`
+	Approved    forgeText           `json:"approved,omitzero"`
+	Fork        string              `json:"fork,omitempty"`
+	Lease       string              `json:"lease,omitempty"`
+	Base        string              `json:"base,omitempty"`
+	Method      string              `json:"method,omitempty"`
+	Author      string              `json:"author,omitempty"`
+	Dispatch    *ownerWorkflowScope `json:"dispatch,omitempty"`
 }
 
 func (o *forgeOperation) UnmarshalJSON(data []byte) error {
@@ -212,6 +216,8 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		keys, texts = append(keys, "fork", "lease"), nil
 	case "merge":
 		keys, texts = append(keys, "pull_request", "base", "method", "author"), nil
+	case forgeDispatch:
+		keys, texts = append(keys, "dispatch"), nil
 	default:
 		return invalid
 	}
@@ -230,6 +236,15 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		}
 	}
 	type operation forgeOperation
+	if fields.text("kind") == forgeDispatch {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		dec.UseNumber()
+		if dec.Decode((*operation)(o)) != nil || o.Dispatch == nil || !o.Dispatch.valid(false) {
+			return invalid
+		}
+		return nil
+	}
 	return json.Unmarshal(data, (*operation)(o))
 }
 
@@ -241,8 +256,13 @@ func (o forgeOperation) valid() bool {
 			(o.Method == "merge" || o.Method == "squash" || o.Method == "rebase")
 	}
 	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !validRepository(o.Repository) ||
-		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") ||
-		len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
+		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") {
+		return false
+	}
+	if o.Kind == forgeDispatch {
+		return o.Dispatch != nil && o.Branch == "" && o.Head == "" && validOwnerThread(o.Thread, o.Repository)
+	}
+	if len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
 		return false
 	}
 	switch o.Kind {
@@ -273,6 +293,10 @@ func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 		((o.Kind == forgePush || o.Kind == forgeOpen) && (s.Branch != o.Branch || s.Head != o.Head)) {
 		return false
 	}
+	if o.Kind == forgeDispatch {
+		return strings.EqualFold(s.Repository, o.Repository) && s.Thread == o.Thread && slices.Equal(s.Operations, []string{forgeDispatch}) &&
+			s.Branch == "" && s.Head == "" && s.Lease == ""
+	}
 	return strings.EqualFold(s.Repository, o.Repository) && s.Thread == o.Thread && slices.Contains(s.Operations, o.Kind) &&
 		(s.Branch != "" || s.Head != "") && (s.Branch == "" || s.Branch == o.Branch) && (s.Head == "" || s.Head == o.Head)
 }
@@ -293,6 +317,10 @@ func (p forgeRepository) branchAllowed(branch string) bool {
 func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && r.RequestURI == forgeMergeRoute {
 		f.serveMerge(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && r.RequestURI == forgeDispatchRoute {
+		f.serveDispatch(w, r)
 		return
 	}
 	if f.servePush(w, r) {
