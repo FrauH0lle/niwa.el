@@ -133,7 +133,8 @@ starts a fresh session for each run.
   comments from approved authors are context only for their own assignment.
   The dispatcher records one trigger as waiting; zero or multiple triggers
   go to the thread's unassigned list. Closure updates thread state, not the
-  waiting or unassigned lists. Matching does not start runs.
+  waiting or unassigned lists. Matching does not start runs. Separate dispatcher
+  admission follows [ADR 0137](0137-owner-grants-event-report-authority.md).
 - **Workspace store and runs.** The workspace state holds each schedule and
   one record per run, keyed by schedule and scheduled time. Every change runs
   as one target program under a lock on the store directory that proves the
@@ -165,9 +166,10 @@ starts a fresh session for each run.
   same session, or from one schedule's runs, is dropped for 24 hours, and a
   notice adds to a user turn's completion push rather than replacing it. A
   failed or paused wake-up or run, a run that cannot start, and a terminal
-  Goal always notify. The workspace lobby takes push subscriptions from full
-  and owner links, keeps them across restarts, and wakes for these notices
-  from every session of the workspace, shared or not.
+  Goal notify. While a workspace run's first request is active, `Notify` stores
+  a durable host notice instead of sending the ordinary room or lobby push.
+  Only owner subscriptions receive host notice wakes; see
+  [lobby notices](../collaboration.md#the-lobby).
 
 ## Rationale and consequences
 

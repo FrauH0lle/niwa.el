@@ -216,3 +216,7 @@ to the decision bearing that ID.
 - [ADR 0136: Dock the composer in its own buffer](0136-dock-the-composer-in-its-own-buffer.md)
   pairs the transcript and draft windows, repairs the pair after layout changes,
   and records the accepted performance tradeoffs.
+
+- [ADR 0137: Only the owner grants standing event report authority](0137-owner-grants-event-report-authority.md)
+  separates source evidence from an owner-approved mandate and explains how
+  host code admits and restricts an event report.

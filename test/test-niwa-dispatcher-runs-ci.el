@@ -27,7 +27,7 @@
                    (should (string-suffix-p
                             (concat "base CI at build time: " color
                                     (when (equal color "red") "; stale: recheck after rebase"))
-                            (niwa-dispatcher--event-header-line entry)))))
+                            (niwa-dispatcher--event-header-line entry nil)))))
                (json-parse-buffer)))))
 
 (provide 'test-niwa-dispatcher-runs-ci)

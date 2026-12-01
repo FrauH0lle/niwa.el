@@ -984,8 +984,9 @@ instead adds context only when that assignment
 already has work on the thread and the card approves the sender; otherwise it
 is dropped. A suggestion never starts a run by itself. Only a fresh direct
 mention from a listed author is eligible for push. If an event matches several
-assignments, none gets that event; the owner gets a conflict naming the cards.
-The dispatcher rechecks retained entries on its next scan after a card changes.
+assignments, none gets that event. The host overview names all the cards;
+each workspace lobby names only its own cards. The dispatcher rechecks retained
+waiting and context entries on its next scan after a card changes.
 
 A failed event report keeps its entries and retries once, no earlier than 15
 minutes after the failure. A second failure holds the thread and adds an owner

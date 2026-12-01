@@ -36,30 +36,37 @@
 (defvar-local niwa-dispatcher--lift-status nil
   "Non-nil while waiting for the first suggestion turn or its owner lift card.")
 
-(defun niwa-dispatcher--event-header-line (entry)
-  "Render only schema facts from ENTRY, never source prose."
-  (let* ((snapshot (gethash "snapshot" entry))
-         (context (gethash "context" entry))
-         (count (and (hash-table-p context) (gethash "behind_by" context)))
-         (behind (and (hash-table-p snapshot) (gethash "behind" snapshot)))
-         (ci (and (hash-table-p snapshot) (gethash "merge_base_ci" snapshot)))
-         (status (cond ((eq behind t) "yes") ((eq behind :false) "no") (t "unknown")))
-         (color (cond ((equal ci "success") "green")
-                      ((member ci '("failure" "timed_out" "startup_failure" "action_required" "stale")) "red")
-                      (t "unknown")))
-         (kinds (seq-filter (lambda (kind)
-                              (assoc kind niwa-workspace-schedule-event-kind-labels))
-                            (gethash "kinds" entry))))
-    (format "- %S (%s): behind base: %s%s; base CI at build time: %s%s"
-            (gethash "id" entry) (string-join (append kinds nil) ", ") status
-            (if (and (natnump count) (memq behind '(t :false)))
-                (format " (by %d)" count) "")
-            color (if (and (eq behind t) (equal color "red"))
-                      "; stale: recheck after rebase" ""))))
+(defun niwa-dispatcher--event-header-line (entry handle)
+  "Render only schema facts from ENTRY and the assignment HANDLE."
+  (if (seq-contains-p (gethash "kinds" entry) "comment")
+      (format "- %S (comment): mention matched: %s; mention list truncated: %s"
+              (gethash "id" entry)
+              (if (niwa-dispatcher--mentions-p (gethash "mentions" entry) handle)
+                  (prin1-to-string handle) "none")
+              (if (eq t (gethash "mentions_truncated" entry)) "yes" "no"))
+    (let* ((snapshot (gethash "snapshot" entry))
+           (context (gethash "context" entry))
+           (count (and (hash-table-p context) (gethash "behind_by" context)))
+           (behind (and (hash-table-p snapshot) (gethash "behind" snapshot)))
+           (ci (and (hash-table-p snapshot) (gethash "merge_base_ci" snapshot)))
+           (status (cond ((eq behind t) "yes") ((eq behind :false) "no") (t "unknown")))
+           (color (cond ((equal ci "success") "green")
+                        ((member ci '("failure" "timed_out" "startup_failure" "action_required" "stale")) "red")
+                        (t "unknown")))
+           (kinds (seq-filter (lambda (kind)
+                                (assoc kind niwa-workspace-schedule-event-kind-labels))
+                              (gethash "kinds" entry))))
+      (format "- %S (%s): behind base: %s%s; base CI at build time: %s%s"
+              (gethash "id" entry) (string-join (append kinds nil) ", ") status
+              (if (and (natnump count) (memq behind '(t :false)))
+                  (format " (by %d)" count) "")
+              color (if (and (eq behind t) (equal color "red"))
+                        "; stale: recheck after rebase" "")))))
 
 (defun niwa-dispatcher--event-prompt (schedule key thread entries publication)
   "Return SCHEDULE instructions, KEY, THREAD, ENTRIES and known PUBLICATION state."
-  (let ((print-escape-newlines t) (print-escape-control-characters t))
+  (let ((print-escape-newlines t) (print-escape-control-characters t)
+        (handle (plist-get (plist-get schedule :event) :handle)))
     (format "%s\n\nEvent run\nAssignment: %S / %S\nThread: %S%s\nEntries:\n%s"
             (plist-get schedule :prompt) (car key) (cdr key) thread
             (let* ((last (plist-get publication :last))
@@ -71,7 +78,8 @@
                         (format "\nPublished proposal PR: %S" (plist-get pr :url)))
                       (when push-tip
                         (format "\nFork tip %S was pushed; the PR write is not complete." push-tip))))
-            (mapconcat #'niwa-dispatcher--event-header-line entries "\n"))))
+            (mapconcat (lambda (entry) (niwa-dispatcher--event-header-line entry handle))
+                       entries "\n"))))
 
 (defun niwa-dispatcher--enqueue-run-event (session thread entry)
   "Queue the THREAD's ENTRY as separate untrusted mail for SESSION."

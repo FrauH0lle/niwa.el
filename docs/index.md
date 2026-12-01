@@ -59,6 +59,11 @@ Read the relevant contracts before planning or changing an unfamiliar area.
   mutation snapshots, result projection and persistence, `:wrap` /
   `:groups`, renderers and render-data side channel, oversized result
   persistence
+- [Event reports](tools.md#event-assignments) — event assignments, restricted
+  runs and owner notices; see the
+  [gateway README](https://github.com/FrauH0lle/niwa.el/blob/master/gateway/README.md)
+  for setup and inbox recovery, and
+  [ADR 0137](adr/0137-owner-grants-event-report-authority.md) for standing authority
 - [`ptc-dialect.md`](ptc-dialect.md) — closed ToolCall language,
   pure primitives, nested tools, parallel calls, limits, and security boundary
 - [`permissions.md`](permissions.md) — permission decision chain,

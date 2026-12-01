@@ -52,6 +52,8 @@ Repeated identical text from the same session within 24 hours is dropped;
 changed text is not. A deliberate notice does not suppress a user-started
 turn’s normal completion notification. Child agents report to the root instead.
 Explicit custom tool rosters still control which tools their root advertises.
+During a workspace run's first request, `Notify` stores an
+[owner notice](collaboration.md#the-lobby) and uses the owner-only wake path.
 
 ## Workspace note writes
 
@@ -1826,6 +1828,8 @@ and starts a fresh allowance at the next firing. After a host-cap stop, wait
 one rolling 24-hour window before resuming; the broker still checks the cap
 before forwarding each request.
 
+### Event assignments
+
 For a GitHub event assignment, supply `event` instead of `when`. Its ceiling
 is `report` or `propose`; see
 [assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
@@ -1858,6 +1862,15 @@ restart. Successful settlement consumes only the delivered entries and wakes
 the host queue. Each new run receives only its own assignment's accumulated
 entries as `EVENT` mail.
 
+The dispatcher commits the run claim before saving a fresh restricted session,
+and commits `EVENT` mail before submitting the first request. The approved
+prompt gets a code-computed header: a PR behind its base with red CI on the
+merge-base commit says “stale: recheck after rebase”; unavailable CI and
+comparison facts remain unknown. For a comment, the header records the matched
+assignment handle, if any, and whether the gateway truncated its mention list.
+The separate mail carries source, thread, entry ID, author provenance and the
+untrusted snapshot, not an instruction from the owner.
+
 Before approving an active event assignment, the card checks that the
 workspace is local and the Linux restricted-execution probe passes. Choose
 one of these model routes:
@@ -1878,8 +1891,10 @@ sends one push notice with the reason. It does not retry automatically.
 Releasing the hold starts a new run with a fresh allowance.
 
 Use a preset that declares only tools covered by the read policy, including
-discoverable tools and host extras. WebFetch, WebSearch and unmapped MCP tools
-are refused, not dropped from the preset. The launch check applies the same
+discoverable tools and host extras. WebFetch and WebSearch require an explicit
+`guarded-web` grant on the assignment card and a working public-address guard
+on each connection and redirect. Unmapped MCP tools are refused, not dropped
+from the preset. The launch check applies the same
 requirements without prompting: if support is lost, it pauses the assignment
 and stores one notice with the reason. It never switches to another engine
 or credential. Timed schedules check isolation and

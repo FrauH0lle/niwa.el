@@ -110,7 +110,10 @@ An incomplete schedule inventory or failed record commit leaves the claim for
 the next poll; repair malformed or unreadable schedule files before retrying.
 Records live in the private `dispatcher/` directory beside the inbox. Intake
 matches indexed standing assignments and records waiting, context-only and
-unassigned entries; it does not start runs. Set the option to nil to stop polling.
+unassigned entries even when unattended launches are disabled. The host can
+dispatch eligible entries as [restricted event reports](../docs/tools.md#event-assignments);
+the gateway itself never launches runs or grants authority. Set the inbox
+option to nil to stop polling.
 
 ```text
 stage replay batch -> publish to new/ -> commit ledger -> advance checkpoints

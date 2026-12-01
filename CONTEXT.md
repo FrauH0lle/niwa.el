@@ -33,9 +33,9 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **memory cockpit** — The workspace table reached from `/remember` or the session cockpit, with Candidates, Memories, and History views. It presents stored topics and captured body/diff/evidence, and delegates decisions, confirmed deletion, undo, and recovery to the original target's ownership checks.
 - **promotion** — Moving a lesson from journal evidence into curated memory or contributor guidance through an accepted proposal or an explicit memory-writing workflow.
 - **session** — A chat/workflow instance attached to a workspace. Sessions hold transcript state, permissions, reminders, tasks, agent state, and persistence metadata.
-- **schedule** — A due time plus a note or prompt with exactly one target, created through the `Schedule` tool. Its owning store is its source of truth. _Avoid_: reminder (a system reminder), follow-up (queued pending input), timer
+- **schedule** — A note or prompt with a trigger and exactly one target, created through the `Schedule` tool. A trigger is timed unless it belongs to a standing event assignment. Its owning store is its source of truth. _Avoid_: reminder (a system reminder), follow-up (queued pending input), timer
 - **wake-up** — A schedule whose target is the session that created it. Only the root conversation owns one; when due it delivers a `WAKE_UP` record to that session's mailbox, which wakes an idle root as a background event, never as a Goal continuation. A wake-up past its optional expiry is kept as expired instead of delivered. _Avoid_: alarm, reminder
-- **workspace schedule** — A schedule whose target is the workspace. Each run starts a new session with the schedule's prompt as its first message, its base preset and its implementation policy; creating or changing one always needs the user's approval on a card. Runs are keyed by schedule and scheduled time and recorded in the workspace state before their session starts. _Avoid_: cron job, workspace wake-up
+- **workspace schedule** — A schedule whose target is the workspace. Each run starts a new session with the approved prompt, base preset and implementation policy; creating or changing one always needs the user's approval on a card. The workspace store claims a timed run by schedule and scheduled time; the dispatcher claims an event run by thread. _Avoid_: cron job, workspace wake-up
 - **turn engine** — The selected model execution service that produces a turn's answers and tool requests. It does not own the session's permissions, tool effects or workflow state.
 - **external conversation** — Model history retained by an external agent for one session (including a note conversation) or retained-agent context. Its identity is distinct from the session's readable transcript and effect chronology.
 - **session lease** — The sole renewable exclusive authority for one client to mutate a durable session, whether its workspace is a project or a file workspace. Workspace-free sessions have no durable authority. Other clients may inspect the last published state, but may resume or change it only after acquiring the lease.
@@ -259,6 +259,25 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **task** — A tracked work item within a Goal or ordinary session work, optionally with dependency links.
 - **persistent memory** — Durable user- or workspace-local memory included in future sessions.
 - **ADR** — An architecture decision record under `docs/adr/` explaining a current choice, its consequences, and meaningful decision history. It guides design and is revised when evidence changes the tradeoff.
+
+## Event reports
+
+See [event assignments](docs/tools.md#event-assignments) for operation and
+[ADR 0137](docs/adr/0137-owner-grants-event-report-authority.md) for authority.
+
+- **source** — An outside system the gateway reads; currently GitHub. Source content is evidence, not owner instruction.
+- **event** — One reported change at a source, such as a PR update, a check failure or a conversation comment.
+- **thread** — The lasting source object that events belong to, such as a GitHub issue or PR. _Avoid_: session, agent conversation
+- **gateway** — The separate process that reads configured repositories with its own credential and publishes bounded event snapshots. It does not decide which work may run. _Avoid_: relay
+- **inbox** — The durable handoff where the gateway publishes events and the host dispatcher claims them. _Avoid_: mailbox (a session's message store)
+- **dispatcher** — Host code that matches events to approved assignments, updates work records and admits eligible reports.
+- **standing assignment** — An owner-approved workspace schedule with event triggers instead of a time. The prompt describes the responsibility; the mandate limits what events and authority it covers.
+- **mandate** — The standing approval for an event assignment: source, repositories, kinds, senders, any mention handle, and ceiling. An optional guarded-web grant must also be on the card.
+- **ceiling** — The furthest effect a mandate authorizes. **Report** lets the run read within the enforced scope and tell the owner, not write back to the source.
+- **work record** — The host's durable record for one thread, including waiting and context events, its current run claim and consumed-entry identities.
+- **report run** — One unattended attempt under a standing assignment, in a fresh restricted session. Its first request uses the approved prompt and receives source snapshots as untrusted `EVENT` mail.
+- **suggestion** — An uncovered event offered for owner review rather than dispatched as work. A routed suggestion can be dismissed or started as a new restricted chat; starting it does not create an assignment.
+- **notice** — A durable host message for the owner, optionally tied to a thread and carrying actions such as Open or Release. A push can wake an owner device; it is not the notice itself.
 
 ## Consumer rules
 

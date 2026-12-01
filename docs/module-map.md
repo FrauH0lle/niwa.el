@@ -260,8 +260,13 @@ Prompt / presets / agents
   niwa-schedule.el         session wake-ups: timing, store, one-timer scheduler, mailbox firing
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
+  gateway/                standalone Go polling service and shared maildir fixtures
+  niwa-dispatcher.el      inbox claims, assignment matching and per-thread work records
+  niwa-dispatcher-support.el  assignment approval and launch checks
   niwa-dispatcher-runs.el   thread-scoped claims and restricted event runs
   niwa-dispatcher-proof.el, niwa-dispatcher-proof-probes.el   host credential denial proof and unattended admission
+  niwa-notice-store.el     durable owner notices grouped by workspace and thread
+  niwa-notice-actions.el   owner actions on notice causes
   niwa-propose-checkout.el private checkouts, trusted source heads, and checkout lifetime
   niwa-propose-assignment.el pending assignment proposals, owner review, and notice outbox
   niwa-schedules-list.el   standing jobs cockpit and linked run history
