@@ -47,6 +47,8 @@ starts a fresh session for each run.
   the first valid minute after the gap; a local time in a repeated hour fires
   once, at its first occurrence. One-shot local times and cron follow the same
   rule, and fire times are stored as absolute seconds.
+  Resuming a paused workspace cron schedule calculates its next run in the
+  current host zone instead of reusing its saved instant.
 - **Store as truth.** The session's persisted state holds its wake-ups
   (`:schedules`).
   Each entry keeps its timing, the absolute due time in seconds, the note, an

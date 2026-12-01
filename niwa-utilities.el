@@ -1441,13 +1441,21 @@ means that the resulting color is the same as the TINT-COLOR-NAME color."
 
 (defun niwa-host-time-zone ()
   "Return the host's named time zone, or nil if it cannot be identified.
-Use the process's TZ when set, otherwise a system zoneinfo symlink."
-  (save-match-data
-    (when-let* ((zone (or (getenv "TZ") (file-symlink-p "/etc/localtime")))
-                ((string-match
-                  "\\`\\(?:.*/zoneinfo/\\|:\\)?\\([A-Za-z][A-Za-z0-9_+-]*\\(?:/[A-Za-z][A-Za-z0-9_+-]*\\)*\\)\\'"
-                  zone)))
-      (match-string 1 zone))))
+Use the process's TZ when set, otherwise a system zoneinfo symlink.
+Only report names verified in the system zoneinfo database."
+  (let ((case-fold-search nil))
+    (save-match-data
+      (when-let* ((zone (or (getenv "TZ") (file-symlink-p "/etc/localtime")))
+                  ((string-match
+                    "\\`:?\\(?:/usr/share/zoneinfo/\\)?\\([A-Za-z][A-Za-z0-9_+-]*\\(?:/[A-Za-z][A-Za-z0-9_+-]*\\)*\\)\\'"
+                    zone))
+                  (name (match-string 1 zone))
+                  (file (file-name-concat "/usr/share/zoneinfo" name))
+                  ((file-regular-p file)))
+        (ignore-error file-error
+          (with-temp-buffer
+            (insert-file-contents-literally file nil 0 4)
+            (when (equal (buffer-string) "TZif") name)))))))
 
 (defun niwa--environment-info-string
     (&optional workspace working-directory execution-target)

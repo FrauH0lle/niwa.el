@@ -2573,6 +2573,18 @@ CAPTURE, when non-nil, is called with the stub's arguments."
     (should (string-match-p "^ 4$" (niwa--unified-diff original changed 6)))
     (should-not (string-match-p "^ 4$" (niwa--unified-diff original changed)))))
 
+(niwa-deftest niwa-host-time-zone ()
+  ,test
+  (test)
+  :doc "only installed zoneinfo names are reported, not POSIX rules or directory names"
+  (let ((process-environment (copy-sequence process-environment)))
+    (dolist (zone '("Europe/Berlin" ":/usr/share/zoneinfo/Europe/Berlin"))
+      (setenv "TZ" zone)
+      (ert-info (zone) (should (equal "Europe/Berlin" (niwa-host-time-zone)))))
+    (dolist (zone '("EET-2" "Europe" "Europe/Not_A_Zone" "leapseconds"))
+      (setenv "TZ" zone)
+      (ert-info (zone) (should-not (niwa-host-time-zone))))))
+
 (niwa-deftest niwa--duration-label
   (:doc "Uses whole seconds with safe zero and minute/hour boundaries.")
   (dolist (entry '((nil . "0s") (-1 . "0s") (0.99 . "0s")

@@ -1852,7 +1852,8 @@ Cron rules with a fixed time and `*` in both the day-of-month and month fields
 also show their configured host hour and zone, even when paused or expired.
 At startup the host recomputes future workspace cron runs in its current zone;
 an already due run keeps its saved time and fires once through the overdue
-path. One-shot and interval schedules keep their saved instants.
+path. On resume, a paused cron schedule also computes its next run in the
+current zone. The zone does not change one-shot or interval instants.
 Dates and times use Emacs's local zone. Open a row for its history: each run
 shows when it fired, the outcome, and a link to the run session if one was
 created. `notified` means the run issued a failure notice or a non-duplicate

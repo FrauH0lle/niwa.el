@@ -174,7 +174,10 @@ sessions, as an Emacs restart would."
                   :preset 'niwa-implement
                   :policy niwa-workspace-schedule-test--policy)))))
 
-(ert-deftest niwa-workspace-schedule-event-lifecycle ()
+(niwa-deftest niwa-workspace-schedule-set-paused ()
+  ,test
+  (test)
+  :doc "event assignments pause, survive restore, resume without a due time, and expire"
   (niwa-workspace-schedule-test--with-workspace
     (let* ((mandate '(:source "github" :repositories ["octo/project"]
                               :kinds ["pr_opened"] :senders ["dependabot"]))
@@ -203,7 +206,30 @@ sessions, as an Emacs restart would."
       (should (= 1 (length submitted)))
       (should-not niwa-schedule--timer)
       (niwa-workspace-schedule-delete workspace expiring-id)
-      (should-not (niwa-workspace-schedule-get workspace expiring-id)))))
+      (should-not (niwa-workspace-schedule-get workspace expiring-id))))
+
+  :doc "resume after a zone change realigns cron only"
+  (niwa-workspace-schedule-test--with-workspace
+    (let ((process-environment (copy-sequence process-environment)))
+      (setq now (time-convert (encode-time '(0 0 0 1 12 2026 nil nil t)) 'integer))
+      (setenv "TZ" "America/New_York")
+      (let* ((cron (niwa-workspace-schedule-test--create workspace :when "0 12 * * *"))
+             (once (niwa-workspace-schedule-test--create workspace :when "10h"))
+             (interval (niwa-workspace-schedule-test--create workspace :when "every 12h")))
+        (dolist (job (list cron once interval))
+          (niwa-workspace-schedule-set-paused workspace (plist-get job :id) t))
+        (restart)
+        (setenv "TZ" "Europe/Berlin")
+        (niwa-schedule-restore)
+        (dolist (job (list cron once interval))
+          (let* ((id (plist-get job :id))
+                 (resumed (niwa-workspace-schedule-set-paused workspace id nil))
+                 (due (plist-get resumed :due)))
+            (should (eq 'active (plist-get resumed :status)))
+            (should (= due (plist-get (niwa-workspace-schedule-get workspace id) :due)))
+            (if (eq job cron)
+                (should (equal "2026-12-01 11:00" (format-time-string "%F %R" due t)))
+              (should (= (plist-get job :due) due)))))))))
 
 (niwa-deftest niwa-workspace-schedule-run-due ()
   ,test
