@@ -274,27 +274,29 @@
 ;;
 ;;; In-flight checkpoints
 
-(defun test-niwa-persistence-autosave--failure-warning (pending)
-  "Report one auto-save failure, PENDING publication or not.
+(defun test-niwa-persistence-autosave--failure-warning (failure)
+  "Report one auto-save FAILURE while publication stays pending.
 Return (MARKED WARNING): the buffer's save-failed mark and the warning text."
   (with-temp-buffer
     (let ((session (niwa-session--create))
           captured)
       (setq-local niwa--session session)
-      (setf (niwa-session-pending-publication session) (and pending '(:batches nil)))
+      (setf (niwa-session-pending-publication session) '(:batches nil))
       (niwa-test--with-captured-diagnostics captured
         (niwa-session-persistence--note-autosave-failure
-         (current-buffer) '(user-error "Injected save failure")))
+         (current-buffer) failure))
       (list niwa-session--save-failed
             (string-match-p "Could not auto-save" (or captured ""))))))
 
 (niwa-deftest niwa-session-persistence--note-autosave-failure ()
   ,test
   (test)
-  :doc "pending publication marks the buffer without repeating its warning"
-  (should (equal '(t nil) (test-niwa-persistence-autosave--failure-warning t)))
-  :doc "another failure marks the buffer and warns"
-  (pcase-let ((`(,marked ,warned) (test-niwa-persistence-autosave--failure-warning nil)))
+  :doc "the pending-publication refusal marks the buffer without another warning"
+  (should (equal '(t nil) (test-niwa-persistence-autosave--failure-warning
+                           '(niwa-session-publication-pending))))
+  :doc "an independent failure while the same work stays pending still warns"
+  (pcase-let ((`(,marked ,warned) (test-niwa-persistence-autosave--failure-warning
+                                   '(file-error "Injected save failure"))))
     (should marked)
     (should warned)))
 

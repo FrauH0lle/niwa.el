@@ -466,6 +466,11 @@ Set when a session is created, never cleared during buffer lifetime.")
 ;;
 ;;; Session helpers
 
+;; Its own condition lets warners tell this already reported refusal from
+;; independent failures while the same work stays pending.
+(define-error 'niwa-session-publication-pending
+  "Session has pending publication; retry or abandon it first" 'user-error)
+
 (defun niwa-session-audit-target (session)
   "Return SESSION's durable parent target, defaulting to SESSION.
 

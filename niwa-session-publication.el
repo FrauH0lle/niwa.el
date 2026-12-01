@@ -238,7 +238,7 @@ Refuse teardown while frozen publication recovery remains unresolved."
   (setf (niwa-session-publication-stopping-p session) t)
   (niwa-session-publication-barrier session)
   (when (niwa-session-pending-publication session)
-    (user-error "Session has pending publication; retry or abandon it first"))
+    (signal 'niwa-session-publication-pending nil))
   t)
 
 (defun niwa-session-publication-async-eligible-p (session)
@@ -519,7 +519,7 @@ Optional operations do not stop the program; skipped results follow its cause."
             (pcase (niwa-session-publication--job-phase job)
               ('admission
                (when (niwa-session-pending-publication session)
-                 (user-error "Session has pending publication; retry or abandon it first"))
+                 (signal 'niwa-session-publication-pending nil))
                (setf (niwa-session-publication--job-waiting-p job) t)
                (niwa-session-durability-admit-async
                 session (apply-partially #'niwa-session-publication--job-result job 'freeze)))
@@ -2578,7 +2578,7 @@ REQUIRE-COMMIT is its commit requirement."
     (niwa-session-recovery-refresh session)
     (when (and (niwa-session-pending-publication session)
                (not (niwa-session-publication-retry-pending session)))
-      (user-error "Session has pending publication; retry or abandon it first"))
+      (signal 'niwa-session-publication-pending nil))
     (when (and require-commit
                (niwa-session-publication-active-p session))
       (user-error "Required session publication cannot be queued"))

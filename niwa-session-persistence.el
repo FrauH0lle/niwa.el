@@ -814,7 +814,7 @@ warns and returns nil, leaving explicit recovery or abandonment possible."
                   (niwa-session-publication-stopping session)
                 (niwa-session-publication-barrier session))
               (when (niwa-session-pending-publication session)
-                (user-error "Session has pending publication; retry or abandon it first"))
+                (signal 'niwa-session-publication-pending nil))
               t)
           (error
            ;; Recovery may admit work again, so admissions reopen.
@@ -862,23 +862,20 @@ visible cue in addition to the `display-warning'.")
 
 (defun niwa-session-persistence--note-autosave-failure (buffer err &optional scope)
   "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE.
-While its session has pending publication every save fails on it, and
-recording it already warned with the cause, so only the mark is kept."
-  (let (pending)
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (setq pending (and (bound-and-true-p niwa--session)
-                           (niwa-session-pending-publication
-                            (niwa-session-audit-target niwa--session))))
-        (setq-local niwa-session--save-failed t)
-        (force-mode-line-update)))
-    (unless pending
-      (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
-       'niwa
-       (format "Could not auto-save %s: %s"
-               (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
-               (error-message-string err))
-       :warning))))
+A refusal because publication is already pending only keeps the mark:
+recording that publication warned with its cause, and every later save
+meets the same refusal.  Other failures still warn."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq-local niwa-session--save-failed t)
+      (force-mode-line-update)))
+  (unless (eq 'niwa-session-publication-pending (car-safe err))
+    (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
+     'niwa
+     (format "Could not auto-save %s: %s"
+             (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
+             (error-message-string err))
+     :warning)))
 
 (defun niwa-session-persistence-autosave-buffer (buffer &optional token)
   "Save BUFFER's owned conversation, containing and reporting save failures.

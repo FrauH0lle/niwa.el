@@ -1110,7 +1110,7 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
     (when (and (niwa-session-pending-publication session)
                (progn (require 'niwa-session-publication)
                       (not (niwa-session-publication-retry-pending session))))
-      (user-error "Session has pending publication; retry or abandon it first"))
+      (signal 'niwa-session-publication-pending nil))
     (let* ((target (niwa-session-execution-target session))
            (portable-p
             (and target

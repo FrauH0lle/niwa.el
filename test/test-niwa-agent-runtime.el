@@ -1856,8 +1856,9 @@ ARTIFACT-P selects whether its sidecar counts as committed."
              (should-not (test-niwa-publication-async--restored-mail session)))
          (niwa-execution-teardown-session session))))))
 
-(defun niwa-agent-runtime-test--retry-warning (pending)
-  "Fail one settlement retry, PENDING publication or not; return its warning."
+(defun niwa-agent-runtime-test--retry-warning (failure)
+  "Fail one settlement retry with FAILURE while publication stays pending.
+Return non-nil when the retry warned."
   (let* ((buffer (generate-new-buffer " *pending-settlement*"))
          (invocation (niwa-agent-runtime-test--invocation buffer))
          (session (niwa-session--create))
@@ -1866,11 +1867,11 @@ ARTIFACT-P selects whether its sidecar counts as committed."
         (progn
           (setf (niwa-agent-invocation-parent-session invocation) session
                 (niwa-session-pending-publication session)
-                (and pending '(:batches nil)))
+                '(:batches nil))
           (cl-letf (((symbol-function 'niwa-agent-control-settle)
                      (lambda (&rest _)
                        (setq ran t)
-                       (user-error "Injected settlement failure"))))
+                       (signal (car failure) (cdr failure)))))
             (niwa-test--with-captured-diagnostics captured
               (niwa-agent-runtime--retry-settlement invocation "done" nil)
               (let ((deadline (+ (float-time) 2)))
@@ -1884,9 +1885,11 @@ ARTIFACT-P selects whether its sidecar counts as committed."
   ,test
   (test)
   :doc "a retry refused by pending publication does not repeat its warning"
-  (should-not (niwa-agent-runtime-test--retry-warning t))
-  :doc "another settlement failure still warns"
-  (should (niwa-agent-runtime-test--retry-warning nil)))
+  (should-not (niwa-agent-runtime-test--retry-warning
+               '(niwa-session-publication-pending)))
+  :doc "an independent failure while the same work stays pending still warns"
+  (should (niwa-agent-runtime-test--retry-warning
+           '(file-error "Injected settlement failure"))))
 
 (niwa-deftest niwa-agent-runtime--setup-transcript
   ()

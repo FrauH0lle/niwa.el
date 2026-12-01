@@ -613,10 +613,8 @@ outlasts it still holds the slot until interrupted, add backoff if seen."
          (condition-case err
              (niwa-agent-control-settle invocation response event)
            ((error quit)
-            ;; Pending publication already warned once with its cause.
-            (unless (and session
-                         (niwa-session-pending-publication
-                          (niwa-session-audit-target session)))
+            ;; Recording the pending publication already warned with its cause.
+            (unless (eq 'niwa-session-publication-pending (car err))
               (niwa-diagnostic-warning
                (niwa-diagnostic-scope session) 'niwa
                (format "Settlement retry of %s failed: %s"
