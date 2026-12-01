@@ -155,7 +155,9 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
         reply({t: 'workspace-schedules', workspace: 'ws', records: [
           {due: 10, short: '10:15', time: '10:15 UTC', name: 'Workspace job'}]});
       } else if (frame.t === 'hello' || frame.t === 'lobby-refresh') {
-        reply({t: 'lobby', project: 'proj', workspace: 'ws', omitted: 0, sessions: lobbySessions || [
+        reply({t: 'lobby', project: 'proj', workspace: 'ws', omitted: 0,
+               ...(frame.ownerToken && {defaultMode: 'edits', models: ['Fixture:example']}),
+               sessions: lobbySessions || [
           {id: 's1', name: 'Feature work', updated: 1, preview: 'Hello',
            live: true, shared: true}]});
       } else if (frame.t === 'open-session') {
@@ -1961,7 +1963,8 @@ test('session reasoning effort follows host choices and confirmation on desktop 
         effort: 'medium', presets: [], providers: []};
       await page.push[sessionRoom.id](recovery);
       await page.getByRole('button', {name: 'Settings', exact: true}).click();
-      const effort = page.getByLabel('Reasoning effort', {exact: true});
+      const effort = page.getByRole('dialog', {name: 'Session settings'})
+        .getByLabel('Reasoning effort', {exact: true});
       assert.deepEqual(await effort.locator('option').allTextContents(),
                        ['Default', 'low', 'medium', 'high', 'xhigh']);
       assert.equal(await effort.inputValue(), 'medium');
@@ -2374,21 +2377,55 @@ test('a whiteboard opened from the lobby opens in its editor', async () => {
   }
 });
 
-test('an owner creates a session from a lobby without a room welcome', async () => {
+test('the lobby Start sheet fits a phone and sends the chosen mode and attachments', async () => {
   const browser = await chromium.launch();
   try {
-    const page = await open(browser);
-    await page.goto(tierLink(lobbyRoom, 64));
-    await page.click('#lobby-new');
-    await page.fill('#new-session-name', 'design');
-    await page.fill('#new-session-prompt', 'Review the draft');
-    const [frame] = await Promise.all([
-      page.waitForEvent('host-frame', {predicate: f => f.t === 'new-session', timeout: 3000}),
-      page.click('#new-session-create'),
-    ]);
-    assert.equal(frame.name, 'design');
-    assert.equal(frame.prompt, 'Review the draft');
-    await page.locator('#invites').getByText(/waiting for the host/).waitFor({timeout: 3000});
+    for (const [width, height] of [[375, 629], [390, 664], [375, 360], [1000, 800]]) {
+      const page = await open(browser, {viewport: {width, height}, touch: true});
+      try {
+        await page.goto(tierLink(lobbyRoom, 64));
+        await page.locator('#lobby-new').tap();
+        const dialog = page.getByRole('dialog', {name: 'New session'});
+        const start = dialog.getByRole('button', {name: 'Start', exact: true});
+        const options = dialog.locator('summary');
+        assert.match(await options.textContent(), /Default model.*Default effort.*edits/);
+        assert.equal(await dialog.getByLabel('Permission mode').isVisible(), false);
+        await dialog.getByRole('textbox', {name: /^First prompt/}).fill('Review the draft');
+        await dialog.locator('input[type=file]').setInputFiles(['one', 'two', 'three'].map(name =>
+          ({name: `${name}.txt`, mimeType: 'text/plain', buffer: Buffer.from(name)})));
+        await dialog.getByText('three.txt', {exact: true}).waitFor();
+        const noOverflow = () => dialog.evaluate(node => node.scrollWidth <= node.clientWidth);
+        assert.ok(await noOverflow(), `folded sheet has no horizontal overflow at ${width} × ${height}`);
+        if (height >= 629) {
+          for (const selector of ['#new-session-prompt', '#new-session-attachments', '#new-session-create']) {
+            const box = await dialog.locator(selector).boundingBox();
+            assert.ok(box.y >= 0 && box.y + box.height <= height, `${selector} visible at ${width} × ${height}`);
+          }
+        }
+        await capture(page, `new-session-folded-${width}x${height}`);
+        await options.tap();
+        await dialog.getByRole('textbox', {name: /^Name optional/}).fill('design');
+        await page.push[lobbyRoom.id]({t: 'session-models', models: ['Fixture:example'],
+          efforts: {'Fixture:example': ['low', 'high']}, defaultMode: 'edits'});
+        await dialog.getByLabel('Model', {exact: true}).selectOption('Fixture:example');
+        await dialog.getByLabel('Reasoning effort').selectOption('high');
+        await dialog.getByText('full-auto', {exact: true}).tap();
+        assert.match(await options.textContent(), /design.*Fixture:example.*high.*full-auto/);
+        assert.ok(await noOverflow(), `open sheet has no horizontal overflow at ${width} × ${height}`);
+        await capture(page, `new-session-options-${width}x${height}`);
+        await start.scrollIntoViewIfNeeded();
+        const [frame] = await Promise.all([
+          page.waitForEvent('host-frame', {predicate: f => f.t === 'new-session', timeout: 3000}),
+          start.tap(),
+        ]);
+        assert.equal(frame.name, 'design');
+        assert.equal(frame.prompt, 'Review the draft');
+        assert.equal(frame.mode, 'full-auto');
+        assert.equal(frame.effort, 'high');
+        assert.equal(frame.images.length, 3);
+        await page.locator('#invites').getByText(/waiting for the host/).waitFor({timeout: 3000});
+      } finally { await page.context().close(); }
+    }
   } finally { await browser.close(); }
 });
 

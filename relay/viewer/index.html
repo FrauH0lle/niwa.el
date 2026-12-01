@@ -347,23 +347,10 @@
       </dialog>
       <dialog id="new-session" class="sheet" aria-labelledby="new-session-title">
         <form id="new-session-form" method="dialog" class="sheet-form" autocomplete="off">
-          <h2 id="new-session-title" class="sheet-title">New session</h2>
+          <h2 id="new-session-title" class="sheet-title" tabindex="-1" autofocus>New session</h2>
           <p id="new-session-lede" class="sheet-note">A separate room for
           separate work. This room, and everyone in it, stays exactly where
           it is.</p>
-          <label class="sheet-label" for="new-session-name">Name
-            <span class="sheet-hint">optional — otherwise named after the first prompt</span>
-          </label>
-          <input id="new-session-name" class="sheet-input" maxlength="48"
-                 placeholder="letters, digits, - and _">
-          <label id="new-session-model-label" class="sheet-label"
-                 for="new-session-model" hidden>Model</label>
-          <select id="new-session-model" class="sheet-input" hidden></select>
-          <label id="new-session-effort-label" class="sheet-label"
-                 for="new-session-effort" hidden>Reasoning effort
-            <span class="sheet-hint">Default leaves it to the provider</span>
-          </label>
-          <select id="new-session-effort" class="sheet-input" hidden></select>
           <label class="sheet-label" for="new-session-prompt">First prompt
             <span class="sheet-hint">optional — it runs on creation</span>
           </label>
@@ -372,10 +359,37 @@
           <div id="new-session-attachments" class="attachments"></div>
           <input id="new-session-files" type="file" multiple hidden
                  accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,text/markdown,text/csv,application/json,.log,.patch,.diff,.md,.csv,.json,.txt">
+          <button id="new-session-attach" class="btn quiet" type="button"
+                  title="Attach files — images, PDFs, logs and patches">+ Attach files</button>
+          <details id="new-session-options">
+            <summary id="new-session-summary">Options</summary>
+            <div class="new-session-fields">
+              <label class="sheet-label" for="new-session-name">Name
+                <span class="sheet-hint">optional — otherwise named after the first prompt</span>
+              </label>
+              <input id="new-session-name" class="sheet-input" maxlength="48"
+                     placeholder="letters, digits, - and _">
+              <div class="new-session-models">
+                <div>
+                  <label id="new-session-model-label" class="sheet-label"
+                         for="new-session-model" hidden>Model</label>
+                  <select id="new-session-model" class="sheet-input" hidden></select>
+                </div>
+                <div>
+                  <label id="new-session-effort-label" class="sheet-label"
+                         for="new-session-effort" hidden>Reasoning effort</label>
+                  <select id="new-session-effort" class="sheet-input" hidden></select>
+                </div>
+              </div>
+              <fieldset id="new-session-mode" hidden>
+                <legend class="sheet-label">Permission mode</legend>
+                <label><input id="new-session-mode-ask" type="radio" name="mode">ask</label>
+                <label><input id="new-session-mode-edits" type="radio" name="mode">edits</label>
+                <label><input id="new-session-mode-full-auto" type="radio" name="mode">full-auto</label>
+              </fieldset>
+            </div>
+          </details>
           <menu class="sheet-actions">
-            <button id="new-session-attach" class="btn quiet" type="button"
-                    title="Attach files — images, PDFs, logs and patches"
-                    aria-label="Attach files">Attach</button>
             <button value="cancel" class="btn quiet" type="submit"
                     formnovalidate>Cancel</button>
             <button id="new-session-create" value="create" class="btn"

@@ -10,6 +10,7 @@
 
 (eval-when-compile
   (require 'cl-lib))
+(require 'niwa-permission-mode)
 
 ;; `niwa-chat'
 (declare-function niwa--chat-buffer
@@ -94,10 +95,6 @@
                   (data-buffer text &rest keys))
 (autoload 'niwa-view-enqueue-external-follow-up "niwa-pending-inputs")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-transition
-                  "niwa-permission-mode" (mode))
-
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-sanitize
                   "niwa-session-artifacts" (name))
@@ -128,6 +125,10 @@
 (defconst niwa-collaboration--max-session-name-chars 48
   "Longest session name a guest may ask for.")
 
+(defconst niwa-collaboration--permission-modes
+  '(("ask" . ask) ("edits" . edits) ("full-auto" . full-auto))
+  "Accepted permission modes in owner frames.")
+
 (defun niwa-collaboration--owner (room peer)
   "Return PEER\='s guest plist when it holds ROOM\='s owner token, else nil."
   (when-let* ((guest (niwa-collaboration--guest room peer))
@@ -143,10 +144,10 @@ refusal protects the command allowlist from becoming an escalation path."
   (when-let* ((guest (niwa-collaboration--owner room peer))
               (requested (niwa-collaboration--guest-text
                           (plist-get frame :mode)))
-              (mode (car (member requested '("ask" "edits" "full-auto"))))
+              (mode (cdr (assoc requested niwa-collaboration--permission-modes)))
               (data-buffer (niwa-collaboration--room-data-buffer room)))
     (with-current-buffer data-buffer
-      (niwa-permission-mode-transition (intern mode)))
+      (niwa-permission-mode-transition mode))
     (message "niwa: permission mode set to %s by owner %s"
              mode (plist-get guest :name))
     (niwa-collaboration--publish-status room)))
@@ -154,7 +155,8 @@ refusal protects the command allowlist from becoming an escalation path."
 (defun niwa-collaboration--handle-session-models (room peer)
   "Send PEER the current model choices when it can request a session in ROOM.
 Each model that declares reasoning efforts lists their names under its
-label in the frame\='s efforts object."
+label in the frame\='s efforts object.  Owners also receive the host default
+permission mode."
   (when-let* ((guest (niwa-collaboration--guest room peer))
               ((if (plist-get room :session)
                    (plist-get guest :writable)
@@ -168,8 +170,12 @@ label in the frame\='s efforts object."
                    efforts)))
       (niwa-collaboration--transport-send
        (plist-get room :transport) peer
-       (list :t "session-models" :models (vconcat (mapcar #'car candidates))
-             :efforts efforts)))))
+       (append (list :t "session-models" :models (vconcat (mapcar #'car candidates))
+                     :efforts efforts)
+               (when (plist-get guest :owner)
+                 (list :defaultMode
+                       (symbol-name
+                        (default-toplevel-value 'niwa-permission-mode)))))))))
 
 (defun niwa-collaboration--new-session-reply
     (room peer request-id name &rest keys)
@@ -208,7 +214,7 @@ requester is skipped because its own reply already carried a link."
       (niwa-collaboration--offer-room room owner-peer name link))))
 
 (defun niwa-collaboration--create-guest-session
-    (room peer guest request-id name prompt &optional images model effort)
+    (room peer guest request-id name prompt &optional images model effort mode)
   "Create session NAME for GUEST and reply to PEER's REQUEST-ID.
 A nil NAME creates an unnamed session; replies and offers then carry the
 name it starts with, its id, until it is titled from its first prompt.
@@ -219,7 +225,8 @@ already holds, and ROOM's other owner guests are offered an owner link
 to it.  The session gets the default chat preset and then MODEL, a
 \"BACKEND:MODEL\" label, when given: the preset may name a model of its
 own, which would otherwise replace the guest's choice.  EFFORT, a
-reasoning effort symbol MODEL supports, follows the model.  PROMPT, when
+reasoning effort symbol MODEL supports, follows the model.  An owner-selected
+permission MODE, when given, applies before the room starts.  PROMPT, when
 given, is queued with attachment IMAGES only after the new room starts;
 a failed start, save or enqueue discards the partial session and
 reports failure without stopping ROOM."
@@ -254,6 +261,9 @@ reports failure without stopping ROOM."
               (when effort
                 (niwa-model-set-session-effort
                  new-session effort created-buffer))
+              (when mode
+                (with-current-buffer created-buffer
+                  (niwa-permission-mode-transition mode)))
               (setq new-room
                     (niwa-collaboration--start new-session created-buffer))
               (when prompt
@@ -359,7 +369,8 @@ fails on the name that the first one took."
 FRAME may name the session's model; one this host has not registered
 refuses the request rather than falling back to the default.  FRAME may
 also name a reasoning effort, which needs a model that supports it; the
-default model is only known once its preset applies.  A request
+default model is only known once its preset applies.  Only an owner can
+include a permission mode; an absent mode keeps the host default.  A request
 without a usable name creates an unnamed session, which is titled from
 its first prompt like one started in Emacs without a name."
   (when-let* ((guest (niwa-collaboration--guest room peer))
@@ -388,10 +399,18 @@ its first prompt like one started in Emacs without a name."
                         (car (memq (intern-soft effort-name)
                                    (niwa-model-supported-efforts
                                     (plist-get provider :model))))))
+           (owner (niwa-collaboration--owner room peer))
+           (mode (and owner (cdr (assoc (plist-get frame :mode)
+                                        niwa-collaboration--permission-modes))))
            (waiting (plist-get guest :pending-new-session))
            (last (plist-get guest :last-new-session))
            (now (float-time)))
       (cond
+       ((and (plist-member frame :mode) (not mode))
+        (niwa-collaboration--new-session-reply
+         room peer request-id name :ok :json-false
+         :message (if owner "Unknown permission mode"
+                    "Only the owner can choose a permission mode")))
        ;; A retransmitted request is the same request, not a second
        ;; decision that should refuse the first one.
        ((and waiting (eql request-id (car waiting))) nil)
@@ -424,9 +443,9 @@ its first prompt like one started in Emacs without a name."
                     "Choose a model to set its reasoning effort")))
        (t
         (plist-put guest :last-new-session (cons request-id now))
-        (if (plist-get guest :owner)
+        (if owner
             (niwa-collaboration--create-guest-session
-             room peer guest request-id name prompt images model effort)
+             room peer guest request-id name prompt images model effort mode)
           (niwa-collaboration--ask-host-new-session
            room peer guest request-id name prompt images model effort)))))))
 

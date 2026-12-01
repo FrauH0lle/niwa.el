@@ -826,8 +826,16 @@ than the link that reached it. The session id in an open request only selects
 among the sessions the listing shows; it never becomes a path. Creation uses
 the [guest-requested session](#guest-requested-sessions) path with the
 lobby's workspace and root; a non-owner request is refused, because a lobby
-has no session in which to ask the host. For the same reason only an owner's
-listing carries the models it may create a session on.
+has no session in which to ask the host.
+
+In **New session**, enter the first prompt and attach any files. Expand
+**Options** to set the name, model, reasoning effort, or permission mode. The
+row shows the current choices, including the host's default mode. Choose
+`ask`, `edits`, or `full-auto` before tapping **Start**; the choice takes effect
+before the first turn on either engine. Leaving the mode unchanged uses the
+host default. Owners can also choose a mode when starting a session from a
+room. A full-link guest in a room can still ask the owner to create a session
+but cannot set its permission mode.
 
 Every lobby link lists this workspace's schedules. A view link identifies each
 schedule by its generated ID; full and owner links also see the name chosen in

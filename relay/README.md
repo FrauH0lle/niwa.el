@@ -53,8 +53,11 @@ persisted selection in a fresh recovery snapshot.
 Session creation sheets refresh offered `BACKEND:MODEL` labels with
 `{"t":"session-models"}`; the host replies with `models` to writable session
 guests or lobby owners only, plus an `efforts` object mapping each label whose
-model declares reasoning efforts to their names. A `new-session` request may
-carry `effort` alongside `model`. Session owners rename through
+model declares reasoning efforts to their names. Owner `lobby` listings and
+`session-models` replies also carry `defaultMode`. A `new-session` request may
+carry `effort` alongside `model`. Only owners may include `mode` (`ask`,
+`edits`, or `full-auto`); the host refuses invalid or unauthorized values.
+Omitting `mode` keeps the host default. Session owners rename through
 `{"t":"recovery","action":"rename","value":"New name"}`. Lobby owners use
 `{"t":"rename-session","reqId":N,"id":"session-id","name":"New name"}`;
 the reply repeats `reqId` with `ok` and, on refusal, `message`. Successful names

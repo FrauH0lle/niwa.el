@@ -1925,6 +1925,7 @@
       artifacts.activity();
     } else if (frame.t === 'lobby') {
       state.models = Array.isArray(frame.models) ? frame.models : [];
+      state.defaultMode = frame.defaultMode;
       sessions.setWorkspace(frame.workspace);
       if (typeof frame.project === 'string' && frame.project) state.project = frame.project;
       lobby.show(frame);
@@ -1969,6 +1970,7 @@
     } else if (frame.t === 'files-changed') {
       files.changed(frame);
     } else if (frame.t === 'session-models') {
+      state.defaultMode = frame.defaultMode;
       sessions.showModels(frame.models, frame.efforts);
     } else if (frame.t === 'history-action') {
       sessions.historyResult({reqId: frame.reqId, ok: frame.ok === true, message: frame.message});

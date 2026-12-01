@@ -789,8 +789,11 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                           (make-string 16 ?w))
              :ownerToken (niwa-collaboration--base64url
                           (make-string 16 ?o))))
-      (should (equal '(2 :t "lobby" :models ["Codex:gpt-6-luna"])
-                     (seq-find (lambda (item) (equal (plist-get (cdr item) :t) "lobby")) sent)))
+      (let ((listing (seq-find (lambda (item) (equal (plist-get (cdr item) :t) "lobby")) sent)))
+        (should (equal 2 (car listing)))
+        (should (equal ["Codex:gpt-6-luna"] (plist-get (cdr listing) :models)))
+        (should (equal (symbol-name (default-toplevel-value 'niwa-permission-mode))
+                       (plist-get (cdr listing) :defaultMode))))
       (setq sent nil)
       (niwa-collaboration-lobby--on-frame "/root/" 1 '(:t "open-session"))
       (niwa-collaboration-lobby--on-frame "/root/" 1 '(:t "new-session"))

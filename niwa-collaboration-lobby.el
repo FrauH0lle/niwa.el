@@ -29,6 +29,7 @@
 (require 'cl-lib)
 (require 'niwa-collaboration)
 (require 'niwa-notice-actions)
+(require 'niwa-permission-mode)
 (require 'niwa-workspace)
 (require 'niwa-utilities)
 
@@ -636,7 +637,7 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
 
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.
-An owner also receives the models it may create a session on."
+An owner also receives launch models and the host default permission mode."
   (let* ((guest (niwa-collaboration--guest lobby peer))
          (listings (or listings (niwa-collaboration-lobby--listings lobby)))
          (writable (plist-get guest :writable))
@@ -649,7 +650,10 @@ An owner also receives the models it may create a session on."
      (plist-get lobby :transport) peer
      (append frame
              (when (plist-get guest :owner)
-               (append (list :models (niwa-collaboration--model-labels))
+               (append (list :models (niwa-collaboration--model-labels)
+                             :defaultMode
+                             (symbol-name
+                              (default-toplevel-value 'niwa-permission-mode)))
                        (when (bound-and-true-p niwa-dispatcher-lobby-snapshot)
                          (niwa-collaboration-lobby--dispatcher-fields lobby))))))))
 

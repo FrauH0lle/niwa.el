@@ -1238,6 +1238,8 @@ async function main() {
                'new-session-prompt', 'new-session-model',
                'new-session-model-label',
                'new-session-effort', 'new-session-effort-label',
+               'new-session-options', 'new-session-summary', 'new-session-mode',
+               'new-session-mode-ask', 'new-session-mode-edits', 'new-session-mode-full-auto',
                'new-session-create', 'new-session-lede',
                'invites', 'invite-button', 'invite', 'invite-tiers',
                'lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
@@ -2419,14 +2421,18 @@ async function main() {
   nodes['new-session-button'].dispatch('click');
   await waitFor(() => first.sent.length === modelsBefore + 1, 'fresh model catalog request');
   assert.deepEqual(await unseal(key, first.sent[modelsBefore]), {t: 'session-models'});
-  await deliver({t: 'session-models', models: ['Codex:gpt-6-astra', 'Codex:gpt-6-luna']});
+  await deliver({t: 'session-models', models: ['Codex:gpt-6-astra', 'Codex:gpt-6-luna'],
+                 efforts: {'Codex:gpt-6-luna': ['low', 'high']}, defaultMode: 'edits'});
   assert.equal(nodes['new-session'].open, true);
   // This link is an owner link, so the sheet promises creation rather
   // than a request that waits on a person.
-  assert.equal(nodes['new-session-create'].textContent, 'Create');
+  assert.equal(nodes['new-session-create'].textContent, 'Start');
   assert.match(nodes['new-session-lede'].textContent, /separate room/);
   assert.equal(nodes['new-session-form'].hidden, false);
-  assert.equal(nodes['new-session-name'].focused, true);
+  assert.equal(nodes['new-session-options'].open, false);
+  assert.equal(nodes['new-session-mode'].hidden, false);
+  assert.equal(nodes['new-session-mode-edits'].checked, true);
+  assert.match(nodes['new-session-summary'].textContent, /Default model.*Default effort.*edits/);
   // The welcome's models fill the picker after the host's default.
   assert.equal(nodes['new-session-model'].hidden, false);
   assert.deepEqual(nodes['new-session-model'].children.map(textOf),
@@ -2434,13 +2440,18 @@ async function main() {
   nodes['new-session-name'].value = 'onboarding';
   nodes['new-session-prompt'].value = 'Design the flow';
   nodes['new-session-model'].value = 'Codex:gpt-6-luna';
+  nodes['new-session-model'].dispatch('change');
+  nodes['new-session-effort'].value = 'high';
+  nodes['new-session-effort'].dispatch('change');
+  nodes['new-session-mode-full-auto'].dispatch('change');
+  assert.match(nodes['new-session-summary'].textContent, /Codex:gpt-6-luna.*high.*full-auto/);
   const requestBefore = first.sent.length;
   nodes['new-session'].close('create');
   await waitFor(() => first.sent.length === requestBefore + 1,
                 'sealed new-session request');
   assert.deepEqual(await unseal(key, first.sent[requestBefore]),
                    {t: 'new-session', reqId: 1, name: 'onboarding',
-                    prompt: 'Design the flow', model: 'Codex:gpt-6-luna'});
+                    prompt: 'Design the flow', model: 'Codex:gpt-6-luna', effort: 'high', mode: 'full-auto'});
   // Sending closes the sheet and leaves a card in the dock: the approval
   // may land minutes later, and the sheet is not where it should wait.
   assert.equal(nodes['new-session'].open, false);

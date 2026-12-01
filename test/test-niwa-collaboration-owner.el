@@ -13,9 +13,11 @@
           "helpers"))
 (require 'cl-lib)
 (require 'niwa-chat)
+(require 'niwa-claude-code-session)
 (require 'niwa-collaboration-agent)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-task)
@@ -317,6 +319,9 @@ the room.  START replaces the child's room dial."
             (niwa-collaboration--handle-session-models room peer))
           (should (equal '(2 3) (sort (mapcar #'car sent) #'<)))
           (should (equal "session-models" (plist-get (cdar sent) :t)))
+          (should (equal (symbol-name (default-toplevel-value 'niwa-permission-mode))
+                         (plist-get (cdar sent) :defaultMode)))
+          (should-not (plist-member (cdr (assq 2 sent)) :defaultMode))
           (should (member "Fresh:niwa-test-effort-model"
                           (append (plist-get (cdar sent) :models) nil)))
           ;; Each model with declared efforts lists their names; one without
@@ -333,6 +338,69 @@ the room.  START replaces the child's room dial."
             (niwa-collaboration--handle-session-models room peer))
           (should (equal '(3) (mapcar #'car sent))))
       (put 'niwa-test-effort-model :reasoning-effort nil))))
+
+(niwa-deftest niwa-collaboration-new-session-refuses-unauthorized-mode
+  (:doc "Rejects full-link mode and invalid owner mode without creating a session")
+  (test-niwa-collaboration--fork-harness
+   (lambda (h)
+     (let ((send (plist-get h :frame)))
+       (dolist (case '((2 1 "full-auto") (2 2 nil) (3 3 "invalid") (3 4 :null)))
+         (pcase-let ((`(,peer ,id ,mode) case))
+           (funcall send peer (list :t "new-session" :reqId id :mode mode))
+           (let ((reply (cdar (funcall (plist-get h :sent)))))
+             (should (equal "new-session" (plist-get reply :t)))
+             (should (= id (plist-get reply :reqId)))
+             (should (eq :json-false (plist-get reply :ok))))))
+       (should-not (funcall (plist-get h :children)))
+       (should-not (plist-get
+                    (niwa-collaboration--guest (plist-get h :room) 2)
+                    :pending-new-session))))))
+
+(niwa-deftest niwa-collaboration-lobby-first-turn-permission-mode
+  (:doc "Starts the first gptel and Claude turns in the requested or default mode")
+  (let ((gptel--known-backends nil)
+        (gptel--known-presets nil)
+        (original-default (default-toplevel-value 'niwa-permission-mode))
+        requests)
+    (gptel-make-openai "Launch test" :key "fixture" :models '(fixture))
+    (niwa-claude-code-register)
+    (gptel-make-preset 'niwa-implement :system "Launch fixture")
+    (unwind-protect
+        (progn
+          (set-default-toplevel-value 'niwa-permission-mode 'edits)
+          (test-niwa-collaboration--fork-harness
+           (lambda (h)
+             (let* ((room (plist-get h :room))
+                    (workspace (niwa-collaboration--room-workspace room))
+                    (root (niwa-workspace-root workspace))
+                    (niwa-collaboration-lobby--lobbies (make-hash-table :test #'equal))
+                    (lobby (list :workspace workspace :directory root :transport 'relay
+                                 :guests (plist-get room :guests))))
+               (puthash root lobby niwa-collaboration-lobby--lobbies)
+               (cl-letf (((symbol-function 'gptel-request)
+                          (lambda (&rest _)
+                            (push (cons 'gptel (niwa-session-permission-mode niwa--session)) requests)))
+                         ((symbol-function 'niwa-claude-code-send)
+                          (lambda (&rest _)
+                            (push (cons 'claude (niwa-session-permission-mode niwa--session)) requests))))
+                 (dolist (case '((1 "Launch test:fixture" "full-auto" (gptel . full-auto))
+                                 (2 "Claude Code:sonnet" "full-auto" (claude . full-auto))
+                                 (3 "Launch test:fixture" nil (gptel . edits))))
+                   (pcase-let ((`(,id ,model ,mode ,expected) case))
+                     (niwa-collaboration-lobby--on-frame
+                      root 3 (append (list :t "new-session" :reqId id :model model
+                                          :name (format "launch-%d" id) :prompt "First turn")
+                                     (when mode (list :mode mode))))
+                     (let ((reply (cdar (funcall (plist-get h :sent)))))
+                       (should (equal id (plist-get reply :reqId)))
+                       (ert-info ((format "Launch reply: %S" reply))
+                         (should (eq t (plist-get reply :ok)))))
+                     (let ((deadline (+ (float-time) 3)))
+                       (while (and (< (length requests) id) (< (float-time) deadline))
+                         (accept-process-output nil .01)))
+                     (should (= (length requests) id))
+                     (should (equal expected (car requests))))))))))
+      (set-default-toplevel-value 'niwa-permission-mode original-default))))
 
 (niwa-deftest niwa-collaboration--new-session-reply
   (:doc "targets one peer with the supplied new-session outcome")
@@ -493,7 +561,7 @@ the room.  START replaces the child's room dial."
     (puthash 3 (list :name "Reader" :ready t) guests)
     (cl-letf (((symbol-function 'niwa-collaboration--create-guest-session)
                (lambda (_room _peer _guest _request-id name prompt
-                               &optional images model effort)
+                               &optional images model effort _mode)
                  (push (cons name prompt) created)
                  (push model models)
                  (push effort efforts)

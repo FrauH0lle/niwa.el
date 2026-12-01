@@ -27,6 +27,12 @@
     const modelLabel = document.getElementById('new-session-model-label');
     const effortInput = document.getElementById('new-session-effort');
     const effortLabel = document.getElementById('new-session-effort-label');
+    const options = document.getElementById('new-session-options');
+    const summary = document.getElementById('new-session-summary');
+    const modeGroup = document.getElementById('new-session-mode');
+    const modes = ['ask', 'edits', 'full-auto'].map(mode =>
+      [mode, document.getElementById(`new-session-mode-${mode}`)]);
+    let modeChoice = '';
     // Effort names per model label; a model without any has no entry.
     let modelEfforts = {};
     const submit = document.getElementById('new-session-create');
@@ -182,18 +188,36 @@
     function open(note, prompt) {
       if (submitting) return;
       sheet.returnValue = '';
+      options.open = false;
       if (typeof prompt === 'string') promptInput.value = prompt;
       showModels();
       send({t: 'session-models'});
-      submit.textContent = state.owner ? 'Create' : 'Ask host';
+      submit.textContent = state.owner ? 'Start' : 'Ask host';
       lede.textContent = typeof note === 'string' ? note : (state.owner
         ? 'A separate room for separate work. This room, and everyone in '
           + 'it, stays exactly where it is.'
         : 'The host decides. This room, and everyone in it, stays exactly '
           + 'where it is either way.');
       sheet.showModal();
-      nameInput.focus();
     }
+
+    function showOptions() {
+      const {defaultMode} = state;
+      const activeMode = modeChoice || defaultMode;
+      modeGroup.hidden = !state.owner;
+      for (const [mode, input] of modes) input.checked = mode === activeMode;
+      const values = [nameInput.value.trim() || 'Auto name',
+                      modelInput.value || 'Default model',
+                      effortInput.value || 'Default effort'];
+      if (state.owner) values.push(activeMode || 'Default mode');
+      summary.textContent = `Options: ${values.join(' · ')}`;
+    }
+    nameInput.addEventListener('input', showOptions);
+    effortInput.addEventListener('change', showOptions);
+    for (const [mode, input] of modes) input.addEventListener('change', () => {
+      modeChoice = mode === state.defaultMode ? '' : mode;
+      showOptions();
+    });
 
     // Refreshed on open: provider startup can discover more models after welcome.
     // The empty value leaves the choice to the host's default preset.
@@ -232,6 +256,7 @@
       }));
       effortInput.value = efforts.includes(wanted) ? wanted : '';
       effortInput.hidden = effortLabel.hidden = efforts.length === 0;
+      showOptions();
     }
     modelInput.addEventListener('change', showEfforts);
 
@@ -250,6 +275,7 @@
       if (frame.model && !effortInput.hidden && effortInput.value) {
         frame.effort = effortInput.value;
       }
+      if (state.owner && modeChoice) frame.mode = modeChoice;
       // A file still being read goes with the request it was added to.
       if (files.busy()) await files.settled();
       const attached = files.items();
@@ -269,6 +295,7 @@
       notices.push({reqId, name: name || 'New session', status: 'waiting'});
       nameInput.value = '';
       promptInput.value = '';
+      modeChoice = '';
       window.niwaComposer.setExpanded(promptInput, false);
       render();
     }

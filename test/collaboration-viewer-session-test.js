@@ -11,6 +11,8 @@ const ids = ['new-session-button', 'new-session', 'new-session-form',
              'new-session-name', 'new-session-prompt', 'new-session-create',
              'new-session-model', 'new-session-model-label',
              'new-session-effort', 'new-session-effort-label',
+             'new-session-options', 'new-session-summary', 'new-session-mode',
+             'new-session-mode-ask', 'new-session-mode-edits', 'new-session-mode-full-auto',
              'new-session-lede', 'invites', 'invite-button', 'invite',
              'invite-tiers', 'rooms', 'rooms-list', 'rewind-confirm', 'rewind-confirm-note'];
 
@@ -40,6 +42,7 @@ function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => tr
   store.clear();
   if (seed) store.set('niwa-rooms', JSON.stringify(seed));
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
+  nodes['new-session-name'].value = '';
   const document = {
     getElementById: id => nodes[id],
     createElement: tag => new Element(tag),
@@ -511,6 +514,21 @@ test('Reasoning effort follows the picked model', async () => {
   nodes['new-session'].close('create');
   await tick();
   assert.equal('effort' in sent[1], false);
+});
+
+test('default mode is not sent, and a full link cannot choose a mode', async () => {
+  for (const tier of [48, 64]) {
+    const {controller, nodes, sent, state} = build(tier);
+    state.defaultMode = 'edits';
+    controller.openNewSession();
+    assert.equal(nodes['new-session-mode'].hidden, tier !== 64);
+    if (tier === 48) nodes['new-session-mode-full-auto'].dispatch('change');
+    nodes['new-session-prompt'].value = 'Review the draft';
+    nodes['new-session'].close('create');
+    await tick();
+    assert.equal(sent[0].t, 'new-session');
+    assert.equal(Object.hasOwn(sent[0], 'mode'), false);
+  }
 });
 
 // History actions stay owner-only and connected, and Rewind confirms its scope.
