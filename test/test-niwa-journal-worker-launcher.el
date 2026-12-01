@@ -150,8 +150,8 @@ process starts under a loaded machine can take far longer than ten seconds."
          (should (string-match-p (if (eq fault :operation) "Unknown journal worker operation" "Unsupported journal worker request field")
                                  (plist-get result :error)))
          (should-not (file-exists-p marker))))))
-  :doc "oversized replies, nonzero exits and unsolicited SIGTERM report deferred errors once"
-  (dolist (fault '(oversize exit signal))
+  :doc "missing and oversized replies, nonzero exits and unsolicited SIGTERM report distinct deferred errors once"
+  (dolist (fault '(oversize missing exit signal))
     (niwa-test-launcher--with-workspace
      (lambda (workspace)
        (let ((spawn (symbol-function 'make-process)) result injected inside returned child (calls 0))
@@ -161,6 +161,7 @@ process starts under a loaded machine can take far longer than ten seconds."
                              (reply (nth 2 (read (car (last command)))))
                              (sentinel (plist-get args :sentinel))
                              (program (pcase fault
+                                        ('missing '(kill-emacs 0))
                                         ('exit '(kill-emacs 17))
                                         (_ `(with-temp-file ,reply (insert (make-string 4097 ?x)))))))
                         (setq injected t)
@@ -189,7 +190,13 @@ process starts under a loaded machine can take far longer than ten seconds."
               (should (zerop calls)))))
          (niwa-test-launcher--wait (lambda () result))
          (should injected)
-         (should (string-match-p "Journal worker exited with status" (plist-get result :error)))
+         (should (equal (plist-get result :error)
+                        (pcase fault
+                          ('oversize "Journal worker reply exceeds 4096 bytes (4097 bytes)")
+                          ('missing "Journal worker exited successfully without a reply")
+                          ('exit "Journal worker exited with status 17")
+                          ('signal "Journal worker was killed by signal 15"))))
+         (should (eq (plist-get result :reply-too-large) (eq fault 'oversize)))
          (should-not (file-exists-p (process-get child 'niwa-journal-worker-directory)))
          (should-not niwa-journal-worker--processes)
          (accept-process-output nil .02)
@@ -269,9 +276,11 @@ process starts under a loaded machine can take far longer than ten seconds."
                                     (not niwa-journal-worker--processes))))))
                (if (memq ending '(signal exit))
                    (should (equal warning
-                                  (format "niwa [%s]: Journal worker exited with status %s\n"
+                                  (format "niwa [%s]: %s\n"
                                           (niwa-workspace-root workspace)
-                                          (if (eq ending 'signal) 15 17))))
+                                          (if (eq ending 'signal)
+                                              "Journal worker was killed by signal 15"
+                                            "Journal worker exited with status 17"))))
                  (should (string-empty-p warning))))
            (niwa-journal-process-stop-all)))))))
 

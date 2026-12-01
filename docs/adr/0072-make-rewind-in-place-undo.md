@@ -70,7 +70,9 @@ window can receive an absence or hash failure.
 
 Resume and publication schedule collection in bounded idle slices. A scan must
 cover all generations before deletion; a changed head adds immutable observations
-and retained-file marking rather than restarting completed work. Retention
+and retained-file marking rather than restarting completed work. Local Linux
+workers prepare cold observations in bounded batches; an oversized batch is
+split without raising the exchange byte limit. Retention
 criteria remain unchanged; deletion reserves ownership and is capped per batch.
 Repeated saves within a turn reuse checkpoint versions and timestamps. Snapshot
 names address raw contents, so equal before/after images across paths and turns

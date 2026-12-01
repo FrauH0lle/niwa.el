@@ -1326,7 +1326,7 @@ the public verb, not this helper, constructs and drives the operation."
         (should (eq child (plist-get job :worker)))
         (niwa-test-application-wait (lambda () result)))
       (should (= 1 callbacks))
-      (should (string-match-p "Journal worker exited with status 0" (plist-get result :error)))
+      (should (equal "Journal worker exited successfully without a reply" (plist-get result :error)))
       (should (eq 'cancelled (plist-get (niwa-journal-claim-outcome (plist-get job :claim)) :status)))
       (should-not (gethash key niwa-memory-decision--operations))
       (should-not (memq child niwa-journal-worker--processes))

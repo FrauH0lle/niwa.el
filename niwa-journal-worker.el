@@ -103,7 +103,8 @@ OWNER, when non-nil, is the parent lifecycle's mutable job plist.  Record its
 even if setup subsequently signals.  This handoff executes no callbacks.
 Return the child process.  CALLBACK receives (:ok t :count N :more BOOL
 :cleanup-at TIME), operation-specific :prepared/:accepted/:entry/:observations,
-or (:error MESSAGE). Capture preparation returns bounded frozen evidence.
+or (:error MESSAGE).  An oversized reply also includes :reply-too-large t.
+Capture preparation returns bounded frozen evidence.
 Launch failure signals without calling CALLBACK.  Completion is delivered once
 through idle transport, never in the sentinel or before this function returns.
 Explicit cancellation through `niwa-journal-worker-cancel' drops delivery;
@@ -156,12 +157,21 @@ owners must first fence mutation claims.  Unsolicited signals report errors."
                              (when (file-directory-p directory) (delete-directory directory t)))
                          (let ((result
                                 (condition-case failure
-                                    (progn
-                                      (unless (and (zerop (process-exit-status child))
-                                                   (file-exists-p reply)
-                                                   (<= (file-attribute-size (file-attributes reply)) limit))
-                                        (error "Journal worker exited with status %s" (process-exit-status child)))
-                                      (niwa-journal-worker--read reply))
+                                    (let ((status (process-exit-status child)))
+                                      (when (eq (process-status child) 'signal)
+                                        (error "Journal worker was killed by signal %s" status))
+                                      (unless (zerop status)
+                                        (error "Journal worker exited with status %s" status))
+                                      ;; The child writes synchronously before exiting.
+                                      (let ((size (file-attribute-size (file-attributes reply))))
+                                        (cond
+                                         ((not size)
+                                          (error "Journal worker exited successfully without a reply"))
+                                         ((> size limit)
+                                          (list :error (format "Journal worker reply exceeds %d bytes (%d bytes)"
+                                                               limit size)
+                                                :reply-too-large t))
+                                         (t (niwa-journal-worker--read reply)))))
                                   (error (list :error (error-message-string failure))))))
                            (cl-labels
                                ((deliver ()

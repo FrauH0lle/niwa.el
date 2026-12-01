@@ -10,6 +10,7 @@
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-session-test-support"))
 (require 'niwa-session-collection)
+(require 'niwa-journal-worker)
 
 (defmacro test-niwa-collection--with-session (&rest body)
   "Run BODY with a published SESSION and BUFFER in disposable storage."
@@ -232,6 +233,42 @@
             (should (< (cl-incf steps) 200))))
         (should (string-search "A new publication" (niwa-session-artifacts-read-artifact
                                                     session "segment-0001.chat.org" t))))))
+  :doc "an oversized successful observation reply splits the batch and collection finishes"
+  (test-niwa-collection--with-session
+    (let ((kill-emacs-hook kill-emacs-hook)
+          (niwa-session-collection--worker-batch-size 11))
+      (dotimes (index 13)
+        (insert (format "Cold history %d\n" index))
+        (niwa-session-artifacts-save session buffer))
+      (let* ((directory (niwa-session-save-path session))
+             (job (gethash session niwa-session-collection--jobs))
+             (reply-limit (symbol-function 'niwa-journal-worker--reply-limit))
+             warning first batches)
+        (should (= 17 (length (niwa-session-publication--generation-names directory))))
+        (clrhash niwa-session-publication--generation-cache)
+        (clrhash niwa-session-publication--facts-cache)
+        (niwa-test--with-captured-diagnostics warning
+          (cl-letf (((symbol-function 'niwa-journal-worker--reply-limit)
+                     (lambda (entry payload)
+                       (when (eq (car entry) 'generation-observations)
+                         (push (length (plist-get payload :generations)) batches))
+                       (if (= (length batches) 1) 128
+                         (funcall reply-limit entry payload)))))
+            (niwa-session-collection--step session job)
+            (setq first (plist-get job :worker))
+            (should (processp first))
+            (let ((deadline (+ (float-time) 30)))
+              (while (and (gethash session niwa-session-collection--jobs)
+                          (< (float-time) deadline))
+                (niwa-session-collection--step session job)
+                (accept-process-output nil .01)))))
+        (should (eq (process-status first) 'exit))
+        (should (= 0 (process-exit-status first)))
+        (should (string-empty-p warning))
+        (should (equal (reverse batches) '(11 6 5 6)))
+        (should-not (gethash session niwa-session-collection--jobs))
+        (should (= 17 (hash-table-count (plist-get job :summaries))))
+        (should (= 1 (length (niwa-session-publication--generation-names directory)))))))
   :doc "cancellation removes the worker before a late reply can rearm collection"
   (test-niwa-collection--with-session
     (let ((kill-emacs-hook kill-emacs-hook))

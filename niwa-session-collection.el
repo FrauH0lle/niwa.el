@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
 (require 'niwa-session-publication)
 (require 'niwa-journal-worker)
 (require 'niwa-structs)
@@ -70,6 +71,9 @@ are not urgent.")
 (defconst niwa-session-collection--max-wait 8.0
   "Most seconds a collection blocked by other work waits before retrying.")
 
+(defconst niwa-session-collection--worker-batch-size 256
+  "Most cold generations sent to one worker before checking its reply size.")
+
 (defun niwa-session-collection--arm (session job &optional wait)
   "Schedule the next idle slice for SESSION and JOB after WAIT idle seconds.
 WAIT defaults to `niwa-session-collection--slice-interval'.  An idle
@@ -117,7 +121,7 @@ throughout, and every wakeup repaints a pgtk frame."
              (buffer-live-p (niwa-session-root-buffer session))
              (not (gethash session niwa-session-collection--jobs)))
     (let ((job (list :buffer (niwa-session-root-buffer session)
-                     :head nil :names nil :remaining nil
+                     :head nil :names nil :remaining nil :worker-batches nil
                      :summaries (make-hash-table :test #'equal)
                      :plan nil :timer nil :wait nil :started-at (float-time))))
       (puthash session job niwa-session-collection--jobs)
@@ -125,29 +129,32 @@ throughout, and every wakeup repaints a pgtk frame."
         (add-hook 'kill-buffer-hook #'niwa-session-collection--on-kill nil t))
       (niwa-session-collection--arm session job))))
 
-(defun niwa-session-collection--observed (session job directory head generations result)
-  "Accept JOB's immutable observations for HEAD and GENERATIONS from RESULT.
+(defun niwa-session-collection--observed (session job directory generations result)
+  "Accept JOB's immutable observations for GENERATIONS from RESULT.
 Cache observations only; the editor still checks authority and pins at deletion."
   (when niwa-journal-worker--stopping
     (niwa-session-collection-cancel session))
   (when (eq job (gethash session niwa-session-collection--jobs))
     (plist-put job :worker nil)
     (condition-case err
-        (let ((observations (plist-get result :observations))
-              (current-directory (niwa-session-save-path session)))
-          (unless (equal directory current-directory)
+        (progn
+          (unless (equal directory (niwa-session-save-path session))
             (error "Collection source directory changed"))
-          (when (plist-get result :error) (error "%s" (plist-get result :error)))
-          (unless (equal (mapcar #'car observations)
-                         (mapcar (lambda (generation) (plist-get generation :head)) generations))
-            (error "Collection observations name another generation set"))
-          (dolist (observation observations)
-            (let ((key (niwa-session-publication--publication-path directory (car observation))))
-              (when (nth 1 observation)
-                (puthash key (nth 1 observation) niwa-session-publication--generation-cache))
-              (when (nth 2 observation)
-                (puthash key (nth 2 observation) niwa-session-publication--facts-cache))))
-          (plist-put job :worker-scanned head)
+          (if (and (plist-get result :reply-too-large) (cdr generations))
+              (setf (plist-get job :worker-batches)
+                    (nconc (seq-partition generations (/ (1+ (length generations)) 2))
+                           (plist-get job :worker-batches)))
+            (when (plist-get result :error) (error "%s" (plist-get result :error)))
+            (let ((observations (plist-get result :observations)))
+              (unless (equal (mapcar #'car observations)
+                             (mapcar (lambda (generation) (plist-get generation :head)) generations))
+                (error "Collection observations name another generation set"))
+              (dolist (observation observations)
+                (let ((key (niwa-session-publication--publication-path directory (car observation))))
+                  (when (nth 1 observation)
+                    (puthash key (nth 1 observation) niwa-session-publication--generation-cache))
+                  (when (nth 2 observation)
+                    (puthash key (nth 2 observation) niwa-session-publication--facts-cache))))))
           (niwa-session-collection--arm session job))
       (error
        (niwa-session-collection-cancel session)
@@ -209,7 +216,8 @@ Cache observations only; the editor still checks authority and pins at deletion.
                                         (gethash (plist-get generation :head) summaries))
                                       names))))
                 (setf (plist-get job :head) head)
-                (when (and (not (equal head (plist-get job :worker-scanned)))
+                (when (and (not (plist-get job :worker-batches))
+                           (not (equal head (plist-get job :worker-scanned)))
                            (niwa-session-workspace session)
                            (niwa-journal-worker-local-p (niwa-session-workspace session) (list directory)))
                   (let ((cold
@@ -224,11 +232,14 @@ Cache observations only; the editor still checks authority and pins at deletion.
                     ;; remaining history on every bounded slice.
                     (plist-put job :worker-scanned head)
                     (when (> (length cold) 16)
-                      (plist-put job :worker
-                                 (niwa-journal-worker-start
-                                  (niwa-session-workspace session) 'generation-observations
-                                  (list :directory directory :generations cold)
-                                  (lambda (result) (niwa-session-collection--observed session job directory head cold result)))))))
+                      (setf (plist-get job :worker-batches)
+                            (seq-partition cold niwa-session-collection--worker-batch-size)))))
+                (when-let* ((batch (pop (plist-get job :worker-batches))))
+                  (plist-put job :worker
+                             (niwa-journal-worker-start
+                              (niwa-session-workspace session) 'generation-observations
+                              (list :directory directory :generations batch)
+                              (lambda (result) (niwa-session-collection--observed session job directory batch result)))))
                 (while (and (not (plist-get job :worker))
                             (plist-get job :remaining)
                             (< count 8)

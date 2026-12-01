@@ -2200,9 +2200,11 @@ counted from then, and input during it restarts the count at the next idle
 period. Counting it on top of the idleness so far meant a slice armed during a
 long absence needed that much idle time again once the user returned.
 A single target read can exceed that budget. For local Linux sessions with more
-than sixteen uncached generations, a batch Emacs child prepares the compact
-immutable generation and sidecar observations. The editor caches those answers
-and resumes its ordinary scan; subsequent scans reuse them. The child performs
+than sixteen uncached generations, batch Emacs children prepare compact
+immutable generation and sidecar observations, up to 256 generations at a time.
+If a reply exceeds 8 MiB, collection splits that batch and retries it. A single
+oversized observation is reported as an error. The editor caches accepted
+answers and resumes its ordinary scan; subsequent scans reuse them. A child performs
 no deletion and needs no session lease. Cancellation stops it, and late replies
 cannot revive a cancelled job. Finishing the scan yields before
 marking retained files. Pending input prevents all collection target I/O,
