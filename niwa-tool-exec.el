@@ -967,10 +967,13 @@ ARGS carries the original tool arguments, including the yield interval."
   (let* ((workdir (niwa-tool-exec-permission-default-directory))
          (session (niwa-queue--current-session))
          (owner (niwa-current-origin))
+         (restricted (and session (niwa-session-source-text-p session)))
          (script-file (make-temp-file "niwa-eval-fresh-" nil ".el"))
          (result-file (make-temp-file "niwa-eval-fresh-result-" nil ".eld"))
          (script (niwa-tool-exec--eval-fresh-script
-                  expression result-file workdir load-path))
+                  expression (if restricted niwa-sandbox-eval-result result-file)
+                  (if restricted (file-name-as-directory (niwa-file-truename workdir)) workdir)
+                  load-path))
          cleaned
          (cleanup
           (lambda ()
@@ -1039,7 +1042,8 @@ ARGS carries the original tool arguments, including the yield interval."
                      (format ":\n%s" diagnostics))))))))
            :command
            (list (niwa--emacs-executable)
-                 "-Q" "--batch" "-l" script-file)
+                 "-Q" "--batch" "-l" (if restricted niwa-sandbox-eval-script script-file))
+           :eval-files (and restricted (cons script-file result-file))
            :workdir workdir
            :writable-roots (niwa-tool-exec--sandbox-writable-roots workdir)
            :temporary-root (niwa-tool-exec--sandbox-temporary-root workdir)

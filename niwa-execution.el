@@ -72,12 +72,12 @@
                   "niwa-sandbox"
                   (command workdir writable-roots &optional
                            additional-permissions sandbox-permissions mode
-                           temporary-root candidates scope session))
+                           temporary-root candidates scope session eval-files))
 (declare-function niwa-sandbox-prepare-start
                   "niwa-sandbox"
                   (callback start-process command workdir writable-roots
                             &optional additional-permissions sandbox-permissions
-                            mode temporary-root scope session))
+                            mode temporary-root scope session eval-files))
 (declare-function niwa-sandbox-strip-marker
                   "niwa-sandbox" (preparation child-result))
 (autoload 'niwa-sandbox--record-launch-failure "niwa-sandbox")
@@ -787,13 +787,14 @@ depend on the printer state of the context that takes it."
 
 (defun niwa-execution--prepare
     (callback command workdir roots additional permissions session owner
-              &optional temporary-root teardown settlement required)
+              &optional temporary-root teardown settlement required eval-files)
   "Prepare COMMAND under owned, cancellable discovery for SESSION and OWNER.
 CALLBACK receives preparation facts.  ROOTS, ADDITIONAL, PERMISSIONS and
 TEMPORARY-ROOT describe confinement.  TEARDOWN owns discarded preparation.
 SETTLEMENT permits terminal snapshot work after producer cancellation; request
 identity, owner liveness, target and policy must still remain unchanged.
-REQUIRED forces confinement independently of the permission mode."
+REQUIRED forces confinement independently of the permission mode.
+EVAL-FILES follows `niwa-sandbox-prepare'."
   (let* ((buffer (current-buffer))
          (request niwa--current-request)
          (invocation niwa--agent-invocation)
@@ -854,7 +855,7 @@ REQUIRED forces confinement independently of the permission mode."
          (niwa-sandbox-mode-effective
           policy-session
           (niwa-permission-mode-effective policy-session nil nil request invocation)))
-       temporary-root (niwa-diagnostic-scope policy-session) policy-session))))
+       temporary-root (niwa-diagnostic-scope policy-session) policy-session eval-files))))
 
 
 ;;
@@ -2148,7 +2149,7 @@ process-filter appends use the published path."
               command workdir
               writable-roots temporary-root
               additional-permissions sandbox-permissions artifact-directory
-              outcome-function result-function teardown-function
+              outcome-function result-function teardown-function eval-files
               read-only-p tool-args tool-use-id tty
               pipeline-marker pipeline-facts-function
               permission-approvals (kind 'bash) description (timeout-ms 300000)
@@ -2164,6 +2165,7 @@ spool after yield.
 OUTCOME-FUNCTION derives canonical outcome from exit code and termination.
 RESULT-FUNCTION receives terminal child facts and returns :output and :outcome.
 Its result is frozen before TEARDOWN-FUNCTION releases caller-owned resources.
+EVAL-FILES follows `niwa-sandbox-prepare'.
 PIPELINE-MARKER identifies a private final-pipeline status frame;
 PIPELINE-FACTS-FUNCTION derives final pipeline facts from its exit codes.
 READ-ONLY-P selects the overlapping reader lane; all other calls are exclusive.
@@ -2316,7 +2318,8 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
                                              (niwa-execution--record-termination record) 'spawn-failed)
                                        (niwa-execution--finish-managed record)))))
                                 command workdir writable-roots additional-permissions
-                                sandbox-permissions session owner temporary-root)))
+                                sandbox-permissions session owner temporary-root
+                                nil nil nil eval-files)))
                           (unless (or (niwa-execution--record-finished-p record)
                                       (niwa-execution-process-launch-attempted-p
                                        (niwa-execution--record-child record)))
@@ -3006,12 +3009,13 @@ YIELD-TIME-MS have the managed execution meaning."
 
 (cl-defun niwa-execution-start-service
     (ready receive closed &key session owner command workdir writable-roots
-           temporary-root)
+           temporary-root eval-files)
   "Start an always-confined session service and return its opaque handle.
 READY receives the handle after launch; RECEIVE receives (HANDLE CHUNK).
 CLOSED receives terminal facts exactly once, including preparation failure.
 SESSION and OWNER fix its lifetime.  COMMAND, WORKDIR, WRITABLE-ROOTS and
 TEMPORARY-ROOT describe its default confinement, without remembered grants.
+EVAL-FILES follows `niwa-sandbox-prepare'.
 The caller bounds protocol output; the service has no spool or periodic watch.
 Preparation counts as active work until the caller settles its first call."
   (unless session (error "A service requires an active session"))
@@ -3077,8 +3081,9 @@ Preparation counts as active work until the caller settles its first call."
                     (if (not (eq (plist-get preparation :state) 'confined))
 			(progn
                           (setf (niwa-execution--record-error-data record)
-				(list 'error (format "Sandbox requires confinement: %s. Use fresh Eval instead."
-                                                     (plist-get preparation :error))))
+                                (list 'error (format "Sandbox requires confinement: %s%s"
+                                                     (plist-get preparation :error)
+                                                     (if eval-files "" ". Use fresh Eval instead."))))
                           (niwa-execution-service-stop record))
                       (when (niwa-execution-process-start
                              (niwa-execution--record-child record)
@@ -3086,7 +3091,7 @@ Preparation counts as active work until the caller settles its first call."
                              :coding 'utf-8-unix :confined t)
 			(funcall ready record)))))
                 command workdir writable-roots nil nil session owner
-                temporary-root (lambda () (niwa-execution-service-stop record)) nil t)))
+                temporary-root (lambda () (niwa-execution-service-stop record)) nil t eval-files)))
           (cond
            ((niwa-execution--record-finished-p record)
             (when cancel (funcall cancel)))

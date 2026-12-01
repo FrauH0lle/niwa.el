@@ -11,6 +11,8 @@
 (require 'cl-lib)
 (require 'niwa-eval-capture)
 (require 'niwa-execution)
+(require 'niwa-read-restriction)
+(require 'niwa-sandbox)
 (require 'niwa-transport)
 (require 'subr-x)
 
@@ -24,7 +26,7 @@
 
 (cl-defstruct (niwa-eval-sandbox--entry
                (:constructor niwa-eval-sandbox--entry-create))
-  registry service timer workdir roots callback started-at features lost request-id failure sent
+  registry service timer workdir roots read-policy callback started-at features lost request-id failure sent
   (serial 0) (partial ""))
 
 (defvar niwa-eval-sandbox--sessions (make-hash-table :test #'eq :weakness 'key)
@@ -223,22 +225,37 @@ call admission/settlement.  Do not allocate entries or expose service handles."
     (unless (= (buffer-size) 16) (error "Cannot generate sandbox request nonce"))
     (format "%d:%s" serial (base64-encode-string (buffer-string) t))))
 
+(defun niwa-eval-sandbox--read-profile (session)
+  "Return SESSION's policy and mount identities for service reuse."
+  (when (niwa-session-source-text-p session)
+    (let ((policy (niwa-read-restriction-paths session)))
+      ;; A previously absent denial has no mount to protect a new entry.
+      (cons policy
+            (mapcar (lambda (path)
+                      (when-let* ((attrs (file-attributes path)))
+                        (cons (file-attribute-device-number attrs)
+                              (file-attribute-inode-number attrs))))
+                    (append (plist-get policy :roots) (plist-get policy :denials)))))))
+
 (cl-defun niwa-eval-sandbox-call
     (session owner expression callback &key workdir writable-roots temporary-root reset call)
   "Evaluate EXPRESSION in SESSION and OWNER's confined child.
 CALLBACK receives a read-safe result plist, including :started and :state-lost.
-WORKDIR and WRITABLE-ROOTS are compared with the live profile on every call;
+WORKDIR, WRITABLE-ROOTS and the read policy are compared with the live profile;
 a change or RESET replaces the child.  TEMPORARY-ROOT follows the facade.
 CALL, when supplied, binds the facade's managed call to the service.
 Return a cancellation function scoped to this protocol call."
   (let* ((entry (niwa-eval-sandbox--entry session owner))
          (roots (sort (delete-dups (mapcar #'expand-file-name writable-roots)) #'string<))
-         (workdir (file-name-as-directory (expand-file-name workdir))))
+         (read-policy (niwa-eval-sandbox--read-profile session))
+         (workdir (file-name-as-directory
+                   (if read-policy (niwa-file-truename workdir) (expand-file-name workdir)))))
     (when (niwa-eval-sandbox--entry-callback entry)
       (error "Sandbox is busy; wait for its current call to settle"))
     (when (and (niwa-eval-sandbox--entry-service entry)
                (or reset (not (equal workdir (niwa-eval-sandbox--entry-workdir entry)))
-                   (not (equal roots (niwa-eval-sandbox--entry-roots entry)))))
+                   (not (equal roots (niwa-eval-sandbox--entry-roots entry)))
+                   (not (equal read-policy (niwa-eval-sandbox--entry-read-policy entry)))))
       (niwa-execution-service-stop (niwa-eval-sandbox--entry-service entry)))
     (niwa-eval-sandbox--cancel-timer entry)
     (let* ((started (null (niwa-eval-sandbox--entry-service entry)))
@@ -265,6 +282,7 @@ Return a cancellation function scoped to this protocol call."
               (setq script (make-temp-file "niwa-eval-sandbox-" nil ".el"))
               (setf (niwa-eval-sandbox--entry-workdir entry) workdir
                     (niwa-eval-sandbox--entry-roots entry) roots
+                    (niwa-eval-sandbox--entry-read-policy entry) read-policy
                     (niwa-eval-sandbox--entry-started-at entry) (float-time))
               (with-temp-file script (insert (niwa-eval-sandbox--server workdir)))
               (let ((service
@@ -276,7 +294,9 @@ Return a cancellation function scoped to this protocol call."
                         (niwa-eval-sandbox--closed entry facts))
                       :session session :owner owner
                       :command (list (niwa--emacs-executable)
-                                     "-Q" "--batch" "-l" script)
+                                     "-Q" "--batch" "-l"
+                                     (if read-policy niwa-sandbox-eval-script script))
+                      :eval-files (and read-policy (cons script nil))
                       :workdir workdir :writable-roots roots :temporary-root temporary-root)))
                 (when (niwa-execution-service-live-p service)
                   (when (and call (niwa-eval-sandbox--entry-callback entry))

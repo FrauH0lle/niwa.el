@@ -34,10 +34,11 @@ exact precedence. Bash and fresh Eval also resolve their child-confinement
 capabilities before execution. An approval applies only within the requested and
 approved scope; it cannot override an absolute denial or workflow ceiling.
 
-### Restricted Bash reads
+### Restricted child processes
 
-When trusted launch code marks a session as taking in source text, Bash needs
-local Linux Bubblewrap with private proc. Its mounts expose the workspace,
+When trusted launch code marks a session as taking in source text, Bash and
+both child Eval modes require local Linux Bubblewrap with private proc. Their
+mounts expose the workspace,
 except for `.niwa/`; only the session's own files and workspace skills are
 bound back read-only. `niwa-read-restriction-system-roots` lists host toolchain
 paths, and `niwa-read-restriction-workspace-roots` accepts owner-approved paths
@@ -45,15 +46,21 @@ per workspace. An explicit workspace memory path can be approved this way.
 `niwa-read-restriction-host-denials` extends the built-in credential and
 host-state exclusions; these win even inside an approved root. Paths are
 resolved before mounting, so a symlink does not make an excluded target
-readable. Ordinary sessions retain their existing Bash profile.
-Restricted shell commands cannot write the workspace; `/tmp` is private and
-writable. This mount policy does not change native edit tools.
+readable. The workspace is read-only. Children start with a fixed toolchain
+`PATH` and locale and private, writable `HOME` and `TMPDIR` in `/run/niwa`;
+they do not inherit Emacs's environment. Fresh and sandbox Eval mount only the
+exact bootstrap file and, for fresh Eval, its result file from host scratch.
+Sandbox Eval replaces a persistent child when its read policy or mount inputs
+change. Masks cover denied host entries present at launch; the mount profile
+does not freeze the host filesystem while a child is active.
 
-A restricted Bash call refuses additive authority or escalation. The session
-flag persists when saved; the guarded clear accepts only an owner lift-card
-approval in an interactive session, never reviewer approval or an unattended
-session. This describes the Bash filesystem profile, not a launch-readiness
-claim for other tools or the subprocess environment.
+A restricted child launch refuses additive authority or escalation. It probes
+Bubblewrap again and refuses to start with a reason if the probe fails, even
+in a mode that normally permits best-effort fallback. Ordinary sessions retain
+their existing behavior. The session flag persists when saved; the guarded
+clear accepts only an owner lift-card approval in an interactive session,
+never reviewer approval or an unattended session. This child profile does not
+govern native file tools or live Eval.
 
 
 Single decision function `niwa-check-permission`. Decision chain:
@@ -1528,7 +1535,7 @@ and remains mandatory only for non-default fresh permission requests.
 The full-auto reminder explicitly states that live Eval runs inside Emacs
 without confinement, alongside the tool and permission-card disclosures.
 
-Eval supports two execution modes.  `live` is the default and evaluates
+Eval supports three execution modes.  `live` is the default and evaluates
 inside the current Emacs process so the expression can inspect live
 buffers, variables, windows, timers, advice, and package state.  Live
 Eval restores the selected frame's window configuration by default;
@@ -1539,6 +1546,10 @@ Fresh Eval protects the interactive Emacs session from UI/global-state
 mutation and uses the same effective child confinement as Bash. Edits refuses
 unavailable confinement; Ask may use its configured fallback, and Full Access
 runs directly as the same OS user with unrestricted filesystem/network disclosure.
+`sandbox` keeps an always-confined child per session and owner so definitions
+can survive across calls. In a source-text session both child modes instead
+use the [restricted child profile](#restricted-child-processes), with no
+direct fallback.
 
 Skill body elisp injections (`!el` inline and ` ```!el ` fenced blocks)
 are the exception: they pass a trusted-literal flag because the

@@ -49,9 +49,8 @@
 
 (defun niwa-read-restriction-test--require-bubblewrap ()
   "Skip with the reason if usable Bubblewrap is absent."
-  (let ((probe (niwa-sandbox-probe)))
-    (unless (and (plist-get probe :available) (plist-get probe :mount-proc))
-      (ert-skip (or (plist-get probe :reason) "Bubblewrap with private proc unavailable")))))
+  (let ((probe (niwa-sandbox-read-restriction-probe)))
+    (unless (plist-get probe :available) (ert-skip (plist-get probe :reason)))))
 
 (ert-deftest niwa-read-restriction-confined-workspace-only ()
   (niwa-read-restriction-test--require-bubblewrap)
@@ -68,6 +67,67 @@
           (should (niwa-read-restriction-test--read ordinary outside))
           (should-not (niwa-read-restriction-test--read restricted outside)))
       (delete-directory parent t))))
+
+(ert-deftest niwa-read-restriction-confined-bash-environment ()
+  (niwa-read-restriction-test--require-bubblewrap)
+  (let* ((root (make-temp-file "niwa-restricted-env-" t))
+         (workspace (niwa-workspace--create :root root))
+         (ordinary (niwa-session--create :workspace workspace))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (process-environment (copy-sequence process-environment))
+         (script (concat "printf 'CANARY=%s HOME=%s\\n' \"${NIWA_TEST_CANARY-unset}\" \"$HOME\"; "
+                         "test -d \"$HOME\" && test -w \"$HOME\" && test -d \"$TMPDIR\" && "
+                         "test -w \"$TMPDIR\" && test \"$HOME\" != \"$TMPDIR\"")))
+    (unwind-protect
+        (progn
+          (setenv "NIWA_TEST_CANARY" "host-value")
+          (should (string-match-p "CANARY=host-value"
+                                  (plist-get (niwa-read-restriction-test--run ordinary script)
+                                             :output)))
+          (let ((result (niwa-read-restriction-test--run restricted script)))
+            (should (string-match-p "CANARY=unset HOME=/run/niwa/home\n"
+                                    (plist-get result :output)))
+            (should (equal 0 (plist-get result :exit-code)))))
+      (delete-directory root t))))
+
+(ert-deftest niwa-read-restriction-refuses-when-backend-lost ()
+  (niwa-read-restriction-test--require-bubblewrap)
+  (let* ((area (make-temp-file "niwa-restricted-probe-" t))
+         (root (file-name-concat area "workspace"))
+         (bin (file-name-concat area "bin"))
+         (wrapper (file-name-concat bin "bwrap"))
+         (workspace (niwa-workspace--create :root root))
+         (ordinary (niwa-session--create :workspace workspace))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (bwrap (executable-find "bwrap"))
+         (bash (executable-find "bash"))
+         (niwa-sandbox-mode 'best-effort))
+    (unwind-protect
+        (progn
+          (make-directory root)
+          (make-directory bin)
+          (cl-labels ((run (session)
+                        (niwa-execution-run-one-shot
+                         :session session :name "restricted-probe-test" :timeout 5
+                         :workdir root :writable-roots (list root temporary-file-directory)
+                         :command (list bash "-c" "printf launched"))))
+            ;; Prime the ordinary cache too; it cannot authorize a restricted launch.
+            (should (plist-get (niwa-sandbox-probe) :available))
+            (should (equal "launched" (plist-get (run restricted) :output)))
+            (let ((exec-path (list bin)))
+              (dolist (reason '("'bwrap' is not installed" "Bubblewrap probe failed"))
+                (let* ((refused (run restricted))
+                       (facts (plist-get refused :sandbox-facts)))
+                  (should (plist-get facts :refused))
+                  (should (string-search reason (plist-get facts :reason)))
+                  (should-not (string-search "launched" (or (plist-get refused :output) ""))))
+                (let ((niwa-sandbox--probe-cache nil))
+                  (should (equal "launched" (plist-get (run ordinary) :output))))
+                (unless (file-exists-p wrapper)
+                  (write-region (format "#!/bin/sh\nexec %s --niwa-invalid-option \"$@\"\n"
+                                        (shell-quote-argument bwrap)) nil wrapper nil 'silent)
+                  (set-file-modes wrapper #o700))))))
+      (delete-directory area t))))
 
 (ert-deftest niwa-read-restriction-confined-workspace-state ()
   (niwa-read-restriction-test--require-bubblewrap)

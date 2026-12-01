@@ -1461,12 +1461,65 @@ WORKDIR identifies the execution target that the pending child will use."
   (list :state 'unrestricted :command command
         :facts (niwa-sandbox--unrestricted-facts sandbox reason)))
 
-(defun niwa-sandbox--restricted-preparation (command workdir session scope)
-  "Prepare restricted COMMAND in WORKDIR for SESSION with diagnostic SCOPE."
-  (let ((availability (unless (file-remote-p workdir) (niwa-sandbox-probe))))
-    (unless (and (plist-get availability :available)
-                 (plist-get availability :mount-proc))
-      (error "Restricted Bash requires local Bubblewrap with private proc"))
+(defconst niwa-sandbox-eval-script "/run/niwa/eval.el"
+  "Namespace path for trusted Eval bootstrap files.")
+
+(defconst niwa-sandbox-eval-result "/run/niwa/eval.eld"
+  "Namespace path for the fresh Eval result file.")
+
+(defconst niwa-sandbox--restricted-namespaces
+  '("--new-session" "--die-with-parent"
+    "--unshare-user" "--unshare-pid" "--unshare-net"
+    "--dev" "/dev" "--proc" "/proc" "--tmpfs" "/tmp")
+  "Namespace setup required by the restricted read profile.")
+
+(defconst niwa-sandbox--restricted-environment
+  '("--tmpfs" "/run/niwa"
+    "--perms" "0700" "--dir" "/run/niwa/home"
+    "--perms" "0700" "--dir" "/run/niwa/tmp"
+    "--clearenv"
+    "--setenv" "HOME" "/run/niwa/home"
+    "--setenv" "TMPDIR" "/run/niwa/tmp"
+    "--setenv" "PATH" "/usr/local/bin:/usr/bin:/bin"
+    "--setenv" "LC_ALL" "C.UTF-8"
+    "--setenv" "TERM" "dumb"
+    "--setenv" "NIWA_EXECUTION" "1")
+  "Private writable run area and fixed environment of restricted children.")
+
+(defun niwa-sandbox-read-restriction-probe (&optional workdir)
+  "Return current host support for restricted local execution in WORKDIR.
+Return :available and either :executable or :reason.  This bounded probe
+never returns cached authority and does not validate any workspace's policy."
+  (let* ((workdir (or workdir default-directory))
+         executable
+         (reason
+          (cond
+           ((file-remote-p workdir) "Read restriction requires a local execution target")
+           ((not (eq system-type 'gnu/linux)) "Read restriction requires Linux")
+           ((not (setq executable (executable-find "bwrap"))) "'bwrap' is not installed")
+           (t
+            (let* ((probe (niwa-sandbox--run-probe
+                           (append (list executable) niwa-sandbox--restricted-namespaces
+                                   '("--ro-bind" "/usr" "/usr"
+                                     "--ro-bind-try" "/bin" "/bin"
+                                     "--ro-bind-try" "/lib" "/lib"
+                                     "--ro-bind-try" "/lib64" "/lib64")
+                                   niwa-sandbox--restricted-environment
+                                   '("--chdir" "/" "--" "sh" "-c"
+                                     "test -r /proc/self/stat && test -w \"$HOME\" && test -w \"$TMPDIR\"")))))
+              (unless (and (not (plist-get probe :timed-out-p))
+                           (niwa-sandbox--probe-succeeded-p probe))
+                (niwa-sandbox--probe-failure-reason probe)))))))
+    (if reason (list :available nil :reason reason)
+      (list :available t :executable executable))))
+
+(defun niwa-sandbox--restricted-preparation (command workdir session scope eval-files)
+  "Prepare restricted COMMAND in WORKDIR for SESSION with diagnostic SCOPE.
+EVAL-FILES follows `niwa-sandbox-prepare'."
+  (let ((availability (niwa-sandbox-read-restriction-probe workdir)))
+    (unless (plist-get availability :available)
+      (error "Restricted execution requires local Bubblewrap with private proc: %s"
+             (plist-get availability :reason)))
     (let* ((policy (niwa-read-restriction-paths session))
            (root (plist-get policy :workspace))
            (state (plist-get policy :workspace-state))
@@ -1500,10 +1553,8 @@ WORKDIR identifies the execution target that the pending child will use."
                 masks)))
       (let* ((plan (niwa-sandbox--mount-plan (nreverse masks) nil))
              (argv (append
-                    (list (plist-get availability :executable)
-                          "--new-session" "--die-with-parent"
-                          "--unshare-user" "--unshare-pid" "--unshare-net"
-                          "--dev" "/dev" "--proc" "/proc" "--tmpfs" "/tmp")
+                    (list (plist-get availability :executable))
+                    niwa-sandbox--restricted-namespaces
                     mounts
                     (cl-mapcan
                      (lambda (path)
@@ -1513,6 +1564,13 @@ WORKDIR identifies the execution target that the pending child will use."
                      '("/bin" "/sbin" "/lib" "/lib64"))
                     (list "--tmpfs" state) dirs (list "--remount-ro" state)
                     (plist-get plan :arguments)
+                    niwa-sandbox--restricted-environment
+                    ;; Bind exact files, not a writable host directory whose entries
+                    ;; evaluated code could replace before the parent reads them.
+                    (when eval-files
+                      (list "--ro-bind" (car eval-files) niwa-sandbox-eval-script))
+                    (when (cdr eval-files)
+                      (list "--bind" (cdr eval-files) niwa-sandbox-eval-result))
                     (list "--chdir" workdir "--"
                           "sh" "-c" niwa-sandbox--marker-script "niwa-sandbox" marker)
                     command)))
@@ -1690,7 +1748,7 @@ names.  SCOPE identifies the originating workspace for local diagnostics."
 (defun niwa-sandbox-prepare
     (command workdir writable-roots
              &optional additional-permissions sandbox-permissions mode
-             temporary-root candidates scope session)
+             temporary-root candidates scope session eval-files)
   "Prepare child COMMAND for WORKDIR and WRITABLE-ROOTS.
 
 Return a plist with :state, :command, and :facts.  Confined preparations also
@@ -1707,14 +1765,16 @@ writable temporary directory that protected-path glob discovery skips.
 CANDIDATES is the private, single-invocation discovery result used by
 `niwa-sandbox-prepare-start'; it never survives a launch attempt.
 SCOPE identifies the originating workspace for local diagnostics.
-SESSION supplies the sticky read restriction, when present."
+SESSION supplies the sticky read restriction, when present.
+EVAL-FILES is an optional trusted pair (SCRIPT . RESULT) of prepared local
+files for restricted Eval; RESULT can be nil for a service."
   (if (and session (niwa-session-source-text-p session))
       (condition-case err
           (progn
             (when (or additional-permissions
                       (eq sandbox-permissions 'require-escalated))
               (error "Restricted Bash cannot grant additional execution authority"))
-            (niwa-sandbox--restricted-preparation command workdir session scope))
+            (niwa-sandbox--restricted-preparation command workdir session scope eval-files))
         (error (niwa-sandbox--refused-preparation 'refused (error-message-string err))))
     (niwa-sandbox--prepare-ordinary
      command workdir writable-roots additional-permissions sandbox-permissions mode
@@ -1775,7 +1835,7 @@ CANDIDATES and SCOPE follow `niwa-sandbox-prepare'."
 (defun niwa-sandbox-prepare-start
     (callback start-process command workdir writable-roots
               &optional additional-permissions sandbox-permissions mode
-              temporary-root scope session)
+              temporary-root scope session eval-files)
   "Prepare COMMAND, yielding during native protected-directory discovery.
 Arguments after START-PROCESS follow `niwa-sandbox-prepare'.
 START-PROCESS receives an argv and a terminal callback, owns the discovery
@@ -1878,7 +1938,7 @@ Remote and non-native pattern discovery keep their synchronous behavior."
             (error (refuse (error-message-string err))))
         (deliver (niwa-sandbox-prepare
                   command workdir writable-roots additional-permissions
-                  sandbox-permissions mode temporary-root nil scope session)))
+                  sandbox-permissions mode temporary-root nil scope session eval-files)))
       (lambda ()
         (unless done
           (setq done t pending nil)
