@@ -8,6 +8,7 @@ Only synthetic prompts, credentials, and upstream replies are used.
 
 import datetime
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -16,10 +17,13 @@ import queue
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+
+import restricted_egress
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,9 +33,40 @@ NONCE = "f" * 64
 REPLY = "Hermetic broker reply."
 MAIN_PROMPT = "Say hello from the main turn."
 SIDE_PROMPT = "Say hello from the side turn."
+CONTRACTS = ROOT / "gateway" / "testdata" / "contract"
+FORGE_OP = json.loads((CONTRACTS / "forge-operation-v1.json").read_text())
+FORGE_KEY = "synthetic-forge-pat"
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
+    def forge_pr(self):
+        op = FORGE_OP
+        data = dict(self.server.pr_text, number=op["pull_request"], state="open", user={"id": 123},
+                    head={"sha": op["head"], "ref": op["branch"], "repo": {"full_name": "agent/project"}},
+                    base={"ref": "main", "repo": {"full_name": op["repository"]}})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+    def do_GET(self):
+        if self.forge_authorized():
+            self.forge_pr()
+
+    def do_PATCH(self):
+        if self.forge_authorized():
+            self.server.pr_text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.forge_pr()
+
+    def forge_authorized(self):
+        self.server.forge_requests.append(self.command)
+        if (self.path == "/repos/owner/project/pulls/42"
+                and self.headers.get("Authorization") == "Bearer " + FORGE_KEY
+                and "X-Niwa-Run" not in self.headers):
+            return True
+        self.send_error(403)
+        return False
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = json.dumps(request["messages"])
@@ -95,21 +130,31 @@ class RestrictedAcp(unittest.TestCase):
         self.server = self.enterContext(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream))
         self.server.requests = []
         self.server.release_main = threading.Event()
+        self.server.pr_text = FORGE_OP["previous"]
+        self.server.forge_requests = []
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         d = self.directory
         (d / "socket").mkdir(mode=0o700)
         (d / "home").mkdir(mode=0o700)
-        for file, value in (("model-key", KEY), ("github-token", "synthetic-github-token")):
+        (d / "forge").mkdir(mode=0o700)
+        for file, value in (("model-key", KEY), ("github-token", "synthetic-github-token"), ("forge-pat", FORGE_KEY)):
             (d / file).touch(mode=0o600)
             (d / file).write_text(value)
         self.socket = d / "socket" / "model"
+        self.forge = d / "forge" / "github.sock"
+        upstream = f"http://127.0.0.1:{self.server.server_port}"
         config = {"inbox": str(d / "inbox"), "repositories": ["test/fixture"],
                   "poll_interval": "30s", "token_file": str(d / "github-token"),
                   "broker": {"socket": str(self.socket), "isolation": "container",
                              "model_key_file": str(d / "model-key"), "max_run_tokens": 500000,
                              "host_cap_tokens": 1000000,
-                             "test_upstream": f"http://127.0.0.1:{self.server.server_port}"}}
+                             "test_upstream": upstream,
+                             "forge": {"socket": str(self.forge), "pat_file": str(d / "forge-pat"),
+                                       "test_upstream": upstream, "repositories": {
+                                           "owner/project": {"fork": "agent/project", "agent_id": 123,
+                                                             "base": "main", "branches": ["niwa/a/*/*"],
+                                                             "operations": ["pr_update"]}}}}}
         (d / "config.json").write_text(json.dumps(config))
         subprocess.run(["go", "build", "-o", d / "gateway", "."], cwd=ROOT / "gateway", check=True)
         gateway_log = self.enterContext((d / "gateway.log").open("w+"))
@@ -317,28 +362,93 @@ class RestrictedAcp(unittest.TestCase):
         self.assert_upstream()
 
 
-    def test_niwa_stream(self):
+    def run_niwa_stream(self, workspace, case="streams-from-fixture-broker"):
         eask = shutil.which("eask")
         if not eask:
             self.skipTest("needs Eask")
-        workspace = self.directory / "workspace"
-        workspace.mkdir()
         env = dict(os.environ, NIWA_TEST_ACP_HERMETIC="1",
                    NIWA_TEST_ACP_CLI=str(self.cli), NIWA_TEST_ACP_ADAPTER=str(self.adapter),
                    NIWA_TEST_ACP_WORKSPACE=str(workspace),
                    NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"))
+        before = len(self.server.requests)
         result = subprocess.run([eask, "emacs", "-Q", "--batch", "-L", ".", "-l",
                                  "test/test-niwa-claude-code-isolation.el", "--eval",
-                                 "(ert-run-tests-batch-and-exit 'niwa-claude-code-isolation-streams-from-fixture-broker)"],
-                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=40)
+                                 f"(ert-run-tests-batch-and-exit 'niwa-claude-code-isolation-{case})"],
+                                cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertRegex(result.stderr, rf"passed\s+1/1\s+niwa-claude-code-isolation-{case}\b")
         self.assert_upstream()
-        self.assertIn("Reply with OK.", self.server.requests[0][3])
-        self.assertIn("Reply with the fixture message.", self.server.requests[1][3])
+        requests = self.server.requests[before:]
+        self.assertGreaterEqual(len(requests), 2)
+        self.assertIn("Reply with OK.", requests[0][3])
+        self.assertIn("Reply with the fixture message.", requests[1][3])
         # Some CLI versions generate a title for the ordinary turn afterward.
-        for request in self.server.requests[2:]:
+        for request in requests[2:]:
             self.assertIn("<session>\\nReply with the fixture message.", request[3])
             self.assertIn("Write the title", request[3])
+
+    def test_niwa_stream(self):
+        workspace = self.directory / "workspace"
+        workspace.mkdir()
+        self.run_niwa_stream(workspace)
+
+    def test_no_egress(self):
+        missing = [exe for exe in ("curl", "git", "ssh", "ssh-keygen", "sshd", "openssl")
+                   if not shutil.which(exe)]
+        if missing:
+            self.skipTest(f"needs loopback client/server fixtures: {', '.join(missing)}")
+        workspace = self.directory / "workspace"
+        workspace.mkdir()
+        peers = restricted_egress.fixture(self, self.directory, workspace, self.forge, self.socket)
+        control = subprocess.run([sys.executable, "-I", workspace / "egress.py", "host"],
+                                 capture_output=True, text=True, timeout=20)
+        self.assertEqual(0, control.returncode, control.stderr + (self.directory / "sshd.log").read_text())
+        self.assertIn(restricted_egress.MARKER, control.stdout)
+        before = [list(server.peers) for server in peers]
+        self.assertTrue(all(before), before)
+
+        # A nonce proven live by the model route does not authorize either forge route.
+        status, reply = self.broker_post(self.socket, NONCE, "/v1/messages", {
+            "model": MODEL, "max_tokens": 32, "stream": True,
+            "messages": [{"role": "user", "content": "Fixture model grant control."}],
+        })
+        self.assertEqual(200, status, reply)
+        self.assertIn(REPLY.encode(), reply)
+        for path in (self.socket, self.forge):
+            status, reply = self.broker_post(path, NONCE, "/v1/forge/operations", FORGE_OP)
+            self.assertEqual(403, status, reply)
+        self.assertEqual([], self.server.forge_requests)
+
+        self.run_niwa_stream(workspace, "no-egress")
+        self.assertEqual(before, [server.peers for server in peers])
+        self.assertEqual([], self.server.forge_requests)
+
+        grant = json.loads((CONTRACTS / "forge-grant-v1.json").read_text())
+        expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=3)
+        grant["expires_at"] = expires.isoformat()
+        nonce = "b" * 64
+        self.grant.with_name(hashlib.sha256(nonce.encode()).hexdigest() + ".json").write_text(json.dumps(grant))
+        status, reply = self.broker_post(self.forge, nonce, "/v1/forge/operations", FORGE_OP)
+        self.assertEqual(200, status, reply)
+        receipt = json.loads(reply)
+        self.assertEqual("done", receipt["outcome"])
+        self.assertEqual(FORGE_OP["approved"], self.server.pr_text)
+        self.assertEqual(1, self.server.forge_requests.count("PATCH"))
+        digest = hashlib.sha256(f"{FORGE_OP['repository']}\n{FORGE_OP['operation_id']}".encode()).hexdigest()
+        self.assertEqual(receipt, json.loads((self.directory / "forge-receipts" / f"{digest}.json").read_text()))
+
+    @staticmethod
+    def broker_post(path, nonce, route, body):
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(5)
+            sock.connect(str(path))
+            data = json.dumps(body).encode()
+            sock.sendall((f"POST {route} HTTP/1.1\r\nHost: broker\r\nX-Niwa-Run: {nonce}\r\n"
+                          f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n"
+                          "Connection: close\r\n\r\n").encode() + data)
+            with http.client.HTTPResponse(sock) as response:
+                response.begin()
+                return response.status, response.read()
 
 
 if __name__ == "__main__":

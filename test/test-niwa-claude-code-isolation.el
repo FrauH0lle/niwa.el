@@ -16,6 +16,7 @@
 (require 'niwa-presets)
 (require 'niwa-sandbox)
 (require 'niwa-structs)
+(require 'niwa-tool-exec)
 
 (ert-deftest niwa-claude-code-isolation-refuses-missing-heartbeat ()
   (let* ((directory (make-temp-file "niwa-acp-test-" t))
@@ -38,7 +39,7 @@
 (defun niwa-test-claude-isolation-probe (command marker &optional directory)
   "Require COMMAND to run and print MARKER from the child, in DIRECTORY."
   (let ((result (niwa-sandbox--run-probe command directory)))
-    (should (equal (plist-get result :status) 0))
+    (unless (equal (plist-get result :status) 0) (ert-fail result))
     (should (string-search marker (plist-get result :output)))))
 
 (defun niwa-test-claude-support-refusals (directory)
@@ -74,8 +75,10 @@
         (should (string-search "without a read-policy mapping; choose a covered preset"
                                (error-message-string err)))))))
 
-(ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
-  (skip-unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1"))
+(defun niwa-test-claude-isolation-with-stream (&optional check)
+  "Stream from the boxed adapter, then call CHECK with its launch and session."
+  (unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1")
+    (ert-skip "run through test/restricted-acp.broker.py"))
   (let* ((directory (getenv "NIWA_TEST_ACP_WORKSPACE"))
          (niwa-dispatcher-inbox-directory (getenv "NIWA_TEST_ACP_INBOX"))
          (niwa-claude-code-executable (getenv "NIWA_TEST_ACP_CLI"))
@@ -167,8 +170,68 @@
                 (should (file-readable-p state))
                 (should (eq (plist-get prepared :state) 'confined))
                 (niwa-test-claude-isolation-probe (plist-get prepared :command)
-                                                "TOOL_BOX_CHECKED" directory)))
+                                                "TOOL_BOX_CHECKED" directory))
+              (when check (funcall check launch session)))
           (when connection (niwa-acp-close connection)))))))
+
+(ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
+  (niwa-test-claude-isolation-with-stream))
+
+(defun niwa-test-claude-isolation-tool-egress (session script)
+  "Run the egress probe SCRIPT through SESSION's Bash and both child Eval modes."
+  (let ((niwa--session session)
+        (default-directory (file-name-directory script))
+        (niwa-sandbox-mode 'off)
+        ;; OpenSSH needs a passwd entry before it attempts a connection.
+        (niwa-read-restriction-system-roots
+         (cons "/etc/passwd" niwa-read-restriction-system-roots))
+        (argv (list "/usr/bin/python3" "-I" script "tool")))
+    (dolist (mode '("Bash" "fresh" "sandbox"))
+      (ert-info ((format "Session %s, %s" (niwa-session-session-id session) mode))
+        (let (reply)
+          (if (equal mode "Bash")
+              (niwa-tool-exec--bash
+               (lambda (value) (setq reply value))
+               (list :command (mapconcat #'shell-quote-argument argv " ")
+                     :wait-for-completion-p t :timeout_ms 10000))
+            (niwa-tool-exec--eval
+             (lambda (value) (setq reply value))
+             (list :mode mode :yield_time_ms 10000
+                   :expression
+                   (prin1-to-string
+                    `(with-temp-buffer
+                       (let ((status (call-process ,(car argv) nil '(t t) nil ,@(cdr argv))))
+                         (list status (buffer-string))))))))
+          (with-timeout (12 (error "%s egress probe timed out" mode))
+            (while (null reply) (accept-process-output nil 0.02)))
+          (should (string-search (if (equal mode "Bash") "NIWA_EGRESS_CHECKED"
+                                   "Result:\n(0 \"NIWA_EGRESS_CHECKED")
+                                 (plist-get reply :result))))))))
+
+(ert-deftest niwa-claude-code-isolation-no-egress ()
+  (niwa-test-claude-isolation-with-stream
+   (lambda (launch acp)
+     (let* ((workspace (niwa-session-workspace acp))
+            (root (niwa-workspace-root workspace))
+            (gptel (niwa-session--create :session-id "gptel-fixture" :source-text-p t
+                                         :workspace workspace :working-directory root))
+            (state (niwa-read-restriction-acp-state acp))
+            (payload '("egress.py" "egress.json" "cert.pem" "client-key" "known-hosts")))
+       ;; The workspace is not mounted into ACP.  Stage only synthetic probe inputs.
+       (dolist (file payload)
+         (copy-file (file-name-concat root file) (file-name-concat state file)))
+       (let ((process-environment (plist-get launch :environment)))
+         (niwa-test-claude-isolation-probe
+          (append (list (plist-get launch :command))
+                  (butlast (plist-get launch :args) 3)
+                  (list "--ro-bind" (file-name-concat root "fixture-passwd") "/etc/passwd"
+                        "--" "/usr/bin/python3" "-I" "egress.py" "acp"))
+          "NIWA_EGRESS_CHECKED"))
+       (unwind-protect
+           (dolist (session (list gptel acp))
+             (niwa-test-claude-isolation-tool-egress session (file-name-concat root "egress.py")))
+         (niwa-execution-teardown-session gptel)
+         (niwa-execution-teardown-session acp))))))
 
 (provide 'test-niwa-claude-code-isolation)
 ;;; test-niwa-claude-code-isolation.el ends here

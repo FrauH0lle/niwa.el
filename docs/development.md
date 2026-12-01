@@ -220,6 +220,23 @@ breaks [commits.md](commits.md) before the commit exists
 The hook runs only after the pre-commit tier passes; check a draft with the same
 command first ([Checking a draft](commits.md#checking-a-draft)).
 
+#### Restricted-run egress acceptance
+
+With Eask, the installed Claude Code CLI, and Go on `PATH`, run:
+
+```bash
+NIWA_TEST_ACP_ADAPTER=/path/to/claude-agent-acp \
+  python3 test/restricted-acp.broker.py RestrictedAcp.test_no_egress
+```
+
+The harness needs Python 3, usable Bubblewrap with the restricted tool guard,
+curl, Git, OpenSSL, and OpenSSH client/server tools. Missing Bubblewrap is
+reported as a skip. The same probes run on the host, in restricted Bash and
+both child Eval modes for gptel and ACP sessions, and with the production ACP
+launch's mounts and network isolation. All endpoints are loopback fakes or
+test Unix sockets. The real adapter streams a model reply; its model grant
+cannot authorize a forge operation, while a host call with a forge grant can.
+
 #### Artifact-link acceptance
 
 Changes to artifact links (the origin's artifact room, the `remote-artifact/`
