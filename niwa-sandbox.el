@@ -14,6 +14,7 @@
 
 (require 'cl-lib)
 (require 'niwa-permission-mode)
+(require 'niwa-read-restriction)
 (require 'niwa-utilities)
 
 (eval-when-compile
@@ -1460,6 +1461,67 @@ WORKDIR identifies the execution target that the pending child will use."
   (list :state 'unrestricted :command command
         :facts (niwa-sandbox--unrestricted-facts sandbox reason)))
 
+(defun niwa-sandbox--restricted-preparation (command workdir session scope)
+  "Prepare restricted COMMAND in WORKDIR for SESSION with diagnostic SCOPE."
+  (let ((availability (unless (file-remote-p workdir) (niwa-sandbox-probe))))
+    (unless (and (plist-get availability :available)
+                 (plist-get availability :mount-proc))
+      (error "Restricted Bash requires local Bubblewrap with private proc"))
+    (let* ((policy (niwa-read-restriction-paths session))
+           (root (plist-get policy :workspace))
+           (state (plist-get policy :workspace-state))
+           (visible (sort (plist-get policy :roots)
+                          (lambda (a b) (< (length a) (length b)))))
+           (workdir (niwa-read-restriction--path workdir))
+           (marker (make-temp-name "NIWA_SANDBOX_STARTED_"))
+           masks dirs mounts)
+      (unless (and (niwa-read-restriction--under-p workdir root)
+                   (not (niwa-read-restriction--under-p workdir state)))
+        (error "Restricted Bash requires a working directory within its workspace"))
+      ;; The read-only workspace mount must already have a state mask mountpoint.
+      (unless (file-directory-p state) (make-directory state))
+      (dolist (path visible)
+        (let ((mount (list "--ro-bind" path path)))
+          (if (niwa-read-restriction--under-p path state)
+              (setq dirs (append dirs mount))
+            (setq mounts (append mounts mount)))))
+      (dolist (path (sort (plist-get policy :denials)
+                           (lambda (a b) (< (length a) (length b)))))
+        (when (and (file-exists-p path)
+                   (cl-some (lambda (allowed)
+                              (and (niwa-read-restriction--under-p path allowed)
+                                   (or (not (niwa-read-restriction--under-p path state))
+                                       (niwa-read-restriction--under-p allowed state))))
+                            visible)
+                   (not (cl-some (lambda (mask)
+                                   (niwa-read-restriction--under-p path (plist-get mask :path)))
+                                 masks)))
+          (push (list :path path :mode 'inaccessible :directory-p (file-directory-p path))
+                masks)))
+      (let* ((plan (niwa-sandbox--mount-plan (nreverse masks) nil))
+             (argv (append
+                    (list (plist-get availability :executable)
+                          "--new-session" "--die-with-parent"
+                          "--unshare-user" "--unshare-pid" "--unshare-net"
+                          "--dev" "/dev" "--proc" "/proc" "--tmpfs" "/tmp")
+                    mounts
+                    (cl-mapcan
+                     (lambda (path)
+                       (when-let* ((link (file-symlink-p path))
+                                   ((member (niwa-read-restriction--path path) visible)))
+                         (list "--symlink" link path)))
+                     '("/bin" "/sbin" "/lib" "/lib64"))
+                    (list "--tmpfs" state) dirs (list "--remount-ro" state)
+                    (plist-get plan :arguments)
+                    (list "--chdir" workdir "--"
+                          "sh" "-c" niwa-sandbox--marker-script "niwa-sandbox" marker)
+                    command)))
+      (list :state 'confined :marker marker
+            :diagnostic-scope (niwa-diagnostic-scope scope)
+            :facts '(:sandbox bubblewrap :filesystem restricted-read :proc fresh :network isolated)
+            :command (niwa-sandbox--fd-backed-command argv nil (plist-get plan :mask-fds)
+                                                       workdir))))))
+
 (defun niwa-sandbox--confined-preparation
     (command workdir writable-roots executable mount-proc-p
              additional-permissions &optional temporary-root candidates
@@ -1628,7 +1690,7 @@ names.  SCOPE identifies the originating workspace for local diagnostics."
 (defun niwa-sandbox-prepare
     (command workdir writable-roots
              &optional additional-permissions sandbox-permissions mode
-             temporary-root candidates scope)
+             temporary-root candidates scope session)
   "Prepare child COMMAND for WORKDIR and WRITABLE-ROOTS.
 
 Return a plist with :state, :command, and :facts.  Confined preparations also
@@ -1644,7 +1706,26 @@ MODE defaults to the global sandbox mode.  TEMPORARY-ROOT names the
 writable temporary directory that protected-path glob discovery skips.
 CANDIDATES is the private, single-invocation discovery result used by
 `niwa-sandbox-prepare-start'; it never survives a launch attempt.
-SCOPE identifies the originating workspace for local diagnostics."
+SCOPE identifies the originating workspace for local diagnostics.
+SESSION supplies the sticky read restriction, when present."
+  (if (and session (niwa-session-source-text-p session))
+      (condition-case err
+          (progn
+            (when (or additional-permissions
+                      (eq sandbox-permissions 'require-escalated))
+              (error "Restricted Bash cannot grant additional execution authority"))
+            (niwa-sandbox--restricted-preparation command workdir session scope))
+        (error (niwa-sandbox--refused-preparation 'refused (error-message-string err))))
+    (niwa-sandbox--prepare-ordinary
+     command workdir writable-roots additional-permissions sandbox-permissions mode
+     temporary-root candidates scope)))
+
+(defun niwa-sandbox--prepare-ordinary
+    (command workdir writable-roots additional-permissions sandbox-permissions mode
+             temporary-root candidates scope)
+  "Prepare COMMAND in WORKDIR with WRITABLE-ROOTS for an ordinary session.
+ADDITIONAL-PERMISSIONS, SANDBOX-PERMISSIONS, MODE, TEMPORARY-ROOT,
+CANDIDATES and SCOPE follow `niwa-sandbox-prepare'."
   (setq mode (niwa-sandbox-mode-normalize
               (or mode niwa-sandbox-mode)))
   (if (and (eq sandbox-permissions 'require-escalated)
@@ -1694,7 +1775,7 @@ SCOPE identifies the originating workspace for local diagnostics."
 (defun niwa-sandbox-prepare-start
     (callback start-process command workdir writable-roots
               &optional additional-permissions sandbox-permissions mode
-              temporary-root scope)
+              temporary-root scope session)
   "Prepare COMMAND, yielding during native protected-directory discovery.
 Arguments after START-PROCESS follow `niwa-sandbox-prepare'.
 START-PROCESS receives an argv and a terminal callback, owns the discovery
@@ -1773,7 +1854,8 @@ Remote and non-native pattern discovery keep their synchronous behavior."
                        sandbox-permissions mode temporary-root
                        (list candidates) scope))))
                (error (refuse (error-message-string err)))))))
-      (if (and (eq system-type 'gnu/linux)
+      (if (and (not (and session (niwa-session-source-text-p session)))
+               (eq system-type 'gnu/linux)
                (not (file-remote-p workdir))
                (eq 'bubblewrap
                    (plist-get (niwa-sandbox-pending-facts
@@ -1796,7 +1878,7 @@ Remote and non-native pattern discovery keep their synchronous behavior."
             (error (refuse (error-message-string err))))
         (deliver (niwa-sandbox-prepare
                   command workdir writable-roots additional-permissions
-                  sandbox-permissions mode temporary-root nil scope)))
+                  sandbox-permissions mode temporary-root nil scope session)))
       (lambda ()
         (unless done
           (setq done t pending nil)

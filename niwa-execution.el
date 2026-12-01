@@ -72,12 +72,12 @@
                   "niwa-sandbox"
                   (command workdir writable-roots &optional
                            additional-permissions sandbox-permissions mode
-                           temporary-root candidates scope))
+                           temporary-root candidates scope session))
 (declare-function niwa-sandbox-prepare-start
                   "niwa-sandbox"
                   (callback start-process command workdir writable-roots
                             &optional additional-permissions sandbox-permissions
-                            mode temporary-root scope))
+                            mode temporary-root scope session))
 (declare-function niwa-sandbox-strip-marker
                   "niwa-sandbox" (preparation child-result))
 (autoload 'niwa-sandbox--record-launch-failure "niwa-sandbox")
@@ -854,7 +854,7 @@ REQUIRED forces confinement independently of the permission mode."
          (niwa-sandbox-mode-effective
           policy-session
           (niwa-permission-mode-effective policy-session nil nil request invocation)))
-       temporary-root (niwa-diagnostic-scope policy-session)))))
+       temporary-root (niwa-diagnostic-scope policy-session) policy-session))))
 
 
 ;;

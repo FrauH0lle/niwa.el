@@ -496,7 +496,10 @@ The resulting plist is round-trippable via
       (error "Invalid persisted sandbox mode: %S" sandbox-mode))
     (niwa-session-codec--check-naming (niwa-session-naming-state session)
                                          (niwa-session-naming-input session))
-    (list
+    (append
+     (cond ((niwa-session-source-text-unattended-p session) '(:source-text-policy unattended))
+           ((niwa-session-source-text-p session) '(:source-text-policy interactive)))
+     (list
    :version                niwa-session-codec-format-version
    :session-id             (niwa-session-session-id session)
    :session-name           (niwa-session-name session)
@@ -577,7 +580,7 @@ The resulting plist is round-trippable via
    ;; registry records and all queues become FIFO only at delivery time.
    :messages
    (niwa-agent-persistence-sanitize-mailbox
-    (niwa-session-messages session) "/root"))))
+    (niwa-session-messages session) "/root")))))
 
 (defun niwa-session-codec-sanitize-agent-transcripts (raw)
   "Sanitize the `:agent-transcripts' alist RAW read from a sidecar.
@@ -890,6 +893,7 @@ their hygiene filters."
                (error nil))
            when normalized
            collect (cons (cdr normalized) (copy-tree (cdr entry)))))
+         (source-text-p (and (plist-member plist :source-text-policy) t))
          (session   (niwa-session--create
                      :name             (plist-get plist :session-name)
                      :naming-state     (plist-get plist :naming-state)
@@ -905,6 +909,9 @@ their hygiene filters."
                      :resource-grants  resource-grants
                      :permission-mode  (plist-get plist :permission-mode)
                      :sandbox-mode     (plist-get plist :sandbox-mode)
+                     :source-text-p    source-text-p
+                     :source-text-unattended-p
+                     (and source-text-p (not (eq (plist-get plist :source-text-policy) 'interactive)))
                      :plan-mode        (plist-get plist :plan-mode)
                      :preset-name      (if (eq (plist-get plist :preset-name) 'niwa-note)
                                            'niwa-implement

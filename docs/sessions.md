@@ -302,7 +302,10 @@ its [wake-ups and their recent outcomes](tools.md#schedule) (`:schedules`),
 and its latest late wake-up receipt (`:latest-late-delivery`), independent of
 unread mail. The runtime rejects other versions; use the
 [standalone migration command](#explicit-session-migration) to upgrade. Recovery records
-contain issue messages, never credentials.
+contain issue messages, never credentials. The optional `:source-text-policy`
+field retains the read restriction across restore: `interactive` or `unattended`.
+Absence means ordinary reads; any other present value retains the non-liftable
+restriction.
 Every retained-agent registry entry includes `:working-directory`: `nil` means
 no override, while an absolute target-native directory string retains that
 agent's own working directory without a client-specific TRAMP prefix. Resume

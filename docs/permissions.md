@@ -34,6 +34,27 @@ exact precedence. Bash and fresh Eval also resolve their child-confinement
 capabilities before execution. An approval applies only within the requested and
 approved scope; it cannot override an absolute denial or workflow ceiling.
 
+### Restricted Bash reads
+
+When trusted launch code marks a session as taking in source text, Bash needs
+local Linux Bubblewrap with private proc. Its mounts expose the workspace,
+except for `.niwa/`; only the session's own files and workspace skills are
+bound back read-only. `niwa-read-restriction-system-roots` lists host toolchain
+paths, and `niwa-read-restriction-workspace-roots` accepts owner-approved paths
+per workspace. An explicit workspace memory path can be approved this way.
+`niwa-read-restriction-host-denials` extends the built-in credential and
+host-state exclusions; these win even inside an approved root. Paths are
+resolved before mounting, so a symlink does not make an excluded target
+readable. Ordinary sessions retain their existing Bash profile.
+Restricted shell commands cannot write the workspace; `/tmp` is private and
+writable. This mount policy does not change native edit tools.
+
+A restricted Bash call refuses additive authority or escalation. The session
+flag persists when saved; the guarded clear accepts only an owner lift-card
+approval in an interactive session, never reviewer approval or an unattended
+session. This describes the Bash filesystem profile, not a launch-readiness
+claim for other tools or the subprocess environment.
+
 
 Single decision function `niwa-check-permission`. Decision chain:
 

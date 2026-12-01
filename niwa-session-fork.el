@@ -258,7 +258,8 @@ only through PICKED-CUM-TURN.  Entries with non-integer
 (defconst niwa-session-fork--clone-slot-names
   '(name naming-state naming-input workspace execution-target authority-mode working-directory
     tasks task-status-notes last-task-write-turn touched-files
-    permission-rules resource-grants permission-mode sandbox-mode plan-mode
+    permission-rules resource-grants permission-mode sandbox-mode
+    source-text-p source-text-unattended-p plan-mode
     preset-name model-provider external-conversations
     last-outcome recovery-issues
     reasoning-effort turn-count reminders last-observed-date
@@ -347,6 +348,8 @@ The identity and timestamp keywords describe the new materialized child."
            (copy-tree (niwa-session-resource-grants session) t)
            :permission-mode (niwa-session-permission-mode session)
            :sandbox-mode (niwa-session-sandbox-mode session)
+           :source-text-p (niwa-session-source-text-p session)
+           :source-text-unattended-p (niwa-session-source-text-unattended-p session)
            :plan-mode (niwa-session-plan-mode session)
            :preset-name (niwa-session-preset-name session)
            :note-conversation (unless fork-p (niwa-session-note-conversation session))

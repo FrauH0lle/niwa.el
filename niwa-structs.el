@@ -153,6 +153,8 @@ workspace."
   resource-grants   ; session-scoped exact or recursive path/access grants
   permission-mode   ; current permission mode
   sandbox-mode      ; current child-process confinement policy
+  source-text-p     ; restricted read authority, set at trusted launch
+  source-text-unattended-p ; unattended launches cannot lift read authority
   plan-mode         ; non-nil during a sticky Plan conversation
   preset-name       ; selected niwa preset symbol
   model-provider    ; exact "BACKEND:MODEL" session selector or nil
