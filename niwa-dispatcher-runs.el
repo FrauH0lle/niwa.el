@@ -305,28 +305,47 @@ Return the notice store receipt, or nil if it already accepted KEY."
             (niwa-dispatcher-settle-run (list :thread thread :session-id session-id) 'interrupted)))
       (niwa-dispatcher--publish-hold record))))
 
-(defun niwa-dispatcher--claim-and-launch (thread key workspace schedule)
-  "Claim THREAD for assignment KEY and launch its checked SCHEDULE in WORKSPACE."
+(defun niwa-dispatcher--waiting-since (section)
+  "Return the earliest publication time in SECTION's waiting mail, or nil."
+  (when-let* ((waiting (plist-get section :waiting)))
+    (cl-loop for entry in waiting
+             minimize (niwa-dispatcher--utc-nanoseconds (gethash "published_at" entry)))))
+
+(defun niwa-dispatcher--claim-run (thread key session-id queued-at started-at)
+  "Claim THREAD for KEY and SESSION-ID if still waiting since QUEUED-AT.
+Record STARTED-AT and reserve a host slot before any launch side effects."
+  (niwa-session-control-fs-call-with-locks
+   (list (niwa-dispatcher-directory))
+   (lambda (lock)
+     ;; Count and reserve under the same lock used by every record writer.
+     (let ((active 0))
+       (niwa-dispatcher-map-records
+        (lambda (record) (when (plist-get record :run) (cl-incf active))))
+       (when (and (default-value 'niwa-dispatcher-unattended)
+                  (< active (default-value 'niwa-dispatcher-run-limit)))
+         (niwa-dispatcher--commit-record
+          thread
+          (lambda (record)
+            (let ((section (cdr (assoc key (plist-get record :assignments)))))
+              (if (and (not (plist-get record :run))
+                       (not (niwa-dispatcher--thread-held-p record))
+                       (niwa-dispatcher--section-runnable-p section started-at)
+                       (equal queued-at (niwa-dispatcher--waiting-since section)))
+                  (plist-put record :run
+                             (list :assignment key :session-id session-id :started-at started-at
+                                   :instance niwa-dispatcher--instance
+                                   :entries (mapcar (lambda (entry) (gethash "id" entry))
+                                                    (append (plist-get section :waiting)
+                                                            (plist-get section :context)))
+                                   :state 'starting))
+                record)))
+          t lock))))))
+
+(defun niwa-dispatcher--claim-and-launch (thread key workspace schedule queued-at)
+  "Claim THREAD for KEY waiting since QUEUED-AT and launch SCHEDULE in WORKSPACE."
   (let* ((session-id (niwa-session-persistence-allocate-session-id
                       (niwa-session-artifacts-sessions-dir workspace)))
-         (started-at (niwa-schedule-now))
-         (claimed
-          (niwa-dispatcher-update-record
-           thread
-           (lambda (record)
-             (let ((section (cdr (assoc key (plist-get record :assignments)))))
-               (when (and (not (plist-get record :run))
-                          (not (niwa-dispatcher--thread-held-p record))
-                          (niwa-dispatcher--section-runnable-p section started-at))
-                 (setq record
-                       (plist-put record :run
-                                  (list :assignment key :session-id session-id :started-at started-at
-                                        :instance niwa-dispatcher--instance
-                                        :entries (mapcar (lambda (entry) (gethash "id" entry))
-                                                         (append (plist-get section :waiting)
-                                                                 (plist-get section :context)))
-                                        :state 'starting)))))
-             record))))
+         (claimed (niwa-dispatcher--claim-run thread key session-id queued-at (niwa-schedule-now))))
     (when (equal session-id (plist-get (plist-get claimed :run) :session-id))
       (let* ((section (cdr (assoc key (plist-get claimed :assignments))))
              (entries (append (plist-get section :waiting) (plist-get section :context)))
@@ -352,23 +371,35 @@ Return the notice store receipt, or nil if it already accepted KEY."
              record)))))))
 
 (defun niwa-dispatcher-start-runs (assignments)
-  "Start eligible thread runs for the host's indexed event ASSIGNMENTS."
+  "Start eligible runs for indexed event ASSIGNMENTS, oldest waiting mail first."
   (when (default-value 'niwa-dispatcher-unattended)
-    (niwa-dispatcher-map-records
-     (lambda (record)
-       (unless (or (plist-get record :run) (niwa-dispatcher--thread-held-p record))
-         (let ((thread (plist-get record :thread))
-               (now (niwa-schedule-now)))
-           (cl-loop for (key . section) in (plist-get record :assignments)
-                    when (niwa-dispatcher--section-runnable-p section now)
-                    thereis
-                    (when-let* ((indexed (assoc key assignments))
-                                (workspace (niwa-workspace-schedule-workspace (car key)))
-                                (schedule (niwa-workspace-schedule-get workspace (cdr key)))
-                                ((equal (cdr indexed) (plist-get schedule :event)))
-                                ((niwa-dispatcher-check-launch workspace thread schedule))
-                                ((default-value 'niwa-dispatcher-unattended)))
-                      (niwa-dispatcher--claim-and-launch thread key workspace schedule)))))))))
+    (let ((slots (default-value 'niwa-dispatcher-run-limit))
+          (now (niwa-schedule-now))
+          queue)
+      (niwa-dispatcher-map-records
+       (lambda (record)
+         (cond
+          ((plist-get record :run) (cl-decf slots))
+          ((not (niwa-dispatcher--thread-held-p record))
+           (pcase-dolist (`(,key . ,section) (plist-get record :assignments))
+             (when (niwa-dispatcher--section-runnable-p section now)
+               (push (list (niwa-dispatcher--waiting-since section)
+                           (plist-get record :thread) key) queue)))))))
+      (when (> slots 0)
+        (cl-loop with started
+                 for (at thread key) in
+                 (sort queue (lambda (a b) (if (= (car a) (car b))
+                                               (string< (cadr a) (cadr b))
+                                             (< (car a) (car b)))))
+                 while (> slots 0)
+                 when (when-let* (((not (member thread started)))
+                                  (indexed (assoc key assignments))
+                                  (workspace (niwa-workspace-schedule-workspace (car key)))
+                                  (schedule (niwa-workspace-schedule-get workspace (cdr key)))
+                                  ((equal (cdr indexed) (plist-get schedule :event)))
+                                  ((niwa-dispatcher-check-launch workspace thread schedule)))
+                        (niwa-dispatcher--claim-and-launch thread key workspace schedule at))
+                 do (push thread started) (cl-decf slots))))))
 
 (provide 'niwa-dispatcher-runs)
 ;;; niwa-dispatcher-runs.el ends here

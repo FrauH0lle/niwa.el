@@ -288,6 +288,122 @@
                                        (plist-get cause :key) nil nil) :type 'user-error)
         (should (equal (plist-get (car attempts) :entries) '("first" "second" "third")))))))
 
+(niwa-deftest niwa-dispatcher-scan/run-limit
+  (:doc "restarts the durable FIFO and keeps an owner-blocked run's thread and slot"
+   :quiet t
+   :vars ((niwa-dispatcher--leases nil) (niwa-dispatcher--instance nil))
+   :after-each (niwa-dispatcher-test--close-leases))
+  (let* ((root (make-temp-file "niwa-dispatcher-limit-" t))
+         (project-a (file-name-concat root "a"))
+         (project-b (file-name-concat root "b"))
+         (process-environment (copy-sequence process-environment))
+         (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
+         (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+         (niwa-dispatcher-unattended nil)
+         (niwa-dispatcher-run-limit niwa-dispatcher-run-limit)
+         (niwa-dispatcher--started nil)
+         (niwa-dispatcher-lobby-snapshot nil)
+         (niwa-dispatcher-backend "limit-test")
+         (now 1796126401)
+         (niwa-schedule-clock (lambda () now))
+         (niwa-schedule--buffers nil)
+         (niwa-schedule--closed nil)
+         (niwa-schedule--workspaces nil)
+         (niwa-schedule--timer nil)
+         (niwa-schedule--horizon-timer nil)
+         (gptel--known-backends gptel--known-backends)
+         (gptel--known-presets gptel--known-presets)
+         (niwa-preset--registry niwa-preset--registry)
+         (niwa-tool--registry (make-hash-table :test #'equal))
+         (gptel-use-curl t)
+         (first niwa-dispatcher-test--thread)
+         (second "github:FrauH0lle/niwa.el/pull/32")
+         (third "github:FrauH0lle/niwa.el/pull/33")
+         (fourth "github:FrauH0lle/niwa.el/pull/34")
+         launched requests)
+    (unwind-protect
+        (progn
+          (setenv "XDG_STATE_HOME" (file-name-concat root "state"))
+          (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
+          (gptel-make-openai "limit-test" :key "fixture" :models '(report))
+          (niwa-tools-register)
+          (niwa-define-preset limit-test :description "Queue test" :tools ((:tool "Read")))
+          (dolist (assignment `((,project-a "s-111111" ["pr_opened"])
+                                (,project-b "s-222222" ["pr_updated"])))
+            (apply #'niwa-dispatcher-test--assignment
+                   (append assignment
+                           '(["dependabot"] :preset limit-test
+                              :policy (:model-provider "limit-test:report"
+                                       :reasoning-effort nil :permission-mode full-auto)))))
+          (let ((probe (niwa-sandbox-read-restriction-probe project-a)))
+            (unless (plist-get probe :available) (ert-skip (plist-get probe :reason))))
+          ;; Neither the entry filenames nor the thread record hashes preserve FIFO.
+          (dolist (event `(("a-fourth" ,fourth "00.4") ("b-third" ,third "00.3")
+                           ("c-second" ,second "00.2") ("d-first" ,first "00")))
+            (pcase-let ((`(,id ,thread ,seconds) event))
+              (niwa-dispatcher-test--event id ["pr_opened"] "thread" thread
+                                           "published_at" (concat "2026-12-01T12:00:" seconds "Z"))))
+          (cl-letf (((symbol-function 'gptel-curl-get-response)
+                     (lambda (fsm)
+                       (let* ((info (gptel-fsm-info fsm))
+                              (buffer (plist-get info :buffer))
+                              (run (with-current-buffer buffer (niwa-workspace-schedule-active-run))))
+                         (push info requests)
+                         (push (plist-get run :thread) launched)))))
+            (niwa-dispatcher-start)
+            (should-not launched)
+            (niwa-dispatcher-stop)
+            (setq niwa-dispatcher-unattended t)
+            (niwa-dispatcher-start)
+            (should (equal (reverse launched) (list first second)))
+            (let ((first-buffer (plist-get (cadr requests) :buffer))
+                  (second-buffer (plist-get (car requests) :buffer))
+                  answered)
+              (with-current-buffer first-buffer
+                (niwa-permission-request
+                 (list :kind 'generic :tool-name "Owner check" :owner-only t :origin "/root"
+                       :callback (lambda (outcome) (setq answered outcome)))
+                 niwa--session)
+                (should (= (length (niwa-pq-test--cards niwa--view-buffer)) 1)))
+              (niwa-dispatcher-test--event "later-a" ["pr_opened"] "thread" first
+                                           "published_at" "2026-12-01T12:00:00.35Z")
+              (niwa-dispatcher-test--event "later-b" ["pr_updated"] "thread" first
+                                           "published_at" "2026-12-01T12:00:00.25Z")
+              (cl-incf now (* 24 60 60))
+              (niwa-dispatcher-scan)
+              (should-not answered)
+              (should (equal (reverse launched) (list first second)))
+              (with-current-buffer second-buffer
+                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+              (niwa-test--await 5 "oldest free thread after settlement" (= (length launched) 3))
+              (should (equal (car launched) third))
+              (with-current-buffer first-buffer
+                (niwa-pq-test--press (car (niwa-pq-test--cards niwa--view-buffer)) "a")
+                (should (eq answered 'allow-once))
+                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+              (niwa-test--await 5 "older assignment on freed thread" (= (length launched) 4))
+              (should (equal (car launched) first))
+              (let ((run (plist-get (niwa-dispatcher-read-record first) :run)))
+                (should (equal (plist-get run :assignment) (cons project-b "s-222222")))
+                (should (equal (plist-get run :entries) '("later-b"))))
+              (setq niwa-dispatcher-run-limit 1)
+              (with-current-buffer (plist-get (cadr requests) :buffer)
+                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+              (niwa-dispatcher-scan)
+              (should (= (length launched) 4))
+              (with-current-buffer (plist-get (car requests) :buffer)
+                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+              (niwa-test--await 5 "one slot after lowering the limit" (= (length launched) 5))
+              (should (equal (car launched) first))
+              (should-not (plist-get (niwa-dispatcher-read-record fourth) :run)))))
+      (niwa-dispatcher-stop)
+      (dolist (info requests)
+        (let ((buffer (plist-get info :buffer)))
+          (test-niwa-session-persistence--release-and-kill
+           buffer (buffer-local-value 'niwa--session buffer))))
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-dispatcher-scan/report-request
   (:doc "matching works while off; enabling starts an already restricted EVENT request"
    :quiet t :vars ((niwa-dispatcher--leases nil) (niwa-dispatcher--instance nil))

@@ -141,6 +141,13 @@ When nil, inbox matching, records and suggestions still work."
   :type 'boolean
   :group 'niwa)
 
+(defcustom niwa-dispatcher-run-limit 2
+  "Maximum concurrent event report runs on this host.
+Starting runs and runs waiting for an owner decision count toward the limit.
+Lowering the limit does not stop existing runs.  Zero prevents new runs."
+  :type 'natnum
+  :group 'niwa)
+
 (defcustom niwa-dispatcher-suggestion-workspaces nil
   "GitHub repository names mapped to absolute workspace roots for suggestions.
 An explicit mapping takes precedence over a repository's sole assignment

@@ -1806,11 +1806,14 @@ Event assignments have no next run time. When the host configures
 stores one work record per thread. Pausing an assignment keeps its waiting
 entries; deleting it or letting it expire makes those entries eligible for
 matching again. Intake continues even when `niwa-dispatcher-unattended` is
-off. When it is on, eligible assignments start fresh report sessions. Entries
-that arrive for a busy thread wait in its record. Successful settlement
-consumes only the entries delivered to that run and wakes the dispatcher;
-the next eligible run for the assignment receives its accumulated entries
-together as `EVENT` mail.
+off. When it is on, eligible assignments start fresh report sessions. A host
+runs one assignment at a time per thread, even across workspaces, and at most
+`niwa-dispatcher-run-limit` report sessions concurrently (default 2). A run
+waiting for an owner-only card keeps its thread and slot without timing out.
+Eligible runs start in order of their oldest waiting entry, including after a
+restart. Successful settlement consumes only the delivered entries and wakes
+the host queue. Each new run receives only its own assignment's accumulated
+entries as `EVENT` mail.
 
 Before approving an active event assignment, the card checks that the
 workspace is local and the Linux restricted-execution probe passes. Select a
