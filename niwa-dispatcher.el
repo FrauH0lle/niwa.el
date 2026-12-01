@@ -1,7 +1,7 @@
 ;;; niwa-dispatcher.el --- Host event inbox intake -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Claim gateway entries and commit them to host-local thread records.
+;; Claim gateway entries, match standing assignments, and commit thread records.
 ;; Entry snapshots remain untrusted data; intake does not launch anything.
 
 ;;; Code:
@@ -16,6 +16,14 @@
                   (path &optional coding-system max-bytes))
 (declare-function niwa-session-control-fs-run-program "niwa-session-control-fs"
                   (operations &optional lock-directory))
+
+;; `niwa-workspace-schedule'
+(declare-function niwa-workspace-schedule-event-assignments "niwa-workspace-schedule" ())
+(defvar niwa-workspace-schedule-owner-author-ids)
+(autoload 'niwa-workspace-schedule-event-assignments "niwa-workspace-schedule")
+
+(defconst niwa-dispatcher--github-dependabot-id "49699333"
+  "Stable GitHub account ID of Dependabot.")
 
 (defvar niwa-dispatcher--started nil
   "Non-nil after the host has initialized dispatcher intake.")
@@ -79,7 +87,10 @@ Use Customize or `setopt' to change this after startup."
       (niwa-dispatcher--check-record record thread))))
 
 (defun niwa-dispatcher-read-record (thread)
-  "Read THREAD's work record, or return nil when disabled or absent."
+  "Read THREAD's work record, or return nil when disabled or absent.
+`:assignments' maps (WORKSPACE-ROOT . SCHEDULE-ID) keys to section plists
+with `:waiting' and `:context' entry lists.  `:unassigned' holds entries
+with no unique trigger, including otherwise context-only entries."
   (when-let* ((directory (niwa-dispatcher-directory)))
     (niwa-dispatcher--decode-record
      (niwa-dispatcher--record-bytes (niwa-dispatcher--record-path directory thread))
@@ -142,8 +153,64 @@ effects.  Signal on a failed commit rather than treating it as saved."
                      (cl-every #'stringp (gethash "kinds" entry)))
             entry))))))
 
-(defun niwa-dispatcher--store-entry (entry)
-  "Store untrusted gateway ENTRY in its thread's record."
+(defun niwa-dispatcher-match-entry (entry assignments)
+  "Classify ENTRY against ASSIGNMENTS, without writing records.
+Return assignment keys in `:matches' (would trigger) and `:context' (would not).
+Use the alist from `niwa-workspace-schedule-event-assignments'
+as ASSIGNMENTS."
+  (let* ((source (gethash "source" entry))
+         (repo (gethash "repo" entry))
+         (owner-id (cdr (assoc source (bound-and-true-p niwa-workspace-schedule-owner-author-ids))))
+         (kinds (gethash "kinds" entry))
+         (comment (seq-contains-p kinds "comment"))
+         (mentions (gethash "mentions" entry))
+         (author (gethash "author" entry))
+         (id (and (hash-table-p author) (gethash "id" author)))
+         matches context)
+    (when (and (integerp id) (> id 0)
+               (not (seq-contains-p kinds "pr_closed")))
+      (setq id (number-to-string id))
+      (pcase-dolist (`(,key . ,mandate) assignments)
+        (let ((senders (plist-get mandate :senders))
+              (approved-kinds (plist-get mandate :kinds)))
+          (when (and (equal source (plist-get mandate :source))
+                     (seq-contains-p (plist-get mandate :repositories) repo)
+                     (or (seq-contains-p senders id)
+                         (and (equal source "github")
+                              (equal id niwa-dispatcher--github-dependabot-id)
+                              (seq-contains-p senders "dependabot"))
+                         (and (equal id owner-id) (seq-contains-p senders "owner"))))
+            (cond
+             ((not comment)
+              (when (seq-some (lambda (kind) (seq-contains-p approved-kinds kind)) kinds)
+                (push key matches)))
+             ((and (seq-contains-p approved-kinds "comment") (vectorp mentions))
+              (if (seq-contains-p mentions (plist-get mandate :handle))
+                  (when (eq (gethash "edited" author) :false)
+                    (push key matches))
+                (push key context))))))))
+    (list :matches (nreverse matches) :context (nreverse context))))
+
+(defun niwa-dispatcher--seen-entry-p (record id)
+  "Return non-nil if ID is already in RECORD."
+  (let ((has-id (lambda (entry) (equal (gethash "id" entry) id))))
+    (or (assoc id (plist-get record :consumed))
+        (seq-some has-id (plist-get record :unassigned))
+        (seq-some (lambda (section)
+                    (or (seq-some has-id (plist-get (cdr section) :waiting))
+                        (seq-some has-id (plist-get (cdr section) :context))))
+                  (plist-get record :assignments)))))
+
+(defun niwa-dispatcher--add-to-section (record key field entry)
+  "Append ENTRY to FIELD of assignment KEY in RECORD."
+  (let* ((sections (plist-get record :assignments))
+         (section (cdr (assoc key sections))))
+    (setf (alist-get key sections nil nil #'equal)
+          (plist-put section field (append (plist-get section field) (list entry))))
+    (plist-put record :assignments sections)))
+
+(defun niwa-dispatcher--store-entry (entry assignments)
+  "Store untrusted gateway ENTRY in its thread's record using ASSIGNMENTS."
   (let ((thread (gethash "thread" entry))
         (id (gethash "id" entry))
         (at (gethash "published_at" entry)))
@@ -151,9 +218,7 @@ effects.  Signal on a failed commit rather than treating it as saved."
      thread
      (lambda (record)
        (setq record (or record (list :version 1 :thread thread :state 'open)))
-       (if (or (assoc id (plist-get record :consumed))
-               (seq-some (lambda (saved) (equal (gethash "id" saved) id))
-                         (plist-get record :unassigned)))
+       (if (niwa-dispatcher--seen-entry-p record id)
            record
          (let ((last (plist-get record :last-entry-at)))
            ;; Drop the Z so the whole second sorts before its fractions.
@@ -163,8 +228,14 @@ effects.  Signal on a failed commit rather than treating it as saved."
              (progn
                (setq record (plist-put record :state 'closed))
                (plist-put record :consumed (cons (cons id at) (plist-get record :consumed))))
-           (plist-put record :unassigned
-                      (append (plist-get record :unassigned) (list entry)))))))))
+           (let* ((routes (niwa-dispatcher-match-entry entry assignments))
+                  (matches (plist-get routes :matches)))
+             (dolist (key (plist-get routes :context))
+               (setq record (niwa-dispatcher--add-to-section record key :context entry)))
+             (if (and matches (null (cdr matches)))
+                 (niwa-dispatcher--add-to-section record (car matches) :waiting entry)
+               (plist-put record :unassigned
+                          (append (plist-get record :unassigned) (list entry)))))))))))
 
 (defun niwa-dispatcher--reject (claim inbox)
   "Move invalid CLAIM to INBOX's rejected directory without overwriting evidence."
@@ -186,7 +257,8 @@ effects.  Signal on a failed commit rather than treating it as saved."
            (new (file-name-concat inbox "new"))
            (cur (file-name-concat inbox "cur")))
       (when (file-directory-p inbox)
-        (let ((default-directory (file-name-as-directory inbox)))
+        (let ((default-directory (file-name-as-directory inbox))
+              (assignments 'unread))
           (when (or (file-symlink-p cur) (file-symlink-p new))
             (error "Symlinked dispatcher maildir"))
           (with-file-modes #o700
@@ -202,7 +274,10 @@ effects.  Signal on a failed commit rather than treating it as saved."
                         (rename-file path claim))
                       (if-let* ((entry (niwa-dispatcher--read-entry claim)))
                           (progn
-                            (niwa-dispatcher--store-entry entry)
+                            (when (and (eq assignments 'unread)
+                                       (not (seq-contains-p (gethash "kinds" entry) "pr_closed")))
+                              (setq assignments (niwa-workspace-schedule-event-assignments)))
+                            (niwa-dispatcher--store-entry entry assignments)
                             (delete-file claim))
                         (niwa-dispatcher--reject claim inbox)))
                   (error (message "Niwa dispatcher: inbox entry left for retry (%s)"

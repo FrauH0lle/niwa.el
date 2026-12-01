@@ -11,6 +11,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-dispatcher)
+(require 'niwa-workspace-schedule)
 
 (defconst niwa-dispatcher-test--fixture
   (expand-file-name "../gateway/testdata/contract/entry-v1.json"
@@ -39,8 +40,38 @@
     (replace-match kind t t)
     (write-region nil nil (niwa-dispatcher-test--path "new" id))))
 
+(defun niwa-dispatcher-test--assignment (root id kinds senders &rest fields)
+  "Store an approved assignment at ROOT with ID, KINDS, SENDERS and FIELDS."
+  (make-directory (file-name-concat root ".git") t)
+  (niwa-workspace-schedule-create
+   (niwa-workspace-schedule-workspace root)
+   (append fields
+           (list :id id :name id :prompt "Report findings" :created-at 1
+                 :status 'active :preset 'niwa-implement :overlap 'skip
+                 :policy '(:model-provider "test:model" :reasoning-effort nil
+                           :permission-mode full-auto)
+                 :event (list :source "github" :repositories ["FrauH0lle/niwa.el"]
+                              :kinds kinds :senders senders :ceiling "report"
+                              :handle "@agent")))))
+
+(defun niwa-dispatcher-test--event (id kinds &rest fields)
+  "Publish the shared entry fixture with ID, KINDS and string-keyed FIELDS."
+  (with-temp-buffer
+    (insert-file-contents niwa-dispatcher-test--fixture)
+    (goto-char (point-min))
+    (let ((entry (json-parse-buffer)))
+      (puthash "id" id entry)
+      (puthash "kinds" kinds entry)
+      (cl-loop for (key value) on fields by #'cddr do (puthash key value entry))
+      (write-region (json-serialize entry) nil (niwa-dispatcher-test--path "new" id)))))
+
+(defun niwa-dispatcher-test--ids (entries)
+  "Return the IDs of stored ENTRIES."
+  (mapcar (lambda (entry) (gethash "id" entry)) entries))
+
 (niwa-deftest niwa-dispatcher-scan
-    (:vars ((niwa-dispatcher-inbox-directory))
+    (:vars ((niwa-dispatcher-inbox-directory)
+            (niwa-workspace-schedule-owner-author-ids))
      :quiet t
      :before-each
      (progn
@@ -122,7 +153,76 @@
       (should (eq (plist-get record :state) 'closed))
       (should (equal (plist-get record :last-entry-at) closed-at))
       (should (= (length (plist-get record :unassigned)) 1))
-      (should (equal (plist-get record :consumed) (list (cons "close" closed-at)))))))
+      (should (equal (plist-get record :consumed) (list (cons "close" closed-at))))))
+  :doc "overlapping kinds match a paused assignment, and a replay does not queue twice"
+  (let ((root (expand-file-name "project")))
+    (niwa-dispatcher-test--assignment root "s-111111" ["check_failed"] ["dependabot"]
+                                      :status 'paused)
+    (niwa-dispatcher-test--event "both" ["pr_updated" "check_failed"])
+    (niwa-dispatcher-test--event "update" ["pr_updated"])
+    (niwa-dispatcher-scan)
+    (niwa-dispatcher-test--event "both" ["pr_updated" "check_failed"])
+    (niwa-dispatcher-scan)
+    (let* ((record (niwa-dispatcher-read-record niwa-dispatcher-test--thread))
+           (section (cdr (assoc (cons root "s-111111") (plist-get record :assignments)))))
+      (should (equal (niwa-dispatcher-test--ids (plist-get section :waiting)) '("both")))
+      (should (equal (niwa-dispatcher-test--ids (plist-get record :unassigned)) '("update")))
+      (should-not (plist-get section :context))))
+  :doc "only fresh mention facts trigger, and ordinary discussion stays private to its assignment"
+  (let* ((root (expand-file-name "project"))
+         (author (json-parse-string "{\"id\":42,\"edited\":false}"))
+         (edited (json-parse-string "{\"id\":42,\"edited\":true}"))
+         (quoted (json-parse-string "{\"body\":\"> @agent\"}")))
+    (niwa-dispatcher-test--assignment root "s-111111" ["comment"] ["42"])
+    (niwa-dispatcher-test--assignment root "s-222222" ["comment"] ["99"])
+    (niwa-dispatcher-test--event "mention" ["comment"] "author" author "mentions" ["@agent"])
+    (niwa-dispatcher-test--event "quote" ["comment"] "author" author "snapshot" quoted)
+    (niwa-dispatcher-test--event "other" ["comment"] "author" author "mentions" ["@else"])
+    (niwa-dispatcher-test--event "edited" ["comment"] "author" edited "mentions" ["@agent"])
+    (niwa-dispatcher-test--event "unknown" ["comment"] "author" :null "mentions" ["@agent"])
+    (niwa-dispatcher-scan)
+    (niwa-dispatcher-test--event "quote" ["comment"] "author" author "snapshot" quoted)
+    (niwa-dispatcher-scan)
+    (let* ((record (niwa-dispatcher-read-record niwa-dispatcher-test--thread))
+           (sections (plist-get record :assignments))
+           (section (cdr (assoc (cons root "s-111111") sections))))
+      (should (equal (niwa-dispatcher-test--ids (plist-get section :waiting)) '("mention")))
+      (should (equal (niwa-dispatcher-test--ids (plist-get section :context)) '("other" "quote")))
+      (should (equal (niwa-dispatcher-test--ids (plist-get record :unassigned))
+                     '("edited" "other" "quote" "unknown")))
+      (should-not (assoc (cons root "s-222222") sections))))
+  :doc "uses the configured owner ID, not login, and requires exact source and repository"
+  (let* ((root (expand-file-name "project"))
+         (owner (json-parse-string "{\"id\":42,\"login\":\"renamed\"}"))
+         (other (json-parse-string "{\"id\":99,\"login\":\"owner\"}"))
+         (niwa-workspace-schedule-owner-author-ids '(("github" . "42"))))
+    (niwa-dispatcher-test--assignment root "s-111111" ["pr_updated"] ["owner"])
+    (niwa-dispatcher-test--event "renamed" ["pr_updated"] "author" owner)
+    (niwa-dispatcher-test--event "imposter" ["pr_updated"] "author" other)
+    (niwa-dispatcher-test--event "wrong-repo" ["pr_updated"] "author" owner "repo" "frauh0lle/niwa.el")
+    (niwa-dispatcher-test--event "wrong-source" ["pr_updated"] "author" owner "source" "GitHub")
+    (niwa-dispatcher-scan)
+    (let* ((record (niwa-dispatcher-read-record niwa-dispatcher-test--thread))
+           (section (cdr (assoc (cons root "s-111111") (plist-get record :assignments)))))
+      (should (equal (niwa-dispatcher-test--ids (plist-get section :waiting)) '("renamed")))
+      (should (equal (niwa-dispatcher-test--ids (plist-get record :unassigned))
+                     '("imposter" "wrong-repo" "wrong-source")))))
+  :doc "does not queue a double match across workspaces, even if their schedule IDs coincide"
+  (let ((left (expand-file-name "left")) (right (expand-file-name "right")))
+    (niwa-dispatcher-test--assignment left "s-111111" ["pr_updated" "check_failed"] ["dependabot"])
+    (niwa-dispatcher-test--assignment right "s-111111" ["pr_updated"] ["49699333"])
+    (niwa-dispatcher-test--assignment right "s-222222" ["check_failed"] ["49699333"]
+                                      :status 'expired)
+    (niwa-dispatcher-test--event "conflict" ["pr_updated"])
+    (niwa-dispatcher-test--event "failure" ["check_failed"])
+    (niwa-dispatcher-test--event "close" ["pr_closed" "pr_updated"])
+    (niwa-dispatcher-scan)
+    (let* ((record (niwa-dispatcher-read-record niwa-dispatcher-test--thread))
+           (sections (plist-get record :assignments)))
+      (should (equal (mapcar #'car sections) (list (cons left "s-111111"))))
+      (should (equal (niwa-dispatcher-test--ids (plist-get (cdar sections) :waiting)) '("failure")))
+      (should (equal (niwa-dispatcher-test--ids (plist-get record :unassigned)) '("conflict")))
+      (should (eq (plist-get record :state) 'closed)))))
 
 (niwa-deftest niwa-dispatcher-start
     (:doc "starts without schedules, recovers startup claims, and stops when disabled"

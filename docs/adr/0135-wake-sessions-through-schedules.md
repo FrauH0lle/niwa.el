@@ -121,7 +121,14 @@ starts a fresh session for each run.
   The host setting `niwa-workspace-schedule-owner-author-ids` maps source to
   stable ID (for example `(("github" . "1234"))`); the `owner` class needs it.
   The timer can expire an event assignment, including when paused, but never
-  fires it. Approval currently stores the assignment without matching or runs.
+  fires it. Inbox intake matches active and paused, unexpired assignments in
+  indexed workspaces by exact source, repository and stable author ID, and by
+  overlapping event kinds. A comment triggers only with the approved handle
+  in the gateway's mention facts and an explicit unedited flag. Unmentioned
+  comments from approved authors are context only for their own assignment.
+  The dispatcher records one trigger as waiting; zero or multiple triggers
+  go to the thread's unassigned list. Closure updates thread state, not the
+  waiting or unassigned lists. Matching does not start runs.
 - **Workspace store and runs.** The workspace state holds each schedule and
   one record per run, keyed by schedule and scheduled time. Every change runs
   as one target program under a lock on the store directory that proves the

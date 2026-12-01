@@ -84,8 +84,8 @@ schedules. It claims `new/` entries into `cur/` and removes the claimed copy onl
 after a locked record commit (or a verified replay). Invalid or unsupported
 files go to `rejected/`; a failed record write leaves the claim for retry.
 Records live in the private `dispatcher/` directory beside the inbox. Intake
-alone does not match assignments or start runs. Set the option to nil to stop
-polling.
+matches indexed standing assignments and records waiting, context-only and
+unassigned entries; it does not start runs. Set the option to nil to stop polling.
 
 ```text
 stage replay batch -> publish to new/ -> commit ledger -> advance checkpoints

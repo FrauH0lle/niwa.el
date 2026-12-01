@@ -622,6 +622,28 @@ active or paused schedules."
       (make-directory (file-name-directory file) t)
       (with-temp-file file (prin1 root (current-buffer))))))
 
+(defun niwa-workspace-schedule-event-assignments ()
+  "Return eligible event mandates indexed on this host, keyed by (ROOT . ID).
+Include paused assignments, but not expired ones.  Signal on a failed store
+read rather than treating an unknown workspace as having no assignments."
+  (let ((now (niwa-schedule-now)) (inhibit-interaction t) assignments)
+    (dolist (file (niwa-session-control-fs-list-directory
+                   (niwa-schedule-workspace-index-directory) "\\.eld\\'"))
+      (when-let* ((root (car (niwa-workspace-schedule--read file)))
+                  ((and (stringp root) (file-name-absolute-p root)))
+                  ((equal (file-name-nondirectory file) (concat (md5 root) ".eld")))
+                  ((not (niwa-schedule--absent-p root))))
+        (let ((workspace (niwa-workspace-schedule-workspace root)))
+          (unless (equal root (niwa-workspace-schedule--root workspace))
+            (error "Indexed workspace no longer resolves to its original root"))
+          (dolist (entry (niwa-workspace-schedule-list workspace))
+            (let ((mandate (plist-get entry :event))
+                  (expiry (plist-get entry :expires-at)))
+              (when (and mandate (niwa-workspace-schedule--holds-slot-p entry)
+                         (or (null expiry) (< now expiry)))
+                (push (cons (cons root (plist-get entry :id)) mandate) assignments)))))))
+    (nreverse assignments)))
+
 (defun niwa-workspace-schedule--seed-overlap (workspace job)
   "Index the prior overlap candidate of legacy JOB before arming WORKSPACE."
   (let ((id (plist-get job :id)))
