@@ -9,6 +9,7 @@
 (require 'cl-lib)
 (require 'rx)
 (require 'seq)
+(require 'subr-x)
 (require 'time-date)
 
 ;; `niwa-notice-store'
@@ -60,6 +61,12 @@
 
 (defvar niwa-dispatcher--scanning nil
   "Non-nil during an intake scan, preventing timer reentry.")
+
+(defvar niwa-dispatcher-lobby-snapshot nil
+  "Latest display snapshot from a dispatcher poll, or nil when disabled.")
+
+(defvar niwa-dispatcher-lobby-changed-hook nil
+  "Hook run after `niwa-dispatcher-lobby-snapshot' changes.")
 
 (defun niwa-dispatcher--set-inbox (symbol value)
   "Set inbox option SYMBOL to VALUE and refresh polling if initialized."
@@ -425,6 +432,117 @@ as ASSIGNMENTS."
       (setq destination (make-temp-name (concat destination "."))))
     (rename-file claim destination)))
 
+(defun niwa-dispatcher--poll-seconds (duration)
+  "Return the seconds in a positive Go DURATION string, or nil if invalid."
+  (when (stringp duration)
+    (let ((units '(("h" . 3600) ("m" . 60) ("s" . 1) ("ms" . 0.001)
+                   ("\u00b5s" . 0.000001) ("ns" . 0.000000001)))
+          (pattern (rx (group (+ digit) (? "." (+ digit)))
+                       (group (or "h" "ms" "m" "s" "\u00b5s" "ns"))))
+          (pos 0) (total 0) (case-fold-search nil))
+      (while (and (string-match pattern duration pos) (= (match-beginning 0) pos))
+        (setq pos (match-end 0)
+              total (+ total (* (string-to-number (match-string 1 duration))
+                                (cdr (assoc (match-string 2 duration) units))))))
+      (and (= pos (length duration)) (> total 0) total))))
+
+(defun niwa-dispatcher--rejected-count (inbox)
+  "Count rejected files in INBOX, or return nil if they cannot be listed."
+  (let ((directory (file-name-concat inbox "rejected")))
+    (unless (file-symlink-p directory)
+      (condition-case nil
+          (cl-count-if-not (lambda (entry) (eq t (file-attribute-type (cdr entry))))
+                           (directory-files-and-attributes directory nil nil t))
+        (file-missing 0)
+        (file-error nil)))))
+
+(defun niwa-dispatcher--gateway-status (inbox)
+  "Return bounded lobby health facts from INBOX's gateway heartbeat."
+  (let ((path (file-name-concat inbox "gateway.json"))
+        (rejected (niwa-dispatcher--rejected-count inbox))
+        (limit (* 1024 1024)))
+    (append
+     (condition-case nil
+         (let ((attrs (file-attributes path)))
+           (cond
+            ((null attrs) (list :state "missing"))
+            ((or (file-attribute-type attrs) (not (file-regular-p path))
+                 (> (file-attribute-size attrs) limit)) (list :state "unreadable"))
+            (t
+             (with-temp-buffer
+               (set-buffer-multibyte nil)
+               (insert-file-contents-literally path nil 0 (1+ limit))
+               (let* ((data (and (<= (buffer-size) limit) (json-parse-buffer)))
+                      (schemas (and (hash-table-p data) (gethash "supported_schemas" data)))
+                      (interval (and (hash-table-p data)
+                                     (niwa-dispatcher--poll-seconds (gethash "poll_interval" data))))
+                      (repos (and (hash-table-p data) (gethash "repositories" data)))
+                      (poll (file-attribute-modification-time attrs)))
+                 (skip-chars-forward " \t\r\n")
+                 (cond
+                  ((not (and (hash-table-p data) (eobp))) (list :state "unreadable"))
+                  ((not (and (vectorp schemas) (seq-contains-p schemas 1)))
+                   (list :state "unsupported"))
+                  ((not interval) (list :state "unreadable"))
+                  (t
+                   (list :state (if (> (float-time (time-since poll)) (* 3 interval)) "down" "up")
+                         :lastPoll (format-time-string "%FT%TZ" poll t)
+                         :repositories (niwa-dispatcher--gateway-repositories repos)))))))))
+       ((file-error json-error) (list :state "unreadable")))
+     (list :rejected rejected))))
+
+(defun niwa-dispatcher--gateway-repositories (repos)
+  "Project REPOS into a vector of display facts, ordered by repository."
+  (vconcat
+   (when (hash-table-p repos)
+     (cl-loop for repo in (sort (hash-table-keys repos) #'string<)
+              for facts = (gethash repo repos)
+              when (hash-table-p facts)
+              collect (list :repo repo
+                            :lastSuccess (let ((value (gethash "last_success" facts)))
+                                           (and (stringp value) value))
+                            :lastError (let ((value (gethash "last_error" facts)))
+                                         (and (stringp value) value))
+                            :rateRemaining (let ((value (gethash "rate_remaining" facts)))
+                                             (and (natnump value) value)))))))
+
+(defun niwa-dispatcher--thread-counts ()
+  "Return a vector of counts keyed by assignment, or nil on an incomplete read."
+  (condition-case nil
+      (let ((counts (make-hash-table :test #'equal)))
+        (cl-flet ((bump (key field)
+                    (let ((row (or (gethash key counts)
+                                   (list :id (cdr key) :waiting 0 :running 0 :held 0))))
+                      (cl-incf (plist-get row field))
+                      (puthash key row counts))))
+          (niwa-dispatcher-map-records
+           (lambda (record)
+             (unless (plist-get record :ended-at)
+               (let* ((sections (plist-get record :assignments))
+                      (run (plist-get record :run))
+                      (running (when (memq (plist-get run :state) '(starting running))
+                                 (plist-get run :assignment))))
+                 (when (and running (not (plist-get (cdr (assoc running sections)) :hold)))
+                   (bump running :running))
+                 (pcase-dolist (`(,key . ,section) sections)
+                   (cond ((plist-get section :hold) (bump key :held))
+                         ((and (not (equal key running)) (plist-get section :waiting))
+                          (bump key :waiting)))))))))
+        (vconcat (cl-loop for key in (sort (hash-table-keys counts)
+                                           (lambda (a b) (if (equal (car a) (car b))
+                                                             (string< (cdr a) (cdr b))
+                                                           (string< (car a) (car b)))))
+                          collect (cons key (gethash key counts)))))
+    (error nil)))
+
+(defun niwa-dispatcher--update-lobby-snapshot (inbox)
+  "Publish the completed poll's display snapshot for INBOX, if changed."
+  (let ((snapshot (when inbox (list :gateway (niwa-dispatcher--gateway-status inbox)
+                                   :counts (niwa-dispatcher--thread-counts)))))
+    (unless (equal snapshot niwa-dispatcher-lobby-snapshot)
+      (setq niwa-dispatcher-lobby-snapshot snapshot)
+      (run-hooks 'niwa-dispatcher-lobby-changed-hook))))
+
 (defun niwa-dispatcher-scan ()
   "Recover claims, drain the configured inbox and reconcile work records."
   (when (and (not niwa-dispatcher--scanning) (niwa-dispatcher-directory))
@@ -471,15 +589,17 @@ as ASSIGNMENTS."
                    assignments)
                  cutoff)
               (error (niwa-diagnostic-message
-                      'global "Dispatcher record maintenance will retry (%s)" (car err))))))))))
+                      'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
+      (niwa-dispatcher--update-lobby-snapshot inbox))))
 
 (defun niwa-dispatcher-start ()
   "Recover the configured inbox and start its independent 30-second poll."
   (setq niwa-dispatcher--started t)
   (cancel-function-timers #'niwa-dispatcher-scan)
-  (when niwa-dispatcher-inbox-directory
-    (run-at-time 30 30 #'niwa-dispatcher-scan)
-    (niwa-dispatcher-scan)))
+  (if niwa-dispatcher-inbox-directory
+      (progn (run-at-time 30 30 #'niwa-dispatcher-scan)
+             (niwa-dispatcher-scan))
+    (niwa-dispatcher--update-lobby-snapshot nil)))
 
 (defun niwa-dispatcher-stop ()
   "Stop dispatcher polling until the host initializes it again."

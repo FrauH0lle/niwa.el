@@ -107,6 +107,10 @@
 (declare-function niwa-collaboration-files-handle-remove
                   "niwa-collaboration-files" (owner peer frame root))
 
+;; `niwa-dispatcher'
+(defvar niwa-dispatcher-lobby-changed-hook)
+(defvar niwa-dispatcher-lobby-snapshot)
+
 ;; `niwa-schedule'
 (declare-function niwa-schedule-format-time "niwa-schedule" (seconds))
 (declare-function niwa-schedule-job-run-time "niwa-schedule" (job))
@@ -516,6 +520,15 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
        (append (list :t "schedule-action" :reqId req)
                (if failure (list :ok :json-false :message failure) (list :ok t)))))))
 
+(defun niwa-collaboration-lobby--dispatcher-fields (lobby)
+  "Project the cached dispatcher snapshot for an owner of LOBBY."
+  (let ((snapshot (bound-and-true-p niwa-dispatcher-lobby-snapshot))
+        (root (directory-file-name (plist-get lobby :directory))))
+    (list :gateway (plist-get snapshot :gateway)
+          :threadCounts (when-let* ((counts (plist-get snapshot :counts)))
+                          (vconcat (cl-loop for (key . row) across counts
+                                           when (equal root (car key)) collect row))))))
+
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.
 An owner also receives the models it may create a session on."
@@ -531,7 +544,24 @@ An owner also receives the models it may create a session on."
      (plist-get lobby :transport) peer
      (append frame
              (when (plist-get guest :owner)
-               (list :models (niwa-collaboration--model-labels)))))))
+               (append (list :models (niwa-collaboration--model-labels))
+                       (when (bound-and-true-p niwa-dispatcher-lobby-snapshot)
+                         (niwa-collaboration-lobby--dispatcher-fields lobby))))))))
+
+(defun niwa-collaboration-lobby--dispatcher-changed ()
+  "Send the dispatcher poll update only to verified owners."
+  (maphash (lambda (_ lobby)
+             (let (frame)
+               (maphash (lambda (peer guest)
+                          (when (plist-get guest :owner)
+                            (unless frame
+                              (setq frame (cons :t (cons "lobby-dispatcher"
+                                                         (niwa-collaboration-lobby--dispatcher-fields lobby)))))
+                            (niwa-collaboration--send-guarded lobby peer frame)))
+                        (plist-get lobby :guests))))
+           niwa-collaboration-lobby--lobbies))
+
+(add-hook 'niwa-dispatcher-lobby-changed-hook #'niwa-collaboration-lobby--dispatcher-changed)
 
 (defun niwa-collaboration-lobby--broadcast-row-patch (lobby id &rest fields)
   "Send changed public FIELDS of session ID to writable guests listing it in LOBBY."

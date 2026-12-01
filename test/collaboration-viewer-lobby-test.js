@@ -14,7 +14,7 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
-             'lobby-schedule-list', 'lobby-schedule-empty'];
+             'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway'];
 
 function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -229,6 +229,31 @@ function openButton(nodes, index) {
   assert.match(textOf(event), /Reports.*GitHub events.*active.*Expires:.*Pause/);
   assert.doesNotMatch(textOf(event), /Next:|No next run/);
   assert.match(textOf(timed), /Build.*daily.*Next:/);
+}
+
+// Poll updates show gateway facts without replacing the schedule buttons.
+{
+  const {lobby, nodes} = build({owner: true});
+  lobby.show({...listing, schedules: [
+    {id: 's-123456', status: 'active', eventTrigger: 'GitHub events'},
+    {id: 's-234567', status: 'paused', eventTrigger: 'GitHub events'},
+    {id: 's-345678', status: 'active', timing: 'daily'},
+  ], gateway: {state: 'missing', rejected: 2}, threadCounts: [
+    {id: 's-123456', waiting: 2, running: 1, held: 3},
+  ]});
+  const gateway = nodes['lobby-gateway'];
+  const [event, idle, timed] = nodes['lobby-schedule-list'].children;
+  assert.match(textOf(gateway), /Gateway: missing.*2 rejected/);
+  assert.match(textOf(event), /2 waiting.*1 running.*3 held/);
+  assert.match(textOf(idle), /0 waiting.*0 running.*0 held/);
+  assert.doesNotMatch(textOf(timed), /waiting/);
+  lobby.patchDispatcher({gateway: {state: 'down', rejected: 3, lastPoll: '2026-12-01T12:00:00Z',
+    repositories: [{repo: 'owner/repo', lastError: 'repository poll failed', rateRemaining: 0}]},
+    threadCounts: [{id: 's-123456', waiting: 3, running: 0, held: 3}]});
+  assert.match(textOf(gateway), /Gateway: down.*Last poll:.*3 rejected/);
+  assert.match(textOf(gateway), /owner\/repo.*repository poll failed.*0 requests remaining/);
+  assert.equal(nodes['lobby-schedule-list'].children[0], event);
+  assert.match(textOf(event), /3 waiting.*0 running.*3 held/);
 }
 
 // A pushed listing may change both lists while session actions await replies.

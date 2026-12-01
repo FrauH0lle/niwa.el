@@ -55,6 +55,7 @@
     const scheduleHeading = document.getElementById('lobby-schedule-heading');
     const scheduleList = document.getElementById('lobby-schedule-list');
     const scheduleEmpty = document.getElementById('lobby-schedule-empty');
+    const gatewayStatus = document.getElementById('lobby-gateway');
     const title = document.getElementById('lobby-title');
     const newButton = document.getElementById('lobby-new');
     const uploadButton = document.getElementById('files-upload');
@@ -75,6 +76,7 @@
     let shown = [];
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
+    let hostTimeFormat = null;
 
     // The header already names the project, and the tabs, when shown,
     // stand in for this heading on screen; it labels the section for
@@ -255,6 +257,11 @@
       if (next) main.append(el('span', 'lobby-meta', `Next: ${next}`));
       if (expires) main.append(el('span', 'lobby-meta', `Expires: ${expires}`));
       if (row.lastOutcome) main.append(el('span', 'lobby-meta', `Last run: ${row.lastOutcome}`));
+      if (row.eventTrigger && state.owner) {
+        const counts = el('span', 'lobby-meta lobby-thread-counts');
+        counts.hidden = true;
+        main.append(counts);
+      }
       item.append(main);
       if (state.owner && (row.status === 'active' || row.status === 'paused')) {
         const action = row.status === 'active' ? 'pause' : 'resume';
@@ -276,6 +283,41 @@
         item.append(button);
       }
       return item;
+    }
+
+    function renderGateway(gateway) {
+      const label = {up: 'up', down: 'down', missing: 'missing',
+        unsupported: 'unsupported schema', unreadable: 'unreadable heartbeat'}[gateway?.state];
+      gatewayStatus.hidden = !label;
+      gatewayStatus.replaceChildren();
+      if (!label) return;
+      const poll = scheduleTime(gateway.lastPoll, hostTimeFormat);
+      const rejected = Number.isInteger(gateway.rejected) ? `${gateway.rejected} rejected` : 'Rejected count unavailable';
+      gatewayStatus.append(el('div', 'lobby-meta',
+        [`Gateway: ${label}`, poll && `Last poll: ${poll}`, rejected].filter(Boolean).join(' · ')));
+      for (const repo of gateway.repositories || []) {
+        const success = scheduleTime(repo.lastSuccess, hostTimeFormat);
+        gatewayStatus.append(el('div', 'lobby-meta', [repo.repo,
+          success && `Last success: ${success}`, repo.lastError && `Last error: ${repo.lastError}`,
+          Number.isInteger(repo.rateRemaining) && `${repo.rateRemaining} requests remaining`,
+        ].filter(Boolean).join(' · ')));
+      }
+    }
+
+    function patchDispatcher(frame) {
+      if (!active || !state.owner) return;
+      renderGateway(frame.gateway);
+      const byId = Array.isArray(frame.threadCounts)
+        ? new Map(frame.threadCounts.map(row => [row.id, row])) : null;
+      for (const row of scheduleList.children) {
+        const slot = row.querySelector('.lobby-thread-counts');
+        if (!slot) continue;
+        const counts = byId?.get(row.dataset.id);
+        slot.hidden = !frame.gateway;
+        slot.textContent = byId
+          ? `${counts?.waiting ?? 0} waiting · ${counts?.running ?? 0} running · ${counts?.held ?? 0} held`
+          : 'Thread counts unavailable';
+      }
     }
 
     function scheduleResult(frame) {
@@ -333,9 +375,12 @@
       omitted.textContent = more ? `${more} older sessions not shown.` : '';
       schedules.hidden = !Array.isArray(frame.schedules);
       const jobs = Array.isArray(frame.schedules) ? frame.schedules : [];
-      const format = jobs.length && scheduleFormat(frame.timeZone);
+      hostTimeFormat = scheduleFormat(frame.timeZone);
+      const format = jobs.length && hostTimeFormat;
       scheduleHeading.textContent = format ? `Schedules · ${frame.timeZone}` : 'Schedules';
       showRows(scheduleList, jobs, row => scheduleRow(row, format));
+      if (state.owner) patchDispatcher(frame);
+      else renderGateway(null);
       scheduleEmpty.hidden = jobs.length > 0;
     }
 
@@ -417,7 +462,7 @@
       if (active) showRows(list, shown, renderRow);
     }
 
-    return Object.freeze({show, patchSession, opened, deleted, renamed, created, counts, select, scheduleResult,
+    return Object.freeze({show, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
                           disconnected: () => {
                             for (const requests of [opening, deleting, renaming, scheduleActions]) requests.clear();
                           },

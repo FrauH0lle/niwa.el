@@ -838,6 +838,15 @@ Only an owner can pause or resume a schedule from the lobby. These controls
 change the same schedule as the controls in Emacs; they cannot restart a
 finished or expired schedule. Connected guests see changes without refreshing.
 
+With a dispatcher inbox configured, only owner links show gateway health,
+the last poll, per-repository errors and remaining requests, and the number
+of rejected inbox files. A heartbeat older than three gateway poll intervals
+is **down**; missing, unreadable, and unsupported heartbeats are distinct.
+Event schedule rows show waiting, running, and held thread counts. A thread
+counts once per assignment: held takes precedence over running (including a
+run starting), then waiting. These are counts, not a record browser. The
+existing dispatcher poll updates them without refreshing the session list.
+
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due
 time (with the date if not today) and `+N` for additional pending wake-ups.

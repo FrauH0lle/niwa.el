@@ -26,6 +26,7 @@
 (require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-share)
 (require 'niwa-collaboration-transport)
+(require 'niwa-dispatcher)
 (require 'niwa-schedule)
 (require 'niwa-session-persistence)
 (require 'niwa-session-durability)
@@ -1887,6 +1888,97 @@ The list of stopped transports is bound to `stopped'."
         (setq recipients nil)
         (send 1 '(:t "lobby-refresh"))
         (should (equal '(1) recipients))))))
+
+(defconst niwa-collaboration-lobby-test--heartbeat
+  (expand-file-name "../gateway/testdata/contract/gateway-v1.json"
+                    (file-name-directory (or load-file-name buffer-file-name))))
+
+(niwa-deftest niwa-collaboration-lobby/gateway-status
+  (:doc "owner listings and poll updates show heartbeat health and rejected entries")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+           (niwa-dispatcher-lobby-snapshot nil)
+           (inbox niwa-dispatcher-inbox-directory)
+           (heartbeat (file-name-concat inbox "gateway.json"))
+           (rejected (file-name-concat inbox "rejected")))
+      (make-directory rejected t)
+      (write-region "bad entry" nil (file-name-concat rejected "entry.json") nil 'silent)
+      (write-region "bad entry" nil (file-name-concat rejected "entry.json.retry") nil 'silent)
+      (niwa-dispatcher-scan)
+      (hello 1 "writer" 'full)
+      (should-not (seq-some (lambda (frame) (plist-member frame :gateway)) replies))
+      (setq replies nil)
+      (hello 2 "owner" 'owner)
+      (let ((gateway (plist-get (seq-find (lambda (frame) (equal (plist-get frame :t) "lobby"))
+                                          replies) :gateway)))
+        (should (equal "missing" (plist-get gateway :state)))
+        (should (= 2 (plist-get gateway :rejected))))
+      (copy-file niwa-collaboration-lobby-test--heartbeat heartbeat)
+      (cl-flet ((poll (expected)
+                  (setq replies nil recipients nil)
+                  (niwa-dispatcher-scan)
+                  (should (equal '(2) recipients))
+                  (should (equal "lobby-dispatcher" (plist-get (car replies) :t)))
+                  (let ((gateway (plist-get (car replies) :gateway)))
+                    (should (equal expected (plist-get gateway :state)))
+                    gateway)))
+        (let* ((gateway (poll "up"))
+               (repo (aref (plist-get gateway :repositories) 0)))
+          (should (stringp (plist-get gateway :lastPoll)))
+          (should (equal '(:repo "FrauH0lle/niwa.el" :lastSuccess "2026-12-01T12:00:00Z"
+                           :lastError "" :rateRemaining 42) repo)))
+        (setq replies nil)
+        (niwa-dispatcher-scan)
+        (should-not replies)
+        (set-file-times heartbeat (time-subtract (current-time) 91))
+        (poll "down")
+        (with-temp-file heartbeat
+          (insert "{\"supported_schemas\":[2]}"))
+        (poll "unsupported")))))
+
+(niwa-deftest niwa-collaboration-lobby/thread-counts
+  (:doc "event assignments count threads in disjoint buckets in their own workspace")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+           (niwa-dispatcher-lobby-snapshot nil)
+           (id "s-ab1234")
+           (other-id "s-ab2345")
+           (key (cons (directory-file-name (niwa-workspace-root workspace)) id))
+           (other (cons (file-name-concat root "elsewhere") id))
+           (base '(:name "Report" :prompt "Report findings" :created-at 1
+                   :status paused :preset niwa-implement :overlap skip
+                   :policy (:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
+                   :event (:source "github" :repositories ["FrauH0lle/niwa.el"]
+                           :kinds ["pr_opened"] :senders ["dependabot"] :ceiling "report")))
+           (entries (mapcar #'json-parse-string '("{\"id\":\"one\"}" "{\"id\":\"two\"}"))))
+      (dolist (job-id (list id other-id))
+        (niwa-workspace-schedule-create workspace (append (list :id job-id) base)))
+      (cl-flet ((record (thread assignment &rest fields)
+                  (niwa-dispatcher-update-record
+                   thread (lambda (_) (append (list :version 1 :thread thread :state 'open
+                                                    :assignments (list (cons assignment (list :waiting entries))))
+                                              fields)))))
+        (record "waiting" key)
+        (record "running" key :run (list :assignment key :state 'starting))
+        (record "outside" other)
+        (record "ended" key :ended-at 1))
+      (niwa-dispatcher-update-record
+       "held" (lambda (_) (list :version 1 :thread "held" :state 'open
+                                :assignments (list (cons key (list :waiting entries :hold t))))))
+      (niwa-dispatcher-scan)
+      (hello 1 "writer" 'full)
+      (should-not (seq-some (lambda (frame) (plist-member frame :threadCounts)) replies))
+      (setq replies nil)
+      (hello 2 "owner" 'owner)
+      (let ((frame (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies)))
+        (should (= 2 (length (plist-get frame :schedules))))
+        (should (equal [(:id "s-ab1234" :waiting 1 :running 1 :held 1)]
+                       (plist-get frame :threadCounts))))
+      (setq replies nil)
+      (niwa-dispatcher-update-record "running" (lambda (record) (plist-put record :run nil)))
+      (niwa-dispatcher-scan)
+      (should (equal [(:id "s-ab1234" :waiting 2 :running 0 :held 1)]
+                     (plist-get (car replies) :threadCounts))))))
 
 (provide 'test-niwa-collaboration-lobby)
 ;;; test-niwa-collaboration-lobby.el ends here

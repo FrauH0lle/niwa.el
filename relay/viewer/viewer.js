@@ -1938,6 +1938,8 @@
       restoreDestination();
     } else if (frame.t === 'lobby-session-patch') {
       lobby.patchSession(frame);
+    } else if (frame.t === 'lobby-dispatcher') {
+      lobby.patchDispatcher(frame);
     } else if (frame.t === 'lobby-state') {
       showLobbyState(frame.lobby);
     } else if (frame.t === 'presence') {

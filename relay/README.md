@@ -110,6 +110,13 @@ republished after rename; `currentSegment` remains frame metadata.
   These instants are ISO 8601 timestamps with an offset. All tiers receive
   the listing's `timeZone` (host's IANA zone, or null when unavailable)
   for display. Only writable peers receive `name`.
+- Owner lobby listings also carry `gateway` and `threadCounts` when the
+  dispatcher is configured. `gateway` contains `state`, `rejected`, and, for
+  a supported heartbeat, `lastPoll` and `repositories` with `repo`,
+  `lastSuccess`, `lastError`, and `rateRemaining`. `threadCounts` is a sparse
+  array of this workspace's `{id, waiting, running, held}` rows (omitted IDs
+  have zero counts; null means unavailable). The owner-only `lobby-dispatcher`
+  frame replaces both fields without replacing the schedule or session rows.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

@@ -28,6 +28,16 @@ class Element {
     this.children = [];
     this.append(...children);
   }
+  querySelector(selector) {
+    if (!selector.startsWith('.')) throw new Error(`Unsupported selector: ${selector}`);
+    for (const child of this.children) {
+      if (!(child instanceof Element)) continue;
+      if (child.className.split(/\s+/).includes(selector.slice(1))) return child;
+      const nested = child.querySelector(selector);
+      if (nested) return nested;
+    }
+    return null;
+  }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
   addEventListener(type, callback) {
