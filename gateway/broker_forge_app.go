@@ -108,7 +108,7 @@ func (f *forgeBroker) serveAppCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if err := f.withAppToken(ctx, repo, kind, nil); err != nil {
+	if err := f.checkAppReadiness(ctx, repo, kind); err != nil {
 		var issue forgeAppIssue
 		if !errors.As(err, &issue) {
 			issue = appUnavailable
@@ -120,8 +120,7 @@ func (f *forgeBroker) serveAppCheck(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("{\"ready\":true}\n"))
 }
 
-// The callback owns forge authorization, intent and outcome; a revocation error never authorizes replay.
-func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use func(string) error) (err error) {
+func (f *forgeBroker) checkAppReadiness(ctx context.Context, repo, kind string) (err error) {
 	if f.app == nil {
 		return appUnconfigured
 	}
@@ -199,9 +198,6 @@ func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use f
 	}
 	if ctx.Err() != nil {
 		return appUnavailable
-	}
-	if use != nil {
-		return use(minted.Token)
 	}
 	return nil
 }

@@ -420,7 +420,14 @@ Call SIGNED with the exact canonical payload only after gateway acceptance."
     (user-error "Collaboration requires the 'websocket' package; install it first"))
   (or niwa-collaboration-host--room
       (let* ((origins (niwa-collaboration--relay-origins))
-             (credentials (niwa-collaboration--credentials (niwa-collaboration-host--credentials-path) t))
+             (path (niwa-collaboration-host--credentials-path))
+             (credentials
+              (condition-case nil
+                  (niwa-collaboration--credentials path t nil t)
+                (file-error
+                 (niwa-diagnostic-user-error
+                  'global (concat "Cannot load host link credentials at %s; check access or restore the file. "
+                                  "To replace the link, run M-x niwa-collaboration-host-rotate") path))))
              (id (plist-get credentials :room-id))
              (key (plist-get credentials :key))
              (guests (make-hash-table :test #'eql))
@@ -447,7 +454,8 @@ Call SIGNED with the exact canonical payload only after gateway acceptance."
 Interactively print it in Emacs.  Treat it as a password."
   (interactive)
   (let ((link (plist-get (niwa-collaboration-host-start) :link-owner)))
-    (when (called-interactively-p 'interactive) (message "%s" link))
+    (when (called-interactively-p 'interactive)
+      (let ((message-log-max nil)) (message "%s" link)))
     link))
 
 (defun niwa-collaboration-host--close (reason)

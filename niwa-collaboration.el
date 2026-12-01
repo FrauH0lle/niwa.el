@@ -581,18 +581,34 @@ When OWNER is non-nil, also require and return the owner token."
                     ((= 16 (length token))))
           (append credentials (list :owner-token token)))))))
 
-(defun niwa-collaboration--credentials (path &optional owner rotate)
+(defun niwa-collaboration--credentials (path &optional owner rotate preserve)
   "Read credentials at PATH or mint them.  ROTATE forces fresh credentials.
-Include an owner token only for rooms with OWNER access."
+Include an owner token only for rooms with OWNER access.  With PRESERVE,
+signal `file-already-exists' rather than replacing invalid credentials."
   (or (and (not rotate) (niwa-collaboration--read-credentials path owner))
-      (let* ((room-id (niwa-collaboration--base64url (niwa-collaboration--random-bytes 16)))
+      (let* ((create-only (and preserve (not rotate)))
+             (room-id (progn
+                        (when (and create-only (file-attributes path))
+                          (signal 'file-already-exists (list "Invalid stored credentials" path)))
+                        (niwa-collaboration--base64url (niwa-collaboration--random-bytes 16))))
              (key (niwa-collaboration--random-bytes 32))
              (write-token (niwa-collaboration--random-bytes 16))
-             (owner-token (and owner (niwa-collaboration--random-bytes 16))))
-        (niwa--write-private-data-file
-         path (append (list :room-id room-id :key (niwa-collaboration--base64url key)
-                            :write-token (niwa-collaboration--base64url write-token))
-                      (and owner (list :owner-token (niwa-collaboration--base64url owner-token)))))
+             (owner-token (and owner (niwa-collaboration--random-bytes 16)))
+             (stored (append (list :room-id room-id :key (niwa-collaboration--base64url key)
+                                   :write-token (niwa-collaboration--base64url write-token))
+                             (and owner (list :owner-token (niwa-collaboration--base64url owner-token))))))
+        (if create-only
+            (let ((directory (file-name-directory path))
+                  (print-length nil)
+                  (print-level nil))
+              (make-directory directory t)
+              (let ((temporary (make-temp-file (file-name-concat directory ".host-link-")
+                                               nil nil (prin1-to-string stored))))
+                (unwind-protect
+                    ;; The destination may have appeared since the read.
+                    (add-name-to-file temporary path nil)
+                  (delete-file temporary))))
+          (niwa--write-private-data-file path stored))
         (append (list :room-id room-id :key key :write-token write-token)
                 (and owner (list :owner-token owner-token))))))
 

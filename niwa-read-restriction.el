@@ -50,7 +50,7 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
 
 (defcustom niwa-read-restriction-gateway-config-files nil
   "Additional local niwa-gateway config files used outside standard locations.
-List every nonstandard config to deny its credentials and broker socket."
+List every nonstandard config to deny its credentials and broker sockets."
   :type '(repeat file)
   :group 'niwa)
 
@@ -108,6 +108,10 @@ List every nonstandard config to deny its credentials and broker socket."
                                                   (unless (eq broker :null)
                                                     (list (niwa-read-restriction--gateway-field broker 'socket)
                                                           (niwa-read-restriction--gateway-field broker 'model_key_file)))
+                                                  (unless (eq forge :null)
+                                                    (list (file-name-directory
+                                                           (niwa-read-restriction--path
+                                                            (niwa-read-restriction--gateway-field forge 'socket)))))
                                                   (cl-loop for field in '(pat_file app_key_file)
                                                            for value = (niwa-read-restriction--gateway-field forge field)
                                                            unless (member value '(:null ""))

@@ -231,10 +231,11 @@ NIWA_TEST_ACP_ADAPTER=/path/to/claude-agent-acp \
 
 The harness needs Python 3, usable Bubblewrap with the restricted tool guard,
 curl, Git, OpenSSL, and OpenSSH client/server tools. Missing Bubblewrap is
-reported as a skip. The same probes run on the host, in restricted Bash and
-both child Eval modes for gptel and ACP sessions, and with the production ACP
-launch's mounts and network isolation. All endpoints are loopback fakes or
-test Unix sockets. The real adapter streams a model reply; its model grant
+reported as a skip. The same probes run on the host, through gptel's tool
+dispatch and the ACP session's MCP bridge (restricted Bash and both child
+Eval modes), and inside the production ACP launch's mounts and network
+namespace. All endpoints are loopback fakes or test Unix sockets. The real
+adapter streams a model reply and returns the MCP results; its model grant
 cannot authorize a forge operation, while a host call with a forge grant can.
 
 #### Artifact-link acceptance

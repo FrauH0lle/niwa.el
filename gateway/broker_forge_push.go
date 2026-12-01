@@ -23,8 +23,10 @@ const (
 func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 	route := r.Method + " " + r.RequestURI
 	switch route {
+	case "GET " + forgeGit + "/receipt":
+		w.Header().Set("Cache-Control", "no-store")
 	case "GET " + forgeGit + "/info/refs?service=" + gitReceive,
-		"POST " + forgeGit + "/" + gitReceive, "GET " + forgeGit + "/receipt":
+		"POST " + forgeGit + "/" + gitReceive:
 	default:
 		return false
 	}

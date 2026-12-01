@@ -8,6 +8,8 @@
 
 (require 'ert)
 (require 'niwa-acp)
+(require 'niwa-acp-turn)
+(require 'niwa-chat)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-self-test)
 (require 'niwa-dispatcher-support)
@@ -16,8 +18,9 @@
 (require 'niwa-model-grant)
 (require 'niwa-presets)
 (require 'niwa-sandbox)
+(require 'niwa-schedule)
 (require 'niwa-structs)
-(require 'niwa-tool-exec)
+(require 'niwa-tools)
 
 (ert-deftest niwa-claude-code-isolation-refuses-missing-heartbeat ()
   (let* ((directory (make-temp-file "niwa-acp-test-" t))
@@ -81,6 +84,7 @@
   (unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1")
     (ert-skip "run through test/restricted-acp.broker.py"))
   (let* ((directory (getenv "NIWA_TEST_ACP_WORKSPACE"))
+         (niwa-user-dir (file-name-concat directory "host-state/user/"))
          (niwa-dispatcher-inbox-directory (getenv "NIWA_TEST_ACP_INBOX"))
          (niwa-claude-code-executable (getenv "NIWA_TEST_ACP_CLI"))
          (niwa-claude-code-adapter-executable (getenv "NIWA_TEST_ACP_ADAPTER"))
@@ -93,6 +97,7 @@
          (canary (file-name-concat directory "owner-config"))
          connection outcome)
     (setenv "XDG_STATE_HOME" (file-name-concat directory "host-state"))
+    (make-directory (niwa-schedule-workspace-index-directory) t)
     (should (niwa-claude-code-self-test-never-passed-p))
     (make-directory canary)
     (setenv "CLAUDE_CONFIG_DIR" canary)
@@ -183,36 +188,56 @@
 (ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
   (niwa-test-claude-isolation-with-stream))
 
-(defun niwa-test-claude-isolation-tool-egress (session script)
-  "Run the egress probe SCRIPT through SESSION's Bash and both child Eval modes."
-  (let ((niwa--session session)
-        (default-directory (file-name-directory script))
-        (niwa-sandbox-mode 'off)
-        ;; OpenSSH needs a passwd entry before it attempts a connection.
-        (niwa-read-restriction-system-roots
-         (cons "/etc/passwd" niwa-read-restriction-system-roots))
-        (argv (list "/usr/bin/python3" "-I" script "tool")))
-    (dolist (mode '("Bash" "fresh" "sandbox"))
-      (ert-info ((format "Session %s, %s" (niwa-session-session-id session) mode))
-        (let (reply)
-          (if (equal mode "Bash")
-              (niwa-tool-exec--bash
-               (lambda (value) (setq reply value))
-               (list :command (mapconcat #'shell-quote-argument argv " ")
-                     :wait-for-completion-p t :timeout_ms 10000))
-            (niwa-tool-exec--eval
-             (lambda (value) (setq reply value))
-             (list :mode mode :yield_time_ms 10000
-                   :expression
-                   (prin1-to-string
-                    `(with-temp-buffer
-                       (let ((status (call-process ,(car argv) nil '(t t) nil ,@(cdr argv))))
-                         (list status (buffer-string))))))))
-          (with-timeout (12 (error "%s egress probe timed out" mode))
-            (while (null reply) (accept-process-output nil 0.02)))
-          (should (string-search (if (equal mode "Bash") "NIWA_EGRESS_CHECKED"
-                                   "Result:\n(0 \"NIWA_EGRESS_CHECKED")
-                                 (plist-get reply :result))))))))
+(defun niwa-test-claude-isolation-tool-egress (session acp-p)
+  "Run the fixture probes in SESSION through ACP if ACP-P, otherwise gptel."
+  (with-temp-buffer
+    (niwa-chat-prepare-transcript-buffer)
+    (setq-local niwa--session session
+                niwa--workspace (niwa-session-workspace session)
+                default-directory (file-name-as-directory (niwa-workspace-root niwa--workspace)))
+    (niwa-session-set-root-buffer session (current-buffer))
+    (let ((request (niwa-request-begin session '(:permission-mode full-auto)))
+          (tools (mapcar #'niwa-tool-ensure '("Bash" "Eval")))
+          (niwa-sandbox-mode 'off)
+          ;; OpenSSH needs a passwd entry before it attempts a connection.
+          (niwa-read-restriction-system-roots
+           (cons "/etc/passwd" niwa-read-restriction-system-roots)))
+      (unwind-protect
+          (with-timeout (20 (error "Egress dispatch timed out (ACP: %s)" acp-p))
+            (if acp-p
+                (let (outcome)
+                  (setf (niwa-engine-info request)
+                        (plist-put (niwa-engine-info request) :niwa-native-isolated t))
+                  (niwa-acp-turn-start
+                   request (lambda (mcp hook)
+                             (niwa-claude-code-launch "Egress fixture" mcp "claude-sonnet-4-6"
+                                                      nil nil hook session 'egress))
+                   (vector `((type . "text") (text . ,(getenv "NIWA_TEST_EGRESS_PROMPT"))))
+                   tools nil (lambda (result) (setq outcome result)))
+                  ;; A callback must recover the owning buffer, not inherit it from this wait.
+                  (with-temp-buffer
+                    (while (not outcome) (accept-process-output nil 0.02)))
+                  (ert-info ((format "%S" outcome))
+                    (should (eq 'success (plist-get outcome :status)))))
+              (let* ((calls (json-parse-string (getenv "NIWA_TEST_EGRESS_CALLS")
+                                               :object-type 'plist :array-type 'list))
+                     (info (append (niwa-engine-info request)
+                                   (list :backend (gptel-make-anthropic "Egress fixture" :key "fixture")
+                                         :tools (mapcar #'niwa-tool-gptel-tool tools)
+                                         :tool-use calls)))
+                     ;; Start at provider-delivered calls; do not make a gptel model request.
+                     (fsm (gptel-make-fsm :state 'TOOL :info info :table nil :handlers nil)))
+                (with-temp-buffer
+                  (gptel--handle-tool-use fsm)
+                  (while (not (cl-every (lambda (call) (plist-get call :result)) calls))
+                    (accept-process-output nil 0.02)))
+                (dolist (call calls)
+                  (ert-info ((plist-get call :id))
+                    (should (string-search (if (equal (plist-get call :name) "Bash")
+                                               "NIWA_EGRESS_CHECKED" "Result:\n(0 \"NIWA_EGRESS_CHECKED")
+                                           (plist-get call :result))))))))
+        (when niwa--current-request (niwa-request-end))
+        (niwa-session-set-root-buffer session nil)))))
 
 (ert-deftest niwa-claude-code-isolation-no-egress ()
   (niwa-test-claude-isolation-with-stream
@@ -234,8 +259,9 @@
                         "--" "/usr/bin/python3" "-I" "egress.py" "acp"))
           "NIWA_EGRESS_CHECKED"))
        (unwind-protect
-           (dolist (session (list gptel acp))
-             (niwa-test-claude-isolation-tool-egress session (file-name-concat root "egress.py")))
+           (progn
+             (niwa-test-claude-isolation-tool-egress gptel nil)
+             (niwa-test-claude-isolation-tool-egress acp t))
          (niwa-execution-teardown-session gptel)
          (niwa-execution-teardown-session acp))))))
 
@@ -263,6 +289,7 @@
          (initial-grants (directory-files grants nil "\\.json\\'"))
          run-id buffer released)
     (setenv "XDG_STATE_HOME" (file-name-concat fixture-root "host-state"))
+    (make-directory (niwa-schedule-workspace-index-directory) t)
     (should (equal "pass" (plist-get (niwa-claude-code-restricted-self-test) :result)))
     (make-directory (file-name-concat directory ".git") t)
     (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)

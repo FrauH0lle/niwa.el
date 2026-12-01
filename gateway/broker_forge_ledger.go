@@ -115,7 +115,7 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 	return held, nil
 }
 
-// send reports whether the write is known not to land; nil only recovers existing intent.
+// send reports whether a write is known not to land; nil is a push receipt lookup.
 func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte, send func(context.Context, forgeOperation) bool) (forgeReceipt, string) {
 	unavailable := "forge_unavailable"
 	result := func(receipt forgeReceipt, err error) (forgeReceipt, string) {
@@ -138,7 +138,8 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 	case !errors.Is(err, os.ErrNotExist):
 		return forgeReceipt{}, unavailable
 	}
-	if send == nil {
+	// Git may stop at the advertisement when the approved ref is already present.
+	if send == nil && f.observe(ctx, o) != forgeDone {
 		return forgeReceipt{}, "operation_not_found"
 	}
 	held, err := f.clearPending(context.WithoutCancel(ctx), o)
@@ -152,6 +153,9 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		return forgeReceipt{}, "permission_error"
 	}
 	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgePrepared}
+	if send == nil {
+		return result(f.finish(entry, forgeDone))
+	}
 	if f.save(entry) != nil {
 		return forgeReceipt{}, unavailable
 	}

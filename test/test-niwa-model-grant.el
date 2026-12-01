@@ -13,6 +13,8 @@
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
 
+(defvar niwa-dispatcher-inbox-directory)
+
 (defconst niwa-model-grant-test--fixtures
   (expand-file-name "../gateway/testdata/contract"
                     (file-name-directory (or load-file-name buffer-file-name))))

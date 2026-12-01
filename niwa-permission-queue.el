@@ -46,8 +46,10 @@
   "niwa-collaboration-guest")
 
 ;; `niwa-collaboration-lobby'
+(declare-function niwa-collaboration-lobby--forget-card
+                  "niwa-collaboration-lobby" (card))
 (declare-function niwa-collaboration-lobby--push-card
-                  "niwa-collaboration-lobby" (workspace))
+                  "niwa-collaboration-lobby" (workspace card))
 
 ;; `niwa-permission-mode'
 (declare-function niwa-permission-mode-effective
@@ -396,6 +398,8 @@ Return non-nil when this call delivered or consumed the outcome."
   (let ((cell (niwa-permission-queue--ensure-settled-cell entry)))
     (unless (car cell)
       (setcar cell t)
+      (when (fboundp 'niwa-collaboration-lobby--forget-card)
+        (niwa-collaboration-lobby--forget-card cell))
       ;; Reusing stored authority is not a new approval of the requested
       ;; exact resources.  Keep that distinction across the callback boundary.
       (when (eq phase 'coalesced)
@@ -716,7 +720,8 @@ ENTRY plist keys:
                                  (map-delete (copy-sequence entry) :callback) t))
                   (when-let* (((fboundp 'niwa-collaboration-lobby--push-card))
                               (woken (niwa-collaboration-lobby--push-card
-                                      (niwa-session-workspace session))))
+                                      (niwa-session-workspace session)
+                                      (niwa-permission-queue--ensure-settled-cell entry))))
                     (niwa-queue--entry-metadata-put entry :lobby-woken woken))))
               ;; Re-render the head so its pending count includes new siblings.
               (niwa-permission-queue-redraw session)))

@@ -163,6 +163,9 @@ func (f *forgePushFixture) receipt(t *testing.T, id string) (int, forgeReceipt) 
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	if response.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("forge receipts must not be cached")
+	}
 	var got forgeReceipt
 	if response.StatusCode == 200 {
 		if err := json.NewDecoder(response.Body).Decode(&got); err != nil || got.ID != id || got.Kind != "push" || got.Repository != "owner/project" {
@@ -183,6 +186,41 @@ func TestForgePushApprovedCommitLands(t *testing.T) {
 	}
 	if status, receipt := f.receipt(t, "test-push"); status != 200 || receipt.Outcome != "done" {
 		t.Fatalf("receipt status %d: %+v", status, receipt)
+	}
+}
+
+func TestForgePushAlreadyAtApprovedCommit(t *testing.T) {
+	f := newForgePushFixture(t, nil)
+	b, _ := startTestBroker(t, f.c, f.inbox, forgeClock)
+	const id = "already-approved"
+	if status, _ := f.receipt(t, id); status != 404 {
+		t.Fatalf("unattempted push at the lease: HTTP %d", status)
+	}
+	pushTestGit(t, f.source, "push", f.receive, f.head+":"+pushTestRef)
+	if err := os.Remove(grantPath(f.inbox, fakeNonce)); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.receipt(t, id); status != 403 {
+		t.Fatalf("no-write receipt without a grant: HTTP %d", status)
+	}
+	f.grant(t, f.lease)
+	if data, err := f.push(id, f.lease, f.head+":"+pushTestRef); err != nil {
+		t.Fatalf("git push: %v\n%s", err, data)
+	}
+	if status, receipt := f.receipt(t, id); status != 200 || receipt.Outcome != forgeDone {
+		t.Fatalf("no-write receipt status %d: %+v", status, receipt)
+	}
+	file := filepath.Join(b.forge.receipts, forgeDigest("owner/project\n"+id)+".json")
+	var published forgeReceipt
+	if err := readBrokerJSONLimit(file, forgeLimit, &published); err != nil || published.ID != id || published.Outcome != forgeDone {
+		t.Fatalf("published receipt: %+v (%v)", published, err)
+	}
+	f.grant(t, f.base)
+	if status, _ := f.receipt(t, id); status != 409 {
+		t.Fatalf("different lease reused a no-write operation ID: HTTP %d", status)
+	}
+	if f.attempts.Load() != 0 || f.posts.Load() != 0 {
+		t.Fatalf("no-write push sent %d POSTs to the broker and %d upstream", f.attempts.Load(), f.posts.Load())
 	}
 }
 
@@ -334,6 +372,10 @@ func TestForgePushRecoveryHoldsForeignRef(t *testing.T) {
 	}
 	if f.posts.Load() != 1 || pushTestGit(t, f.receive, "rev-parse", pushTestRef) != f.base {
 		t.Fatal("recovery sent another push or overwrote the foreign ref")
+	}
+	pushTestGit(t, f.source, "push", f.receive, f.head+":"+pushTestRef)
+	if status, _ := f.receipt(t, "already-approved-but-held"); status != 409 || f.posts.Load() != 1 {
+		t.Fatalf("no-write receipt bypassed the thread hold: HTTP %d, %d upstream writes", status, f.posts.Load())
 	}
 }
 

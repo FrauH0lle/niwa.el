@@ -34,6 +34,16 @@ REPLY = "Hermetic broker reply."
 MAIN_PROMPT = "Say hello from the main turn."
 SIDE_PROMPT = "Say hello from the side turn."
 REPORT_PROMPT = "Report from the hermetic dispatcher."
+EGRESS_PROMPT = "Run the fixture egress probes."
+EGRESS_CALLS = [
+    {"id": "toolu_fixture_bash", "name": "Bash", "args": {
+        "command": "/usr/bin/python3 -I ./egress.py tool",
+        "description": "Run local egress fixture"}},
+    *({"id": f"toolu_fixture_{mode}", "name": "Eval", "args": {
+        "mode": mode, "expression": '''(with-temp-buffer
+          (let ((status (call-process "/usr/bin/python3" nil '(t t) nil "-I" "./egress.py" "tool")))
+            (list status (buffer-string))))'''}} for mode in ("fresh", "sandbox")),
+]
 CONTRACTS = ROOT / "gateway" / "testdata" / "contract"
 FORGE_OP = json.loads((CONTRACTS / "forge-operation-v1.json").read_text())
 FORGE_KEY = "synthetic-forge-pat"
@@ -72,6 +82,13 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = json.dumps(request["messages"])
         self.server.requests.append((self.path, request["model"], dict(self.headers), messages))
+        tools = {tool["name"] for tool in request.get("tools", [])}
+        probes = [dict(type="tool_use", id=call["id"], name="mcp__niwa__" + call["name"],
+                       input=call["args"]) for call in EGRESS_CALLS]
+        results = [block for message in request["messages"] if isinstance(message["content"], list)
+                   for block in message["content"] if block["type"] == "tool_result"]
+        self.server.egress_results.extend(block for block in results
+                                          if block["tool_use_id"] in {probe["id"] for probe in probes})
         usage = {"input_tokens": 9, "output_tokens": 1,
                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
         events = [
@@ -82,11 +99,22 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
             ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": REPLY}}),
             ("content_block_stop", {"index": 0}),
-            ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None},
+        ]
+        use_tools = EGRESS_PROMPT in messages and not results and all(probe["name"] in tools for probe in probes)
+        if use_tools:
+            for index, probe in enumerate(probes, 1):
+                events.extend([
+                    ("content_block_start", {"index": index, "content_block": dict(probe, input={})}),
+                    ("content_block_delta", {"index": index, "delta": {
+                        "type": "input_json_delta", "partial_json": json.dumps(probe["input"])}}),
+                    ("content_block_stop", {"index": index}),
+                ])
+        events.extend([
+            ("message_delta", {"delta": {"stop_reason": "tool_use" if use_tools else "end_turn", "stop_sequence": None},
                                "usage": {"output_tokens": 24 if REPORT_PROMPT in messages
                                          and "Write the title" not in messages else 8}}),
             ("message_stop", {}),
-        ]
+        ])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -131,6 +159,7 @@ class RestrictedAcp(unittest.TestCase):
             self.skipTest(f"bubblewrap unavailable: {probe.stderr.decode().strip()}")
         self.server = self.enterContext(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream))
         self.server.requests = []
+        self.server.egress_results = []
         self.server.release_main = threading.Event()
         self.server.pr_text = FORGE_OP["previous"]
         self.server.forge_requests = []
@@ -371,7 +400,8 @@ class RestrictedAcp(unittest.TestCase):
         env = dict(os.environ, NIWA_TEST_ACP_HERMETIC="1",
                    NIWA_TEST_ACP_CLI=str(self.cli), NIWA_TEST_ACP_ADAPTER=str(self.adapter),
                    NIWA_TEST_ACP_WORKSPACE=str(workspace),
-                   NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"))
+                   NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"),
+                   NIWA_TEST_EGRESS_PROMPT=EGRESS_PROMPT, NIWA_TEST_EGRESS_CALLS=json.dumps(EGRESS_CALLS))
         before = len(self.server.requests)
         result = subprocess.run([eask, "emacs", "-Q", "--batch", "-L", ".", "-l",
                                  "test/test-niwa-claude-code-isolation.el", "--eval",
@@ -387,6 +417,8 @@ class RestrictedAcp(unittest.TestCase):
             self.assertIn("Reply with the fixture message.", requests[1][3])
             # Some CLI versions generate a title for the ordinary turn afterward.
             for request in requests[2:]:
+                if case == "no-egress" and EGRESS_PROMPT in request[3]:
+                    continue
                 self.assertIn("<session>\\nReply with the fixture message.", request[3])
                 self.assertIn("Write the title", request[3])
         return requests
@@ -437,6 +469,18 @@ class RestrictedAcp(unittest.TestCase):
         self.assertEqual([], self.server.forge_requests)
 
         self.run_niwa_stream(workspace, "no-egress")
+        results = self.server.egress_results
+        self.assertCountEqual([call["id"] for call in EGRESS_CALLS],
+                              [result["tool_use_id"] for result in results])
+        for result in results:
+            self.assertFalse(result.get("is_error"), result)
+            text = result["content"]
+            if isinstance(text, list):
+                text = "\n".join(block["text"] for block in text)
+            marker = restricted_egress.MARKER
+            if result["tool_use_id"] != "toolu_fixture_bash":
+                marker = 'Result:\n(0 "' + marker
+            self.assertIn(marker, text)
         self.assertEqual(before, [server.peers for server in peers])
         self.assertEqual([], self.server.forge_requests)
 

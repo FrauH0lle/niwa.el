@@ -125,6 +125,7 @@
 ;; `niwa-interaction-prompt'
 (declare-function niwa--prompt--data-buffer "niwa-interaction-prompt" (&optional buffer))
 (defvar niwa-interaction-prompt-first-announced-hook)
+(defvar niwa-interaction-prompt-settled-hook)
 
 ;; `niwa-schedule'
 (declare-function niwa-schedule-format-time "niwa-schedule" (seconds))
@@ -359,15 +360,45 @@ signal a record failure instead of only warning about it."
     (plist-put lobby :owner-wake-pending
                (and ids (not (niwa-collaboration--push-guests lobby ids))))))
 
-(defun niwa-collaboration-lobby--push-card (workspace)
-  "Wake verified owners in WORKSPACE's lobby; return their ids and endpoints."
+(defun niwa-collaboration-lobby--push-card (workspace card)
+  "Wake verified owners in WORKSPACE's lobby for CARD.
+CARD is a prompt overlay or permission queue settled cell.
+Reserve the selected ids and endpoints even if the wake must wait for
+reconnect, so the session room does not also wake the same devices."
   (when-let* ((niwa-collaboration-remote-interactions)
               (workspace)
               (lobby (niwa-collaboration-lobby--find workspace))
               (targets (niwa-collaboration-lobby--owner-push-targets lobby))
-              (ids (mapcar #'car targets))
-              ((niwa-collaboration--push-guests lobby ids)))
+              (ids (mapcar #'car targets)))
+    (unless (niwa-collaboration--push-guests lobby ids)
+      (push (cons card targets) (plist-get lobby :card-wakes)))
     (append ids (mapcar #'cdr targets))))
+
+(defun niwa-collaboration-lobby--forget-card (card)
+  "Drop any pending lobby wake for settled CARD."
+  (maphash (lambda (_root lobby)
+             (when-let* ((pending (plist-get lobby :card-wakes)))
+               (setf (plist-get lobby :card-wakes) (assq-delete-all card pending))))
+           niwa-collaboration-lobby--lobbies))
+
+(defun niwa-collaboration-lobby--retry-card-wakes (lobby)
+  "Send LOBBY's known-unsent wakes to their still-verified targets."
+  (dolist (wake (plist-get lobby :card-wakes))
+    (let* ((card (car wake))
+           (ids (when (and niwa-collaboration-remote-interactions
+                           (if (overlayp card)
+                               (and (overlay-buffer card)
+                                    (not (overlay-get card 'niwa-settled))
+                                    (niwa-collaboration--remote-answerable-p
+                                     (overlay-get card 'niwa--remote) t))
+                             (not (or (car card) (cdr card)))))
+                  (cl-loop for (id . endpoint) in (cdr wake)
+                           for sub = (gethash id (plist-get lobby :push-guests))
+                           when (and (eq t (plist-get sub :owner))
+                                     (equal endpoint (plist-get sub :endpoint)))
+                           collect id))))
+      (when (or (null ids) (niwa-collaboration--push-guests lobby ids))
+        (setf (plist-get lobby :card-wakes) (delq wake (plist-get lobby :card-wakes)))))))
 
 (defun niwa-collaboration-lobby--wake-prompt (overlay)
   "Wake the lobby of a new, remotely answerable prompt OVERLAY."
@@ -379,10 +410,12 @@ signal a record failure instead of only warning about it."
               (data (niwa--prompt--data-buffer buffer))
               (session (buffer-local-value 'niwa--session data)))
     (overlay-put overlay 'niwa-lobby-woken
-                 (niwa-collaboration-lobby--push-card (niwa-session-workspace session)))))
+                 (niwa-collaboration-lobby--push-card (niwa-session-workspace session) overlay))))
 
 (add-hook 'niwa-interaction-prompt-first-announced-hook
           #'niwa-collaboration-lobby--wake-prompt)
+(add-hook 'niwa-interaction-prompt-settled-hook
+          #'niwa-collaboration-lobby--forget-card)
 
 (defun niwa-collaboration-lobby-restore ()
   "Restart recorded lobbies and the host overview, if enabled.
@@ -1156,6 +1189,7 @@ rejoins with a fresh hello after a drop."
       ('open
        ;; The relay must know the endpoints before the pending wake.
        (niwa-collaboration--restore-push-subscriptions lobby)
+       (niwa-collaboration-lobby--retry-card-wakes lobby)
        (when (plist-get lobby :owner-wake-pending)
          (niwa-collaboration-lobby--wake-owner-devices lobby)))
       ('down
@@ -1220,6 +1254,7 @@ until it is stopped."
                        :owner-token owner-token
                        :push-guests (niwa-collaboration-lobby--restore-push workspace room-id)
                        :owner-wake-pending nil
+                       :card-wakes nil
                        :late-deliveries nil
                        :schedule-guests (make-hash-table :test #'eql)
                        :guests (make-hash-table :test #'eql))

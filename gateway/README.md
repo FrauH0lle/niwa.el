@@ -418,8 +418,11 @@ as for model grants, with only `routes: ["forge"]`, no `model` or `limit`, and
 at most five minutes remaining. Its scope must match the repository, thread,
 operation kind and at least one of branch and head. If both are supplied,
 both must match. Static repository keys are lowercase. Branch patterns use Go
-`path.Match` (a `*` does not match `/`). The broker only PATCHes title and body
-on the open PR matching the configured agent, fork, base and reviewed head.
+`path.Match` (a `*` does not match `/`). In tests, the broker only PATCHes
+title and body on the open PR matching the configured agent, fork, base and
+reviewed head. Automatic PR text updates are disabled for live repositories:
+GitHub offers no write precondition that protects a human edit made between
+the final read and PATCH. Use a loopback fake, not a proxy to live repositories.
 
 An [operation](testdata/contract/forge-operation-v1.json) has a retry-stable,
 repository-scoped ID bound to its content. Keep `inbox/.gateway/forge-*.json`
@@ -430,9 +433,7 @@ upstream request; a changed payload under the same ID returns `409`
 or before a new write on their thread; they are never resent. Observed approved
 title and body mean `done`; observed previous text and proof the PATCH cannot
 land mean `not_done`; anything else is `outcome_unknown`. An unknown outcome
-holds new operations on the thread (`409`, `thread_held`). GitHub offers no
-conditional PR PATCH, so an edit racing between the final read and PATCH
-cannot be excluded by this check.
+holds new operations on the thread (`409`, `thread_held`).
 
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,
@@ -460,12 +461,14 @@ pack. It does not support deletes, tags, push options, or other Git services.
 
 Whether Git succeeds, fails, or loses the connection, obtain the durable
 outcome from the receipt file or `GET /v1/forge/git/receipt` with the same ID
-and a fresh matching grant. The GET only reconciles existing intent; `404`
-means none was recorded. The approved remote SHA means `done`. The lease SHA
-(or absence for a new branch) means `not_done` only if the write is known not
-to land. Anything else is `outcome_unknown` and holds further writes on the
-thread. Recovery never sends another push. The Git response reports only the
-broker's conclusion, not raw upstream diagnostics.
+and a fresh matching grant. If Git sends no push because the branch is already
+at the approved SHA, use the GET to record and publish `done`. Without existing
+intent or an exact approved SHA, the GET returns `404`. Operation ID conflicts
+and thread holds still apply. For existing intent, the approved remote SHA
+means `done`. The lease SHA (or absence for a new branch) means `not_done` only
+if the write is known not to land. Anything else is `outcome_unknown` and holds
+further writes on the thread. Recovery never sends another push. The Git response
+reports only the broker's conclusion, not raw upstream diagnostics.
 
 ### GitHub App setup and readiness
 

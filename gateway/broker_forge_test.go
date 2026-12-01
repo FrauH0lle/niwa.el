@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,6 +255,30 @@ func TestForgeHeartbeatAndStartupRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRefusal(c, true, "mode 0600 or stricter")
+}
+
+func TestForgeRefusesPRUpdateOutsideFakeMode(t *testing.T) {
+	body, op := forgeTestOperation(t)
+	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("disabled PR update reached upstream: %s %s", r.Method, r.URL.Path)
+		forgeTestPR(w, op.Previous, op.Head, op.Branch)
+	})
+	b, _ := startTestBroker(t, c, inbox, forgeClock)
+	// Bypass startup's test-only restriction to exercise the separate PR route gate.
+	f := &forgeBroker{broker: b, pat: b.forge.pat, client: b.forge.client, ledger: b.forge.ledger, receipts: b.forge.receipts}
+	r := httptest.NewRequest(http.MethodPost, forgeRoute, bytes.NewReader(body))
+	r.Header.Set("X-Niwa-Run", fakeNonce)
+	if !f.permits(op) || !f.allows(fakeNonce, op) {
+		t.Fatal("fixture PR update must be authorized")
+	}
+	w := httptest.NewRecorder()
+	f.ServeHTTP(w, r)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "forge-enforced write precondition") {
+		t.Fatalf("PR update status %d: %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(filepath.Join(f.ledger, op.ledgerName())); !os.IsNotExist(err) {
+		t.Fatalf("disabled PR update did not leave the ledger untouched: %v", err)
+	}
 }
 
 func TestForgeRefusesChangedPRAndRevokedGrantBeforePatch(t *testing.T) {

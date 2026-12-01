@@ -60,9 +60,10 @@ Return nil only if PATH is absent."
     (unless (hash-table-p broker) (error "Invalid broker heartbeat"))
     broker))
 
-(defun niwa-model-grant--socket (broker)
-  "Return BROKER's local socket path, or signal on invalid input."
-  (let ((path (gethash "socket" broker)))
+(defun niwa-model-grant--socket (broker &optional field)
+  "Return BROKER's local socket at FIELD, defaulting to the model socket.
+Signal on invalid input."
+  (let ((path (gethash (or field "socket") broker)))
     (unless (and (stringp path) (file-name-absolute-p path) (not (file-remote-p path)))
       (error "Invalid broker socket path"))
     path))
@@ -97,13 +98,18 @@ Return nil only if PATH is absent."
           isolation)))
 
 (defun niwa-model-grant-denials ()
-  "Return broker store and advertised socket paths for the read restriction."
+  "Return broker stores, the model socket and the private forge socket directory."
   (when-let* ((inbox (niwa-model-grant--inbox)))
     (let ((parent (file-name-directory inbox))
           (broker (niwa-model-grant--broker inbox)))
       (append (list (file-name-concat parent "grants")
                     (file-name-concat parent "grants-status"))
-              (when broker (list (niwa-model-grant--socket broker)))))))
+              (when broker
+                (cons (niwa-model-grant--socket broker)
+                      (when (gethash "forge_socket" broker)
+                        (list (file-name-directory
+                               (niwa-file-truename
+                                (niwa-model-grant--socket broker "forge_socket")))))))))))
 
 (defun niwa-model-grant--allowance-p (id)
   "Return non-nil if ID is valid as a broker allowance file name stem."

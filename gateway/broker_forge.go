@@ -48,6 +48,7 @@ type forgeRepository struct {
 
 type forgeBroker struct {
 	broker    *broker
+	testMode  bool
 	pat       string
 	app       *forgeApp
 	client    http.Client
@@ -112,7 +113,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	if strings.Contains(c.Socket, b.key) {
 		return nil, nil, errors.New("invalid or shared broker credential material")
 	}
-	f := &forgeBroker{broker: b, pat: pat, client: *b.client,
+	f := &forgeBroker{broker: b, testMode: testMode, pat: pat, client: *b.client,
 		ledger: filepath.Join(inbox, ".gateway"), receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
 	if hasApp {
 		f.app, err = loadForgeApp(c, b, shared)
@@ -265,6 +266,11 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, "permission_error", "forge route not allowed")
 		return
 	}
+	// shortcut: fake-only PR PATCH until the forge can enforce the reviewed text precondition.
+	if !f.testMode || !brokerLoopbackOrigin(f.broker.config.Forge.TestUpstream) {
+		modelError(w, 403, "permission_error", "automatic PR text updates require a forge-enforced write precondition")
+		return
+	}
 	var o forgeOperation
 	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || o.Kind != forgeKind || !o.valid() {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
@@ -383,7 +389,6 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 }
 
 func (f *forgeBroker) patchPR(ctx context.Context, o forgeOperation) bool {
-	// shortcut: GitHub's PR PATCH has no compare-and-swap; recheck before sending until it supports one.
 	payload, _ := json.Marshal(o.Approved)
 	response, err := f.upstream(context.WithoutCancel(ctx), o, http.MethodPatch, payload)
 	if err != nil {
