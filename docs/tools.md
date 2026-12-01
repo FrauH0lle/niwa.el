@@ -1806,7 +1806,12 @@ Event assignments have no next run time. When the host configures
 stores one work record per thread. Pausing an assignment keeps its waiting
 entries; deleting it or letting it expire makes those entries eligible for
 matching again. Intake continues even when `niwa-dispatcher-unattended` is
-off. When it is on, eligible assignments start fresh report sessions. A host
+off. When the dispatcher observes a change from off to on, it first adds one
+list-only notice per workspace with waiting threads, giving a count for each
+assignment with waiting work. The last observed setting is stored on the host,
+so restarting while it is already on does not add another summary. Separate
+switch-ons can have the same counts and still each get a notice. When the
+setting is on, eligible assignments start fresh report sessions. A host
 runs one assignment at a time per thread, even across workspaces, and at most
 `niwa-dispatcher-run-limit` report sessions concurrently (default 2). A run
 waiting for an owner-only card keeps its thread and slot without timing out.

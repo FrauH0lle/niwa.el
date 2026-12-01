@@ -843,44 +843,58 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                                              (and (natnump value) value)))))))
 
 (defun niwa-dispatcher--thread-counts ()
-  "Return a vector of counts keyed by assignment, or nil on an incomplete read."
-  (condition-case nil
-      (let ((counts (make-hash-table :test #'equal)))
-        (cl-flet ((bump (key field)
-                    (let ((row (or (gethash key counts)
-                                   (list :id (cdr key) :waiting 0 :running 0 :held 0))))
-                      (cl-incf (plist-get row field))
-                      (puthash key row counts))))
-          (niwa-dispatcher-map-records
-           (lambda (record)
-             (unless (plist-get record :ended-at)
-               (let* ((sections (plist-get record :assignments))
-                      (run (plist-get record :run))
-                      (running (when (memq (plist-get run :state) '(starting running))
-                                 (plist-get run :assignment))))
-                 (when (and running (not (plist-get (cdr (assoc running sections)) :hold)))
-                   (bump running :running))
-                 (pcase-dolist (`(,key . ,section) sections)
-                   (cond ((plist-get section :hold) (bump key :held))
-                         ((and (not (equal key running)) (plist-get section :waiting))
-                          (bump key :waiting)))))))))
-        (vconcat (cl-loop for key in (sort (hash-table-keys counts)
-                                           (lambda (a b) (if (equal (car a) (car b))
-                                                             (string< (cdr a) (cdr b))
-                                                           (string< (car a) (car b)))))
-                          collect (cons key (gethash key counts)))))
-    (error nil)))
+  "Return a vector of counts keyed by assignment."
+  (let ((counts (make-hash-table :test #'equal)))
+    (cl-flet ((bump (key field)
+                (let ((row (or (gethash key counts)
+                               (list :id (cdr key) :waiting 0 :running 0 :held 0))))
+                  (cl-incf (plist-get row field))
+                  (puthash key row counts))))
+      (niwa-dispatcher-map-records
+       (lambda (record)
+         (unless (plist-get record :ended-at)
+           (let* ((sections (plist-get record :assignments))
+                  (run (plist-get record :run))
+                  (running (when (memq (plist-get run :state) '(starting running))
+                             (plist-get run :assignment))))
+             (when (and running (not (plist-get (cdr (assoc running sections)) :hold)))
+               (bump running :running))
+             (pcase-dolist (`(,key . ,section) sections)
+               (cond ((plist-get section :hold) (bump key :held))
+                     ((and (not (equal key running)) (plist-get section :waiting))
+                      (bump key :waiting)))))))))
+    (vconcat (cl-loop for key in (sort (hash-table-keys counts)
+                                       (lambda (a b) (if (equal (car a) (car b))
+                                                         (string< (cdr a) (cdr b))
+                                                       (string< (car a) (car b)))))
+                      collect (cons key (gethash key counts))))))
 
 (defun niwa-dispatcher--update-lobby-snapshot (inbox)
   "Publish the completed poll's display snapshot for INBOX, if changed."
   (let ((snapshot (when inbox (list :gateway (niwa-dispatcher--gateway-status inbox)
-                                   :counts (niwa-dispatcher--thread-counts)))))
+                                   :counts (condition-case nil
+                                               (niwa-dispatcher--thread-counts)
+                                             (error nil))))))
     (unless (equal snapshot niwa-dispatcher-lobby-snapshot)
       (setq niwa-dispatcher-lobby-snapshot snapshot)
       (run-hooks 'niwa-dispatcher-lobby-changed-hook))))
 
+(defun niwa-dispatcher--summarize-waiting (key)
+  "Store list-only summaries of waiting threads, using transition KEY."
+  (let ((groups (seq-group-by #'caar (niwa-dispatcher--thread-counts))))
+    (pcase-dolist (`(,root . ,rows) groups)
+      (let ((items (cl-loop for ((nil . id) . row) in rows
+                            for waiting = (plist-get row :waiting)
+                            when (> waiting 0) collect (format "%s: %d" id waiting))))
+        (when items
+          (niwa-notice-store-add root 'summary
+                                 (concat "Unattended enabled. Waiting threads by assignment: "
+                                         (string-join items "; "))
+                                 key :dedupe-text nil))))))
+
 (defun niwa-dispatcher-observe-unattended ()
-  "Persist the host's unattended setting and return its previous boolean value."
+  "Summarize an off-to-on change and persist the host's unattended setting.
+Return its previous boolean value."
   (require 'niwa-session-control-fs)
   (let* ((directory (niwa-dispatcher-directory))
          (path (file-name-concat directory "unattended"))
@@ -889,6 +903,12 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
                    (niwa-session-control-fs-absent nil)))
          (after (if (default-value 'niwa-dispatcher-unattended) "on\n" "off\n")))
     (unless (equal before after)
+      (when (and (equal before "off\n") (equal after "on\n"))
+        ;; Keep the off marker until every notice is durable; retries reuse its key.
+        (let ((attrs (or (file-attributes path) (error "Missing unattended state"))))
+          (niwa-dispatcher--summarize-waiting
+           (format "unattended:%s:%S:%S" path (file-attribute-inode-number attrs)
+                   (file-attribute-modification-time attrs)))))
       (with-file-modes #o700 (make-directory directory t))
       (niwa-session-control-fs-write-file path after))
     (equal before "on\n")))

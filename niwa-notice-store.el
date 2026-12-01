@@ -120,13 +120,14 @@ Commit changed STATE to FILE and return non-nil on change."
       (plist-put state :receipts (cons (cons digest now) receipts))
       t)))
 
-(cl-defun niwa-notice-store-add (workspace kind text key &key thread action push run-id)
+(cl-defun niwa-notice-store-add (workspace kind text key &key thread action push run-id (dedupe-text t))
   "Add a cause of KIND with TEXT and idempotency KEY to WORKSPACE.
 Coalesce with the unseen notice for THREAD, if any, and retain ACTION with
 this cause.  PUSH can request delivery only for eligible kinds; `notify'
 can claim at most one push per RUN-ID.  Request delivery after committing.
 Return (:id ID :push BOOLEAN) on admission, nil on replay or 24-hour text
-suppression without a THREAD."
+suppression without a THREAD.  With DEDUPE-TEXT nil, distinct keys may
+admit threadless notices with the same text."
   (unless (and (memq kind niwa-notice-store--kinds) (stringp text) (stringp key)
                (or (null thread) (stringp thread)) (or (null run-id) (stringp run-id)))
     (error "Invalid notice cause"))
@@ -140,7 +141,7 @@ suppression without a THREAD."
          (let ((state (or state (list :workspace workspace)))
                (now (niwa-schedule-now)))
            (plist-put state :keys (cons key (plist-get state :keys)))
-           (when (or thread (niwa-notice-store--claim-text state text now))
+           (when (or thread (not dedupe-text) (niwa-notice-store--claim-text state text now))
              (let* ((notices (plist-get state :notices))
                     (existing (and thread (cl-find-if (lambda (notice)
                                                        (and (not (plist-get notice :seen-at))
