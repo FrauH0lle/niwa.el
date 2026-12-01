@@ -69,6 +69,8 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`agents.md`](agents.md) — worker/explorer/verifier/reviewer,
   retained asynchronous spawning, canonical paths, mailboxes, waits,
   tree-wide capacity, and task status
+- [`propose-checks.md`](propose-checks.md) — GitHub agent account setup, fork
+  readiness, and credential custody
 - [`preview.md`](preview.md) — inline diff overlay,
   keybindings, mode dispatch, handler return shape
 - [`plan-mode.md`](plan-mode.md) — sticky Plan conversations,
