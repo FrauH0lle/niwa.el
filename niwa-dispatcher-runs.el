@@ -11,6 +11,7 @@
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
 (require 'niwa-models)
+(require 'niwa-notice-store)
 (require 'niwa-permission-queue)
 (require 'niwa-read-restriction)
 (require 'niwa-sandbox)
@@ -156,28 +157,57 @@ Only explicit USE-GPTEL consent replaces an unsupported default engine."
 
 (add-hook 'niwa-turn-settled-functions #'niwa-dispatcher--suggestion-turn-settled)
 
-(defun niwa-dispatcher-settle-run (run outcome)
-  "Clear the thread's RUN if it still owns the claim, consuming mail on success.
-OUTCOME is the first request's terminal result, or `setup-error'."
+(defun niwa-dispatcher-notify-run (run text key)
+  "Record RUN's notice KEY and publish TEXT to its thread's notice slot.
+Return the notice store receipt, or nil if it already accepted KEY."
   (let ((thread (plist-get run :thread))
+        (assignment (plist-get run :assignment))
         (session-id (plist-get run :session-id)))
     (niwa-dispatcher-update-record
      thread
      (lambda (record)
        (let ((current (plist-get record :run)))
-         (when (equal session-id (plist-get current :session-id))
-           (when (eq outcome 'success)
-             (let* ((key (plist-get current :assignment))
-                    (ids (plist-get current :entries))
-                    (section (cdr (assoc key (plist-get record :assignments)))))
-               (dolist (field '(:waiting :context))
-                 (let ((delivered (lambda (entry) (member (gethash "id" entry) ids))))
-                   (setq record (niwa-dispatcher--consume-entries
-                                 record (seq-filter delivered (plist-get section field))))
-                   (setf (plist-get section field) (seq-remove delivered (plist-get section field)))))
-               (setf (alist-get key (plist-get record :assignments) nil nil #'equal) section)))
-           (setq record (plist-put record :run nil))))
-       record))))
+         (unless (and current (equal session-id (plist-get current :session-id))
+                      (equal assignment (plist-get current :assignment)))
+           (error "Notify no longer owns the event run")))
+       (cl-pushnew key (plist-get record :notify-keys) :test #'equal)
+       record))
+    ;; Reuse the key if a replay lands between the record and notice commits.
+    (niwa-notice-store-add (car assignment) 'notify text key :thread thread
+                           :action (list :session-id session-id) :push t :run-id session-id)))
+
+(defun niwa-dispatcher-settle-run (run outcome)
+  "Clear the thread's RUN if it still owns the claim, consuming mail on success.
+Wake the dispatcher for remaining waiting entries after a committed success.
+OUTCOME is the first request's terminal result, or `setup-error'."
+  (let ((thread (plist-get run :thread))
+        (session-id (plist-get run :session-id))
+        settled)
+    (let ((record
+           (niwa-dispatcher-update-record
+            thread
+            (lambda (record)
+              (let ((current (plist-get record :run)))
+                (setq settled (and current (equal session-id (plist-get current :session-id))))
+                (when settled
+                  (when (eq outcome 'success)
+                    (let* ((key (plist-get current :assignment))
+                           (ids (plist-get current :entries))
+                           (section (cdr (assoc key (plist-get record :assignments)))))
+                      (dolist (field '(:waiting :context))
+                        (let* ((entries (plist-get section field))
+                               (delivered (lambda (entry) (member (gethash "id" entry) ids))))
+                          (setq record (niwa-dispatcher--consume-entries record (seq-filter delivered entries)))
+                          (setf (plist-get section field) (seq-remove delivered entries))))
+                      (setf (alist-get key (plist-get record :assignments) nil nil #'equal) section)))
+                  (setq record (plist-put record :run nil))))
+              record))))
+      (when (and settled (eq outcome 'success) (default-value 'niwa-dispatcher-unattended)
+                 (seq-some (lambda (pair) (plist-get (cdr pair) :waiting))
+                           (plist-get record :assignments)))
+        ;; Leave request cleanup before running the normal admission scan again.
+        (run-at-time 0 nil #'niwa-dispatcher-scan))
+      record)))
 
 (defun niwa-dispatcher--claim-and-launch (thread key workspace schedule)
   "Claim THREAD for assignment KEY and launch its checked SCHEDULE in WORKSPACE."

@@ -12,6 +12,10 @@
 (require 'niwa-engine)
 (require 'niwa-utilities)
 
+;; `niwa-dispatcher-runs'
+(declare-function niwa-dispatcher-notify-run "niwa-dispatcher-runs" (run text key))
+(autoload 'niwa-dispatcher-notify-run "niwa-dispatcher-runs")
+
 ;; `niwa-notice-store'
 (autoload 'niwa-notice-store-add "niwa-notice-store")
 
@@ -61,10 +65,14 @@
          (call-id (or (niwa-pipeline-active-tool-use-id)
                       (secure-hash 'sha256 (encode-coding-string text 'utf-8))))
          (key (format "notify:%s:%s" run-id call-id)))
-    (niwa-notice-store-add (niwa-workspace-root (niwa-session-workspace session))
-                           'notify text key :thread (plist-get run :thread)
-                           :action (list :session-id run-id)
-                           :push t :run-id run-id)))
+    (if (plist-get run :thread)
+        (progn
+          (unless (equal run-id (plist-get run :session-id))
+            (error "Notify requires the event run's session"))
+          (niwa-dispatcher-notify-run run text key))
+      (niwa-notice-store-add (niwa-workspace-root (niwa-session-workspace session))
+                             'notify text key :action (list :session-id run-id)
+                             :push t :run-id run-id))))
 
 (defun niwa-tool-notify--handle (args)
   "Send the deliberate notice in ARGS."

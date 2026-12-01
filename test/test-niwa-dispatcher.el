@@ -101,10 +101,10 @@
   "Return the IDs of stored ENTRIES."
   (mapcar (lambda (entry) (gethash "id" entry)) entries))
 
-(defun niwa-dispatcher-test--call (tool args)
-  "Run registered TOOL with ARGS and return its result."
+(defun niwa-dispatcher-test--call (tool args &optional metadata)
+  "Run registered TOOL with ARGS and METADATA and return its result."
   (let (result)
-    (niwa-pipeline-run-tool (niwa-tool-get tool) (lambda (value) (setq result value)) args)
+    (niwa-pipeline-run-tool (niwa-tool-get tool) (lambda (value) (setq result value)) args metadata)
     (niwa-test--await 10 "report tool settlement" result)
     result))
 
@@ -220,6 +220,7 @@
    :quiet t)
   (let* ((root (make-temp-file "niwa-dispatcher-run-" t))
          (project (file-name-concat root "project"))
+         (process-environment (copy-sequence process-environment))
          (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
          (niwa-dispatcher-unattended nil)
@@ -244,13 +245,14 @@
          (denied (file-name-concat project "git/HOST/readme"))
          (allowed (file-name-concat project "allowed"))
          (niwa-read-restriction-host-denials (list (file-name-directory denied)))
-         workspace sent event-id)
+         workspace sent event-id notice-key)
     (unwind-protect
         (progn
+          (setenv "XDG_STATE_HOME" (file-name-concat root "state"))
           (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
           (niwa-tools-register)
           (niwa-define-preset dispatcher-test
-            :description "Report test" :tools ((:tool "Bash") (:tool "Read")))
+            :description "Report test" :tools ((:tool "Bash") (:tool "Read") (:tool "Notify")))
           (niwa-dispatcher-test--assignment
            project "s-111111" ["check_failed" "pr_opened" "comment"] ["dependabot"]
            :preset 'dispatcher-test
@@ -338,9 +340,48 @@
                     (should (string-search "allowed-content" result))
                     (should (string-search "Permission denied" result))
                     (should-not (string-search "denied-content" result))))
-                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+                (if (equal topic thread)
+                    (cl-letf (((symbol-function 'gptel-curl-get-response)
+                               (lambda (fsm) (push (list topic (gptel-fsm-info fsm)) sent))))
+                      (should (equal (niwa-dispatcher-test--call
+                                      "Notify" '(:text "CI is red")
+                                      (list :engine (niwa-engine-owner niwa--current-request)))
+                                     "Notified: CI is red"))
+                      (let* ((notice (seq-find (lambda (item) (equal (plist-get item :thread) thread))
+                                               (niwa-notice-store-list project)))
+                             (cause (car (plist-get notice :causes))))
+                        (should (equal (plist-get (plist-get cause :action) :session-id)
+                                       (plist-get run :session-id)))
+                        (setq notice-key (plist-get cause :key)))
+                      (dolist (id '("later-1" "later-2" "later-3"))
+                        (niwa-dispatcher-test--event id ["pr_opened"]))
+                      (niwa-dispatcher-scan)
+                      (should (= (length sent) 2))
+                      (run-hook-with-args 'niwa-turn-settled-functions 'success)
+                      (niwa-test--await 5 "merged report without another poll" (= (length sent) 3))
+                      (let* ((merged (cadar sent))
+                             (record (niwa-dispatcher-read-record thread))
+                             (follow-up (plist-get record :run))
+                             (merged-ids '("later-1" "later-2" "later-3"))
+                             (mail (seq-filter
+                                    (lambda (item)
+                                      (string-prefix-p "<agent-message type=\"EVENT\""
+                                                       (or (plist-get item :content) "")))
+                                    (plist-get (plist-get merged :data) :input))))
+                        (should-not (equal (plist-get follow-up :session-id) (plist-get run :session-id)))
+                        (should (equal (plist-get follow-up :entries) merged-ids))
+                        (should (= (length mail) 3))
+                        (dolist (id merged-ids)
+                          (should (seq-some (lambda (item) (string-search id (plist-get item :content))) mail)))
+                        (with-current-buffer (plist-get merged :buffer)
+                          (run-hook-with-args 'niwa-turn-settled-functions 'success))
+                        (niwa-dispatcher-scan)
+                        (should (= (length sent) 3))))
+                  (run-hook-with-args 'niwa-turn-settled-functions 'success)))
               (let ((record (niwa-dispatcher-read-record topic)))
                 (should-not (plist-get record :run))
+                (when (equal topic thread)
+                  (should (member notice-key (plist-get record :notify-keys))))
                 (dolist (id ids) (should (assoc id (plist-get record :consumed)))))))
           (should-not niwa-schedule--timer))
       (dolist (launch sent)

@@ -183,6 +183,7 @@ workspace.  Without either, the suggestion offers no workspace action."
 `:assignments' maps (WORKSPACE-ROOT . SCHEDULE-ID) keys to section plists
 with `:waiting' and `:context' entry lists.  `:unassigned' holds entries
 with no unique trigger, including otherwise context-only entries.
+`:notify-keys' holds admitted run Notify keys until the record ends.
 A dedupe-only tombstone has a non-nil `:ended-at' timestamp."
   (when-let* ((directory (niwa-dispatcher-directory)))
     (niwa-dispatcher--decode-record

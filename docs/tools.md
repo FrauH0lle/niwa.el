@@ -1805,7 +1805,12 @@ Event assignments have no next run time. When the host configures
 `niwa-dispatcher-inbox-directory`, the dispatcher matches gateway entries and
 stores one work record per thread. Pausing an assignment keeps its waiting
 entries; deleting it or letting it expire makes those entries eligible for
-matching again. Intake does not start runs.
+matching again. Intake continues even when `niwa-dispatcher-unattended` is
+off. When it is on, eligible assignments start fresh report sessions. Entries
+that arrive for a busy thread wait in its record. Successful settlement
+consumes only the entries delivered to that run and wakes the dispatcher;
+the next eligible run for the assignment receives its accumulated entries
+together as `EVENT` mail.
 
 Before approving an active event assignment, the card checks that the
 workspace is local and the Linux restricted-execution probe passes. Select a
@@ -1864,7 +1869,10 @@ run's first request is in flight, [Notify](#notify) writes to the host notice
 store (`$XDG_STATE_HOME/niwa/notices/`, default `~/.local/state/niwa/notices/`),
 not into the workspace. Identical text from runs without a thread is suppressed
 for 24 hours across the workspace. A threaded run instead updates that thread's
-unseen notice; replaying the same tool call does not add another cause.
+unseen notice. The dispatcher records the call's idempotency key before
+publishing, so replay can complete an interrupted publication without adding
+another cause. The store requests at most one push per run, even if the owner
+opens a notice between calls.
 Run notices keep the transcript line and local notifier but do not use the
 ordinary room or lobby push path. The store records push eligibility separately
 from delivery and keeps notices even when no lobby is running.

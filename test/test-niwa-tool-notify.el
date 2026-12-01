@@ -6,6 +6,7 @@
 ;;; Code:
 
 (require 'niwa)
+(require 'niwa-dispatcher)
 (require 'niwa-notice-store)
 (require 'niwa-notify)
 (require 'niwa-tools)
@@ -248,24 +249,59 @@
 (niwa-deftest niwa-tool-notify/thread ()
   ,test
   (test)
-  :doc "a threaded run joins its thread's notice and only suppresses replay of the same tool call"
+  :doc "an event run joins its thread's notice, pushes once and dedupes a resumed request"
   (let* ((process-environment (copy-sequence process-environment))
-         (root (file-name-as-directory (expand-file-name "project"))))
+         (root (file-name-as-directory (expand-file-name "project")))
+         (thread "github:owner/repo/pull/1")
+         (assignment (cons root "s-111111"))
+         (niwa-dispatcher-inbox-directory (expand-file-name "inbox"))
+         (niwa-collaboration-lobby--lobbies (make-hash-table :test #'equal))
+         (subs (make-hash-table :test #'equal))
+         metadata pushed)
     (setenv "XDG_STATE_HOME" (expand-file-name "state"))
     (make-directory root)
-    (niwa-notice-store-add root 'suggestion "Take a look" "suggestion-1" :thread "pull/1")
-    (let ((default-directory root))
-      (niwa-tool-notify-test--with-request
-        (setq-local niwa-workspace-schedule--run-active t
-                    niwa-workspace-schedule-run '(:thread "pull/1"))
-        (should (equal (plist-get (call "CI is red" "call-1") :result) "Notified: CI is red"))
-        (should (equal (plist-get (call "CI is red" "call-2") :result) "Notified: CI is red"))
-        (should (equal (plist-get (call "CI recovered" "call-1") :result) "Duplicate notice suppressed."))))
-    (let* ((stored (niwa-notice-store-list root))
-           (causes (plist-get (car stored) :causes)))
-      (should (= (length stored) 1))
-      (should (equal (mapcar (lambda (cause) (plist-get cause :text)) causes)
-                     '("CI is red" "CI is red" "Take a look"))))))
+    (puthash "owner" '(:writable t :owner t :endpoint "https://push.example/lobby") subs)
+    (puthash root (list :transport 'lobby :push-guests subs :guests (make-hash-table))
+             niwa-collaboration-lobby--lobbies)
+    (let ((default-directory root)
+          (slot (plist-get (niwa-notice-store-add root 'suggestion "Take a look" "suggestion-1"
+                                                :thread thread) :id)))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-control)
+                 (lambda (_transport frame) (push frame pushed))))
+        (niwa-tool-notify-test--with-request
+          (let ((id (niwa-session-session-id session)))
+            (setq metadata (list :workspace root :assignment assignment :thread thread :session-id id))
+            (niwa-dispatcher-update-record
+             thread (lambda (_)
+                      (list :version 1 :thread thread :state 'open
+                            :run (list :session-id id :assignment assignment :state 'running))))
+            (setq-local niwa-workspace-schedule--run-active t
+                        niwa-workspace-schedule-run metadata)
+            (should (equal (plist-get (call "CI is red" "call-1") :result) "Notified: CI is red"))
+            (pcase-let ((`(,notice) (niwa-notice-store-list root)))
+              (let ((cause (car (plist-get notice :causes))))
+                (should (equal (plist-get notice :id) slot))
+                (should (equal (plist-get notice :thread) thread))
+                (should (equal (plist-get (plist-get cause :action) :session-id) id))
+                (should (member (plist-get cause :key)
+                                (plist-get (niwa-dispatcher-read-record thread) :notify-keys)))))
+            (should (niwa-notice-store-mark-seen root slot))
+            (should (equal (plist-get (call "CI recovered" "call-2") :result) "Notified: CI recovered"))))
+        (niwa-tool-notify-test--with-request
+          (let ((id (plist-get metadata :session-id)))
+            (setq-local niwa--session (niwa-session-create "resumed" (niwa-session-workspace session) nil id)
+                        niwa-workspace-schedule--run-active t
+                        niwa-workspace-schedule-run metadata)
+            (setf (niwa-request-session niwa--current-request) niwa--session
+                  (niwa-session-save-path niwa--session) default-directory
+                  (niwa-session-root-buffer niwa--session) (current-buffer))
+            (should (equal (plist-get (call "CI is red" "call-1") :result) "Duplicate notice suppressed."))))
+        (should (equal pushed '((:t "push" :guestIds ["owner"]))))
+        (let ((stored (niwa-notice-store-list root)))
+          (should (= (length stored) 2))
+          (should (equal (mapcar (lambda (notice) (mapcar (lambda (cause) (plist-get cause :text))
+                                                         (plist-get notice :causes))) stored)
+                         '(("CI recovered") ("CI is red" "Take a look")))))))))
 
 (provide 'test-niwa-tool-notify)
 ;;; test-niwa-tool-notify.el ends here
