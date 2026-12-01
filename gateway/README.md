@@ -69,6 +69,16 @@ and deduplicate it separately from the thread key. Source and author text is
 untrusted. `snapshot.truncated` lists the fields clipped to fit the combined
 64 KiB UTF-8 snapshot text budget, measured before JSON escaping.
 
+After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's
+absolute inbox path with Customize or `setopt`. One Niwa host consumes the
+inbox, recovering `cur/` on startup and polling every 30 seconds, even with no
+schedules. It claims `new/` entries into `cur/` and removes the claimed copy only
+after a locked record commit (or a verified replay). Invalid or unsupported
+files go to `rejected/`; a failed record write leaves the claim for retry.
+Records live in the private `dispatcher/` directory beside the inbox. Intake
+alone does not match assignments or start runs. Set the option to nil to stop
+polling.
+
 ```text
 stage replay batch -> publish to new/ -> commit ledger -> advance checkpoints
 ```

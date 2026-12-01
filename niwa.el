@@ -49,6 +49,7 @@
 (require 'niwa-persistence)
 (require 'niwa-models)
 (require 'niwa-claude-code-backend)
+(require 'niwa-dispatcher)
 
 (defconst niwa--load-provenance
   (let ((niwa (niwa-library-provenance
@@ -592,10 +593,12 @@ target, so it stays off the startup path."
       (progn
         (niwa-collaboration-lobby-restore)
         (niwa-collaboration-artifact-room-restore)
-        (niwa--restore-schedules-when-idle))
+        (niwa--restore-schedules-when-idle)
+        (niwa-dispatcher-start))
     (add-hook 'emacs-startup-hook #'niwa-collaboration-lobby-restore)
     (add-hook 'emacs-startup-hook #'niwa-collaboration-artifact-room-restore 90)
-    (add-hook 'emacs-startup-hook #'niwa--restore-schedules-when-idle 90))
+    (add-hook 'emacs-startup-hook #'niwa--restore-schedules-when-idle 90)
+    (add-hook 'emacs-startup-hook #'niwa-dispatcher-start 90))
 
   (message "niwa installed successfully"))
 
@@ -696,6 +699,8 @@ target, so it stays off the startup path."
   (remove-hook 'emacs-startup-hook #'niwa-collaboration-artifact-room-restore)
   (remove-hook 'emacs-startup-hook #'niwa--restore-schedules-when-idle)
   (cancel-function-timers #'niwa-schedule-restore)
+  (remove-hook 'emacs-startup-hook #'niwa-dispatcher-start)
+  (niwa-dispatcher-stop)
 
   (message "niwa uninstalled successfully"))
 

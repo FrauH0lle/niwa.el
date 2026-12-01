@@ -290,7 +290,7 @@
       (should-not (memq #'niwa-sleep-update
                         niwa-execution-state-change-hook))
       (should (= 1 stopped))))
-  :doc "restarts recorded lobbies and shared artifacts now, or once startup is done; wake-ups once idle"
+  :doc "restores collaboration and starts intake after init, restoring wake-ups when idle"
   (let ((after-focus-change-function #'ignore)
         (gptel--known-tools (copy-tree gptel--known-tools))
         (gptel--known-presets (copy-tree gptel--known-presets))
@@ -351,7 +351,8 @@
           (should (= 0 shared))
           (should (equal '(niwa-collaboration-lobby-restore
                            niwa-collaboration-artifact-room-restore
-                           niwa--restore-schedules-when-idle)
+                           niwa--restore-schedules-when-idle
+                           niwa-dispatcher-start)
                          emacs-startup-hook))
           (niwa-uninstall)
           (should-not emacs-startup-hook)
