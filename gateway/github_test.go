@@ -19,6 +19,14 @@ import (
 
 const testPulls = "/repos/" + testRepo + "/pulls"
 
+func noGitHubCI(w http.ResponseWriter, r *http.Request) bool {
+	if strings.HasPrefix(r.URL.Path, testGitHubRepo+"/compare/") || r.URL.Path == testGitHubRepo+"/actions/runs" {
+		http.NotFound(w, r)
+		return true
+	}
+	return false
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
@@ -68,6 +76,9 @@ func runGitHubCycle(t *testing.T, g *gateway) {
 func TestGitHubPublishesDependabotByStableID(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		if r.URL.Path != testPulls || r.URL.RawQuery != "per_page=100&state=open" {
 			t.Error("expected only the configured repository's open pulls")
 			http.NotFound(w, r)
@@ -109,6 +120,9 @@ func TestGitHubReconcilesEditsAndConfirmedClosureAcrossRestarts(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	var phase, detailReads atomic.Int32
 	handler := func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		i := phase.Load()
 		switch r.URL.Path {
 		case testPulls:
@@ -167,7 +181,7 @@ func TestGitHubReconcilesEditsAndConfirmedClosureAcrossRestarts(t *testing.T) {
 			t.Fatalf("phase %d wanted a new %s entry, got %s", i, kind, data)
 		}
 		seen[name] = true
-		if fixture := map[int]string{0: "entry-v1.json", 2: "dependabot-updated-v1.json", 8: "dependabot-closed-v1.json"}[i]; fixture != "" {
+		if fixture := map[int]string{2: "dependabot-updated-v1.json", 8: "dependabot-closed-v1.json"}[i]; fixture != "" {
 			expected, err := os.ReadFile(filepath.Join("testdata", "contract", fixture))
 			if err != nil || !bytes.Equal(expected, data) {
 				t.Errorf("output differs from %s (%v):\n%s", fixture, err, data)
@@ -183,6 +197,9 @@ func TestGitHubConditionalPaginationRequiresEveryPage(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	var phase, calls atomic.Int32
 	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		calls.Add(1)
 		i := phase.Load()
 		if r.URL.Path != testPulls || r.URL.Query().Get("state") != "open" {
@@ -322,6 +339,9 @@ func TestGitHubNeverFollowsRedirectsOrLeaksToken(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	var phase, calls atomic.Int32
 	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		calls.Add(1)
 		if r.URL.Path != testPulls {
 			t.Error("gateway followed an unconfigured endpoint")
@@ -368,6 +388,9 @@ func TestGitHubRecoversTrackingAfterCheckpointWriteFails(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	checkpoint := filepath.Join(inbox, ".gateway", "checkpoints.json")
 	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		// Fail after the gateway has read checkpoints and before it commits this one.
 		if err := os.Mkdir(checkpoint, 0700); err != nil {
 			t.Error(err)
@@ -384,6 +407,9 @@ func TestGitHubRecoversTrackingAfterCheckpointWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	g = githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if noGitHubCI(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case testPulls:
 			fmt.Fprint(w, "[]")

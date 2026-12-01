@@ -23,7 +23,10 @@
     "body": "Update dependencies.",
     "state": "open",
     "head_sha": "abc123",
-    "base_ref": "master"
+    "base_ref": "master",
+    "ci_conclusion": "unknown",
+    "merge_base": "unknown",
+    "merge_base_ci": "unknown"
   },
   "context": {}
 }

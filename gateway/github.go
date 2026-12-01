@@ -47,6 +47,7 @@ func newGitHub(token string, now func() time.Time) *githubSource {
 }
 
 var errGitHubNotFound = errors.New("GitHub object unavailable")
+var errGitHubUnprocessable = errors.New("GitHub could not process request")
 
 func secondsHeader(value string) time.Duration {
 	n, err := strconv.ParseUint(value, 10, 32)
@@ -116,6 +117,8 @@ func (s *githubSource) get(ctx context.Context, endpoint string, out any) (strin
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return "", errGitHubNotFound
+	case http.StatusUnprocessableEntity:
+		return "", errGitHubUnprocessable
 	case http.StatusNotModified:
 		if !found || json.Unmarshal(cached.body, out) != nil {
 			return "", errors.New("GitHub returned 304 without a usable cached response")
@@ -192,13 +195,24 @@ func nextGitHubPage(endpoint, links string, current int) (int, error) {
 	return next, nil
 }
 
-func githubList[T any](ctx context.Context, s *githubSource, endpoint string, query url.Values) ([]T, error) {
+func githubList[T any](ctx context.Context, s *githubSource, endpoint string, query url.Values, envelope ...string) ([]T, error) {
 	var items []T
 	for page := 1; page != 0; {
 		var part []T
-		links, err := s.get(ctx, endpoint+"?"+query.Encode(), &part)
+		var fields map[string]json.RawMessage
+		var out any = &part
+		if len(envelope) > 0 {
+			out = &fields
+		}
+		links, err := s.get(ctx, endpoint+"?"+query.Encode(), out)
 		if err != nil {
+			if page != 1 && errors.Is(err, errGitHubNotFound) {
+				return nil, errors.New("incomplete GitHub list")
+			}
 			return nil, err
+		}
+		if len(envelope) > 0 && json.Unmarshal(fields[envelope[0]], &part) != nil {
+			return nil, errors.New("invalid GitHub list envelope")
 		}
 		if part == nil {
 			return nil, errors.New("incomplete GitHub list")
@@ -242,7 +256,8 @@ func (pr githubPull) observation(repo, kind string) Observation {
 }
 
 type githubCheckpoint struct {
-	OpenPulls []int64 `json:"open_pulls,omitempty"`
+	OpenPulls []int64                `json:"open_pulls,omitempty"`
+	PullCI    map[int64]githubPullCI `json:"pull_ci,omitempty"`
 }
 
 func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
@@ -251,6 +266,7 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 	if checkpoint != "" && json.Unmarshal([]byte(checkpoint), &prior) != nil {
 		return Batch{}, errors.New("invalid GitHub checkpoint")
 	}
+	next.PullCI = make(map[int64]githubPullCI)
 	previous := make(map[int64]bool, len(prior.OpenPulls))
 	for _, number := range prior.OpenPulls {
 		previous[number] = true
@@ -268,7 +284,7 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		seen[pr.Number] = true
 		if pr.User == nil || pr.User.ID != dependabotID {
 			if previous[pr.Number] {
-				next.OpenPulls = append(next.OpenPulls, pr.Number)
+				next.keepPull(pr.Number, prior)
 			}
 			continue
 		}
@@ -276,8 +292,14 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		if previous[pr.Number] {
 			kind = "pr_updated"
 		}
+		ob := pr.observation(repo, kind)
+		facts, err := s.pullFacts(ctx, "/repos/"+repo, &ob, prior.PullCI[pr.Number])
+		if err != nil {
+			return Batch{}, err
+		}
 		next.OpenPulls = append(next.OpenPulls, pr.Number)
-		batch.Observations = append(batch.Observations, pr.observation(repo, kind))
+		next.PullCI[pr.Number] = facts
+		batch.Observations = append(batch.Observations, ob)
 	}
 	for _, number := range prior.OpenPulls {
 		if seen[number] {
@@ -293,14 +315,25 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		}
 		if err == nil && (pr.State == "closed" || pr.Merged || pr.MergedAt != nil) {
 			pr.State = "closed"
-			batch.Observations = append(batch.Observations, pr.observation(repo, "pr_closed"))
+			ob := pr.observation(repo, "pr_closed")
+			if _, err := s.pullFacts(ctx, "/repos/"+repo, &ob, prior.PullCI[number]); err != nil {
+				return Batch{}, err
+			}
+			batch.Observations = append(batch.Observations, ob)
 		} else {
 			// An inaccessible or still-open pull is not evidence of closure.
-			next.OpenPulls = append(next.OpenPulls, number)
+			next.keepPull(number, prior)
 		}
 	}
 	slices.Sort(next.OpenPulls)
 	data, _ := json.Marshal(next)
 	batch.Checkpoint = string(data)
 	return batch, nil
+}
+
+func (c *githubCheckpoint) keepPull(number int64, prior githubCheckpoint) {
+	c.OpenPulls = append(c.OpenPulls, number)
+	if ci, ok := prior.PullCI[number]; ok {
+		c.PullCI[number] = ci
+	}
 }

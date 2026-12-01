@@ -23,7 +23,10 @@
     "body": "Revised description.",
     "state": "closed",
     "head_sha": "def456",
-    "base_ref": "master"
+    "base_ref": "master",
+    "ci_conclusion": "unknown",
+    "merge_base": "unknown",
+    "merge_base_ci": "unknown"
   },
   "context": {}
 }

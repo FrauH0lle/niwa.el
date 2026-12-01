@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "46d5c6e52dfb4b9aeb3664ee6caf72e06d5ad26d0831665a7355fd983147f73c",
+  "source": "github",
+  "repo": "FrauH0lle/niwa.el",
+  "published_at": "2026-12-01T12:02:00Z",
+  "thread": "github:FrauH0lle/niwa.el/pull/31",
+  "kinds": [
+    "check_failed"
+  ],
+  "url": "https://github.com/FrauH0lle/niwa.el/pull/31",
+  "author": {
+    "id": 49699333,
+    "login": "dependabot[bot]",
+    "type": "Bot",
+    "association": "CONTRIBUTOR",
+    "edited": false
+  },
+  "mentions": [],
+  "mentions_truncated": false,
+  "snapshot": {
+    "title": "Bump",
+    "state": "open",
+    "head_sha": "abc",
+    "base_ref": "master",
+    "ci_conclusion": "failure",
+    "failing_jobs": [
+      "build",
+      "unit"
+    ],
+    "behind": true,
+    "merge_base": "aaa",
+    "merge_base_ci": "failure"
+  },
+  "context": {
+    "behind_by": 1
+  }
+}

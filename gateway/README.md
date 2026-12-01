@@ -1,7 +1,8 @@
 # niwa event gateway
 
 The gateway publishes bounded, untrusted snapshots of open, edited, and closed
-GitHub Dependabot pull requests to niwa's host inbox. It runs separately from
+GitHub Dependabot pull requests, with Actions and base-staleness facts, to
+niwa's host inbox. It runs separately from
 Emacs and reads only the configured repositories. A pull request missing from
 the open list stays tracked until GitHub confirms it closed or merged. Polling
 observes current state, not transitions that come and go between scans.
@@ -28,7 +29,8 @@ Save `~/.config/niwa-gateway/config.json`. Use absolute paths and replace
 ```
 
 Use a fine-grained GitHub PAT scoped to the configured repositories with
-**Pull requests: read**. Keep it outside the inbox in
+**Pull requests**, **Issues**, **Actions**, and **Contents** set to **read**.
+Keep it outside the inbox in
 `~/.config/niwa-gateway/token`, mode `0600`. The gateway sends it only in
 GET requests to `https://api.github.com` and does not follow redirects.
 The gateway refuses inbox paths (including symlink aliases) for the token and
@@ -76,6 +78,15 @@ untrusted. `snapshot.truncated` lists the fields clipped to fit the combined
 failing job lists clipped to 128 items. Each entry is limited to 512 KiB on
 disk and 128 items per list. An oversized entry rejects that poll rather than
 advancing its checkpoint.
+
+Dependabot snapshots include the latest final Actions conclusions for
+the PR head and the merge base on the base branch. A failing workflow takes
+priority over a successful one, and a pending rerun keeps the last final
+result. Missing conclusions and merge-base SHA are `"unknown"`; a missing
+`behind` means the compare did not establish it. `context` carries the raw
+`behind_by` count and pending Actions statuses without triggering publication.
+New final failures add `check_failed` (alongside `pr_updated` if the PR also
+changed); a recovery, rebase or first flip to behind publishes `pr_updated`.
 
 After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's
 absolute inbox path with Customize or `setopt`. One Niwa host consumes the

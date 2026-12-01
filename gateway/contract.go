@@ -50,11 +50,23 @@ type Snapshot struct {
 	CommentBody  string   `json:"comment_body,omitempty"`
 	Parent       string   `json:"parent,omitempty"`
 	Truncated    []string `json:"truncated,omitempty"`
+	finalChecks  map[string]string
 }
 
 func (s Snapshot) changeHash() string {
 	// Raw poll context and job labels do not independently trigger an entry.
-	return digest([]any{s.Title, s.Body, s.State, s.HeadSHA, s.CIConclusion, s.Behind, s.MergeBaseCI, s.CommentBody})
+	ci, base := s.CIConclusion, s.MergeBaseCI
+	if ci == "unknown" {
+		ci = ""
+	}
+	if base == "unknown" {
+		base = ""
+	}
+	fields := []any{s.Title, s.Body, s.State, s.HeadSHA, ci, s.Behind, base, s.CommentBody}
+	if len(s.finalChecks) > 0 {
+		fields = append(fields, s.finalChecks)
+	}
+	return digest(fields)
 }
 
 func (s *Snapshot) textFields() []struct {
