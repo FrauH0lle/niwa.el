@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "dbd0fbe24cdbb2d3b3c08c0a86e30c5919c2aebf4fb62a4bad29223ad0fb8615",
+  "source": "github",
+  "repo": "FrauH0lle/niwa.el",
+  "published_at": "2026-12-01T12:00:01Z",
+  "thread": "github:FrauH0lle/niwa.el/pull/31",
+  "kinds": [
+    "comment"
+  ],
+  "url": "https://github.com/FrauH0lle/niwa.el/pull/31#issuecomment-1",
+  "author": {
+    "id": 42,
+    "login": "octocat",
+    "type": "User",
+    "association": "MEMBER",
+    "edited": true
+  },
+  "mentions": [
+    "@agent"
+  ],
+  "mentions_truncated": false,
+  "snapshot": {
+    "comment_body": "Hello again @agent.",
+    "parent": "https://github.com/FrauH0lle/niwa.el/pull/31"
+  },
+  "context": {}
+}

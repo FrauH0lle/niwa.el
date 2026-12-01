@@ -26,6 +26,14 @@ type Observation struct {
 	MentionsTruncated    bool     `json:"mentions_truncated"`
 	Snapshot             Snapshot `json:"snapshot"`
 	Context              Facts    `json:"context"`
+	commentUpdated       time.Time
+}
+
+func (ob Observation) changeHash() string {
+	if ob.ObjectKind == "comment" {
+		return digest([]any{ob.commentUpdated, ob.Snapshot.CommentBody})
+	}
+	return ob.Snapshot.changeHash()
 }
 
 type Author struct {

@@ -216,10 +216,16 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 			return nil, errors.New("invalid or duplicate source object")
 		}
 		seen[key] = true
-		hash := ob.Snapshot.changeHash()
+		hash := ob.changeHash()
 		prior := l.Objects[key]
 		if prior.Hash == hash {
 			continue
+		}
+		if ob.ObjectKind == "comment" && ob.Author != nil && prior.Counter > 0 {
+			// GitHub timestamps can be identical for creation and the first edit.
+			author := *ob.Author
+			author.Edited = true
+			ob.Author = &author
 		}
 		version := objectVersion{prior.Counter + 1, hash}
 		if version.Counter == 0 {

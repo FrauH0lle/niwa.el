@@ -1,11 +1,17 @@
 # niwa event gateway
 
-The gateway publishes bounded, untrusted snapshots of open, edited, and closed
-GitHub Dependabot pull requests, with Actions and base-staleness facts, to
-niwa's host inbox. It runs separately from
-Emacs and reads only the configured repositories. A pull request missing from
-the open list stays tracked until GitHub confirms it closed or merged. Polling
-observes current state, not transitions that come and go between scans.
+The gateway publishes bounded, untrusted GitHub snapshots to niwa's host inbox.
+It runs separately from Emacs and reads only the configured repositories.
+It tracks Dependabot pull requests, including Actions and base-staleness facts.
+A pull request missing from the open list stays tracked until GitHub confirms
+it closed or merged.
+
+The gateway also reads issue and pull request **conversation comments**, not
+inline review comments, review bodies, or commit comments. The first scan reads
+available history; later scans overlap their previous cutoff by one minute. If a
+comment repeats across pages, the gateway keeps the cutoff for the next scan.
+Polling cannot recover deleted comments, intermediate edits, or offset shifts
+that leave no evidence in the fetched pages.
 
 ## Build and configuration
 
@@ -87,6 +93,12 @@ result. Missing conclusions and merge-base SHA are `"unknown"`; a missing
 `behind_by` count and pending Actions statuses without triggering publication.
 New final failures add `check_failed` (alongside `pr_updated` if the PR also
 changed); a recovery, rebase or first flip to behind publishes `pr_updated`.
+
+For `comment` entries, `url` points to the comment, `snapshot.parent` points
+to the parent conversation, and `thread` is the parent's stable thread key.
+`mentions` lists up to 128 distinct `@handle` spellings in prose, in order of
+appearance; `mentions_truncated` indicates additional handles were omitted.
+These are source facts, not permission to act on a comment.
 
 After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's
 absolute inbox path with Customize or `setopt`. One Niwa host consumes the

@@ -256,8 +256,9 @@ func (pr githubPull) observation(repo, kind string) Observation {
 }
 
 type githubCheckpoint struct {
-	OpenPulls []int64                `json:"open_pulls,omitempty"`
-	PullCI    map[int64]githubPullCI `json:"pull_ci,omitempty"`
+	OpenPulls       []int64                `json:"open_pulls,omitempty"`
+	PullCI          map[int64]githubPullCI `json:"pull_ci,omitempty"`
+	CommentsThrough *time.Time             `json:"comments_through,omitempty"`
 }
 
 func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
@@ -326,6 +327,12 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		}
 	}
 	slices.Sort(next.OpenPulls)
+	comments, through, err := s.pollComments(ctx, repo, prior.CommentsThrough)
+	if err != nil {
+		return Batch{}, err
+	}
+	batch.Observations = append(batch.Observations, comments...)
+	next.CommentsThrough = through
 	data, _ := json.Marshal(next)
 	batch.Checkpoint = string(data)
 	return batch, nil

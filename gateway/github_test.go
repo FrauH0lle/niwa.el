@@ -33,6 +33,17 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 
 func githubGateway(t *testing.T, config string, handler http.HandlerFunc, now func() time.Time) *gateway {
 	t.Helper()
+	return githubGatewayWithComments(t, config, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == testComments || r.URL.Path == "/repos/owner/other/issues/comments" {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		handler(w, r)
+	}, now)
+}
+
+func githubGatewayWithComments(t *testing.T, config string, handler http.HandlerFunc, now func() time.Time) *gateway {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	target, err := url.Parse(server.URL)
