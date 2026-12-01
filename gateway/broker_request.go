@@ -7,15 +7,15 @@ import (
 	"io"
 )
 
-type modelObject map[string]json.RawMessage
+type brokerObject map[string]json.RawMessage
 
-func (o *modelObject) UnmarshalJSON(data []byte) error {
-	invalid := errors.New("invalid model object")
+func (o *brokerObject) UnmarshalJSON(data []byte) error {
+	invalid := errors.New("invalid broker object")
 	d := json.NewDecoder(bytes.NewReader(data))
 	if start, err := d.Token(); err != nil || start != json.Delim('{') {
 		return invalid
 	}
-	fields := make(modelObject)
+	fields := make(brokerObject)
 	for d.More() {
 		token, err := d.Token()
 		key, ok := token.(string)
@@ -32,14 +32,14 @@ func (o *modelObject) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (o modelObject) text(key string) string {
+func (o brokerObject) text(key string) string {
 	var text string
 	json.Unmarshal(o[key], &text)
 	return text
 }
 
 func modelRequest(body []byte) (string, int64, bool) {
-	var fields modelObject
+	var fields brokerObject
 	if json.Unmarshal(body, &fields) != nil {
 		return "", 0, false
 	}
@@ -54,7 +54,7 @@ func modelRequest(body []byte) (string, int64, bool) {
 	}
 	model := fields.text("model")
 	var maxTokens int64
-	var messages, tools []modelObject
+	var messages, tools []brokerObject
 	if model == "" || json.Unmarshal(fields["max_tokens"], &maxTokens) != nil || maxTokens <= 0 || maxTokens > maxTokenCount ||
 		json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 ||
 		fields["tools"] != nil && json.Unmarshal(fields["tools"], &tools) != nil {
@@ -85,7 +85,7 @@ func modelContent(content json.RawMessage, toolResults bool) (int64, bool) {
 	if len(content) == 0 || content[0] == '"' {
 		return 0, true
 	}
-	var blocks []modelObject
+	var blocks []brokerObject
 	if json.Unmarshal(content, &blocks) != nil {
 		return 0, false
 	}
@@ -94,7 +94,7 @@ func modelContent(content json.RawMessage, toolResults bool) (int64, bool) {
 		switch block.text("type") {
 		case "text", "thinking", "redacted_thinking", "tool_use":
 		case "image":
-			var source modelObject
+			var source brokerObject
 			if json.Unmarshal(block["source"], &source) != nil || source.text("type") != "base64" {
 				return 0, false
 			}

@@ -224,3 +224,61 @@ For hermetic tests only, start `niwa-gateway -config PATH -test-mode` with
 The executable skips GitHub polling in this mode and refuses a configured
 broker without the fake upstream. Without `-test-mode` the override is refused
 and the model upstream is fixed to `https://api.anthropic.com`.
+
+## Forge broker (test mode)
+
+Add this optional `forge` object inside `broker` for a loopback fake GitHub:
+
+```json
+{
+  "socket": "/srv/niwa/shared/forge/github.sock",
+  "pat_file": "/run/niwa-credentials/test-agent-pat",
+  "test_upstream": "http://127.0.0.1:8081",
+  "repositories": {
+    "owner/project": {
+      "fork": "agent/project",
+      "agent_id": 123,
+      "base": "main",
+      "branches": ["niwa/s/*", "niwa/a/*/*"],
+      "operations": ["pr_update"]
+    }
+  }
+}
+```
+
+Use the gateway's private credential volume and mode `0600` or stricter for
+the test PAT. The model and forge socket directories must be disjoint; grant
+the Niwa host access to both, but **never mount the forge socket or its
+directory in a run or ACP box**. The heartbeat advertises `broker.forge_socket`
+and `broker.routes.forge.{up,key_configured,app_configured}`. App credentials
+are not supported in this slice. Start with `-test-mode`; C's publisher still
+uses its existing path.
+
+The host sends `POST /v1/forge/operations` over the forge socket with one
+`X-Niwa-Run` header. Publish a fresh [forge grant](testdata/contract/forge-grant-v1.json)
+as for model grants, with only `routes: ["forge"]`, no `model` or `limit`, and
+at most five minutes remaining. Its scope must match the repository, thread,
+operation kind and at least one of branch and head. If both are supplied,
+both must match. Static repository keys are lowercase. Branch patterns use Go
+`path.Match` (a `*` does not match `/`). The broker only PATCHes title and body
+on the open PR matching the configured agent, fork, base and reviewed head.
+
+An [operation](testdata/contract/forge-operation-v1.json) has a retry-stable,
+repository-scoped ID bound to its content. Keep `inbox/.gateway/forge-*.json`
+across restarts: intent is durable before PATCH, and outcome is durable before
+receipt publication. A replay returns the recorded outcome without another
+upstream request; a changed payload under the same ID returns `409`
+(`operation_conflict`). Pending entries are observed on an authorized retry
+or before a new write on their thread; they are never resent. Observed approved
+title and body mean `done`; observed previous text and proof the PATCH cannot
+land mean `not_done`; anything else is `outcome_unknown`. An unknown outcome
+holds new operations on the thread (`409`, `thread_held`). GitHub offers no
+conditional PR PATCH, so an edit racing between the final read and PATCH
+cannot be excluded by this check.
+
+The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
+the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,
+where `digest` is lowercase SHA-256 of `lowercase(repository) + "\n" + operation_id`.
+Give the host group read access to `forge-receipts/`; the gateway writes receipts
+as `0640` and prunes them after 30 days without a write. Receipt pruning does
+not remove ledger evidence, and a replay can restore a missing receipt.

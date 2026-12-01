@@ -149,7 +149,13 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 			return nil, err
 		}
 		g.credentials = append(g.credentials, jsonStringContents(g.broker.key))
-		if g.broker.key == token || g.containsCredential(g.broker.heartbeat()) || g.containsCredential(c.Repositories) {
+		sharedToken := g.broker.key == token
+		if g.broker.forge != nil {
+			pat := g.broker.forge.pat
+			g.credentials = append(g.credentials, jsonStringContents(pat))
+			sharedToken = sharedToken || pat == token
+		}
+		if sharedToken || g.containsCredential(g.broker.heartbeat()) || g.containsCredential(c.Repositories) {
 			g.broker.close()
 			return nil, errors.New("gateway configuration contains credential material")
 		}

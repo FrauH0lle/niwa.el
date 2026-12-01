@@ -10,6 +10,10 @@ Read [README.md](README.md) for configuration, the inbox contract, and recovery.
   fixtures and the tests on both sides.
 - Preserve publication before ledger commit, and ledger commit before scan
   checkpoint advancement. Exercise recovery through real inbox files.
+- Keep forge handlers on the host-only forge socket, separate from the model
+  socket. Persist forge intent before any write, and outcome before its
+  receipt. Reconcile pending writes by evidence, not by resending them; test
+  against a loopback fake GitHub only.
 
 ## Checks
 

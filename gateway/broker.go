@@ -30,24 +30,27 @@ const (
 )
 
 type brokerConfig struct {
-	Socket        string `json:"socket"`
-	Isolation     string `json:"isolation"`
-	ModelKeyFile  string `json:"model_key_file"`
-	MaxRunTokens  int64  `json:"max_run_tokens"`
-	HostCapTokens int64  `json:"host_cap_tokens"`
-	TestUpstream  string `json:"test_upstream"`
+	Socket        string       `json:"socket"`
+	Isolation     string       `json:"isolation"`
+	ModelKeyFile  string       `json:"model_key_file"`
+	MaxRunTokens  int64        `json:"max_run_tokens"`
+	HostCapTokens int64        `json:"host_cap_tokens"`
+	TestUpstream  string       `json:"test_upstream"`
+	Forge         *forgeConfig `json:"forge"`
 	wait          time.Duration
 }
 
 type brokerRouteStatus struct {
-	Up            bool `json:"up"`
-	KeyConfigured bool `json:"key_configured"`
+	Up            bool  `json:"up"`
+	KeyConfigured bool  `json:"key_configured"`
+	AppConfigured *bool `json:"app_configured,omitempty"`
 }
 
 type brokerHeartbeat struct {
-	Socket    string                       `json:"socket"`
-	Isolation string                       `json:"isolation"`
-	Routes    map[string]brokerRouteStatus `json:"routes"`
+	Socket      string                       `json:"socket"`
+	ForgeSocket string                       `json:"forge_socket,omitempty"`
+	Isolation   string                       `json:"isolation"`
+	Routes      map[string]brokerRouteStatus `json:"routes"`
 }
 
 type broker struct {
@@ -59,6 +62,7 @@ type broker struct {
 	wait      time.Duration
 	client    *http.Client
 	spending  brokerSpending
+	forge     *forgeBroker
 	queueMu   sync.Mutex
 	queues    map[string]*allowanceQueue
 	stop      func()
@@ -76,16 +80,18 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 		return nil, errors.New("test-mode broker requires a loopback test_upstream")
 	}
 	if c.TestUpstream != "" {
-		u, err := url.Parse(c.TestUpstream)
-		if !testMode || err != nil || u.Scheme != "http" || u.User != nil || u.Port() == "" ||
-			!net.ParseIP(u.Hostname()).IsLoopback() || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		if !testMode || !brokerLoopbackOrigin(c.TestUpstream) {
 			return nil, errors.New("broker test_upstream requires -test-mode and a loopback HTTP origin")
 		}
-		upstream = u.String()
+		upstream = c.TestUpstream
 	}
 	grants := filepath.Join(filepath.Dir(inbox), "grants")
 	status := filepath.Join(filepath.Dir(inbox), "grants-status")
-	key, err := readModelKey(c.ModelKeyFile, inbox, grants, status, filepath.Dir(c.Socket))
+	shared := []string{inbox, grants, status, filepath.Dir(c.Socket)}
+	if c.Forge != nil {
+		shared = append(shared, filepath.Dir(c.Forge.Socket), filepath.Join(filepath.Dir(inbox), "forge-receipts"))
+	}
+	key, err := readBrokerCredential(c.ModelKeyFile, "model key", shared...)
 	if err != nil {
 		return nil, err
 	}
@@ -122,18 +128,28 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 		lock.Close()
 		return nil, err
 	}
-	listener, err := listenModelSocket(c.Socket)
+	listener, err := listenBrokerSocket(c.Socket)
 	if err != nil {
 		lock.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	server := &http.Server{Handler: b, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
-		MaxHeaderBytes: 16 << 10, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0),
-		BaseContext: func(net.Listener) context.Context { return ctx }}
+	server := brokerServer(ctx, b)
+	stopForge := func() {}
+	if c.Forge != nil {
+		var err error
+		b.forge, stopForge, err = openForge(ctx, b, inbox, testMode, shared)
+		if err != nil {
+			cancel()
+			listener.Close()
+			lock.Close()
+			return nil, err
+		}
+	}
 	b.stop = func() {
 		cancel()
 		listener.Close()
+		stopForge()
 		server.Shutdown(context.Background())
 		transport.CloseIdleConnections()
 		lock.Close()
@@ -142,20 +158,32 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	return b, nil
 }
 
-func readModelKey(path string, shared ...string) (string, error) {
+func brokerServer(ctx context.Context, handler http.Handler) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
+		MaxHeaderBytes: 16 << 10, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0),
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+}
+
+func brokerLoopbackOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	return err == nil && u.String() == origin && u.Scheme == "http" && u.User == nil && u.Port() != "" &&
+		net.ParseIP(u.Hostname()).IsLoopback() && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
+func readBrokerCredential(path, label string, shared ...string) (string, error) {
 	keyPath, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", errors.New("cannot resolve broker model key file")
+		return "", fmt.Errorf("cannot resolve broker %s file", label)
 	}
 	for _, dir := range shared {
 		resolved, err := resolveInbox(dir)
 		if err != nil || pathInside(resolved, keyPath) || pathInside(dir, path) {
-			return "", errors.New("keep the model key outside shared broker directories")
+			return "", fmt.Errorf("keep the %s outside shared broker directories", label)
 		}
 	}
 	key, err := readToken(keyPath)
 	if err != nil {
-		return "", errors.New("model key file must contain a key, be regular and have mode 0600 or stricter")
+		return "", fmt.Errorf("%s file must contain a key, be regular and have mode 0600 or stricter", label)
 	}
 	return key, nil
 }
@@ -166,7 +194,7 @@ func brokerOwnedDir(path string, forbidden os.FileMode) bool {
 		info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
-func listenModelSocket(path string) (*net.UnixListener, error) {
+func listenBrokerSocket(path string) (*net.UnixListener, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return nil, errors.New("broker socket path exists and is not a socket")
@@ -198,8 +226,14 @@ func (b *broker) close() { b.closeOnce.Do(b.stop) }
 func (b *broker) heartbeat() *brokerHeartbeat {
 	b.spending.mu.Lock()
 	defer b.spending.mu.Unlock()
-	return &brokerHeartbeat{Socket: b.config.Socket, Isolation: b.config.Isolation,
+	status := &brokerHeartbeat{Socket: b.config.Socket, Isolation: b.config.Isolation,
 		Routes: map[string]brokerRouteStatus{"model": {Up: !b.spending.failed, KeyConfigured: true}}}
+	if b.forge != nil {
+		status.ForgeSocket = b.config.Forge.Socket
+		appConfigured := false
+		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: true, AppConfigured: &appConfigured}
+	}
+	return status
 }
 
 type runGrant struct {
@@ -216,9 +250,7 @@ var allowanceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 func (b *broker) grant(nonce string) (runGrant, bool) {
 	var g runGrant
-	path := filepath.Join(b.grants, fmt.Sprintf("%x.json", sha256.Sum256([]byte(nonce))))
-	if nonce == "" || len(nonce) > 1024 || readBrokerJSON(path, &g) != nil ||
-		g.Schema != schema || g.SessionID == "" || !allowanceName.MatchString(g.Allowance) || !g.ExpiresAt.After(b.now()) {
+	if !b.readGrant(nonce, &g) || !g.live(b.now()) {
 		return g, false
 	}
 	for _, route := range g.Routes {
@@ -227,6 +259,14 @@ func (b *broker) grant(nonce string) (runGrant, bool) {
 		}
 	}
 	return g, false
+}
+
+func (b *broker) readGrant(nonce string, out any) bool {
+	return nonce != "" && len(nonce) <= 1024 && readBrokerJSON(filepath.Join(b.grants, fmt.Sprintf("%x.json", sha256.Sum256([]byte(nonce)))), out) == nil
+}
+
+func (g runGrant) live(now time.Time) bool {
+	return g.Schema == schema && g.SessionID != "" && allowanceName.MatchString(g.Allowance) && g.ExpiresAt.After(now)
 }
 
 func readBrokerJSON(path string, out any) error {

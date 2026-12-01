@@ -1,0 +1,207 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	forgePrepared = "prepared"
+	forgeSent     = "may_have_sent"
+	forgeRejected = "rejected"
+	forgeDone     = "done"
+	forgeNotDone  = "not_done"
+	forgeUnknown  = "outcome_unknown"
+)
+
+type forgeEntry struct {
+	Operation   forgeOperation `json:"operation"`
+	Fingerprint string         `json:"fingerprint"`
+	State       string         `json:"state"`
+}
+
+type forgeReceipt struct {
+	Schema     int    `json:"schema"`
+	ID         string `json:"operation_id"`
+	Kind       string `json:"kind"`
+	Repository string `json:"repository"`
+	Thread     string `json:"thread"`
+	Outcome    string `json:"outcome"`
+}
+
+func forgeDigest(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
+func (o forgeOperation) receiptName() string {
+	return forgeDigest(o.Repository+"\n"+o.ID) + ".json"
+}
+
+func forgeLedgerPrefix(repo string) string { return "forge-" + forgeDigest(repo) + "-" }
+func (o forgeOperation) ledgerName() string {
+	return forgeLedgerPrefix(o.Repository) + o.receiptName()
+}
+
+func (e forgeEntry) final() bool {
+	return e.State == forgeDone || e.State == forgeNotDone || e.State == forgeUnknown
+}
+
+func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
+	if err := readBrokerJSONLimit(filepath.Join(f.ledger, name), 2*forgeLimit, e); err != nil {
+		return err
+	}
+	content, _ := json.Marshal(e.Operation)
+	if !e.Operation.valid() || e.Operation.ledgerName() != name || e.Fingerprint != forgeDigest(string(content)) ||
+		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected) {
+		return errors.New("invalid forge ledger entry")
+	}
+	return nil
+}
+
+func (f *forgeBroker) save(e forgeEntry) error {
+	return writeJSON(f.ledger, filepath.Join(f.ledger, e.Operation.ledgerName()), e)
+}
+
+func (f *forgeBroker) writeReceipt(e forgeEntry) (forgeReceipt, error) {
+	o := e.Operation
+	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Repository: o.Repository, Thread: o.Thread, Outcome: e.State}
+	return r, writeJSONMode(f.receipts, filepath.Join(f.receipts, o.receiptName()), r, 0640)
+}
+
+func (f *forgeBroker) finish(e forgeEntry, observed string) (forgeReceipt, error) {
+	knownNotSent := e.State == forgePrepared || e.State == forgeRejected
+	e.State = forgeUnknown
+	if observed == forgeDone || (observed == forgeNotDone && knownNotSent) {
+		e.State = observed
+	}
+	if err := f.save(e); err != nil {
+		return forgeReceipt{}, err
+	}
+	return f.writeReceipt(e)
+}
+
+func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held bool, err error) {
+	// shortcut: scan this repository's ledger; index pending threads when retention makes scans costly.
+	entries, err := os.ReadDir(f.ledger)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), forgeLedgerPrefix(o.Repository)) {
+			continue
+		}
+		var prior forgeEntry
+		if err := f.readEntry(entry.Name(), &prior); err != nil {
+			return false, err
+		}
+		if prior.Operation.Thread != o.Thread {
+			continue
+		}
+		if !prior.final() {
+			if !f.permits(prior.Operation) {
+				return true, nil
+			}
+			r, err := f.finish(prior, f.observe(ctx, prior.Operation))
+			if err != nil {
+				return false, err
+			}
+			prior.State = r.Outcome
+		}
+		held = held || prior.State == forgeUnknown
+	}
+	return held, nil
+}
+
+func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte) (forgeReceipt, string) {
+	unavailable := "forge_unavailable"
+	result := func(receipt forgeReceipt, err error) (forgeReceipt, string) {
+		if err != nil {
+			return forgeReceipt{}, unavailable
+		}
+		return receipt, ""
+	}
+	fingerprint := forgeDigest(string(content))
+	var entry forgeEntry
+	switch err := f.readEntry(o.ledgerName(), &entry); {
+	case err == nil:
+		if entry.Fingerprint != fingerprint {
+			return forgeReceipt{}, "operation_conflict"
+		}
+		if entry.final() {
+			return result(f.writeReceipt(entry))
+		}
+		return result(f.finish(entry, f.observe(context.WithoutCancel(ctx), o)))
+	case !errors.Is(err, os.ErrNotExist):
+		return forgeReceipt{}, unavailable
+	}
+	held, err := f.clearPending(context.WithoutCancel(ctx), o)
+	if err != nil {
+		return forgeReceipt{}, unavailable
+	}
+	if held {
+		return forgeReceipt{}, "thread_held"
+	}
+	if ctx.Err() != nil || !f.allows(nonce, o) {
+		return forgeReceipt{}, "permission_error"
+	}
+	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgePrepared}
+	if f.save(entry) != nil {
+		return forgeReceipt{}, unavailable
+	}
+	observation := f.observe(context.WithoutCancel(ctx), o)
+	if observation != forgeNotDone {
+		return result(f.finish(entry, observation))
+	}
+	// shortcut: GitHub's PR PATCH has no compare-and-swap; recheck before sending until it supports one.
+	entry.State = forgeSent
+	if f.save(entry) != nil {
+		return forgeReceipt{}, unavailable
+	}
+	if ctx.Err() != nil || !f.allows(nonce, o) {
+		entry.State = forgePrepared
+		if _, err := f.finish(entry, observation); err != nil {
+			return forgeReceipt{}, unavailable
+		}
+		return forgeReceipt{}, "permission_error"
+	}
+	settle := context.WithoutCancel(ctx)
+	payload, _ := json.Marshal(o.Approved)
+	if response, err := f.upstream(settle, o, http.MethodPatch, payload); err == nil {
+		response.Body.Close()
+		switch response.StatusCode {
+		case 400, 401, 403, 404, 422:
+			entry.State = forgeRejected
+			if f.save(entry) != nil {
+				return forgeReceipt{}, unavailable
+			}
+		}
+	}
+	return result(f.finish(entry, f.observe(settle, o)))
+}
+
+func (f *forgeBroker) prune() {
+	if !f.mu.TryLock() {
+		return
+	}
+	defer f.mu.Unlock()
+	now := f.broker.now()
+	if now.Before(f.nextPrune) {
+		return
+	}
+	f.nextPrune = now.Add(hostWindow / 24)
+	entries, err := os.ReadDir(f.receipts)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if digest, ok := strings.CutSuffix(entry.Name(), ".json"); ok && validDigest(digest) {
+			if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && !info.ModTime().Add(statusLifetime).After(now) {
+				os.Remove(filepath.Join(f.receipts, entry.Name()))
+			}
+		}
+	}
+}

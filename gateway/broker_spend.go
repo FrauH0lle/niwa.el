@@ -153,6 +153,9 @@ func (s *brokerSpending) cleanStatuses(now time.Time, recover bool) error {
 }
 
 func (b *broker) prune() {
+	if b.forge != nil {
+		b.forge.prune()
+	}
 	s := &b.spending
 	s.mu.Lock()
 	defer s.mu.Unlock()

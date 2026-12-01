@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "operation_id": "e01-pr-update",
+  "kind": "pr_update",
+  "repository": "owner/project",
+  "thread": "github:owner/project/issue/12",
+  "outcome": "done"
+}
