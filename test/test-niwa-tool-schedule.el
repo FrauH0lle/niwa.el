@@ -7,6 +7,11 @@
 ;;; Code:
 
 (require 'niwa)
+(require 'gptel-openai-oauth)
+(require 'niwa-claude-code-backend)
+(require 'niwa-dispatcher-support)
+(require 'niwa-notice-store)
+(require 'niwa-sandbox)
 (require 'niwa-schedule)
 (require 'niwa-tool-schedule)
 (require 'niwa-tools)
@@ -355,22 +360,53 @@ presets are registered.  `workspace' is the session's workspace."
   `(niwa-tool-schedule-test--with-request
      (let ((niwa-preset--registry niwa-preset--registry)
            (gptel--known-presets gptel--known-presets)
+           (niwa-dispatcher-backend "ws-models")
            (workspace (niwa-session-workspace session)))
        (niwa-tools-register)
        (niwa--define-presets)
+       (niwa-define-preset ws-report :tools ((:tool "Read")))
        (put 'ws-main :reasoning-effort '(member low high))
        (gptel-make-openai "ws-models" :key "test" :models '(ws-main ws-cheap))
        (setq-local gptel-backend (gptel-get-backend "ws-models")
                    gptel-model 'ws-main
                    gptel-reasoning-effort 'low)
        (unwind-protect
-           (niwa-pq-test--answering (,steps :here t)
-             ,@body)
+           (cl-letf (((symbol-function 'niwa-sandbox-read-restriction-probe)
+                      (lambda (_workdir) '(:available t))))
+             (niwa-pq-test--answering (,steps :here t)
+               ,@body))
          (setq niwa-schedule--workspaces nil)))))
 
 (defun niwa-tool-schedule-test--card-texts ()
   "Return the texts of the cards answered so far, oldest first."
   (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
+
+(defun niwa-tool-schedule-test--create-event (&optional preset model)
+  "Propose an event assignment with PRESET and MODEL."
+  (niwa-tool-schedule-test--call
+   (format "(Schedule :action \"create\" :target \"workspace\" :preset %S%s :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]))"
+           (or preset "ws-report") (if model (format " :model %S" model) ""))))
+
+(ert-deftest niwa-tool-schedule-dispatcher-backend-setting ()
+  (let ((gptel--known-backends nil)
+        (niwa-dispatcher-backend nil))
+    (gptel-make-openai "keyed" :key (lambda () "host-api-key"))
+    (gptel-make-openai "missing-key" :key nil)
+    (gptel-make-openai "broken-key" :key (lambda () (error "Key-source-secret")))
+    (gptel-make-openai-oauth "login")
+    (setopt niwa-dispatcher-backend "keyed")
+    (dolist (case '(("unknown" . "registered API-key backend")
+                    ("missing-key" . "key does not resolve")
+                    ("broken-key" . "key does not resolve")
+                    ("login" . "subscription login")))
+      (let ((reason (error-message-string
+                     (should-error (setopt niwa-dispatcher-backend (car case))
+                                   :type 'user-error))))
+        (should (string-search (cdr case) reason))
+        (should-not (string-search "Key-source-secret" reason)))
+      (should (equal "keyed" niwa-dispatcher-backend)))
+    (setopt niwa-dispatcher-backend nil)
+    (should-not niwa-dispatcher-backend)))
 
 (niwa-deftest niwa-tool-schedule--handle/workspace ()
   ,test
@@ -378,7 +414,7 @@ presets are registered.  `workspace' is the session's workspace."
   :doc "the owner sees the event mandate on the approval card and the stored assignment in the list"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (let* ((created (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :note \"Report blockers.\" :expires \"2h\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\" \"pr_updated\" \"check_failed\" \"comment\"] :senders [\"dependabot\" \"1234\"] :handle \"@agent\"))"))
+                     "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Report blockers.\" :expires \"2h\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\" \"pr_updated\" \"check_failed\" \"comment\"] :senders [\"dependabot\" \"1234\"] :handle \"@agent\"))"))
            (entry (car (niwa-workspace-schedule-list workspace)))
            (card (car (niwa-tool-schedule-test--card-texts))))
       (ert-info ((format "%S" created)) (should (eq 'success (plist-get created :status))))
@@ -390,7 +426,7 @@ presets are registered.  `workspace' is the session's workspace."
                      (plist-get entry :event)))
       (dolist (text '("Event" "github" "octo/project" "PR opened" "PR updated"
                       "Check failed" "Conversation comment" "dependabot" "1234"
-                      "@agent" "report" "Report blockers." "niwa-implement"
+                      "@agent" "report" "Report blockers." "ws-report"
                       "ws-models:ws-main" "low" "ask" "Expires"))
         (ert-info (text) (should (string-search text card))))
       (should-not (string-search "Next run" card))
@@ -428,6 +464,83 @@ presets are registered.  `workspace' is the session's workspace."
       (should-not niwa-pq-test--driven)
       (should-not (niwa-workspace-schedule-list workspace))))
 
+  :doc "a discoverable WebFetch blocks event approval but not a timed schedule"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (niwa-define-preset ws-web-base :tools ((:discoverable (:tool "WebFetch"))))
+    (niwa-define-preset ws-web :parents (ws-web-base))
+    (let ((result (niwa-tool-schedule-test--create-event "ws-web")))
+      (should (eq 'error (plist-get result :status)))
+      (should (string-search "WebFetch" (plist-get result :result)))
+      (should-not niwa-pq-test--driven)
+      (should-not (niwa-workspace-schedule-list workspace)))
+    (let ((result (niwa-tool-schedule-test--call
+                   "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-web\" :name \"Timed\" :note \"Report.\" :when \"every 1d\")")))
+      (should (eq 'success (plist-get result :status)))
+      (should (= 1 (length niwa-pq-test--driven)))))
+
+  :doc "event cards distinguish the engine, sandbox, preset and dispatcher backend failures"
+  (niwa-tool-schedule-test--with-workspace-card nil
+    (niwa-claude-code-register)
+    (gptel-make-openai-oauth "login" :models '(ws-login))
+    (gptel-make-openai "other" :key "test" :models '(ws-other))
+    (let ((check (lambda (result reason)
+                   (should (eq 'error (plist-get result :status)))
+                   (should (string-search reason (plist-get result :result))))))
+      (funcall check (niwa-tool-schedule-test--create-event nil "Claude Code:sonnet") "ACP cannot enforce")
+      (funcall check (niwa-tool-schedule-test--create-event nil "other:ws-other") "not on the dispatcher backend")
+      (let ((niwa-dispatcher-backend "login"))
+        (funcall check (niwa-tool-schedule-test--create-event nil "login:ws-login") "subscription login"))
+      (let ((niwa-dispatcher-backend nil))
+        (funcall check (niwa-tool-schedule-test--create-event) "set niwa-dispatcher-backend"))
+      (let ((niwa-preset-extra-tool-specs '((ws-report (:tool ("niwa-web" "WebSearch"))))))
+        (funcall check (niwa-tool-schedule-test--create-event) "niwa-web/WebSearch without a read-policy mapping"))
+      (niwa-tool--register-wrap
+       :source (gptel-make-tool :function #'ignore :name "Probe"
+                                :category "mcp-test" :description "Unsupported probe")
+       :category-override "mcp-test")
+      (let ((niwa-preset-extra-tool-specs '((ws-report (:tool ("mcp-test" "Probe"))))))
+        (funcall check (niwa-tool-schedule-test--create-event) "mcp-test/Probe without a read-policy mapping"))
+      (cl-letf (((symbol-function 'niwa-sandbox-read-restriction-probe)
+                 (lambda (workdir)
+                   (should (equal (directory-file-name workdir) root))
+                   '(:available nil :reason "bubblewrap missing"))))
+        (funcall check (niwa-tool-schedule-test--create-event) "bubblewrap missing"))
+      (should-not niwa-pq-test--driven)
+      (should-not (niwa-workspace-schedule-list workspace))))
+
+  :doc "a launch rechecks the approved backend and pauses once across threads"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let* ((state (make-temp-file "niwa-schedule-notice-state-" t))
+           (niwa-dispatcher-inbox-directory (file-name-concat state "inbox"))
+           (process-environment (copy-sequence process-environment))
+           (thread "github:octo/project:1"))
+      (unwind-protect
+          (progn
+            (setenv "XDG_STATE_HOME" state)
+            (should (eq 'success (plist-get (niwa-tool-schedule-test--create-event) :status)))
+            (let* ((entry (car (niwa-workspace-schedule-list workspace)))
+                   (id (plist-get entry :id))
+                   (backend (gptel-get-backend "ws-models")))
+              (niwa-dispatcher-update-record thread
+                                             (lambda (_) (list :version 1 :thread thread :state 'open)))
+              (should (niwa-dispatcher-check-launch workspace thread entry))
+              (setf (gptel-backend-key backend) nil)
+              (should-not (niwa-dispatcher-check-launch workspace thread entry))
+              (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status)))
+              (let* ((notices (niwa-notice-store-list root))
+                     (notice (car notices))
+                     (causes (plist-get notice :causes))
+                     (key (plist-get (car causes) :key)))
+                (should (= 1 (length notices) (length causes)))
+                (should (string-search "key does not resolve" (plist-get (car causes) :text)))
+                (should (equal key (cdr (assoc (cons root id)
+                                               (plist-get (niwa-dispatcher-read-record thread)
+                                                          :support-pauses)))))
+                (niwa-notice-store-mark-seen root (plist-get notice :id))
+                (should-not (niwa-dispatcher-check-launch workspace "github:octo/project:2" entry))
+                (should (= 1 (length (niwa-notice-store-list root)))))))
+        (delete-directory state t))))
+
   :doc "event changes need current owner approval and refuse to overwrite a concurrent change"
   (let ((niwa-permission-reviewer 'auto)
         (niwa-workspace-schedule-owner-author-ids '(("github" . "1234")))
@@ -437,7 +550,7 @@ presets are registered.  `workspace' is the session's workspace."
           (when (= number 3) (funcall concurrent-change))
           '(allow-once))
       (let* ((created (niwa-tool-schedule-test--call
-                       "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"owner\"]))"))
+                       "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"owner\"]))"))
              (entry (car (niwa-workspace-schedule-list workspace)))
              (id (plist-get entry :id))
              (change (format "(Schedule :action \"change\" :id %S :paused :json-false :event '(:source \"github\" :repositories [\"octo/other\"] :kinds [\"pr_updated\"] :senders [\"owner\"]))" id)))

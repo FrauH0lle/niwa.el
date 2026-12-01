@@ -251,6 +251,23 @@ without a cycle check of its own."
         (setq resolved (plist-put resolved key (plist-get metadata key)))))
     resolved))
 
+(defun niwa-preset-resolve-declared-tools (name)
+  "Return call names of all active and discoverable tools declared by NAME.
+Include inherited specs and host extras.  Refuse presets without a tool
+declaration, since they can inherit tools from the ambient buffer."
+  (let ((meta (condition-case nil
+                  (niwa-preset--resolved-metadata name)
+                (error (user-error "Preset %s no longer resolves; choose a registered preset" name)))))
+    (unless (plist-member meta :tool-specs)
+      (user-error "Preset %s inherits ambient tools; declare its tools explicitly" name))
+    (let ((tools (condition-case err
+                     (niwa-tool-resolve (append (plist-get meta :tool-specs)
+                                                (alist-get name niwa-preset-extra-tool-specs)))
+                   (error (user-error "Preset %s cannot resolve its tools: %s; choose a covered preset"
+                                      name (error-message-string err))))))
+      (mapcar #'niwa-tool-call-name
+              (append (plist-get tools :active) (plist-get tools :discoverable))))))
+
 (defun niwa-preset--setting-specs (name)
   "Return inherited ordinary niwa setting specs for preset NAME."
   (let* ((metadata (or (alist-get name niwa-preset--registry)

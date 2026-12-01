@@ -103,6 +103,32 @@
 (ert-deftest niwa-tool-exec-restricted-sandbox-environment-and-reads ()
   (niwa-tool-exec-restricted-test--boundary "sandbox"))
 
+(ert-deftest niwa-tool-exec-restricted-dispatcher-key-is-host-only ()
+  (require 'niwa-dispatcher)
+  (niwa-tool-exec-restricted-test--fixture
+   (lambda (root _area ordinary restricted)
+     (let* ((key-file (file-name-concat root "provider.netrc"))
+            (auth-sources (list key-file))
+            (auth-source-do-cache nil)
+            (gptel--known-backends nil)
+            (niwa-dispatcher-backend nil)
+            (process-environment (copy-sequence process-environment))
+            (key "synthetic-provider-canary")
+            (form `(list (getenv "OPENAI_API_KEY") (file-readable-p ,key-file))))
+       (write-region (format "machine provider.test login apikey password %s\n" key)
+                     nil key-file nil 'silent)
+       (setenv "OPENAI_API_KEY" key)
+       (gptel-make-openai "key-canary" :host "provider.test"
+                          :key #'gptel-api-key-from-auth-source)
+       (setopt niwa-dispatcher-backend "key-canary")
+       (let ((niwa--session ordinary) (niwa-sandbox-mode 'off))
+         (should (string-search (format "Result:\n(%S t)" key)
+                                (niwa-tool-exec-restricted-test--eval "fresh" form))))
+       (setf (niwa-session-source-text-unattended-p restricted) t)
+       (let ((niwa--session restricted))
+         (should (string-search "Result:\n(nil nil)"
+                                (niwa-tool-exec-restricted-test--eval "fresh" form))))))))
+
 (ert-deftest niwa-tool-exec-restricted-sandbox-restarts-when-policy-changes ()
   (niwa-tool-exec-restricted-test--fixture
    (lambda (root _area _ordinary restricted)

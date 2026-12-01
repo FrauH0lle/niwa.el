@@ -1807,6 +1807,21 @@ stores one work record per thread. Pausing an assignment keeps its waiting
 entries; deleting it or letting it expire makes those entries eligible for
 matching again. Intake does not start runs.
 
+Before approving an active event assignment, the card checks that the
+workspace is local and the Linux restricted-execution probe passes. Select a
+gptel model on the API-key backend named by `niwa-dispatcher-backend`; ACP and
+OpenAI subscription-login backends are not supported. Register the backend
+before setting the option with Customize or `setopt`. Its key must resolve
+in host Emacs; keep key files in host auth-source or another path denied to
+restricted runs.
+
+Use a preset that declares only tools covered by the read policy, including
+discoverable tools and host extras. WebFetch, WebSearch and unmapped MCP tools
+are refused, not dropped from the preset. The launch check applies the same
+requirements without prompting: if support is lost, it pauses the assignment
+and stores one notice with the reason. None of these checks apply to timed
+schedules.
+
 A closed thread with nothing running or waiting ends its work record. An idle
 record also ends after 30 days without a new entry. Ended records drop event
 bodies but retain their entry IDs for at least seven days so a replay does not

@@ -12,6 +12,10 @@
 (require 'subr-x)
 (require 'time-date)
 
+;; `niwa-dispatcher-support'
+(declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
+(autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
+
 ;; `niwa-notice-actions'
 (declare-function niwa-notice-register-action "niwa-notice-actions" (action function))
 
@@ -94,6 +98,17 @@ Work records live in a directory named dispatcher beside the inbox.
 Use Customize or `setopt' to change this after startup."
   :type '(choice (const :tag "Disabled" nil) directory)
   :set #'niwa-dispatcher--set-inbox
+  :group 'niwa)
+
+(defcustom niwa-dispatcher-backend nil
+  "Name of the host's gptel API-key backend for event assignments.
+Nil disables event approval and launch.  Register the backend first, then
+set this with Customize or `setopt'.  Subscription logins are not supported.
+Keep the key in host auth-source or another path hidden from restricted runs."
+  :type '(choice (const :tag "Not configured" nil) string)
+  :set (lambda (symbol value)
+         (when value (niwa-dispatcher-validate-backend value))
+         (set-default symbol value))
   :group 'niwa)
 
 (defcustom niwa-dispatcher-suggestion-workspaces nil

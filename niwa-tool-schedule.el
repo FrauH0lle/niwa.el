@@ -16,6 +16,11 @@
 (require 'niwa-tool-registry)
 (require 'niwa-workspace-schedule)
 
+;; `niwa-dispatcher-support'
+(declare-function niwa-dispatcher-require-assignment-support "niwa-dispatcher-support"
+                  (workdir schedule))
+(autoload 'niwa-dispatcher-require-assignment-support "niwa-dispatcher-support")
+
 ;; `niwa-models'
 (declare-function niwa-model--provider-label "niwa-models" (provider))
 (declare-function niwa-model-parse-effort "niwa-models" (value))
@@ -180,6 +185,8 @@ tool result once the person answers; nothing is stored unless approved."
       (unless (and previous (plist-get entry :event))
         (user-error "Paused is only for changing an event schedule"))
       (setf (plist-get entry :status) (if (niwa-tool-truthy-p paused) 'paused 'active)))
+    (when (plist-get entry :event)
+      (niwa-dispatcher-require-assignment-support (niwa-workspace-root workspace) entry))
     ;; The store admits it again on approval; this spares the person a card
     ;; that could only fail.
     (when (and (niwa-workspace-schedule--holds-slot-p entry)
@@ -201,6 +208,9 @@ tool result once the person answers; nothing is stored unless approved."
                                                  (format ": %s" (cdr outcome))
                                                "."))
                              :status 'error)
+                     (when (plist-get entry :event)
+                       (niwa-dispatcher-require-assignment-support
+                        (niwa-workspace-root workspace) entry))
                      (niwa-tool-schedule--result
                       (if previous :changed :created)
                       (niwa-tool-schedule--workspace-json
