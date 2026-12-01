@@ -165,7 +165,9 @@
                 (make-directory (file-name-concat area directory)))
               (with-temp-file (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")
                 (insert (json-serialize
-                         `((broker . ((socket . ,(file-name-concat area "model.sock"))
+                         `((poll_interval . "30s")
+                           (broker . ((socket . ,(file-name-concat area "model.sock"))
+                                      (isolation . "container")
                                       (routes . ((model . ((up . t) (key_configured . t)))))))))))
               (with-current-buffer data-buf
                 (setq-local niwa--session session)

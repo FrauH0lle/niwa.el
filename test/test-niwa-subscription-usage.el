@@ -151,20 +151,23 @@
 (niwa-deftest niwa-subscription-usage-refresh/broker ()
   (save-window-excursion
     (niwa-view-test--with-buffers
-      (let ((root (niwa-session--create :save-path niwa-user-dir))
+      (let ((root (niwa-session--create :session-id "quota-fixture" :source-text-p t))
             (niwa-model-grant--budget (make-hash-table :test #'eq))
-            report)
-        (make-directory (niwa-read-restriction-acp-state root))
+            report status)
         (with-current-buffer data-buf
           (setq-local niwa--session (niwa-session--create :audit-session root)
                       gptel-backend (gptel--make-openai-oauth :name "Owner Codex")))
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-subscription-usage-provider-backends)
-                       (lambda () (ert-fail "Inspected the owner's backends"))))
+                       (lambda () (ert-fail "Inspected the owner's backends")))
+                      ((symbol-function 'niwa-model-grant-status)
+                       (lambda (id) (should (equal id "quota-fixture")) status)))
               (setq report (with-current-buffer view-buf (niwa-subscription-usage-show)))
               (with-current-buffer report
-                (should (string-search "Model budget: status unavailable" (buffer-string)))
-                (puthash root "Model budget: 12 of 100 weighted tokens" niwa-model-grant--budget)
+                (should (string-search "Account-wide quota is unavailable" (buffer-string)))
+                (should-not (string-search "Broker allowance" (buffer-string)))
+                (setf (niwa-session-acp-broker-model root) "claude-sonnet-4-6"
+                      status '(:state active :limit 100 :spent 12))
                 (call-interactively (key-binding "g"))
                 (should (string-search "Model budget: 12 of 100 weighted tokens" (buffer-string)))
                 (should-not (string-search "Owner Codex" (buffer-string)))))

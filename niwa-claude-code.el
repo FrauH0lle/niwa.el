@@ -21,11 +21,6 @@
 (require 'niwa-claude-code-maintenance)
 (require 'niwa-structs)
 
-(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
-(declare-function niwa-claude-code-isolation-prepare "niwa-claude-code-isolation"
-                  (root model commands mcp hook-command slot route self-test))
-(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
-
 ;; `gptel'
 (defvar gptel-reasoning-effort)
 
@@ -67,6 +62,16 @@
 (autoload 'niwa-claude-code-context-prepare "niwa-claude-code-context")
 (autoload 'niwa-claude-code-context-restore "niwa-claude-code-context")
 
+;; `niwa-claude-code-isolation'
+(declare-function niwa-claude-code-isolation-prepare "niwa-claude-code-isolation"
+                  (root origin model commands mcp hook-command slot route self-test resume))
+(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
+(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
+
+;; `niwa-claude-code-self-test'
+(declare-function niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test" (commands))
+(autoload 'niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test")
+
 ;; `niwa-goal'
 (declare-function niwa-goal-agent-budget-notice "niwa-goal" (fsm))
 (declare-function niwa-goal-charge-agent-progress "niwa-goal" (fsm))
@@ -74,6 +79,11 @@
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-queue-turn-event "niwa-reminders" (buffer key body &optional commit))
+
+;; `niwa-session-artifacts'
+(declare-function niwa-session-artifacts-publish-sidecar-state "niwa-session-artifacts"
+                  (session root-buffer &optional token))
+(autoload 'niwa-session-artifacts-publish-sidecar-state "niwa-session-artifacts")
 
 (defun niwa-claude-code-request-text (prompt system callback &optional stream ready origin)
   "Request isolated text for PROMPT and SYSTEM via CALLBACK, optionally STREAM.
@@ -609,9 +619,6 @@ asynchronously by each launch."
                  nil)
         (user-error (error-message-string err))))))
 
-(declare-function niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test" (commands))
-(autoload 'niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test")
-
 (defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command origin slot)
   "Prepare an authenticated Claude ACP launch for SYSTEM and MCP servers.
 MODEL is the explicit Claude model name.  EFFORT is a supported effort symbol
@@ -635,6 +642,8 @@ by the self-test, which needs a short grant but cannot require a prior pass."
   (when (file-remote-p niwa-claude-code-directory)
     (user-error "Claude Code state must be on the local machine"))
   (let* ((root (and origin (niwa-claude-code-isolation-session origin)))
+         (approved (and root (niwa-session-acp-broker-model root)))
+         (root-buffer (and root (niwa-session-root-buffer root)))
          (default-directory (if root temporary-file-directory default-directory))
          (directory (expand-file-name niwa-claude-code-directory))
          (commands (or test-commands
@@ -642,7 +651,15 @@ by the self-test, which needs a short grant but cannot require a prior pass."
                               (niwa-claude-code--runtime-commands (niwa-claude-code-maintenance-state)))))
          (route (and root (or test-route (niwa-claude-code-require-tested-runtime commands))))
          (isolated (and root (niwa-claude-code-isolation-prepare
-                              root model commands mcp hook-command slot route (and test-commands t))))
+                              root origin
+                              (or approved
+                                  (and slot
+                                       (if (buffer-live-p root-buffer)
+                                           (with-current-buffer root-buffer (gptel--model-name gptel-model))
+                                         (user-error "Start the restricted root session to approve its model first")))
+                                  model)
+                              commands mcp hook-command slot route (and test-commands t)
+                              (or approved session-id))))
          (model (or (plist-get isolated :model) model))
          (mcp (if isolated (plist-get isolated :mcp) mcp))
          (hook-command (if isolated (plist-get isolated :hook-command) hook-command))
@@ -651,6 +668,14 @@ by the self-test, which needs a short grant but cannot require a prior pass."
          (process-environment (if isolated (plist-get isolated :environment)
                                 (copy-sequence process-environment)))
          (default-directory temporary-file-directory))
+    (when (and isolated (not approved) (not test-commands))
+      (setf (niwa-session-acp-broker-model root) model)
+      (when (buffer-live-p root-buffer)
+        (condition-case err
+            (niwa-session-artifacts-publish-sidecar-state root root-buffer)
+          (error
+           (setf (niwa-session-acp-broker-model root) nil)
+           (signal (car err) (cdr err))))))
     (unless isolated
       (dolist (name niwa-claude-code--api-environment) (setenv name nil))
       (setenv "CLAUDE_CODE_EXECUTABLE" cli)

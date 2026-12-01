@@ -499,6 +499,8 @@ The resulting plist is round-trippable via
     (append
      (cond ((niwa-session-source-text-unattended-p session) '(:source-text-policy unattended))
            ((niwa-session-source-text-p session) '(:source-text-policy interactive)))
+     (when-let* ((model (niwa-session-acp-broker-model session)))
+       (list :acp-broker-model model))
      (list
    :version                niwa-session-codec-format-version
    :session-id             (niwa-session-session-id session)
@@ -912,6 +914,7 @@ their hygiene filters."
                      :source-text-p    source-text-p
                      :source-text-unattended-p
                      (and source-text-p (not (eq (plist-get plist :source-text-policy) 'interactive)))
+                     :acp-broker-model (plist-get plist :acp-broker-model)
                      :plan-mode        (plist-get plist :plan-mode)
                      :preset-name      (if (eq (plist-get plist :preset-name) 'niwa-note)
                                            'niwa-implement

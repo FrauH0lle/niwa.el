@@ -182,14 +182,15 @@ An unreadable or malformed record is not evidence that legacy launch is safe."
 Record the result on this host and return the passing record, or signal a
 refusal with a remedy.  Never use the owner login or conversation text."
   (interactive)
-  (let* ((route (niwa-model-grant-require-ready))
-         (commands (niwa-claude-code-self-test-runtime-commands))
-         (record (niwa-claude-code--wait
-                  (lambda (ready failure)
-                    (niwa-claude-code-self-test--start commands route ready failure)))))
-    (when (called-interactively-p 'interactive)
-      (message "Niwa restricted Claude self-test passed"))
-    record))
+  (niwa-with-diagnostic-errors 'global
+    (let* ((route (niwa-model-grant-require-ready))
+           (commands (niwa-claude-code-self-test-runtime-commands))
+           (record (niwa-claude-code--wait
+                    (lambda (ready failure)
+                      (niwa-claude-code-self-test--start commands route ready failure)))))
+      (when (called-interactively-p 'interactive)
+        (message "Niwa restricted Claude self-test passed"))
+      record)))
 
 (defun niwa-claude-code-self-test-after-maintenance ()
   "Test a newly checked runtime if the host has a healthy broker."
@@ -199,7 +200,7 @@ refusal with a remedy.  Never use the owner login or conversation text."
               (commands (niwa-claude-code-self-test-runtime-commands)))
           (unless (niwa-claude-code-self-test--matches-p (niwa-claude-code-self-test--read) commands route)
             (niwa-claude-code-self-test--start
-             commands route #'ignore (lambda (reason) (message "Niwa: %s" reason)))))
+             commands route #'ignore (lambda (reason) (niwa-diagnostic-warning 'global 'niwa reason)))))
       (error nil))))
 
 (provide 'niwa-claude-code-self-test)

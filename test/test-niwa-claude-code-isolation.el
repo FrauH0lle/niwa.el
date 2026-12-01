@@ -11,6 +11,7 @@
 (require 'niwa-acp-turn)
 (require 'niwa-chat)
 (require 'niwa-claude-code)
+(require 'niwa-claude-code-maintenance)
 (require 'niwa-claude-code-self-test)
 (require 'niwa-dispatcher-support)
 (require 'niwa-dispatcher)
@@ -19,26 +20,11 @@
 (require 'niwa-presets)
 (require 'niwa-sandbox)
 (require 'niwa-schedule)
+(require 'niwa-session-codec)
 (require 'niwa-structs)
+(require 'niwa-tool-exec)
 (require 'niwa-tools)
-
-(ert-deftest niwa-claude-code-isolation-refuses-missing-heartbeat ()
-  (let* ((directory (make-temp-file "niwa-acp-test-" t))
-         (niwa-dispatcher-inbox-directory directory)
-         (session (niwa-session--create :session-id "test-root" :source-text-p t
-                                        :save-path directory
-                                        :workspace (niwa-workspace--create :root directory)))
-         (niwa-claude-code-directory directory))
-    (unwind-protect
-        (cl-letf (((symbol-function 'niwa-claude-code--runtime-commands)
-                   (lambda (_) (list :cli "/bin/true" :adapter "/bin/true")))
-                  ((symbol-function 'niwa-model-grant-launch)
-                   (lambda (&rest _) (ert-fail "A refusal must not open a grant"))))
-          (let ((err (should-error (niwa-claude-code-launch "Test" [] "sonnet" nil nil nil session)
-                                   :type 'user-error)))
-            (should (string-match-p "Gateway heartbeat missing, invalid or stale; start or restart the gateway"
-                                    (error-message-string err)))))
-      (delete-directory directory t))))
+(require 'niwa-workspace-identity)
 
 (defun niwa-test-claude-isolation-probe (command marker &optional directory)
   "Require COMMAND to run and print MARKER from the child, in DIRECTORY."
@@ -64,7 +50,7 @@
             (refused "heartbeat missing, invalid or stale; start or restart the gateway")
             (dolist (case '(("key_configured" :false "key not configured; configure")
                             ("up" :false "route is down; check")
-                            ("isolation" "same_user" "run the gateway in a container or as a separate user")
+                            ("isolation" "invalid" "Gateway isolation is invalid")
                             ("isolation" "separate_user" "no current self-test pass; run M-x")))
               (pcase-let* ((`(,field ,value ,reason) case)
                            (data (json-parse-string original))
@@ -79,8 +65,72 @@
         (should (string-search "without a read-policy mapping; choose a covered preset"
                                (error-message-string err)))))))
 
-(defun niwa-test-claude-isolation-with-stream (&optional check)
-  "Stream from the boxed adapter, then call CHECK with its launch and session."
+(defun niwa-test-claude-isolation-route-changed (launch)
+  "Refuse LAUNCH when the broker changes isolation without changing socket."
+  (let* ((path (file-name-concat niwa-dispatcher-inbox-directory "gateway.json"))
+         (original (with-temp-buffer (insert-file-contents path) (buffer-string)))
+         (data (json-parse-string original))
+         (broker (gethash "broker" data))
+         (grants (file-name-concat (file-name-directory niwa-dispatcher-inbox-directory) "grants"))
+         (before (directory-files grants nil "\\.json\\'"))
+         reason connection)
+    (unwind-protect
+        (progn
+          (puthash "isolation" (if (equal (gethash "isolation" broker) "container")
+                                   "same_user" "container")
+                   broker)
+          (niwa--write-file-atomically path (json-serialize data))
+          (setq connection (niwa-acp-open launch (lambda (_) (ert-fail "Adapter started"))
+                                          (lambda (message _) (setq reason message))))
+          (should (and reason (string-search "Gateway model route changed" reason)))
+          (should (equal before (directory-files grants nil "\\.json\\'"))))
+      (when connection (niwa-acp-close connection))
+      (niwa--write-file-atomically path original))))
+
+(defun niwa-test-claude-isolation-missing-state (session id)
+  "Lift SESSION, restore its sidecar, then refuse to load ID without private state."
+  (niwa-read-restriction--clear session 'owner-card)
+  (delete-directory (niwa-read-restriction-acp-state session) t)
+  (let* ((workspace (niwa-session-workspace session))
+         (sidecar (niwa-session-codec-serialize session))
+         (restored (plist-get (niwa-session-codec-deserialize sidecar workspace) :session)))
+    (setf (niwa-session-save-path restored) (niwa-session-save-path session))
+    (should-not (niwa-session-source-text-p restored))
+    (should (equal (niwa-session-acp-broker-model restored) "claude-sonnet-4-6"))
+    (cl-letf (((symbol-function 'niwa-claude-code-maintenance-check)
+               (lambda () (ert-fail "Resume reached the owner login path"))))
+      (let ((err (should-error (niwa-claude-code-launch "Never sent" [] "sonnet" nil id nil restored)
+                               :type 'user-error)))
+        (should (string-search "private .claude-state directory before resuming" (error-message-string err)))))))
+
+(defun niwa-test-claude-isolation-helper (root)
+  "Verify an ACP helper's different requested model cannot change ROOT's grant."
+  (let* ((helper (niwa-session--create :session-id "emacs-helper" :audit-session root))
+         (launch (niwa-claude-code-launch "Never sent" [] "claude-opus-4-7" nil nil nil helper 'helper))
+         (grants (file-name-concat (file-name-directory niwa-dispatcher-inbox-directory) "grants"))
+         (before (directory-files grants t "\\.json\\'"))
+         connection outcome)
+    (unwind-protect
+        (progn
+          (setq connection (niwa-acp-open launch (lambda (_) (setq outcome 'ready))
+                                          (lambda (reason _) (setq outcome reason))))
+          (with-timeout (10 (ert-fail "Helper adapter did not become ready"))
+            (while (not outcome) (accept-process-output nil 0.1)))
+          (should (eq outcome 'ready))
+          (let* ((paths (directory-files grants t "\\.json\\'"))
+                 (added (cl-set-difference paths before :test #'equal))
+                 (record (progn (should (= (length added) 1))
+                                (with-temp-buffer (insert-file-contents (car added))
+                                                  (json-parse-buffer)))))
+            (should (cl-subsetp before paths :test #'equal))
+            (should (equal (gethash "allowance" record) (niwa-session-session-id root)))
+            (should (equal (gethash "session_id" record) "emacs-helper"))
+            (should (equal (gethash "model" record) "claude-sonnet-4-6"))))
+      (when connection (niwa-acp-close connection)))))
+
+(defun niwa-test-claude-isolation-with-stream (isolation &optional check)
+  "Stream from the boxed adapter with gateway ISOLATION, then call CHECK.
+CHECK receives the launch descriptor and session."
   (unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1")
     (ert-skip "run through test/restricted-acp.broker.py"))
   (let* ((directory (getenv "NIWA_TEST_ACP_WORKSPACE"))
@@ -89,9 +139,13 @@
          (niwa-claude-code-executable (getenv "NIWA_TEST_ACP_CLI"))
          (niwa-claude-code-adapter-executable (getenv "NIWA_TEST_ACP_ADAPTER"))
          (niwa-claude-code-directory directory)
-         (session (niwa-session--create :session-id "emacs-fixture" :source-text-p t
-                                        :save-path directory
-                                        :workspace (niwa-workspace--create :root directory)))
+         (session (niwa-session--create
+                   :session-id "emacs-fixture" :name "Fixture" :source-text-p t
+                   :save-path directory :authority-mode 'portable
+                   :permission-mode 'edits :sandbox-mode 'required
+                   :execution-target (niwa-execution-target-create directory)
+                   :workspace (niwa-workspace--create :root directory :type 'project
+                                                      :id (niwa-workspace-identity-ensure directory))))
          (process-environment (cons "NIWA_ACP_CANARY=do-not-inherit" process-environment))
          (prompt [((type . "text") (text . "Reply with the fixture message."))])
          (canary (file-name-concat directory "owner-config"))
@@ -101,6 +155,7 @@
     (should (niwa-claude-code-self-test-never-passed-p))
     (make-directory canary)
     (setenv "CLAUDE_CONFIG_DIR" canary)
+    (should (equal (cadr (niwa-model-grant-require-ready)) isolation))
     (should-error (niwa-claude-code-launch "Never sent" [] "claude-sonnet-4-6"
                                          nil nil nil session)
                   :type 'user-error)
@@ -138,12 +193,13 @@
               (should-not (plist-get launch :auth-expiry))
               (should-not (plist-get launch :auth-hint))
               (should-not (getenv-internal "NIWA_ACP_CANARY" (plist-get launch :environment)))
+              (niwa-test-claude-isolation-route-changed launch)
               (let ((process-environment (plist-get launch :environment)))
                 (niwa-test-claude-isolation-probe
                  (append (list (plist-get launch :command))
                          (butlast (plist-get launch :args) 2)
                          (list "bash" "-ec"
-                               "test ! -e \"$1\"; test ! -e \"$2\"; test -z \"${NIWA_ACP_CANARY+x}\"; test \"$(readlink /proc/self/ns/net)\" != \"$3\"; echo ACP_BOX_CHECKED"
+                               "test ! -e \"$1\"; test ! -e \"$2\"; test ! -e /run/niwa-acp/runtime/node_modules/unrelated-fixture/canary; test -z \"${NIWA_ACP_CANARY+x}\"; test \"$(readlink /proc/self/ns/net)\" != \"$3\"; echo ACP_BOX_CHECKED"
                                "bash" directory canary (file-symlink-p "/proc/self/ns/net")))
                  "ACP_BOX_CHECKED"))
               (setq connection
@@ -162,6 +218,7 @@
               (while (and (not outcome) (< (float-time) until)) (accept-process-output nil 0.1))
               (should (eq (plist-get outcome :status) 'success))
               (should (string-match-p "Hermetic broker reply\\." (buffer-string)))
+              (niwa-test-claude-isolation-helper session)
               (let* ((pid (process-id (niwa-acp--process connection)))
                      (environ (format "/proc/%s/environ" pid))
                      (socket (plist-get (niwa-model-grant-launch session "claude-sonnet-4-6")
@@ -178,7 +235,10 @@
                 (should (eq (plist-get prepared :state) 'confined))
                 (niwa-test-claude-isolation-probe (plist-get prepared :command)
                                                 "TOOL_BOX_CHECKED" directory))
-              (when check (funcall check launch session)))
+              (when check (funcall check launch session))
+              (let ((id (niwa-acp-session-id connection)))
+                (niwa-acp-close connection)
+                (niwa-test-claude-isolation-missing-state session id)))
           (when connection (niwa-acp-close connection)))))
     (let ((niwa-claude-code-executable "/bin/false"))
       (should-error (niwa-claude-code-restricted-self-test) :type 'user-error)
@@ -186,7 +246,7 @@
       (should-not (niwa-claude-code-self-test-never-passed-p)))))
 
 (ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
-  (niwa-test-claude-isolation-with-stream))
+  (niwa-test-claude-isolation-with-stream "same_user"))
 
 (defun niwa-test-claude-isolation-tool-egress (session acp-p)
   "Run the fixture probes in SESSION through ACP if ACP-P, otherwise gptel."
@@ -241,6 +301,7 @@
 
 (ert-deftest niwa-claude-code-isolation-no-egress ()
   (niwa-test-claude-isolation-with-stream
+   "container"
    (lambda (launch acp)
      (let* ((workspace (niwa-session-workspace acp))
             (root (niwa-workspace-root workspace))

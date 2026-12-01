@@ -50,7 +50,7 @@
 
   :doc "covers every session slot and isolates both clone policies"
   (progn
-    (should (= 110
+    (should (= 111
                (length
                 (cdr (cl-struct-slot-info 'niwa-session)))))
     (should (niwa-session-fork--assert-clone-slot-completeness))
@@ -87,6 +87,7 @@
            :resource-grants '((:path "/tmp/exact" :access read))
            :permission-mode 'edits
            :sandbox-mode 'off
+           :acp-broker-model "claude-sonnet-4-6"
            :plan-mode t
            :preset-name 'clone-preset
            :model-provider "clone:model"
@@ -187,6 +188,7 @@
     (should (= 7 (niwa-session-ownership-epoch source)))
     (dolist (candidate (list fork save-as))
       (should (= 0 (niwa-session-ownership-epoch candidate)))
+      (should (equal "claude-sonnet-4-6" (niwa-session-acp-broker-model candidate)))
       (should-not (niwa-session-checkpoint-state candidate))
       (should (eq workspace (niwa-session-workspace candidate)))
       (should (eq target (niwa-session-execution-target candidate)))

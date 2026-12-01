@@ -306,6 +306,10 @@ contain issue messages, never credentials. The optional `:source-text-policy`
 field retains the read restriction across restore: `interactive` or `unattended`.
 Absence means ordinary reads; any other present value retains the non-liftable
 restriction.
+For broker-backed Claude Code, `:acp-broker-model` retains the approved model
+and billing mode independently of read authority. Lifting the read restriction
+does not switch to subscription login. Restore the session's private
+`.claude-state` directory if it is missing when resuming.
 
 A read-restricted Claude Code session uses a scoped gateway allowance instead
 of the owner's subscription. Its adapter and CLI have no network namespace

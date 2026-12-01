@@ -12,10 +12,6 @@
 (require 'niwa-report)
 (require 'niwa-subscription-usage-provider)
 
-;; `niwa-claude-code-isolation'
-(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
-(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
-
 (defvar-local niwa-subscription-usage--buffer nil "Report owned by this data buffer.")
 (defvar-local niwa-subscription-usage--states nil "Alist of backend to retrieval state.")
 (defvar-local niwa-subscription-usage--generation 0 "Refresh generation, including cancellations.")
@@ -65,16 +61,20 @@
   "Refresh the broker allowance or quotas for configured subscription backends."
   (interactive)
   (niwa-subscription-usage--stop)
-  (when-let* ((session (niwa-cockpit-context-session niwa-cockpit--context))
-              (root (niwa-claude-code-isolation-session session)))
-    (setq niwa-subscription-usage--states nil)
-    (niwa-report-render
-     (list :title "Subscription usage" :mode #'niwa-subscription-usage-mode
-           :subtitle "Broker-billed session.  g refresh · q close"
-           :sections (list (list :id 'broker :title "Broker allowance"
-                                 :body (or (niwa-model-grant-budget-text root)
-                                           "Model budget: status unavailable")))))
-    (cl-return-from niwa-subscription-usage-refresh nil))
+  (let* ((session (niwa-cockpit-context-session niwa-cockpit--context))
+         (root (niwa-session-audit-target session))
+         (billed (niwa-model-grant-billed-root session)))
+    (when (and root (or billed (niwa-session-source-text-p root)))
+      (setq niwa-subscription-usage--states nil)
+      (niwa-report-render
+       (list :title "Subscription usage" :mode #'niwa-subscription-usage-mode
+             :subtitle "g refresh · q close"
+             :sections
+             (if billed
+                 (list (list :id 'broker :title "Broker allowance"
+                             :body (niwa-model-grant-refresh-budget billed)))
+               (list (list :id 'restricted :title "Account-wide quota is unavailable in a read-restricted session.")))))
+      (cl-return-from niwa-subscription-usage-refresh nil)))
   (let* ((data (niwa-cockpit-context-data-buffer niwa-cockpit--context))
          (backends (and data (with-current-buffer data (niwa-subscription-usage-provider-backends))))
          (model (and data (buffer-local-value 'gptel-model data)))

@@ -187,8 +187,10 @@ class RestrictedAcp(unittest.TestCase):
             self.skipTest("needs bubblewrap, Node and Go")
         cli, adapter = (os.getenv("NIWA_TEST_ACP_CLI"), os.getenv("NIWA_TEST_ACP_ADAPTER"))
         if not (cli and adapter):
-            runtime = Path(os.environ.get("NIWA_TEST_ACP_RUNTIME",
-                           "~/.emacs.d/.local/etc/niwa/claude-code/runtime.json")).expanduser()
+            runtime = os.getenv("NIWA_TEST_ACP_RUNTIME")
+            if not runtime:
+                self.skipTest("set NIWA_TEST_ACP_RUNTIME to the managed runtime.json or provide both executable paths")
+            runtime = Path(runtime).expanduser()
             if not runtime.is_file():
                 self.skipTest(f"checked runtime missing: {runtime}; install it or supply CLI and adapter paths")
             checked = json.loads(runtime.read_text())
@@ -244,18 +246,20 @@ class RestrictedAcp(unittest.TestCase):
         self.socket = d / "socket" / "model"
         self.forge = d / "forge" / "github.sock"
         upstream = f"http://127.0.0.1:{self.server.server_port}"
+        same_user = self._testMethodName == "test_niwa_stream"
         config = {"inbox": str(d / "inbox"), "poll_interval": "30s",
                   "sources": [{"name": "github", "kind": "github",
                                "repositories": ["test/fixture"], "token_file": str(d / "github-token")}],
-                  "broker": {"socket": str(self.socket), "isolation": "container",
+                  "broker": {"socket": str(self.socket), "isolation": "same_user" if same_user else "container",
                              "model_key_file": str(d / "model-key"), "max_run_tokens": 500000,
                              "host_cap_tokens": 1000000,
-                             "test_upstream": upstream,
-                             "forge": {"socket": str(self.forge), "pat_file": str(d / "forge-pat"),
-                                       "test_upstream": upstream, "repositories": {
-                                           "owner/project": {"fork": "agent/project", "agent_id": 123,
-                                                             "base": "main", "branches": ["niwa/a/*/*"],
-                                                             "operations": ["pr_update"]}}}}}
+                             "test_upstream": upstream}}
+        if not same_user:
+            config["broker"]["forge"] = {"socket": str(self.forge), "pat_file": str(d / "forge-pat"),
+                                         "test_upstream": upstream, "repositories": {
+                                             "owner/project": {"fork": "agent/project", "agent_id": 123,
+                                                               "base": "main", "branches": ["niwa/a/*/*"],
+                                                               "operations": ["pr_update"]}}}
         if self._testMethodName == "test_dispatcher_gptel_responses":
             key = d / "openai-key"
             key.touch(mode=0o600)
@@ -510,8 +514,16 @@ class RestrictedAcp(unittest.TestCase):
         eask = shutil.which("eask")
         if not eask:
             self.skipTest("needs Eask")
+        modules = next(path for path in self.adapter.parents if path.name == "node_modules")
+        runtime = self.directory / "runtime"
+        shutil.copytree(modules.parent, runtime, symlinks=True)
+        sibling = runtime / "node_modules" / "unrelated-fixture"
+        sibling.mkdir()
+        (sibling / "canary").write_text("not a locked adapter dependency")
+        self.assertTrue((sibling / "canary").is_file())
         env = dict(os.environ, NIWA_TEST_ACP_HERMETIC="1",
-                   NIWA_TEST_ACP_CLI=str(self.cli), NIWA_TEST_ACP_ADAPTER=str(self.adapter),
+                   NIWA_TEST_ACP_CLI=str(self.cli),
+                   NIWA_TEST_ACP_ADAPTER=str(runtime / self.adapter.relative_to(modules.parent)),
                    NIWA_TEST_ACP_WORKSPACE=str(workspace),
                    NIWA_TEST_ACP_INBOX=str(self.directory / "inbox"),
                    NIWA_TEST_EGRESS_PROMPT=EGRESS_PROMPT, NIWA_TEST_EGRESS_CALLS=json.dumps(EGRESS_CALLS))

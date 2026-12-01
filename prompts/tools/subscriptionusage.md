@@ -20,3 +20,5 @@ Read account-wide subscription quotas as plain data.
   "7 days"), `used_percent` and `resets`. Codex resets are ISO 8601 times;
   Claude resets are the adapter's own text. Unknown values are null.
 - Readings never include accounts, plans, credits or credentials.
+- A broker-billed session gets its current shared model allowance instead of
+  subscription quotas. Other read-restricted sessions cannot query the owner login.

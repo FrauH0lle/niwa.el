@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'json)
 (require 'subr-x)
 (require 'niwa-mcp)
 (require 'niwa-model-grant)
@@ -14,6 +15,7 @@
 (require 'niwa-sandbox)
 (require 'niwa-structs)
 
+;; `niwa-workspace-schedule'
 (declare-function niwa-workspace-schedule-active-run "niwa-workspace-schedule" ())
 
 (defconst niwa-claude-code-isolation--cwd "/run/niwa-acp/state")
@@ -22,13 +24,10 @@
 (defconst niwa-claude-code-isolation--mcp "/run/niwa-acp/mcp")
 
 (defun niwa-claude-code-isolation-session (session)
-  "Return the durable broker-billed owner of SESSION, or nil.
-Once created, the private state marks a boxed session even after a tool lift."
-  (let* ((root (niwa-session-audit-target session))
-         (state (and root (niwa-read-restriction-acp-state root))))
+  "Return SESSION's durable root if its ACP launch must use the broker."
+  (let ((root (niwa-session-audit-target session)))
     (and root (or (niwa-session-source-text-p root)
-                  (and state (not (file-remote-p state))
-                       (or (file-exists-p state) (file-symlink-p state))))
+                  (niwa-session-acp-broker-model root))
          root)))
 
 (defun niwa-claude-code-isolation-check-socket (socket)
@@ -39,11 +38,11 @@ Once created, the private state marks a boxed session even after a tool lift."
                                             :noquery t :sentinel #'ignore))
     (error (user-error "Cannot connect to the gateway model broker socket; start the gateway with a shared socket"))))
 
-(defun niwa-claude-code-isolation--system-mounts (root state)
-  "Return box system mounts with host denials, ROOT and STATE hidden."
+(defun niwa-claude-code-isolation--system-mounts (root state modules)
+  "Return box system mounts with host denials, ROOT, STATE and MODULES hidden."
   (let* ((paths '("/usr" "/bin" "/sbin" "/lib" "/lib64"
                   "/etc/ld.so.cache" "/etc/ssl/certs" "/etc/localtime"))
-         (denials (sort (delete-dups (append (list root state)
+         (denials (sort (delete-dups (append (list root state modules)
                                             (niwa-read-restriction--host-denials)))
                         (lambda (a b) (< (length a) (length b)))))
          masks)
@@ -72,8 +71,41 @@ Once created, the private state marks a boxed session even after a tool lift."
       (user-error "Restricted ACP requires the installed Node claude-agent-acp package"))
     (cons (match-string 1 entry) (match-string 2 entry))))
 
-(defun niwa-claude-code-isolation--state (session)
-  "Create and return SESSION's private state directory, refusing aliases."
+(defun niwa-claude-code-isolation--adapter-mounts (modules runtime)
+  "Mount only the packages in MODULES' dedicated npm lock under RUNTIME."
+  (let* ((prefix (file-name-directory modules))
+         (lock (condition-case nil
+                   (with-temp-buffer
+                     (insert-file-contents (file-name-concat prefix "package-lock.json") nil 0 (ash 1 20))
+                     (json-parse-buffer))
+                 (error nil)))
+         (packages (and (hash-table-p lock) (gethash "packages" lock)))
+         (root (and (hash-table-p packages) (gethash "" packages)))
+         (deps (and (hash-table-p root) (gethash "dependencies" root)))
+         (adapter "@agentclientprotocol/claude-agent-acp"))
+    (unless (and (hash-table-p deps) (= (hash-table-count deps) 1) (gethash adapter deps)
+                 (not (or (gethash "devDependencies" root) (gethash "optionalDependencies" root)
+                          (gethash "peerDependencies" root)))
+                 (gethash (concat "node_modules/" adapter) packages))
+      (user-error "Restricted ACP needs the dedicated locked adapter runtime; install it with M-x niwa-claude-code-install-adapter"))
+    (cl-loop for path in (sort (hash-table-keys packages) #'string<)
+             unless (string-empty-p path)
+             append
+             (let* ((source (file-name-concat prefix path))
+                    (target (file-name-concat runtime path))
+                    (name "\\(?:@[[:alnum:]_.-]+/\\)?[[:alnum:]_-][[:alnum:]_.-]*")
+                    (nested (file-name-concat source "node_modules")))
+               (unless (string-match-p (concat "\\`\\(?:node_modules/" name "/\\)*node_modules/" name "\\'") path)
+                 (error "Invalid restricted ACP dependency path"))
+               (when (file-directory-p source)
+                 (unless (equal (file-truename source) source)
+                   (error "Linked dependency in restricted ACP runtime"))
+                 (append (list "--ro-bind" source target)
+                         (when (file-directory-p nested)
+                           (list "--tmpfs" (file-name-concat target "node_modules")))))))))
+
+(defun niwa-claude-code-isolation--state (session resume)
+  "Return SESSION's private state directory, creating it only without RESUME."
   (let* ((state (niwa-read-restriction-acp-state session))
          (save (and state (file-name-directory state))))
     (unless (and save (not (file-remote-p save)) (file-directory-p save)
@@ -81,6 +113,8 @@ Once created, the private state marks a boxed session even after a tool lift."
                  (not (file-symlink-p state)))
       (user-error "Restricted ACP requires a saved local session with private CLI state"))
     (unless (file-directory-p state)
+      (when resume
+        (user-error "Restricted ACP CLI state is missing; restore this session's private .claude-state directory before resuming"))
       (let ((mode (default-file-modes)))
         (unwind-protect
             (progn (set-default-file-modes #o700) (make-directory state))
@@ -90,11 +124,11 @@ Once created, the private state marks a boxed session even after a tool lift."
       (user-error "Restricted ACP CLI state must be private to the Emacs user"))
     state))
 
-(defun niwa-claude-code-isolation-prepare (root model commands mcp hook-command slot route self-test)
+(defun niwa-claude-code-isolation-prepare (root origin model commands mcp hook-command slot route self-test resume)
   "Return the broker-backed ACP launch fields for ROOT with MODEL and COMMANDS.
 Map the private MCP bridge MCP and HOOK-COMMAND into the box.  SLOT identifies
-a single replaceable process.  ROUTE is the checked broker; SELF-TEST
-requests a short test grant instead of the normal run budget."
+a single replaceable process owned by ORIGIN.  ROUTE is the checked broker;
+SELF-TEST requests a short test grant.  RESUME requires existing private state."
   (let* ((workspace (niwa-workspace-root (niwa-session-workspace root)))
          (probe (niwa-sandbox-read-restriction-probe workspace))
          (bwrap (or (plist-get probe :executable)
@@ -103,15 +137,16 @@ requests a short test grant instead of the normal run budget."
          (buffer (niwa-session-root-buffer root))
          (run (when (and (buffer-live-p buffer) (fboundp 'niwa-workspace-schedule-active-run))
                 (with-current-buffer buffer (niwa-workspace-schedule-active-run))))
-         (grant (niwa-model-grant-launch
-                 root model :slot slot :self-test self-test
-                 :run-key (and (plist-get run :timed-acp) (plist-get run :schedule-id))))
+         (run-key (if (plist-get run :assignment)
+                      (vector (cdr (plist-get run :assignment)) (plist-get run :thread))
+                    (and (plist-get run :timed-acp) (plist-get run :schedule-id))))
+         (grant (niwa-model-grant-launch root model :slot slot :self-test self-test
+                                         :session-id (niwa-session-session-id origin)
+                                         :run-key run-key :checked-route route))
          (socket (plist-get grant :broker-socket)))
-    (unless (equal socket (car route))
-      (user-error "Gateway model route changed; rerun M-x niwa-claude-code-restricted-self-test"))
     (niwa-claude-code-isolation-check-socket socket)
     (pcase-let* ((`(,modules . ,entry) (niwa-claude-code-isolation--adapter (plist-get commands :adapter)))
-                 (state (niwa-claude-code-isolation--state root))
+                 (state (niwa-claude-code-isolation--state root resume))
                  (runtime niwa-claude-code-isolation--runtime)
                  (cwd niwa-claude-code-isolation--cwd)
                  (broker niwa-claude-code-isolation--broker)
@@ -150,9 +185,9 @@ requests a short test grant instead of the normal run budget."
                                            "ANTHROPIC_DEFAULT_OPUS_MODEL")))
             :args (append niwa-sandbox--restricted-namespaces
                           (niwa-claude-code-isolation--system-mounts
-                           (niwa-read-restriction--path workspace) (niwa-read-restriction--path state))
-                          (list "--ro-bind" modules sdk
-                                "--ro-bind" (file-truename (plist-get commands :cli)) cli
+                           (niwa-read-restriction--path workspace) (niwa-read-restriction--path state) modules)
+                          (niwa-claude-code-isolation--adapter-mounts modules runtime)
+                          (list "--ro-bind" (file-truename (plist-get commands :cli)) cli
                                 "--ro-bind" (file-truename (plist-get commands :node)) node
                                 "--ro-bind" (file-truename (plist-get commands :python)) python
                                 "--ro-bind" socket broker

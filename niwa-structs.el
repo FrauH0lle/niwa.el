@@ -155,6 +155,7 @@ workspace."
   sandbox-mode      ; current child-process confinement policy
   source-text-p     ; restricted read authority, set at trusted launch
   source-text-unattended-p ; unattended launches cannot lift read authority
+  acp-broker-model  ; immutable billing mode and resolved model of a broker-backed ACP run
   plan-mode         ; non-nil during a sticky Plan conversation
   preset-name       ; selected niwa preset symbol
   model-provider    ; exact "BACKEND:MODEL" session selector or nil

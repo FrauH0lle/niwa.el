@@ -16,10 +16,6 @@
 (require 'gptel-request)
 (require 'json)
 
-;; `niwa-claude-code-isolation'
-(declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
-(autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
-
 (declare-function niwa-subscription-usage-provider-readings
                   "niwa-subscription-usage-provider" (backend callback))
 (declare-function niwa-subscription-usage-provider-backends
@@ -46,10 +42,13 @@
 (cl-defun niwa-tool-usage--handle (callback _args)
   "Deliver the broker allowance or JSON subscription readings to CALLBACK.
 For provider retrieval, return (:cancel FN) to cancel pending work."
-  (when-let* ((root (and niwa--session (niwa-claude-code-isolation-session niwa--session))))
-    (funcall callback (list :result (or (niwa-model-grant-budget-text root)
-                                       "Model budget: status unavailable")))
-    (cl-return-from niwa-tool-usage--handle nil))
+  (let* ((root (niwa-session-audit-target niwa--session))
+         (billed (niwa-model-grant-billed-root niwa--session)))
+    (when (and root (or billed (niwa-session-source-text-p root)))
+      (funcall callback (list :result (if billed
+                                        (niwa-model-grant-refresh-budget billed)
+                                      "Account-wide quota is unavailable in a read-restricted session.")))
+      (cl-return-from niwa-tool-usage--handle nil)))
   (require 'niwa-subscription-usage-provider)
   (let* ((backends (niwa-subscription-usage-provider-backends))
          (entries (make-vector (length backends) nil))

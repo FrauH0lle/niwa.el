@@ -7,6 +7,7 @@
 
 (require 'json)
 (require 'niwa-acp)
+(require 'niwa-claude-code)
 (require 'niwa-model-grant)
 (require 'niwa-structs)
 (require 'helpers
@@ -42,10 +43,30 @@
            (make-directory niwa-dispatcher-inbox-directory)
            (with-temp-file (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")
              (insert (json-serialize
-                      `((broker . ((socket . ,socket)
+                      `((poll_interval . "30s")
+                        (broker . ((socket . ,socket) (isolation . "container")
                                    (routes . ((model . ((up . t) (key_configured . t)))))))))))
            ,@body)
        (delete-directory area t))))
+
+(niwa-deftest niwa-model-grant-require-ready
+  (:doc "Read the Go broker heartbeat and refuse an absent heartbeat on ACP launch")
+  (niwa-model-grant-test--with-broker
+    (let ((path (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")))
+      (copy-file (file-name-concat niwa-model-grant-test--fixtures "heartbeat-broker-v1.json") path t)
+      (should (equal (niwa-model-grant-require-ready)
+                     '("/srv/niwa/shared/model/anthropic.sock" "container")))
+      (delete-file path)
+      (setf (niwa-session-source-text-p root) t)
+      (let ((niwa-claude-code-directory area))
+        (cl-letf (((symbol-function 'niwa-claude-code--runtime-commands)
+                   (lambda (_) (list :cli "/bin/true" :adapter "/bin/true")))
+                  ((symbol-function 'niwa-model-grant-launch)
+                   (lambda (&rest _) (ert-fail "A refusal must not open a grant"))))
+          (let ((err (should-error (niwa-claude-code-launch "Test" [] "sonnet" nil nil nil root)
+                                   :type 'user-error)))
+            (should (string-search "Gateway heartbeat missing, invalid or stale; start or restart the gateway"
+                                   (error-message-string err)))))))))
 
 (niwa-deftest niwa-model-grant-launch ()
   ,test
@@ -56,11 +77,13 @@
       (unwind-protect
           (progn
             (setenv "ANTHROPIC_DEFAULT_SONNET_MODEL" "claude-pinned")
-            (cl-letf (((symbol-function 'current-time)
+            (let* ((launch (niwa-model-grant-launch
+                            root "sonnet" :session-id "2026-12-01T10-00-0123456789ab"))
+                   (heartbeat (file-name-concat niwa-dispatcher-inbox-directory "gateway.json")))
+              (set-file-times heartbeat (encode-time '(0 0 10 1 12 2026 nil nil t)))
+              (cl-letf (((symbol-function 'current-time)
                        (lambda () (encode-time '(0 0 10 1 12 2026 nil nil t)))))
-              (let* ((launch (niwa-model-grant-launch
-                              root "sonnet" :session-id "2026-12-01T10-00-0123456789ab"))
-                     (scope (funcall (plist-get launch :process-scope) #'ignore))
+              (let* ((scope (funcall (plist-get launch :process-scope) #'ignore))
                      (header "ANTHROPIC_CUSTOM_HEADERS=X-Niwa-Run: ")
                      (nonce (string-remove-prefix header (caar scope)))
                      (path (file-name-concat grants (concat (secure-hash 'sha256 nonce) ".json"))))
@@ -78,7 +101,7 @@
                   (goto-char (point-min))
                   (should-not (search-forward nonce nil t)))
                 (funcall release)
-                (should-not (file-exists-p path)))))
+                (should-not (file-exists-p path))))))
         (when release (funcall release)))))
   :doc "Publish before spawn, rotate while live, renew expiry, and revoke at close"
   (niwa-model-grant-test--with-broker
@@ -135,6 +158,31 @@
           (when second (niwa-acp-close second))
           (when third (niwa-acp-close third)))))))
 
+(niwa-deftest niwa-model-grant-replaces-orphan
+  (:doc "Revoke a predecessor across host process loss without revoking a sibling")
+  (niwa-model-grant-test--with-broker
+    (cl-labels ((scope (slot)
+                  (funcall (plist-get (niwa-model-grant-launch root "claude-pinned" :slot slot)
+                                      :process-scope)
+                           #'ignore))
+                (path (scope)
+                  (let ((nonce (string-remove-prefix "ANTHROPIC_CUSTOM_HEADERS=X-Niwa-Run: " (caar scope))))
+                    (file-name-concat grants (concat (secure-hash 'sha256 nonce) ".json")))))
+      (let* ((niwa-model-grant--live (make-hash-table :test #'equal))
+             (old (scope nil))
+             (sibling (scope 'helper)))
+        (unwind-protect
+            (let* ((niwa-model-grant--live (make-hash-table :test #'equal))
+                   (next (scope nil)))
+              (unwind-protect
+                  (progn
+                    (should (file-exists-p (path next)))
+                    (should-not (file-exists-p (path old)))
+                    (should (file-exists-p (path sibling))))
+                (funcall (cdr next))))
+          (funcall (cdr old))
+          (funcall (cdr sibling)))))))
+
 (niwa-deftest niwa-model-grant-status
   (:doc "Read the Go accounting fixture and all broker states; never report invalid records as absent")
   (niwa-model-grant-test--with-broker
@@ -142,6 +190,9 @@
            (path (file-name-concat statuses (concat allowance ".json")))
            (fixture (file-name-concat niwa-model-grant-test--fixtures "model-status-v1.json")))
       (should-not (niwa-model-grant-status allowance))
+      (rename-file statuses (concat statuses "-unavailable"))
+      (should (equal (niwa-model-grant-status allowance) '(:state unavailable)))
+      (rename-file (concat statuses "-unavailable") statuses)
       (copy-file fixture path)
       (should (equal (niwa-model-grant-status allowance)
                      '(:state limit-reached :limit 30 :spent 30.1 :in-flight nil
