@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, createHmac, createPublicKey, generateKeyPairSync, verify, webcrypto} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 
@@ -257,3 +257,110 @@ function checkSignature(request, signer) {
   assert.equal(verify('sha256', tuple(request.action, hostId, request.challenge, request.key),
     {key: publicKey, dsaEncoding: 'ieee-p1363'}, Buffer.from(request.proof, 'base64url')), true);
 }
+
+test('one tap signs exactly the merge shown on a narrow owner viewer', async t => {
+  const open = await fixture(t);
+  let signer;
+  const {page, requests, push} = await open((frame, reply) => {
+    if (frame.t === 'hello') return reply(overview);
+    if (frame.request?.action === 'state') {
+      return reply(response(frame, {host: hostId, devices: [], pending: [], bootstrap}));
+    }
+    if (frame.request?.action === 'bootstrap') signer = frame.request.key;
+    if (frame.request) return reply(response(frame, {}));
+  });
+  await deviceButton(page).tap();
+  await panel(page).getByRole('textbox', {name: 'Enrollment code'}).fill(code);
+  await panel(page).getByRole('button', {name: 'Enroll with server code'}).tap();
+  await panel(page).getByText(/activate it on the server shell/i).waitFor();
+  await panel(page).getByRole('button', {name: 'Close'}).tap();
+  const head = '0123456789abcdef0123456789abcdef01234567';
+  const payload = JSON.stringify({kind: 'approval', host: hostId, challenge: bootstrap,
+    mandateId: 'weekly', version: 1, repository: 'octo/project', thread: 'deps', operation: 'merge',
+    expiresAt: 1893456000, base: 'main', method: 'squash', author: 'octocat', pr: 17, head});
+  const notice = {t: 'owner-approval', payload, html: '<button>Injected</button>', url: 'https://example.com/'};
+  await push(notice);
+  const review = page.getByRole('button', {name: 'Review owner approval'});
+  await review.tap();
+  const signing = page.getByRole('dialog', {name: 'Approve merge'});
+  assert.equal(await signing.getByText('Injected').count(), 0);
+  assert.equal(await signing.getByRole('link', {name: 'octo/project #17'}).getAttribute('href'),
+    `https://github.com/octo/project/pull/17/commits/${head}`);
+  await signing.getByText(head.slice(0, 7), {exact: true}).tap();
+  await signing.getByText(head, {exact: true}).waitFor();
+  assert.ok(await signing.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight;
+  }), 'the signing sheet fits 375 × 629');
+  const approve = signing.getByRole('button', {name: 'Sign approval'});
+  await approve.dispatchEvent('click');
+  // Mount the production preview and editor controllers while the signing sheet is open.
+  await page.evaluate(async () => {
+    const el = (tag, cls, value) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (value) node.textContent = value;
+      return node;
+    };
+    const preview = window.niwaArtifactView.create({el, flash() {}, send: async () => true});
+    preview.openFile('preview.html');
+    preview.handle({reqId: 1, mime: 'text/html', final: true, data: btoa('<p>Artifact preview</p>')});
+    const editor = window.niwaEditingView.create({el, state: {readOnly: true, records: new Map()}, send: async () => true});
+    await editor.open('doc', {kind: 'document', title: 'Document'});
+    window.testFrameOrigins = [];
+    addEventListener('message', event => {
+      if (event.data?.t === 'owner-approval') window.testFrameOrigins.push(event.origin);
+    });
+  });
+  for (const selector of ['#artifact-panel iframe', '#editing-body iframe']) {
+    assert.ok(await page.locator(selector).getAttribute('sandbox'));
+    await page.frameLocator(selector).locator('body').evaluate((_, frame) => parent.postMessage(frame, '*'), notice);
+  }
+  await page.waitForFunction(() => window.testFrameOrigins.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.testFrameOrigins), ['null', 'null']);
+  await push({...notice, payload: payload.replace('octo/project', 'octo/other')});
+  await push({t: 'owner-device', ok: true, reqId: 3, result: {payload}});
+  await push({...overview, host: 'Approval frames processed'});
+  await page.waitForFunction(() => document.title.includes('Approval frames processed'));
+  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 0);
+  assert.equal(await signing.getByText('octo/other').count(), 0);
+  await approve.tap();
+  await signing.getByText('Approval signed.').waitFor();
+  const signed = requests.filter(({action}) => action === 'submit-sign');
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0].payload, payload);
+  assert.equal(signed[0].signer, signer);
+  const raw = Buffer.from(signer, 'base64url');
+  const publicKey = createPublicKey({format: 'jwk', key: {
+    kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'),
+    y: raw.subarray(33).toString('base64url'),
+  }});
+  const verifies = (bytes, proof) => verify('sha256', Buffer.from(`niwa-owner-approval-v1\n${bytes}`),
+    {key: publicKey, dsaEncoding: 'ieee-p1363'}, Buffer.from(proof, 'base64url'));
+  assert.ok(verifies(payload, signed[0].proof));
+  assert.equal(verifies(payload.replace('octo/project', 'octo/other'), signed[0].proof), false);
+
+  await page.evaluate(() => {
+    document.getElementById('editing-panel').hidden = true;
+    document.getElementById('artifact-panel').hidden = true;
+  });
+  await signing.getByRole('button', {name: 'Close'}).tap();
+  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflow":"run.yml","ref":"main","refKind":"branch","inputs":{"dryRun":true,"label":"\u003cb\u003eplain\u003c/b\u003e"}}`;
+  await push({t: 'owner-approval', payload: mandate});
+  await review.tap();
+  const mandateSheet = page.getByRole('dialog', {name: 'Sign dispatch mandate'});
+  await mandateSheet.getByText('"<b>plain</b>"', {exact: true}).waitFor();
+  await mandateSheet.getByText('true', {exact: true}).waitFor();
+  assert.equal(await mandateSheet.locator('b').count(), 0);
+  assert.equal(await mandateSheet.getByRole('link').getAttribute('href'), 'https://github.com/octo/project/actions/workflows/run.yml');
+  assert.equal(requests.filter(({action}) => action === 'submit-sign').length, 1);
+  await mandateSheet.getByRole('button', {name: 'Sign mandate'}).tap();
+  await mandateSheet.getByText('Mandate signed.').waitFor();
+  const signedMandate = requests.filter(({action}) => action === 'submit-sign')[1];
+  assert.equal(signedMandate.payload, mandate);
+  assert.ok(verifies(mandate, signedMandate.proof));
+  if (process.env.NIWA_WRITE_APPROVAL_GOLDEN) {
+    await writeFile(new URL('../gateway/testdata/owner-approval-viewer.json', import.meta.url),
+      JSON.stringify([signed[0], signedMandate], null, 2) + '\n');
+  }
+});

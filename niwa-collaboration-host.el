@@ -212,6 +212,7 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
                     ("request" '(:action :key))
                     ("bootstrap" '(:action :key :challenge :proof))
                     ("prepare-remove" '(:action :key :signer))
+                    ("submit-sign" '(:action :payload :signer :proof))
                     ((or "add" "remove") '(:action :key :signer :challenge :proof))))
           (action (plist-get request :action)))
       (and fields
@@ -219,14 +220,16 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
            (seq-every-p
             (lambda (field)
               (let ((value (plist-get request field)))
-                (or (eq field :action)
-                    (and (stringp value)
-                         (= (length value)
-                            (pcase field
-                              ((or :key :signer) 87)
-                              (:challenge 43)
-                              (:proof (if (equal action "bootstrap") 43 86))))
-                         (string-match-p "\\`[A-Za-z0-9_-]+\\'" value)))))
+                (pcase field
+                  (:action t)
+                  (:payload (and (stringp value) (<= 1 (string-bytes value) 4096)))
+                  (_ (and (stringp value)
+                          (= (length value)
+                             (pcase field
+                               ((or :key :signer) 87)
+                               (:challenge 43)
+                               (:proof (if (equal action "bootstrap") 43 86))))
+                          (string-match-p "\\`[A-Za-z0-9_-]+\\'" value))))))
             fields)))))
 
 (defun niwa-collaboration-host--device-result (process)
@@ -243,6 +246,7 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
               ("bootstrap_refused" "Enrollment code was refused. Get a fresh code on the server shell.")
               ("no_enrolled_device" "No device is enrolled. Start enrollment on the server shell.")
               ("device_proof_refused" "Device approval expired or was refused. Refresh and compare again.")
+              ("approval_refused" "Signing request refused or expired. Ask for a fresh approval.")
               ("device_conflict" "Device state changed. Refresh and try again.")
               ("device_limit" "Device limit reached. Remove an old device or wait for pending requests to expire.")
               (_ "Owner device gateway unavailable or request refused. Refresh to try again."))))))
@@ -291,6 +295,27 @@ DIAGNOSTIC is the tail of Git output.  TARGET names the new project."
       (if (and socket (niwa-collaboration-host--device-request-p request))
           (niwa-collaboration-host--device-fetch socket request reply)
         (funcall reply (list :ok :json-false :message "Owner device request invalid or gateway not configured."))))))
+
+(defun niwa-collaboration-host-offer-approval (peer payload &optional reply)
+  "Ask the gateway to prepare PAYLOAD for host owner PEER to review.
+PAYLOAD is the typed mandate or approval without a host ID or challenge.
+Return non-nil if started.  Call optional REPLY with the gateway result."
+  (when-let* ((room niwa-collaboration-host--room)
+              ((niwa-collaboration--owner room peer))
+              (guest (niwa-collaboration--guest room peer))
+              (socket (niwa-collaboration-host--device-socket)))
+    (niwa-collaboration-host--device-fetch
+     socket (list :action "prepare-sign" :payload payload)
+     (lambda (result)
+       (when (and (eq t (plist-get result :ok))
+                  (eq room niwa-collaboration-host--room)
+                  (eq guest (niwa-collaboration--guest room peer)))
+         (when-let* ((raw (gethash "payload" (plist-get result :result)))
+                     ((stringp raw)))
+           (niwa-collaboration--transport-send
+            (plist-get room :transport) peer (list :t "owner-approval" :payload raw))))
+       (when reply (funcall reply result))))
+    t))
 
 (defun niwa-collaboration-host--dispatch (room peer frame)
   "Handle FRAME from PEER, exclusively on the running host ROOM."

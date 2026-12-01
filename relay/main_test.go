@@ -546,6 +546,20 @@ func TestHealthzAndViewer(t *testing.T) {
 
 func TestViewerHeaders(t *testing.T) {
 	_, srv := startRelay(t)
+	page, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.Body.Close()
+	for _, directive := range []string{"script-src 'self'", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"} {
+		found := false
+		for _, actual := range strings.Split(page.Header.Get("Content-Security-Policy"), ";") {
+			found = found || strings.TrimSpace(actual) == directive
+		}
+		if !found {
+			t.Fatalf("viewer document must serve %q", directive)
+		}
+	}
 	resp, err := http.Get(srv.URL + "/viewer.js")
 	if err != nil {
 		t.Fatalf("viewer.js: %v", err)

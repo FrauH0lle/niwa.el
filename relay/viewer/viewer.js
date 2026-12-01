@@ -1797,6 +1797,8 @@
         ownerDevices.scope(frame.t, credentials.roomId, frame.ownerDevices === true);
       } else if (frame.t === 'owner-device') {
         ownerDevices.receive(frame);
+      } else if (frame.t === 'owner-approval') {
+        ownerDevices.offer(frame.payload);
       }
     }
     if (frame.t === 'recovery') {

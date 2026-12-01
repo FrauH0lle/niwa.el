@@ -283,7 +283,7 @@ SHA-256 of the public key, upper-case hex in groups of four separated by `-`.
 If all browsers have lost their keys, request another code: it replaces any
 old code/candidate, not the active keys. Remove lost keys explicitly.
 
-The carrier accepts `POST /v1/owner/device`, with a JSON body up to 2 KiB:
+The carrier accepts `POST /v1/owner/device`, with a JSON body up to 12 KiB:
 
 | `action` | Other fields | Success |
 | --- | --- | --- |
@@ -293,6 +293,8 @@ The carrier accepts `POST /v1/owner/device`, with a JSON body up to 2 KiB:
 | `add` | `key`, `signer`, `challenge`, `proof` | `{}` |
 | `prepare-remove` | `key`, `signer` | `{challenge}` (10 minutes) |
 | `remove` | `key`, `signer`, `challenge`, `proof` | `{}` |
+| `prepare-sign` | `payload` (typed object) | `{payload}` (canonical JSON string with host and fresh challenge) |
+| `submit-sign` | `payload` (that exact string), `signer`, `proof` | `{}` (verified and consumed; a mandate is also committed) |
 
 Each of the active and pending lists is capped at 64; replies are under 16 KiB.
 The admin route is not available on the carrier. Carrier errors use the broker
@@ -320,6 +322,33 @@ challenges do not survive restart. An accepted bootstrap candidate and active
 key changes are committed by atomic rename and directory sync before success.
 If a write fails, the registry stops serving until restart; an interrupted
 client can check the shell list or carrier state instead of assuming success.
+
+### Signed mandates and one-call approvals
+
+The payload has `kind` (`mandate` or `approval`), `mandateId` (the assignment
+ID), positive `version`, `repository` (`owner/repo`), exact `thread`, `operation`
+(`merge` or `dispatch`), and `expiresAt` (Unix seconds). For `merge`, include
+`base` and `method` (`merge`, `squash` or `rebase`); a mandate also carries
+`authors`, while an approval gives `author`, `pr`, and the full `head` SHA.
+For `dispatch`, include the `workflow` filename, `ref`, `refKind` (`branch`
+or `tag`), and fixed `inputs` (bounded printable ASCII strings, booleans,
+or safe integers; no broker-reserved `niwa_op`). These signatures do not
+attest that a branch or tag is immovable.
+
+The gateway adds `host` and `challenge`. Sign the UTF-8 bytes of
+`niwa-owner-approval-v1\n` followed by the exact returned JSON string (up
+to 4 KiB); send an ECDSA SHA-256 proof in the same raw format as device
+proofs. The gateway compares the exact challenge bytes, verifies the active
+key, rechecks expiry, scope and version, and consumes the challenge under
+the device registry lock. Challenges are held for at most five minutes and
+lost on restart. A refusal requires a fresh signing request.
+
+Preserve the private `mandate-*.json` files in `state_dir` alongside the
+registry. Each retains the latest signed mandate for its ID. Replacing a
+version never falls back to a superseded one, even if the latest expires.
+One-call approvals must match the current mandate, including its scope and
+active signer. This carrier verifies signatures; it does not execute a forge
+operation or make merge and dispatch available.
 
 ## Forge broker (test mode)
 

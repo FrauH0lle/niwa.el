@@ -1247,7 +1247,7 @@ async function main() {
                'lobby-title', 'lobby-new', 'lobby-refresh',
                'lobby-clone-action', 'lobby-clone', 'clone-project', 'clone-project-form', 'clone-project-url',
                'clone-project-submit', 'clone-project-status',
-               'owner-devices', 'owner-device-panel', 'owner-device-status', 'owner-device-content',
+               'owner-devices', 'owner-approval', 'owner-device-panel', 'owner-device-title', 'owner-device-status', 'owner-device-content',
                'owner-device-refresh', 'owner-device-close',
                'lobby-tabs', 'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
                'lobby-sessions', 'lobby-artifacts', 'lobby-store-list', 'lobby-store-empty',

@@ -1,4 +1,4 @@
-/* Owner-device custody and enrollment, confined to the host overview. */
+/* Owner-device custody and signing, confined to the host overview. */
 (() => {
   'use strict';
 
@@ -15,6 +15,44 @@
 
   function authenticated(action, host, challenge, key) {
     return new TextEncoder().encode(`niwa-owner-device-v1\n${action}\n${host}\n${challenge}\n${key}`);
+  }
+
+  function approvalPayload(raw) {
+    if (typeof raw !== 'string' || raw.length > 4096) return;
+    let p;
+    try { p = JSON.parse(raw); } catch { return; }
+    if (!p || typeof p !== 'object') return;
+    // Match Go's JSON escaping and refuse ambiguous JSON (including duplicate fields).
+    if (JSON.stringify(p).replace(/[<>&]/g, c => `\\u00${c.charCodeAt(0).toString(16)}`) !== raw) return;
+    const text = (value, re) => typeof value === 'string' && re.test(value);
+    const positive = n => Number.isSafeInteger(n) && n > 0;
+    const ref = value => text(value, /^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,127}$/);
+    const author = value => text(value, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/);
+    const fields = ['kind', 'host', 'challenge', 'mandateId', 'version', 'repository', 'thread', 'operation', 'expiresAt'];
+    if (!['mandate', 'approval'].includes(p.kind) ||
+        !text(p.mandateId, /^[A-Za-z0-9_-]{1,128}$/) || !positive(p.version) ||
+        !text(p.repository, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/) ||
+        !text(p.thread, /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/) || p.thread.length > 128 ||
+        !positive(p.expiresAt) || p.expiresAt > 253402300799 || p.expiresAt <= Date.now() / 1000) return;
+    if (p.operation === 'merge') {
+      fields.push('base', 'method');
+      if (!ref(p.base) || !['merge', 'squash', 'rebase'].includes(p.method)) return;
+      if (p.kind === 'mandate') {
+        fields.push('authors');
+        if (!Array.isArray(p.authors) || !p.authors.length || p.authors.length > 16 || !p.authors.every(author)) return;
+      } else {
+        fields.push('pr', 'head', 'author');
+        if (!positive(p.pr) || !text(p.head, /^[0-9a-f]{40}$/) || !author(p.author)) return;
+      }
+    } else if (p.operation === 'dispatch') {
+      fields.push('workflow', 'ref', 'refKind', 'inputs');
+      if (!text(p.workflow, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$/) || !ref(p.ref) ||
+          !['branch', 'tag'].includes(p.refKind) || !p.inputs || typeof p.inputs !== 'object' || Array.isArray(p.inputs)) return;
+      const inputs = Object.entries(p.inputs);
+      if (inputs.length > 10 || !inputs.every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key) &&
+          key !== 'niwa_op' && (typeof value === 'boolean' || Number.isSafeInteger(value) || text(value, /^[ -~]{0,256}$/)))) return;
+    } else return;
+    if (Object.keys(p).length === fields.length && fields.every(field => Object.hasOwn(p, field))) return p;
   }
 
   function openStore() {
@@ -42,12 +80,14 @@
 
   function create({send, el, encode, decode}) {
     const button = document.getElementById('owner-devices');
+    const review = document.getElementById('owner-approval');
     const dialog = document.getElementById('owner-device-panel');
+    const title = document.getElementById('owner-device-title');
     const status = document.getElementById('owner-device-status');
     const content = document.getElementById('owner-device-content');
     const refresh = document.getElementById('owner-device-refresh');
     const close = document.getElementById('owner-device-close');
-    let view, room, panel, pending, serial = 0;
+    let view, room, panel, pending, offered, serial = 0;
 
     function live(session) {
       return session === panel && !!room && dialog.open;
@@ -57,7 +97,9 @@
       if (!live(session)) throw new Error('Owner devices is no longer open.');
       const reqId = ++serial;
       return new Promise((resolve, reject) => {
-        const fail = () => reject(new Error('Device request failed. Refresh its state and try again.'));
+        const fail = () => reject(new Error(session.approval
+          ? 'Signing request refused or expired. Ask for a fresh approval.'
+          : 'Device request failed. Refresh its state and try again.'));
         const timer = setTimeout(() => pending?.reqId === reqId && pending.finish(), 10000);
         pending = {reqId, finish(frame) {
           pending = null;
@@ -82,7 +124,11 @@
       else if (!view) view = type;
       room = view === type && type === 'host-overview' && enabled && window === window.top ? id : null;
       button.hidden = !room;
-      if (!room) hide();
+      if (!room) {
+        offered = null;
+        review.hidden = true;
+        hide();
+      }
     }
 
     function bytes(value, length) {
@@ -138,6 +184,59 @@
       const payload = authenticated(action, host, challenge, key);
       const proof = encode(new Uint8Array(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, privateKey, payload)));
       await request(session, {action, key, signer, challenge, proof});
+    }
+
+    async function renderApproval(session, raw, p) {
+      const key = await stored(session.room);
+      if (!live(session)) return;
+      if (!key || key.host !== p.host) throw new Error('Use an enrolled device for this gateway.');
+      const mandate = p.kind === 'mandate';
+      const merge = p.operation === 'merge';
+      const destination = el('a', '', p.pr ? `${p.repository} #${p.pr}` : p.repository);
+      destination.href = `https://github.com/${p.repository}`
+        + (p.pr ? `/pull/${p.pr}/commits/${p.head}` : merge ? '' : `/actions/workflows/${p.workflow}`);
+      destination.target = '_blank';
+      destination.rel = 'noopener noreferrer';
+      const fields = el('dl', 'owner-approval-fields');
+      function field(label, value) { fields.append(el('dt', '', label), el('dd', '', value)); }
+      fields.append(el('dt', '', 'Destination'), el('dd', ''));
+      fields.lastChild.append(destination);
+      field('Assignment / version', `${p.mandateId} / ${p.version}`);
+      field('Thread', p.thread);
+      if (merge) {
+        field('Base', p.base);
+        field('Merge method', p.method);
+        field(mandate ? 'Allowed authors' : 'Author', mandate ? p.authors.join(', ') : p.author);
+        if (!mandate) {
+          const head = el('details', '');
+          head.append(el('summary', '', p.head.slice(0, 7)), el('code', '', p.head));
+          fields.append(el('dt', '', 'Head SHA'), el('dd', ''));
+          fields.lastChild.append(head);
+        }
+      } else {
+        field('Workflow', p.workflow);
+        field('Ref', `${p.ref} (${p.refKind})`);
+        for (const [name, value] of Object.entries(p.inputs)) field(`Input: ${name}`, JSON.stringify(value));
+      }
+      field('Expires (UTC)', new Date(p.expiresAt * 1000).toISOString());
+      const details = el('details', 'owner-approval-technical');
+      details.append(el('summary', '', 'Signing details'), el('p', '', `Gateway: ${p.host}`),
+        el('p', '', `Challenge: ${p.challenge}`));
+      const approve = action(session, mandate ? 'Sign mandate' : 'Sign approval', async () => {
+        if (p.expiresAt <= Date.now() / 1000) throw new Error('This approval expired. Ask for a fresh approval.');
+        const message = new TextEncoder().encode(`niwa-owner-approval-v1\n${raw}`);
+        const proof = encode(new Uint8Array(await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, key.privateKey, message)));
+        await request(session, {action: 'submit-sign', payload: raw, signer: key.key, proof});
+        if (!live(session)) return;
+        approve.disabled = true;
+        if (offered === raw) {
+          offered = null;
+          review.hidden = true;
+        }
+        status.textContent = mandate ? 'Mandate signed.' : 'Approval signed.';
+      });
+      status.textContent = '';
+      content.append(fields, details, approve);
     }
 
     async function render(session, state, message) {
@@ -234,8 +333,26 @@
     button.addEventListener('click', event => {
       if (!event.isTrusted || !room || dialog.open) return;
       const session = panel = {room};
+      title.textContent = 'Owner devices';
+      refresh.hidden = false;
       dialog.showModal();
       run(session, event, () => load(session));
+    });
+    review.addEventListener('click', event => {
+      if (!event.isTrusted || !room || dialog.open) return;
+      const raw = offered;
+      const p = approvalPayload(raw);
+      if (!p) {
+        offered = null;
+        review.hidden = true;
+        return;
+      }
+      const session = panel = {room, approval: true};
+      title.textContent = p.kind === 'mandate' ? `Sign ${p.operation} mandate` : `Approve ${p.operation}`;
+      refresh.hidden = true;
+      status.textContent = 'Loading device key…';
+      dialog.showModal();
+      run(session, event, () => renderApproval(session, raw, p));
     });
     refresh.addEventListener('click', event => {
       if (panel) run(panel, event, () => load(panel));
@@ -245,6 +362,14 @@
 
     return {
       scope,
+      offer(raw) {
+        if (!room) return;
+        const p = approvalPayload(raw);
+        if (!p) return;
+        try { bytes(p.host, 32); bytes(p.challenge, 32); } catch { return; }
+        offered = raw;
+        review.hidden = false;
+      },
       receive(frame) { if (room && pending?.reqId === frame.reqId) pending.finish(frame); },
       disconnect() { view = null; scope(null, null, false); },
     };

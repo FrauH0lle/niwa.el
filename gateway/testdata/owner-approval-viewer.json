@@ -1,0 +1,14 @@
+[
+  {
+    "action": "submit-sign",
+    "payload": "{\"kind\":\"approval\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"mandateId\":\"weekly\",\"version\":1,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"merge\",\"expiresAt\":1893456000,\"base\":\"main\",\"method\":\"squash\",\"author\":\"octocat\",\"pr\":17,\"head\":\"0123456789abcdef0123456789abcdef01234567\"}",
+    "signer": "BONPHC0zqL4F7e027_lIpvJwQouuLuwvPJ159CuL3sDqO98fe_mNjK8GQD7skNDOWaXZXU9rglC2VdF-gvt5DSI",
+    "proof": "ymerwKF1xwTzzlTy288Us6wdSBGPDYqAPM755TXIgdJKo-f5q__IgLS7Pn0UqTMjvCIdk9JXlZBTlukjqMl8_g"
+  },
+  {
+    "action": "submit-sign",
+    "payload": "{\"kind\":\"mandate\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"inputs\":{\"dryRun\":true,\"label\":\"\\u003cb\\u003eplain\\u003c/b\\u003e\"}}",
+    "signer": "BONPHC0zqL4F7e027_lIpvJwQouuLuwvPJ159CuL3sDqO98fe_mNjK8GQD7skNDOWaXZXU9rglC2VdF-gvt5DSI",
+    "proof": "O_vcAzE5I5mfTZyFveY2ZYqU2bHUNB8RvuC5yA9wRP8EAdYhMTAweTUlJu45yNGGINalEgC4FRpbBch5Lq8Tcg"
+  }
+]

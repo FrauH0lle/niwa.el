@@ -875,6 +875,14 @@ on the new link: the viewer binds the local key to both the link's room and
 the gateway and does not carry it to another room. Rotation does not remove
 the old key from the gateway. See the [gateway setup](../gateway/README.md#owner-devices).
 
+When a signing request arrives, **Review owner approval** opens its typed
+mandate or exact action. Opening it does not approve it. A merge shows the
+destination, target base, method and short head SHA; tap the SHA to see all
+40 characters. **Sign approval** or **Sign mandate** signs once with the
+device's existing key, with no second confirmation. The viewer only accepts
+signing requests on the host overview and builds the GitHub link itself.
+These signatures do not by themselves enable merge or workflow dispatch.
+
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes
 same-named projects on different hosts. **Rooms** is still workspace-scoped.

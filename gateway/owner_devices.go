@@ -64,6 +64,7 @@ type ownerDevices struct {
 	attempts  int
 	pending   map[string]ownerChallenge
 	removals  map[ownerPair]ownerChallenge
+	approvals map[string]ownerApprovalChallenge
 }
 
 func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox, isolation string, shared []string, now func() time.Time) (func(), error) {
@@ -72,7 +73,8 @@ func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox, isolatio
 	}
 	c.Socket, c.AdminSocket, c.StateDir = filepath.Clean(c.Socket), filepath.Clean(c.AdminSocket), filepath.Clean(c.StateDir)
 	carrierDir := filepath.Dir(c.Socket)
-	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || filepath.Dir(c.AdminSocket) != c.StateDir || filepath.Base(c.AdminSocket) == ownerRegistryFile || !brokerOwnedDir(carrierDir, 0022) {
+	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.StateDir) || filepath.Dir(c.AdminSocket) != c.StateDir ||
+		filepath.Base(c.AdminSocket) == ownerRegistryFile || strings.HasPrefix(filepath.Base(c.AdminSocket), ownerMandatePrefix) || !brokerOwnedDir(carrierDir, 0022) {
 		return nil, errors.New("owner devices require absolute paths, a protected carrier directory and an admin socket inside state_dir")
 	}
 	statePath, err := resolveInbox(c.StateDir)
@@ -112,7 +114,8 @@ func openOwnerDevices(ctx context.Context, c ownerDevicesConfig, inbox, isolatio
 		return nil, errors.New("cannot take exclusive owner device state lock")
 	}
 	d := &ownerDevices{path: filepath.Join(statePath, ownerRegistryFile), now: now,
-		pending: make(map[string]ownerChallenge), removals: make(map[ownerPair]ownerChallenge)}
+		pending: make(map[string]ownerChallenge), removals: make(map[ownerPair]ownerChallenge),
+		approvals: make(map[string]ownerApprovalChallenge)}
 	if err := d.load(); err != nil {
 		lock.Close()
 		return nil, err
@@ -212,16 +215,21 @@ func (d *ownerDevices) verifies(req ownerDeviceRequest, c ownerChallenge, now ti
 	if c.Challenge != req.Challenge || !c.expires.After(now) || !slices.Contains(d.registry.Keys, req.Signer) {
 		return false
 	}
-	sig := ownerDecode(req.Proof, 64)
-	if sig == nil {
+	return verifyOwnerSignature(req.Signer, req.Proof, ownerDeviceMessage(req.Action, d.registry.Host, req.Challenge, req.Key))
+}
+
+func verifyOwnerSignature(signer, proof string, message []byte) bool {
+	key, sig := ownerPublicKey(signer), ownerDecode(proof, 64)
+	if key == nil || sig == nil {
 		return false
 	}
-	digest := sha256.Sum256(ownerDeviceMessage(req.Action, d.registry.Host, req.Challenge, req.Key))
-	return ecdsa.Verify(ownerPublicKey(req.Signer), digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+	digest := sha256.Sum256(message)
+	return ecdsa.Verify(key, digest[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 }
 
 type ownerDeviceRequest struct {
 	Action, Key, Signer, Challenge, Proof, Fingerprint string
+	Payload                                            json.RawMessage
 }
 
 type ownerDeviceError struct {
@@ -280,7 +288,7 @@ func (d *ownerDevices) handler(route string) http.HandlerFunc {
 			return
 		}
 		var req ownerDeviceRequest
-		if readBoundedJSON(r.Body, 2048, &req) != nil {
+		if readBoundedJSON(r.Body, 12<<10, &req) != nil {
 			modelError(w, ownerInvalid.status, ownerInvalid.kind, ownerInvalid.message)
 			return
 		}
@@ -367,6 +375,10 @@ func (d *ownerDevices) carrier(req ownerDeviceRequest, now time.Time) (any, *own
 		return state, nil
 	case "bootstrap":
 		return nil, d.bootstrapDevice(req)
+	case "prepare-sign":
+		return d.prepareApproval(req.Payload, now)
+	case "submit-sign":
+		return nil, d.submitApproval(req, now)
 	case "request":
 		if len(d.registry.Keys) == 0 {
 			return nil, &ownerDeviceError{403, "no_enrolled_device", "no active owner device; use the server shell"}

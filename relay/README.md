@@ -90,6 +90,11 @@ gateway carrier is configured. A validated host owner can send a sealed
 [owner-device API](../gateway/README.md#owner-devices) for the closed gateway
 request fields. The enrollment words and device private key never enter a
 frame. The viewer signs only in response to a local tap, not a received frame.
+The host can prepare a gateway signing request for an admitted owner peer and
+send `{t:"owner-approval", payload}`. That frame offers a review; it cannot
+open the signing sheet, update one already open or sign. The viewer renders
+the exact typed payload, uses its gateway-pinned key and sends the proof via
+`owner-device` only after a tap on the signing control.
 
 ## Wire contract
 
