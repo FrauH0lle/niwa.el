@@ -709,6 +709,7 @@ workspace approval would store."
                                   (concat remote-content parent-active-warning))
                            :options '((allow-once . "Allow once")
                                       (deny-once . "Deny"))
+                           :audience (and (plist-get entry :owner-only) 'owner)
                            :feedback t))
         (unless entry
           (cl-pushnew ov niwa--prompt-overlays :test #'eq)
@@ -1004,13 +1005,15 @@ in the remote descriptor; ENTRY supplies execution mode and remembering scope."
   "Prompt for changed child authority for TOOL-NAME and DETAIL.
 JUSTIFICATION is the model's user-facing reason.  ORIGIN, CONT, COUNT, and
 ENTRY follow the shared permission prompt contract."
-  (let* ((full-p (eq (plist-get entry :sandbox-permissions)
-                     'require-escalated))
+  (let* ((owner-only (plist-get entry :owner-only))
+         (full-p (or owner-only (eq (plist-get entry :sandbox-permissions)
+                                      'require-escalated)))
          (once-only (plist-get entry :once-only))
          (missing (plist-get entry :missing-additional-permissions))
          (missing-filesystem-p (plist-get missing :file-system))
          (full-rule-disabled-p
           (and full-p
+               (not owner-only)
                (or once-only
                    (not (plist-get entry :include-always)))))
          (faced-detail (propertize detail 'font-lock-face 'font-lock-string-face))
@@ -1018,9 +1021,9 @@ ENTRY follow the shared permission prompt contract."
           (lambda (remote-p)
             (concat
              (niwa-permission--card-title
-              (if full-p
-                  "Full Execution Escalation Request"
-                "Invocation Authority Request"))
+              (cond (owner-only "Owner Approval Required")
+                    (full-p "Full Execution Escalation Request")
+                    (t "Invocation Authority Request")))
              (niwa--prompt-attribution-line origin)
              (niwa-permission--card-gap remote-p)
              (niwa-permission--card-field "Tool: " tool-name)
@@ -1034,6 +1037,10 @@ ENTRY follow the shared permission prompt contract."
              (unless full-p (niwa-permission--format-scope entry))
              (niwa-permission--format-remember-summary entry)
              (niwa-permission--execution-warnings entry)
+             (when owner-only
+               (propertize
+                "This call can read beyond the restricted boundary. Approval applies only to this call.\n"
+                'font-lock-face 'warning))
              (when (or remote-p (niwa-permission--expanded-p entry))
                (concat
                 (unless full-p (niwa-permission--card-details entry t))

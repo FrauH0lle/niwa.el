@@ -7,8 +7,11 @@ default for new sessions. Confinement policy expresses risk tolerance for one
 workflow rather than a host-wide fact, so concurrent sessions may independently
 choose `best-effort`, `required`, or `off`.
 
-The stored setting is a preference. One effective policy maps Edits to `required`,
-Full Access to `off`, and Ask to that preference. Child launches, native helpers,
+The stored setting is a preference. For ordinary sessions, the effective policy
+maps Edits to `required`, Full Access to `off`, and Ask to that preference.
+Source-text restriction instead requires confinement in every mode. A
+separate owner decision can authorize one invocation without confinement
+without changing the session policy. Child launches, native helpers,
 remote readiness and pending-review facts use the effective value; switching
 permission modes does not mutate the preference. Fork/resume preserves both
 session settings. Queued children cannot launch under an obsolete captured mode.

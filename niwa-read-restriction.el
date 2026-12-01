@@ -177,7 +177,7 @@ POLICY is the result of `niwa-read-restriction-paths'."
 (defun niwa-read-restriction-tool-covered-p (call-name)
   "Return non-nil if CALL-NAME is covered in a restricted session.
 CALL-NAME is the unambiguous name from `niwa-tool-call-name'."
-  (member call-name '("Read" "Grep" "Glob" "Bash" "Notify"
+  (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify"
                       "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
                       "ToolCall" "ToolSearch")))
 

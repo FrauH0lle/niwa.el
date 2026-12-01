@@ -232,7 +232,8 @@ FALLBACK-OUTCOME settles an unresolved request without queue admission."
      (lambda (finish guard)
        (let* ((settle (lambda (updated outcome)
 			(funcall finish (list updated outcome))))
-              (one-shot-p (plist-get context :one-shot-mutations-p))
+              (owner-only (plist-get entry :owner-only))
+              (one-shot-p (or owner-only (plist-get context :one-shot-mutations-p)))
               (entry
                (niwa-permission-queue-entry
                 (append
@@ -272,7 +273,8 @@ FALLBACK-OUTCOME settles an unresolved request without queue admission."
 						    (plist-put (copy-sequence entry) :session session)))
 					 (denied-p
 					  (or (niwa-tool-permission--denial-outcome-p resolved)
-					      (and full-access-p (not (eq resolved 'allow))))))
+						      (and full-access-p (not owner-only)
+						           (not (eq resolved 'allow))))))
 				    (when denied-p
 				      (setq outcome (if (consp resolved) resolved 'deny)
 					    updated (plist-put updated :permission-denial-provenance 'policy)))
@@ -358,8 +360,8 @@ FALLBACK-OUTCOME settles an unresolved request without queue admission."
 					  (plist-put updated :permission-denial-provenance
 						     'PermissionRequest)
 					  `(deny . ,reason))))
-			      ((eq 'full-auto
-				   (niwa-permission-mode-for-context context))
+			      ((and (not owner-only)
+			            (eq 'full-auto (niwa-permission-mode-for-context context)))
 			       (funcall settle updated 'allow))
 			      ((and (eq permission-decision 'allow) (not one-shot-p))
 			       (setq updated
@@ -403,7 +405,9 @@ FALLBACK-OUTCOME settles an unresolved request without queue admission."
 						 (plist-put updated :permission-denial-provenance
 							    (plist-get (car (plist-get queued :approval-decision-cell))
 								       :source))
-					       updated)
+						       (if (and owner-only (eq outcome 'allow-once))
+						           (plist-put updated :owner-execution-approved-p t)
+						         updated))
 					     outcome))))
 				   (when-let* ((progress (plist-get context :progress-callback)))
 				     (ignore-errors (funcall progress 'permission-wait)))

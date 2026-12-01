@@ -24,6 +24,15 @@
 (require 'niwa-queue)
 (require 'niwa-utilities)
 
+(declare-function niwa-dispatcher-map-records "niwa-dispatcher" (function))
+(declare-function niwa-notice-store-add "niwa-notice-store"
+                  (workspace kind text key &rest args))
+(declare-function niwa-notice-store-remove-cause "niwa-notice-store" (workspace key))
+(declare-function niwa-workspace-schedule-active-run "niwa-workspace-schedule" ())
+(autoload 'niwa-dispatcher-map-records "niwa-dispatcher")
+(autoload 'niwa-notice-store-add "niwa-notice-store")
+(autoload 'niwa-notice-store-remove-cause "niwa-notice-store")
+
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-block-turn
                   "niwa-agent-control" (session path activity))
@@ -218,12 +227,20 @@ The plist carries `:expired-at' and `:count'."
         (cancel-timer (plist-get state :timer)))
       (setf (niwa-session-permission-absence session) nil))))
 
+(defun niwa-permission-queue--unattended-owner-p (entry session)
+  "Return non-nil if ENTRY is SESSION's indefinite owner wait."
+  (and (plist-get entry :owner-only) session
+       (niwa-session-source-text-unattended-p session)))
+
 (defun niwa-permission-queue--arm (session)
   "Start SESSION's absence period from now, replacing an armed one.
-Do nothing when the timeout is off or the session already waits."
+Do not arm a queue containing an unattended owner card."
+  (niwa-permission-queue--disarm session)
   (when-let* ((seconds (niwa-permission-queue--timeout-seconds))
-              ((not (niwa-permission-absence-held-p session))))
-    (niwa-permission-queue--disarm session)
+              ((not (niwa-permission-absence-held-p session)))
+              ((not (cl-some (lambda (entry)
+                               (niwa-permission-queue--unattended-owner-p entry session))
+                             (niwa-permission-queue--get session)))))
     (let ((state (list :timer nil :deadline (+ (float-time) seconds))))
       (setf (niwa-session-permission-absence session) state)
       ;; The state plist is the generation: a stale timer finds another one.
@@ -309,7 +326,8 @@ Callers are the actions that submit a user message; nothing else resumes."
 (defun niwa-permission-queue--deny-if-held (entry session)
   "Deny ENTRY without a card while SESSION waits for a user message.
 Return non-nil when it was denied."
-  (when (and session (niwa-permission-absence-held-p session))
+  (when (and session (niwa-permission-absence-held-p session)
+             (not (niwa-permission-queue--unattended-owner-p entry session)))
     (niwa-permission-queue--mark-absence entry)
     (niwa-permission-queue--safe-settle
      entry (cons 'deny niwa-permission-queue--held-reason) 'absence-held)
@@ -327,6 +345,44 @@ Return non-nil when it was denied."
   (let ((a-id (niwa-queue--entry-metadata-get a :interaction-id))
         (b-id (niwa-queue--entry-metadata-get b :interaction-id)))
     (and a-id b-id (equal a-id b-id))))
+
+(defun niwa-permission-queue--remove-waiting-notice (session root key)
+  "Remove SESSION's resolved permission cause KEY from ROOT."
+  (condition-case err
+      (niwa-notice-store-remove-cause root key)
+    (error (niwa--warn-once (niwa-diagnostic-scope session) 'permission-notice-remove
+                            "Could not remove permission notice: %s"
+                            (error-message-string err)))))
+
+(defun niwa-permission-queue--store-waiting-notice (entry session)
+  "Store unattended ENTRY's push cause under SESSION's dispatcher thread."
+  (condition-case err
+      (let* ((root (niwa-workspace-root (niwa-session-workspace session)))
+             (session-id (niwa-session-session-id session))
+             (key (concat "permission:" (plist-get entry :permission-id)))
+             (thread
+              (or (when-let* ((buffer (niwa-session-root-buffer session))
+                              ((buffer-live-p buffer))
+                              ((fboundp 'niwa-workspace-schedule-active-run)))
+                    (with-current-buffer buffer
+                      (plist-get (niwa-workspace-schedule-active-run) :thread)))
+                  (catch 'thread
+                    (niwa-dispatcher-map-records
+                     (lambda (record)
+                       (when (and session-id
+                                  (equal session-id (plist-get (plist-get record :run) :session-id)))
+                         (throw 'thread (plist-get record :thread)))))
+                    nil))))
+        (when (memq entry (niwa-permission-queue--get session))
+          (when (niwa-notice-store-add root 'permission "Permission card waiting" key
+                                       :thread thread :action (list :session-id session-id) :push t)
+            ;; Cancellation can settle the entry while the durable write yields.
+            (if (memq entry (niwa-permission-queue--get session))
+                (niwa-queue--entry-metadata-put entry :waiting-notice (cons root key))
+              (niwa-permission-queue--remove-waiting-notice session root key)))))
+    (error (niwa--warn-once (niwa-diagnostic-scope session) 'permission-notice-store
+                            "Could not store permission notice: %s"
+                            (error-message-string err)))))
 
 (defun niwa-permission-queue--safe-settle (entry outcome phase)
   "Settle ENTRY once with OUTCOME during PHASE.
@@ -350,6 +406,9 @@ Return non-nil when this call delivered or consumed the outcome."
              entry nil :outcome outcome :settlement-source phase
              (when (eq phase 'coalesced)
                (list :resolved (if (memq outcome '(allow allow-once)) 'allow 'deny))))
+      (when-let* ((notice (niwa-queue--entry-metadata-get entry :waiting-notice)))
+        (niwa-permission-queue--remove-waiting-notice
+         (plist-get entry :session) (car notice) (cdr notice)))
       (unwind-protect
           (condition-case err
               (when-let* ((callback (plist-get entry :callback)))
@@ -473,8 +532,9 @@ owned by DATA-BUFFER and collapse reusable outcomes reaching `:callback'."
                        (pcase kind
                          ('eval (or (plist-get entry :eval-mode)
                                     (intern (or (plist-get entry :mode) "live"))))
-                         ;; Only fresh Eval reaches the child-confinement card.
-                         ('sandbox 'fresh)
+                         ('sandbox (if (and (plist-get entry :owner-only)
+                                            (not (equal mode "fresh")))
+                                       'live 'fresh))
                          (_ (if (member mode '("fresh" "sandbox")) (intern mode) 'live))))))
     (when (equal tool "Eval")
       (condition-case err
@@ -483,7 +543,7 @@ owned by DATA-BUFFER and collapse reusable outcomes reaching `:callback'."
                (list :mode (plist-get entry :mode) :reset (plist-get entry :reset))))
         (error (setq entry (plist-put entry :eval-invalid
                                       (error-message-string err))))))
-    (when one-shot-p
+    (when (or one-shot-p (plist-get entry :owner-only))
       (let ((callback (plist-get entry :callback)))
         (dolist (pair '((:once-only . t) (:include-always . nil)
                         (:remember-authority-cell . nil)
@@ -517,7 +577,7 @@ owned by DATA-BUFFER and collapse reusable outcomes reaching `:callback'."
         (niwa-request-cancelled-p request))
       (niwa-permission-queue--safe-settle entry 'aborted 'cancelled))
      ;; Standing authority is never granted by a mode or a reviewer.
-     ((eq 'schedule (plist-get entry :kind))
+     ((or (plist-get entry :owner-only) (eq 'schedule (plist-get entry :kind)))
       (niwa-permission-queue--admit entry session))
      ((and session (eq mode 'full-auto))
       (niwa-permission-queue--safe-settle
@@ -570,6 +630,7 @@ ENTRY plist keys:
   :granted-additional-permissions -- previously granted additive profile
   :justification         -- optional model-supplied reason, any kind
   :review-fallback       -- why automatic review left the card to the user
+  :owner-only            -- a one-call decision, never settled by approval rules
   :callback              -- function: (lambda (outcome) ...)"
   (let ((origin (plist-get entry :origin)))
     (unless (niwa-agent-path-p origin)
@@ -635,10 +696,15 @@ ENTRY plist keys:
               (niwa-permission-queue--set
                (append (niwa-permission-queue--get session) (list entry))
                session)
-              (niwa-permission-queue--ensure-armed session)
-              (when-let* ((woken (niwa-notify session 'permission
-                                                 (map-delete (copy-sequence entry) :callback))))
-                (niwa-queue--entry-metadata-put entry :lobby-woken woken))
+              (cond
+               ((niwa-permission-queue--unattended-owner-p entry session)
+                (niwa-permission-queue--disarm session)
+                (niwa-permission-queue--store-waiting-notice entry session))
+               (t (niwa-permission-queue--ensure-armed session)
+                  (unless (plist-get entry :owner-only)
+                    (when-let* ((woken (niwa-notify session 'permission
+                                                  (map-delete (copy-sequence entry) :callback))))
+                      (niwa-queue--entry-metadata-put entry :lobby-woken woken)))))
               ;; Re-render the head so its pending count includes new siblings.
               (niwa-permission-queue-redraw session)))
           (error
@@ -830,7 +896,8 @@ while deny rules remain final."
   (let (settled)
     (dolist (entry (niwa-permission-queue--get session))
       (let ((resolved (niwa-permission-queue--reevaluate entry)))
-        (unless (eq resolved 'ask)
+        (unless (or (eq resolved 'ask)
+                    (and (eq resolved 'allow) (plist-get entry :owner-only)))
           (push
            (list entry
                  (niwa-permission-queue--translate-coalesce-outcome

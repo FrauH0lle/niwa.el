@@ -83,6 +83,7 @@
 
 ;; `niwa-tool-exec-permission'
 (defvar niwa-tool-exec-permission-approved-resources)
+(defvar niwa-tool-exec-permission-owner-approved-p)
 
 ;; `niwa-tool-patch'
 (declare-function niwa-tool-patch-parse
@@ -1295,7 +1296,9 @@ buffer."
                   (niwa-execution-telemetry-summary-cell
                    (plist-get context :sandbox-summary-cell))
                   (niwa-tool-exec-permission-approved-resources
-                   (plist-get context :approved-resources)))
+                   (plist-get context :approved-resources))
+                  (niwa-tool-exec-permission-owner-approved-p
+                   (plist-get context :owner-execution-approved-p)))
               (niwa-tool-repair-mark-executed repair-entry)
               (condition-case err
                   (if (niwa-tool-async-p tool)

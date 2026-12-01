@@ -783,7 +783,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
        :additional-permissions
        (plist-get sandbox-request :additional-permissions)
        :sandbox-permissions
-       (plist-get sandbox-request :sandbox-permissions)))))
+       (niwa-tool-exec--launch-permissions sandbox-request session)))))
 
 (defun niwa-tool-exec--write-stdin (callback args)
   "Poll or write to one owner-scoped yielded execution from ARGS."
@@ -967,7 +967,8 @@ ARGS carries the original tool arguments, including the yield interval."
   (let* ((workdir (niwa-tool-exec-permission-default-directory))
          (session (niwa-queue--current-session))
          (owner (niwa-current-origin))
-         (restricted (and session (niwa-session-source-text-p session)))
+         (restricted (and session (niwa-session-source-text-p session)
+                          (not (eq sandbox-permissions 'owner-approved-escalation))))
          (script-file (make-temp-file "niwa-eval-fresh-" nil ".el"))
          (result-file (make-temp-file "niwa-eval-fresh-result-" nil ".eld"))
          (script (niwa-tool-exec--eval-fresh-script
@@ -1099,6 +1100,15 @@ ARGS carries the original tool arguments, including the yield interval."
      :permission-approvals (niwa-pipeline-active-permission-approvals)
      :workdir workdir :yield-time-ms (niwa-tool-exec--bash-yield-time-ms args))))
 
+(defun niwa-tool-exec--launch-permissions (request session)
+  "Return REQUEST's launch level for SESSION, including one-call owner approval."
+  (let ((level (plist-get request :sandbox-permissions)))
+    (if (and (eq level 'require-escalated)
+             session (niwa-session-source-text-p session)
+             niwa-tool-exec-permission-owner-approved-p)
+        'owner-approved-escalation
+      level)))
+
 (defun niwa-tool-exec--eval (callback args)
   "Evaluate an Elisp expression and return the result.
 CALLBACK receives the result envelope.  ARGS is a plist with :expression."
@@ -1118,6 +1128,9 @@ CALLBACK receives the result envelope.  ARGS is a plist with :expression."
       (pcase mode
         ('sandbox (niwa-tool-exec--eval-sandbox callback args))
         ('live
+         (when (and session (niwa-session-source-text-p session)
+                    (not niwa-tool-exec-permission-owner-approved-p))
+           (user-error "Live Eval requires one-call owner approval in this restricted session"))
          (niwa-tool-exec--eval-live
           callback expression result-format
           (niwa-tool-exec-permission-eval-preserve-ui-p args)))
@@ -1125,7 +1138,7 @@ CALLBACK receives the result envelope.  ARGS is a plist with :expression."
          (niwa-tool-exec--eval-fresh
           callback expression result-format
           (plist-get request :additional-permissions)
-          (plist-get request :sandbox-permissions) args))))))
+          (niwa-tool-exec--launch-permissions request session) args))))))
 
 
 ;;

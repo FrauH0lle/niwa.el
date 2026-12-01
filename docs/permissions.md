@@ -61,12 +61,20 @@ Fresh and sandbox Eval mount only the exact bootstrap file and, for fresh
 Eval, its result file from host scratch. Sandbox Eval replaces a persistent
 child when its read policy or mount inputs change.
 
-A restricted child launch refuses additive authority or escalation. It probes
-Bubblewrap again and refuses to start with a reason if the probe fails, even
-in a mode that normally permits best-effort fallback. Ordinary sessions retain
-their existing behavior. The session flag persists when saved; the guarded
-clear accepts only an owner lift-card approval in an interactive session,
-never reviewer approval or an unattended session.
+A restricted child launch probes Bubblewrap again and refuses to start if
+the probe fails. Neither Full Access nor the `off` preference turns off the
+restricted read boundary. Additive child grants cannot widen it.
+
+Live Eval and requests to run Bash or fresh Eval without confinement require
+an **owner approval for that call only**. The card warns that the call can read
+beyond the boundary; a rule, hook, or automatic reviewer cannot approve it.
+An unattended run stores an owner push notice while the card waits and keeps
+its thread and run slot without an absence timeout. Approval leaves the
+restriction in place for every subsequent invocation.
+
+Ordinary sessions retain their existing behavior. The session flag persists
+when saved; lifting it altogether is a separate owner decision available only
+in an interactive session.
 
 ### Restricted native tools
 

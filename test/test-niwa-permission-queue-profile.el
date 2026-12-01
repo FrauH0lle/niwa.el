@@ -14,8 +14,11 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-execution)
+(require 'niwa-dispatcher)
+(require 'niwa-notice-store)
 (require 'niwa-permission-prompt)
 (require 'niwa-permission-queue)
+(require 'niwa-permission-review)
 (require 'niwa-pipeline)
 (require 'niwa-sandbox)
 (require 'niwa-tool-exec)
@@ -395,6 +398,183 @@
       (when (buffer-live-p data) (kill-buffer data))
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
+
+(niwa-deftest niwa-permission-queue--restricted-live-eval
+  (:quiet t)
+  (let* ((parent (make-temp-file "niwa-restricted-eval-" t))
+         (root (file-name-concat parent "workspace"))
+         (workspace (niwa-workspace-get-or-create 'project root root "restricted"))
+         (session (niwa-session-create "main" workspace))
+         (data (generate-new-buffer " *test-restricted-data*"))
+         (view (generate-new-buffer " *test-restricted-view*"))
+         (niwa-permission-reviewer 'auto)
+         (niwa-permission-rules nil)
+         (unattended ,unattended)
+         (process-environment (copy-sequence process-environment))
+         (niwa-dispatcher-inbox-directory (file-name-concat parent "inbox"))
+         (thread "github:owner/repo:pull:13")
+         (niwa-permission-queue-timeout (and unattended 0.02))
+         results)
+    (unwind-protect
+        (progn
+          (make-directory root)
+          (niwa-tool-exec--register)
+          (setf (niwa-session-source-text-p session) t
+                (niwa-session-source-text-unattended-p session) unattended
+                (niwa-session-permission-mode session) ,mode)
+          (when unattended
+            (setenv "XDG_STATE_HOME" (file-name-concat parent "host-state"))
+            (make-directory niwa-dispatcher-inbox-directory)
+            (niwa-dispatcher-update-record
+             thread (lambda (record)
+                      (plist-put (or record (list :version 1 :thread thread :state 'open)) :run
+                                 (list :state 'running :assignment (cons root "assignment")
+                                       :started-at 1 :entries nil
+                                       :session-id (niwa-session-session-id session))))))
+          (with-current-buffer data
+            (org-mode)
+            (setq-local niwa--session session))
+          (niwa-view--setup view data)
+          (cl-letf (((symbol-function 'niwa-permission-review-start)
+                     (lambda (&rest _) (ert-fail "Owner card reached reviewer"))))
+            (dotimes (i 2)
+              (with-current-buffer data
+                (niwa-pipeline-run-tool
+                 (niwa-tool-get "Eval") (lambda (value) (push value results))
+                 '(:expression "(+ 20 22)")))
+              (should (= (length results) i))
+              (when unattended
+                (should-not (niwa-permission-absence-deadline session))
+                (accept-process-output nil 0.05)
+                (should (= (length results) i))
+                (let* ((notices (niwa-notice-store-list root))
+                       (notice (car notices))
+                       (causes (plist-get notice :causes))
+                       (cause (car causes)))
+                  (should (= 1 (length notices) (length causes)))
+                  (should (equal thread (plist-get notice :thread)))
+                  (should (eq 'permission (plist-get cause :kind)))
+                  (should (equal "Permission card waiting" (plist-get cause :text)))
+                  (should (plist-get cause :push))))
+              (let* ((entry (car (niwa-session-permission-queue session)))
+                     (id (niwa-queue--entry-metadata-get entry :interaction-id))
+                     (overlay (and id (gethash id (buffer-local-value
+                                                  'niwa-view--interaction-overlays view)))))
+                (should (overlayp overlay))
+                (should (string-match-p "read beyond" (niwa-queue--entry-metadata-get
+                                                       entry :remote-body)))
+                (should (eq 'owner (plist-get (overlay-get overlay 'niwa--remote)
+                                             :audience)))
+                (with-current-buffer view
+                  (goto-char (overlay-start overlay))
+                  (call-interactively (lookup-key (overlay-get overlay 'keymap) "a"))))
+              (should (string-match-p "42" (car results)))
+              (should (= (length results) (1+ i)))
+              (should-not (niwa-session-permission-queue session))
+              (when unattended
+                (should-not (niwa-notice-store-list root))
+                (should (eq 'running (plist-get (plist-get (niwa-dispatcher-read-record thread)
+                                                          :run) :state))))
+              (should (niwa-session-source-text-p session)))))
+      (niwa-permission-queue-abort-all session)
+      (when (buffer-live-p view) (kill-buffer view))
+      (when (buffer-live-p data) (kill-buffer data))
+      (delete-directory parent t)
+      (niwa-workspace-clear-registry)))
+  (mode unattended)
+  :doc "Ask requires a fresh owner approval for each live Eval"
+  'ask nil
+  :doc "Edits requires a fresh owner approval for each live Eval"
+  'edits nil
+  :doc "Full Access requires a fresh owner approval for each live Eval"
+  'full-auto nil
+  :doc "An unattended owner card waits without a deadline and stores one push notice"
+  'full-auto t)
+
+(niwa-deftest niwa-permission-queue--restricted-child-execution
+  (:quiet t)
+  (let* ((parent (make-temp-file "niwa-restricted-child-" t))
+         (root (file-name-concat parent "workspace"))
+         (outside (file-name-concat parent "outside"))
+         (workspace (niwa-workspace-get-or-create 'project root root "restricted"))
+         (session (niwa-session-create "main" workspace))
+         (data (generate-new-buffer " *test-restricted-child-data*"))
+         (view (generate-new-buffer " *test-restricted-child-view*"))
+         (niwa-permission-rules nil)
+         (niwa-permission-reviewer 'auto)
+         (tool ,tool)
+         (args (if (equal tool "Bash")
+                   (list :command (format "cat %s workspace-input" (shell-quote-argument outside))
+                         :description "Read isolated test files")
+                 (list :mode "fresh"
+                       :expression (format "(with-temp-buffer (insert-file-contents %S) (buffer-string))"
+                                           outside))))
+         result)
+    (unwind-protect
+        (progn
+          (make-directory root)
+          (with-temp-file outside (insert "outside-fixture-token"))
+          (with-temp-file (file-name-concat root "workspace-input") (insert "workspace-fixture-token"))
+          (niwa-tool-exec--register)
+          (setf (niwa-session-source-text-p session) t
+                (niwa-session-sandbox-mode session) 'off
+                (niwa-session-permission-mode session) 'full-auto)
+          (with-current-buffer data
+            (org-mode)
+            (setq-local niwa--session session))
+          (niwa-view--setup view data)
+          (cl-labels ((run (args)
+                        (setq result nil)
+                        (with-current-buffer data
+                          (niwa-pipeline-run-tool (niwa-tool-get tool)
+                                                  (lambda (value) (setq result value)) args)))
+                      (await ()
+                        (let ((deadline (+ (float-time) 10)))
+                          (while (and (not result) (< (float-time) deadline))
+                            (accept-process-output nil 0.01)))
+                        (should result))
+                      (press (key)
+                        (let* ((entry (car (niwa-session-permission-queue session)))
+                               (id (niwa-queue--entry-metadata-get entry :interaction-id)))
+                          (with-current-buffer view
+                            (let ((overlay (gethash id niwa-view--interaction-overlays)))
+                              (should (overlayp overlay))
+                              (goto-char (overlay-start overlay))
+                              (call-interactively (lookup-key (overlay-get overlay 'keymap) key)))))))
+            (when (equal tool "Bash")
+              (let ((availability (niwa-sandbox-read-restriction-probe root)))
+                (unless (plist-get availability :available)
+                  (ert-skip (plist-get availability :reason))))
+              (run args)
+              (await)
+              (should-not (niwa-session-permission-queue session))
+              (should (string-match-p "filesystem: restricted-read" result))
+              (should (string-match-p "workspace-fixture-token" result))
+              (should-not (string-match-p "outside-fixture-token" result)))
+            (let ((escalated (append args '(:sandbox_permissions "require_escalated"
+                                           :justification "Read the test fixture"))))
+              (run escalated)
+              (should-not result)
+              (press "a")
+              (await)
+              (should (string-match-p "outside-fixture-token" result))
+              (should (niwa-session-source-text-p session))
+              (run escalated)
+              (should-not result)
+              (press "d")
+              (await)
+              (should-not (string-match-p "outside-fixture-token" result)))))
+      (niwa-permission-queue-abort-all session)
+      (niwa-execution-teardown-session session)
+      (when (buffer-live-p view) (kill-buffer view))
+      (when (buffer-live-p data) (kill-buffer data))
+      (delete-directory parent t)
+      (niwa-workspace-clear-registry)))
+  (tool)
+  :doc "Full Access Bash reads only its restricted roots unless the owner approves this call"
+  "Bash"
+  :doc "Fresh Eval uses its original host files only after one-call owner approval"
+  "Eval")
 
 (provide 'test-niwa-permission-queue-profile)
 ;;; test-niwa-permission-queue-profile.el ends here

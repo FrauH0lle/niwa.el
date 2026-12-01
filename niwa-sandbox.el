@@ -130,18 +130,20 @@ inside a session updates only that session."
 
 (defun niwa-sandbox-mode-effective (&optional session permission-mode)
   "Return effective confinement for SESSION and PERMISSION-MODE.
-Permission mode defaults to SESSION's effective mode.  Full-auto grants full
-access; edits requires confinement.  Ask uses the configured preference.
-Deriving this policy never changes the stored sandbox preference."
+Source-text restriction always requires confinement.  Otherwise, Full Access
+disables it, Edits requires it, and Ask uses the stored preference.
+PERMISSION-MODE defaults to SESSION's effective permission mode."
   (let ((preference
          (niwa-sandbox-mode-normalize
           (or (and session (niwa-session-sandbox-mode session))
               niwa-sandbox-mode
               'best-effort))))
-    (pcase (or permission-mode (niwa-permission-mode-effective session))
-      ('full-auto 'off)
-      ('edits 'required)
-      (_ preference))))
+    (if (and session (niwa-session-source-text-p session))
+        'required
+      (pcase (or permission-mode (niwa-permission-mode-effective session))
+        ('full-auto 'off)
+        ('edits 'required)
+        (_ preference)))))
 
 (defcustom niwa-sandbox-probe-timeout 0.5
   "Maximum seconds to wait for a local Bubblewrap capability probe."
@@ -1788,6 +1790,8 @@ and additional roots.  Default missing protected directories are created only
 at the primary root, independently of WORKDIR's working subdirectory.
 ADDITIONAL-PERMISSIONS is a validated additive execution profile.
 SANDBOX-PERMISSIONS may be `require-escalated' after explicit approval.
+Restricted launches accept `owner-approved-escalation' only from the
+invocation's owner-card approval path.
 MODE defaults to the global sandbox mode.  TEMPORARY-ROOT names the
 writable temporary directory that protected-path glob discovery skips.
 CANDIDATES is the private, single-invocation discovery result used by
@@ -1796,17 +1800,23 @@ SCOPE identifies the originating workspace for local diagnostics.
 SESSION supplies the sticky read restriction, when present.
 EVAL-FILES is an optional trusted pair (SCRIPT . RESULT) of prepared local
 files for restricted Eval; RESULT can be nil for a service."
-  (if (and session (niwa-session-source-text-p session))
-      (condition-case err
-          (progn
-            (when (or additional-permissions
-                      (eq sandbox-permissions 'require-escalated))
-              (error "Restricted Bash cannot grant additional execution authority"))
-            (niwa-sandbox--restricted-preparation command workdir session scope eval-files))
-        (error (niwa-sandbox--refused-preparation 'refused (error-message-string err))))
+  (cond
+   ((not (and session (niwa-session-source-text-p session)))
     (niwa-sandbox--prepare-ordinary
      command workdir writable-roots additional-permissions sandbox-permissions mode
-     temporary-root candidates scope)))
+     temporary-root candidates scope))
+   ((and (eq sandbox-permissions 'owner-approved-escalation)
+         (not additional-permissions))
+    (niwa-sandbox--direct-preparation command 'escalated "One-call owner escalation approved"))
+   (t
+    (condition-case err
+        (progn
+          (when additional-permissions
+            (error "Restricted execution cannot grant additive authority"))
+          (when sandbox-permissions
+            (error "Restricted execution requires one-call owner approval for escalation"))
+          (niwa-sandbox--restricted-preparation command workdir session scope eval-files))
+      (error (niwa-sandbox--refused-preparation 'refused (error-message-string err)))))))
 
 (defun niwa-sandbox--prepare-ordinary
     (command workdir writable-roots additional-permissions sandbox-permissions mode

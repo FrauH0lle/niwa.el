@@ -48,6 +48,9 @@
   "Prompt-selected resources bound only while the authorized handler starts.
 The pipeline supplies these invocation-only capabilities, never model input.")
 
+(defvar niwa-tool-exec-permission-owner-approved-p nil
+  "Non-nil only while starting an invocation approved on an owner card.")
+
 (defun niwa-tool-exec-permission-current-context
     (tool-name args &optional session)
   "Return TOOL-NAME's direct execution context for ARGS and SESSION."
@@ -1012,6 +1015,7 @@ itself.  INPUT supplies permission context and metadata mode.  Call CONT
 once with the applied prompt result."
   (let* ((permission-context (plist-get input :permission-context))
          (metadata-p (plist-get input :permission-decision-metadata))
+         (owner-only (eq via 'restricted-execution))
          (level (plist-get request :sandbox-permissions))
          (session (plist-get permission-context :session))
          (workspace (or (plist-get permission-context :workspace)
@@ -1025,6 +1029,7 @@ once with the applied prompt result."
     (niwa-tool-exec-permission--request-permission
      (list
       :kind 'sandbox
+      :owner-only owner-only
       :permission-via via
       :tool-name tool-name
       :detail detail
@@ -1034,8 +1039,9 @@ once with the applied prompt result."
       :specifier-key (if (equal tool-name "Eval") :expression :pattern)
       :specifier-value detail
       :include-always
-      (niwa-tool-exec-permission--full-escalation-reusable-rule-p
-       tool-name detail)
+      (and (not owner-only)
+           (niwa-tool-exec-permission--full-escalation-reusable-rule-p
+            tool-name detail))
       :workspace workspace
       :origin (niwa-tool-exec-permission--permission-origin permission-context)
       :callback
@@ -1252,6 +1258,13 @@ optional automatic review before any human card is displayed."
   (and (eq (plist-get request :sandbox-permissions) 'require-escalated)
        (not (eq (niwa-bash-policy-effective-sandbox-mode context) 'off))))
 
+(defun niwa-tool-exec-permission--owner-card-p (request context)
+  "Return non-nil if REQUEST crosses CONTEXT's restricted read boundary."
+  (when-let* ((session (plist-get context :session)))
+    (and (niwa-session-source-text-p session)
+         (or (eq (plist-get request :eval-mode) 'live)
+             (eq (plist-get request :sandbox-permissions) 'require-escalated)))))
+
 (defun niwa-tool-exec-permission--decide
     (tool-name detail request context &optional settled)
   "Return the policy decision for TOOL-NAME running DETAIL under REQUEST.
@@ -1271,6 +1284,7 @@ decision it rests on.
 Admission and queued rechecks share this one ordering."
   (let* ((bash-p (equal tool-name "Bash"))
          (requested (plist-get request :additional-permissions))
+         (owner-card-p (niwa-tool-exec-permission--owner-card-p request context))
          (escalation-p
           (niwa-tool-exec-permission--escalation-request-p request context))
          (context (plist-put (copy-sequence context)
@@ -1297,6 +1311,7 @@ Admission and queued rechecks share this one ordering."
       (cond
        ((eq outcome 'deny) (decide 'deny (plist-get operation :via)))
        ((eq escalation-rule 'deny) (decide 'deny 'sandbox-full-escalation))
+       (owner-card-p (decide 'ask 'restricted-execution :needs 'escalation))
        (full-auto-p
         (let ((state
                (and requested
@@ -1493,7 +1508,7 @@ then decides again until the invocation is allowed or denied."
               (niwa-tool-exec-permission--eval-operation-prompt-async
                detail input (niwa-tool-exec-permission-eval-mode input)
                via (funcall guard #'after-operation)))))
-           ((and trust-literal-p escalation-p)
+           ((and trust-literal-p (or escalation-p (eq via 'restricted-execution)))
             (funcall cont
                      (result (cons 'deny "Delegated expansion cannot request full execution escalation")
                              'sandbox-policy :sandbox-permissions level)))
