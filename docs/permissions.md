@@ -37,7 +37,9 @@ approved scope; it cannot override an absolute denial or workflow ceiling.
 ### Restricted child processes
 
 When trusted launch code marks a session as taking in source text, Bash and
-both child Eval modes require local Linux Bubblewrap with private proc. Their
+both child Eval modes require local Linux Bubblewrap with private proc and
+the Python 3 Landlock socket guard (kernel ABI 9 or newer). Pre-existing host
+Unix sockets are not granted, even in readable roots. Their
 mounts expose the workspace read-only,
 with `.niwa/` hidden except for the session's own files, skills, and memory.
 Workspace `.niwa/memory/` and `.agents/memory/` and the local filesystem roots
@@ -47,13 +49,19 @@ mounted. Shared notes and other sessions remain hidden.
 
 `niwa-read-restriction-system-roots` lists host toolchain paths, and
 `niwa-read-restriction-workspace-roots` accepts owner-approved paths per
-workspace.
+workspace. For an approved project root, `.niwa/` remains hidden except for
+memory and skills; that project's session files and shared notes are not readable.
 `niwa-read-restriction-host-denials` extends the built-in credential and
 host-state exclusions; these win even inside an approved root. If an excluded
 path inside a readable bind does not yet exist, the mount plan hides its
 closest existing parent directory for that launch. This also hides other files
 in that directory unless separately bound as readable roots. Paths are resolved
 before mounting, so a symlink does not make an excluded target readable.
+Niwa reads standard gateway config files (`$XDG_CONFIG_HOME/niwa-gateway/config.json`
+and `~/.config/niwa-gateway/config.json`) to deny the canonical token path, even
+when it is outside those directories. List nonstandard gateway config files in
+`niwa-read-restriction-gateway-config-files`. Restricted launches refuse a
+present config whose token path cannot be determined.
 
 Children start with a fixed toolchain `PATH` and locale and private, writable
 `HOME` and `TMPDIR` in `/run/niwa`; they do not inherit Emacs's environment.
@@ -61,9 +69,10 @@ Fresh and sandbox Eval mount only the exact bootstrap file and, for fresh
 Eval, its result file from host scratch. Sandbox Eval replaces a persistent
 child when its read policy or mount inputs change.
 
-A restricted child launch probes Bubblewrap again and refuses to start if
-the probe fails. Neither Full Access nor the `off` preference turns off the
-restricted read boundary. Additive child grants cannot widen it.
+A restricted child launch probes the guarded Bubblewrap launcher again and
+refuses to start if the probe fails. Neither Full Access nor the `off`
+preference turns off the restricted read boundary. Additive child grants
+cannot widen it.
 
 Live Eval and requests to run Bash or fresh Eval without confinement require
 an **owner approval for that call only**. The card warns that the call can read

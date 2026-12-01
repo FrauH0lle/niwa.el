@@ -1150,7 +1150,8 @@ allow`. `niwa-protected-paths` maps globs to `read-only` or `inaccessible`.
 The defaults keep `.git/` readable but immutable and hide `~/.ssh/` and
 `~/.gnupg/` plus common AWS, Azure, Google Cloud, and Kubernetes credential
 directories. These protections apply in Ask and Edits; Full Access removes
-these defaults while retaining explicit hard denies.
+these defaults while retaining explicit hard denies and the
+[source-text restriction](docs/permissions.md#restricted-child-processes).
 
 **Permission modes** (`niwa-permission-mode`):
 
@@ -1164,7 +1165,7 @@ these defaults while retaining explicit hard denies.
   filesystem/network execution, native operations and live Eval, without
   permission cards or automatic review. Ordinary ask rules and default protected
   paths do not limit it. Explicit hard denies, Plan, validation and ownership
-  checks remain effective.
+  checks remain effective, as do source-text restrictions.
 
 Configuration, interactive commands, and persisted sessions use only these
 three values.
@@ -1202,14 +1203,17 @@ required confinement rather than syntax classification for automatic execution.
 contribute the `dangerous` class (e.g., `rm`, `sudo`, `dd`, `chmod`, `curl`).
 
 **Child confinement** (`niwa-sandbox-mode`): Edits requires Bubblewrap;
-Full Access disables confinement. Ask uses this configured preference without
+Full Access disables ordinary confinement. Ask uses this configured preference without
 changing it when the permission mode changes. Bash and fresh Eval use
 Bubblewrap on Linux when available. Niwa finds `bwrap` through the current
 executable path and probes the real namespace profile before first use. Each
 probe attempt is time-bounded and retains at most 64 KiB of diagnostics. If the
 host rejects only a fresh `/proc` mount, Niwa retains filesystem, process,
 and network confinement while using the host `/proc` view and discloses that
-fact as `proc: host`. The confined profile exposes the host read-only, reopens
+fact as `proc: host`. The [restricted child profile](docs/permissions.md#restricted-child-processes)
+never falls back to the host `/proc` view or unrestricted execution and always
+requires the Landlock socket guard, even in Full Access.
+The ordinary confined profile exposes the host read-only, reopens
 allowed roots writable, uses the session working directory, and gives
 descendants fresh process and network namespaces. On kernels with Landlock ABI
 9, local commands also cannot connect to pre-existing host Unix sockets except
@@ -1650,9 +1654,10 @@ or external setup encrypts them.
 Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such as
 `hooks.el`. Version 0.7.0 renamed the data files that earlier versions wrote as
 `.el`. Version 0.8.0 adds the latest late wake-up delivery to session metadata.
-Before opening an existing project with 0.8.0, close niwa and run the
+Version 0.9.0 records the source-text read policy; migrated sessions keep
+ordinary reads. Before opening an existing project with 0.9.0, close niwa and run the
 [migration script](docs/sessions.md#explicit-session-migration) for each project,
-even if it was already migrated to 0.7.0. When upgrading from before 0.7.0, also
+even if it was already migrated to 0.8.0. When upgrading from before 0.7.0, also
 run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** niwa moves the note store

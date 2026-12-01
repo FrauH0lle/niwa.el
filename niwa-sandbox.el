@@ -1488,6 +1488,15 @@ WORKDIR identifies the execution target that the pending child will use."
     "--setenv" "NIWA_EXECUTION" "1")
   "Private writable run area and fixed environment of restricted children.")
 
+(defconst niwa-sandbox--restricted-socket-guard "/run/niwa/landlock.py"
+  "Namespace path for the trusted host socket guard.")
+
+(defun niwa-sandbox--restricted-launch (workdir)
+  "Return the socket-guarded launcher prefix for WORKDIR."
+  (list "--ro-bind" niwa-sandbox--landlock-script niwa-sandbox--restricted-socket-guard
+        "--chdir" workdir "--" "python3" "-I" "-S"
+        niwa-sandbox--restricted-socket-guard "exec" "--"))
+
 (defun niwa-sandbox-read-restriction-probe (&optional workdir)
   "Return current host support for restricted local execution in WORKDIR.
 Return :available and either :executable or :reason.  This bounded probe
@@ -1507,7 +1516,8 @@ never returns cached authority and does not validate any workspace's policy."
                                      "--ro-bind-try" "/lib" "/lib"
                                      "--ro-bind-try" "/lib64" "/lib64")
                                    niwa-sandbox--restricted-environment
-                                   '("--chdir" "/" "--" "sh" "-c"
+                                   (niwa-sandbox--restricted-launch "/")
+                                   '("sh" "-c"
                                      "test -r /proc/self/stat && test -w \"$HOME\" && test -w \"$TMPDIR\"")))))
               (unless (and (not (plist-get probe :timed-out-p))
                            (niwa-sandbox--probe-succeeded-p probe))
@@ -1541,7 +1551,7 @@ OPAQUE state already hides paths unless a root is bound back within it."
 EVAL-FILES follows `niwa-sandbox-prepare'."
   (let ((availability (niwa-sandbox-read-restriction-probe workdir)))
     (unless (plist-get availability :available)
-      (error "Restricted execution requires local Bubblewrap with private proc: %s"
+      (error "Restricted execution requires local Bubblewrap with private proc and the Landlock socket guard: %s"
              (plist-get availability :reason)))
     (let* ((policy (niwa-read-restriction-paths session))
            (root (plist-get policy :workspace))
@@ -1601,12 +1611,13 @@ EVAL-FILES follows `niwa-sandbox-prepare'."
                       (list "--ro-bind" (car eval-files) niwa-sandbox-eval-script))
                     (when (cdr eval-files)
                       (list "--bind" (cdr eval-files) niwa-sandbox-eval-result))
-                    (list "--chdir" workdir "--"
-                          "sh" "-c" niwa-sandbox--marker-script "niwa-sandbox" marker)
+                    (niwa-sandbox--restricted-launch workdir)
+                    (list "sh" "-c" niwa-sandbox--marker-script "niwa-sandbox" marker)
                     command)))
       (list :state 'confined :marker marker
             :diagnostic-scope (niwa-diagnostic-scope scope)
-            :facts '(:sandbox bubblewrap :filesystem restricted-read :proc fresh :network isolated)
+            :facts '(:sandbox bubblewrap :filesystem restricted-read :proc fresh
+                     :network isolated :host-sockets allow-listed)
             :command (niwa-sandbox--fd-backed-command argv nil (plist-get plan :mask-fds)
                                                        workdir))))))
 

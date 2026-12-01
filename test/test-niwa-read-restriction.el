@@ -49,12 +49,14 @@
     (eq status 0)))
 
 (defun niwa-read-restriction-test--require-bubblewrap ()
-  "Skip with the reason if usable Bubblewrap is absent."
+  "Skip with the reason if the restricted child backend is unavailable."
   (let ((probe (niwa-sandbox-read-restriction-probe)))
     (unless (plist-get probe :available) (ert-skip (plist-get probe :reason)))))
 
-(ert-deftest niwa-read-restriction-confined-workspace-only ()
-  (niwa-read-restriction-test--require-bubblewrap)
+(niwa-deftest niwa-execution-run-one-shot/restricted (:before-each (niwa-read-restriction-test--require-bubblewrap))
+  ,test
+  (test)
+  :doc "reads the current workspace but not another workspace"
   (let* ((parent (make-temp-file "niwa-restricted-bash-" t))
          (root (file-name-concat parent "workspace"))
          (workspace (niwa-workspace--create :root root))
@@ -67,10 +69,28 @@
           (should (niwa-read-restriction-test--read restricted inside))
           (should (niwa-read-restriction-test--read ordinary outside))
           (should-not (niwa-read-restriction-test--read restricted outside)))
-      (delete-directory parent t))))
-
-(ert-deftest niwa-read-restriction-confined-bash-environment ()
-  (niwa-read-restriction-test--require-bubblewrap)
+      (delete-directory parent t)))
+  :doc "cannot connect to a pre-existing Unix socket despite seeing its inode"
+  (let* ((root (make-temp-file "niwa-restricted-socket-" t))
+         (workspace (niwa-workspace--create :root root))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (socket (file-name-concat root "test.sock"))
+         (script (concat "test -S \"$1\" || exit 3; python3 -c "
+                         "'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' \"$1\""))
+         server)
+    (unwind-protect
+        (progn
+          (setq server (make-network-process :name "niwa-restricted-test-server" :family 'local
+                                             :service socket :server t :noquery t
+                                             :log (lambda (_ client _message) (delete-process client))))
+          (with-temp-buffer
+            (should (= 0 (call-process "bash" nil t nil "-c" script "test" socket))))
+          (let ((result (niwa-read-restriction-test--run restricted script socket)))
+            (should (= 1 (plist-get result :exit-code)))
+            (should (string-search "PermissionError" (plist-get result :output)))))
+      (when server (delete-process server))
+      (delete-directory root t)))
+  :doc "clears the host environment and gives private writable scratch"
   (let* ((root (make-temp-file "niwa-restricted-env-" t))
          (workspace (niwa-workspace--create :root root))
          (ordinary (niwa-session--create :workspace workspace))
@@ -89,10 +109,8 @@
             (should (string-match-p "CANARY=unset HOME=/run/niwa/home\n"
                                     (plist-get result :output)))
             (should (equal 0 (plist-get result :exit-code)))))
-      (delete-directory root t))))
-
-(ert-deftest niwa-read-restriction-refuses-when-backend-lost ()
-  (niwa-read-restriction-test--require-bubblewrap)
+      (delete-directory root t)))
+  :doc "never falls back to direct execution after losing Bubblewrap"
   (let* ((area (make-temp-file "niwa-restricted-probe-" t))
          (root (file-name-concat area "workspace"))
          (bin (file-name-concat area "bin"))
@@ -128,10 +146,8 @@
                   (write-region (format "#!/bin/sh\nexec %s --niwa-invalid-option \"$@\"\n"
                                         (shell-quote-argument bwrap)) nil wrapper nil 'silent)
                   (set-file-modes wrapper #o700))))))
-      (delete-directory area t))))
-
-(ert-deftest niwa-read-restriction-confined-workspace-state ()
-  (niwa-read-restriction-test--require-bubblewrap)
+      (delete-directory area t)))
+  :doc "reads its own files and skills but not sibling state"
   (let* ((root (make-temp-file "niwa-restricted-state-" t))
          (workspace (niwa-workspace--create :root root))
          (own (file-name-concat root ".niwa/sessions/own"))
@@ -148,10 +164,8 @@
             (let ((path (niwa-read-restriction-test--write (file-name-concat root name))))
               (should (niwa-read-restriction-test--read ordinary path))
               (should-not (niwa-read-restriction-test--read restricted path)))))
-      (delete-directory root t))))
-
-(ert-deftest niwa-read-restriction-confined-memory-is-read-only ()
-  (niwa-read-restriction-test--require-bubblewrap)
+      (delete-directory root t)))
+  :doc "reads workspace and configured global memory without write access"
   (let* ((parent (make-temp-file "niwa-restricted-memory-" t))
          (root (file-name-concat parent "workspace"))
          (home (file-name-concat parent "home"))
@@ -181,10 +195,8 @@
             (let ((path (niwa-read-restriction-test--write (file-name-concat home name))))
               (should (niwa-read-restriction-test--read ordinary path))
               (should-not (niwa-read-restriction-test--read restricted path)))))
-      (delete-directory parent t))))
-
-(ert-deftest niwa-read-restriction-confined-host-denials-win ()
-  (niwa-read-restriction-test--require-bubblewrap)
+      (delete-directory parent t)))
+  :doc "keeps masked paths and their aliases unreadable under approved roots"
   (let* ((parent (make-temp-file "niwa-restricted-policy-" t))
          (root (file-name-concat parent "workspace"))
          (extra (file-name-concat parent "extra"))
@@ -211,13 +223,14 @@
                          '("private/file" ".authinfo.local" "auth-source.txt"
                            ".codex/auth.json" ".claude/login" ".niwa/memory/private"
                            ".niwa/lobbies.eld" "inbox/new/entry" "dispatcher/thread/file"
-                           ".config/git/key" ".config/niwa-gateway/config.json"
+                           ".config/git/key"
                            ".config/niwa-gateway/token" ".local/state/niwa/notices/notice"))))
             (should (niwa-read-restriction-test--read ordinary path))
             (should-not (niwa-read-restriction-test--read restricted path))
             (let ((niwa-read-restriction-workspace-roots (list (list root extra))))
               ;; Exercise exact masks, not the ancestor fallback for missing paths.
-              (dolist (denial (plist-get (niwa-read-restriction-paths restricted) :denials))
+              (dolist (denial (remove (file-name-concat extra ".config/niwa-gateway/config.json")
+                                      (plist-get (niwa-read-restriction-paths restricted) :denials)))
                 (when (and (file-in-directory-p denial extra) (not (file-exists-p denial)))
                   (make-directory denial t)))
               (should (niwa-read-restriction-test--read restricted path))
@@ -227,32 +240,97 @@
                   (dolist (path (list denied alias))
                     (should (niwa-read-restriction-test--read ordinary path))
                     (should-not (niwa-read-restriction-test--read restricted path))))))))
-      (delete-directory parent t))))
-
-(ert-deftest niwa-read-restriction-clear-requires-owner-card ()
-  (niwa-read-restriction-test--require-bubblewrap)
-  (let* ((parent (make-temp-file "niwa-restricted-clear-" t))
-         (root (file-name-concat parent "workspace"))
+      (delete-directory parent t)))
+  :doc "denies canonical tokens outside gateway state and refuses invalid config"
+  (let* ((parent (make-temp-file "niwa-restricted-gateway-" t))
+         (root (file-name-concat parent "project"))
+         (config (file-name-concat parent "config"))
+         (gateway (file-name-concat config "niwa-gateway/config.json"))
+         (token (file-name-concat root "token"))
+         (alias (file-name-concat root "link"))
          (workspace (niwa-workspace--create :root root))
-         (owner (niwa-session--create :workspace workspace :source-text-p t))
-         (unattended (niwa-session--create :workspace workspace :source-text-p t
-                                          :source-text-unattended-p t)))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (process-environment (copy-sequence process-environment)))
     (unwind-protect
-        (let ((outside (niwa-read-restriction-test--write (file-name-concat parent "outside"))))
+        (progn
+          (niwa-read-restriction-test--write token)
+          (make-symbolic-link token alias)
+          (setenv "XDG_CONFIG_HOME" config)
+          (should (niwa-read-restriction-test--read restricted token))
+          (make-directory (file-name-directory gateway) t)
+          (write-region (format "{\"token_file\":%S}" alias) nil gateway nil 'silent)
+          (dolist (path (list token alias))
+            (should-not (niwa-read-restriction-test--read restricted path)))
+          (should (niwa-read-restriction-test--read
+                   restricted (niwa-read-restriction-test--write (file-name-concat root "readme"))))
+          (write-region "{}" nil gateway nil 'silent)
+          (let ((result (niwa-sandbox-prepare '("true") root (list root) nil nil 'required nil nil nil restricted)))
+            (should (eq 'refused (plist-get result :state)))
+            (should (string-search "credential path" (plist-get result :error)))))
+      (delete-directory parent t)))
+  :doc "reads approved project files, skills and memory but not private state"
+  (let* ((parent (make-temp-file "niwa-restricted-project-" t))
+         (root (file-name-concat parent "project"))
+         (extra (file-name-concat parent "extra"))
+         (workspace (niwa-workspace--create :root root))
+         (ordinary (niwa-session--create :workspace workspace))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t)))
+    (unwind-protect
+        (progn
           (make-directory root)
-          (should-error (niwa-read-restriction--clear owner 'reviewer))
-          (should-error (niwa-read-restriction--clear unattended 'owner-card))
-          (should-not (niwa-read-restriction-test--read owner outside))
-          (should-not (niwa-read-restriction-test--read unattended outside))
-          (should-not (niwa-read-restriction-test--read
-                       (niwa-session-fork-clone-session unattended 'fork) outside))
-          (niwa-read-restriction--clear owner 'owner-card)
-          (should (niwa-read-restriction-test--read owner outside))
-          (should-not (niwa-read-restriction-test--read unattended outside)))
-      (delete-directory parent t))))
+          (let* ((plain (niwa-read-restriction-test--write (file-name-concat extra "readme")))
+                 (niwa-read-restriction-workspace-roots
+                  (list (list root extra (file-name-concat extra ".niwa/shared")))))
+            (make-directory (file-name-concat extra ".niwa"))
+            (should (niwa-read-restriction-test--read restricted plain))
+            (dolist (name '(".niwa/memory/topic" ".niwa/skills/skill" ".agents/memory/topic"))
+              (should (niwa-read-restriction-test--read
+                       restricted (niwa-read-restriction-test--write (file-name-concat extra name)))))
+            (dolist (name '(".niwa/shared/note" ".niwa/sessions/other" ".niwa/private"))
+              (let ((path (niwa-read-restriction-test--write (file-name-concat extra name))))
+                (should (niwa-read-restriction-test--read ordinary path))
+                (should-not (niwa-read-restriction-test--read restricted path))))))
+      (delete-directory parent t)))
+  :doc "keeps workspace files and skills read-only"
+  (let* ((root (make-temp-file "niwa-restricted-write-" t))
+         (workspace (niwa-workspace--create :root root))
+         (ordinary (niwa-session--create :workspace workspace))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t)))
+    (unwind-protect
+        (dolist (name '("plain" ".niwa/skills/skill"))
+          (let ((path (niwa-read-restriction-test--write (file-name-concat root name))))
+            (should (= (plist-get (niwa-read-restriction-test--run
+                                   restricted "printf restricted > \"$1\"" path)
+                                  :exit-code)
+                       1))
+            (should (niwa-read-restriction-test--read restricted path))
+            (should (= (plist-get (niwa-read-restriction-test--run
+                                   ordinary "printf ordinary > \"$1\"" path)
+                                  :exit-code)
+                       0))
+            (with-temp-buffer
+              (insert-file-contents path)
+              (should (equal (buffer-string) "ordinary")))))
+      (delete-directory root t))))
 
-(ert-deftest niwa-read-restriction-confined-denial-survives-late-file ()
-  (niwa-read-restriction-test--require-bubblewrap)
+(niwa-deftest niwa-sandbox-prepare/restricted (:before-each (niwa-read-restriction-test--require-bubblewrap))
+  ,test
+  (test)
+  :doc "fails closed when the guard cannot be applied"
+  (let* ((root (make-temp-file "niwa-restricted-no-guard-" t))
+         (workspace (niwa-workspace--create :root root))
+         (restricted (niwa-session--create :workspace workspace :source-text-p t))
+         (niwa-sandbox--landlock-script (file-name-concat root "guard.py")))
+    (unwind-protect
+        (progn
+          (write-region "raise SystemExit('guard unavailable')\n"
+                        nil niwa-sandbox--landlock-script nil 'silent)
+          (let ((result (niwa-sandbox-prepare '("true") root (list root) nil nil 'off nil nil nil restricted)))
+            (should (eq 'refused (plist-get result :state)))
+            (should (string-search "guard unavailable" (plist-get result :error)))
+            (should-not (plist-get result :command))))
+      (delete-directory root t)))
+  :doc "does not expose late denied files or shared notes to a running child"
   (let* ((root (make-temp-file "niwa-restricted-late-" t))
          (workspace (niwa-workspace--create :root root))
          (restricted (niwa-session--create :workspace workspace :source-text-p t))
@@ -295,8 +373,34 @@
       (when (and child (process-live-p child)) (delete-process child))
       (delete-directory root t))))
 
-(ert-deftest niwa-read-restriction-persists-and-malformed-values-stay-restricted ()
-  (niwa-read-restriction-test--require-bubblewrap)
+(niwa-deftest niwa-read-restriction--clear (:before-each (niwa-read-restriction-test--require-bubblewrap))
+  ,test
+  (test)
+  :doc "only accepts an owner card in an interactive session"
+  (let* ((parent (make-temp-file "niwa-restricted-clear-" t))
+         (root (file-name-concat parent "workspace"))
+         (workspace (niwa-workspace--create :root root))
+         (owner (niwa-session--create :workspace workspace :source-text-p t))
+         (unattended (niwa-session--create :workspace workspace :source-text-p t
+                                          :source-text-unattended-p t)))
+    (unwind-protect
+        (let ((outside (niwa-read-restriction-test--write (file-name-concat parent "outside"))))
+          (make-directory root)
+          (should-error (niwa-read-restriction--clear owner 'reviewer))
+          (should-error (niwa-read-restriction--clear unattended 'owner-card))
+          (should-not (niwa-read-restriction-test--read owner outside))
+          (should-not (niwa-read-restriction-test--read unattended outside))
+          (should-not (niwa-read-restriction-test--read
+                       (niwa-session-fork-clone-session unattended 'fork) outside))
+          (niwa-read-restriction--clear owner 'owner-card)
+          (should (niwa-read-restriction-test--read owner outside))
+          (should-not (niwa-read-restriction-test--read unattended outside)))
+      (delete-directory parent t))))
+
+(niwa-deftest niwa-session-codec-deserialize/restricted (:before-each (niwa-read-restriction-test--require-bubblewrap))
+  ,test
+  (test)
+  :doc "persists the policy and treats malformed stamps as restricted"
   (let* ((parent (make-temp-file "niwa-restricted-restore-" t))
          (root (file-name-concat parent "workspace")))
     (unwind-protect
@@ -322,29 +426,6 @@
                      (plist-get (niwa-session-codec-deserialize sidecar workspace) :session)
                      outside))))
       (delete-directory parent t))))
-
-(ert-deftest niwa-read-restriction-workspace-and-skills-stay-read-only ()
-  (niwa-read-restriction-test--require-bubblewrap)
-  (let* ((root (make-temp-file "niwa-restricted-write-" t))
-         (workspace (niwa-workspace--create :root root))
-         (ordinary (niwa-session--create :workspace workspace))
-         (restricted (niwa-session--create :workspace workspace :source-text-p t)))
-    (unwind-protect
-        (dolist (name '("plain" ".niwa/skills/skill"))
-          (let ((path (niwa-read-restriction-test--write (file-name-concat root name))))
-            (should (= (plist-get (niwa-read-restriction-test--run
-                                   restricted "printf restricted > \"$1\"" path)
-                                  :exit-code)
-                       1))
-            (should (niwa-read-restriction-test--read restricted path))
-            (should (= (plist-get (niwa-read-restriction-test--run
-                                   ordinary "printf ordinary > \"$1\"" path)
-                                  :exit-code)
-                       0))
-            (with-temp-buffer
-              (insert-file-contents path)
-              (should (equal (buffer-string) "ordinary")))))
-      (delete-directory root t))))
 
 (provide 'test-niwa-read-restriction)
 ;;; test-niwa-read-restriction.el ends here

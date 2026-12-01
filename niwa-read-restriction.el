@@ -7,9 +7,11 @@
 
 (require 'auth-source)
 (require 'cl-lib)
+(require 'json)
 (require 'niwa-structs)
 (require 'niwa-utilities)
 
+;; `niwa-dispatcher'
 (defvar niwa-dispatcher-inbox-directory)
 
 ;; `niwa-system'
@@ -33,6 +35,12 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
   :type '(repeat file)
   :group 'niwa)
 
+(defcustom niwa-read-restriction-gateway-config-files nil
+  "Additional local niwa-gateway config files used outside standard locations.
+List every nonstandard config to deny its token to restricted sessions."
+  :type '(repeat file)
+  :group 'niwa)
+
 (defun niwa-read-restriction--path (path)
   "Return canonical local absolute PATH, or refuse a malformed path."
   (unless (and (stringp path) (file-name-absolute-p path)
@@ -50,6 +58,35 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
       (cl-some (lambda (root) (niwa-read-restriction--under-p path root))
                '("/dev" "/proc" "/sys" "/run"))))
 
+(defun niwa-read-restriction--gateway-denials (config home)
+  "Return config and token paths from gateway configurations under CONFIG and HOME."
+  (cl-loop for path in
+           (delete-dups (append (default-value 'niwa-read-restriction-gateway-config-files)
+                                (list (file-name-concat config "niwa-gateway/config.json")
+                                      (file-name-concat home ".config/niwa-gateway/config.json"))))
+           for canonical = (niwa-read-restriction--path path)
+           append (cons canonical
+                        (when (file-exists-p canonical)
+                          (condition-case nil
+                              (with-temp-buffer
+                                (unless (file-regular-p canonical)
+                                  (error "Gateway config is not a regular file"))
+                                (insert-file-contents canonical nil 0 65537)
+                                (when (> (buffer-size) 65536)
+                                  (error "Gateway config exceeds the inspection limit"))
+                                (let* ((data (json-parse-string (buffer-string)))
+                                       (token (gethash "token_file" data)))
+                                  ;; Go also accepts case-insensitive JSON keys.
+                                  (maphash (lambda (key _)
+                                             (when (and (equal (downcase key) "token_file")
+                                                        (not (equal key "token_file")))
+                                               (error "Noncanonical gateway token key")))
+                                           data)
+                                  (unless (and (stringp token) (string-prefix-p "/" token))
+                                    (error "Invalid token path"))
+                                  (list (niwa-read-restriction--path token))))
+                            (error (error "Cannot determine the restricted gateway credential path")))))))
+
 (defun niwa-read-restriction--host-denials ()
   "Return canonical paths denied to every restricted session."
   (let* ((home (expand-file-name "~"))
@@ -62,6 +99,7 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
       (delq nil
             (append
              (default-value 'niwa-read-restriction-host-denials)
+             (niwa-read-restriction--gateway-denials config home)
              (list user-emacs-directory
                    (getenv "CODEX_HOME") (getenv "CLAUDE_CONFIG_DIR")
                    (getenv "GIT_CONFIG_GLOBAL") (getenv "GNUPGHOME")
@@ -70,6 +108,8 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
                                      "dispatcher"))
                    (file-name-concat state "niwa")
                    (file-name-concat config "niwa-gateway")
+                   (file-name-concat config "niwa-gateway/token")
+                   (file-name-concat home ".config/niwa-gateway/token")
                    (file-name-concat config "git")
                    (file-name-concat config "gh"))
              (mapcar (lambda (path) (file-name-concat home path))
@@ -84,6 +124,23 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
                                 (not (file-remote-p source)))
                       collect source)))))))
 
+(defun niwa-read-restriction--state-ancestor (path)
+  "Return the outermost `.niwa' component in absolute PATH, if any."
+  (when (string-match "/\\.niwa\\(?:/\\|\\'\\)" path)
+    (substring path 0 (match-end 0))))
+
+(defun niwa-read-restriction--extra-state (extras)
+  "Return canonical private state directories for approved project roots EXTRAS."
+  (delete-dups
+   (cl-loop for extra in extras
+            append (cl-loop for path in (list (expand-file-name extra)
+                                             (niwa-read-restriction--path extra))
+                            for state = (file-name-concat path ".niwa")
+                            for ancestor = (niwa-read-restriction--state-ancestor path)
+                            when (or ancestor (file-exists-p state) (file-symlink-p state)
+                                     (file-exists-p (file-name-concat path ".git")))
+                            collect (niwa-read-restriction--path (or ancestor state))))))
+
 (defun niwa-read-restriction-paths (session)
   "Return canonical readable roots and host denials for restricted SESSION.
 :opaque-roots are private state except for explicit :roots below them."
@@ -94,13 +151,25 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
          (state (file-name-concat root ".niwa"))
          (host-state (delete-dups (mapcar #'niwa-read-restriction--path
                                         (list niwa-user-dir (expand-file-name "~/.niwa")))))
-         (opaque (delete-dups (cons state host-state)))
          (extras (cl-loop for (workspace . paths) in
                           (default-value 'niwa-read-restriction-workspace-roots)
                           when (equal root (niwa-read-restriction--path workspace))
                           append paths))
+         (extra-state (remove state (niwa-read-restriction--extra-state extras)))
+         (extra-roots (cl-loop for extra in extras
+                               for canonical = (niwa-read-restriction--path extra)
+                               for ancestor = (niwa-read-restriction--state-ancestor (expand-file-name extra))
+                               when (or (not ancestor)
+                                        (niwa-read-restriction--under-p
+                                         canonical (niwa-read-restriction--path ancestor)))
+                               collect canonical))
+         (extra-public (cl-loop for dir in (cl-set-difference extra-state host-state :test #'equal)
+                                append (list (file-name-concat dir "skills")
+                                             (file-name-concat dir "memory"))))
+         (private-state (delete-dups (append host-state extra-state)))
+         (opaque (cons state private-state))
          (denials (append (niwa-read-restriction--host-denials)
-                          (cl-loop for dir in host-state append
+                          (cl-loop for dir in private-state append
                                    (mapcar (lambda (name)
                                              (niwa-read-restriction--path (file-name-concat dir name)))
                                            '("shared" "sessions")))))
@@ -110,13 +179,16 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
               (cl-some (lambda (deny) (niwa-read-restriction--under-p root deny))
                        (append opaque denials)))
       (error "Restricted Bash workspace overlaps denied state"))
-    (dolist (path (append (default-value 'niwa-read-restriction-system-roots) extras))
+    (dolist (path (append (default-value 'niwa-read-restriction-system-roots) extra-roots))
       (let ((canonical (niwa-read-restriction--path path)))
         (when (niwa-read-restriction--private-mount-p canonical)
           (error "Restricted read root overlaps a private mount: %s" path))
         (when (and (file-exists-p canonical)
-                   (not (cl-some (lambda (dir) (niwa-read-restriction--under-p canonical dir))
-                                 opaque)))
+                   (or (not (cl-some (lambda (dir) (niwa-read-restriction--under-p canonical dir))
+                                     opaque))
+                       (and (member path extra-roots)
+                            (cl-some (lambda (dir) (niwa-read-restriction--under-p canonical dir))
+                                     extra-public))))
           (push canonical roots))))
     (dolist (dir (append '(".niwa/memory" ".agents/memory") (default-value 'niwa-memory-dirs)))
       (let ((path (directory-file-name (expand-file-name dir root))))
@@ -129,7 +201,12 @@ Each entry is (WORKSPACE ROOT ...).  Host denials take precedence."
                    (file-directory-p path)
                    (equal path (niwa-read-restriction--path path)))
           (push path roots))))
-    (dolist (path (list (file-name-concat state "skills") (niwa-session-save-path session)))
+    (dolist (path (append (list (file-name-concat state "skills") (niwa-session-save-path session))
+                          (cl-remove-if-not
+                           (lambda (path)
+                             (cl-some (lambda (extra) (niwa-read-restriction--under-p path extra))
+                                      extra-roots))
+                           extra-public)))
       (when (and path (not (file-remote-p path)) (file-directory-p path)
                  (equal (directory-file-name path) (niwa-read-restriction--path path))
                  (not (niwa-read-restriction--private-mount-p (directory-file-name path)))

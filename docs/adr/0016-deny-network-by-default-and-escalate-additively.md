@@ -10,8 +10,10 @@ classification and automatic replay while limiting exfiltration by default.
 Edits requires real confinement and refuses an unavailable backend. Ask's
 configured `best-effort` may select disclosed direct execution on an unavailable
 initial probe. Network additions require authority in Ask and Edits, potentially
-through the optional invocation reviewer. Full Access disables network and
-filesystem confinement and bypasses those prompts.
+through the optional invocation reviewer. Full Access disables ordinary network
+and filesystem confinement and bypasses those prompts; the
+[source-text restriction](../permissions.md#restricted-child-processes) still
+applies unless the owner explicitly approves unconfined execution for that call.
 
 ## Decision history
 

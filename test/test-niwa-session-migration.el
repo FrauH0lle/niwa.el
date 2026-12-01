@@ -390,6 +390,27 @@ independent of the converter: plain text substitution, no shared helpers."
   (when (file-exists-p file)
     (with-temp-buffer (insert-file-contents file) (buffer-string))))
 
+(niwa-deftest niwa-migrate-session-v0.8.0 (:quiet t)
+  (dolist (policy '(nil interactive unattended))
+    (niwa-migration-test--with-source "v0.8.0"
+      (let* ((manifest-file (file-name-concat source head))
+             (manifest (niwa-migrate-session--read manifest-file))
+             (entry (cdar (plist-get manifest :artifacts)))
+             (file (file-name-concat source (plist-get entry :published))))
+        (when policy
+          (setf (plist-get old :source-text-policy) policy)
+          (niwa-migrate-session--write file old)
+          (setf (plist-get entry :sha256) (niwa-migrate-session--hash file))
+          (niwa-migrate-session--write manifest-file manifest))
+        (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+        (let* ((saved (niwa-migrate-session--read
+                       (plist-get (niwa-session-publication-read source head) :sidecar)))
+               (restored (plist-get (niwa-session-codec-deserialize
+                                     saved (niwa-session-workspace session)) :session)))
+          (should (equal "v0.9.0" (plist-get saved :version)))
+          (should-not (plist-member saved :source-text-policy))
+          (should-not (niwa-session-source-text-p restored)))))))
+
 (niwa-deftest niwa-migrate-session-v0.7.0 (:quiet t)
   (dolist (receipt '(nil (:delivered-at 1800 :late-seconds 90)))
     (niwa-migration-test--with-source "v0.7.0"
@@ -413,7 +434,7 @@ independent of the converter: plain text substitution, no shared helpers."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.8.0" (plist-get saved :version)))
+              (should (equal niwa-session-codec-format-version (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))

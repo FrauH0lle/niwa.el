@@ -102,7 +102,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.8.0"
+(defconst niwa-session-codec-format-version "v0.9.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this

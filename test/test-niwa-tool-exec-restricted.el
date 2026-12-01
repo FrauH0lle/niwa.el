@@ -78,7 +78,8 @@
        ;; Keep this approved-home fixture on the exact-mask path.
        (let ((policy (niwa-read-restriction-paths restricted)))
          (dolist (denial (append (plist-get policy :denials) (plist-get policy :opaque-roots)))
-           (when (and (file-in-directory-p denial extra) (not (file-exists-p denial)))
+           (when (and (file-in-directory-p denial extra) (not (file-exists-p denial))
+                      (not (string-suffix-p "/niwa-gateway/config.json" denial)))
              (make-directory denial t))))
        (let ((niwa--session ordinary))
          ;; Ordinary confinement also masks .ssh; establish the readable payload independently.
