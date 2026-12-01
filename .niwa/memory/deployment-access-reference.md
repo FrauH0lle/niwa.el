@@ -1,8 +1,8 @@
 ---
 name: "Deployment access and diagnostic references"
-description: "Use the recorded SSH configuration and deployment pointers to locate access details, then recheck current configuration and authority."
+description: "Locate the authoritative host and relay configuration, and distinguish a published release from the installed deployment."
 type: reference
-modified: 2026-11-21
+modified: 2026-12-01
 ---
 
 # Deployment access and diagnostic references
@@ -11,40 +11,16 @@ modified: 2026-11-21
 
 The authoritative machine-local connection details are in `~/.ssh/config`.
 
-As of 2026-11-21 (after the niwa cutover, checked by logging in):
+As of the November 21, 2026 cutover, `niwa-host` was the rebuilt Emacs host CT (Ubuntu 26.04, Proxmox CT 102, new host key) and `niwa-relay` was the YunoHost relay server. Both aliases used root and pinned the LAN identity with `IdentitiesOnly yes`; bare batch logins had failed. The old `mevedel-host` and `mevedel-relay` aliases had been removed. Recheck the aliases and reachability rather than assuming this snapshot still holds.
 
-- `niwa-host` (`192.168.24.43`, root, `~/.ssh/id_ed25519_mevedel_lan`) is
-  the rebuilt Emacs host CT (Ubuntu 26.04, Proxmox CT 102 reused, same IP,
-  new host key).
-- `niwa-relay` (`192.168.24.41`, root, same key) is the YunoHost relay server.
-- The old `mevedel-host` and `mevedel-relay` aliases were removed.
+## Where to check what is deployed
 
-Use the configured alias rather than a bare user@IP: it pins the key with
-`IdentitiesOnly yes` (an earlier test found bare batch logins failing).
-Inspect the current SSH configuration before use; this dated observation
-does not establish present reachability or credentials.
+- **Relay:** `relay/README.md` and `.github/workflows/relay.yml` describe release publication. The relay server's `relay-update.timer`, `relay-update.service`, and `/usr/local/sbin/relay-update` are separate pointers for installation. The November 29 deployment observed the service install a published release. A push or a published release alone does not establish that `niwa-relay.service` is running it. The November 21 snapshot placed the service at `127.0.0.1:7466` behind `niwa.skadonk.me`.
+- **Emacs host:** The host kit is maintained in `~/Projekte/niwa-host` (`FrauH0lle/niwa-host`). Its live counterpart was `/home/niwa/niwa-host`, owned by `niwa`, with rootless containers `niwa-private` and `niwa-public` and Emacs socket `niwa`. Inspect the kit and the `niwa` user units (`niwa-host.service`, `niwa-host-update.timer`, `niwa-host-update.service`, `niwa-host-refs.timer`) for the current layout. The November 29 update used `/home/niwa/niwa-host/update`. Its installed source checkout was `/home/niwa/niwa-host/src/niwa`; reading the revision as `niwa` worked, while root's Git reported dubious ownership. That checkout establishes the installed source revision, not which artifacts a running Emacs has loaded.
+- **Desktop:** The source checkout moved from `~/Projekte/mevedel` to `~/Projekte/niwa.el` on November 21. The package was built under `~/.emacs.d/straight/build/niwa`. The desktop relay setting is in the local Emacs configuration (`~/.emacs.d/site-lisp/secrets.el` in that snapshot). Repository diagnostic tooling is under `benchmark/collab-latency/`.
 
-Current layout on `niwa-host`: kit in `/home/niwa/niwa-host` (owner `niwa`,
-rootless Podman), containers `niwa-private`/`niwa-public` (daemon
-`emacsclient` socket `niwa`), user units
-`niwa-host.service`, `niwa-host-update.timer` (nightly 4:00),
-`niwa-host-refs.timer`; root reaches them with `systemctl --user -M niwa@`.
-On the relay server: `niwa-relay.service` on `127.0.0.1:7466` behind
-`niwa.skadonk.me`, `relay-update.timer`.
+Browser/phone collaboration is actual usage: the relay was recorded as deployed on YunoHost and used from iPhones on August 18, 2026. Consult `relay/AGENTS.md` and `relay/README.md` for current build and viewer contracts.
 
-## Deployment and diagnostic pointers
+These are dated pointers for checking current configuration and authority, not authorization to deploy, restart services, or mutate remote state.
 
-The host kit is maintained in `~/Projekte/niwa-host` (`FrauH0lle/niwa-host`).
-Roll out kit changes with `./deploy niwa-host` from its `master`. The
-desktop source checkout is `~/Projekte/niwa.el` (moved from
-`~/Projekte/mevedel` on 2026-11-21); the running package uses
-`~/.emacs.d/straight/build/niwa`, built from that checkout.
-The desktop relay setting lives in `~/.emacs.d/site-lisp/secrets.el`
-(`wss://niwa.skadonk.me`). Repository diagnostic tooling:
-`benchmark/collab-latency/`.
-
-The relay was recorded on 2026-08-18 as deployed on Roland's YunoHost server and used from iPhones. Browser/phone collaboration is actual usage, not just a demonstration scenario. Current build and viewer contracts belong in `relay/AGENTS.md` and `relay/README.md`, not this deployment snapshot.
-
-**How to apply:** use these pointers to locate the deployment and its diagnostics, then verify current aliases, service/container layout, and installed versions. These are dated references, not authorization to deploy, restart services, or mutate remote state.
-
-**Earlier source:** Claude project memories `mevedel-host-access.md` and `collab-relay-deployment.md` under `/home/roland/.claude/projects/-home-roland-Projekte-mevedel/memory/`, curated for import at the user's request on 2026-10-19. No host connection was made during that import. Historical versions, backup inventories, deployment commands, and Claude permission rules were omitted.
+**Sources:** November 21 post-cutover login observations; November 29 deployment journal, session `2026-11-29T12-38-3dc10b84ee22`, turn 8 (observed deployment and revision check); earlier Claude project memories `mevedel-host-access.md` and `collab-relay-deployment.md`, curated at the user's request on October 19 without a host connection.

@@ -7,8 +7,7 @@
 - [Completion-time reminders cannot enforce a finished turn](completion-time-hook-reminders.md) - Place guidance where it can affect the intended turn; do not mistake a context-only completion hook for enforcement
 - [Preserve the requested editing surface](preserve-requested-editing-surface.md) - A whiteboard redesign request means editing that whiteboard, not substituting a separate preview.
 - [Investigate history before recommending removal of a boundary](investigate-history-before-removing-boundaries.md) - Read the commits and ADRs that introduced a boundary before proposing to remove it
-- [Verify the real consumer boundary, not intermediate success](rendered-state-verification-feedback.md) - Exercise the production path with the caller's actual identity and inputs, from discovery or delivery to the outcome the consumer uses.
-- [Read-only verification can rest on independently checked artifacts](read-only-verification-artifacts.md) - Inability to rerun a writing check is not absence of verification evidence
+- [Verify the real consumer boundary, not intermediate success](rendered-state-verification-feedback.md) - Check what the real caller can use, either by exercising that path or by independently tracing artifacts to an execution that did.
 - [Background-work UI: visible, unified, and composer-stable](execution-ui-presentation-preference.md) - Make scheduled work discoverable without crowding the composer; keep running work unified and completed entries inspectable.
 - [Keep live inspection non-perturbing and diagnostics representative](bounded-live-inspection-probes.md) - Bound probe overhead, keep instrumentation and raw function printing out of live Emacs, and preserve intermittent evidence.
 - [Judge inline image previews by displayed size](inline-image-size-feedback.md) - Compact previews are a visual requirement, not a preference for pixel or fractional settings
@@ -28,7 +27,7 @@
 - [Background-wake design priorities and reference](monitor-design-reference-preference.md) - Consult Claude Code for background-wake design; the user weighs lost messages more heavily than wake-loop risk
 - [Preserve conversational continuity at plan handoff](plan-handoff-continuity-preference.md) - Plan acceptance should preserve the conversation and window, without leaving a confusing obsolete planning view
 - [Desktop/laptop sessions](two-machine-session-workflow.md) - TRAMP takeover is real usage; verify both clients
-- [Deployment access and diagnostic references](deployment-access-reference.md) - Use the recorded SSH configuration and deployment pointers to locate access details, then recheck current configuration and authority.
+- [Deployment access and diagnostic references](deployment-access-reference.md) - Locate the authoritative host and relay configuration, and distinguish a published release from the installed deployment.
 - [Verify Emacs presentation in isolation, in stock and relevant configurations](presentation-measurement-validity.md) - Check stock appearance in graphical emacs -Q, prefer theme-derived child-frame borders, and use presentation evidence matched to the claim.
 - [Suspend versus stalls](correlate-stalls-with-suspend.md) - Correlate telemetry gaps with system sleep records
 - [Use iPhone 13 mini Safari as the narrow viewer reference](narrow-phone-viewer-testing.md) - Check the viewer around 375 × 629 CSS pixels, including vertical fit of sign-in dialogs, without treating emulation as a real-device check.
