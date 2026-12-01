@@ -44,15 +44,31 @@ schedules.
 
 ### Workspace schedules
 
-- `create` with `target: "workspace"` needs `name`, `when` and `note`, the
+- `create` with `target: "workspace"` needs `name`, a trigger, and `note`, the
   first message of every run; write it for a fresh session that knows nothing
   of this conversation. Optional: `preset` (default `niwa-implement`),
   `model`, `effort` and `permission_mode` (default this session's), and
   `expires` (no default; `never` on `change` removes it).
+- For a timed trigger, supply `when`. For a report-only event assignment,
+  supply `event` instead, as in:
+  ```lisp
+  (Schedule :action "create" :target "workspace" :name "Check PRs"
+    :note "Report blockers." :event '(:source "github"
+      :repositories ["owner/repo"] :kinds ["pr_opened" "check_failed"]
+      :senders ["dependabot"]))
+  ```
+  Kinds are `pr_opened`, `pr_updated`, `check_failed`, and `comment` (a
+  conversation comment, requiring a `handle` such as `"@agent"`). Senders are
+  stable author IDs as decimal strings, `dependabot`, or `owner` (requires a
+  host author ID). The only ceiling is `report`, also the default. Event
+  assignments have no next run time.
 - The user approves every creation and `change` on a card, even in Full
   Access; the result arrives after they answer. A declined card stores
   nothing. `change` takes the `id` and only the fields to change.
-- Each run is a new session named after the schedule and run time. A run due
+  To replace an event mandate, supply the whole `event` object. An event
+  assignment can be paused or resumed via `change` with `paused` true or
+  false. Its expiry still applies while paused.
+- Each timed run is a new session named after the schedule and run time. A run due
   while the previous one is still working is skipped. Runs finish quietly;
   the prompt should say when to call `Notify`.
 - `cancel` deletes a workspace schedule by its `id` without a card.

@@ -174,6 +174,37 @@ sessions, as an Emacs restart would."
                   :preset 'niwa-implement
                   :policy niwa-workspace-schedule-test--policy)))))
 
+(ert-deftest niwa-workspace-schedule-event-lifecycle ()
+  (niwa-workspace-schedule-test--with-workspace
+    (let* ((mandate '(:source "github" :repositories ["octo/project"]
+                              :kinds ["pr_opened"] :senders ["dependabot"]))
+           (active (niwa-workspace-schedule-test--create workspace :when nil :event mandate))
+           (expiring (niwa-workspace-schedule-test--create workspace :when nil :event mandate :expires "2h"))
+           (timed (niwa-workspace-schedule-test--create workspace :when "1h"))
+           (active-id (plist-get active :id))
+           (expiring-id (plist-get expiring :id)))
+      (niwa-workspace-schedule-set-paused workspace expiring-id t)
+      (restart)
+      (niwa-workspace-schedule-restore)
+      (should (eq 'active (plist-get (niwa-workspace-schedule-get workspace active-id) :status)))
+      (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace expiring-id) :status)))
+      (should-not (plist-member (niwa-workspace-schedule-set-paused workspace expiring-id nil) :due))
+      (niwa-workspace-schedule-set-paused workspace expiring-id t)
+      (setq now (plist-get timed :due))
+      (niwa-schedule-run-due)
+      (should (= 1 (length submitted)))
+      (should (eq 'finished (plist-get (niwa-workspace-schedule-get workspace (plist-get timed :id)) :status)))
+      (setq now (plist-get expiring :expires-at))
+      (niwa-schedule-run-due)
+      (should (eq 'expired (plist-get (niwa-workspace-schedule-get workspace expiring-id) :status)))
+      (should-error (niwa-workspace-schedule-set-paused workspace expiring-id nil) :type 'user-error)
+      (should-not (niwa-workspace-schedule-runs workspace expiring-id))
+      (should-not (niwa-workspace-schedule-runs workspace active-id))
+      (should (= 1 (length submitted)))
+      (should-not niwa-schedule--timer)
+      (niwa-workspace-schedule-delete workspace expiring-id)
+      (should-not (niwa-workspace-schedule-get workspace expiring-id)))))
+
 (niwa-deftest niwa-workspace-schedule-run-due ()
   ,test
   (test)

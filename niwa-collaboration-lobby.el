@@ -440,9 +440,11 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                    (timing (plist-get job :timing))
                    (run-time (niwa-schedule-job-run-time job))
                    (expires (plist-get job :expires-at))
-                   (row (append (list :id (plist-get job :id)
-                                      :timing (niwa-schedule-timing-label timing)
-                                      :status (symbol-name (plist-get job :status)))
+                   (row (append (list :id (plist-get job :id))
+                                (if-let* ((event (niwa-workspace-schedule-event-trigger-label job)))
+                                    (list :eventTrigger event)
+                                  (list :timing (niwa-schedule-timing-label timing)))
+                                (list :status (symbol-name (plist-get job :status)))
                                 (when run-time
                                   (list (if (eq (plist-get timing :kind) 'once) :onceAt :nextRun)
                                         (niwa-schedule-format-time run-time)))
@@ -467,7 +469,8 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
            (now (niwa-schedule-now)) view writable)
       (condition-case err
           ;; Admission can precede scheduler restore.  Changes already have a fresh snapshot.
-          (dolist (job (if peer (seq-filter (lambda (j) (eq 'active (plist-get j :status)))
+          (dolist (job (if peer (seq-filter (lambda (j) (and (eq 'active (plist-get j :status))
+                                                           (plist-get j :due)))
                                            (niwa-workspace-schedule-list workspace))
                          (niwa-schedule-pending-snapshot workspace)))
             (let ((row (niwa-collaboration--schedule-time-fields (plist-get job :due) now)))

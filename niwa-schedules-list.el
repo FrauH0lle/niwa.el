@@ -19,6 +19,7 @@
 (autoload 'niwa-schedule-observe-sidecar "niwa-schedule")
 (autoload 'niwa-schedule-overview-late-delivery "niwa-schedule")
 (autoload 'niwa-schedule-latest-late-delivery "niwa-schedule")
+(autoload 'niwa-workspace-schedule-event-trigger-label "niwa-workspace-schedule")
 (autoload 'niwa--workspace-sessions "niwa-chat")
 (autoload 'niwa-session-persistence-list-sessions "niwa-session-catalog")
 (autoload 'niwa--display-chat-buffer "niwa-chat")
@@ -41,7 +42,12 @@
                 (niwa-state-cell (symbol-name (plist-get job :status)))
                 (niwa-schedules-list--time (niwa-schedule-job-run-time job))
                 (niwa-schedules-list--time (plist-get job :expires-at))
-                (niwa-schedule-timing-label (plist-get job :timing)))))
+                (niwa-schedules-list--trigger job))))
+
+(defun niwa-schedules-list--trigger (job)
+  "Describe JOB's trigger for the workspace schedule list."
+  (or (niwa-workspace-schedule-event-trigger-label job)
+      (niwa-schedule-timing-label (plist-get job :timing))))
 
 (defvar-local niwa-schedules-list--receipts nil
   "Confirmed deliveries by session ID in this cockpit's workspace.")
@@ -132,9 +138,12 @@
                                        (list "Status" (plist-get job :status))
                                        (when-let* ((reason (plist-get job :pause-reason)))
                                          (list "Pause reason" reason))
-                                       (list "Timing" (niwa-schedule-timing-label timing))
-                                       (list (if (eq (plist-get timing :kind) 'once) "Run time" "Next run")
-                                             (niwa-schedules-list--time (niwa-schedule-job-run-time job)))
+                                       (if (plist-get job :event)
+                                           (list "Trigger" (niwa-schedules-list--trigger job))
+                                         (list "Timing" (niwa-schedules-list--trigger job)))
+                                       (when timing
+                                         (list (if (eq (plist-get timing :kind) 'once) "Run time" "Next run")
+                                               (niwa-schedules-list--time (niwa-schedule-job-run-time job))))
                                        (list "Expires" (niwa-schedules-list--time (plist-get job :expires-at)))))
                           (list :id 'history :title "Run history"
                                 :body (if runs

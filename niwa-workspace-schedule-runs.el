@@ -21,7 +21,12 @@ Return the committed schedule.  Repeating the same operation is harmless."
        (unless (memq status '(active paused))
          (user-error "Schedule %s is %s" id status))
        (unless (eq status desired)
-         (unless paused
+         (cond
+          ((plist-get entry :event)
+           (when-let* ((expiry (plist-get entry :expires-at))
+                       ((<= expiry (niwa-schedule-now))))
+             (user-error "Schedule %s has expired" id)))
+          ((not paused)
            (let* ((now (niwa-schedule-now))
                   (timing (plist-get entry :timing))
                   (due (plist-get entry :due))
@@ -32,7 +37,7 @@ Return the committed schedule.  Repeating the same operation is harmless."
                (user-error "No run remains before the expiry of %s" id))
              (setf (plist-get entry :due) next
                    (plist-get entry :failures) 0
-                   (plist-get entry :pause-reason) nil)))
+                   (plist-get entry :pause-reason) nil))))
          (setf (plist-get entry :status) desired))
        entry))))
 

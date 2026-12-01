@@ -56,12 +56,13 @@ session's."
   "Return workspace schedule ENTRY as a JSON-serializable plist."
   (let ((policy (plist-get entry :policy))
         (due (plist-get entry :due))
+        (event (plist-get entry :event))
         (expires (plist-get entry :expires-at)))
-    (list :id (plist-get entry :id)
+    (append
+     (list :id (plist-get entry :id)
           :target "workspace"
           :name (plist-get entry :name)
-          :time (and due (niwa-schedule-format-time due))
-          :repeat (niwa-schedule-repeat-label (plist-get entry :timing))
+          :trigger (if event "event" "time")
           :note (plist-get entry :prompt)
           :preset (symbol-name (plist-get entry :preset))
           :model (plist-get policy :model-provider)
@@ -69,7 +70,10 @@ session's."
                     (and effort (symbol-name effort)))
           :permission_mode (symbol-name (plist-get policy :permission-mode))
           :expires (and expires (niwa-schedule-format-time expires))
-          :status (symbol-name (plist-get entry :status)))))
+          :status (symbol-name (plist-get entry :status)))
+     (if event (list :event event)
+       (list :time (and due (niwa-schedule-format-time due))
+             :repeat (niwa-schedule-repeat-label (plist-get entry :timing)))))))
 
 (defun niwa-tool-schedule--result (key value)
   "Return a tool result reporting KEY as VALUE with the host time and zone."
@@ -115,8 +119,9 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
                      (niwa-session-permission-mode session)))
          (expires (plist-get entry :expires-at))
          (timing (plist-get entry :timing))
+         (event (plist-get entry :event))
          (changed (and previous
-                       (cl-loop for key in '(:name :prompt :timing :expires-at :preset :policy)
+                       (cl-loop for key in '(:name :prompt :event :timing :expires-at :preset :policy :status)
                                 unless (equal (plist-get entry key) (plist-get previous key))
                                 collect (substring (symbol-name key) 1)))))
     (list :card-title (if previous
@@ -129,18 +134,29 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
           :card-fields
           (append
            (and previous (list (cons "Changed" (if changed (string-join changed ", ") "nothing"))))
-           (list (cons "Name" (plist-get entry :name))
-                 (cons "Timing" (if (eq 'cron (plist-get timing :kind))
-                                    (niwa-schedule-timing-label timing)
-                                  (format "%s (%s)" (niwa-schedule-timing-label timing)
-                                          (or (niwa-host-time-zone) "host time"))))
-                 (cons "Next run" (niwa-schedule-format-time (plist-get entry :due)))
-                 (cons "Preset" (plist-get entry :preset))
+           (list (cons "Name" (plist-get entry :name)))
+           (if event
+               (list (cons "Trigger" "Event")
+                     (cons "Status" (plist-get entry :status))
+                     (cons "Source" (plist-get event :source))
+                     (cons "Repositories" (mapconcat #'identity (plist-get event :repositories) ", "))
+                     (cons "Kinds" (mapconcat (lambda (kind)
+                                                (cdr (assoc kind niwa-workspace-schedule-event-kind-labels)))
+                                              (plist-get event :kinds) ", "))
+                     (cons "Approved senders" (mapconcat #'identity (plist-get event :senders) ", "))
+                     (cons "Handle" (or (plist-get event :handle) "none"))
+                     (cons "Ceiling" (plist-get event :ceiling)))
+             (list (cons "Timing" (if (eq 'cron (plist-get timing :kind))
+                                      (niwa-schedule-timing-label timing)
+                                    (format "%s (%s)" (niwa-schedule-timing-label timing)
+                                            (or (niwa-host-time-zone) "host time"))))
+                   (cons "Next run" (niwa-schedule-format-time (plist-get entry :due)))))
+           (list (cons "Preset" (plist-get entry :preset))
                  (cons "Model" (plist-get policy :model-provider))
                  (cons "Effort" (or (plist-get policy :reasoning-effort) "model default"))
-                 (cons "Permission mode" mode)
-                 (cons "Overlap" "skip a run while the previous run is still working")
-                 (cons "Expires" (if expires (niwa-schedule-format-time expires) "never"))))
+                 (cons "Permission mode" mode))
+           (unless event (list (cons "Overlap" "skip a run while the previous run is still working")))
+           (list (cons "Expires" (if expires (niwa-schedule-format-time expires) "never"))))
           :card-text (plist-get entry :prompt))))
 
 (defun niwa-tool-schedule--ask (callback session buffer args &optional previous)
@@ -150,13 +166,19 @@ stored schedule ARGS change, or nil to create one.  CALLBACK receives the
 tool result once the person answers; nothing is stored unless approved."
   (let* ((workspace (niwa-session-workspace session))
          (preset (plist-get args :preset))
+         (paused (plist-get args :paused))
          (entry (niwa-workspace-schedule-propose
                  (list :name (plist-get args :name) :prompt (plist-get args :note)
                        :when (plist-get args :when) :expires (plist-get args :expires)
+                       :event (plist-get args :event)
                        :preset (and preset (intern preset))
                        :policy (niwa-tool-schedule--policy args previous session))
                  previous))
          (request niwa--current-request))
+    (when paused
+      (unless (and previous (plist-get entry :event))
+        (user-error "Paused is only for changing an event schedule"))
+      (setf (plist-get entry :status) (if (niwa-tool-truthy-p paused) 'paused 'active)))
     ;; The store admits it again on approval; this spares the person a card
     ;; that could only fail.
     (when (and (niwa-workspace-schedule--holds-slot-p entry)
@@ -188,6 +210,7 @@ tool result once the person answers; nothing is stored unless approved."
                               (unless (equal current previous)
                                 (user-error "Schedule %s changed while awaiting approval; propose the change again"
                                             (plist-get previous :id)))
+                              (niwa-workspace-schedule-check-event-approval entry)
                               entry))
                          (niwa-workspace-schedule-create workspace entry)))))
                  (error (list :result (format "Error: %s" (error-message-string err))
@@ -211,6 +234,14 @@ tool result once the person answers; nothing is stored unless approved."
          (stored (lambda ()
                    (or (and id (niwa-workspace-schedule-get workspace id))
                        (user-error "No workspace schedule with id %s" id)))))
+    (when (and (plist-get args :event)
+               (not (or (and (equal "create" (plist-get args :action))
+                             (equal "workspace" (plist-get args :target)))
+                        (and (equal "change" (plist-get args :action)) id (string-prefix-p "s-" id)))))
+      (user-error "Event is only for workspace schedule create or change"))
+    (when (and (plist-get args :paused)
+               (not (and (equal "change" (plist-get args :action)) id (string-prefix-p "s-" id))))
+      (user-error "Paused is only for changing an event schedule"))
     (pcase (plist-get args :action)
       ((and "create" (guard (equal "workspace" (plist-get args :target))))
        (niwa-tool-schedule--ask callback session buffer args))
@@ -272,6 +303,17 @@ tool result once the person answers; nothing is stored unless approved."
                   :enum ["session" "workspace"])
           (when string :optional
                 "For create or change: a duration such as 20m or a local time such as 2026-11-21 10:00; every 20m or a cron expression such as 0 9 * * 1-5 to repeat.")
+          (event object :optional
+                 "For workspace create or change, the complete event mandate instead of when."
+                 :properties
+                 (:source (:type string :description "Event source: github.")
+                  :repositories (:type array :items (:type string) :description "GitHub OWNER/REPO names.")
+                  :kinds (:type array :items (:type string) :description "pr_opened, pr_updated, check_failed, comment (conversation comment).")
+                  :senders (:type array :items (:type string) :description "Stable author IDs as decimal strings, or dependabot or owner.")
+                  :handle (:type string :description "@mention, required for comment.")
+                  :ceiling (:type string :description "Defaults to report, the only allowed ceiling."))
+                 :required ["source" "repositories" "kinds" "senders"])
+          (paused boolean :optional "For changing an event schedule: true pauses, false resumes, with owner approval.")
           (note string :optional
                 "For create or change: what the woken turn should do, written for yourself; for a workspace schedule, each run's first message.")
           (expires string :optional

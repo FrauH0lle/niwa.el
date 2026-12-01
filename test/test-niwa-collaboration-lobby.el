@@ -1651,14 +1651,19 @@ The list of stopped transports is bound to `stopped'."
                    (should (eq ws workspace))
                    '((:id "s-ab1234" :name "Private job" :timing (:kind cron :expression "0 9 * * 1")
                       :due 3600 :status paused :last-outcome skipped :prompt "secret prompt"
-                      :policy "private policy" :last-error "private error" :session-id "private session")))))
+                      :policy "private policy" :last-error "private error" :session-id "private session")
+                     (:id "s-ef5678" :name "Private assignment" :status active
+                      :event (:source "github" :repositories ["secret/repo"] :kinds ["comment"]
+                              :senders ["1234"] :handle "@private" :ceiling "report"))))))
         (dolist (tier '(view full owner))
           (hello 1 "browser-a" tier)
           (let ((listing (seq-find (lambda (frame) (equal "lobby" (plist-get frame :t))) replies)))
             (should (equal (plist-get listing :schedules)
                            (vector (append '(:id "s-ab1234" :timing "Mon at 09:00 Europe/Berlin"
                                              :status "paused" :lastOutcome "skipped")
-                                           (unless (eq tier 'view) '(:name "Private job"))))))
+                                           (unless (eq tier 'view) '(:name "Private job")))
+                                   (append '(:id "s-ef5678" :eventTrigger "GitHub events" :status "active")
+                                           (unless (eq tier 'view) '(:name "Private assignment"))))))
             (setq replies nil)))))))
 
 (niwa-deftest niwa-collaboration-lobby/chat-schedule-admission
@@ -1670,7 +1675,8 @@ The list of stopped transports is bound to `stopped'."
       (setenv "TZ" "EET-2")
       (cl-letf (((symbol-function 'niwa-workspace-schedule-list)
                  (lambda (_) '((:status active :due 1795176300 :name "Triage" :prompt "private")
-                               (:status paused :due 1795176400 :name "Paused")))))
+                               (:status paused :due 1795176400 :name "Paused")
+                               (:status active :event (:source "github") :name "Assignment")))))
         (niwa-collaboration--guard-guest-frame
          (list :session (niwa-session-create "Room, not lobby" workspace)
                :guests (make-hash-table) :transport 'relay)

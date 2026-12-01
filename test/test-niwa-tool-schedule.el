@@ -16,6 +16,7 @@
 (require 'niwa-workspace-identity)
 (require 'niwa-workspace-schedule)
 (require 'niwa-permission-mode)
+(require 'niwa-permission-review)
 (require 'niwa-presets)
 (require 'helpers
          (file-name-concat
@@ -370,6 +371,92 @@ presets are registered.  `workspace' is the session's workspace."
 (defun niwa-tool-schedule-test--card-texts ()
   "Return the texts of the cards answered so far, oldest first."
   (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
+
+(ert-deftest niwa-tool-schedule-event-card-and-list ()
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let* ((created (niwa-tool-schedule-test--call
+                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :note \"Report blockers.\" :expires \"2h\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\" \"pr_updated\" \"check_failed\" \"comment\"] :senders [\"dependabot\" \"1234\"] :handle \"@agent\"))"))
+           (entry (car (niwa-workspace-schedule-list workspace)))
+           (card (car (niwa-tool-schedule-test--card-texts))))
+      (ert-info ((format "%S" created)) (should (eq 'success (plist-get created :status))))
+      (should-not (plist-member entry :due))
+      (should (equal '(:source "github" :repositories ["octo/project"]
+                               :kinds ["pr_opened" "pr_updated" "check_failed" "comment"]
+                               :senders ["dependabot" "1234"] :handle "@agent"
+                               :ceiling "report")
+                     (plist-get entry :event)))
+      (dolist (text '("Event" "github" "octo/project" "PR opened" "PR updated"
+                      "Check failed" "Conversation comment" "dependabot" "1234"
+                      "@agent" "report" "Report blockers." "niwa-implement"
+                      "ws-models:ws-main" "low" "ask" "Expires"))
+        (ert-info (text) (should (string-search text card))))
+      (should-not (string-search "Next run" card))
+      (let* ((response (niwa-tool-schedule-test--call "(Schedule :action \"list\")"))
+             (listed (aref (plist-get (json-parse-string (plist-get response :result)
+                                                        :object-type 'plist)
+                                      :schedules) 0)))
+        (should (equal "event" (plist-get listed :trigger)))
+        (should (equal "report" (plist-get (plist-get listed :event) :ceiling)))
+        (should-not (plist-member listed :time))))))
+
+(ert-deftest niwa-tool-schedule-event-invalid-mandates ()
+  (niwa-tool-schedule-test--with-workspace-card nil
+    (let ((niwa-workspace-schedule-owner-author-ids nil)
+          (base '(:source "github" :repositories ["octo/project"] :kinds ["pr_opened"]
+                          :senders ["dependabot"]))
+          (create "(Schedule :action \"create\" :target \"workspace\" :name \"Event\" :note \"Report.\" :event '%S)"))
+      (dolist (case '((:source "elsewhere" "event source")
+                      (:repositories [] "repositories")
+                      (:kinds ["pr_closed"] "Unknown event kind")
+                      (:kinds ["comment"] "required for conversation comments")
+                      (:senders ["some-login"] "stable GitHub author IDs")
+                      (:senders ["owner"] "niwa-workspace-schedule-owner-author-ids")
+                      (:ceiling "propose" "only report is allowed")))
+        (pcase-let* ((`(,field ,value ,reason) case)
+                     (result (niwa-tool-schedule-test--call
+                              (format create (plist-put (copy-sequence base) field value)))))
+          (ert-info (case)
+            (should (eq 'error (plist-get result :status)))
+            (should (string-search reason (plist-get result :result))))))
+      (should-not niwa-pq-test--driven)
+      (should-not (niwa-workspace-schedule-list workspace)))))
+
+(ert-deftest niwa-tool-schedule-event-change-needs-current-owner-approval ()
+  (let ((niwa-permission-reviewer 'auto)
+        (niwa-workspace-schedule-owner-author-ids '(("github" . "1234")))
+        concurrent-change)
+    (niwa-tool-schedule-test--with-workspace-card
+        (lambda (number _card)
+          (when (= number 3) (funcall concurrent-change))
+          '(allow-once))
+      (let* ((created (niwa-tool-schedule-test--call
+                       "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"owner\"]))"))
+             (entry (car (niwa-workspace-schedule-list workspace)))
+             (id (plist-get entry :id))
+             (change (format "(Schedule :action \"change\" :id %S :paused :json-false :event '(:source \"github\" :repositories [\"octo/other\"] :kinds [\"pr_updated\"] :senders [\"owner\"]))" id)))
+        (should (eq 'success (plist-get created :status)))
+        (let ((paused (niwa-tool-schedule-test--call
+                       (format "(Schedule :action \"change\" :id %S :paused t)" id))))
+          (should (eq 'success (plist-get paused :status)))
+          (should (string-search "paused" (nth 1 (niwa-tool-schedule-test--card-texts))))
+          (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status))))
+        (setq concurrent-change
+              (lambda ()
+                (niwa-workspace-schedule-update
+                 workspace id (lambda (current) (plist-put current :name "Already changed")))))
+        (let* ((result (niwa-tool-schedule-test--call change))
+               (current (niwa-workspace-schedule-get workspace id)))
+          (should (= 3 (length niwa-pq-test--driven)))
+          (should (string-search "octo/other" (nth 2 (niwa-tool-schedule-test--card-texts))))
+          (should (eq 'error (plist-get result :status)))
+          (should (string-search "changed while awaiting approval" (plist-get result :result)))
+          (should (equal "Already changed" (plist-get current :name)))
+          (should (equal (plist-get entry :event) (plist-get current :event))))
+        (should (eq 'success (plist-get (niwa-tool-schedule-test--call change) :status)))
+        (let ((current (niwa-workspace-schedule-get workspace id)))
+          (should (eq 'active (plist-get current :status)))
+          (should (equal ["octo/other"] (plist-get (plist-get current :event) :repositories)))
+          (should-not (plist-member current :due)))))))
 
 (niwa-deftest niwa-tool-schedule--handle/workspace ()
   ,test

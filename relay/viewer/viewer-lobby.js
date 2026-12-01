@@ -251,7 +251,7 @@
       const expires = scheduleTime(row.expiresAt, format);
       const timing = [row.timing, once].filter(Boolean).join(', ');
       main.append(el('span', 'lobby-name', name));
-      main.append(el('span', 'lobby-meta', [timing, row.status].filter(Boolean).join(' · ')));
+      main.append(el('span', 'lobby-meta', [row.eventTrigger || timing, row.status].filter(Boolean).join(' · ')));
       if (next) main.append(el('span', 'lobby-meta', `Next: ${next}`));
       if (expires) main.append(el('span', 'lobby-meta', `Expires: ${expires}`));
       if (row.lastOutcome) main.append(el('span', 'lobby-meta', `Last run: ${row.lastOutcome}`));

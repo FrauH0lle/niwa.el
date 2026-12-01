@@ -82,6 +82,17 @@
 (defconst niwa-workspace-schedule-max-name-length 80
   "Most characters a workspace schedule's name may contain.")
 
+(defcustom niwa-workspace-schedule-owner-author-ids nil
+  "Host owner's stable author ID by event source, as an alist of strings.
+For example, ((\"github\" . \"1234\")); do not use account logins."
+  :type '(alist :key-type (const "github") :value-type string)
+  :group 'niwa)
+
+(defconst niwa-workspace-schedule-event-kind-labels
+  '(("pr_opened" . "PR opened") ("pr_updated" . "PR updated")
+    ("check_failed" . "Check failed") ("comment" . "Conversation comment"))
+  "Supported event kinds and their approval labels.")
+
 (defconst niwa-workspace-schedule-statuses '(active paused finished expired)
   "Statuses of a workspace schedule.  Only an `active' one fires.")
 
@@ -221,6 +232,65 @@ created, whose directory the same commit writes and so cannot prove."
                   niwa-workspace-schedule-max))
     proof))
 
+(defun niwa-workspace-schedule--event-id-p (id)
+  "Return non-nil if ID is a canonical GitHub account ID string."
+  (and (stringp id) (string-match-p "\\`[1-9][0-9]*\\'" id)))
+
+(defun niwa-workspace-schedule--validate-event (event)
+  "Signal a user error for an invalid EVENT mandate, else return it.
+Whether a sender class can resolve on this host is checked separately."
+  (unless (and (proper-list-p event) (cl-evenp (length event))
+               (cl-loop for (key _) on event by #'cddr
+                        always (memq key '(:source :repositories :kinds :senders :handle :ceiling))))
+    (user-error "Event must be an object with mandate fields"))
+  (let ((source (plist-get event :source))
+        (repos (plist-get event :repositories))
+        (kinds (plist-get event :kinds))
+        (senders (plist-get event :senders))
+        (handle (plist-get event :handle)))
+    (unless (equal source "github")
+      (user-error "Unsupported event source %S; use github" source))
+    (unless (and (vectorp repos) (> (length repos) 0)
+                 (seq-every-p (lambda (repo)
+                                (and (stringp repo)
+                                     (string-match-p "\\`[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\\'" repo)))
+                              repos))
+      (user-error "Event repositories must list at least one GitHub OWNER/REPO"))
+    (unless (and (vectorp kinds) (> (length kinds) 0))
+      (user-error "Event needs at least one kind"))
+    (seq-doseq (kind kinds)
+      (unless (assoc kind niwa-workspace-schedule-event-kind-labels)
+        (user-error "Unknown event kind %S" kind)))
+    (unless (and (vectorp senders) (> (length senders) 0)
+                 (seq-every-p (lambda (sender)
+                                (or (member sender '("dependabot" "owner"))
+                                    (niwa-workspace-schedule--event-id-p sender)))
+                              senders))
+      (user-error "Event senders must list stable GitHub author IDs, dependabot or owner"))
+    (when (or handle (seq-contains-p kinds "comment"))
+      (unless (and (stringp handle) (string-match-p "\\`@[A-Za-z0-9-]+\\'" handle))
+        (user-error "Event handle must be a GitHub @mention; required for conversation comments")))
+    (unless (equal (plist-get event :ceiling) "report")
+      (user-error "Unsupported event ceiling %S; only report is allowed" (plist-get event :ceiling))))
+  event)
+
+(defun niwa-workspace-schedule-check-event-approval (entry)
+  "Check the event mandate's host prerequisites and expiry at approval of ENTRY."
+  (when-let* ((event (plist-get entry :event)))
+    (let ((source (plist-get event :source))
+          (expiry (plist-get entry :expires-at)))
+      (when (and (seq-contains-p (plist-get event :senders) "owner")
+                 (not (niwa-workspace-schedule--event-id-p
+                       (cdr (assoc source niwa-workspace-schedule-owner-author-ids)))))
+        (user-error "Event sender owner needs a stable %s author ID in niwa-workspace-schedule-owner-author-ids"
+                    source))
+      (when (and expiry (<= expiry (niwa-schedule-now)))
+        (user-error "Event schedule expiry is past; give a new expires value")))))
+
+(defun niwa-workspace-schedule-event-trigger-label (entry)
+  "Return the public trigger label of event ENTRY, or nil for a timed entry."
+  (when (plist-get entry :event) "GitHub events"))
+
 (defun niwa-workspace-schedule-entry-p (entry)
   "Return non-nil when ENTRY is a well-formed stored workspace schedule.
 Keys this module does not own are allowed."
@@ -230,10 +300,14 @@ Keys this module does not own are allowed."
        (stringp (plist-get entry :name))
        (stringp (plist-get entry :prompt))
        (integerp (plist-get entry :created-at))
-       (niwa-schedule-timing-p (plist-get entry :timing) (plist-get entry :created-at))
        (memq (plist-get entry :status) niwa-workspace-schedule-statuses)
-       (let ((due (plist-get entry :due)))
-         (if (eq 'active (plist-get entry :status)) (integerp due) (or (null due) (integerp due))))
+       (if-let* ((event (plist-get entry :event)))
+           (and (not (plist-member entry :due)) (not (plist-get entry :timing))
+                (ignore-errors (niwa-workspace-schedule--validate-event event)))
+         (and (niwa-schedule-timing-p (plist-get entry :timing) (plist-get entry :created-at))
+              (let ((due (plist-get entry :due)))
+                (if (eq 'active (plist-get entry :status)) (integerp due)
+                  (or (null due) (integerp due))))))
        (let ((expires (plist-get entry :expires-at)))
          (or (null expires) (integerp expires)))
        (let ((preset (plist-get entry :preset)))
@@ -414,8 +488,9 @@ FUNCTION receives the current record and returns the new one, as for
 ARGS is a plist of `:name', `:prompt', `:when' and `:expires' (timing
 texts; see `niwa-schedule-parse-expiry'), `:preset' (a symbol, default
 `niwa-implement') and `:policy' (an implementation policy).  For a
-change, PREVIOUS is the stored schedule and supplies whatever ARGS omits;
-it keeps its timing and next run unless ARGS gives `:when', and an
+change, PREVIOUS is the stored schedule and supplies whatever ARGS omits.
+`:event' is a complete event mandate replacing `:when' and its next run.
+Giving `:when' switches back to a timed schedule.  An
 `:expires' of \"never\" removes its expiry.  Workspace schedules have no
 default expiry."
   (let* ((now (niwa-schedule-now))
@@ -423,12 +498,13 @@ default expiry."
          (name (string-trim (or (funcall field :name) "")))
          (prompt (string-trim (or (funcall field :prompt) "")))
          (when-text (plist-get args :when))
-         (timing (if when-text
-                     (niwa-schedule-parse-timing when-text now)
-                   (plist-get previous :timing)))
-         (due (if when-text
-                  (niwa-schedule-next-run timing now)
-                (plist-get previous :due)))
+         (event (unless when-text (funcall field :event)))
+         (timing (unless event
+                   (if when-text (niwa-schedule-parse-timing when-text now)
+                     (plist-get previous :timing))))
+         (due (unless event
+                (if when-text (niwa-schedule-next-run timing now)
+                  (plist-get previous :due))))
          (expires (plist-get args :expires))
          (expires-at (if expires
                          (niwa-schedule-parse-expiry expires now)
@@ -448,14 +524,23 @@ default expiry."
       (user-error "A workspace schedule needs a prompt"))
     (when (> (length prompt) niwa-schedule-max-note-length)
       (user-error "Schedule prompt exceeds %d characters" niwa-schedule-max-note-length))
-    (unless timing
-      (user-error "A workspace schedule needs `when'"))
-    (unless (and due (> due now))
-      (user-error "This schedule has no future run; give a new `when'"))
-    (when (and expires-at (<= expires-at due))
-      (user-error "Schedule expiry %s is not after its next run %s"
-                  (niwa-schedule-format-time expires-at)
-                  (niwa-schedule-format-time due)))
+    (when (and when-text (plist-get args :event))
+      (user-error "A workspace schedule takes either when or event, not both"))
+    (if event
+        (progn
+          (when (and (proper-list-p event) (cl-evenp (length event))
+                     (not (plist-member event :ceiling)))
+            (setq event (append event '(:ceiling "report"))))
+          (niwa-workspace-schedule--validate-event event)
+          (niwa-workspace-schedule-check-event-approval (list :event event :expires-at expires-at)))
+      (unless timing
+        (user-error "A workspace schedule needs when or event"))
+      (unless (and due (> due now))
+        (user-error "This schedule has no future run; give a new `when'"))
+      (when (and expires-at (<= expires-at due))
+        (user-error "Schedule expiry %s is not after its next run %s"
+                    (niwa-schedule-format-time expires-at)
+                    (niwa-schedule-format-time due))))
     (unless (and (symbolp preset) (assq preset (bound-and-true-p niwa-preset--registry)))
       (user-error "Unknown preset %s" preset))
     (unless (and policy (ignore-errors (niwa-implementation-policy-validate policy)))
@@ -463,17 +548,16 @@ default expiry."
     (append (list :id (or (plist-get previous :id) (format "s-%06x" (random #x1000000)))
                   :name name
                   :prompt prompt
-                  :timing timing
                   :created-at (or (plist-get previous :created-at) now)
-                  :due due
                   :expires-at expires-at
                   :preset preset
                   :policy (copy-tree policy)
                   :overlap 'skip
                   :status status)
+            (if event (list :event (copy-tree event t)) (list :timing timing :due due))
             ;; Keys owned by other modules survive a change.
             (cl-loop for (key value) on previous by #'cddr
-                     unless (memq key '(:id :name :prompt :timing :created-at :due
+                     unless (memq key '(:id :name :prompt :event :timing :created-at :due
                                             :expires-at :preset :policy :overlap :status))
                      append (list key value)))))
 
@@ -488,6 +572,7 @@ active or paused schedules."
                  entry)))
     (unless (niwa-workspace-schedule-entry-p entry)
       (error "Invalid workspace schedule: %S" entry))
+    (niwa-workspace-schedule-check-event-approval entry)
     (niwa-session-control-fs-make-directory
      (niwa-workspace-schedule--path workspace (plist-get entry :id) "runs") t)
     (cl-loop
@@ -550,22 +635,33 @@ active or paused schedules."
          current)
        nil t))))
 
+(defun niwa-workspace-schedule--wake-at (entry)
+  "Return ENTRY's next timer time: a timed run or event expiry, if any."
+  (if (plist-get entry :event)
+      (when (niwa-workspace-schedule--holds-slot-p entry) (plist-get entry :expires-at))
+    (when (eq 'active (plist-get entry :status)) (plist-get entry :due))))
+
 (defun niwa-workspace-schedule--refresh (workspace)
-  "Schedule WORKSPACE's earliest active schedule and index the workspace.
-Return its due time, or nil when nothing is active.  Only startup restore
+  "Arm WORKSPACE's earliest run or event expiry and index the workspace.
+Return (TIMER-TIME . INDEXED).  Only startup restore
 removes index entries: two Emacs instances sharing `niwa-user-dir' could
 otherwise drop each other's entry."
   (let* ((root (niwa-workspace-schedule--root workspace))
-         (active (seq-filter (lambda (schedule) (eq 'active (plist-get schedule :status)))
-                             (niwa-workspace-schedule-list workspace)))
-         (due (and active (cl-loop for job in active minimize (plist-get job :due)))))
-    (dolist (job active) (niwa-workspace-schedule--seed-overlap workspace job))
+         (jobs (niwa-workspace-schedule-list workspace))
+         (timed (seq-filter (lambda (job) (and (eq 'active (plist-get job :status))
+                                               (not (plist-get job :event)))) jobs))
+         (times (delq nil (mapcar #'niwa-workspace-schedule--wake-at jobs)))
+         (due (and times (apply #'min times)))
+         (indexed (or due (seq-some (lambda (job) (and (plist-get job :event)
+                                                       (niwa-workspace-schedule--holds-slot-p job)))
+                                    jobs))))
+    (dolist (job timed) (niwa-workspace-schedule--seed-overlap workspace job))
     (setq niwa-schedule--workspaces
           (cl-remove root niwa-schedule--workspaces :key #'car :test #'equal))
     (when due
       (push (cons root due) niwa-schedule--workspaces))
     (condition-case err
-        (when due (niwa-workspace-schedule--index root))
+        (when indexed (niwa-workspace-schedule--index root))
       (error
        (niwa-diagnostic-warning
         root 'niwa
@@ -573,9 +669,9 @@ otherwise drop each other's entry."
                 root (error-message-string err))
         :warning)))
     (niwa-schedule--rearm)
-    (niwa-schedule--publish-pending root nil nil active)
+    (niwa-schedule--publish-pending root nil nil timed)
     (run-hook-with-args 'niwa-workspace-schedule-changed-functions workspace)
-    due))
+    (cons due indexed)))
 
 (defun niwa-workspace-schedule--future-cron-p (job now)
   "Return non-nil if JOB has an active cron run strictly after NOW."
@@ -612,7 +708,7 @@ Return non-nil if still indexed."
                  current)
                nil t)
             (niwa-workspace-schedule-missing nil)))))
-    (or (niwa-workspace-schedule--refresh workspace)
+    (or (cdr (niwa-workspace-schedule--refresh workspace))
         (when pending
           (niwa-workspace-schedule--index (niwa-workspace-schedule--root workspace))
           t))))
@@ -666,27 +762,40 @@ is kept."
             :warning)))))))
 
 (defun niwa-workspace-schedule-run-due (root now)
-  "Fire workspace ROOT's schedules due by clock seconds NOW.
-A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
+  "Fire workspace ROOT's timed schedules and expire events at clock seconds NOW.
+A failed operation is retried after `niwa-schedule-retry-delay'."
   (condition-case err
       (let ((workspace (niwa-workspace-schedule-workspace root))
             failed)
         (dolist (schedule (niwa-workspace-schedule-list workspace))
-          (when (and (eq 'active (plist-get schedule :status))
-                     (<= (plist-get schedule :due) now))
+          (when-let* ((wake (niwa-workspace-schedule--wake-at schedule)) ((<= wake now)))
             (condition-case err
-                (niwa-workspace-schedule--fire workspace (plist-get schedule :id) now)
+                (let ((id (plist-get schedule :id)))
+                  (if (plist-get schedule :event)
+                      (niwa-workspace-schedule--update-file
+                       workspace (niwa-workspace-schedule--path workspace id "schedule.eld")
+                       #'niwa-workspace-schedule-entry-p
+                       (lambda (current)
+                         (when-let* (((plist-get current :event))
+                                     (at (niwa-workspace-schedule--wake-at current)) ((<= at now)))
+                           (setf (plist-get current :status) 'expired))
+                         current)
+                       nil t)
+                    (niwa-workspace-schedule--fire workspace id now)))
+              (niwa-workspace-schedule-missing nil)
               (error
                (setq failed t)
                (niwa-diagnostic-warning
                 root 'niwa
-                (format "Workspace schedule %s did not fire: %s; retrying in %ds"
-                        (plist-get schedule :name) (error-message-string err)
+                (format "Workspace schedule %s %s: %s; retrying in %ds"
+                        (plist-get schedule :name)
+                        (if (plist-get schedule :event) "could not expire" "did not fire")
+                        (error-message-string err)
                         niwa-schedule-retry-delay)
                 :warning)))))
         ;; The failed schedule is still due, so its past due time would
         ;; re-arm the timer at once.
-        (when (and (niwa-workspace-schedule--refresh workspace) failed)
+        (when (and (car (niwa-workspace-schedule--refresh workspace)) failed)
           (setf (alist-get root niwa-schedule--workspaces nil nil #'equal)
                 (+ now niwa-schedule-retry-delay))
           (niwa-schedule--rearm)))
@@ -741,6 +850,7 @@ Emacs fired it."
                    (`(,schedule . ,bytes) (niwa-workspace-schedule--read path)))
         (unless (and (niwa-workspace-schedule-entry-p schedule)
                      (eq 'active (plist-get schedule :status))
+                     (not (plist-get schedule :event))
                      (<= (plist-get schedule :due) now))
           (cl-return nil))
         (let* ((due (plist-get schedule :due))

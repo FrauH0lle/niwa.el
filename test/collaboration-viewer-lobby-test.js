@@ -13,7 +13,8 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-title', 'lobby-new', 'lobby-refresh', 'lobby-refresh-menu', 'lobby-tabs',
              'lobby-tab-sessions', 'lobby-tab-artifacts', 'lobby-tab-files',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
-             'lobby-store-create', 'lobby-schedules', 'lobby-schedule-list', 'lobby-schedule-empty'];
+             'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
+             'lobby-schedule-list', 'lobby-schedule-empty'];
 
 function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -214,6 +215,20 @@ function openButton(nodes, index) {
   const full = build();
   full.lobby.show(listing);
   assert.doesNotMatch(textOf(full.nodes['lobby-list'].children[0]), /Rename|Delete|⋯/);
+}
+
+// Event assignments show their trigger, not a time or an expiry as a next run.
+{
+  const {lobby, nodes} = build({owner: true});
+  lobby.show({...listing, timeZone: 'Europe/Berlin', schedules: [
+    {id: 's-123456', status: 'active', name: 'Reports', eventTrigger: 'GitHub events', expiresAt: '2026-11-23T09:00:00+01:00'},
+    {id: 's-234567', status: 'active', name: 'Build', timing: 'daily', nextRun: '2026-11-23T07:00:00+01:00'},
+  ]});
+  const [event, timed] = nodes['lobby-schedule-list'].children;
+  assert.equal(textOf(nodes['lobby-schedule-heading']), 'Schedules · Europe/Berlin');
+  assert.match(textOf(event), /Reports.*GitHub events.*active.*Expires:.*Pause/);
+  assert.doesNotMatch(textOf(event), /Next:|No next run/);
+  assert.match(textOf(timed), /Build.*daily.*Next:/);
 }
 
 // A pushed listing may change both lists while session actions await replies.

@@ -113,6 +113,13 @@ starts a fresh session for each run.
   above the creating session's (or, for a change, the stored one). The
   approved mode is not capped by the creating session's mode. Deleting needs
   no card.
+- **Event assignments.** A workspace schedule may have a GitHub event
+  mandate instead of timing. The approval card shows the source, repositories,
+  kinds, stable sender IDs or classes, mention handle and report-only ceiling.
+  The host setting `niwa-workspace-schedule-owner-author-ids` maps source to
+  stable ID (for example `(("github" . "1234"))`); the `owner` class needs it.
+  The timer can expire an event assignment, including when paused, but never
+  fires it. Approval currently stores the assignment without matching or runs.
 - **Workspace store and runs.** The workspace state holds each schedule and
   one record per run, keyed by schedule and scheduled time. Every change runs
   as one target program under a lock on the store directory that proves the

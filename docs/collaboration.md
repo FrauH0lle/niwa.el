@@ -821,8 +821,9 @@ listing carries the models it may create a session on.
 
 Every lobby link lists this workspace's schedules. A view link identifies each
 schedule by its generated ID; full and owner links also see the name chosen in
-Emacs. All tiers see the cadence, run time (once for a one-time job), expiry when
-set, status, and last outcome when recorded: done, skipped, expired, or failed.
+Emacs. All tiers see the cadence and run time (once for a one-time job) for
+timed jobs, or the trigger label for event assignments. All tiers see expiry
+when set, status, and last outcome when recorded: done, skipped, expired, or failed.
 The lobby shows run and expiry dates and times in the host's named time zone,
 not the browser's. If the zone is unknown to the browser, it shows the host's
 offset-bearing timestamps as sent. A paused recurring job has no next run shown.
@@ -830,8 +831,8 @@ Cron rules with a fixed time and `*` in both the day-of-month and month fields
 show their days, configured hour and host zone (for example,
 **Daily at 08:00 Europe/Berlin**), even when there is no next run. Other cron
 rules show their expression and zone.
-The listing does not include the schedule's prompt, execution policy, error
-details, or links to its run sessions.
+The listing does not include event mandate details, the schedule's prompt,
+execution policy, error details, or links to its run sessions.
 
 Only an owner can pause or resume a schedule from the lobby. These controls
 change the same schedule as the controls in Emacs; they cannot restart a
