@@ -627,6 +627,27 @@ sessions, as an Emacs restart would."
         (should (equal '(t nil) (mapcar (lambda (run) (plist-get run :notified))
                                         (niwa-workspace-schedule-runs workspace id))))))))
 
+(niwa-deftest niwa-workspace-schedule-propose/event-repositories ()
+  ,test
+  (test)
+  :doc "event repositories use the same OWNER/REPO grammar as the gateway"
+  (niwa-workspace-schedule-test--with-workspace
+    (let ((mandate '(:source "github" :kinds ["pr_opened"] :senders ["dependabot"])))
+      ;; Keep the examples in sync with gateway/testdata/contract/repositories.json.
+      (dolist (repo '("FrauH0lle/niwa.el" "owner-2/.github" "A/Name_1" "owner/repo-"))
+        (ert-info (repo)
+          (let ((entry (niwa-workspace-schedule-test--create
+                        workspace :when nil
+                        :event (plist-put (copy-sequence mandate) :repositories (vector repo)))))
+            (should (equal (vector repo) (plist-get (plist-get entry :event) :repositories))))))
+      (dolist (repo '("owner/." "owner/.." "-owner/repo" "owner_2/repo" "owner/" "/repo"
+                      "owner/repo/extra" "owner/répo" "owner/repo\n" "https://github.com/owner/repo"))
+        (ert-info (repo)
+          (should-error (niwa-workspace-schedule-test--create
+                         workspace :when nil
+                         :event (plist-put (copy-sequence mandate) :repositories (vector repo)))
+                        :type 'user-error))))))
+
 (niwa-deftest niwa-workspace-schedule-restore ()
   ,test
   (test)
