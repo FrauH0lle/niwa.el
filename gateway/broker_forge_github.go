@@ -214,9 +214,10 @@ func (g *githubForge) check(ctx context.Context, repo string, p forgeRepository)
 		return refuse("wrong-token-owner")
 	}
 	scopes := strings.FieldsFunc(r.Header.Get("X-OAuth-Scopes"), func(c rune) bool { return c == ',' || c == ' ' })
-	public, repoScope, extra := false, false, false
+	public, workflow, repoScope, extra := false, false, false, false
 	for _, s := range scopes {
 		public = public || s == "public_repo"
+		workflow = workflow || s == "workflow"
 		repoScope = repoScope || s == "repo"
 		extra = extra || (s != "public_repo" && s != "workflow")
 	}
@@ -237,7 +238,7 @@ func (g *githubForge) check(ctx context.Context, repo string, p forgeRepository)
 		return refuse("private-scope")
 	case !isFalse(up.Private):
 		return refuse("fork-policy")
-	case !public || extra:
+	case !public || !workflow || extra:
 		return refuse("token-scope")
 	}
 	var fork githubRepo

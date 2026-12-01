@@ -493,10 +493,12 @@ Add this optional `forge` object inside `broker` for GitHub proposals:
 }
 ```
 
-Use the gateway's private credential volume and mode `0600` or stricter for
-the proposal PAT. The forge listener requires `broker.isolation` to be
-`container` or `separate_user`. Verify that Emacs cannot read that volume;
-the setting alone does not establish isolation. The model and forge socket
+For public repositories, use a classic proposal PAT with only `public_repo`
+and `workflow`. Store the proposal PAT on the gateway's private credential
+volume with mode `0600` or stricter. The forge listener requires
+`broker.isolation` to be `container` or `separate_user`. Verify that Emacs
+cannot read that volume; the setting alone does not establish isolation.
+The model and forge socket
 directories must be disjoint; grant
 the Niwa host access to both, but **never mount the forge socket or its
 directory in a run or ACP box**. The heartbeat advertises `broker.forge_socket`

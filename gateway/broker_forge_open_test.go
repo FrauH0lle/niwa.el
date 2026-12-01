@@ -322,6 +322,16 @@ func TestForgeCheckRefusals(t *testing.T) {
 	}
 }
 
+func TestForgeCheckRequiresWorkflowScope(t *testing.T) {
+	forge := startReadBroker(t, func(p string, v map[string]any) {
+		setIf(p == "scopes", v, "scopes", "public_repo")
+	})
+	status, data := forgeTestRequest(t, forge, forgeReadRoute, "", []byte(`{"schema":1,"kind":"check","repository":"owner/project"}`))
+	if status != 200 || strings.TrimSpace(string(data)) != `{"ok":false,"reason":"token-scope"}` {
+		t.Fatalf("HTTP %d %s", status, data)
+	}
+}
+
 func setIf(ok bool, v map[string]any, key string, value any) {
 	if ok {
 		v[key] = value
