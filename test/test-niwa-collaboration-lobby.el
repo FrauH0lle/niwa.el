@@ -1648,13 +1648,13 @@ The list of stopped transports is bound to `stopped'."
                (lambda (ws)
                  (should (eq ws workspace))
                  '((:id "s-ab1234" :name "Private job" :timing (:kind cron :expression "0 9 * * 1")
-                    :due nil :status paused :last-outcome skipped :prompt "secret prompt"
+                    :due 3600 :status paused :last-outcome skipped :prompt "secret prompt"
                     :policy "private policy" :last-error "private error" :session-id "private session")))))
       (dolist (tier '(view full owner))
         (hello 1 "browser-a" tier)
         (let ((listing (seq-find (lambda (frame) (equal "lobby" (plist-get frame :t))) replies)))
           (should (equal (plist-get listing :schedules)
-                         (vector (append '(:id "s-ab1234" :timing "Cron: 0 9 * * 1"
+                         (vector (append '(:id "s-ab1234" :timing "Mon at 09:00 (host time)"
                                            :status "paused" :lastOutcome "skipped")
                                          (unless (eq tier 'view) '(:name "Private job"))))))
           (setq replies nil))))))
@@ -1850,15 +1850,18 @@ The list of stopped transports is bound to `stopped'."
               jobs '((:id "s-ab1234" :name "Private" :timing (:kind interval :seconds 900)
                       :status active :due 3600 :last-outcome private-error)
                      (:id "s-cd1234" :name "One-time" :timing (:kind once :at 4200)
-                      :status active :due 4200)
-                     (:id "s-ef1234" :name "Recurring" :timing (:kind cron :expression "0 8 * * *")
-                      :status active :due 7200 :expires-at 86400)))
+                      :status active :due 4300)
+                     (:id "s-ef1234" :name "Recurring" :timing (:kind cron :expression "0 8 * * 1-5")
+                      :status active :due 7200 :expires-at 86400)
+                     (:id "s-fa1234" :name "Morning job" :timing (:kind cron :expression "0 8 * * *")
+                      :status expired)))
         (run-hook-with-args 'niwa-workspace-schedule-changed-functions workspace)
         (should (= 1 reads))
         (should (equal '(1 2) (sort (copy-sequence recipients) #'<)))
         (cl-loop for frame in replies for peer in recipients
                  for rows = (plist-get frame :schedules)
-                 for row = (aref rows 0) for once = (aref rows 1) for daily = (aref rows 2) do
+                 for row = (aref rows 0) for once = (aref rows 1)
+                 for weekdays = (aref rows 2) for expired = (aref rows 3) do
                  (should (equal (and (= peer 2) "Private") (plist-get row :name)))
                  (should-not (plist-member row :lastOutcome))
                  (should (= 3600 (float-time (date-to-time (plist-get row :nextRun)))))
@@ -1866,9 +1869,11 @@ The list of stopped transports is bound to `stopped'."
                  (should (= 4200 (float-time (date-to-time (plist-get once :onceAt)))))
                  (should-not (plist-member once :nextRun))
                  (should-not (plist-member once :expiresAt))
-                 (should (equal "Daily" (plist-get daily :timing)))
-                 (should (= 7200 (float-time (date-to-time (plist-get daily :nextRun)))))
-                 (should (= 86400 (float-time (date-to-time (plist-get daily :expiresAt))))))
+                 (should (equal "Weekdays at 08:00 (host time)" (plist-get weekdays :timing)))
+                 (should (= 7200 (float-time (date-to-time (plist-get weekdays :nextRun)))))
+                 (should (= 86400 (float-time (date-to-time (plist-get weekdays :expiresAt)))))
+                 (should (equal "Daily at 08:00 (host time)" (plist-get expired :timing)))
+                 (should-not (plist-member expired :nextRun)))
         (setq recipients nil)
         (send 1 '(:t "lobby-refresh"))
         (should (equal '(1) recipients))))))

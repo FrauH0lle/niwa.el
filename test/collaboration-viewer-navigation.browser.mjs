@@ -272,7 +272,6 @@ test('standing schedules show only public metadata at phone width on every lobby
     for (const length of [32, 48, 64]) {
       const page = await open(browser, {viewport: {width: 375, height: 667}, touch: true,
                                         timezoneId: 'Europe/Berlin'});
-      await page.clock.setFixedTime(new Date('2026-11-22T12:00:00Z'));
       await page.goto(tierLink(lobbyRoom, length));
       await page.locator('#lobby-list li').waitFor();
       await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], schedules: [
@@ -283,7 +282,7 @@ test('standing schedules show only public metadata at phone width on every lobby
       const list = page.getByRole('list', {name: 'Schedules'});
       await list.waitFor({timeout: 3000});
       const text = await list.innerText();
-      for (const field of [length === 32 ? 's-ci' : 'Check CI', 'Daily', 'Next: 23 Nov 2026 09:00',
+      for (const field of [length === 32 ? 's-ci' : 'Check CI', 'Daily', 'Next: 23 Nov 2026, 09:00',
                            'active', 'done', 'unnamed', 'Every 1h', 'paused']) assert.ok(text.includes(field), field);
       assert.doesNotMatch(text, /PRIVATE JOB|null|\+01:00/);
       if (length < 64) assert.equal(await list.getByRole('button').count(), 0);
@@ -386,23 +385,34 @@ test('a transcript answer slower than the poll interval still renders', async ()
 test('lobby schedules show local times once, with expiry and no horizontal overflow', async () => {
   const browser = await chromium.launch();
   try {
-    const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true,
-                                      timezoneId: 'Europe/Berlin'});
-    await page.clock.setFixedTime(new Date('2026-12-01T01:00:00Z'));
+    const page = await open(browser, {viewport: {width: 375, height: 629}, touch: true});
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTimezoneOverride', {timezoneId: 'UTC'});
+    await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
     await page.goto(lobbyRoom.link);
     await page.locator('#lobby-list li').waitFor();
-    await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], schedules: [
+    const listing = {t: 'lobby', sessions: [], schedules: [
       {id: 'once', name: 'Check the pilot', status: 'active', timing: 'Once',
        onceAt: '2026-12-01T07:29:00+00:00'},
-      {id: 'daily', name: 'Check CI', status: 'active', timing: 'Daily',
+      {id: 'weekdays', name: 'Check CI', status: 'active', timing: 'Weekdays at 08:00 (host time)',
        nextRun: '2026-12-01T08:00:00+00:00', expiresAt: '2026-12-15T23:15:00+00:00'},
-    ]});
+      {id: 'daily', name: 'Morning job', status: 'expired', timing: 'Daily at 08:00 (host time)'},
+    ]};
+    await page.push[lobbyRoom.id](listing);
     const list = page.getByRole('list', {name: 'Schedules'});
-    await list.getByText('Check CI', {exact: true}).waitFor();
+    await list.getByText('Next: 1 Dec 2026, 08:00', {exact: true}).waitFor();
+    await page.clock.setFixedTime(new Date('2026-12-02T12:00:00Z'));
     assert.deepEqual(await list.locator('[data-id="once"] .lobby-meta').allTextContents(),
-                     ['Once, Today 08:29 · active']);
+                     ['Once, 1 Dec 2026, 07:29 · active']);
+    await cdp.send('Emulation.setTimezoneOverride', {timezoneId: 'Europe/Berlin'});
+    await page.push[lobbyRoom.id](listing);
+    await list.getByText('Next: 1 Dec 2026, 09:00', {exact: true}).waitFor();
+    assert.deepEqual(await list.locator('[data-id="once"] .lobby-meta').allTextContents(),
+                     ['Once, 1 Dec 2026, 08:29 · active']);
+    assert.deepEqual(await list.locator('[data-id="weekdays"] .lobby-meta').allTextContents(),
+                     ['Weekdays at 08:00 (host time) · active', 'Next: 1 Dec 2026, 09:00', 'Expires: 16 Dec 2026, 00:15']);
     assert.deepEqual(await list.locator('[data-id="daily"] .lobby-meta').allTextContents(),
-                     ['Daily · active', 'Next: Today 09:00', 'Expires: 16 Dec 2026 00:15']);
+                     ['Daily at 08:00 (host time) · expired']);
     for (const [width, height] of [[375, 629], [390, 664], [1200, 800]]) {
       await page.setViewportSize({width, height});
       await list.scrollIntoViewIfNeeded();
@@ -410,7 +420,7 @@ test('lobby schedules show local times once, with expiry and no horizontal overf
         const {left, right, top, bottom} = node.getBoundingClientRect();
         return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
           && node.scrollWidth <= node.clientWidth;
-      }), `schedule list fits at ${width} × ${height}`);
+      }), `schedule list fits at ${width} x ${height}`);
       await capture(page, `lobby-schedule-${width}`);
     }
   } finally { await browser.close(); }

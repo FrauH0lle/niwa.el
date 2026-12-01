@@ -12,6 +12,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-menu)
+(require 'niwa-schedule)
 (require 'niwa-session-catalog)
 (require 'niwa-schedules-list)
 (require 'niwa-session-persistence)
@@ -19,20 +20,6 @@
 (require 'niwa-view-composer)
 (require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
-
-(niwa-deftest niwa-schedules-list--entry
-  (:doc "one-time and recurring jobs show a single run time and expose expiry")
-  (let* ((once '(:id "once" :name "Check the pilot" :status active :due 1800000000
-                 :timing (:kind once :at 1800000000)))
-         (daily '(:id "daily" :name "Check CI" :status active :due 1800000000
-                  :timing (:kind cron :expression "0 8 * * *") :expires-at 1800050000))
-         (custom '(:id "custom" :name "Custom job" :status paused
-                   :timing (:kind cron :expression "0 9 * * 1-5")))
-         (run (format-time-string "%Y-%m-%d %H:%M" 1800000000))
-         (expiry (format-time-string "%Y-%m-%d %H:%M" 1800050000)))
-    (should (equal (vector run "—" "Once") (substring (cadr (niwa-schedules-list--entry once nil)) 2)))
-    (should (equal (vector run expiry "Daily") (substring (cadr (niwa-schedules-list--entry daily nil)) 2)))
-    (should (equal "Cron: 0 9 * * 1-5" (aref (cadr (niwa-schedules-list--entry custom nil)) 4)))))
 
 (niwa-deftest niwa-schedules-list-open ()
   ,test
@@ -92,7 +79,48 @@
           (should (equal (window-list) windows))
           (should (eq (current-buffer) view-buf))
           (should (= offset (niwa-view-test--composer-point-offset)))
-          (should (equal draft (niwa-view-composer-draft-text))))))))
+          (should (equal draft (niwa-view-composer-draft-text)))))))
+
+  :doc "stored one-time, paused and expired jobs show the right timing and expiry"
+  (save-window-excursion
+    (let* ((root (make-temp-file "niwa-jobs-cockpit-" t))
+           (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
+           (ws (niwa-workspace--create :type 'project :id "timing" :name "Timing" :root root))
+           (niwa-schedule-clock (lambda () 1800020000))
+           (niwa-schedule--snapshots (make-hash-table :test #'equal))
+           (niwa-schedule--timer nil) (niwa-schedule--workspaces nil)
+           (niwa-schedule--closed nil) (niwa-schedule--buffers nil)
+           (jobs '((:id "s-a00000" :name "Check the pilot" :status finished
+                    :timing (:kind once :at 1800000000))
+                   (:id "s-a00001" :name "Check CI" :status paused :due 1800010000
+                    :timing (:kind cron :expression "0 8 * * 1-5") :expires-at 1800050000)
+                   (:id "s-a00002" :name "Morning job" :status expired
+                    :timing (:kind cron :expression "0 8 * * *")))))
+      (unwind-protect
+          (progn
+            (dolist (job jobs)
+              (niwa-workspace-schedule-create
+               ws (append job '(:prompt "Check the build" :created-at 1799990000
+                                :preset niwa-implement :overlap skip
+                                :policy (:model-provider "test:model" :reasoning-effort nil
+                                         :permission-mode full-auto)))))
+            (niwa-schedules-list-open (niwa-cockpit-workspace-context ws (current-buffer)))
+            (dolist (row (list (list "Check the pilot" (format-time-string "%Y-%m-%d %H:%M" 1800000000) "Once")
+                               (list "Check CI" (format-time-string "%Y-%m-%d %H:%M" 1800050000)
+                                     "Weekdays at 08:00 (host time)")
+                               '("Morning job" "Daily at 08:00 (host time)")))
+              (goto-char (point-min))
+              (search-forward (car row))
+              (let ((line (thing-at-point 'line t)))
+                (dolist (text (cdr row))
+                  (let ((at (string-search text line)))
+                    (should at)
+                    (should-not (string-search text line (+ at (length text))))))))
+            (should-not (string-search (format-time-string "%Y-%m-%d %H:%M" 1800010000)
+                                       (buffer-string)))
+            (call-interactively (key-binding (kbd "q"))))
+        (when (timerp niwa-schedule--timer) (cancel-timer niwa-schedule--timer))
+        (delete-directory root t)))))
 
 (niwa-deftest niwa-schedules-list-pause ()
   ,test
@@ -140,7 +168,7 @@
   (save-window-excursion
     (let* ((ws (niwa-workspace--create :id "history" :name "History" :root default-directory))
            (job '(:id "s-build" :name "Build" :status paused :pause-reason "Three failed runs"
-                  :timing (:kind once :at 42)))
+                  :timing (:kind once :at 1799990000) :due 1799993600 :expires-at 1800050000))
            (runs '((:fired-at 1800000000 :outcome done :notified nil :session-id "quiet-run")
                    (:fired-at 1800009000 :outcome failed :error "Credentials expired"
                     :notified t :session-id "failed-run")))
@@ -162,6 +190,12 @@
             (call-interactively (key-binding (kbd "RET")))
             (goto-char (point-min))
             (search-forward "Three failed runs")
+            (search-forward "Timing")
+            (should (looking-at-p " +Once$"))
+            (search-forward "Run time")
+            (should (looking-at-p (concat " +" (format-time-string "%Y-%m-%d %H:%M" 1799990000) "$")))
+            (search-forward "Expires")
+            (should (looking-at-p (concat " +" (format-time-string "%Y-%m-%d %H:%M" 1800050000) "$")))
             (search-forward (format-time-string "%Y-%m-%d %H:%M" 1800009000))
             (should (string-match-p "failed.*notified.*failed-run" (thing-at-point 'line t)))
             (should (string-search "Credentials expired" (thing-at-point 'line t)))

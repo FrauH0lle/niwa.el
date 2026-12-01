@@ -1845,8 +1845,10 @@ default and applies to every root session, not only schedule runs.
 
 Use `M-x niwa-schedules-list-open` (Standing jobs in the workspace menu)
 to see the cadence, run time, expiry and status. A one-time job shows its
-scheduled time once; a repeating job shows its next run. Dates and times use
-Emacs's local zone. Open a row for its history: each run
+scheduled time once; a repeating job shows its next run when one is scheduled.
+Cron rules with a fixed time and `*` in both the day-of-month and month fields
+also show their configured host hour, even when paused or expired.
+Dates and times use Emacs's local zone. Open a row for its history: each run
 shows when it fired, the outcome, and a link to the run session if one was
 created. `notified` means the run issued a failure notice or a non-duplicate
 `Notify`; it is not a delivery receipt from a desktop or phone. A duplicate

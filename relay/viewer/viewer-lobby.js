@@ -15,14 +15,10 @@
       undefined, {month: 'short', day: 'numeric'});
   }
 
-  const scheduleDate = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
-  const scheduleClock = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
-  function scheduleTime(iso) {
+  function scheduleTime(iso, format) {
     if (typeof iso !== 'string') return '';
     const date = new Date(iso);
-    if (!Number.isFinite(date.getTime())) return '';
-    const day = date.toDateString() === new Date().toDateString() ? 'Today' : scheduleDate.format(date);
-    return `${day} ${scheduleClock.format(date)}`;
+    return Number.isFinite(date.getTime()) ? format(date) : '';
   }
 
   // NAVIGATE opens a room in this tab as a history entry. ON-TAB hears
@@ -232,13 +228,13 @@
       return item;
     }
 
-    function scheduleRow(row) {
+    function scheduleRow(row, format) {
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
       const name = row.name || row.id;
-      const once = scheduleTime(row.onceAt);
-      const next = scheduleTime(row.nextRun);
-      const expires = scheduleTime(row.expiresAt);
+      const once = scheduleTime(row.onceAt, format);
+      const next = scheduleTime(row.nextRun, format);
+      const expires = scheduleTime(row.expiresAt, format);
       const timing = [row.timing, once].filter(Boolean).join(', ');
       main.append(el('span', 'lobby-name', name));
       main.append(el('span', 'lobby-meta', [timing, row.status].filter(Boolean).join(' · ')));
@@ -323,7 +319,11 @@
       omitted.textContent = more ? `${more} older sessions not shown.` : '';
       schedules.hidden = !Array.isArray(frame.schedules);
       const jobs = Array.isArray(frame.schedules) ? frame.schedules : [];
-      showRows(scheduleList, jobs, scheduleRow);
+      // Capture the browser's current zone on each listing, not at page load.
+      const format = jobs.length && new Intl.DateTimeFormat('en-GB', {
+        dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
+      }).format;
+      showRows(scheduleList, jobs, row => scheduleRow(row, format));
       scheduleEmpty.hidden = jobs.length > 0;
     }
 
