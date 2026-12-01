@@ -8,7 +8,6 @@
 ;;
 ;;   .niwa/schedules/ID/schedule.eld        the schedule
 ;;   .niwa/schedules/ID/runs/SECONDS.eld   one record per run
-;;   .niwa/schedules/ID/notify-receipts.json
 ;;
 ;; A run is keyed by its schedule and scheduled time.  Every change runs as
 ;; one target program under a lock on `.niwa/schedules/', proving the bytes
@@ -1024,21 +1023,14 @@ Emacs that the run no longer blocks the next one."
 
 (add-hook 'niwa-turn-settled-functions #'niwa-workspace-schedule--turn-settled)
 
-(defun niwa-workspace-schedule-notify-receipt-file (session)
-  "Return the Notify receipt file for SESSION's active run, or nil.
-Until its first root request settles, a run session's notices share one
-receipt file per schedule, so a repeated notice from a later run is dropped."
-  (when-let* ((buffer (niwa-session-root-buffer session))
-              ((buffer-live-p buffer))
-              ((buffer-local-value 'niwa-workspace-schedule--run-active buffer))
-              (run (buffer-local-value 'niwa-workspace-schedule-run buffer)))
-    (niwa-workspace-schedule--path (niwa-session-workspace session)
-                                      (plist-get run :schedule-id)
-                                      "notify-receipts.json")))
+(defun niwa-workspace-schedule-active-run ()
+  "Return the current root's active run metadata, or nil."
+  (and niwa-workspace-schedule--run-active niwa-workspace-schedule-run))
 
 (defun niwa-workspace-schedule-record-notice ()
   "Mark the current root's active run as having emitted a Notify notice."
-  (when (and niwa-workspace-schedule--run-active niwa-workspace-schedule-run)
+  (when (and (niwa-workspace-schedule-active-run)
+             (not (plist-get niwa-workspace-schedule-run :thread)))
     (condition-case err
         (niwa-workspace-schedule--record
          (niwa-session-workspace niwa--session) niwa-workspace-schedule-run :notified t)

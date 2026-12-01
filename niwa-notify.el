@@ -23,9 +23,10 @@ See the desktop notification examples in docs/permissions.md."
   :type '(choice (const :tag "Disabled" nil) function)
   :group 'niwa)
 
-(defun niwa-notify (owner kind details)
+(defun niwa-notify (owner kind details &optional local-only)
   "Deliver KIND of notice for session or workspace OWNER with DETAILS.
 DETAILS is the sanitized card plist for `permission', otherwise text.
+When LOCAL-ONLY is non-nil, skip the ordinary room and lobby wake.
 No text is sent to a push service.  Return the lobby wake receipt, if any."
   (when niwa-notify-function
     (condition-case err
@@ -38,7 +39,7 @@ No text is sent to a push service.  Return the lobby wake receipt, if any."
               (niwa-diagnostic-scope owner) 'niwa
               (format "%s notify failed: %S" (capitalize (symbol-name kind)) err)
               :warning))))
-  (when (fboundp 'niwa-collaboration-push-notice)
+  (when (and (not local-only) (fboundp 'niwa-collaboration-push-notice))
     (condition-case err
         (niwa-collaboration-push-notice owner kind)
       (error (niwa-diagnostic-warning

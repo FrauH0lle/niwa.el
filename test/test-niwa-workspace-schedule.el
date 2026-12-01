@@ -563,9 +563,7 @@ sessions, as an Emacs restart would."
              (fsm (gptel-make-fsm :info (list :buffer buffer)))
              (niwa-workspace-schedule-run-settled-functions
               (list (lambda (run outcome) (push (list run outcome) settled)))))
-        (should (equal (niwa-workspace-schedule--path
-                        workspace (plist-get schedule :id) "notify-receipts.json")
-                       (niwa-tool-notify--receipt-file session)))
+        (with-current-buffer buffer (should (niwa-workspace-schedule-active-run)))
         (niwa--turn-record-settlement fsm 'error)
         (niwa--turn-record-settlement fsm 'success)
         (let ((record (car (niwa-workspace-schedule-runs workspace (plist-get schedule :id)))))
@@ -578,9 +576,7 @@ sessions, as an Emacs restart would."
                                       :session-id ,(niwa-session-session-id session))
                           error))
                        settled))
-        (should (equal (file-name-concat (niwa-session-save-path session)
-                                         "notify-receipts.json")
-                       (niwa-tool-notify--receipt-file session))))))
+        (with-current-buffer buffer (should-not (niwa-workspace-schedule-active-run))))))
 
   :doc "a run whose schedule was deleted meanwhile settles without a warning"
   (niwa-workspace-schedule-test--with-workspace

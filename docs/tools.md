@@ -1845,8 +1845,14 @@ selection in that session; global defaults and other sessions are untouched.
 The record then holds `launched` and the session id, or `setup-error` with the
 error when the session could not start. A one-shot schedule is `finished`
 after its run; one whose next run would pass its expiry is `expired`. While a
-run's first request is in flight, [Notify](#notify) receipts belong to the
-schedule, so identical text from consecutive runs is suppressed for 24 hours.
+run's first request is in flight, [Notify](#notify) writes to the host notice
+store (`$XDG_STATE_HOME/niwa/notices/`, default `~/.local/state/niwa/notices/`),
+not into the workspace. Identical text from runs without a thread is suppressed
+for 24 hours across the workspace. A threaded run instead updates that thread's
+unseen notice; replaying the same tool call does not add another cause.
+Run notices keep the transcript line and local notifier but do not use the
+ordinary room or lobby push path. The store records push eligibility separately
+from delivery and keeps notices even when no lobby is running.
 
 A run is unattended, and the approved `schedule` card covers only the schedule
 itself. A later ask the run's permission mode does not settle, such as an
