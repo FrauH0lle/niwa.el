@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -77,8 +76,8 @@ func (f *forgeBroker) performMerge(r *http.Request, req ownerForgeRequest, o for
 		return forgeReceipt{}, "permission_error"
 	}
 	entry = forgeEntry{Operation: o, Fingerprint: forgeDigest(string(content))}
-	err := f.withAppToken(r.Context(), o.Repository, o.Kind, func(token string) error {
-		pr, valid := f.readMergePull(r.Context(), token, o)
+	err := f.adapter.withWriteToken(r.Context(), o.Repository, o.Kind, func(token string) error {
+		pr, valid := f.adapter.readMerge(r.Context(), token, o)
 		if denied := f.ownerWrite(r, req, p, o, func(use *standingUse) {
 			entry.Standing = use
 			receipt, refusal = f.mergeAtHead(r, token, entry, pr, valid)
@@ -93,6 +92,7 @@ func (f *forgeBroker) performMerge(r *http.Request, req ownerForgeRequest, o for
 	return receipt, refusal
 }
 
+// mergePull is the forge-neutral view of a change request the merge path reads.
 type mergePull struct {
 	Number int64      `json:"number"`
 	State  string     `json:"state"`
@@ -102,18 +102,6 @@ type mergePull struct {
 	User   struct {
 		Login string `json:"login"`
 	} `json:"user"`
-}
-
-func mergePath(o forgeOperation) string {
-	return fmt.Sprintf("/repos/%s/pulls/%d", o.Repository, o.PullRequest)
-}
-
-func (f *forgeBroker) readMergePull(ctx context.Context, token string, o forgeOperation) (mergePull, bool) {
-	var pr mergePull
-	status := f.appJSON(ctx, token, http.MethodGet, mergePath(o), nil, 200, &pr)
-	return pr, status == 200 && pr.Number == o.PullRequest && pr.Merged != nil &&
-		strings.EqualFold(pr.Base.Repo.Name, o.Repository) && pr.Base.Ref != "" && len(pr.Base.Ref) <= 1024 &&
-		!strings.ContainsAny(pr.Base.Ref, "\x00\r\n") && forgeHead.MatchString(pr.Head.SHA)
 }
 
 func (f *forgeBroker) finishMerge(entry forgeEntry, outcome, actualBase string) (forgeReceipt, string) {
@@ -153,42 +141,16 @@ func (f *forgeBroker) mergeAtHead(r *http.Request, token string, entry forgeEntr
 		return forgeReceipt{}, "forge_unavailable"
 	}
 	ctx := context.WithoutCancel(r.Context())
-	entry.State = f.putMerge(ctx, token, o)
+	entry.State = f.adapter.merge(ctx, token, o)
 	if f.save(entry) != nil {
 		return forgeReceipt{}, "forge_unavailable"
 	}
 	return f.observeMerge(ctx, token, entry)
 }
 
-func (f *forgeBroker) putMerge(ctx context.Context, token string, o forgeOperation) string {
-	body, _ := json.Marshal(map[string]string{"sha": o.Head, "merge_method": o.Method})
-	res, err := f.github(ctx, token, http.MethodPut, mergePath(o)+"/merge", body)
-	if err != nil {
-		return forgeSent
-	}
-	defer res.Body.Close()
-	var reply struct {
-		Merged  bool   `json:"merged"`
-		Message string `json:"message"`
-	}
-	parsed := readBoundedJSON(res.Body, 1<<20, &reply) == nil
-	switch {
-	case res.StatusCode == 200 && parsed && reply.Merged:
-		return mergeAccepted
-	case res.StatusCode >= 400 && res.StatusCode < 500:
-		message := strings.ToLower(reply.Message)
-		if parsed && (strings.Contains(message, "approving review") || strings.Contains(message, "review required")) {
-			return mergeReview
-		}
-		return forgeRejected
-	default:
-		return forgeSent
-	}
-}
-
 func (f *forgeBroker) observeMerge(ctx context.Context, token string, entry forgeEntry) (forgeReceipt, string) {
 	o := entry.Operation
-	pr, valid := f.readMergePull(ctx, token, o)
+	pr, valid := f.adapter.readMerge(ctx, token, o)
 	if valid && pr.Base.Ref != o.Base {
 		return f.finishMerge(entry, forgeIncident, pr.Base.Ref)
 	}
@@ -239,7 +201,7 @@ func (f *forgeBroker) recoverMerge(r *http.Request, o forgeOperation, action str
 	if entry.State == forgeUnknown {
 		entry.State = entry.Evidence
 	}
-	err := f.withAppToken(r.Context(), o.Repository, o.Kind, func(token string) error {
+	err := f.adapter.withWriteToken(r.Context(), o.Repository, o.Kind, func(token string) error {
 		receipt, refusal = f.observeMerge(r.Context(), token, entry)
 		return nil
 	})

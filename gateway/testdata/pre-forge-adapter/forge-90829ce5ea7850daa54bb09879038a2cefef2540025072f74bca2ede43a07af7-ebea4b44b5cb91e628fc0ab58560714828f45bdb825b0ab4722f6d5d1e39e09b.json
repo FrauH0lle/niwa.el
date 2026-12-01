@@ -1,0 +1,22 @@
+{
+  "operation": {
+    "schema": 1,
+    "operation_id": "e01-pr-update",
+    "kind": "pr_update",
+    "repository": "owner/project",
+    "thread": "github:owner/project/issue/12",
+    "branch": "niwa/a/assignment/issue-12",
+    "head": "0123456789abcdef0123456789abcdef01234567",
+    "pull_request": 42,
+    "previous": {
+      "title": "Reviewed title",
+      "body": "Reviewed body"
+    },
+    "approved": {
+      "title": "Approved title",
+      "body": "Approved body\n"
+    }
+  },
+  "fingerprint": "1ade41e6c5e6ed282a0963062a70069ac29432ea85657104a87b784db73bc75a",
+  "state": "may_have_sent"
+}

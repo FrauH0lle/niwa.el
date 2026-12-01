@@ -276,7 +276,7 @@ func (b *broker) heartbeat() *brokerHeartbeat {
 	}
 	if b.forge != nil {
 		status.ForgeSocket = b.config.Forge.Socket
-		appConfigured := b.forge.app != nil
+		appConfigured := b.forge.adapter.writeConfigured()
 		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: b.forge.pat != "", AppConfigured: &appConfigured}
 	}
 	return status

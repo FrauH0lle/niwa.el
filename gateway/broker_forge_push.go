@@ -92,7 +92,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 func (o forgeOperation) gitRef() string { return "refs/heads/" + o.Branch }
 
 func (f *forgeBroker) advertisePush(w http.ResponseWriter, ctx context.Context, o forgeOperation) {
-	sha := f.pushRef(ctx, o)
+	sha := f.adapter.ref(ctx, o.Fork, o.Branch)
 	if sha == "" {
 		modelError(w, 503, "forge_unavailable", "cannot verify the fork ref")
 		return
@@ -104,42 +104,6 @@ func (f *forgeBroker) advertisePush(w http.ResponseWriter, ctx context.Context, 
 	w.Header().Set("Content-Type", gitReceiveMIME+"-advertisement")
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprint(w, gitPacket("# service="+gitReceive+"\n"), "0000", gitPacket(sha+" "+ref+"\x00report-status\n"), "0000")
-}
-
-// pushRef uses a successful matching-refs read to distinguish absence from a failed lookup.
-func (f *forgeBroker) pushRef(ctx context.Context, o forgeOperation) string {
-	u := f.api + "/repos/" + o.Fork + "/git/matching-refs/heads/" + o.Branch
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return ""
-	}
-	r.Header.Set("Authorization", "Bearer "+f.pat)
-	r.Header.Set("Accept", "application/vnd.github+json")
-	r.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	response, err := f.client.Do(r)
-	if err != nil {
-		return ""
-	}
-	defer response.Body.Close()
-	var refs []struct {
-		Ref    string
-		Object struct{ SHA, Type string }
-	}
-	if response.StatusCode != 200 || response.Header.Get("Link") != "" || readBoundedJSON(response.Body, 1<<20, &refs) != nil || refs == nil {
-		return ""
-	}
-	sha := gitZero
-	for _, ref := range refs {
-		if ref.Ref == o.gitRef() {
-			if sha != gitZero || ref.Object.Type != "commit" || !forgeHead.MatchString(ref.Object.SHA) || ref.Object.SHA == gitZero {
-				return ""
-			}
-			sha = ref.Object.SHA
-		} else if !strings.HasPrefix(ref.Ref, o.gitRef()) {
-			return ""
-		}
-	}
-	return sha
 }
 
 func gitPacket(s string) string { return fmt.Sprintf("%04x%s", len(s)+4, s) }
@@ -196,13 +160,10 @@ func pushBody(r io.Reader, size int64, o forgeOperation) (io.Reader, int64, bool
 func (f *forgeBroker) push(ctx context.Context, o forgeOperation, body io.Reader, size int64) bool {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
-	u := f.git + "/" + o.Fork + ".git/" + gitReceive
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
+	r, err := f.adapter.receivePack(ctx, o.Fork, body)
 	if err != nil {
 		return true
 	}
-	agent, _, _ := strings.Cut(o.Fork, "/")
-	r.SetBasicAuth(agent, f.pat)
 	r.Header.Set("Content-Type", gitReceiveMIME+"-request")
 	r.ContentLength = size
 	response, err := f.client.Do(r)

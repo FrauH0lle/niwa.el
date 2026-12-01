@@ -3,12 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
 	"net/http"
-	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -103,12 +99,12 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 	o := entry.Operation
 	var refusal string
 	var committed bool
-	err := f.withAppToken(ctx, o.Repository, forgeDispatch, func(token string) error {
-		actor := f.dispatchActor(ctx)
+	err := f.adapter.withWriteToken(ctx, o.Repository, forgeDispatch, func(token string) error {
+		actor := f.adapter.dispatchActor(ctx)
 		if actor == "" {
 			return appUnavailable
 		}
-		if err := f.checkDispatchWorkflow(ctx, token, o.Repository, *o.Dispatch); err != nil {
+		if err := f.adapter.checkWorkflow(ctx, token, o.Repository, *o.Dispatch); err != nil {
 			return err
 		}
 		if denied := f.ownerWrite(r, q, p, o, func(use *standingUse) {
@@ -119,12 +115,12 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 				return
 			}
 			committed = true
-			f.sendDispatch(context.WithoutCancel(ctx), token, &entry)
+			f.adapter.sendDispatch(context.WithoutCancel(ctx), token, &entry)
 		}); denied != "" {
 			refusal = denied
 		}
 		if committed && entry.State == forgeSent {
-			f.observeDispatch(context.WithoutCancel(ctx), token, &entry)
+			f.adapter.observeDispatch(context.WithoutCancel(ctx), token, &entry)
 		}
 		if committed && f.save(entry) != nil {
 			refusal = "forge_unavailable"
@@ -140,78 +136,8 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 	}
 }
 
-func (f *forgeBroker) dispatchActor(ctx context.Context) string {
-	jwt, err := f.app.jwt(f.broker.now())
-	if err != nil {
-		return ""
-	}
-	var app struct {
-		ID   int64  `json:"id"`
-		Slug string `json:"slug"`
-	}
-	if f.appJSON(ctx, jwt, http.MethodGet, "/app", nil, 200, &app) != 200 || app.ID != f.app.id ||
-		strings.Contains(app.Slug, "[") || !ownerAuthor.MatchString(app.Slug) {
-		return ""
-	}
-	return app.Slug + "[bot]"
-}
-
-func (o forgeOperation) workflowPath() string {
-	return "/repos/" + o.Repository + "/actions/workflows/" + o.Dispatch.Workflow
-}
-
 func (o forgeOperation) dispatchMarker() string {
 	return "niwa-op-" + forgeDigest(o.Repository+"\n"+o.ID)
-}
-
-func (f *forgeBroker) sendDispatch(ctx context.Context, token string, e *forgeEntry) {
-	o := e.Operation
-	inputs := maps.Clone(*o.Dispatch.Inputs)
-	inputs["niwa_op"] = o.dispatchMarker()
-	var result struct {
-		RunID int64 `json:"workflow_run_id"`
-	}
-	status := f.appJSON(ctx, token, http.MethodPost, o.workflowPath()+"/dispatches",
-		map[string]any{"ref": o.Dispatch.qualifiedRef(), "inputs": inputs, "return_run_details": true}, 200, &result)
-	if status == 200 && result.RunID > 0 {
-		e.Dispatch.RunID, e.State = result.RunID, forgeDone
-	} else if forgeHTTPRejection(status) {
-		e.State = forgeNotDone
-	}
-}
-
-func (f *forgeBroker) observeDispatch(ctx context.Context, token string, e *forgeEntry) {
-	e.State = forgeUnknown
-	ev := e.Dispatch
-	query := url.Values{"event": {"workflow_dispatch"}, "actor": {ev.Actor}, "created": {">=" + ev.Started.Format(time.RFC3339)}, "per_page": {fmt.Sprint(dispatchRunLimit)}}
-	var list struct {
-		Total *int `json:"total_count"`
-		Runs  []struct {
-			ID      int64     `json:"id"`
-			Event   string    `json:"event"`
-			Title   string    `json:"display_title"`
-			Created time.Time `json:"created_at"`
-			Actor   struct{ Login string }
-		} `json:"workflow_runs"`
-	}
-	if f.appJSON(ctx, token, http.MethodGet, e.Operation.workflowPath()+"/runs?"+query.Encode(), nil, 200, &list) != 200 || len(list.Runs) > dispatchRunLimit {
-		return
-	}
-	marker := regexp.MustCompile(`(^|[^a-zA-Z0-9_-])` + e.Operation.dispatchMarker() + `($|[^a-zA-Z0-9_-])`)
-	ev.Candidates = nil
-	var matches []int64
-	for _, run := range list.Runs {
-		if run.ID <= 0 || run.Event != "workflow_dispatch" || !strings.EqualFold(run.Actor.Login, ev.Actor) || run.Created.Before(ev.Started) {
-			continue
-		}
-		ev.Candidates = append(ev.Candidates, run.ID)
-		if marker.MatchString(run.Title) {
-			matches = append(matches, run.ID)
-		}
-	}
-	if len(matches) == 1 && list.Total != nil && *list.Total == len(list.Runs) {
-		ev.RunID, ev.Candidates, e.State = matches[0], nil, forgeDone
-	}
 }
 
 func (f *forgeBroker) dispatchRecovery(w http.ResponseWriter, ctx context.Context, action string, e forgeEntry) {
@@ -220,8 +146,8 @@ func (f *forgeBroker) dispatchRecovery(w http.ResponseWriter, ctx context.Contex
 			e.State = forgeClosed
 		} else if action == "reconcile" || e.State == forgeSent {
 			e.State = forgeUnknown
-			_ = f.withAppToken(ctx, e.Operation.Repository, forgeDispatch, func(token string) error {
-				f.observeDispatch(ctx, token, &e)
+			_ = f.adapter.withWriteToken(ctx, e.Operation.Repository, forgeDispatch, func(token string) error {
+				f.adapter.observeDispatch(ctx, token, &e)
 				return nil
 			})
 		}
@@ -274,4 +200,33 @@ func writeDispatchIssue(w http.ResponseWriter, err error) {
 		issue = appUnavailable
 	}
 	modelError(w, issue.status, issue.code, issue.message)
+}
+
+func (d *ownerDevices) checkDispatchCard(p ownerApproval) *ownerDeviceError {
+	if d.forge == nil {
+		return &ownerDeviceError{appUnconfigured.status, appUnconfigured.code, appUnconfigured.message}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	repo := strings.ToLower(p.Repository)
+	err := d.forge.adapter.withWriteToken(ctx, repo, "dispatch", func(token string) error {
+		scopes := p.Workflows
+		if p.Kind == "approval" {
+			scopes = []ownerWorkflowScope{p.dispatchScope()}
+		}
+		for _, scope := range scopes {
+			if err := d.forge.adapter.checkWorkflow(ctx, token, repo, scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		issue, ok := err.(forgeAppIssue)
+		if !ok {
+			issue = appUnavailable
+		}
+		return &ownerDeviceError{issue.status, issue.code, issue.message}
+	}
+	return nil
 }

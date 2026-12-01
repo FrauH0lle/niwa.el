@@ -108,7 +108,8 @@ func (f *forgeBroker) serveAppCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	if err := f.checkAppReadiness(ctx, repo, kind); err != nil {
+	// A nil use checks readiness: the adapter mints, verifies and revokes a token without writing.
+	if err := f.adapter.withWriteToken(ctx, repo, kind, nil); err != nil {
 		var issue forgeAppIssue
 		if !errors.As(err, &issue) {
 			issue = appUnavailable
@@ -120,19 +121,15 @@ func (f *forgeBroker) serveAppCheck(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("{\"ready\":true}\n"))
 }
 
-func (f *forgeBroker) checkAppReadiness(ctx context.Context, repo, kind string) error {
-	return f.withAppToken(ctx, repo, kind, nil)
-}
-
-func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use func(string) error) (err error) {
-	if f.app == nil {
+func (g *githubForge) withWriteToken(ctx context.Context, repo, kind string, use func(string) error) (err error) {
+	if g.app == nil {
 		return appUnconfigured
 	}
 	permissions := appPermissions(kind)
-	if _, ok := f.broker.config.Forge.Repositories[repo]; !ok || permissions == nil {
+	if _, ok := g.repos[repo]; !ok || permissions == nil {
 		return forgeAppIssue{403, "permission_error", "GitHub App operation not authorized"}
 	}
-	jwt, err := f.app.jwt(f.broker.now())
+	jwt, err := g.app.jwt(g.now())
 	if err != nil {
 		return appUnavailable
 	}
@@ -143,11 +140,11 @@ func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use f
 		Permissions map[string]string `json:"permissions"`
 		SuspendedAt *time.Time        `json:"suspended_at"`
 	}
-	status := f.appJSON(ctx, jwt, http.MethodGet, apiRepo+"/installation", nil, 200, &installation)
+	status := g.appJSON(ctx, jwt, http.MethodGet, apiRepo+"/installation", nil, 200, &installation)
 	if status == 404 {
 		return appMissing
 	}
-	if status != 200 || installation.ID <= 0 || installation.AppID != f.app.id || installation.Permissions == nil {
+	if status != 200 || installation.ID <= 0 || installation.AppID != g.app.id || installation.Permissions == nil {
 		return appUnavailable
 	}
 	if installation.SuspendedAt != nil {
@@ -172,12 +169,12 @@ func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use f
 		return appUnavailable
 	}
 	// Once GitHub may have minted a token, caller cancellation must not discard it before revocation.
-	status = f.appJSON(context.WithoutCancel(ctx), jwt, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installation.ID), payload, 201, &minted)
+	status = g.appJSON(context.WithoutCancel(ctx), jwt, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installation.ID), payload, 201, &minted)
 	if minted.Token == "" || strings.IndexFunc(minted.Token, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
 		return appUnavailable
 	}
 	defer func() {
-		if f.appJSON(context.WithoutCancel(ctx), minted.Token, http.MethodDelete, "/installation/token", nil, 204, nil) != 204 {
+		if g.appJSON(context.WithoutCancel(ctx), minted.Token, http.MethodDelete, "/installation/token", nil, 204, nil) != 204 {
 			err = appRevokeFailed
 		}
 	}()
@@ -194,10 +191,10 @@ func (f *forgeBroker) withAppToken(ctx context.Context, repo, kind string, use f
 			return appScopeUnknown
 		}
 	}
-	if minted.Selection != "" && minted.Selection != "selected" || !f.appTokenRepository(ctx, minted.Token, repo, minted.Repositories) {
+	if minted.Selection != "" && minted.Selection != "selected" || !g.appTokenRepository(ctx, minted.Token, repo, minted.Repositories) {
 		return appScopeUnknown
 	}
-	if err := f.checkAppBypass(ctx, minted.Token, apiRepo, owner, name); err != nil {
+	if err := g.checkAppBypass(ctx, minted.Token, apiRepo, owner, name); err != nil {
 		return err
 	}
 	if ctx.Err() != nil {
@@ -213,13 +210,13 @@ type appRepository struct {
 	FullName string `json:"full_name"`
 }
 
-func (f *forgeBroker) appTokenRepository(ctx context.Context, token, repo string, repositories []appRepository) bool {
+func (g *githubForge) appTokenRepository(ctx context.Context, token, repo string, repositories []appRepository) bool {
 	if repositories == nil {
 		var listing struct {
 			TotalCount   int             `json:"total_count"`
 			Repositories []appRepository `json:"repositories"`
 		}
-		if f.appJSON(ctx, token, http.MethodGet, "/installation/repositories?per_page=2", nil, 200, &listing) != 200 || listing.TotalCount != 1 {
+		if g.appJSON(ctx, token, http.MethodGet, "/installation/repositories?per_page=2", nil, 200, &listing) != 200 || listing.TotalCount != 1 {
 			return false
 		}
 		repositories = listing.Repositories
@@ -227,12 +224,12 @@ func (f *forgeBroker) appTokenRepository(ctx context.Context, token, repo string
 	return len(repositories) == 1 && strings.EqualFold(repositories[0].FullName, repo)
 }
 
-func (f *forgeBroker) appJSON(ctx context.Context, token, method, path string, input any, want int, output any) int {
+func (g *githubForge) appJSON(ctx context.Context, token, method, path string, input any, want int, output any) int {
 	var body []byte
 	if input != nil {
 		body, _ = json.Marshal(input)
 	}
-	response, err := f.github(ctx, token, method, path, body)
+	response, err := g.request(ctx, token, method, path, body)
 	if err != nil {
 		return 0
 	}

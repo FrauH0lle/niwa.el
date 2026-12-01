@@ -13,11 +13,11 @@ var (
 	appProtectionBypass = forgeAppIssue{409, "app_protection_bypass", "Remove the GitHub App from the repository's branch protection bypass lists."}
 )
 
-func (f *forgeBroker) checkAppBypass(ctx context.Context, token, apiRepo, owner, repo string) error {
+func (g *githubForge) checkAppBypass(ctx context.Context, token, apiRepo, owner, repo string) error {
 	for page := 1; page <= 10; page++ {
 		var rulesets []struct{ ID int64 }
 		path := fmt.Sprintf("%s/rulesets?includes_parents=true&per_page=100&page=%d", apiRepo, page)
-		if f.appJSON(ctx, token, http.MethodGet, path, nil, 200, &rulesets) != 200 || rulesets == nil || len(rulesets) > 100 {
+		if g.appJSON(ctx, token, http.MethodGet, path, nil, 200, &rulesets) != 200 || rulesets == nil || len(rulesets) > 100 {
 			return appBypassUnverified
 		}
 		for _, ruleset := range rulesets {
@@ -34,7 +34,7 @@ func (f *forgeBroker) checkAppBypass(ctx context.Context, token, apiRepo, owner,
 				} `json:"bypass_actors"`
 			}
 			path := fmt.Sprintf("%s/rulesets/%d?includes_parents=true", apiRepo, ruleset.ID)
-			if f.appJSON(ctx, token, http.MethodGet, path, nil, 200, &rule) != 200 || rule.ID != ruleset.ID {
+			if g.appJSON(ctx, token, http.MethodGet, path, nil, 200, &rule) != 200 || rule.ID != ruleset.ID {
 				return appBypassUnverified
 			}
 			switch rule.Current {
@@ -54,7 +54,7 @@ func (f *forgeBroker) checkAppBypass(ctx context.Context, token, apiRepo, owner,
 					if actor.ID <= 0 {
 						return appBypassUnverified
 					}
-					if actor.ID == f.app.id {
+					if actor.ID == g.app.id {
 						return appRulesetBypass
 					}
 				case "OrganizationAdmin", "RepositoryRole", "Team", "DeployKey", "User":
@@ -64,7 +64,7 @@ func (f *forgeBroker) checkAppBypass(ctx context.Context, token, apiRepo, owner,
 			}
 		}
 		if len(rulesets) < 100 {
-			return f.checkAppBranchProtection(ctx, token, owner, repo)
+			return g.checkAppBranchProtection(ctx, token, owner, repo)
 		}
 	}
 	return appBypassUnverified
@@ -89,7 +89,7 @@ const appProtectionQuery = `query($owner:String!,$repo:String!,$after:String) {
   }
 }`
 
-func (f *forgeBroker) checkAppBranchProtection(ctx context.Context, token, owner, repo string) error {
+func (g *githubForge) checkAppBranchProtection(ctx context.Context, token, owner, repo string) error {
 	type pageInfo struct {
 		HasNext *bool  `json:"hasNextPage"`
 		Cursor  string `json:"endCursor"`
@@ -121,7 +121,7 @@ func (f *forgeBroker) checkAppBranchProtection(ctx context.Context, token, owner
 			}
 		}
 		rules := &output.Data.Repository.Rules
-		if f.appJSON(ctx, token, http.MethodPost, "/graphql", payload, 200, &output) != 200 || len(output.Errors) != 0 || rules.Nodes == nil || rules.Page.HasNext == nil {
+		if g.appJSON(ctx, token, http.MethodPost, "/graphql", payload, 200, &output) != 200 || len(output.Errors) != 0 || rules.Nodes == nil || rules.Page.HasNext == nil {
 			return appBypassUnverified
 		}
 		for _, rule := range rules.Nodes {
@@ -136,7 +136,7 @@ func (f *forgeBroker) checkAppBranchProtection(ctx context.Context, token, owner
 						if node.Actor.ID <= 0 {
 							return appBypassUnverified
 						}
-						if node.Actor.ID == f.app.id {
+						if node.Actor.ID == g.app.id {
 							return appProtectionBypass
 						}
 					case "User", "Team":
