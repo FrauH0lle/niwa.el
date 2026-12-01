@@ -176,6 +176,15 @@ by atomic rename. Pass only the socket, not its parent, credentials, grant
 directories, or inbox, into a restricted adapter box. Do not mount the broker
 socket in its tool sandboxes.
 
+Run `M-x niwa-claude-code-restricted-self-test` on the Emacs host after
+configuring the model route. It sends one fixed, billable Sonnet 4.6 request
+through the isolated adapter, without the owner's Claude login. Niwa records
+the result in `$XDG_STATE_HOME/niwa/restricted-acp-self-test.json` (default
+state root `~/.local/state`) and tests new runtime installations automatically
+when the broker is healthy. A restricted launch requires a fresh gateway
+heartbeat and a passing record for the current CLI, adapter and socket. It
+does not send a test request to repair a missing or stale record.
+
 Niwa's grant writer uses `niwa-model-grant-limit` for the requested allowance
 (2,000,000 weighted tokens by default, capped by `max_run_tokens`). Each
 adapter process gets a fresh nonce and a grant named by its SHA-256 hash.

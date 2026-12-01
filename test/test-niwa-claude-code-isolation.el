@@ -8,14 +8,17 @@
 (require 'ert)
 (require 'niwa-acp)
 (require 'niwa-claude-code)
+(require 'niwa-claude-code-self-test)
+(require 'niwa-dispatcher-support)
 (require 'niwa-dispatcher)
 (require 'niwa-model-grant)
+(require 'niwa-presets)
 (require 'niwa-sandbox)
 (require 'niwa-structs)
 
-(ert-deftest niwa-claude-code-isolation-refuses-stale-broker ()
+(ert-deftest niwa-claude-code-isolation-refuses-missing-heartbeat ()
   (let* ((directory (make-temp-file "niwa-acp-test-" t))
-         (socket (file-name-concat directory "stale.sock"))
+         (niwa-dispatcher-inbox-directory directory)
          (session (niwa-session--create :session-id "test-root" :source-text-p t
                                         :save-path directory
                                         :workspace (niwa-workspace--create :root directory)))
@@ -24,13 +27,10 @@
         (cl-letf (((symbol-function 'niwa-claude-code--runtime-commands)
                    (lambda (_) (list :cli "/bin/true" :adapter "/bin/true")))
                   ((symbol-function 'niwa-model-grant-launch)
-                   (lambda (&rest _) (list :model "claude-pinned" :broker-socket socket)))
-                  ((symbol-function 'niwa-sandbox-read-restriction-probe)
-                   (lambda (&optional _) (list :available t :executable "/usr/bin/bwrap"))))
-          (with-temp-file socket)
+                   (lambda (&rest _) (ert-fail "A refusal must not open a grant"))))
           (let ((err (should-error (niwa-claude-code-launch "Test" [] "sonnet" nil nil nil session)
                                    :type 'user-error)))
-            (should (string-match-p "Cannot connect to the gateway model broker"
+            (should (string-match-p "Gateway heartbeat missing, invalid or stale; start or restart the gateway"
                                     (error-message-string err)))))
       (delete-directory directory t))))
 
@@ -39,6 +39,39 @@
   (let ((result (niwa-sandbox--run-probe command directory)))
     (should (equal (plist-get result :status) 0))
     (should (string-search marker (plist-get result :output)))))
+
+(defun niwa-test-claude-support-refusals (directory)
+  "Exercise broker and policy refusals after a fixture pass in DIRECTORY."
+  (let* ((heartbeat (file-name-concat niwa-dispatcher-inbox-directory "gateway.json"))
+         (original (with-temp-buffer (insert-file-contents heartbeat) (buffer-string))))
+    (cl-labels ((support ()
+                  (niwa-dispatcher-require-acp-support directory 'restricted-acp-fixture "claude-sonnet-4-6"))
+                (refused (message)
+                  (should (string-search message (error-message-string (should-error (support) :type 'user-error))))))
+      ;; Inject a failed kernel probe; the hermetic path above exercises the real one.
+      (cl-letf (((symbol-function 'niwa-sandbox-read-restriction-probe)
+                 (lambda (&optional _) '(:reason "fixture disabled"))))
+        (refused "fixture disabled; enable restricted execution"))
+      (unwind-protect
+          (progn
+            (set-file-times heartbeat (time-subtract (current-time) 600))
+            (refused "heartbeat missing, invalid or stale; start or restart the gateway")
+            (dolist (case '(("key_configured" :false "key not configured; configure")
+                            ("up" :false "route is down; check")
+                            ("isolation" "same_user" "run the gateway in a container or as a separate user")
+                            ("isolation" "separate_user" "no current self-test pass; run M-x")))
+              (pcase-let* ((`(,field ,value ,reason) case)
+                           (data (json-parse-string original))
+                           (broker (gethash "broker" data))
+                           (route (gethash "model" (gethash "routes" broker))))
+                (puthash field value (if (equal field "isolation") broker route))
+                (niwa--write-file-atomically heartbeat (json-serialize data))
+                (refused reason))))
+        (niwa--write-file-atomically heartbeat original))
+      (let ((err (should-error (niwa-dispatcher-require-acp-support directory 'restricted-acp-uncovered
+                                                                   "claude-sonnet-4-6") :type 'user-error)))
+        (should (string-search "without a read-policy mapping; choose a covered preset"
+                               (error-message-string err)))))))
 
 (ert-deftest niwa-claude-code-isolation-streams-from-fixture-broker ()
   (skip-unless (equal (getenv "NIWA_TEST_ACP_HERMETIC") "1"))
@@ -53,8 +86,36 @@
          (prompt [((type . "text") (text . "Reply with the fixture message."))])
          (canary (file-name-concat directory "owner-config"))
          connection outcome)
+    (setenv "XDG_STATE_HOME" (file-name-concat directory "host-state"))
     (make-directory canary)
     (setenv "CLAUDE_CONFIG_DIR" canary)
+    (should-error (niwa-claude-code-launch "Never sent" [] "claude-sonnet-4-6"
+                                         nil nil nil session)
+                  :type 'user-error)
+    (let ((record (niwa-claude-code-restricted-self-test)))
+      (should (equal (plist-get record :result) "pass"))
+      (should (version<= "2.1.293" (plist-get record :cli)))
+      (should (version<= "0.86.0" (plist-get record :adapter)))
+      (should (equal (plist-get record :model) "claude-sonnet-4-6"))
+      (should (numberp (plist-get record :time))))
+    (niwa-define-preset restricted-acp-fixture :tools ())
+    (niwa-tool--register-wrap
+     :source (gptel-make-tool :function #'ignore :name "Probe"
+                              :category "mcp-test" :description "Unsupported probe")
+     :category-override "mcp-test")
+    (niwa-define-preset restricted-acp-uncovered :tools ((:tool ("mcp-test" "Probe"))))
+    (should (equal "claude-sonnet-4-6"
+                   (niwa-dispatcher-require-acp-support directory 'restricted-acp-fixture "claude-sonnet-4-6")))
+    (niwa-test-claude-support-refusals directory)
+    (dolist (changed '(cli adapter))
+      (let ((niwa-claude-code-executable
+             (if (eq changed 'cli) "/bin/true" niwa-claude-code-executable))
+            (niwa-claude-code-adapter-executable
+             (if (eq changed 'adapter) "/bin/true" niwa-claude-code-adapter-executable)))
+        (let ((err (should-error (niwa-claude-code-launch "Never sent" [] "claude-sonnet-4-6"
+                                                         nil nil nil session)
+                                 :type 'user-error)))
+          (should (string-search "niwa-claude-code-restricted-self-test" (error-message-string err))))))
     (with-temp-buffer
       (let* ((transcript (current-buffer))
              (launch (niwa-claude-code-launch "Fixed fixture prompt" [] "claude-sonnet-4-6"

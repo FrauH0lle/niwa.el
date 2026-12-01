@@ -18,6 +18,9 @@
 ;; `niwa-transport'
 (autoload 'niwa-transport-run-at-time "niwa-transport")
 
+(autoload 'niwa-claude-code-self-test-after-maintenance "niwa-claude-code-self-test")
+(defvar niwa-dispatcher-inbox-directory)
+
 (defcustom niwa-claude-code-auto-update t
   "Maintain the native Claude CLI and managed ACP adapter automatically."
   :type 'boolean :group 'niwa)
@@ -217,7 +220,9 @@ lock.  A forced check reports a running check and its result in the echo area."
                                     :previousCli (plist-get old :cli)
                                     :previousAdapter (plist-get old :adapter)
                                     :rejectedCli (and message candidate)
-                                    :rejectedAdapter (and message adapter)) nil)))
+                                    :rejectedAdapter (and message adapter)) nil))
+                     (when (and (not message) (bound-and-true-p niwa-dispatcher-inbox-directory))
+                       (niwa-claude-code-self-test-after-maintenance)))
                    (when force
                      (if message
                          (niwa-diagnostic-message 'global "%s" message)

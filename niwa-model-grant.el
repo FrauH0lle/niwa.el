@@ -17,6 +17,8 @@
 
 ;; `niwa-dispatcher'
 (defvar niwa-dispatcher-inbox-directory)
+(declare-function niwa-dispatcher--poll-seconds "niwa-dispatcher" (duration))
+(autoload 'niwa-dispatcher--poll-seconds "niwa-dispatcher")
 
 (defcustom niwa-model-grant-limit 2000000
   "Requested weighted-token limit per root ACP run, subject to the gateway cap."
@@ -64,6 +66,31 @@ Return nil only if PATH is absent."
     (unless (and (stringp path) (file-name-absolute-p path) (not (file-remote-p path)))
       (error "Invalid broker socket path"))
     path))
+
+(defun niwa-model-grant-require-ready ()
+  "Return the healthy model route's (SOCKET ISOLATION), or signal a refusal."
+  (let* ((inbox (or (condition-case nil (niwa-model-grant--inbox) (error nil))
+                    (user-error "Gateway inbox unavailable; configure a local niwa-dispatcher-inbox-directory")))
+         (path (file-name-concat inbox "gateway.json"))
+         (attrs (condition-case nil (file-attributes path) (file-error nil)))
+         (data (condition-case nil (niwa-model-grant--read path (ash 1 20)) (error nil)))
+         (interval (and data (niwa-dispatcher--poll-seconds (gethash "poll_interval" data))))
+         (broker (and data (gethash "broker" data)))
+         (routes (and (hash-table-p broker) (gethash "routes" broker)))
+         (route (and (hash-table-p routes) (gethash "model" routes)))
+         (isolation (and (hash-table-p broker) (gethash "isolation" broker))))
+    (unless (and attrs interval
+                 (<= 0 (float-time (time-since (file-attribute-modification-time attrs))) (* 3 interval)))
+      (user-error "Gateway heartbeat missing, invalid or stale; start or restart the gateway"))
+    (unless (and (hash-table-p route) (eq t (gethash "key_configured" route)))
+      (user-error "Gateway model key not configured; configure the gateway model key file"))
+    (unless (eq t (gethash "up" route))
+      (user-error "Gateway model route is down; check the gateway service"))
+    (unless (member isolation '("container" "separate_user"))
+      (user-error "Gateway model key lacks separate isolation; run the gateway in a container or as a separate user"))
+    (list (condition-case nil (niwa-model-grant--socket broker)
+            (error (user-error "Gateway model socket is invalid; configure its absolute local path")))
+          isolation)))
 
 (defun niwa-model-grant-denials ()
   "Return broker store and advertised socket paths for the read restriction."
@@ -144,16 +171,17 @@ A malformed or unreadable record returns (:state unavailable)."
     (unless (= (buffer-size) 32) (error "Short read from OS random source"))
     (base64-encode-string (buffer-string) t)))
 
-(defun niwa-model-grant--write (path record)
-  "Atomically publish RECORD at PATH with an expiry 24 hours from now."
-  (let ((expires (time-add (current-time) (* 24 niwa-model-grant--hour))))
+(defun niwa-model-grant--write (path record &optional self-test)
+  "Publish RECORD at PATH for 24 hours, or for one minute for SELF-TEST."
+  (let ((expires (time-add (current-time) (if self-test 60 (* 24 niwa-model-grant--hour)))))
     (niwa--write-file-atomically
      path (json-serialize (cons (cons 'expires_at (format-time-string "%FT%TZ" expires t)) record))
      nil #o640)))
 
-(defun niwa-model-grant--open (directory key root record process)
+(defun niwa-model-grant--open (directory key root record process self-test)
   "Publish RECORD in DIRECTORY for ROOT and return the ACP process scope.
-KEY identifies the replacement slot; PROCESS returns its live ACP process."
+KEY identifies the replacement slot; PROCESS returns its live ACP process.
+SELF-TEST grants are never refreshed."
   (when-let* ((revoke (gethash key niwa-model-grant--live))) (funcall revoke))
   (let* ((nonce (niwa-model-grant--nonce))
          (path (file-name-concat directory (concat (secure-hash 'sha256 nonce) ".json")))
@@ -170,27 +198,29 @@ KEY identifies the replacement slot; PROCESS returns its live ACP process."
                     (remhash key niwa-model-grant--live)
                     (niwa-model-grant--update-budget root allowance limit))))
           (puthash key revoke niwa-model-grant--live)
-          (niwa-model-grant--write path record)
-          (setq refresh
-                (run-at-time niwa-model-grant--hour niwa-model-grant--hour
-                             (lambda ()
-                               (when (eq revoke (gethash key niwa-model-grant--live))
-                                 (let ((child (funcall process)))
-                                   (if (and child (process-live-p child) (file-exists-p path))
-                                       (condition-case nil
-                                           (niwa-model-grant--write path record)
-                                         (error (delete-process child)))
-                                     (funcall revoke)))))))
+          (niwa-model-grant--write path record self-test)
+          (unless self-test
+            (setq refresh
+                  (run-at-time niwa-model-grant--hour niwa-model-grant--hour
+                               (lambda ()
+                                 (when (eq revoke (gethash key niwa-model-grant--live))
+                                   (let ((child (funcall process)))
+                                     (if (and child (process-live-p child) (file-exists-p path))
+                                         (condition-case nil
+                                             (niwa-model-grant--write path record)
+                                           (error (delete-process child)))
+                                       (funcall revoke))))))))
           (niwa-model-grant--update-budget root allowance limit)
           (setq opened t)
           (cons (list (concat "ANTHROPIC_CUSTOM_HEADERS=X-Niwa-Run: " nonce)) revoke))
       (unless opened (funcall revoke)))))
 
-(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot)
+(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot self-test)
   "Prepare grant launch fields for ROOT's allowance, pinning MODEL.
 SESSION-ID defaults to ROOT's ID.  RUN-KEY is JSON data for display only.
 Reuse SLOT for process replacement; by default each distinct SESSION-ID has
 one slot.  Concurrent helpers on the same session need distinct slots.
+SELF-TEST grants expire quickly and budget only one nonempty request.
 Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
   (let* ((allowance (niwa-session-session-id root))
          (session-id (or session-id allowance))
@@ -201,7 +231,8 @@ Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
          (routes (and broker (gethash "routes" broker)))
          (route (and (hash-table-p routes) (gethash "model" routes)))
          (model (niwa-claude-code-pin-model model))
-         (limit niwa-model-grant-limit))
+         ;; The broker lets one admitted stream finish even when it overshoots.
+         (limit (if self-test 1 niwa-model-grant-limit)))
     (unless (and (niwa-model-grant--allowance-p allowance)
                  (stringp session-id) (not (string-empty-p session-id))
                  (natnump limit) (<= 1 limit 1000000000000))
@@ -217,7 +248,7 @@ Return :model, :broker-socket, and :process-scope for `niwa-acp-open'."
                     (model . ,model) (limit . ,limit))))
       (list :model model :broker-socket (niwa-model-grant--socket broker)
             :process-scope (lambda (process)
-                             (niwa-model-grant--open directory key root record process))))))
+                             (niwa-model-grant--open directory key root record process self-test))))))
 
 (provide 'niwa-model-grant)
 ;;; niwa-model-grant.el ends here

@@ -29,13 +29,13 @@ Once created, the private state marks a boxed session even after a tool lift."
                        (or (file-exists-p state) (file-symlink-p state))))
          root)))
 
-(defun niwa-claude-code-isolation--check-socket (socket)
+(defun niwa-claude-code-isolation-check-socket (socket)
   "Refuse locally unreachable broker SOCKET without making a model request."
   (condition-case nil
       (delete-process (make-network-process :name "niwa-verify-model-broker"
                                             :family 'local :service socket
                                             :noquery t :sentinel #'ignore))
-    (error (user-error "Cannot connect to the gateway model broker socket: %s" socket))))
+    (error (user-error "Cannot connect to the gateway model broker socket; start the gateway with a shared socket"))))
 
 (defun niwa-claude-code-isolation--system-mounts (root state)
   "Return box system mounts with host denials, ROOT and STATE hidden."
@@ -88,17 +88,21 @@ Once created, the private state marks a boxed session even after a tool lift."
       (user-error "Restricted ACP CLI state must be private to the Emacs user"))
     state))
 
-(defun niwa-claude-code-isolation-prepare (root model commands mcp hook-command slot)
+(defun niwa-claude-code-isolation-prepare (root model commands mcp hook-command slot route self-test)
   "Return the broker-backed ACP launch fields for ROOT with MODEL and COMMANDS.
 Map the private MCP bridge MCP and HOOK-COMMAND into the box.  SLOT identifies
-a single replaceable adapter process on ROOT's budget."
+a single replaceable process.  ROUTE is the checked broker; SELF-TEST
+requests a short test grant instead of the normal run budget."
   (let* ((workspace (niwa-workspace-root (niwa-session-workspace root)))
          (probe (niwa-sandbox-read-restriction-probe workspace))
          (bwrap (or (plist-get probe :executable)
-                    (user-error "Restricted ACP isolation unavailable: %s" (plist-get probe :reason))))
-         (grant (niwa-model-grant-launch root model :slot slot))
+                    (user-error "Restricted ACP isolation unavailable: %s; enable restricted execution on a local Linux host"
+                                (plist-get probe :reason))))
+         (grant (niwa-model-grant-launch root model :slot slot :self-test self-test))
          (socket (plist-get grant :broker-socket)))
-    (niwa-claude-code-isolation--check-socket socket)
+    (unless (equal socket (car route))
+      (user-error "Gateway model route changed; rerun M-x niwa-claude-code-restricted-self-test"))
+    (niwa-claude-code-isolation-check-socket socket)
     (pcase-let* ((`(,modules . ,entry) (niwa-claude-code-isolation--adapter (plist-get commands :adapter)))
                  (state (niwa-claude-code-isolation--state root))
                  (runtime niwa-claude-code-isolation--runtime)

@@ -10,6 +10,16 @@
 (require 'niwa-structs)
 (require 'subr-x)
 
+;; `niwa-claude-code-self-test'
+(declare-function niwa-claude-code-self-test-runtime-commands "niwa-claude-code-self-test" ())
+(declare-function niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test" (commands))
+
+;; `niwa-claude-code-isolation'
+(declare-function niwa-claude-code-isolation-check-socket "niwa-claude-code-isolation" (socket))
+
+;; `niwa-claude-code-backend'
+(declare-function niwa-claude-code-pin-model "niwa-claude-code-backend" (model))
+
 ;; `gptel'
 (declare-function gptel-openai-oauth-p "ext:gptel-openai-oauth" (backend) t)
 
@@ -75,6 +85,37 @@
            (eq t (plist-get (plist-get schedule :event) :guarded-web))
            (niwa-web-guard-available-p))))
 
+(defun niwa-dispatcher--require-isolation (workdir)
+  "Signal a support refusal unless restricted execution works in WORKDIR."
+  (require 'niwa-sandbox)
+  (let ((probe (niwa-sandbox-read-restriction-probe workdir)))
+    (unless (plist-get probe :available)
+      (user-error "Read restriction unavailable: %s; enable restricted execution on a local Linux host"
+                  (plist-get probe :reason)))))
+
+(defun niwa-dispatcher--require-covered-preset (preset schedule)
+  "Signal a refusal if PRESET declares tools outside SCHEDULE's read policy."
+  (require 'niwa-presets)
+  (require 'niwa-read-restriction)
+  (dolist (name (niwa-preset-resolve-declared-tools preset))
+    (unless (niwa-dispatcher--assignment-tool-covered-p name schedule)
+      (user-error "Preset %s admits %s without a read-policy mapping; choose a covered preset"
+                  preset name))))
+
+;;;###autoload
+(defun niwa-dispatcher-require-acp-support (workdir preset model &optional schedule)
+  "Return the pinned ACP MODEL if WORKDIR and PRESET support a restricted launch.
+Signal a reason and remedy on failure, without starting a model request.
+SCHEDULE, when supplied, carries the event's approved guarded-web policy."
+  (require 'niwa-claude-code-self-test)
+  (let ((inhibit-interaction t))
+    (niwa-dispatcher--require-isolation workdir)
+    (let ((route (niwa-claude-code-require-tested-runtime
+                  (niwa-claude-code-self-test-runtime-commands))))
+      (niwa-claude-code-isolation-check-socket (car route)))
+    (niwa-dispatcher--require-covered-preset preset schedule)
+    (niwa-claude-code-pin-model model)))
+
 (defun niwa-dispatcher-require-assignment-support (workdir schedule)
   "Refuse unsupported event SCHEDULE in WORKDIR without prompting.
 Skip launch support checks for timed and paused schedules."
@@ -95,14 +136,8 @@ Skip launch support checks for timed and paused schedules."
         (user-error "Event model %s no longer resolves; select a registered dispatcher model" provider))
       (when (niwa-engine-external-p backend)
         (user-error "ACP cannot enforce the event read restriction; select a gptel dispatcher model"))
-      (let ((probe (niwa-sandbox-read-restriction-probe workdir)))
-        (unless (plist-get probe :available)
-          (user-error "Event read restriction unavailable: %s; enable restricted execution on a local Linux host"
-                      (plist-get probe :reason))))
-      (dolist (name (niwa-preset-resolve-declared-tools preset))
-        (unless (niwa-dispatcher--assignment-tool-covered-p name schedule)
-          (user-error "Event preset %s admits %s without a read-policy mapping; choose a covered preset"
-                      preset name)))
+      (niwa-dispatcher--require-isolation workdir)
+      (niwa-dispatcher--require-covered-preset preset schedule)
       (unless (eq backend (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend)))
         (user-error "Event model %s is not on the dispatcher backend; select a model on %s"
                     provider (default-value 'niwa-dispatcher-backend))))))

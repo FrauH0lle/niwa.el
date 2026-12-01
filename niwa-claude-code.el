@@ -23,7 +23,7 @@
 
 (declare-function niwa-claude-code-isolation-session "niwa-claude-code-isolation" (session))
 (declare-function niwa-claude-code-isolation-prepare "niwa-claude-code-isolation"
-                  (root model commands mcp hook-command slot))
+                  (root model commands mcp hook-command slot route self-test))
 (autoload 'niwa-claude-code-isolation-session "niwa-claude-code-isolation")
 
 ;; `gptel'
@@ -609,6 +609,9 @@ asynchronously by each launch."
                  nil)
         (user-error (error-message-string err))))))
 
+(declare-function niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test" (commands))
+(autoload 'niwa-claude-code-require-tested-runtime "niwa-claude-code-self-test")
+
 (defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command origin slot)
   "Prepare an authenticated Claude ACP launch for SYSTEM and MCP servers.
 MODEL is the explicit Claude model name.  EFFORT is a supported effort symbol
@@ -617,6 +620,14 @@ HOOK-COMMAND is the generated private bridge for request boundary decisions.
 ORIGIN is the owning Niwa session; broker-backed origins never use the
 subscription login.  SLOT identifies a helper distinct from the root process.
 Return the generic ACP launch plist; no model request is made here."
+  (niwa-claude-code--launch system mcp model effort session-id hook-command origin slot nil nil))
+
+(defun niwa-claude-code--launch (system mcp model effort session-id hook-command origin slot
+                                       test-commands test-route)
+  "Build the shared launch for SYSTEM, MCP, MODEL and EFFORT.
+SESSION-ID, HOOK-COMMAND, ORIGIN and SLOT have the same meaning as in
+`niwa-claude-code-launch'.  TEST-COMMANDS and TEST-ROUTE are supplied only
+by the self-test, which needs a short grant but cannot require a prior pass."
   (unless (and (stringp system) (stringp model))
     (error "Claude launch requires a system prompt and model"))
   (unless (symbolp effort)
@@ -624,12 +635,14 @@ Return the generic ACP launch plist; no model request is made here."
   (when (file-remote-p niwa-claude-code-directory)
     (user-error "Claude Code state must be on the local machine"))
   (let* ((root (and origin (niwa-claude-code-isolation-session origin)))
-         (runtime (progn (unless root (niwa-claude-code-maintenance-check))
-                         (niwa-claude-code-maintenance-state)))
+         (default-directory (if root temporary-file-directory default-directory))
          (directory (expand-file-name niwa-claude-code-directory))
-         (commands (niwa-claude-code--runtime-commands runtime))
+         (commands (or test-commands
+                       (progn (unless root (niwa-claude-code-maintenance-check))
+                              (niwa-claude-code--runtime-commands (niwa-claude-code-maintenance-state)))))
+         (route (and root (or test-route (niwa-claude-code-require-tested-runtime commands))))
          (isolated (and root (niwa-claude-code-isolation-prepare
-                              root model commands mcp hook-command slot)))
+                              root model commands mcp hook-command slot route (and test-commands t))))
          (model (or (plist-get isolated :model) model))
          (mcp (if isolated (plist-get isolated :mcp) mcp))
          (hook-command (if isolated (plist-get isolated :hook-command) hook-command))

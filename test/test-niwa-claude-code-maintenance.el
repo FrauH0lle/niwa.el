@@ -5,6 +5,7 @@
 (require 'helpers (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-maintenance)
+(require 'niwa-claude-code-self-test)
 (defconst niwa-maintenance-test--fixture
   (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "fixtures" "claude-status.py"))
 
@@ -90,6 +91,21 @@
      (niwa-claude-code-maintenance-check t)
      (await)
      (should (equal "stable" (with-temp-buffer (insert-file-contents installed) (buffer-string))))))
+  :doc "a broker host starts its self-test only after publishing the checked runtime"
+  (niwa-maintenance-test--with-installation
+   (let ((niwa-dispatcher-inbox-directory (file-name-concat directory "inbox"))
+         checks)
+     ;; The actual self-test uses the real broker and adapter in the hermetic lane.
+     (cl-letf (((symbol-function 'niwa-claude-code-self-test-after-maintenance)
+                (lambda () (push (niwa-claude-code-maintenance-state) checks))))
+       (niwa-claude-code-maintenance-check t)
+       (await)
+       (should (equal (list (niwa-claude-code-maintenance-state)) checks))
+       (should (equal "ready" (plist-get (car checks) :status)))
+       (setenv "NIWA_TEST_INSTALL_FAIL" "1")
+       (niwa-claude-code-maintenance-check t)
+       (await)
+       (should (= 1 (length checks))))))
   :doc "external installations remain untouched and return actionable status"
   (niwa-maintenance-test--with-installation
    (let ((niwa-claude-code-executable (file-name-concat bin "external-claude")))

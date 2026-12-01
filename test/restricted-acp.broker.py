@@ -321,6 +321,12 @@ class RestrictedAcp(unittest.TestCase):
                                 cwd=ROOT, env=env, text=True, capture_output=True, timeout=40)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assert_upstream()
+        self.assertIn("Reply with OK.", self.server.requests[0][3])
+        self.assertIn("Reply with the fixture message.", self.server.requests[1][3])
+        # Some CLI versions generate a title for the ordinary turn afterward.
+        for request in self.server.requests[2:]:
+            self.assertIn("<session>\\nReply with the fixture message.", request[3])
+            self.assertIn("Write the title", request[3])
 
 
 if __name__ == "__main__":
