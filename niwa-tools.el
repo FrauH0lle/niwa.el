@@ -291,7 +291,8 @@ tool handlers and ToolSearch can determine
 which context (session vs agent invocation) owns the current tool
 call.  Nil outside tool dispatch.")
 
-(declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction" (call-name))
+(declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction"
+                  (call-name &optional session buffer tool))
 (autoload 'niwa-read-restriction-tool-covered-p "niwa-read-restriction")
 
 (defun niwa-tools--unknown-tool-result (ctx name)
@@ -338,7 +339,8 @@ call.  Nil outside tool dispatch.")
           (cond
            ((and provider
                  (not (when-let* ((tool (niwa-tool-for-gptel provider)))
-                        (niwa-read-restriction-tool-covered-p (niwa-tool-call-name tool)))))
+                        (niwa-read-restriction-tool-covered-p
+                         (niwa-tool-call-name tool) session (plist-get info :buffer) tool))))
             (gptel--process-tool-call fsm provider tool-call
                                      (format "Error: Restricted read boundary: %s has no policy mapping" name)))
            ((niwa-tools--unknown-tool-call-p tool-call tools)

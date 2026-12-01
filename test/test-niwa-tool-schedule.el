@@ -18,6 +18,7 @@
 (require 'niwa-tool-ptc)
 (require 'niwa-pipeline)
 (require 'niwa-session-codec)
+(require 'niwa-web-guard)
 (require 'niwa-workspace-identity)
 (require 'niwa-workspace-schedule)
 (require 'niwa-permission-mode)
@@ -381,11 +382,12 @@ presets are registered.  `workspace' is the session's workspace."
   "Return the texts of the cards answered so far, oldest first."
   (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
 
-(defun niwa-tool-schedule-test--create-event (&optional preset model)
-  "Propose an event assignment with PRESET and MODEL."
+(defun niwa-tool-schedule-test--create-event (&optional preset model guarded-web)
+  "Propose an event assignment with PRESET, MODEL and optional GUARDED-WEB."
   (niwa-tool-schedule-test--call
-   (format "(Schedule :action \"create\" :target \"workspace\" :preset %S%s :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]))"
-           (or preset "ws-report") (if model (format " :model %S" model) ""))))
+   (format "(Schedule :action \"create\" :target \"workspace\" :preset %S%s :name \"Triage\" :note \"Report.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"]%s))"
+           (or preset "ws-report") (if model (format " :model %S" model) "")
+           (if guarded-web (format " :guarded-web %S" guarded-web) ""))))
 
 (ert-deftest niwa-tool-schedule-dispatcher-backend-setting ()
   (let ((gptel--known-backends nil)
@@ -464,6 +466,46 @@ presets are registered.  `workspace' is the session's workspace."
       (should-not niwa-pq-test--driven)
       (should-not (niwa-workspace-schedule-list workspace))))
 
+  :doc "the owner alone approves the visible guarded-web mandate even with automatic review on"
+  (let ((niwa-permission-reviewer 'auto))
+    (niwa-tool-schedule-test--with-workspace-card
+        (lambda (number _) (list (if (= number 1) 'deny-once 'allow-once)))
+      (niwa-define-preset ws-web :tools ((:tool ("niwa-web" "WebFetch"))
+                                       (:tool ("niwa-web" "WebSearch"))))
+      (cl-letf (((symbol-function 'niwa-web-guard-available-p) #'always)
+                ((symbol-function 'niwa-permission-review-start)
+                 (lambda (&rest _) (ert-fail "Automatic review must not settle this grant"))))
+        (let ((result (niwa-tool-schedule-test--create-event "ws-web" nil t)))
+          (should (eq 'error (plist-get result :status)))
+          (should (string-search "user declined" (plist-get result :result))))
+        (should-not (niwa-workspace-schedule-list workspace))
+        (let ((result (niwa-tool-schedule-test--create-event "ws-web" nil t)))
+          (ert-info ((format "%S" result)) (should (eq 'success (plist-get result :status)))))
+        (should (= 2 (length niwa-pq-test--driven)))
+        (dolist (card (niwa-tool-schedule-test--card-texts))
+          (should (string-search "WebFetch and WebSearch: public addresses only" card)))
+        (should (eq t (plist-get (plist-get (car (niwa-workspace-schedule-list workspace)) :event)
+                                 :guarded-web))))))
+
+  :doc "granting guarded web neither admits MCP nor works without the guard"
+  (niwa-tool-schedule-test--with-workspace-card nil
+    (niwa-tool--register-wrap
+     :source (gptel-make-tool :function #'ignore :name "Probe"
+                              :category "mcp-test" :description "Unsupported probe")
+     :category-override "mcp-test")
+    (niwa-define-preset ws-mcp :tools ((:tool ("niwa-web" "WebFetch"))
+                                     (:tool ("mcp-test" "Probe"))))
+    (cl-letf (((symbol-function 'niwa-web-guard-available-p) #'always))
+      (let ((result (niwa-tool-schedule-test--create-event "ws-mcp" nil t)))
+        (should (eq 'error (plist-get result :status)))
+        (should (string-search "mcp-test/Probe without a read-policy mapping" (plist-get result :result)))))
+    (cl-letf (((symbol-function 'niwa-web-guard-available-p) #'ignore))
+      (let ((result (niwa-tool-schedule-test--create-event nil nil t)))
+        (should (eq 'error (plist-get result :status)))
+        (should (string-search "needs a working public-address connection guard" (plist-get result :result)))))
+    (should-not niwa-pq-test--driven)
+    (should-not (niwa-workspace-schedule-list workspace)))
+
   :doc "a discoverable WebFetch blocks event approval but not a timed schedule"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (niwa-define-preset ws-web-base :tools ((:discoverable (:tool "WebFetch"))))
@@ -539,6 +581,31 @@ presets are registered.  `workspace' is the session's workspace."
                 (niwa-notice-store-mark-seen root (plist-get notice :id))
                 (should-not (niwa-dispatcher-check-launch workspace "github:octo/project:2" entry))
                 (should (= 1 (length (niwa-notice-store-list root)))))))
+        (delete-directory state t))))
+
+  :doc "a launch pauses once when the approved web guard is no longer available"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let* ((state (make-temp-file "niwa-schedule-web-guard-state-" t))
+           (niwa-dispatcher-inbox-directory (file-name-concat state "inbox"))
+           (process-environment (copy-sequence process-environment))
+           (thread "github:octo/project:1"))
+      (unwind-protect
+          (progn
+            (setenv "XDG_STATE_HOME" state)
+            (cl-letf (((symbol-function 'niwa-web-guard-available-p) #'always))
+              (should (eq 'success (plist-get (niwa-tool-schedule-test--create-event nil nil t) :status))))
+            (let* ((entry (car (niwa-workspace-schedule-list workspace)))
+                   (id (plist-get entry :id)))
+              (niwa-dispatcher-update-record thread
+                                             (lambda (_) (list :version 1 :thread thread :state 'open)))
+              (cl-letf (((symbol-function 'niwa-web-guard-available-p) #'ignore))
+                (should-not (niwa-dispatcher-check-launch workspace thread entry))
+                (should-not (niwa-dispatcher-check-launch workspace thread entry)))
+              (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status)))
+              (let* ((notices (niwa-notice-store-list root))
+                     (causes (plist-get (car notices) :causes)))
+                (should (= 1 (length notices) (length causes)))
+                (should (string-search "public-address connection guard" (plist-get (car causes) :text))))))
         (delete-directory state t))))
 
   :doc "event changes need current owner approval and refuse to overwrite a concurrent change"

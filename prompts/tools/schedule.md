@@ -60,7 +60,9 @@ schedules.
   Kinds are `pr_opened`, `pr_updated`, `check_failed`, and `comment` (a
   conversation comment, requiring a `handle` such as `"@agent"`). Senders are
   stable author IDs as decimal strings, `dependabot`, or `owner` (requires a
-  host author ID). The only ceiling is `report`, also the default. Event
+  host author ID). The only ceiling is `report`, also the default. Web tools
+  are refused unless the owner approves `guarded-web: true` on the event card;
+  this permits WebFetch and WebSearch to public addresses only. Event
   assignments have no next run time. Approval currently stores the assignment
   only; it does not start monitoring, matching, or runs.
 - The user approves every creation and `change` on a card, even in Full

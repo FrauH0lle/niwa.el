@@ -27,7 +27,13 @@
 (declare-function niwa-preset-resolve-declared-tools "niwa-presets" (name))
 
 ;; `niwa-read-restriction'
-(declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction" (call-name))
+(declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction"
+                  (call-name &optional session buffer tool))
+(declare-function niwa-read-restriction-web-tool-p "niwa-read-restriction"
+                  (call-name &optional tool))
+
+;; `niwa-web-guard'
+(declare-function niwa-web-guard-available-p "niwa-web-guard" ())
 
 ;; `niwa-sandbox'
 (declare-function niwa-sandbox-read-restriction-probe "niwa-sandbox" (&optional workdir))
@@ -58,14 +64,20 @@
       (user-error "The dispatcher backend key does not resolve; configure its key in host Emacs"))
     backend))
 
-(defun niwa-dispatcher--assignment-tool-covered-p (call-name _schedule)
-  "Return non-nil if CALL-NAME is covered for this assignment."
-  ;; Ticket 32 adds the per-assignment web exception here.
-  (niwa-read-restriction-tool-covered-p call-name))
+(defun niwa-dispatcher--assignment-tool-covered-p (call-name schedule)
+  "Return non-nil if CALL-NAME is covered for event SCHEDULE."
+  (or (niwa-read-restriction-tool-covered-p call-name)
+      (and (niwa-read-restriction-web-tool-p call-name)
+           (eq t (plist-get (plist-get schedule :event) :guarded-web))
+           (niwa-web-guard-available-p))))
 
 (defun niwa-dispatcher-require-assignment-support (workdir schedule)
   "Refuse unsupported event SCHEDULE in WORKDIR without prompting.
-Do nothing for timed schedules or when the owner is only pausing one."
+Skip launch support checks for timed and paused schedules."
+  (when (eq t (plist-get (plist-get schedule :event) :guarded-web))
+    (require 'niwa-read-restriction)
+    (unless (niwa-web-guard-available-p)
+      (user-error "Event guarded web access needs a working public-address connection guard; install Python 3 and the Niwa helper on the Emacs host")))
   (when (and (plist-get schedule :event) (eq (plist-get schedule :status) 'active))
     (require 'niwa-models)
     (require 'niwa-presets)

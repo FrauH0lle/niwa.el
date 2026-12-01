@@ -734,7 +734,8 @@ signal handler."
          (session (plist-get context :session))
          (args (plist-get context :args)))
     (when (and session (niwa-session-source-text-p session)
-               (not (niwa-read-restriction-tool-covered-p (niwa-tool-call-name tool))))
+               (not (niwa-read-restriction-tool-covered-p
+                     (niwa-tool-call-name tool) session (plist-get context :buffer) tool)))
       (error "Restricted read boundary: %s has no policy mapping" (niwa-tool-call-name tool)))
     (if-let* ((issues (niwa-tool-repair-validate tool args)))
         (signal 'niwa-validation-error

@@ -9,12 +9,15 @@
 ;; Native WebSearch and WebFetch tools using EWW, SHR and url-retrieve.
 ;; Every HTTP stage owns its timeout, response buffers and settlement.
 ;; Tool calls retain the niwa permission, persistence and display pipeline.
+;; Restricted sessions retrieve every hop through `niwa-web-guard' or not
+;; at all.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'eww)
 (require 'mail-parse)
+(require 'niwa-web-guard)
 (require 'url-http)
 
 (eval-when-compile
@@ -36,12 +39,20 @@
 (declare-function niwa-pipeline-tool-results-dir
                   "niwa-pipeline" (session buffer &optional request))
 
+;; `niwa-read-restriction'
+(declare-function niwa-read-restriction-tool-covered-p
+                  "niwa-read-restriction" (call-name &optional session buffer tool))
+(autoload 'niwa-read-restriction-tool-covered-p "niwa-read-restriction")
+
 ;; `niwa-resource'
 (declare-function niwa-resource-artifact-address "niwa-resource" (path session))
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-publish-text
                   "niwa-session-artifacts" (session path content &optional coding))
+
+;; `niwa-structs'
+(declare-function niwa-session-source-text-p "niwa-structs" (session))
 
 ;; `niwa-tool-permission'
 (declare-function niwa-tool-permission-decide-now
@@ -100,6 +111,20 @@ names such as σ and ς."
              (and (equal (url-type from) "http") (eql (url-port from) 80)
                   (equal (url-type target) "https") (eql (url-port target) 443))))))
 
+(defun niwa-tool-web--transport (name)
+  "Return how tool NAME retrieves for the current buffer's session.
+The value is nil for url.el, `guarded' for `niwa-web-guard', or an error
+string when a restricted session cannot use NAME."
+  (let ((session (bound-and-true-p niwa--session)))
+    (cond
+     ((not (and session (niwa-session-source-text-p session))) nil)
+     ((not (niwa-read-restriction-tool-covered-p
+            (concat "niwa-web/" name) session (current-buffer)))
+      (format "Error: %s is not available in this restricted session." name))
+     ((not (niwa-web-guard-available-p))
+      (format "Error: %s in a restricted session needs 'python3' on the Emacs host." name))
+     (t 'guarded))))
+
 
 ;;
 ;;; Request ownership
@@ -110,17 +135,19 @@ names such as σ and ς."
 (defvar niwa-tool-web--max-redirects 10
   "Maximum redirects one retrieval follows.")
 
-(cl-defun niwa-tool-web--retrieve (url parse callback &key redirect accept)
+(cl-defun niwa-tool-web--retrieve (url parse callback &key redirect accept guarded)
   "Retrieve URL, parse its body with PARSE, then call CALLBACK.
 CALLBACK receives (VALUE ERROR), where ERROR is nil on success or an
 error string.  Only http and https URLs are retrieved.
 
 Redirects are followed here, at most `niwa-tool-web--max-redirects'.
 REDIRECT, called on every redirect with the redirecting and the target
-URL, returns `follow', or
-\(result . TEXT) or (error . TEXT) to settle with TEXT instead.
+URL, returns `follow', or (result . TEXT) or (error . TEXT) to settle
+with TEXT instead, or (validate . DECISION) to apply DECISION once a
+guarded check of the target's addresses passes without connecting.
 Without REDIRECT, every redirect is followed.  ACCEPT, when non-nil,
-is the Accept header of every request.
+is the Accept header of every request.  GUARDED retrieves every hop
+through `niwa-web-guard-retrieve' instead of `url-retrieve'.
 
 One timeout covers the whole chain.  Each retrieval owns its timer
 and response buffers.  Cleanup precedes delivery, exactly once."
@@ -154,7 +181,8 @@ and response buffers.  Cleanup precedes delivery, exactly once."
                        (url-request-extra-headers headers)
                        (url-mime-accept-string (or accept url-mime-accept-string))
                        (inhibit-message t))
-                   (setq buffer (url-retrieve target #'receive (list token) t t))
+                   (setq buffer (funcall (if guarded #'niwa-web-guard-retrieve #'url-retrieve)
+                                         target #'receive (list token) t t))
                    ;; Some URL handlers call back before returning their buffer.
                    (cond (done (cleanup))
                          ((not (buffer-live-p buffer))
@@ -167,16 +195,28 @@ and response buffers.  Cleanup precedes delivery, exactly once."
                  (method url-http-method)
                  (data url-http-data)
                  (headers url-http-extra-headers))
-             (if (>= redirects niwa-tool-web--max-redirects)
-                 (finish nil (format "Too many redirects (more than %d)"
-                                     niwa-tool-web--max-redirects))
-               (cl-incf redirects)
-               (pcase (if redirect (funcall redirect from target) 'follow)
-                 ('follow (request target method data headers))
-                 (`(result . ,text) (finish text nil))
-                 (`(error . ,text) (finish nil text))
-                 (decision (finish nil (format "Invalid redirect decision: %S"
-                                               decision)))))))
+             (cl-labels
+                 ((decide (decision)
+                    (pcase decision
+                      ('follow (request target method data headers))
+                      (`(result . ,text) (finish text nil))
+                      (`(error . ,text) (finish nil text))
+                      ((and `(validate . ,then) (guard guarded))
+                       (niwa-web-guard-check
+                        target
+                        (lambda (status _token)
+                          (unless done
+                            (if-let* ((failure (plist-get status :error)))
+                                (finish nil (cadr failure))
+                              (decide then))))
+                        (list token)))
+                      (_ (finish nil (format "Invalid redirect decision: %S"
+                                             decision))))))
+               (if (>= redirects niwa-tool-web--max-redirects)
+                   (finish nil (format "Too many redirects (more than %d)"
+                                       niwa-tool-web--max-redirects))
+                 (cl-incf redirects)
+                 (decide (if redirect (funcall redirect from target) 'follow))))))
          (receive (status _token)
            (unless done
              (condition-case err
@@ -184,7 +224,10 @@ and response buffers.  Cleanup precedes delivery, exactly once."
                    (cond
                     ((eq (car-safe (cdr-safe failure)) 'http-redirect-limit)
                      (follow (nth 2 failure)))
-                    (failure (finish nil (format "%S" failure)))
+                    ;; The guard reports (error MESSAGE).
+                    (failure (finish nil (if (and guarded (stringp (cadr failure)))
+                                             (cadr failure)
+                                           (format "%S" failure))))
                     (t
                      (goto-char (point-min))
                      (if (bound-and-true-p url-http-end-of-headers)
@@ -194,7 +237,10 @@ and response buffers.  Cleanup precedes delivery, exactly once."
                                 (when (eq (char-after) ?\n) (forward-char 1)))
                        (unless (re-search-forward "\r?\n\r?\n" nil t)
                          (error "Response has no HTTP headers")))
-                     (finish (funcall parse) nil))))
+                     ;; SHR's image fetches would be unguarded requests.
+                     (finish (let ((shr-inhibit-images (or guarded shr-inhibit-images)))
+                               (funcall parse))
+                             nil))))
                (error (finish nil (error-message-string err)))))))
       (setq timer (run-at-time
                    niwa-tool-web--timeout nil
@@ -298,7 +344,7 @@ BASE is the page's URL."
 (defvar niwa-tool-web--search-active 0
   "Number of active web searches.")
 (defvar niwa-tool-web--search-queue nil
-  "FIFO of pending (URL PARSE CALLBACK) searches.")
+  "FIFO of pending (URL PARSE CALLBACK GUARDED) searches.")
 
 (defun niwa-tool-web--class-p (node class)
   "Return non-nil when NODE's class attribute has the token CLASS."
@@ -385,7 +431,7 @@ results on BLOCKED domains.  Signal an error for a bot challenge."
   "Start queued searches while fewer than two retrievals are active."
   (while (and niwa-tool-web--search-queue
               (< niwa-tool-web--search-active 2))
-    (pcase-let ((`(,url ,parse ,callback) (pop niwa-tool-web--search-queue)))
+    (pcase-let ((`(,url ,parse ,callback ,guarded) (pop niwa-tool-web--search-queue)))
       (cl-incf niwa-tool-web--search-active)
       (niwa-tool-web--retrieve
        url parse
@@ -395,18 +441,23 @@ results on BLOCKED domains.  Signal an error for a bot challenge."
              (funcall callback (if error
                                    (list :result (concat "Error: " error) :status 'error)
                                  (list :result value)))
-           (niwa-tool-web--start-searches)))))))
+           (niwa-tool-web--start-searches)))
+       :guarded guarded))))
 
 (defun niwa-tool-web--websearch (callback args)
   "Search for the query in ARGS and deliver a handler result to CALLBACK.
 Optional `allowed_domains' or `blocked_domains' in ARGS add `site:'
 terms to the query and filter the returned results."
   (let ((allowed (niwa-tool-web--domains (plist-get args :allowed_domains)))
-        (blocked (niwa-tool-web--domains (plist-get args :blocked_domains))))
-    (if (and allowed blocked)
-        (funcall callback
-                 (list :result "Error: Pass allowed_domains or blocked_domains, not both."
-                       :status 'error))
+        (blocked (niwa-tool-web--domains (plist-get args :blocked_domains)))
+        (transport (niwa-tool-web--transport "WebSearch")))
+    (cond
+     ((stringp transport) (funcall callback (list :result transport :status 'error)))
+     ((and allowed blocked)
+      (funcall callback
+               (list :result "Error: Pass allowed_domains or blocked_domains, not both."
+                     :status 'error)))
+     (t
       (let ((query (string-join
                     (cons (plist-get args :query)
                           (if allowed
@@ -421,21 +472,23 @@ terms to the query and filter the returned results."
                                          (url-hexify-string query))
                                  (lambda ()
                                    (niwa-tool-web--search-results allowed blocked))
-                                 callback))))
-        (niwa-tool-web--start-searches)))))
+                                 callback transport))))
+        (niwa-tool-web--start-searches))))))
 
 
 ;;
 ;;; Page and YouTube retrieval
 
-(defun niwa-tool-web--redirect-decision (buffer from target)
+(defun niwa-tool-web--redirect-decision (buffer from target &optional guarded)
   "Return how WebFetch handles a redirect from FROM to TARGET.
 A target denied under BUFFER's current permission policy is an error,
 even on the same origin.  Otherwise a same-origin target
 \(`niwa-tool-web--same-origin-p') is followed and any other is handed
 back to the model, whose WebFetch call on it gets the ordinary permission
 check: a host name approved here could resolve to another peer at
-connect time, so a cross-origin redirect never connects."
+connect time, so a cross-origin redirect never connects.  When GUARDED,
+the hand-back first vets the target's addresses, refusing a non-public
+one."
   (let ((host (niwa-tool-web--url-host from)))
     (cond
      ((eq 'deny (niwa-tool-permission-decide-now
@@ -443,9 +496,10 @@ connect time, so a cross-origin redirect never connects."
       (cons 'error (format "Redirect from %s to %s blocked: the target \
 host is denied by permission rules" host target)))
      ((niwa-tool-web--same-origin-p from target) 'follow)
-     (t (cons 'result (format "REDIRECT: %s redirects to %s.  Redirects to \
+     (t (let ((back (cons 'result (format "REDIRECT: %s redirects to %s.  Redirects to \
 another host or port are not followed; call WebFetch with url=%S to \
-continue." host target target))))))
+continue." host target target))))
+          (if guarded (cons 'validate back) back))))))
 
 (defvar niwa-tool-web--accept "text/markdown, text/html;q=0.9, */*;q=0.8"
   "Accept header of WebFetch requests; servers able to send markdown do.")
@@ -650,18 +704,23 @@ their extracted text."
                       (setq done t)
                       (funcall callback result))))
          (fail (lambda (error)
-                 (funcall deliver (list :result (concat "Error: " error) :status 'error)))))
-    (if-let* ((video-id (niwa-tool-web--yt-video-id url)))
-        (niwa-tool-web--yt-fetch
-         (lambda (value error)
-           (funcall deliver
-                    (if error
-                        (list :result (or value (concat "Error: " error)) :status 'error)
-                      (list :result value
-                            :render-data (list :kind 'web :tool "WebFetch"
-                                               :host (niwa-tool-web--url-host url)
-                                               :chars (length value))))))
-         video-id)
+                 (funcall deliver (list :result (concat "Error: " error) :status 'error))))
+         (transport (niwa-tool-web--transport "WebFetch"))
+         (video-id (niwa-tool-web--yt-video-id url)))
+    (cond
+     ((stringp transport) (funcall callback (list :result transport :status 'error)))
+     (video-id
+      (niwa-tool-web--yt-fetch
+       (lambda (value error)
+         (funcall deliver
+                  (if error
+                      (list :result (or value (concat "Error: " error)) :status 'error)
+                    (list :result value
+                          :render-data (list :kind 'web :tool "WebFetch"
+                                             :host (niwa-tool-web--url-host url)
+                                             :chars (length value))))))
+       video-id transport))
+     (t
       (niwa-tool-web--retrieve
        url #'niwa-tool-web--response
        (lambda (value error)
@@ -677,11 +736,13 @@ their extracted text."
                  (niwa-tool-web--fetch-result url value context deliver)
                (error (funcall fail (error-message-string err)))))))
        :redirect (lambda (from target)
-                   (niwa-tool-web--redirect-decision buffer from target))
-       :accept niwa-tool-web--accept))))
+                   (niwa-tool-web--redirect-decision buffer from target transport))
+       :accept niwa-tool-web--accept
+       :guarded transport)))))
 
-(defun niwa-tool-web--yt-fetch (callback video-id)
-  "Fetch VIDEO-ID's description and captions, delivering to CALLBACK."
+(defun niwa-tool-web--yt-fetch (callback video-id &optional guarded)
+  "Fetch VIDEO-ID's description and captions, delivering to CALLBACK.
+GUARDED retrieves every stage through `niwa-web-guard'."
   (niwa-tool-web--retrieve
    (format "https://youtube.com/watch?v=%s" video-id)
    (lambda ()
@@ -697,7 +758,7 @@ their extracted text."
               (encode-coding-string
                (json-encode
                 `((context . ((client . ((clientName . "ANDROID")
-                                        (clientVersion . "20.10.38")))))
+                                         (clientVersion . "20.10.38")))))
                   (videoId . ,video-id))) 'utf-8)))
          (niwa-tool-web--retrieve
           (format "https://www.youtube.com/youtubei/v1/player?key=%s" api-key)
@@ -710,15 +771,18 @@ their extracted text."
                     (url-request-extra-headers nil)
                     (url-request-data nil))
                 (condition-case err
-                    (niwa-tool-web--yt-captions callback metadata)
-                  (error (funcall callback nil (error-message-string err)))))))))))))
+                    (niwa-tool-web--yt-captions callback metadata guarded)
+                  (error (funcall callback nil (error-message-string err)))))))
+          :guarded guarded))))
+   :guarded guarded))
 
-(defun niwa-tool-web--yt-captions (callback metadata)
-  "Read captions from METADATA and deliver description/transcript to CALLBACK."
+(defun niwa-tool-web--yt-captions (callback metadata &optional guarded)
+  "Read captions from METADATA and deliver description/transcript to CALLBACK.
+GUARDED retrieves the captions through `niwa-web-guard'."
   (let* ((description (or (map-nested-elt metadata '(:videoDetails :shortDescription))
                           "No description available."))
          (tracks (map-nested-elt metadata
-                                '(:captions :playerCaptionsTracklistRenderer :captionTracks)))
+                                 '(:captions :playerCaptionsTracklistRenderer :captionTracks)))
          (english (seq-find
                    (lambda (track)
                      (string-prefix-p "en" (or (plist-get track :languageCode) "")))
@@ -728,7 +792,7 @@ their extracted text."
                            description transcript))))
     (if (not english)
         (funcall callback (funcall render (if tracks "No English transcript available."
-                                           "No transcript available.")) nil)
+                                            "No transcript available.")) nil)
       (niwa-tool-web--retrieve
        (replace-regexp-in-string "&fmt=srv3" "" (plist-get english :baseUrl))
        (lambda ()
@@ -741,7 +805,8 @@ their extracted text."
                   (funcall render (if error
                                       (concat "Error fetching transcript: " error)
                                     text))
-                  error))))))
+                  error))
+       :guarded guarded))))
 
 (defun niwa-tool-web--yt-video-id (url)
   "Return the video ID if URL is a YouTube video URL, nil otherwise."

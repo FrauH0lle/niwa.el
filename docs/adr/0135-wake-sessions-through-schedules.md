@@ -117,7 +117,9 @@ starts a fresh session for each run.
   no card.
 - **Event assignments.** A workspace schedule may have a GitHub event
   mandate instead of timing. The approval card shows the source, repositories,
-  kinds, stable sender IDs or classes, mention handle and report-only ceiling.
+  kinds, stable sender IDs or classes, mention handle, report-only ceiling, and
+  whether the active root run may use WebFetch and WebSearch through the
+  public-address connection guard. Only the owner can approve that exception.
   The host setting `niwa-workspace-schedule-owner-author-ids` maps source to
   stable ID (for example `(("github" . "1234"))`); the `owner` class needs it.
   The timer can expire an event assignment, including when paused, but never

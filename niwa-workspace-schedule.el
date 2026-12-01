@@ -245,8 +245,11 @@ created, whose directory the same commit writes and so cannot prove."
 Whether a sender class can resolve on this host is checked separately."
   (unless (and (proper-list-p event) (cl-evenp (length event))
                (cl-loop for (key _) on event by #'cddr
-                        always (memq key '(:source :repositories :kinds :senders :handle :ceiling))))
+                        always (memq key '(:source :repositories :kinds :senders :handle
+                                           :ceiling :guarded-web))))
     (user-error "Event must be an object with mandate fields"))
+  (unless (memq (plist-get event :guarded-web) '(nil t :json-false))
+    (user-error "Event guarded-web must be true or false"))
   (let ((source (plist-get event :source))
         (repos (plist-get event :repositories))
         (kinds (plist-get event :kinds))

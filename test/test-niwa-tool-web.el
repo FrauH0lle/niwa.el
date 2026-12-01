@@ -14,11 +14,15 @@
 (require 'gptel-request)
 (require 'niwa-view)
 (require 'niwa-resource)
+(require 'niwa-read-restriction)
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-permission)
 (require 'niwa-tool-web)
 (require 'niwa-view-render)
 (require 'niwa-view-segments)
+(require 'niwa-web-guard)
+(require 'niwa-workspace-schedule)
+(require 'url-queue)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -633,6 +637,152 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                                   (plist-get result :result)))
            (should (equal 1 (length requests)))))))))
 
+(defconst test-niwa-tool-web--guard-front
+  (file-name-concat (file-name-directory
+                     (or buffer-file-name load-file-name byte-compile-current-file))
+                    "niwa-web-guard-front.py")
+  "Fixture running the web guard with one fake public front.")
+
+(defun test-niwa-tool-web--front (address base)
+  "Return the fixture environment entry serving ADDRESS from local BASE."
+  (format "NIWA_WEB_GUARD_TEST_FRONT=front.example %s %s"
+          address (car (last (split-string base ":")))))
+
+(defmacro test-niwa-tool-web--guarded (guarded-web base &rest body)
+  "Run BODY in the root buffer of an active unattended restricted run.
+The run's `:guarded-web' is GUARDED-WEB.  Host front.example resolves to
+a public address served by local server BASE.  `url-retrieve' fails."
+  (declare (indent 2))
+  `(let ((niwa-web-guard--script test-niwa-tool-web--guard-front)
+         (process-environment
+          (cons (test-niwa-tool-web--front "93.184.215.14" ,base) process-environment)))
+     (with-temp-buffer
+       (setq-local niwa--session (niwa-session--create
+                                  :name "guarded" :session-id "guarded-run"
+                                  :source-text-p t :source-text-unattended-p t))
+       (setq-local niwa-workspace-schedule-run
+                   (list :thread "github:owner/repo:1" :session-id "guarded-run"
+                         :guarded-web ,guarded-web))
+       (setq-local niwa-workspace-schedule--run-active t)
+       (cl-letf (((symbol-function 'url-retrieve)
+                  (lambda (&rest args) (error "Unguarded url-retrieve: %S" args))))
+         ,@body))))
+
+(niwa-deftest niwa-tool-web--fetch/guarded
+  (:before-each (niwa-tool-web--register))
+  ,test
+  (test)
+  :doc "a guarded run fetches through the guard and its same-origin redirects, without images"
+  (let (requests queued)
+    (niwa-test-http
+     (lambda (request)
+       (push request requests)
+       (if (string-match-p " /start " request)
+           '("302 Found" "Location: /page\r\n" "")
+         '("200 OK" "Content-Type: text/html; charset=utf-8\r\n"
+           "<html><body><p>Guarded text.</p><img src=\"/pixel.png\" alt=\"pixel\"></body></html>")))
+     (lambda (base)
+       (test-niwa-tool-web--guarded t base
+         ;; SHR would queue an unguarded image fetch that connects only later.
+         (cl-letf (((symbol-function 'url-queue-retrieve)
+                    (lambda (url &rest _) (push url queued))))
+           (let ((result (test-niwa-tool-web--call
+                          "WebFetch" '(:url "http://front.example/start"))))
+             (should (eq 'success (plist-get result :handler-status)))
+             (should (string-search "Guarded text." (plist-get result :result)))
+             (should (string-search "pixel" (plist-get result :result))))))))
+    (should-not queued)
+    (should (equal '("GET /start HTTP/1.1" "GET /page HTTP/1.1") (reverse requests))))
+
+  :doc "every hop resolves again: a front rebinding to a private address is refused"
+  (let (base-url requests)
+    (niwa-test-http
+     (lambda (request)
+       (push request requests)
+       (setenv "NIWA_WEB_GUARD_TEST_FRONT"
+               (string-remove-prefix "NIWA_WEB_GUARD_TEST_FRONT="
+                                     (test-niwa-tool-web--front "10.0.0.1" base-url)))
+       '("302 Found" "Location: /page\r\n" ""))
+     (lambda (base)
+       (setq base-url base)
+       (test-niwa-tool-web--guarded t base
+         (let ((result (test-niwa-tool-web--call
+                        "WebFetch" '(:url "http://front.example/start"))))
+           (should (eq 'error (plist-get result :handler-status)))
+           (should (string-search "non-public address 10.0.0.1"
+                                  (plist-get result :result)))))))
+    (should (= 1 (length requests))))
+
+  :doc "a guarded cross-origin redirect is checked without connecting: private targets are refused"
+  (let (requests)
+    (niwa-test-http
+     (lambda (request)
+       (push request requests)
+       (if (string-match-p " /private " request)
+           '("302 Found" "Location: http://10.0.0.1/x\r\n" "")
+         '("302 Found" "Location: http://8.8.8.8/x\r\n" "")))
+     (lambda (base)
+       (test-niwa-tool-web--guarded t base
+         (let ((result (test-niwa-tool-web--call
+                        "WebFetch" '(:url "http://front.example/private"))))
+           (should (eq 'error (plist-get result :handler-status)))
+           (should (string-search "non-public" (plist-get result :result))))
+         (let ((result (test-niwa-tool-web--call
+                        "WebFetch" '(:url "http://front.example/public"))))
+           (should (eq 'success (plist-get result :handler-status)))
+           (should (string-prefix-p "REDIRECT: front.example redirects to http://8.8.8.8/x"
+                                    (plist-get result :result)))))))
+    (should (= 2 (length requests))))
+
+  :doc "refuses loopback hops before connecting"
+  (let (requests)
+    (niwa-test-http
+     (lambda (request) (push request requests) '("200 OK" "" "reached"))
+     (lambda (base)
+       (test-niwa-tool-web--guarded t base
+         (dolist (url (list base (replace-regexp-in-string "127.0.0.1" "localhost" base)))
+           (let ((result (test-niwa-tool-web--call "WebFetch" (list :url url))))
+             (should (eq 'error (plist-get result :handler-status)))
+             (should (string-search "non-public" (plist-get result :result))))))))
+    (should-not requests))
+
+  :doc "refuses a restricted session without guarded web authority, never falling back"
+  (let (requests)
+    (niwa-test-http
+     (lambda (request) (push request requests) '("200 OK" "" "reached"))
+     (lambda (base)
+       (test-niwa-tool-web--guarded nil base
+         (dolist (call '(("WebFetch" :url "http://front.example/")
+                         ("WebSearch" :query "q")))
+           (let ((result (test-niwa-tool-web--call (car call) (cdr call))))
+             (should (eq 'error (plist-get result :handler-status)))
+             (should (string-search "restricted session" (plist-get result :result))))))))
+    (should-not requests))
+
+  :doc "WebSearch searches through the guard and refuses a redirect to loopback"
+  (let (base-url requests)
+    (niwa-test-http
+     (lambda (request)
+       (push request requests)
+       (if (string-prefix-p "GET /loop?q=" request)
+           (list "302 Found" (format "Location: %s/html/?q=x\r\n" base-url) "")
+         (list "200 OK" "Content-Type: text/html; charset=UTF-8\r\n"
+               (test-niwa-tool-web--ddg-page
+                (test-niwa-tool-web--ddg-result "https://example.com/1" "Title 1" "Excerpt 1")))))
+     (lambda (base)
+       (setq base-url base)
+       (test-niwa-tool-web--guarded t base
+         (let* ((niwa-tool-web--search-url "http://front.example/html/?q=")
+                (result (test-niwa-tool-web--call "WebSearch" '(:query "guarded"))))
+           (should (eq 'success (plist-get result :handler-status)))
+           (should (string-prefix-p "1. Title 1" (plist-get result :result))))
+         (let* ((niwa-tool-web--search-url "http://front.example/loop?q=")
+                (result (test-niwa-tool-web--call "WebSearch" '(:query "guarded"))))
+           (should (eq 'error (plist-get result :handler-status)))
+           (should (string-search "non-public" (plist-get result :result)))))))
+    (should (equal '("GET /html/?q=guarded HTTP/1.1" "GET /loop?q=guarded HTTP/1.1")
+                   (reverse requests)))))
+
 (niwa-deftest niwa-tool-web--same-origin-p ()
   ,test
   (test)
@@ -1241,6 +1391,40 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                                (bound-and-true-p url-callback-arguments)))))
              (dolist (timer timer-list)
                (should (memq timer timers-before)))))))))))
+
+(niwa-deftest niwa-tool-web--yt-fetch/guarded
+  (:before-each (niwa-tool-web--register))
+  ,test
+  (test)
+  :doc "every YouTube stage of a covered restricted session uses the guard"
+  (let (requests)
+    (niwa-test-http
+     (lambda (request)
+       (push request requests)
+       (cond
+        ((string-prefix-p "GET /watch?" request)
+         '("200 OK" "" "{\"INNERTUBE_API_KEY\":\"key\"}"))
+        ((string-prefix-p "POST /youtubei/" request)
+         '("200 OK" "Content-Type: application/json\r\n"
+           "{\"videoDetails\":{\"shortDescription\":\"Guarded video\"},\"captions\":{\"playerCaptionsTracklistRenderer\":{\"captionTracks\":[{\"languageCode\":\"en\",\"baseUrl\":\"https://youtube.com/captions\"}]}}}"))
+        (t '("200 OK" "" "<transcript><text start=\"0\">Line</text></transcript>"))))
+     (lambda (base)
+       (test-niwa-tool-web--guarded t base
+         ;; The front speaks plain HTTP; keep each stage's path and method.
+         (let ((hop (symbol-function 'niwa-web-guard-retrieve)))
+           (cl-letf (((symbol-function 'niwa-web-guard-retrieve)
+                      (lambda (url &rest args)
+                        (apply hop (concat "http://front.example"
+                                           (url-filename (url-generic-parse-url url)))
+                               args))))
+             (let ((result (test-niwa-tool-web--call
+                            "WebFetch" '(:url "https://youtube.com/watch?v=abc"))))
+               (should (eq 'success (plist-get result :handler-status)))
+               (should (string-search "Guarded video" (plist-get result :result)))
+               (should (string-search "Line" (plist-get result :result)))))))))
+    (should (equal '("GET /watch" "POST /youtubei/v1/player" "GET /captions")
+                   (mapcar (lambda (request) (car (split-string request "?\\| HTTP")))
+                           (reverse requests))))))
 
 (niwa-deftest niwa-tool-web--yt-parse-captions ()
   ,test

@@ -11,12 +11,20 @@
 (require 'niwa-model-grant)
 (require 'niwa-structs)
 (require 'niwa-utilities)
+(require 'niwa-tool-registry)
 
 ;; `niwa-dispatcher'
 (defvar niwa-dispatcher-inbox-directory)
 
 ;; `niwa-system'
 (defvar niwa-memory-dirs)
+
+;; `niwa-web-guard'
+(declare-function niwa-web-guard-available-p "niwa-web-guard" ())
+(autoload 'niwa-web-guard-available-p "niwa-web-guard")
+
+;; `niwa-workspace-schedule'
+(declare-function niwa-workspace-schedule-active-run "niwa-workspace-schedule" ())
 
 (defcustom niwa-read-restriction-system-roots
   '("/usr" "/bin" "/sbin" "/lib" "/lib64" "/etc/ld.so.cache"
@@ -259,12 +267,34 @@ POLICY is the result of `niwa-read-restriction-paths'."
       (error "Restricted read boundary: path is outside the readable scope"))
     canonical))
 
-(defun niwa-read-restriction-tool-covered-p (call-name)
+(defun niwa-read-restriction-web-tool-p (call-name &optional tool)
+  "Return non-nil if CALL-NAME names native web TOOL, not a wrapped provider.
+When TOOL is nil, check the registered tool."
+  (when-let* ((handler (pcase call-name
+                        ("niwa-web/WebFetch" 'niwa-tool-web--fetch)
+                        ("niwa-web/WebSearch" 'niwa-tool-web--websearch)))
+              (tool (or tool (niwa-tool-for-call call-name))))
+    (eq handler (niwa-tool-handler tool))))
+
+(defun niwa-read-restriction-tool-covered-p (call-name &optional session buffer tool)
   "Return non-nil if CALL-NAME is covered in a restricted session.
-CALL-NAME is the unambiguous name from `niwa-tool-call-name'."
-  (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify"
-                      "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
-                      "ToolCall" "ToolSearch")))
+CALL-NAME is the unambiguous name from `niwa-tool-call-name'.
+Web authority exists only for SESSION's approved active root run in BUFFER.
+Use TOOL to verify the implementation if the caller already resolved it."
+  (or (member call-name '("Read" "Grep" "Glob" "Bash" "Eval" "Notify"
+                         "Agent" "ListAgents" "SendMessage" "InterruptAgent" "WaitAgent"
+                         "ToolCall" "ToolSearch"))
+      (and session (niwa-session-source-text-unattended-p session)
+           (niwa-read-restriction-web-tool-p call-name tool)
+           (buffer-live-p buffer)
+           (fboundp 'niwa-workspace-schedule-active-run)
+           (with-current-buffer buffer
+             (when-let* ((run (niwa-workspace-schedule-active-run))
+                         (id (plist-get run :session-id)))
+               (and (eq session niwa--session) (plist-get run :thread)
+                    (equal id (niwa-session-session-id session))
+                    (eq t (plist-get run :guarded-web))
+                    (niwa-web-guard-available-p)))))))
 
 (provide 'niwa-read-restriction)
 ;;; niwa-read-restriction.el ends here

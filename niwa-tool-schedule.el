@@ -86,7 +86,7 @@ session's."
         (json-serialize
          (list key value :time_zone (niwa-host-time-zone)
                :now (niwa-schedule-format-time (niwa-schedule-now)))
-         :null-object nil)))
+         :null-object nil :false-object :json-false)))
 
 (defun niwa-tool-schedule--policy (args previous session)
   "Return the implementation policy ARGS request for a workspace schedule.
@@ -151,7 +151,10 @@ PREVIOUS's, or for a creation above SESSION's current one, is an escalation."
                                               (plist-get event :kinds) ", "))
                      (cons "Approved senders" (mapconcat #'identity (plist-get event :senders) ", "))
                      (cons "Handle" (or (plist-get event :handle) "none"))
-                     (cons "Ceiling" (plist-get event :ceiling)))
+                     (cons "Ceiling" (plist-get event :ceiling))
+                     (cons "Web tools" (if (eq t (plist-get event :guarded-web))
+                                           "WebFetch and WebSearch: public addresses only"
+                                         "Refused")))
              (list (cons "Timing" (if (eq 'cron (plist-get timing :kind))
                                       (niwa-schedule-timing-label timing)
                                     (format "%s (%s)" (niwa-schedule-timing-label timing)
@@ -195,6 +198,7 @@ tool result once the person answers; nothing is stored unless approved."
     (niwa-permission-request
      (append
       (list :kind 'schedule :tool-name "Schedule" :origin "/root"
+            :owner-only (eq t (plist-get (plist-get entry :event) :guarded-web))
             :data-buffer buffer :workspace workspace :request request
             :request-id (and request (niwa-request-id request))
             :callback
@@ -322,7 +326,8 @@ tool result once the person answers; nothing is stored unless approved."
                   :kinds (:type array :items (:type string) :description "pr_opened, pr_updated, check_failed, comment (conversation comment).")
                   :senders (:type array :items (:type string) :description "Stable author IDs as decimal strings, or dependabot or owner.")
                   :handle (:type string :description "@mention, required for comment.")
-                  :ceiling (:type string :description "Defaults to report, the only allowed ceiling."))
+                  :ceiling (:type string :description "Defaults to report, the only allowed ceiling.")
+                  :guarded-web (:type boolean :description "Request owner approval for WebFetch and WebSearch to public addresses only."))
                  :required ["source" "repositories" "kinds" "senders"])
           (paused boolean :optional "For changing an event schedule: true pauses, false resumes, with owner approval.")
           (note string :optional

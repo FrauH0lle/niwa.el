@@ -12,7 +12,8 @@
        '("native" "native/*.c" "native/*.eld")
        '("scripts" "scripts/niwa-mcp-stdio.py"
          "scripts/niwa-execution-spool.py" "scripts/niwa-git-ssh.py"
-         "scripts/niwa-landlock.py" "scripts/niwa-pin.py")
+         "scripts/niwa-landlock.py" "scripts/niwa-pin.py"
+         "scripts/niwa-web-guard.py")
        '("agents" "agents/*.md")
        '("prompts/context-summary" "prompts/context-summary/*.md")
        '("prompts/goals" "prompts/goals/*.md")

@@ -108,9 +108,15 @@ agent shares its parent's session restriction, including when it resumes
 from a different working directory.
 
 Restricted calls without a policy mapping are refused without asking for
-permission. This covers WebFetch, WebSearch, and unmapped MCP tools, including
-raw provider tools. A mapped call still goes through its usual validation and
-permission checks. These checks do not by themselves establish launch readiness.
+permission. This covers unmapped MCP tools, including raw provider tools, and
+by default WebFetch and WebSearch. The owner can approve `guarded-web` on an
+event assignment's Schedule card. Only the active root run gets the grant;
+child agents and later turns do not inherit it. The web transport resolves and
+checks each destination at every hop, connects only to a checked public address,
+and does not use a proxy. It needs Python 3 and Niwa's installed guard helper on
+the Emacs host. If the guard is unavailable, the card refuses the grant or the
+launch check pauses the assignment and raises one notice. The grant does not
+cover MCP or replace the usual tool permission checks.
 
 
 Single decision function `niwa-check-permission`. Decision chain:
