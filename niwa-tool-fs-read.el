@@ -1604,7 +1604,7 @@ hash keeps that absence restorable until new instructions are discovered."
                              "These contents replace earlier instructions from this file; other paths are unchanged. "
                              "More deeply nested instructions override broader ones on conflict:"
                              "\n\n<workspace-instructions path=\"%s\">\n%s\n</workspace-instructions>")
-                     (xml-escape-string file) content)
+                     (xml-escape-string file t) content)
                   (format "Path-scoped instruction file %s is no longer present. Its earlier instructions no longer apply; other path scopes are unchanged."
                           file))
           :commit (lambda ()

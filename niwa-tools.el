@@ -606,9 +606,11 @@ META is a plist of structural facts; nil values are omitted."
    (lambda (entry)
      (if-let* ((value (plist-get meta (car entry))))
          (format " %s=\"%s\"" (cdr entry)
+                 ;; Drop XML-invalid characters such as a command's ESC.
                  (xml-escape-string
                   (replace-regexp-in-string
-                   "[\n\r\t ]+" " " (format "%s" value))))
+                   "[\n\r\t ]+" " " (format "%s" value))
+                  t))
        ""))
    '((:execution-id . "execution_id") (:description . "description")
      (:command . "command") (:event-count . "event_count")
@@ -643,10 +645,11 @@ META is a plist of structural facts; nil values are omitted."
              (plist-get msg :type)
              (plist-get msg :sender)
              (plist-get msg :recipient)
-             (xml-escape-string (or (plist-get msg :execution-id) ""))
+             (xml-escape-string (or (plist-get msg :execution-id) "") t)
              (xml-escape-string
               (replace-regexp-in-string
-               "[\n\r]+" " " (or (plist-get msg :description) "")))
+               "[\n\r]+" " " (or (plist-get msg :description) ""))
+              t)
              (niwa-tools--meta-attributes (plist-get msg :meta))
              (niwa-tools--mailbox-body-escape
               (or (plist-get msg :payload) ""))))

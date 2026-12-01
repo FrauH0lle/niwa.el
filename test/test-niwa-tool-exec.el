@@ -199,7 +199,12 @@ A synchronous result must come with exactly one matching acknowledgement."
              "command=\"printf &quot;x&quot; &amp; wait\"" xml))
     (should (string-match-p "tty=\"false\"" xml))
     (should (string-match-p "output_path=\"/tmp/a&amp;b\"" xml))
-    (should-not (string-match-p "chunk" xml))))
+    (should-not (string-match-p "chunk" xml)))
+  :doc "a command with terminal escapes serializes without them"
+  (should (string-match-p
+           "command=\"printf &apos;\\[1m&apos;\""
+           (niwa-tool-exec--execution-facts-xml
+            '(:execution-id "exec-1" :command "printf '\e[1m'")))))
 
 (niwa-deftest niwa-tool-exec-format-execution-metadata ()
   ,test

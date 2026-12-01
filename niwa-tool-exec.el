@@ -67,7 +67,7 @@
   "niwa-view-viewport")
 
 ;; `xml'
-(declare-function xml-escape-string "xml" (string))
+(declare-function xml-escape-string "xml" (string &optional noerror))
 
 
 ;;
@@ -281,7 +281,9 @@ SCOPE identifies the workspace for local suppressed-disclosure warnings."
                      ((eq (car entry) :expires-at)
                       (format-time-string "%FT%T%z" value))
                      ((floatp value) (format "%.3f" value))
-                     (t (format "%s" value)))))
+                     (t (format "%s" value)))
+                    ;; Drop XML-invalid characters such as a command's ESC.
+                    t))
            attributes))))
     (format "<%s-execution %s/>"
             (pcase (plist-get facts :kind)

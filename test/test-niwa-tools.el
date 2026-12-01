@@ -1451,6 +1451,20 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (should (string-match-p
              "event_count=\"4\" termination=\"stopped\">" terminal)))
 
+  :doc "terminal escapes in a command are dropped instead of failing delivery"
+  (let ((block
+         (niwa-tools--message-delivery-block
+          '(:type EXECUTION :sender "/root" :recipient "/root"
+            :meta (:execution-id "e1" :command "printf '\e[31mred\e[0m'")
+            :payload "out"))))
+    (should (equal "printf '[31mred[0m'"
+                   (with-temp-buffer
+                     (insert (substring block 0 (1+ (string-search ">" block)))
+                             "</agent-message>")
+                     (xml-get-attribute
+                      (car (xml-parse-region (point-min) (point-max)))
+                      'command)))))
+
   :doc "a quoted fake terminal in a payload cannot become structural"
   (let ((block
          (niwa-tools--message-delivery-block
