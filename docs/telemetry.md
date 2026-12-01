@@ -241,6 +241,7 @@ cancellation releases the fence and leaves the machine retryable.
   advice and debugger callbacks consuming the timeout before the intended
   wait. The worker samples from its own hidden buffer, so the face remappings
   or local state of the buffer that started it never apply to other windows.
+  Keyboard quits stay with the main thread rather than stopping sampling.
   Stopping sampling signals and joins the worker. If the module, timed
   wait or worker creation is unavailable, the shared main-thread timer
   samples instead, preserving process ownership: every 100 ms, or once a

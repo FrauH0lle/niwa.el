@@ -913,6 +913,8 @@ and each wakeup makes that buffer current again.  Its local face remappings,
 such as those of `solaire-mode', would then apply to redisplay and repaint
 other windows with the wrong background."
   (let* ((thread (current-thread))
+         ;; Leave the shared keyboard quit flag for the main thread.
+         (inhibit-quit t)
          ;; Dynamic bindings are thread-local: native observer IO must not be
          ;; subtracted from unrelated main-thread callbacks or remote work.
          (niwa-telemetry--lag-observer-seconds 0)
@@ -924,11 +926,14 @@ other windows with the wrong background."
     (condition-case err
         (with-mutex mutex
           (while (eq thread niwa-telemetry--lag-thread)
-            (let ((remaining (- niwa-telemetry--lag-due (float-time))))
-              (if (> remaining 0)
-                  (niwa-native--condition-wait gate remaining)
-                (niwa-telemetry--lag-tick)))))
-      ((error quit)
+            (condition-case nil
+                (let ((remaining (- niwa-telemetry--lag-due (float-time))))
+                  (if (> remaining 0)
+                      (niwa-native--condition-wait gate remaining)
+                    (niwa-telemetry--lag-tick)))
+              ;; `thread-signal' bypasses `inhibit-quit'.
+              (quit nil))))
+      (error
        (when (eq thread niwa-telemetry--lag-thread)
          (niwa-telemetry--lag-stop)
          (niwa-diagnostic-message 'global "Event-loop lag watching stopped: %s"
