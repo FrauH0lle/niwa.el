@@ -298,7 +298,7 @@ test('standing schedules show only public metadata at phone width on every lobby
                                         timezoneId: 'Europe/Berlin'});
       await page.goto(tierLink(lobbyRoom, length));
       await page.locator('#lobby-list li').waitFor();
-      await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], schedules: [
+      await page.push[lobbyRoom.id]({t: 'lobby', sessions: [], timeZone: 'Europe/Berlin', schedules: [
         {id: 's-ci', name: length === 32 ? undefined : 'Check CI', timing: 'Daily',
          nextRun: '2026-11-23T09:00:00+01:00',
          status: 'active', lastOutcome: 'done', prompt: 'PRIVATE JOB'},
