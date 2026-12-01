@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	modelRoute   = "/v1/messages"
-	modelAPI     = "https://api.anthropic.com"
-	modelWait    = 5 * time.Minute
-	modelTimeout = 10 * time.Minute
-	modelBodyMax = 32 << 20
+	modelRoute     = "/v1/messages"
+	modelAPI       = "https://api.anthropic.com"
+	modelWait      = 5 * time.Minute
+	modelTimeout   = 10 * time.Minute
+	modelBodyMax   = 32 << 20
+	modelBodySlots = 4
 )
 
 type brokerConfig struct {
@@ -63,6 +64,7 @@ type broker struct {
 	client    *http.Client
 	spending  brokerSpending
 	forge     *forgeBroker
+	bodies    chan struct{}
 	queueMu   sync.Mutex
 	queues    map[string]*allowanceQueue
 	stop      func()
@@ -121,6 +123,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	}
 	b := &broker{config: c, key: key, upstream: upstream, grants: grants, now: now, wait: c.wait,
 		spending: brokerSpending{statusDir: status, ledgerPath: filepath.Join(inbox, ".gateway", "model-spend.json")},
+		bodies:   make(chan struct{}, modelBodySlots),
 		queues:   make(map[string]*allowanceQueue),
 		client: &http.Client{Transport: transport, Timeout: modelTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
@@ -311,6 +314,15 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, "permission_error", "no live model grant")
 		return
 	}
+	select {
+	case b.bodies <- struct{}{}:
+		defer func() { <-b.bodies }()
+	default:
+		w.Header().Set("Connection", "close") // Do not drain a body we refused to read.
+		w.Header().Set("Retry-After", "1")
+		modelError(w, 429, "rate_limit_error", "model broker is busy")
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, modelBodyMax))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -349,7 +361,11 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	charge, refusal := b.admit(fresh, units)
 	if refusal != "" {
-		modelError(w, 403, refusal, "model spending not authorized")
+		message := "model spending not authorized"
+		if refusal == allowanceRetired {
+			message = "model allowance retired after 30 days of inactivity; start a new approved run"
+		}
+		modelError(w, 403, refusal, message)
 		return
 	}
 	b.forward(w, r, body, charge)

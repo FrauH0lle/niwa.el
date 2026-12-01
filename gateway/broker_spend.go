@@ -11,14 +11,15 @@ import (
 )
 
 const (
-	active         = "active"
-	limitReached   = "limit_reached"
-	usageUnknown   = "usage_unknown"
-	hostCapReached = "host_cap_reached"
-	maxTokenCount  = 1_000_000_000_000
-	hostWindow     = 24 * time.Hour
-	statusLifetime = 30 * hostWindow
-	maxHostEntries = 100_000
+	active           = "active"
+	limitReached     = "limit_reached"
+	usageUnknown     = "usage_unknown"
+	hostCapReached   = "host_cap_reached"
+	allowanceRetired = "allowance_retired"
+	maxTokenCount    = 1_000_000_000_000
+	hostWindow       = 24 * time.Hour
+	statusLifetime   = 30 * hostWindow
+	maxHostEntries   = 100_000
 )
 
 type modelUsage struct {
@@ -123,6 +124,10 @@ func (s *brokerSpending) writeStatus(path string, status allowanceStatus) error 
 	return nil
 }
 
+func (s *brokerSpending) retiredPath(statusName string) string {
+	return filepath.Join(filepath.Dir(s.ledgerPath), "model-retired-"+statusName)
+}
+
 func (s *brokerSpending) cleanStatuses(now time.Time, recover bool) error {
 	entries, err := os.ReadDir(s.statusDir)
 	if err != nil {
@@ -139,6 +144,10 @@ func (s *brokerSpending) cleanStatuses(now time.Time, recover bool) error {
 			return err
 		}
 		if (recover || !status.InFlight) && !status.LastRequestAt.Add(statusLifetime).After(now) {
+			// A crash can leave both files; the durable marker takes precedence.
+			if err := writeJSON(filepath.Dir(s.ledgerPath), s.retiredPath(name), true); err != nil {
+				return err
+			}
 			if err := os.Remove(path); err != nil {
 				return err
 			}
@@ -188,6 +197,11 @@ func (b *broker) admit(g runGrant, units int64) (modelCharge, string) {
 	defer s.mu.Unlock()
 	charge := modelCharge{path: filepath.Join(s.statusDir, g.Allowance+".json")}
 	if s.failed {
+		return charge, usageUnknown
+	}
+	if _, err := os.Lstat(s.retiredPath(filepath.Base(charge.path))); err == nil {
+		return charge, allowanceRetired
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return charge, usageUnknown
 	}
 	now := b.now().UTC()

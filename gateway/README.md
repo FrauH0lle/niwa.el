@@ -193,7 +193,8 @@ and removed when the process closes. Process replacement revokes the old grant
 first; it does not reset the root run's accounting. Niwa displays the gateway's
 last observed weighted spend and effective limit in the root session status.
 
-`inbox/gateway.json` reports `broker.socket`, `broker.isolation`, and
+[`inbox/gateway.json`](testdata/contract/heartbeat-broker-v1.json) reports
+`broker.socket`, `broker.isolation`, and
 `broker.routes.model.{up,key_configured}` when enabled. The broker accepts only
 `POST /v1/messages` (including the CLI's literal `?beta=true` form) with a 32 MiB
 body limit. It passes `Anthropic-Version` and `Anthropic-Beta`, uses the gateway
@@ -207,17 +208,22 @@ adapter's session, `allowance` identifies its root run, and `run_key` is for
 display only. `model` and `limit` are required for `routes` containing `model`.
 Deleting a grant prevents the next request, but does not stop a stream already
 admitted. Children and replacement grants on the same allowance share one
-budget. A request waits for the current one to settle for at most five minutes,
-then returns `429` with `Retry-After` without spending.
+budget. The broker holds at most four requests across all allowances, including
+body readers, waiters and active requests. Excess requests are refused before
+reading their bodies. An admitted body waits for its allowance's current call
+to settle for at most five minutes. Both refusals return `429` with `Retry-After`
+without spending.
 
 [`model-status-v1.json`](testdata/contract/model-status-v1.json) describes
 `grants-status/<allowance>.json`. The gateway records admission before sending
 the request, and settles usage before emitting the final message event.
 Input and output each weigh 1, cache creation 1.25, and cache reads 0.1. A run
 at its limit stops on the next request. An interrupted or unaccounted request
-holds the allowance as `usage_unknown`. The three non-retryable spending
-refusals are `403` with error type `budget_exhausted`, `usage_unknown` or
-`host_cap_reached`. Status files expire after 30 days without a request.
+holds the allowance as `usage_unknown`. Spending refusals return `403` with
+error type `budget_exhausted`, `usage_unknown`, `host_cap_reached` or
+`allowance_retired`. After 30 days without a request, the gateway expires the
+detailed status but keeps a private retirement marker. A new grant for that
+allowance cannot reopen its budget.
 
 The host cap uses confirmed usage over a rolling 24-hour window plus durable
 admission reservations. The broker estimates inline input pessimistically from
@@ -225,8 +231,8 @@ body size and reserves `max_tokens` for output; unaccounted requests keep their
 reservation through the window, including after a crash. This is a token cap,
 not an exact provider bill: the input estimate is not a provider-guaranteed
 bound. Set the provider-side spend limit as a backstop. Keep
-`inbox/.gateway/model-spend.json` and `grants-status/` across restarts; deleting
-them loses accounting evidence.
+`inbox/.gateway/model-spend.json`, `inbox/.gateway/model-retired-*.json`, and
+`grants-status/` across restarts; deleting them loses accounting evidence.
 
 For hermetic tests only, start `niwa-gateway -config PATH -test-mode` with
 `broker.test_upstream` set to a loopback HTTP origin with an explicit port.

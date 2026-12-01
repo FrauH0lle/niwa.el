@@ -135,6 +135,43 @@ jobs:
     - name: Check Landlock socket launcher
       run: python3 -m unittest test/test_landlock.py
 
+    - uses: actions/setup-go@v7
+      if: matrix.test-lane == 'partitioned'
+      with:
+        go-version-file: gateway/go.mod
+        cache: false
+
+    - uses: actions/setup-node@v7
+      if: matrix.test-lane == 'partitioned'
+      with:
+        node-version: '22'
+
+    - name: Provision pinned restricted ACP runtime
+      if: matrix.test-lane == 'partitioned'
+      run: |
+        runtime="$RUNNER_TEMP/niwa-acp-runtime"
+        npm install --prefix "$runtime/cli" --no-audit --no-fund --ignore-scripts \
+          @anthropic-ai/claude-code-linux-x64@2.1.333
+        npm install --prefix "$runtime/adapter" --no-audit --no-fund --ignore-scripts \
+          @agentclientprotocol/claude-agent-acp@0.113.0
+        cli="$runtime/cli/node_modules/@anthropic-ai/claude-code-linux-x64/claude"
+        adapter="$runtime/adapter/node_modules/.bin/claude-agent-acp"
+        "$cli" --version
+        "$adapter" --version
+        jq -n --arg cli "$cli" --arg adapter "$adapter" \
+          '{status: "ready", cli: $cli, adapter: $adapter}' > "$runtime/runtime.json"
+        printf 'NIWA_TEST_ACP_RUNTIME=%s/runtime.json\n' "$runtime" >> "$GITHUB_ENV"
+
+    - name: Require real restricted ACP stream
+      if: matrix.test-lane == 'partitioned'
+      shell: bash
+      run: |
+        # unittest exits successfully on a skip; acceptance requires a pass.
+        python3 test/restricted-acp.broker.py RestrictedAcp.test_niwa_stream 2>&1 \
+          | tee "$RUNNER_TEMP/restricted-acp.log"
+        grep -Eq '^Ran 1 test in ' "$RUNNER_TEMP/restricted-acp.log"
+        grep -Fxq 'OK' "$RUNNER_TEMP/restricted-acp.log"
+
     - name: Check compilation and tests
       if: matrix.test-lane == 'partitioned'
       run: eask run script check

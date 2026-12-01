@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -352,6 +353,111 @@ func TestBrokerAllowanceQueuesSiblingsAndRechecksAfterStream(t *testing.T) {
 	}
 }
 
+type modelBodyReader func([]byte) (int, error)
+
+func (read modelBodyReader) Read(p []byte) (int, error) { return read(p) }
+
+func TestBrokerBoundsReadersAndQueuedBodiesBeforeReading(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	var calls atomic.Int32
+	c, inbox := brokerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, modelStream)
+	})
+	b, _ := startTestBroker(t, c, inbox, time.Now)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	var handlers sync.WaitGroup
+	defer func() { cancel(); unblock(); handlers.Wait() }()
+	putGrant(t, inbox, fakeNonce, "root-run", 200, time.Now().Add(time.Hour))
+	request := func(nonce string, body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, modelRoute, body)
+		req.Header.Set("X-Niwa-Run", nonce)
+		w := httptest.NewRecorder()
+		b.ServeHTTP(w, req)
+		return w
+	}
+	results := make(chan int, 4)
+	start := func(body io.Reader) {
+		handlers.Add(1)
+		go func() {
+			defer handlers.Done()
+			results <- request(fakeNonce, body).Code
+		}()
+	}
+	start(strings.NewReader(modelBody))
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first request did not reach provider")
+	}
+	start(strings.NewReader(modelBody))
+	for {
+		b.queueMu.Lock()
+		q := b.queues["root-run"]
+		queued := q != nil && q.refs == 2
+		b.queueMu.Unlock()
+		if queued {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("sibling did not queue behind first request")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for range 2 {
+		reading := make(chan struct{})
+		body := strings.NewReader(modelBody)
+		start(modelBodyReader(func(p []byte) (int, error) {
+			if body.Len() == len(modelBody) {
+				close(reading)
+			}
+			select {
+			case <-release:
+				return body.Read(p)
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}))
+		select {
+		case <-reading:
+		case <-ctx.Done():
+			t.Fatal("request did not start reading")
+		}
+	}
+	// An unrelated allowance must share the cap without consuming its budget.
+	putGrant(t, inbox, "other", "other-run", 200, time.Now().Add(time.Hour))
+	w := request("other", modelBodyReader(func([]byte) (int, error) {
+		t.Error("excess request body was read")
+		return 0, io.EOF
+	}))
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("excess request: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if _, err := os.Stat(filepath.Join(b.spending.statusDir, "other-run.json")); !os.IsNotExist(err) || calls.Load() != 1 {
+		t.Fatalf("excess request spent budget: %v, %d upstream calls", err, calls.Load())
+	}
+	unblock()
+	for range 4 {
+		if code := <-results; code != 200 {
+			t.Fatalf("admitted request: %d", code)
+		}
+	}
+	handlers.Wait()
+	if code, _ := modelReply(t, brokerClient(t, c.Socket), "other"); code != 200 {
+		t.Fatalf("request could not retry after capacity returned: %d", code)
+	}
+}
+
 func TestBrokerCrashHelper(t *testing.T) {
 	path := os.Getenv("NIWA_TEST_BROKER_CONFIG")
 	if path == "" {
@@ -478,6 +584,57 @@ func TestBrokerExpiresOldStatusWithoutLosingRecentStatus(t *testing.T) {
 	}
 }
 
+func TestBrokerRetiresAllowancesAfterReportingExpires(t *testing.T) {
+	for _, pruneLive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live-prune=%t", pruneLive), func(t *testing.T) {
+			var calls atomic.Int32
+			c, inbox := brokerFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if calls.Add(1) == 2 {
+					start, _, _ := strings.Cut(modelStream, "event: message_delta")
+					io.WriteString(w, start)
+					return
+				}
+				io.WriteString(w, modelStream)
+			})
+			var clock atomic.Int64
+			clock.Store(time.Now().Unix())
+			now := func() time.Time { return time.Unix(clock.Load(), 0) }
+			b, client := startTestBroker(t, c, inbox, now)
+			for _, tc := range []struct{ allowance, state string }{{"exhausted", limitReached}, {"unknown", usageUnknown}} {
+				putGrant(t, inbox, fakeNonce, tc.allowance, 30, now().Add(time.Hour))
+				if code, _ := modelReply(t, client, fakeNonce); code != 200 {
+					t.Fatalf("initial %s request: %d", tc.allowance, code)
+				}
+				if status := readBrokerStatus(t, inbox, tc.allowance); status["state"] != tc.state {
+					t.Fatalf("initial %s status: %v", tc.allowance, status)
+				}
+			}
+			checkRetired := func(client *http.Client) {
+				t.Helper()
+				for _, allowance := range []string{"exhausted", "unknown"} {
+					status := filepath.Join(b.spending.statusDir, allowance+".json")
+					if _, err := os.Stat(status); !os.IsNotExist(err) {
+						t.Fatalf("expired %s report still present: %v", allowance, err)
+					}
+					putGrant(t, inbox, "replacement", allowance, 200, now().Add(time.Hour))
+					if code, body := modelReply(t, client, "replacement"); code != 403 || !strings.Contains(body, `"type":"allowance_retired"`) || calls.Load() != 2 {
+						t.Errorf("expired %s allowance: %d %s, %d upstream calls", allowance, code, body, calls.Load())
+					}
+				}
+			}
+			clock.Add(int64((statusLifetime + time.Hour).Seconds()))
+			if pruneLive {
+				b.prune()
+				checkRetired(client)
+			}
+			b.close()
+			_, client = startTestBroker(t, c, inbox, now)
+			checkRetired(client)
+		})
+	}
+}
+
 func TestGatewayPublishesBrokerAndKeepsKeyOutOfErrors(t *testing.T) {
 	var calls atomic.Int32
 	c, inbox := brokerFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -521,7 +678,7 @@ func TestGatewayPublishesBrokerAndKeepsKeyOutOfErrors(t *testing.T) {
 	if err := os.Chmod(c.ModelKeyFile, 0600); err != nil {
 		t.Fatal(err)
 	}
-	g, err := openGateway(path, makeSource, time.Now, true)
+	g, err := openGateway(path, makeSource, func() time.Time { return testTime }, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,18 +687,14 @@ func TestGatewayPublishesBrokerAndKeepsKeyOutOfErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(inbox, "gateway.json"))
-	var beat struct {
-		Broker struct {
-			Socket, Isolation string
-			Routes            map[string]map[string]bool
-		}
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err != nil || strings.Contains(string(data), fakeModelKey) || json.Unmarshal(data, &beat) != nil ||
-		beat.Broker.Socket != c.Socket || beat.Broker.Isolation != "container" ||
-		!beat.Broker.Routes["model"]["up"] || !beat.Broker.Routes["model"]["key_configured"] {
-		t.Fatalf("invalid broker heartbeat: %s, %v", data, err)
+	wire, err := os.ReadFile("testdata/contract/heartbeat-broker-v1.json")
+	if err != nil || !bytes.Equal(data, bytes.ReplaceAll(wire, []byte("/srv/niwa/shared/model/anthropic.sock"), []byte(c.Socket))) {
+		t.Fatalf("broker heartbeat differs from fixture (%v):\n%s", err, data)
 	}
-	putGrant(t, inbox, fakeNonce, "root-run", 200, time.Now().Add(time.Hour))
+	putGrant(t, inbox, fakeNonce, "root-run", 200, testTime.Add(time.Hour))
 	client := brokerClient(t, c.Socket)
 	resp, err := socketRequest(client, "POST", "/v1/messages?beta=true", fakeNonce, modelBody)
 	if err != nil {
