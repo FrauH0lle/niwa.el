@@ -24,6 +24,9 @@ import (
 const (
 	modelRoute     = "/v1/messages"
 	modelAPI       = "https://api.anthropic.com"
+	responsesRoute = "/v1/responses"
+	responsesAPI   = "https://api.openai.com"
+	openAIRoute    = "openai"
 	modelWait      = 5 * time.Minute
 	modelTimeout   = 10 * time.Minute
 	modelBodyMax   = 32 << 20
@@ -34,6 +37,7 @@ type brokerConfig struct {
 	Socket        string              `json:"socket"`
 	Isolation     string              `json:"isolation"`
 	ModelKeyFile  string              `json:"model_key_file"`
+	OpenAIKeyFile string              `json:"openai_key_file"`
 	MaxRunTokens  int64               `json:"max_run_tokens"`
 	HostCapTokens int64               `json:"host_cap_tokens"`
 	TestUpstream  string              `json:"test_upstream"`
@@ -57,8 +61,7 @@ type brokerHeartbeat struct {
 
 type broker struct {
 	config    brokerConfig
-	key       string
-	upstream  string
+	keys      map[string]string
 	grants    string
 	now       func() time.Time
 	wait      time.Duration
@@ -73,20 +76,16 @@ type broker struct {
 }
 
 func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Time) (*broker, error) {
-	if !filepath.IsAbs(c.Socket) || !filepath.IsAbs(c.ModelKeyFile) ||
+	if !filepath.IsAbs(c.Socket) || c.ModelKeyFile == "" && c.OpenAIKeyFile == "" ||
 		(c.Isolation != "container" && c.Isolation != "separate_user" && c.Isolation != "same_user") ||
 		c.MaxRunTokens <= 0 || c.MaxRunTokens > maxTokenCount || c.HostCapTokens <= 0 || c.HostCapTokens > maxTokenCount {
 		return nil, errors.New("invalid broker config: provide absolute paths, isolation and positive token caps")
 	}
-	upstream := modelAPI
 	if testMode && c.TestUpstream == "" {
 		return nil, errors.New("test-mode broker requires a loopback test_upstream")
 	}
-	if c.TestUpstream != "" {
-		if !testMode || !brokerLoopbackOrigin(c.TestUpstream) {
-			return nil, errors.New("broker test_upstream requires -test-mode and a loopback HTTP origin")
-		}
-		upstream = c.TestUpstream
+	if c.TestUpstream != "" && (!testMode || !brokerLoopbackOrigin(c.TestUpstream)) {
+		return nil, errors.New("broker test_upstream requires -test-mode and a loopback HTTP origin")
 	}
 	grants := filepath.Join(filepath.Dir(inbox), "grants")
 	status := filepath.Join(filepath.Dir(inbox), "grants-status")
@@ -97,12 +96,24 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	if c.OwnerDevices != nil {
 		shared = append(shared, filepath.Dir(c.OwnerDevices.Socket))
 	}
-	key, err := readBrokerCredential(c.ModelKeyFile, "model key", shared...)
-	if err != nil {
-		return nil, err
-	}
-	if strings.Contains(c.Socket, key) {
-		return nil, errors.New("broker config contains credential material")
+	keys := make(map[string]string)
+	for _, entry := range []struct{ route, path, label string }{
+		{"model", c.ModelKeyFile, "model key"}, {openAIRoute, c.OpenAIKeyFile, "OpenAI key"},
+	} {
+		if entry.path == "" {
+			continue
+		}
+		if !filepath.IsAbs(entry.path) {
+			return nil, errors.New("broker key paths must be absolute")
+		}
+		key, err := readBrokerCredential(entry.path, entry.label, shared...)
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(c.Socket, key) || key == keys["model"] {
+			return nil, errors.New("broker config contains shared or exposed credential material")
+		}
+		keys[entry.route] = key
 	}
 	if err := os.MkdirAll(grants, 0750); err != nil {
 		return nil, errors.New("cannot create broker grants directory")
@@ -125,7 +136,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	if c.wait == 0 {
 		c.wait = modelWait
 	}
-	b := &broker{config: c, key: key, upstream: upstream, grants: grants, now: now, wait: c.wait,
+	b := &broker{config: c, keys: keys, grants: grants, now: now, wait: c.wait,
 		spending: brokerSpending{statusDir: status, ledgerPath: filepath.Join(inbox, ".gateway", "model-spend.json")},
 		bodies:   make(chan struct{}, modelBodySlots),
 		queues:   make(map[string]*allowanceQueue),
@@ -242,11 +253,27 @@ func listenBrokerSocket(path string, mode os.FileMode) (*net.UnixListener, error
 
 func (b *broker) close() { b.closeOnce.Do(b.stop) }
 
+func (b *broker) isModelKey(value string) bool {
+	return value != "" && (value == b.keys["model"] || value == b.keys[openAIRoute])
+}
+
+func (b *broker) containsModelKey(data []byte) bool {
+	for _, key := range b.keys {
+		if bytes.Contains(data, []byte(key)) || bytes.Contains(data, jsonStringContents(key)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *broker) heartbeat() *brokerHeartbeat {
 	b.spending.mu.Lock()
 	defer b.spending.mu.Unlock()
 	status := &brokerHeartbeat{Socket: b.config.Socket, Isolation: b.config.Isolation,
-		Routes: map[string]brokerRouteStatus{"model": {Up: !b.spending.failed, KeyConfigured: true}}}
+		Routes: make(map[string]brokerRouteStatus)}
+	for route := range b.keys {
+		status.Routes[route] = brokerRouteStatus{Up: !b.spending.failed, KeyConfigured: true}
+	}
 	if b.forge != nil {
 		status.ForgeSocket = b.config.Forge.Socket
 		appConfigured := b.forge.app != nil
@@ -267,13 +294,13 @@ type runGrant struct {
 
 var allowanceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-func (b *broker) grant(nonce string) (runGrant, bool) {
+func (b *broker) grant(nonce, requiredRoute string) (runGrant, bool) {
 	var g runGrant
 	if !b.readGrant(nonce, &g) || !g.live(b.now()) {
 		return g, false
 	}
 	for _, route := range g.Routes {
-		if route == "model" {
+		if route == requiredRoute {
 			return g, g.Model != "" && g.Limit > 0
 		}
 	}
@@ -320,12 +347,19 @@ func modelError(w http.ResponseWriter, status int, kind, message string) {
 }
 
 func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || (r.RequestURI != modelRoute && r.RequestURI != modelRoute+"?beta=true") {
+	route := ""
+	switch r.RequestURI {
+	case modelRoute, modelRoute + "?beta=true":
+		route = "model"
+	case responsesRoute:
+		route = openAIRoute
+	}
+	if r.Method != http.MethodPost || b.keys[route] == "" {
 		modelError(w, 403, "permission_error", "model route not allowed")
 		return
 	}
 	nonce := r.Header.Get("X-Niwa-Run")
-	g, ok := b.grant(nonce)
+	g, ok := b.grant(nonce, route)
 	if !ok || len(r.Header.Values("X-Niwa-Run")) != 1 {
 		modelError(w, 403, "permission_error", "no live model grant")
 		return
@@ -349,7 +383,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	model, units, ok := modelRequest(body)
+	model, units, ok := modelRequest(body, route == openAIRoute)
 	if !ok || model != g.Model {
 		modelError(w, 400, "invalid_request_error", "invalid model request or model does not match grant")
 		return
@@ -366,7 +400,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return
 	}
-	fresh, ok := b.grant(nonce)
+	fresh, ok := b.grant(nonce, route)
 	if !ok || fresh.Allowance != g.Allowance {
 		modelError(w, 403, "permission_error", "no live model grant")
 		return
@@ -384,10 +418,10 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, refusal, message)
 		return
 	}
-	b.forward(w, r, body, charge)
+	b.forward(w, r, body, charge, route)
 }
 
-func (b *broker) forward(w http.ResponseWriter, r *http.Request, body []byte, charge modelCharge) {
+func (b *broker) forward(w http.ResponseWriter, r *http.Request, body []byte, charge modelCharge, route string) {
 	settled := false
 	finish := func(usage *modelUsage) bool {
 		settled = true
@@ -398,19 +432,30 @@ func (b *broker) forward(w http.ResponseWriter, r *http.Request, body []byte, ch
 			finish(nil)
 		}
 	}()
-	up, err := http.NewRequestWithContext(r.Context(), http.MethodPost, b.upstream+r.RequestURI, bytes.NewReader(body))
+	upstream := modelAPI
+	if route == openAIRoute {
+		upstream = responsesAPI
+	}
+	if b.config.TestUpstream != "" {
+		upstream = b.config.TestUpstream
+	}
+	up, err := http.NewRequestWithContext(r.Context(), http.MethodPost, upstream+r.RequestURI, bytes.NewReader(body))
 	if err != nil {
 		finish(nil)
 		modelError(w, 502, "api_error", "model request failed")
 		return
 	}
-	for _, header := range []string{"Anthropic-Version", "Anthropic-Beta"} {
-		for _, v := range r.Header.Values(header) {
-			up.Header.Add(header, v)
+	if route == openAIRoute {
+		up.Header.Set("Authorization", "Bearer "+b.keys[route])
+	} else {
+		for _, header := range []string{"Anthropic-Version", "Anthropic-Beta"} {
+			for _, v := range r.Header.Values(header) {
+				up.Header.Add(header, v)
+			}
 		}
+		up.Header.Set("x-api-key", b.keys[route])
 	}
 	up.Header.Set("Content-Type", "application/json")
-	up.Header.Set("x-api-key", b.key)
 	resp, err := b.client.Do(up)
 	if err != nil {
 		finish(nil)
@@ -427,5 +472,5 @@ func (b *broker) forward(w http.ResponseWriter, r *http.Request, body []byte, ch
 		modelError(w, status, "api_error", "upstream model request failed")
 		return
 	}
-	b.reply(w, resp, finish)
+	b.reply(w, resp, finish, route == openAIRoute)
 }

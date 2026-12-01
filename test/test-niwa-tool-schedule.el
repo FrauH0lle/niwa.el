@@ -8,10 +8,12 @@
 
 (require 'niwa)
 (require 'gptel-anthropic)
+(require 'gptel-gemini)
 (require 'gptel-openai-oauth)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-backend)
 (require 'niwa-claude-code-isolation)
+(require 'niwa-claude-code-self-test)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
 (require 'niwa-propose-checks)
@@ -439,7 +441,7 @@ presets are registered.  `workspace' is the session's workspace."
 (ert-deftest niwa-tool-schedule-dispatcher-backend-setting ()
   (let ((gptel--known-backends nil)
         (niwa-dispatcher-backend nil))
-    (gptel-make-openai "unsupported-provider" :key "fixture")
+    (gptel-make-gemini "unsupported-provider" :key "fixture")
     (gptel-make-anthropic "direct" :key "fixture")
     (gptel-make-anthropic "keyed" :host "niwa-broker.invalid" :protocol "http"
                          :key (lambda () (error "Key-source-secret")))
@@ -448,7 +450,7 @@ presets are registered.  `workspace' is the session's workspace."
     (gptel-make-openai-oauth "login")
     (dolist (case '(("unknown" . "registered broker backend")
                     ("unsupported-provider" . "only gptel Anthropic Messages")
-                    ("direct" . "Point the Anthropic backend")
+                    ("direct" . "Point the backend")
                     ("keyed" . "Use the literal niwa-broker-placeholder")
                     ("login" . "subscription login")))
       (let ((reason (error-message-string
@@ -463,7 +465,7 @@ presets are registered.  `workspace' is the session's workspace."
                                           :family 'local :service socket :noquery t)))
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-model-grant-require-ready)
-                       (lambda () (list socket "container"))))
+                       (lambda (_route) (list socket "container"))))
               (setopt niwa-dispatcher-backend "broker")
               (should (equal "broker" niwa-dispatcher-backend)))
           (delete-process server))))
@@ -850,7 +852,7 @@ presets are registered.  `workspace' is the session's workspace."
                   (let* ((notices (niwa-notice-store-list root))
                          (causes (plist-get (car notices) :causes)))
                     (should (= 1 (length notices) (length causes)))
-                    (should (string-search "key does not resolve" (plist-get (car causes) :text))))
+                    (should (string-search "Gateway model route is down" (plist-get (car causes) :text))))
                   (should-not (plist-get (niwa-dispatcher-read-record thread) :support-pause-outbox))))
             (delete-directory state t))))))
 

@@ -150,7 +150,7 @@ MODEL-STOP, if non-nil, holds the schedule for a broker terminal budget state."
 
 (defun niwa-workspace-schedule-run-settled (run outcome)
   "Record the first root request's OUTCOME for RUN in its session buffer."
-  (let ((stop (and (plist-get run :timed-acp) (niwa-model-grant-stop-state niwa--session))))
+  (let ((stop (niwa-model-grant-stop-state niwa--session)))
     (niwa-workspace-schedule--account
      (niwa-session-workspace niwa--session) run
      (if stop 'failed
@@ -211,8 +211,7 @@ A run still `claimed' was recorded by a firing that never launched it."
   (pcase (plist-get run :status)
     ((or 'skipped 'expired 'setup-error) (niwa-workspace-schedule-run-fired workspace run))
     ((or 'launched 'claimed)
-     (if-let* (((plist-get run :timed-acp))
-               (id (plist-get run :session-id))
+     (if-let* ((id (plist-get run :session-id))
                (stop (niwa-model-grant-stop-state id)))
          (niwa-workspace-schedule--account
           workspace run 'failed nil (niwa-model-grant-stop-reason stop) stop)

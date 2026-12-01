@@ -12,6 +12,8 @@
           "helpers"))
 (require 'cl-lib)
 (require 'gptel-anthropic)
+(require 'gptel-openai-responses)
+(require 'niwa-agent-control)
 (require 'niwa-claude-code-backend)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-proof)
@@ -21,6 +23,7 @@
 (require 'niwa-execution)
 (require 'niwa-model-grant)
 (require 'niwa-notice-actions)
+(require 'niwa-session-control-transfer)
 (require 'niwa-notice-store)
 (require 'niwa-permission-queue)
 (require 'niwa-permission-review)
@@ -1825,25 +1828,32 @@ Return the actual publication, whose observation time and ID can vary."
          (gptel-stream t)
          (gptel-max-tokens 64)
          (process-environment (copy-sequence process-environment))
+         (responses (equal "1" (getenv "NIWA_TEST_BROKER_RESPONSES")))
          (thread niwa-dispatcher-test--thread)
          (other-thread "github:FrauH0lle/niwa.el/pull/32")
          workspace run-buffers run-ids)
     (setenv "XDG_STATE_HOME" (file-name-concat root "state"))
-    (gptel-make-anthropic "Broker" :host "niwa-broker.invalid" :protocol "http"
-                         :key "niwa-broker-placeholder" :stream t :models '(claude-sonnet-4-6))
+    (if responses
+        (gptel-make-openai-responses "Broker" :host "niwa-broker.invalid" :protocol "http"
+          :key "niwa-broker-placeholder" :stream t :models '(gpt-5.2)
+          :request-params '(:max_output_tokens 64))
+      (gptel-make-anthropic "Broker" :host "niwa-broker.invalid" :protocol "http"
+                           :key "niwa-broker-placeholder" :stream t :models '(claude-sonnet-4-6)))
     (niwa-tools-register)
     (niwa-define-preset broker-fixture :description "Broker test" :tools nil)
     (niwa-dispatcher-test--assignment
      project "s-111111" ["check_failed" "pr_opened"] ["dependabot"]
      :preset 'broker-fixture
-     :policy '(:model-provider "Broker:claude-sonnet-4-6" :reasoning-effort nil :permission-mode full-auto))
+     :policy (list :model-provider (if responses "Broker:gpt-5.2" "Broker:claude-sonnet-4-6")
+                   :reasoning-effort nil :permission-mode 'full-auto))
     (setq workspace (niwa-workspace-schedule-workspace project))
     (unwind-protect
         (progn
           (niwa-dispatcher-test--copy-contract "dependabot-ci-failed-v1.json")
           (niwa-dispatcher-test--event "broker-other" ["pr_opened"] "thread" other-thread)
           (let ((launch (symbol-function 'niwa-workspace-schedule-launch-event)) setup-error)
-            (cl-letf (((symbol-function 'niwa-workspace-schedule-launch-event)
+            (cl-letf (((symbol-function 'niwa-dispatcher-proof--current-p) (lambda (_) t))
+                      ((symbol-function 'niwa-workspace-schedule-launch-event)
                        (lambda (&rest args)
                          (condition-case err
                              (let ((buffer (apply launch args)))
@@ -1866,17 +1876,86 @@ Return the actual publication, whose observation time and ID can vary."
             (let ((status (niwa-model-grant-status id)))
               (should (eq (plist-get status :state) 'limit-reached))
               (should (= (plist-get status :requests) 1))
-              (should (= (plist-get status :spent) 17))))
+              (should (= (plist-get status :spent) 17))
+              (when responses
+                (should (= (plist-get status :input) 8))
+                (should (= (plist-get status :output) 8))
+                (should (= (plist-get status :cache-read) 10))
+                (should (= (plist-get status :cache-creation) 0)))))
           (dolist (topic (list thread other-thread))
             (let* ((record (niwa-dispatcher-read-record topic))
-                   (section (cdar (plist-get record :assignments))))
+                   (section (cdar (plist-get record :assignments)))
+                   (notice (seq-find (lambda (item) (equal (plist-get item :thread) topic))
+                                     (niwa-notice-store-list (niwa-workspace-root workspace)))))
               (should-not (plist-get record :run))
               (should-not (plist-get section :retry))
+              (should (= (length (plist-get notice :causes)) 1))
               (ert-info ((format "Topic %s, assignments %S" topic (plist-get record :assignments)))
                 (should (eq (plist-get (plist-get section :hold) :broker-state) 'limit-reached)))))
           (should (eq 'active (plist-get (niwa-workspace-schedule-get workspace "s-111111") :status))))
       (mapc #'niwa-chat-discard-buffers run-buffers)
       (niwa-dispatcher-test--close-leases))))
+
+(ert-deftest niwa-dispatcher-gptel-broker-child ()
+  "Charge a real retained Agent's finished turn to the dispatcher root."
+  (skip-unless (getenv "NIWA_TEST_GPTEL_BROKER"))
+  (let* ((root (getenv "NIWA_TEST_GPTEL_BROKER"))
+         (niwa-test--write-roots (cons root niwa-test--write-roots))
+         (niwa-test-allow-provider-requests t)
+         (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
+         (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+         (niwa-dispatcher-unattended t)
+         (niwa-dispatcher-backend "Broker")
+         (niwa-dispatcher--leases nil)
+         (niwa-dispatcher--instance nil)
+         (niwa-model-grant-limit 100)
+         (gptel--known-backends nil)
+         (gptel-use-curl t)
+         (gptel-stream t)
+         (gptel-max-tokens 64)
+         (thread niwa-dispatcher-test--thread)
+         buffer id diagnostics)
+    (condition-case err
+        (niwa-test--with-captured-diagnostics diagnostics
+          (unwind-protect
+              (progn
+                (gptel-make-anthropic "Broker"
+                  :host "niwa-broker.invalid" :protocol "http"
+                  :key "niwa-broker-placeholder" :stream t :models '(claude-sonnet-4-6))
+                (niwa-tools-register)
+                (niwa-define-preset broker-child-fixture :description "Broker child test"
+                  :tools ((:tool "Agent") (:tool "WaitAgent")))
+                (niwa-dispatcher-test--assignment
+                 (file-name-concat root "project") "s-111111" ["check_failed"] ["dependabot"]
+                 :prompt "Hermetic dispatcher root task."
+                 :preset 'broker-child-fixture
+                 :policy '(:model-provider "Broker:claude-sonnet-4-6"
+                           :reasoning-effort nil :permission-mode full-auto))
+                (niwa-dispatcher-test--copy-contract "dependabot-ci-failed-v1.json")
+                (cl-letf (((symbol-function 'niwa-dispatcher-proof--current-p) (lambda (_) t)))
+                  (niwa-dispatcher-scan)
+                  (setq id (plist-get (plist-get (niwa-dispatcher-read-record thread) :run)
+                                      :session-id)
+                        buffer (niwa-session-control-transfer-root-buffer-for-id id))
+                  (should (buffer-live-p buffer))
+                  (niwa-test--await 20 "dispatcher root settlement"
+                    (not (plist-get (niwa-dispatcher-read-record thread) :run))))
+                (should-not (plist-get (cdar (plist-get (niwa-dispatcher-read-record thread)
+                                                      :assignments))
+                                       :waiting))
+                (let* ((session (buffer-local-value 'niwa--session buffer))
+                       (record (cdr (assoc "/root/broker-child"
+                                           (niwa-session-agent-registry session))))
+                       (result (niwa-agent-control-settled-result record)))
+                  (should (eq 'completed (plist-get result :outcome)))
+                  (should (string-search "Hermetic retained child reply."
+                                         (plist-get result :payload))))
+                (should (equal (list (concat id ".json"))
+                               (directory-files (file-name-concat root "grants-status")
+                                                nil "\\.json\\'"))))
+            (when (buffer-live-p buffer) (niwa-chat-discard-buffers buffer))
+            (niwa-dispatcher-test--close-leases)))
+      (error (message "%s" diagnostics) (signal (car err) (cdr err))))))
 
 (provide 'test-niwa-dispatcher)
 ;;; test-niwa-dispatcher.el ends here

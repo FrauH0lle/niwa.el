@@ -106,12 +106,15 @@ List every nonstandard config to deny its credentials and broker sockets."
                                   (mapcar #'niwa-read-restriction--path
                                           (append (list token)
                                                   (unless (eq broker :null)
-                                                    (list (niwa-read-restriction--gateway-field broker 'socket)
-                                                          (niwa-read-restriction--gateway-field broker 'model_key_file)))
+                                                    (list (niwa-read-restriction--gateway-field broker 'socket)))
                                                   (unless (eq forge :null)
                                                     (list (file-name-directory
                                                            (niwa-read-restriction--path
                                                             (niwa-read-restriction--gateway-field forge 'socket)))))
+                                                  (cl-loop for field in '(model_key_file openai_key_file)
+                                                           for value = (niwa-read-restriction--gateway-field broker field)
+                                                           unless (member value '(:null ""))
+                                                           collect value)
                                                   (cl-loop for field in '(pat_file app_key_file)
                                                            for value = (niwa-read-restriction--gateway-field forge field)
                                                            unless (member value '(:null ""))

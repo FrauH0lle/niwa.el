@@ -258,8 +258,11 @@ gets a new session rather than continuing one, so context stays lean and
 continuity comes from memory and the agent's notes.
 
 Read restriction now bounds timed workspace runs independently of their
-approved permission mode. gptel retains the approved backend; restricted
-Claude Code uses the isolated model broker, not the owner's subscription.
+approved permission mode. gptel retains the approved backend: API-key backends
+use the isolated model broker, while Codex OAuth retains its subscription login.
+Restricted Claude Code also uses the broker, not the owner's subscription.
+Both brokered engines share the host cap; a broker budget stop pauses the
+schedule and records one notice rather than retrying.
 The earlier unrestricted launch remains available only to previously approved
 Claude Code schedules on hosts that have never passed the isolated self-test.
 After the first pass, the changed credential and billing account need new

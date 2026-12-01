@@ -330,13 +330,14 @@
          (pat (file-name-concat root "pat"))
          (key (file-name-concat root "app.pem"))
          (key-alias (file-name-concat root "app-link"))
+         (openai (file-name-concat root "openai.key"))
          (workspace (niwa-workspace--create :root root))
          (restricted (niwa-session--create :workspace workspace :source-text-p t))
          (process-environment (copy-sequence process-environment)))
     (unwind-protect
         (progn
           (setenv "XDG_CONFIG_HOME" config)
-          (dolist (path (list token pat key))
+          (dolist (path (list token pat key openai))
             (niwa-read-restriction-test--write path)
             (should (niwa-read-restriction-test--read restricted path)))
           (make-symbolic-link token alias)
@@ -346,11 +347,11 @@
             (insert (json-serialize
                      `((token_file . ,alias)
                        (broker . ((socket . ,(file-name-concat config "model.sock"))
-                                  (model_key_file . ,(file-name-concat config "model.key"))
+                                  (openai_key_file . ,openai)
                                   (forge . ((socket . ,(file-name-concat config "forge/forge.sock"))
                                             (pat_file . ,pat) (app_key_file . ,key-alias)))))))))
           (let ((policy (niwa-read-restriction-paths restricted)))
-            (dolist (path (list token alias pat key key-alias))
+            (dolist (path (list token alias pat key key-alias openai))
               (should-error (niwa-read-restriction-check-path path policy))
               (should-not (niwa-read-restriction-test--read restricted path))))
           (should (niwa-read-restriction-test--read

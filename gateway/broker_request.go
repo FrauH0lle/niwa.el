@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 type brokerObject map[string]json.RawMessage
@@ -38,10 +39,13 @@ func (o brokerObject) text(key string) string {
 	return text
 }
 
-func modelRequest(body []byte) (string, int64, bool) {
+func modelRequest(body []byte, responses bool) (string, int64, bool) {
 	var fields brokerObject
 	if json.Unmarshal(body, &fields) != nil {
 		return "", 0, false
+	}
+	if responses {
+		return responsesRequest(fields, len(body))
 	}
 	for key := range fields {
 		switch key {
@@ -76,9 +80,85 @@ func modelRequest(body []byte) (string, int64, bool) {
 		}
 		images += n
 	}
+	return model, modelReservation(len(body), images, maxTokens), true
+}
+
+func modelReservation(size int, images, maxTokens int64) int64 {
 	// shortcut: estimate inline input plus framing and image padding; revisit with measured usage.
-	units := (int64(len(body))+1024+images*16384)*25 + maxTokens*20
-	return model, units, true
+	return (int64(size)+1024+images*16384)*25 + maxTokens*20
+}
+
+func responsesRequest(fields brokerObject, size int) (string, int64, bool) {
+	for key := range fields {
+		switch key {
+		case "model", "max_output_tokens", "input", "instructions", "store", "stream", "tools", "tool_choice",
+			"temperature", "top_p", "reasoning", "text", "parallel_tool_calls", "service_tier", "prompt_cache_key":
+		default:
+			return "", 0, false
+		}
+	}
+	model := fields.text("model")
+	var maxTokens int64
+	var tools []brokerObject
+	if model == "" || !bytes.Equal(fields["store"], []byte("false")) ||
+		json.Unmarshal(fields["max_output_tokens"], &maxTokens) != nil || maxTokens <= 0 || maxTokens > maxTokenCount ||
+		fields["tools"] != nil && json.Unmarshal(fields["tools"], &tools) != nil {
+		return "", 0, false
+	}
+	for _, tool := range tools {
+		if tool.text("type") != "function" {
+			return "", 0, false
+		}
+	}
+	if fields["tool_choice"] != nil {
+		var choice brokerObject
+		switch fields.text("tool_choice") {
+		case "auto", "none", "required":
+		default:
+			if json.Unmarshal(fields["tool_choice"], &choice) != nil || choice.text("type") != "function" {
+				return "", 0, false
+			}
+		}
+	}
+	var images int64
+	if fields.text("input") == "" {
+		var items []brokerObject
+		if json.Unmarshal(fields["input"], &items) != nil || len(items) == 0 {
+			return "", 0, false
+		}
+		for _, item := range items {
+			switch item.text("type") {
+			case "function_call", "function_call_output":
+				if item.text("type") == "function_call_output" && !bytes.HasPrefix(item["output"], []byte(`"`)) {
+					return "", 0, false
+				}
+			case "", "message":
+				if bytes.HasPrefix(item["content"], []byte(`"`)) {
+					continue
+				}
+				var parts []brokerObject
+				if json.Unmarshal(item["content"], &parts) != nil || len(parts) == 0 {
+					return "", 0, false
+				}
+				for _, part := range parts {
+					switch part.text("type") {
+					case "input_text", "output_text", "refusal":
+					case "input_image":
+						u := part.text("image_url")
+						if part["file_id"] != nil || !strings.HasPrefix(u, "data:image/") || !strings.Contains(u, ";base64,") {
+							return "", 0, false
+						}
+						images++
+					default:
+						return "", 0, false
+					}
+				}
+			default:
+				return "", 0, false
+			}
+		}
+	}
+	return model, modelReservation(size, images, maxTokens), true
 }
 
 func modelContent(content json.RawMessage, toolResults bool) (int64, bool) {

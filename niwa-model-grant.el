@@ -81,14 +81,15 @@ Signal on invalid input."
       (user-error "Gateway heartbeat missing, invalid or stale; start or restart the gateway"))
     data))
 
-(defun niwa-model-grant-require-ready ()
-  "Return the healthy model route's (SOCKET ISOLATION), or signal a refusal."
+(defun niwa-model-grant-require-ready (&optional name)
+  "Return healthy route NAME's (SOCKET ISOLATION), or signal a refusal.
+NAME defaults to the Anthropic model route."
   (let* ((broker (gethash "broker" (niwa-model-grant-require-fresh-heartbeat)))
          (routes (and (hash-table-p broker) (gethash "routes" broker)))
-         (route (and (hash-table-p routes) (gethash "model" routes)))
+         (route (and (hash-table-p routes) (gethash (or name "model") routes)))
          (isolation (and (hash-table-p broker) (gethash "isolation" broker))))
     (unless (and (hash-table-p route) (eq t (gethash "key_configured" route)))
-      (user-error "Gateway model key not configured; configure the gateway model key file"))
+      (user-error "Gateway %s key not configured; configure the gateway key file" (or name "model")))
     (unless (eq t (gethash "up" route))
       (user-error "Gateway model route is down; check the gateway service"))
     (unless (member isolation '("container" "separate_user"))
@@ -238,16 +239,16 @@ SELF-TEST grants are never refreshed."
           (cons nonce revoke))
       (unless opened (funcall revoke)))))
 
-(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot self-test gptel)
+(cl-defun niwa-model-grant-launch (root model &key session-id run-key slot self-test gptel-route)
   "Prepare grant launch fields for ROOT's allowance, pinning MODEL.
 SESSION-ID defaults to ROOT's ID.  RUN-KEY is JSON data for display only.
 Reuse SLOT for process replacement; by default each distinct SESSION-ID has
 one slot.  Concurrent helpers on the same session need distinct slots.
 SELF-TEST grants expire quickly and budget only one nonempty request.
 Return :model, :broker-socket, and :process-scope for `niwa-acp-open'.
-For GPTEL, return :request-scope instead; call it to obtain (NONCE . REVOKE)."
+For GPTEL-ROUTE, return :request-scope instead; call it for (NONCE . REVOKE)."
   (when-let* ((state (niwa-model-grant-stop-state root)))
-    (user-error "%s stopped: %s" (if gptel "gptel" "Claude Code")
+    (user-error "%s stopped: %s" (if gptel-route "gptel" "Claude Code")
                 (niwa-model-grant-stop-reason state)))
   (let* ((allowance (niwa-session-session-id root))
          (session-id (or session-id allowance))
@@ -256,8 +257,9 @@ For GPTEL, return :request-scope instead; call it to obtain (NONCE . REVOKE)."
          (directory (file-name-concat (file-name-directory inbox) "grants"))
          (broker (niwa-model-grant--broker inbox))
          (routes (and broker (gethash "routes" broker)))
-         (route (and (hash-table-p routes) (gethash "model" routes)))
-         (model (if gptel model (niwa-claude-code-pin-model model)))
+         (name (or gptel-route "model"))
+         (route (and (hash-table-p routes) (gethash name routes)))
+         (model (if gptel-route model (niwa-claude-code-pin-model model)))
          ;; The broker lets one admitted stream finish even when it overshoots.
          (limit (if self-test 1 niwa-model-grant-limit)))
     (unless (and (niwa-model-grant--allowance-p allowance)
@@ -272,10 +274,10 @@ For GPTEL, return :request-scope instead; call it to obtain (NONCE . REVOKE)."
                  (zerop (logand #o002 (file-modes directory))))
       (user-error "Provision a protected shared gateway grants directory"))
     (let ((record `((schema . 1) (session_id . ,session-id) (allowance . ,allowance)
-                    (run_key . ,(or run-key :null)) (routes . ["model"])
+                    (run_key . ,(or run-key :null)) (routes . [,name])
                     (model . ,model) (limit . ,limit))))
       (append (list :model model :broker-socket (niwa-model-grant--socket broker))
-              (if gptel
+              (if gptel-route
                   (list :request-scope (lambda ()
                                          (niwa-model-grant--open directory key root record nil self-test)))
                 (list :process-scope

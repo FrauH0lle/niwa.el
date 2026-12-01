@@ -17,6 +17,9 @@ type usageReport struct {
 	CacheCreation *int64 `json:"cache_creation_input_tokens"`
 	CacheRead     *int64 `json:"cache_read_input_tokens"`
 	Output        *int64 `json:"output_tokens"`
+	InputDetails  struct {
+		Cached int64 `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
 }
 
 func (r usageReport) update(u *modelUsage) bool {
@@ -33,18 +36,27 @@ func (r usageReport) update(u *modelUsage) bool {
 	return true
 }
 
-func (b *broker) reply(w http.ResponseWriter, resp *http.Response, finish func(*modelUsage) bool) {
+func (r usageReport) responses(u *modelUsage) bool {
+	cached := r.InputDetails.Cached
+	if r.Input == nil || r.Output == nil || *r.Input > maxTokenCount || cached < 0 || cached > *r.Input {
+		return false
+	}
+	*u = modelUsage{Input: *r.Input - cached, CacheRead: cached, Output: *r.Output}
+	return u.valid()
+}
+
+func (b *broker) reply(w http.ResponseWriter, resp *http.Response, finish func(*modelUsage) bool, responses bool) {
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	switch media {
 	case "text/event-stream":
-		b.stream(w, resp.Body, finish)
+		b.stream(w, resp.Body, finish, responses)
 	case "application/json":
 		body, err := io.ReadAll(io.LimitReader(resp.Body, modelBodyMax+1))
 		var message struct{ Usage usageReport }
 		var usage modelUsage
-		if err == nil && len(body) <= modelBodyMax && !bytes.Contains(body, []byte(b.key)) &&
-			json.Unmarshal(body, &message) == nil && message.Usage.Input != nil && message.Usage.Output != nil &&
-			message.Usage.update(&usage) {
+		if err == nil && len(body) <= modelBodyMax && !b.containsModelKey(body) && json.Unmarshal(body, &message) == nil &&
+			((responses && message.Usage.responses(&usage)) ||
+				(!responses && message.Usage.Input != nil && message.Usage.Output != nil && message.Usage.update(&usage))) {
 			if finish(&usage) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Write(body)
@@ -60,13 +72,14 @@ func (b *broker) reply(w http.ResponseWriter, resp *http.Response, finish func(*
 	}
 }
 
-func (b *broker) stream(w http.ResponseWriter, body io.Reader, finish func(*modelUsage) bool) {
+func (b *broker) stream(w http.ResponseWriter, body io.Reader, finish func(*modelUsage) bool, responses bool) {
 	r := bufio.NewReaderSize(body, maxModelEvent)
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	var frame, data []byte
 	var usage modelUsage
 	var started, output, sent bool
+	var name string
 	for {
 		line, err := r.ReadSlice('\n')
 		if err != nil || len(frame)+len(line) > maxModelEvent {
@@ -78,48 +91,57 @@ func (b *broker) stream(w http.ResponseWriter, body io.Reader, finish func(*mode
 			data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
 			data = append(data, '\n')
 		}
+		if responses {
+			if value, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+				name = string(bytes.TrimPrefix(value, []byte(" ")))
+			}
+		}
 		if len(line) != 0 {
 			continue
 		}
-		if bytes.Contains(frame, []byte(b.key)) {
+		if b.containsModelKey(frame) {
 			break
 		}
 		var event struct {
-			Type    string
-			Message struct{ Usage usageReport }
-			Usage   usageReport
+			Type     string
+			Message  struct{ Usage usageReport }
+			Response struct{ Usage usageReport }
+			Usage    usageReport
 		}
 		if len(data) != 0 && json.Unmarshal(data, &event) != nil {
 			break
 		}
-		valid := true
-		switch event.Type {
-		case "message_start":
+		valid, terminal := true, false
+		switch {
+		case responses && name != "" && name != event.Type:
+			valid = false
+		case responses && (event.Type == "response.completed" || event.Type == "response.incomplete"):
+			valid, terminal = event.Response.Usage.responses(&usage), true
+		case event.Type == "error" || responses && event.Type == "response.failed":
+			valid = false
+		case !responses && event.Type == "message_start":
 			valid = !started && event.Message.Usage.Input != nil && event.Message.Usage.update(&usage)
 			started = valid
-		case "message_delta":
+		case !responses && event.Type == "message_delta":
 			valid = started && event.Usage.update(&usage)
 			output = output || event.Usage.Output != nil
-		case "message_stop":
-			// Clients may settle immediately after this event; publish usage first.
-			if !started || !output {
-				valid = false
-			} else if !finish(&usage) {
-				return
-			}
-		case "error":
-			valid = false
+		case !responses && event.Type == "message_stop":
+			valid, terminal = started && output, true
 		}
 		if !valid {
 			break
 		}
+		// Clients may settle immediately after the terminal event; publish usage first.
+		if terminal && !finish(&usage) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		if _, err := w.Write(frame); err != nil || controller.Flush() != nil || event.Type == "message_stop" {
+		if _, err := w.Write(frame); err != nil || controller.Flush() != nil || terminal {
 			return
 		}
 		sent = true
-		frame, data = frame[:0], data[:0]
+		frame, data, name = frame[:0], data[:0], ""
 	}
 	finish(nil)
 	if !sent {

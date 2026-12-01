@@ -1875,7 +1875,7 @@ Before approving an active event assignment, the card checks that the
 workspace is local and the Linux restricted-execution probe passes. Choose
 one of these model routes:
 
-- **gptel:** use the Anthropic Messages broker backend named by
+- **gptel:** use the Anthropic Messages or OpenAI Responses broker backend named by
   `niwa-dispatcher-backend`, configured below.
 - **Claude Code:** use a gateway with a model key in a container or separate
   OS user. Run `M-x niwa-claude-code-restricted-self-test` for the installed
@@ -1887,6 +1887,8 @@ If the run's budget is spent, usage cannot be determined, or the host
 spending cap is reached, the dispatcher holds the thread immediately and
 sends one push notice with the reason. It does not retry automatically.
 Releasing the hold starts a new run with a fresh allowance.
+Each brokered run has its own allowance, shared with its child agents. The
+gateway's host cap is shared by both engines and API providers.
 
 Register the gptel backend before setting the option with Customize or `setopt`:
 
@@ -1897,10 +1899,15 @@ Register the gptel backend before setting the option with Customize or `setopt`:
 (setopt niwa-dispatcher-backend "Dispatcher")
 ```
 
+For OpenAI, use `gptel-make-openai-responses` with the same host, protocol
+and placeholder key, and set a finite output budget, for example
+`:request-params '(:max_output_tokens 4096)`. Configure `openai_key_file`
+in the [gateway](../gateway/README.md); the Anthropic route uses `model_key_file`.
+
 The host must have curl and a reachable gateway model socket. Niwa adds the
 socket and a run grant to gptel's request; the gateway supplies the API key.
-Remove the old dispatcher API key from Emacs. Direct Anthropic endpoints,
-OpenAI API backends and subscription logins are refused for this option.
+Remove the old dispatcher API key from Emacs. Direct provider endpoints,
+unsupported gptel backend types and subscription logins are refused for this option.
 
 Use a preset that declares only tools covered by the read policy, including
 discoverable tools and host extras. WebFetch and WebSearch require an explicit
@@ -1909,8 +1916,11 @@ on each connection and redirect. Unmapped MCP tools are refused, not dropped
 from the preset. The launch check applies the same
 requirements without prompting: if support is lost, it pauses the assignment
 and stores one notice with the reason. It never switches to another engine
-or credential. Timed schedules check isolation and
-preset coverage too, but do not require the dispatcher API-key backend.
+or credential. Timed schedules check isolation and preset coverage too. They
+keep their approved backend: an API backend must point at a healthy broker
+route but need not be the designated dispatcher backend. Existing Codex OAuth
+schedules keep using their login without broker accounting. A terminal broker
+budget state pauses a timed schedule and sends one notice rather than retrying.
 
 A closed thread with nothing running or waiting ends its work record. An idle
 record also ends after 30 days without a new entry. Ended records drop event

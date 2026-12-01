@@ -29,11 +29,13 @@ import restricted_egress
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "claude-sonnet-4-6"
 KEY = "sk-ant-synthetic-upstream-key"
+OPENAI_KEY = "sk-synthetic-openai-upstream-key"
 NONCE = "f" * 64
 REPLY = "Hermetic broker reply."
 MAIN_PROMPT = "Say hello from the main turn."
 SIDE_PROMPT = "Say hello from the side turn."
 REPORT_PROMPT = "Report from the hermetic dispatcher."
+CAP_PROMPT = "Use the cross-engine fixture host budget."
 EGRESS_PROMPT = "Run the fixture egress probes."
 EGRESS_CALLS = [
     {"id": "toolu_fixture_bash", "name": "Bash", "args": {
@@ -78,8 +80,21 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.send_error(403)
         return False
 
+    def openai_responses(self, request):
+        self.server.requests.append((self.path, request["model"], dict(self.headers), json.dumps(request["input"])))
+        usage = {"input_tokens": 18, "output_tokens": 8, "input_tokens_details": {"cached_tokens": 10}}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event, body in [("response.output_text.delta", {"delta": REPLY}),
+                            ("response.completed", {"response": {"status": "completed", "usage": usage}})]:
+            self.wfile.write(f"event: {event}\ndata: {json.dumps(dict(body, type=event))}\n\n".encode())
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/responses":
+            self.openai_responses(request)
+            return
         messages = json.dumps(request["messages"])
         self.server.requests.append((self.path, request["model"], dict(self.headers), messages))
         tools = {tool["name"] for tool in request.get("tools", [])}
@@ -89,15 +104,26 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                    for block in message["content"] if block["type"] == "tool_result"]
         self.server.egress_results.extend(block for block in results
                                           if block["tool_use_id"] in {probe["id"] for probe in probes})
+        output = 8
+        if "Write the title" not in messages:
+            if CAP_PROMPT in messages:
+                output = 1000000
+            elif REPORT_PROMPT in messages:
+                output = 24
         usage = {"input_tokens": 9, "output_tokens": 1,
                  "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        block = {"type": "text", "text": ""}
+        delta = {"type": "text_delta", "text": REPLY}
+        stop = "end_turn"
+        if getattr(self.server, "child_fixture", False):
+            block, delta, stop, output = self.agent_response(request["messages"], block, delta)
         events = [
             ("message_start", {"message": {"id": "msg_fixture", "type": "message",
                                            "role": "assistant", "model": MODEL, "content": [],
                                            "stop_reason": None, "stop_sequence": None,
                                            "usage": usage}}),
-            ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
-            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": REPLY}}),
+            ("content_block_start", {"index": 0, "content_block": block}),
+            ("content_block_delta", {"index": 0, "delta": delta}),
             ("content_block_stop", {"index": 0}),
         ]
         use_tools = EGRESS_PROMPT in messages and not results and all(probe["name"] in tools for probe in probes)
@@ -110,9 +136,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
                     ("content_block_stop", {"index": index}),
                 ])
         events.extend([
-            ("message_delta", {"delta": {"stop_reason": "tool_use" if use_tools else "end_turn", "stop_sequence": None},
-                               "usage": {"output_tokens": 24 if REPORT_PROMPT in messages
-                                         and "Write the title" not in messages else 8}}),
+            ("message_delta", {"delta": {"stop_reason": "tool_use" if use_tools else stop, "stop_sequence": None},
+                               "usage": {"output_tokens": output}}),
             ("message_stop", {}),
         ])
         self.send_response(200)
@@ -129,10 +154,33 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def agent_response(self, messages, block, delta):
+        child_reply = "Hermetic retained child reply."
+        # A root continuation echoes the Agent arguments, not a child prompt.
+        messages = [dict(message, content=[{"type": "text", "text": message["content"]}])
+                    if isinstance(message["content"], str) else message for message in messages]
+        user_text = "\n".join(chunk["text"] for message in messages if message["role"] == "user"
+                              for chunk in message["content"] if chunk["type"] == "text")
+        if "Hermetic dispatcher root task." not in user_text:
+            if "Hermetic retained child task." in user_text:
+                self.server.child_requests += 1
+                return block, dict(delta, text=child_reply), "end_turn", 20
+            return block, delta, "end_turn", 8
+        calls = {chunk["name"] for message in messages if message["role"] == "assistant"
+                 for chunk in message["content"] if chunk["type"] == "tool_use"}
+        if "Agent" not in calls:
+            name, args = "Agent", {"task_name": "Broker child", "message": "Hermetic retained child task."}
+        elif "WaitAgent" not in calls and child_reply not in json.dumps(messages):
+            name, args = "WaitAgent", {"timeout_ms": 10000}
+        else:
+            return block, delta, "end_turn", 8
+        return ({"type": "tool_use", "id": "toolu_fixture_" + name, "name": name, "input": {}},
+                {"type": "input_json_delta", "partial_json": json.dumps(args)}, "tool_use", 8)
+
 
 class RestrictedAcp(unittest.TestCase):
     def setUp(self):
-        if self._testMethodName == "test_dispatcher_gptel":
+        if self._testMethodName.startswith("test_dispatcher_gptel") or self._testMethodName == "test_timed_gptel":
             self.start_gateway()
             return
         if not all(map(shutil.which, ("bwrap", "node", "go"))):
@@ -207,6 +255,11 @@ class RestrictedAcp(unittest.TestCase):
                                            "owner/project": {"fork": "agent/project", "agent_id": 123,
                                                              "base": "main", "branches": ["niwa/a/*/*"],
                                                              "operations": ["pr_update"]}}}}}
+        if self._testMethodName == "test_dispatcher_gptel_responses":
+            key = d / "openai-key"
+            key.touch(mode=0o600)
+            key.write_text(OPENAI_KEY)
+            config["broker"]["openai_key_file"] = str(key)
         (d / "config.json").write_text(json.dumps(config))
         subprocess.run(["go", "build", "-o", d / "gateway", "."], cwd=ROOT / "gateway", check=True)
         gateway_log = self.enterContext((d / "gateway.log").open("w+"))
@@ -231,23 +284,58 @@ class RestrictedAcp(unittest.TestCase):
                                          "routes": ["model"], "model": MODEL, "limit": 500000,
                                          "expires_at": expires.isoformat()}))
 
-    def test_dispatcher_gptel(self):
+    def run_niwa_gptel(self, file, case, **extra_env):
         home = self.directory / "home"
-        env = dict(os.environ, NIWA_TEST_GPTEL_BROKER=str(self.directory))
+        env = dict(os.environ, NIWA_TEST_GPTEL_BROKER=str(self.directory), **extra_env)
         settings = {"HOME": str(home), "XDG_RUNTIME_DIR": str(home / "runtime"),
                     **{f"XDG_{key}_HOME": str(home / key.lower())
                        for key in ("CACHE", "DATA", "CONFIG", "STATE")}}
         isolation = "(progn (setq load-prefer-newer t) " + "".join(f"(setenv {json.dumps(k)} {json.dumps(v)})"
                                          for k, v in settings.items()) + ")"
         result = subprocess.run(["eask", "emacs", "-Q", "--batch", "-L", ".", "--eval", isolation, "-l",
-                                 "test/test-niwa-dispatcher.el", "--eval",
-                                 "(ert-run-tests-batch-and-exit 'niwa-dispatcher-gptel-broker)"],
+                                 "test/" + file, "--eval",
+                                 f"(ert-run-tests-batch-and-exit '{case})"],
                                 cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
-        self.assertRegex(result.stderr, r"passed\s+1/1\s+niwa-dispatcher-gptel-broker\b",
+        self.assertRegex(result.stderr, rf"passed\s+1/1\s+{case}\b",
                          result.stdout + result.stderr)
         self.assertEqual(0, result.returncode)
+
+    def test_dispatcher_gptel(self):
+        self.run_niwa_gptel("test-niwa-dispatcher.el", "niwa-dispatcher-gptel-broker",
+                            NIWA_TEST_BROKER_RESPONSES="")
         self.assert_upstream()
         self.assertEqual(2, len(self.server.requests))
+
+    def test_dispatcher_gptel_responses(self):
+        self.run_niwa_gptel("test-niwa-dispatcher.el", "niwa-dispatcher-gptel-broker",
+                            NIWA_TEST_BROKER_RESPONSES="1")
+        self.assertEqual(2, len(self.server.requests))
+        for path, model, fields, _ in self.server.requests:
+            self.assertEqual("/v1/responses", path)
+            self.assertEqual("gpt-5.2", model)
+            headers = {k.lower(): v for k, v in fields.items()}
+            self.assertEqual("Bearer " + OPENAI_KEY, headers.get("authorization"))
+            self.assertNotIn("x-api-key", headers)
+            self.assertNotIn("x-niwa-run", headers)
+
+    def test_timed_gptel(self):
+        self.run_niwa_gptel("test-niwa-workspace-schedule.el", "niwa-workspace-schedule-timed-gptel-broker",
+                            NIWA_TEST_BROKER_HOST_CAP="")
+        self.assert_upstream()
+        self.assertEqual(1, len(self.server.requests))
+
+    def test_acp_spend_holds_timed_gptel(self):
+        reply, updates = self.start_adapter()(CAP_PROMPT)()
+        self.assertEqual("end_turn", reply.get("result", {}).get("stopReason"), reply)
+        self.assertIn(REPLY, json.dumps(updates))
+        spent = json.loads((self.directory / "grants-status" / "fixture.json").read_text())
+        self.assertGreaterEqual(spent["weighted_total"], 1000000)
+        self.grant.unlink()
+        before = list(self.server.requests)
+        self.run_niwa_gptel("test-niwa-workspace-schedule.el", "niwa-workspace-schedule-timed-gptel-broker",
+                            NIWA_TEST_BROKER_HOST_CAP="1")
+        self.assertEqual(before, self.server.requests)
+        self.assert_upstream()
 
     @staticmethod
     def stop(process):
@@ -534,6 +622,21 @@ class RestrictedAcp(unittest.TestCase):
             with http.client.HTTPResponse(sock) as response:
                 response.begin()
                 return response.status, response.read()
+
+    def test_dispatcher_gptel_child(self):
+        self.server.child_fixture = True
+        self.server.child_requests = 0
+        self.run_niwa_gptel("test-niwa-dispatcher.el", "niwa-dispatcher-gptel-broker-child")
+        self.assert_upstream()
+        self.assertEqual(1, self.server.child_requests)
+        requests = len(self.server.requests)
+        self.assertIn(requests, (3, 4))  # Agent, child, finish, and possibly WaitAgent.
+        status_path, = (self.directory / "grants-status").glob("*.json")
+        status = json.loads(status_path.read_text())
+        self.assertEqual(100, status["limit"])
+        self.assertEqual(requests, status["request_count"])
+        self.assertEqual(29 + (requests - 1) * 17, status["weighted_total"])
+        self.assertFalse(status["in_flight"])
 
 
 if __name__ == "__main__":

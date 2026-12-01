@@ -104,17 +104,21 @@ func socketRequest(c *http.Client, method, path, nonce, body string) (*http.Resp
 }
 
 func modelReply(t *testing.T, c *http.Client, nonce string) (int, string) {
+	return brokerReply(t, c, "/v1/messages", nonce, modelBody)
+}
+
+func brokerReply(t *testing.T, c *http.Client, path, nonce, body string) (int, string) {
 	t.Helper()
-	resp, err := socketRequest(c, "POST", "/v1/messages", nonce, modelBody)
+	resp, err := socketRequest(c, "POST", path, nonce, body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, string(body)
+	return resp.StatusCode, string(data)
 }
 
 func TestBrokerLiveGrantForwardsOnlyModelHeaders(t *testing.T) {
@@ -167,6 +171,110 @@ func readBrokerStatus(t *testing.T, inbox, allowance string) map[string]any {
 		t.Fatal(err)
 	}
 	return status
+}
+
+const (
+	fakeOpenAIKey  = "private-fake-openai-key"
+	responsesBody  = `{"model":"gpt-pinned","max_output_tokens":40,"store":false,"input":[{"role":"user","content":"hello"}]}`
+	responsesUsage = `{"input_tokens":100,"input_tokens_details":{"cached_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":106}`
+)
+
+func openAIKeyFixture(t *testing.T, c *brokerConfig, inbox string) {
+	t.Helper()
+	c.OpenAIKeyFile = filepath.Join(filepath.Dir(inbox), "openai-key")
+	if err := os.WriteFile(c.OpenAIKeyFile, []byte(fakeOpenAIKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func putResponsesGrant(t *testing.T, inbox, nonce, allowance string, limit int64) {
+	t.Helper()
+	path := grantPath(inbox, nonce)
+	if err := writeJSON(filepath.Dir(path), path, runGrant{Schema: 1, SessionID: "gptel", Allowance: allowance,
+		Routes: []string{"openai"}, Model: "gpt-pinned", Limit: limit, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrokerOpenAIJSONBillsWeightedUsage(t *testing.T) {
+	var calls atomic.Int32
+	const reply = `{"status":"completed","output":[],"usage":` + responsesUsage + `}`
+	c, inbox := brokerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != responsesBody || r.Method != "POST" || r.URL.RequestURI() != "/v1/responses" {
+			t.Errorf("unexpected provider request: %s %s %s (%v)", r.Method, r.URL, body, err)
+		}
+		if r.Header.Get("Authorization") != "Bearer "+fakeOpenAIKey || r.Header.Get("X-Api-Key") != "" ||
+			r.Header.Get("X-Niwa-Run") != "" || r.Header.Get("Anthropic-Version") != "" || r.Header.Get("X-Extra") != "" {
+			t.Error("provider received wrong headers")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, reply)
+	})
+	openAIKeyFixture(t, &c, inbox)
+	c.ModelKeyFile = ""
+	_, client := startTestBroker(t, c, inbox, time.Now)
+	putResponsesGrant(t, inbox, fakeNonce, "responses-run", 88)
+	if code, body := brokerReply(t, client, "/v1/responses", fakeNonce, responsesBody); code != 200 || body != reply {
+		t.Fatalf("OpenAI reply: %d %s", code, body)
+	}
+	if status := readBrokerStatus(t, inbox, "responses-run"); status["input_tokens"] != float64(80) ||
+		status["cache_read_input_tokens"] != float64(20) || status["cache_creation_input_tokens"] != float64(0) ||
+		status["output_tokens"] != float64(6) || status["weighted_total"] != float64(88) || status["state"] != "limit_reached" {
+		t.Fatalf("wrong weighted usage: %v", status)
+	}
+	if code, body := brokerReply(t, client, "/v1/responses", fakeNonce, responsesBody); code != 403 ||
+		!strings.Contains(body, `"type":"budget_exhausted"`) || calls.Load() != 1 {
+		t.Fatalf("exhausted grant: %d, %d upstream calls, %s", code, calls.Load(), body)
+	}
+}
+
+func TestBrokerOpenAIStreamSettlesBeforeTerminalAndSharesHostCap(t *testing.T) {
+	const delta = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	const terminal = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":" + responsesUsage + "}}\n\n"
+	release := make(chan struct{})
+	var calls atomic.Int32
+	c, inbox := brokerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if r.URL.Path == "/v1/messages" {
+			io.WriteString(w, modelStream)
+			return
+		}
+		io.WriteString(w, delta)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			io.WriteString(w, terminal)
+		case <-r.Context().Done():
+		}
+	})
+	openAIKeyFixture(t, &c, inbox)
+	c.HostCapTokens = 1500
+	_, client := startTestBroker(t, c, inbox, time.Now)
+	putResponsesGrant(t, inbox, fakeNonce, "responses-run", 200)
+	putGrant(t, inbox, "acp", "acp-run", 200, time.Now().Add(time.Hour))
+	resp, err := socketRequest(client, "POST", "/v1/responses", fakeNonce, `{"stream":true,`+responsesBody[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	buf := make([]byte, len(delta))
+	if _, err := io.ReadFull(resp.Body, buf); err != nil || resp.StatusCode != 200 || string(buf) != delta {
+		t.Fatalf("initial stream frame: %d %q %v", resp.StatusCode, buf, err)
+	}
+	close(release)
+	buf = make([]byte, len(terminal))
+	if _, err := io.ReadFull(resp.Body, buf); err != nil || string(buf) != terminal {
+		t.Fatalf("terminal stream frame: %q %v", buf, err)
+	}
+	if status := readBrokerStatus(t, inbox, "responses-run"); status["weighted_total"] != float64(88) || status["in_flight"] != false {
+		t.Fatalf("terminal reached client before settlement: %v", status)
+	}
+	if code, body := modelReply(t, client, "acp"); code != 403 || !strings.Contains(body, `"type":"host_cap_reached"`) || calls.Load() != 1 {
+		t.Fatalf("ACP did not see gptel spend: %d, %d upstream calls, %s", code, calls.Load(), body)
+	}
 }
 
 func TestBrokerAccountsCumulativeUsageAndCapsGrant(t *testing.T) {

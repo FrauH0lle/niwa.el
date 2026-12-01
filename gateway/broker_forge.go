@@ -116,12 +116,12 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		if err != nil {
 			return nil, nil, err
 		}
-		if pat == b.key || strings.Contains(c.Socket, pat) || strings.Contains(b.config.Socket, pat) ||
+		if b.isModelKey(pat) || strings.Contains(c.Socket, pat) || strings.Contains(b.config.Socket, pat) ||
 			strings.IndexFunc(pat, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
 			return nil, nil, errors.New("invalid or shared broker credential material")
 		}
 	}
-	if strings.Contains(c.Socket, b.key) {
+	if b.containsModelKey([]byte(c.Socket)) {
 		return nil, nil, errors.New("invalid or shared broker credential material")
 	}
 	f := &forgeBroker{broker: b, pat: pat, client: *b.client, api: api, git: git,
@@ -330,7 +330,7 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *forgeBroker) operationContent(o forgeOperation) ([]byte, bool) {
 	content, _ := json.Marshal(o)
 	return content, len(content) <= forgeLimit && (f.pat == "" || !bytes.Contains(content, jsonStringContents(f.pat))) &&
-		!bytes.Contains(content, jsonStringContents(f.broker.key))
+		!f.broker.containsModelKey(content)
 }
 
 func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal string) {

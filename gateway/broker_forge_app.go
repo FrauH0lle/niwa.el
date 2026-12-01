@@ -37,7 +37,7 @@ func loadForgeApp(c *forgeConfig, b *broker, shared []string) (*forgeApp, error)
 	if err != nil {
 		return nil, err
 	}
-	if secret == b.key {
+	if b.isModelKey(secret) {
 		return nil, errors.New("invalid or shared broker credential material")
 	}
 	invalid := errors.New("GitHub App key must be an RSA private key PEM of at least 2048 bits")

@@ -157,6 +157,9 @@ To enable the model route, add a `broker` object to the gateway config:
 
 Use a scoped Anthropic API key, separate from the GitHub token. The key file
 must be in the gateway's private credential volume, mode `0600` or stricter.
+For OpenAI Responses, set `openai_key_file` to a separate private OpenAI API
+key. Configure either or both key files; the two providers share one socket
+and host cap.
 Run the gateway in a container or as a separate user to keep the key out of
 the Emacs user's reach. `isolation` declares `container`, `separate_user`, or
 `same_user`; it is not an isolation test. `same_user` does not protect the key
@@ -197,18 +200,25 @@ first; it does not reset the root run's accounting. Niwa displays the gateway's
 last observed weighted spend and effective limit in the root session status.
 
 [`inbox/gateway.json`](testdata/contract/heartbeat-broker-v1.json) reports
-`broker.socket`, `broker.isolation`, and
-`broker.routes.model.{up,key_configured}` when enabled. The broker accepts only
-`POST /v1/messages` (including the CLI's literal `?beta=true` form) with a 32 MiB
-body limit. It passes `Anthropic-Version` and `Anthropic-Beta`, uses the gateway
-key instead of the caller's authorization, and never follows redirects. Only
-inline model input and client-defined tools are admitted; remote content
-references, provider-hosted tools and MCP servers are not part of this route.
+`broker.socket`, `broker.isolation`, and `broker.routes` with `up` and
+`key_configured` for each configured route. Both accept POST only, with a 32 MiB
+body limit. They use gateway credentials instead of client authorization and
+never follow redirects.
+
+| Route (heartbeat and grant) | Path | Provider contract |
+| --- | --- | --- |
+| `model` | `/v1/messages` (also literal `?beta=true`) | `max_tokens`; forwards `Anthropic-Version` and `Anthropic-Beta` |
+| `openai` | `/v1/responses` | `max_output_tokens`, `store: false`; gateway Bearer key |
+
+Only inline input and client-defined tools are admitted. The OpenAI route
+accepts text and inline images, not files, remote content references, saved
+response IDs, provider-hosted tools or MCP servers.
 
 [`model-grant-v1.json`](testdata/contract/model-grant-v1.json) describes a grant
 file named `<lowercase SHA-256 of X-Niwa-Run>.json`. `session_id` identifies the
 adapter's session, `allowance` identifies its root run, and `run_key` is for
-display only. `model` and `limit` are required for `routes` containing `model`.
+display only. Both model routes require `model` and `limit`, and only accept
+grants that name the requested route in `routes`.
 Deleting a grant prevents the next request, but does not stop a stream already
 admitted. Children and replacement grants on the same allowance share one
 budget. The broker holds at most four requests across all allowances, including
@@ -219,8 +229,10 @@ without spending.
 
 [`model-status-v1.json`](testdata/contract/model-status-v1.json) describes
 `grants-status/<allowance>.json`. The gateway records admission before sending
-the request, and settles usage before emitting the final message event.
-Input and output each weigh 1, cache creation 1.25, and cache reads 0.1. A run
+the request, and settles usage before returning a JSON response or sending the
+terminal stream event. Input and output each weigh 1, cache creation 1.25, and
+cache reads 0.1. OpenAI cached tokens are subtracted from input and billed as
+cache reads; reasoning is already included in output. A run
 at its limit stops on the next request. An interrupted or unaccounted request
 holds the allowance as `usage_unknown`. Spending refusals return `403` with
 error type `budget_exhausted`, `usage_unknown`, `host_cap_reached` or
@@ -229,8 +241,9 @@ detailed status but keeps a private retirement marker. A new grant for that
 allowance cannot reopen its budget.
 
 The host cap uses confirmed usage over a rolling 24-hour window plus durable
-admission reservations. The broker estimates inline input pessimistically from
-body size and reserves `max_tokens` for output; unaccounted requests keep their
+admission reservations shared by both providers. The broker estimates inline
+input from body size and reserves `max_tokens` or `max_output_tokens` for output;
+unaccounted requests keep their
 reservation through the window, including after a crash. This is a token cap,
 not an exact provider bill: the input estimate is not a provider-guaranteed
 bound. Set the provider-side spend limit as a backstop. Keep
@@ -240,8 +253,9 @@ bound. Set the provider-side spend limit as a backstop. Keep
 For hermetic tests only, start `niwa-gateway -config PATH -test-mode` with
 `broker.test_upstream` set to a loopback HTTP origin with an explicit port.
 The executable skips GitHub polling in this mode and refuses a configured
-broker without the fake upstream. Without `-test-mode` the override is refused
-and the model upstream is fixed to `https://api.anthropic.com`.
+broker without the fake upstream. The fake origin handles both paths if both
+routes are configured. Outside `-test-mode` the origins are fixed to
+`https://api.anthropic.com` and `https://api.openai.com`.
 
 ## Owner devices
 

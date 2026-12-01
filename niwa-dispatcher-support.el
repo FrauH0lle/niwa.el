@@ -121,10 +121,12 @@ This does not enable unattended execution or replace its restriction checks."
       (user-error "Preset %s admits %s without a read-policy mapping; choose a covered preset"
                   preset name))))
 
-(defun niwa-dispatcher-require-timed-gptel-support (workdir preset)
-  "Require isolation in WORKDIR and a covered PRESET, without changing backend."
+(defun niwa-dispatcher-require-timed-gptel-support (workdir preset backend)
+  "Require isolation in WORKDIR, a covered PRESET and a supported BACKEND."
   (niwa-dispatcher--require-isolation workdir)
-  (niwa-dispatcher--require-covered-preset preset nil))
+  (niwa-dispatcher--require-covered-preset preset nil)
+  (unless (niwa-gptel-broker-oauth-p backend)
+    (niwa-gptel-broker-require-backend backend)))
 
 ;;;###autoload
 (defun niwa-dispatcher-require-acp-support (workdir preset model &optional schedule)

@@ -50,11 +50,15 @@
 (declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
 (declare-function niwa-dispatcher-require-timed-gptel-support "niwa-dispatcher-support"
-                  (workdir preset))
+                  (workdir preset backend))
 (autoload 'niwa-dispatcher-require-timed-gptel-support "niwa-dispatcher-support")
 (declare-function niwa-dispatcher-require-acp-support "niwa-dispatcher-support"
                   (workdir preset model &optional schedule))
 (autoload 'niwa-dispatcher-require-acp-support "niwa-dispatcher-support")
+
+;; `niwa-gptel-broker'
+(declare-function niwa-gptel-broker-oauth-p "niwa-gptel-broker" (backend))
+(autoload 'niwa-gptel-broker-oauth-p "niwa-gptel-broker")
 
 ;; `niwa-claude-code-self-test'
 (declare-function niwa-claude-code-self-test-never-passed-p "niwa-claude-code-self-test" ())
@@ -731,7 +735,7 @@ The returned provider carries `:legacy-acp' only for the legacy exception."
          (preset (plist-get schedule :preset)))
     (cond
      ((not (niwa-engine-external-p backend))
-      (niwa-dispatcher-require-timed-gptel-support workdir preset)
+      (niwa-dispatcher-require-timed-gptel-support workdir preset backend)
       provider)
      ((and (not card) (niwa-workspace-schedule-legacy-acp-p schedule))
       (plist-put provider :legacy-acp t))
@@ -1264,7 +1268,9 @@ record, `setup-error' on failure."
                           (append (list :workspace root :schedule-id (plist-get run :schedule-id)
                                         :scheduled-at (plist-get run :scheduled-at)
                                         :session-id (plist-get run :session-id))
-                                  (when timed-acp (list :timed-acp t)))
+                                  (when timed-acp (list :timed-acp t))
+                                  (when (niwa-gptel-broker-oauth-p (plist-get provider :backend))
+                                    (list :timed-oauth t)))
                           niwa-workspace-schedule--run-active t)
               (niwa--submit-generated-turn
                (niwa-workspace-schedule--prompt schedule run)

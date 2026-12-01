@@ -148,8 +148,10 @@ func openGateway(path string, makeSource func(string) source, now func() time.Ti
 		if err != nil {
 			return nil, err
 		}
-		g.credentials = append(g.credentials, jsonStringContents(g.broker.key))
-		sharedToken := g.broker.key == token
+		for _, key := range g.broker.keys {
+			g.credentials = append(g.credentials, jsonStringContents(key))
+		}
+		sharedToken := g.broker.isModelKey(token)
 		if g.broker.forge != nil {
 			pat := g.broker.forge.pat
 			g.credentials = append(g.credentials, jsonStringContents(pat))
