@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "python3 .niwa/hooks/policy.py generated-file-guard",
-            "timeout": 5,
+            "timeout": 30,
             "failClosed": true,
             "description": "Block edits to generated runtime artifacts"
           }
