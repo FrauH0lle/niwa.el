@@ -39,6 +39,9 @@
 (defconst niwa-dispatcher--github-dependabot-id "49699333"
   "Stable GitHub account ID of Dependabot.")
 
+(defconst niwa-dispatcher--entry-byte-limit (* 512 1024)
+  "Maximum encoded size of a schema-1 inbox entry.")
+
 (defconst niwa-dispatcher--utc-pattern
   (rx bos (group (= 4 digit) "-" (= 2 digit) "-" (= 2 digit)
                  "T" (= 2 digit) ":" (= 2 digit) ":" (= 2 digit))
@@ -174,12 +177,15 @@ key when adding a cause after a thread has ended and become active again."
                              (let ((print-length nil) (print-level nil) (print-circle nil))
                                (prin1-to-string record)))
              for verify = (when bytes (list :op 'verify :path path :content bytes))
-             for operations = (cond
-                               ((equal bytes content) (and verify (list verify)))
-                               ((not content) (list verify (list :op 'delete-file :path path)))
-                               (t (append (and verify (list verify))
-                                          (list (list :op (if bytes 'write 'create)
-                                                      :path path :content content)))))
+             ;; A replay may see the rename of a write whose sync failed.
+             for operations = (append (and verify (list verify))
+                                      (unless (equal bytes content)
+                                        (list (if content
+                                                  (list :op (if bytes 'write 'create)
+                                                        :path path :content content)
+                                                (list :op 'delete-file :path path))))
+                                      (when content
+                                        (list (list :op 'sync-file-and-directories :path path))))
              for results = (when operations (niwa-session-control-fs-run-program operations directory))
              for failure = (cl-find-if-not (lambda (r) (eq (plist-get r :status) 'ok)) results)
              unless failure return record
@@ -203,13 +209,37 @@ key when adding a cause after a thread has ended and become active again."
                   (niwa-dispatcher--utc-nanoseconds (gethash "committed_through" heartbeat)))))))
       ((file-error json-error) nil))))
 
+(defun niwa-dispatcher--entry-within-limits-p (entry)
+  "Return non-nil if ENTRY meets the producer's schema-1 inner limits."
+  (let* ((snapshot (gethash "snapshot" entry))
+         (context (gethash "context" entry))
+         (jobs (and (hash-table-p snapshot) (gethash "failing_jobs" snapshot)))
+         (lists (list (gethash "kinds" entry) (gethash "mentions" entry) jobs
+                      (and (hash-table-p snapshot) (gethash "truncated" snapshot))
+                      (and (hash-table-p context) (gethash "pending_checks" context)))))
+    (and (cl-every (lambda (items)
+                     (or (memq items '(nil :null))
+                         (and (vectorp items) (<= (length items) 128)
+                              (cl-every #'stringp items))))
+                   lists)
+         (or (null snapshot)
+             (and (hash-table-p snapshot)
+                  (let ((text (mapcar (lambda (key) (gethash key snapshot ""))
+                                      '("state" "head_sha" "base_ref" "ci_conclusion" "merge_base"
+                                        "merge_base_ci" "parent" "title" "body" "comment_body"))))
+                    (when (vectorp jobs) (setq text (append text jobs nil)))
+                    (and (cl-every #'stringp text)
+                         (<= (cl-loop for value in text
+                                      sum (string-bytes (encode-coding-string value 'utf-8-unix)))
+                             (* 64 1024)))))))))
+
 (defun niwa-dispatcher--read-entry (path)
   "Read a schema-1 gateway entry at PATH, or return nil for invalid input."
   (when (and (not (file-symlink-p path)) (file-regular-p path))
     (with-temp-buffer
       (set-buffer-multibyte nil)
-      (insert-file-contents-literally path nil 0 (1+ (* 1024 1024)))
-      (when (<= (buffer-size) (* 1024 1024))
+      (insert-file-contents-literally path nil 0 (1+ niwa-dispatcher--entry-byte-limit))
+      (when (<= (buffer-size) niwa-dispatcher--entry-byte-limit)
         (let* ((entry (condition-case nil
                           (json-parse-buffer)
                         (json-error nil)))
@@ -222,7 +252,7 @@ key when adding a cause after a thread has ended and become active again."
                      (not (equal "" (gethash "thread" entry)))
                      (niwa-dispatcher--utc-nanoseconds at)
                      (vectorp (gethash "kinds" entry))
-                     (cl-every #'stringp (gethash "kinds" entry)))
+                     (niwa-dispatcher--entry-within-limits-p entry))
             entry))))))
 
 (defun niwa-dispatcher-match-entry (entry assignments)
@@ -575,8 +605,10 @@ as ASSIGNMENTS."
                             (niwa-dispatcher--store-entry entry assignments)
                             (delete-file claim))
                         (niwa-dispatcher--reject claim inbox)))
-                  (error (message "Niwa dispatcher: inbox entry left for retry (%s)"
-                                  (car err)))))))
+                  (error (niwa-diagnostic-message
+                          'global "Dispatcher claim %S left for retry (%s); check the inbox, record store or schedule inventory if it persists"
+                          (replace-regexp-in-string "[[:cntrl:]]" "?" (file-name-base path))
+                          (car err)))))))
           ;; Check new before cur: an overlapping scanner can move a file only that way.
           (when (and (file-directory-p new)
                      (null (directory-files new nil "\\.json\\'" t))

@@ -211,13 +211,13 @@ before the operation ran."
    "    read)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
    "      test -e \"$leaf\" || exit 77\n"
+   "      test -f \"$leaf\" || exit 68\n"
    "      if test -n \"$payload\"; then\n"
    "        limit=$payload\n"
    "        [[ \"$limit\" =~ ^[0-9]+$ ]] || exit 67\n"
-   "        test -f \"$leaf\" || exit 68\n"
-   "        dd if=\"$leaf\" iflag=nofollow,count_bytes,nonblock count=\"$limit\" status=none | base64 -w0 || exit 67\n"
+   "        (set -o pipefail; dd if=\"$leaf\" iflag=nofollow,count_bytes,nonblock count=\"$limit\" status=none | base64 -w0) || exit 67\n"
    "      else\n"
-   "        dd if=\"$leaf\" iflag=nofollow status=none | base64 -w0 || exit 67\n"
+   "        (set -o pipefail; dd if=\"$leaf\" iflag=nofollow,nonblock status=none | base64 -w0) || exit 67\n"
    "      fi\n"
    "      ;;\n"
    "    verify)\n"
@@ -335,6 +335,13 @@ before the operation ran."
    "        exit 73\n"
    "      fi\n"
    "      exit 75\n"
+   "      ;;\n"
+   "    sync-file-and-directories)\n"
+   "      test ! -L \"$leaf\" && test -f \"$leaf\" || exit 69\n"
+   "      exec 8<\"$leaf\" || exit 67\n"
+   "      test \"$(readlink /proc/self/fd/8)\" = \"${parent%/}/$leaf\" || exit 70\n"
+   ;; A new record directory's own name also has to survive a crash.
+   "      sync -- /proc/self/fd/8 . .. || exit 67\n"
    "      ;;\n"
    "    mkdir)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
@@ -778,6 +785,7 @@ parent must not turn into a `Setting current directory' failure."
     (create . "create")
     (create-staged . "create-staged")
     (write-staged . "write-staged")
+    (sync-file-and-directories . "sync-file-and-directories")
     (make-directory . "mkdir")
     (directory-mode . "directory-mode")
     (path-exists-p . "probe")

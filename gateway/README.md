@@ -104,8 +104,10 @@ After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's
 absolute inbox path with Customize or `setopt`. One Niwa host consumes the
 inbox, recovering `cur/` on startup and polling every 30 seconds, even with no
 schedules. It claims `new/` entries into `cur/` and removes the claimed copy only
-after a locked record commit (or a verified replay). Invalid or unsupported
-files go to `rejected/`; a failed record write leaves the claim for retry.
+after syncing the record and its directory under the store lock, even on a
+verified replay. Unsupported, invalid or over-limit files go to `rejected/`.
+An incomplete schedule inventory or failed record commit leaves the claim for
+the next poll; repair malformed or unreadable schedule files before retrying.
 Records live in the private `dispatcher/` directory beside the inbox. Intake
 matches indexed standing assignments and records waiting, context-only and
 unassigned entries; it does not start runs. Set the option to nil to stop polling.

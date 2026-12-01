@@ -168,8 +168,12 @@ Ids name store directories, so nothing else may reach a store path."
     (prin1-to-string value)))
 
 (defun niwa-workspace-schedule--parse (bytes)
-  "Return the value BYTES print, or nil when they do not read."
-  (ignore-errors (car (read-from-string bytes))))
+  "Return the single value BYTES print, or nil for malformed data."
+  (let ((read-circle nil))
+    (ignore-errors
+      (pcase-let ((`(,value . ,end) (read-from-string bytes)))
+        (when (string-match-p "\\`[ \t\r\n]*\\'" (substring bytes end))
+          value)))))
 
 (defun niwa-workspace-schedule--read (path)
   "Return (VALUE . BYTES) of store file PATH, or nil when it is absent."
@@ -333,17 +337,21 @@ Statuses and keys added by other modules are allowed."
        (let ((session-id (plist-get run :session-id)))
          (or (null session-id) (stringp session-id)))))
 
-(defun niwa-workspace-schedule-list (workspace)
-  "Return WORKSPACE's workspace schedules, oldest first."
+(defun niwa-workspace-schedule-list (workspace &optional strict)
+  "Return WORKSPACE's workspace schedules, oldest first.
+With STRICT, signal on malformed schedules rather than omitting them."
   (let (schedules)
     (dolist (directory (niwa-session-control-fs-list-directory
                         (niwa-workspace-schedule--path workspace)
                         "\\`s-[0-9a-f]\\{6\\}\\'"))
-      (when-let* ((entry (car (niwa-workspace-schedule--read
-                               (file-name-concat directory "schedule.eld"))))
-                  ((niwa-workspace-schedule-entry-p entry))
-                  ((equal (plist-get entry :id) (file-name-nondirectory directory))))
-        (push entry schedules)))
+      (when-let* ((path (file-name-concat directory "schedule.eld"))
+                  (stored (niwa-workspace-schedule--read path)))
+        (let ((entry (car stored)))
+          (cond
+           ((and (niwa-workspace-schedule-entry-p entry)
+                 (equal (plist-get entry :id) (file-name-nondirectory directory)))
+            (push entry schedules))
+           (strict (error "Invalid workspace schedule: %s" path))))))
     (sort schedules (lambda (a b) (< (plist-get a :created-at) (plist-get b :created-at))))))
 
 (defun niwa-workspace-schedule-get (workspace id)
@@ -621,6 +629,16 @@ active or paused schedules."
       (make-directory (file-name-directory file) t)
       (with-temp-file file (prin1 root (current-buffer))))))
 
+(defun niwa-workspace-schedule--read-index-root (file)
+  "Return the root from index FILE, nil only when absent; signal for damage."
+  (when-let* ((stored (niwa-workspace-schedule--read file)))
+    (let ((root (car stored)))
+      (unless (and (stringp root) (file-name-absolute-p root)
+                   (equal root (niwa-schedule--directory-key root))
+                   (equal (file-name-nondirectory file) (concat (md5 root) ".eld")))
+        (error "Invalid workspace schedule index: %s" file))
+      root)))
+
 (defun niwa-workspace-schedule-event-assignments ()
   "Return eligible event mandates indexed on this host, keyed by (ROOT . ID).
 Include paused assignments, but not expired ones.  Signal on a failed store
@@ -628,14 +646,12 @@ read rather than treating an unknown workspace as having no assignments."
   (let ((now (niwa-schedule-now)) (inhibit-interaction t) assignments)
     (dolist (file (niwa-session-control-fs-list-directory
                    (niwa-schedule-workspace-index-directory) "\\.eld\\'"))
-      (when-let* ((root (car (niwa-workspace-schedule--read file)))
-                  ((and (stringp root) (file-name-absolute-p root)))
-                  ((equal (file-name-nondirectory file) (concat (md5 root) ".eld")))
+      (when-let* ((root (niwa-workspace-schedule--read-index-root file))
                   ((not (niwa-schedule--absent-p root))))
         (let ((workspace (niwa-workspace-schedule-workspace root)))
           (unless (equal root (niwa-workspace-schedule--root workspace))
             (error "Indexed workspace no longer resolves to its original root"))
-          (dolist (entry (niwa-workspace-schedule-list workspace))
+          (dolist (entry (niwa-workspace-schedule-list workspace t))
             (let ((mandate (plist-get entry :event))
                   (expiry (plist-get entry :expires-at)))
               (when (and mandate (niwa-workspace-schedule--holds-slot-p entry)
@@ -667,13 +683,14 @@ read rather than treating an unknown workspace as having no assignments."
       (when (niwa-workspace-schedule--holds-slot-p entry) (plist-get entry :expires-at))
     (when (eq 'active (plist-get entry :status)) (plist-get entry :due))))
 
-(defun niwa-workspace-schedule--refresh (workspace)
+(defun niwa-workspace-schedule--refresh (workspace &optional strict)
   "Arm WORKSPACE's earliest run or event expiry and index the workspace.
+With STRICT, signal instead of overlooking malformed schedules.
 Return (TIMER-TIME . INDEXED).  Only startup restore
 removes index entries: two Emacs instances sharing `niwa-user-dir' could
 otherwise drop each other's entry."
   (let* ((root (niwa-workspace-schedule--root workspace))
-         (jobs (niwa-workspace-schedule-list workspace))
+         (jobs (niwa-workspace-schedule-list workspace strict))
          (timed (seq-filter (lambda (job) (and (eq 'active (plist-get job :status))
                                                (not (plist-get job :event)))) jobs))
          (times (delq nil (mapcar #'niwa-workspace-schedule--wake-at jobs)))
@@ -709,7 +726,7 @@ otherwise drop each other's entry."
   "Reconcile WORKSPACE's runs and timer in the current time zone.
 Return non-nil if still indexed."
   (let ((now (niwa-schedule-now)) pending)
-    (dolist (job (niwa-workspace-schedule-list workspace))
+    (dolist (job (niwa-workspace-schedule-list workspace t))
       (let ((id (plist-get job :id)))
         (dolist (run (niwa-workspace-schedule-runs workspace id))
           (unless (or (plist-get run :outcome)
@@ -734,7 +751,7 @@ Return non-nil if still indexed."
                  current)
                nil t)
             (niwa-workspace-schedule-missing nil)))))
-    (or (cdr (niwa-workspace-schedule--refresh workspace))
+    (or (cdr (niwa-workspace-schedule--refresh workspace t))
         (when pending
           (niwa-workspace-schedule--index (niwa-workspace-schedule--root workspace))
           t))))
@@ -756,9 +773,8 @@ and a re-read that signals puts the entry back before the error propagates."
 (defun niwa-workspace-schedule-restore ()
   "Schedule the active workspace schedules of every indexed workspace.
 Run at startup.  A missing index is empty.  Only entries proven stale are
-removed: malformed ones, and those whose workspace is provably gone or whose
-readable store holds no active schedule.  An entry that cannot be read now
-is kept."
+removed: those whose workspace is provably gone or whose readable store holds
+no active schedule.  Leave malformed or unreadable entries for repair."
   (let ((inhibit-interaction t))
     (dolist (file (condition-case nil
                       (directory-files (niwa-schedule-workspace-index-directory) t "\\.eld\\'")
@@ -766,18 +782,17 @@ is kept."
       (let (root)
         (condition-case err
             (progn
-              ;; An unreadable entry file signals here and is kept.
-              (setq root (with-temp-buffer
-                           (insert-file-contents file)
-                           (ignore-errors (read (current-buffer)))))
+              (setq root (niwa-workspace-schedule--read-index-root file))
               (cond
-               ((not (stringp root)) (delete-file file))
+               ((null root) nil)
                ((niwa-schedule--absent-p root)
                 (delete-file file)
                 (niwa-schedule--publish-pending (directory-file-name root) nil nil nil))
                ((not (file-accessible-directory-p root))
                 (error "%s is not reachable" root))
                (t (let ((workspace (niwa-workspace-schedule-workspace root)))
+                    (unless (equal root (niwa-workspace-schedule--root workspace))
+                      (error "Indexed workspace no longer resolves to its original root"))
                     (unless (niwa-workspace-schedule--restore-workspace workspace)
                       (niwa-workspace-schedule--prune workspace file))))))
           (error

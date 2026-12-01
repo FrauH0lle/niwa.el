@@ -692,8 +692,9 @@ sessions, as an Emacs restart would."
   (niwa-workspace-schedule-test--with-workspace
     (let* ((schedule (niwa-workspace-schedule-test--create workspace :when "30m"))
            (index (niwa-schedule-workspace-index-directory))
-           (gone (file-name-concat index "gone.eld")))
-      (with-temp-file gone (prin1 (file-name-concat root "missing") (current-buffer)))
+           (missing (file-name-concat root "missing"))
+           (gone (niwa-workspace-schedule--index-file missing)))
+      (with-temp-file gone (prin1 missing (current-buffer)))
       (restart)
       (should-not niwa-schedule--timer)
       (niwa-schedule-restore)
