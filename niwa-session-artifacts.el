@@ -196,6 +196,7 @@
 (declare-function niwa-session-publication-prune-committed "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
 (declare-function niwa-session-publication-retry-pending "niwa-session-publication" (session))
+(declare-function niwa-session-publication-recovering-p "niwa-session-publication" (session))
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (declare-function niwa-session-publication-uncommitted-artifact "niwa-session-publication" (session logical))
 (autoload 'niwa-session-publication-committed-p
@@ -1011,13 +1012,16 @@ Signal when a remote TARGET is not ready."
       (niwa-execution-target-refresh-incarnation target))))
 
 (defun niwa-session-artifacts-target-incarnation-unchanged-p (session)
-  "Return non-nil when SESSION's execution target is its bound incarnation.
+  "Return non-nil when SESSION's execution target is its acknowledged incarnation.
 Probe as the mutation fence does, without fencing or publishing a
-replacement, so automatic recovery never replays work onto a replaced target."
+replacement, so recovery never replays work onto a replaced target.  The
+fingerprint must predate the probe: without one, the probe adopts whatever
+target answers and proves nothing."
   (let ((target (niwa-session-execution-target session)))
     (or (null target)
-        (progn (niwa-session-artifacts--probe-target-incarnation target)
-               (not (niwa-execution-target-incarnation-changed-p target))))))
+        (and (niwa-execution-target-incarnation target)
+             (progn (niwa-session-artifacts--probe-target-incarnation target)
+                    (not (niwa-execution-target-incarnation-changed-p target)))))))
 
 (defun niwa-session-artifacts-check-target-incarnation
     (session buffer)
@@ -1099,7 +1103,8 @@ the new directory when SESSION was moved, nil otherwise."
 
 A session whose working directory vanished first moves to its workspace root.
 Pending critical publication blocks every session unless its automatic
-retry, `niwa-session-publication-retry-pending', commits it.  A portable session
+retry, `niwa-session-publication-retry-pending', commits it, and so does a
+recovery still draining that publication.  A portable session
 also materializes its directory when necessary and must own its live lease.
 Every execution target is incarnation-fenced before mutation.  Shallow
 materialization uses SESSION's root buffer, or its durable audit parent's."
@@ -1121,9 +1126,11 @@ materialization uses SESSION's root buffer, or its durable audit parent's."
       (when (and target
                  (niwa-session-codec-portable-authority-p session))
         (niwa-session-recovery-refresh session)))
-    (when (and (niwa-session-pending-publication session)
-               (progn (require 'niwa-session-publication)
-                      (not (niwa-session-publication-retry-pending session))))
+    (require 'niwa-session-publication)
+    ;; A running recovery cleared the pending record before draining it.
+    (when (or (niwa-session-publication-recovering-p session)
+              (and (niwa-session-pending-publication session)
+                   (not (niwa-session-publication-retry-pending session))))
       (signal 'niwa-session-publication-pending nil))
     (let* ((target (niwa-session-execution-target session))
            (portable-p

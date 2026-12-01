@@ -53,6 +53,14 @@
    (niwa-session-execution-target session))
    t niwa-session-durability--disclosed-targets))
 
+(defun test-niwa-session-durability--acknowledge-observed-incarnation (session)
+  "Acknowledge the incarnation SESSION's mock target really reports.
+Publication retry requires it; the fixture's placeholder never matches."
+  (let ((target (niwa-session-execution-target session)))
+    (setf (niwa-execution-target-incarnation target) nil)
+    (niwa-session-artifacts--probe-target-incarnation target)
+    (should (niwa-execution-target-incarnation target))))
+
 (niwa-deftest niwa-session-transfer--directory
   (:doc "treats a concurrent creator as success only when it made a directory")
   (let* ((root (make-temp-file "niwa-transfer-directory-" t))
@@ -3776,6 +3784,7 @@ holder identity is recorded by an owner lease acquired before the call."
           (setf (niwa-session-save-path session) session-dir)
           (should (niwa-session-persistence-lock-acquire
                    session-dir "*publisher*" session))
+          (test-niwa-session-durability--acknowledge-observed-incarnation session)
           (niwa-test--with-captured-diagnostics nil
             (should-error
              (niwa-session-publication-publish
@@ -4191,10 +4200,14 @@ holder identity is recorded by an owner lease acquired before the call."
     (make-directory session-dir-local t)
     (unwind-protect
         (niwa-test--with-local-shell-tramp (list host)
+          ;; Created where the mock method exists, so its target is supported.
+          (setq session
+                (test-niwa-session-durability--remote-session host local-root))
           (test-niwa-session-durability--accept-storage session)
           (setf (niwa-session-save-path session) session-dir)
           (should (niwa-session-durability-lease-acquire
                    session-dir "*diagnostic*" session))
+          (test-niwa-session-durability--acknowledge-observed-incarnation session)
           (cl-letf
               (((symbol-function 'niwa-session-control-fs-run-program)
                 (lambda (operations &rest args)

@@ -16,6 +16,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-session-publication)
 (require 'niwa-transport)
+(require 'niwa-utilities)
 (require 'niwa-session-publication-test-helpers
          (file-name-concat (file-name-directory
                             (or load-file-name buffer-file-name))
@@ -2384,18 +2385,36 @@ read the target clock again; assert the head outcome."
   :doc "a replaced target incarnation never receives the retained batch"
   (test-niwa-publication-async--fixture
    (lambda (session buffer)
-     (let ((head (plist-get (niwa-session-publication session) :head))
-           (retries 0))
+     (let ((head (plist-get (niwa-session-publication session) :head)))
        (should (niwa-session-execution-target session))
        (test-niwa-publication-async--pending session buffer)
        ;; The lease stays valid and owned; only the host identity changed.
        (cl-letf (((symbol-function 'niwa-execution-target--local-incarnation)
-                  (lambda () "replacement-incarnation"))
-                 ((symbol-function 'niwa-session-publication-retry)
-                  (lambda (&rest _) (cl-incf retries))))
+                  (lambda () "replacement-incarnation")))
+         (should-not (niwa-session-publication-retry-pending session))
+         ;; An explicit retry meets the same proof at the shared boundary.
+         (should-error (niwa-session-publication-retry session) :type 'user-error)
+         (should (niwa-session-durability-lease-owned-p session))
+         (should (niwa-session-pending-publication session))
+         (should (equal head (plist-get (niwa-session-publication-read
+                                         (niwa-session-save-path session))
+                                        :head)))
+         ;; Recovery onto the replacement is a distinct, deliberate request.
+         (niwa-session-publication-retry session t))
+       (should-not (niwa-session-pending-publication session))
+       (should (niwa-session-artifacts-artifact-present-p
+                session "segment-9.chat.org" t)))))
+  :doc "without an acknowledged incarnation the probe's own answer proves nothing"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((head (plist-get (niwa-session-publication session) :head)))
+       (test-niwa-publication-async--pending session buffer)
+       (setf (niwa-execution-target-incarnation
+              (niwa-session-execution-target session))
+             nil)
+       (cl-letf (((symbol-function 'niwa-execution-target--local-incarnation)
+                  (lambda () "replacement-incarnation")))
          (should-not (niwa-session-publication-retry-pending session)))
-       (should (niwa-session-durability-lease-owned-p session))
-       (should (= 0 retries))
        (should (niwa-session-pending-publication session))
        (should (equal head (plist-get (niwa-session-publication-read
                                        (niwa-session-save-path session))
@@ -2443,33 +2462,114 @@ read the target clock again; assert the head outcome."
                              (quit (car err))))))
        (should (= 1 quits))
        (should (plist-get (niwa-session-pending-publication session) :batches))
-       (should (plist-get (niwa-session-pending-publication session) :uncertain))
        (should (niwa-session-artifacts-assert-mutation-authority session buffer))
        (should-not (niwa-session-pending-publication session))
        (should (niwa-session-artifacts-artifact-present-p
                 session "segment-9.chat.org" t)))))
-  :doc "a quit after the head landed is reconciled, not replayed"
+  :doc "a quit after the head landed is adopted by the next retry, not republished"
   (test-niwa-publication-async--fixture
    (lambda (session buffer)
      (let ((commit (symbol-function 'niwa-session-durability-commit-publication-head))
-           (retry (symbol-function 'niwa-session-publication-retry))
-           (retries 0) landed)
+           (commits 0) landed)
+       (test-niwa-publication-async--pending session buffer)
+       (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head)
+                  (lambda (session head)
+                    (prog1 (funcall commit session head)
+                      (setq landed head)
+                      (signal 'quit nil)))))
+         (condition-case nil (niwa-session-publication-retry session) (quit nil)))
+       (should landed)
+       (should (niwa-session-pending-publication session))
+       (should-not (equal landed (plist-get (niwa-session-publication session) :head)))
+       (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head)
+                  (lambda (&rest arguments)
+                    (cl-incf commits)
+                    (apply commit arguments))))
+         (niwa-session-publication-retry session))
+       (should (= 0 commits))
+       (should-not (niwa-session-pending-publication session))
+       (should (equal landed (plist-get (niwa-session-publication session) :head)))
+       (should (equal landed (niwa-session-durability-publication-head
+                              (niwa-session-save-path session))))
+       (should (niwa-session-artifacts-artifact-present-p
+                session "segment-9.chat.org" t)))))
+  :doc "an unrelated target head refuses recovery instead of replaying over it"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (test-niwa-publication-async--pending session buffer)
+     (cl-letf (((symbol-function 'niwa-session-durability-publication-head)
+                (lambda (&rest _) ".publications/unrelated/manifest.eld")))
+       (should-error (niwa-session-publication-retry session) :type 'user-error))
+     (should (plist-get (niwa-session-pending-publication session) :batches))
+     (niwa-session-publication-clear-transient session)))
+  :doc "a quit after one of two batches committed retains only the uncommitted one"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let* ((directory (niwa-session-save-path session))
+            (after (file-name-concat directory "notes/after.txt"))
+            (commit (symbol-function 'niwa-session-durability-commit-publication-head))
+            (publish (symbol-function 'niwa-session-publication--publish-batch))
+            (calls 0))
        (test-niwa-publication-async--pending session buffer)
        (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head)
                   (lambda (&rest arguments)
                     (prog1 (apply commit arguments)
-                      (setq landed t)
-                      (signal 'quit nil)))))
-         (condition-case nil (niwa-session-publication-retry session) (quit nil)))
-       (should landed)
-       (should (plist-get (niwa-session-pending-publication session) :uncertain))
-       (cl-letf (((symbol-function 'niwa-session-publication-retry)
+                      ;; Work queued reentrantly while the first batch commits.
+                      (setf (niwa-session-publication-queue session)
+                            (list (niwa-session-publication--stage-artifacts
+                                   session (list (list :path after :content "after"))))))))
+                 ((symbol-function 'niwa-session-publication--publish-batch)
+                  (lambda (session batch)
+                    (if (= 2 (cl-incf calls))
+                        (signal 'quit nil)
+                      (funcall publish session batch)))))
+         (should (eq 'quit (condition-case err
+                               (niwa-session-publication-retry session)
+                             (quit (car err))))))
+       (should (niwa-session-artifacts-artifact-present-p
+                session "segment-9.chat.org" t))
+       (should (= 1 (length (plist-get (niwa-session-pending-publication session)
+                                       :batches))))
+       (should-not (file-exists-p after))
+       (niwa-session-publication-retry session)
+       (should-not (niwa-session-pending-publication session))
+       (should (file-exists-p after)))))
+  :doc "a failed recovery warns once per retained transaction and cause"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((warnings 0))
+       (test-niwa-publication-async--pending session buffer)
+       (cl-letf (((symbol-function 'niwa-diagnostic-warning)
+                  (lambda (_scope _type message &rest _)
+                    (when (string-prefix-p "Critical session publication failed"
+                                           message)
+                      (cl-incf warnings)))))
+         (dolist (cause '("first cause" "first cause" "second cause" "second cause"))
+           (cl-letf (((symbol-function 'niwa-session-publication--commit-marker-publication)
+                      (lambda (&rest _) (error "%s" cause))))
+             (should-error (niwa-session-publication-retry session)))))
+       ;; The independent second cause still warns.
+       (should (= 2 warnings))
+       (should (plist-get (niwa-session-pending-publication session) :batches))
+       (niwa-session-publication-clear-transient session))))
+  :doc "mutation admission refuses while recovery drains, and admits once it is done"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (let ((drain (symbol-function 'niwa-session-publication--drain))
+           admitted)
+       (test-niwa-publication-async--pending session buffer)
+       (cl-letf (((symbol-function 'niwa-session-publication--drain)
                   (lambda (&rest arguments)
-                    (cl-incf retries)
-                    (apply retry arguments))))
-         (should-not (niwa-session-publication-retry-pending session)))
-       (should (= 0 retries))
-       (niwa-session-publication-clear-transient session)))))
+                    (setq admitted
+                          (condition-case err
+                              (niwa-session-artifacts-assert-mutation-authority
+                               session buffer)
+                            (error (car err))))
+                    (apply drain arguments))))
+         (niwa-session-publication-retry session))
+       (should (eq 'niwa-session-publication-pending admitted))
+       (should-not (niwa-session-pending-publication session))
+       (should (niwa-session-artifacts-assert-mutation-authority session buffer))))))
 
 (provide 'test-niwa-session-publication-async)
 ;;; test-niwa-session-publication-async.el ends here
