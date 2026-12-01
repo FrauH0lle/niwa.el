@@ -20,8 +20,12 @@
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
 
 ;; `niwa-dispatcher-runs'
+(declare-function niwa-dispatcher-reconcile-run "niwa-dispatcher-runs" (record))
+(declare-function niwa-dispatcher-release-hold "niwa-dispatcher-runs" (notice cause))
 (declare-function niwa-dispatcher-start-suggestion "niwa-dispatcher-runs" (notice cause &optional use-gptel))
 (declare-function niwa-dispatcher-start-runs "niwa-dispatcher-runs" (assignments))
+(autoload 'niwa-dispatcher-reconcile-run "niwa-dispatcher-runs")
+(autoload 'niwa-dispatcher-release-hold "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-suggestion "niwa-dispatcher-runs")
 (autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
@@ -42,6 +46,8 @@
 ;; `niwa-session-control-fs'
 (declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs" (directories function))
 (declare-function niwa-session-control-fs-list-directory "niwa-session-control-fs" (directory regexp))
+(declare-function niwa-session-control-fs-lock-session-close "niwa-session-control-fs" (process))
+(declare-function niwa-session-control-fs-lock-session-open "niwa-session-control-fs" (directory &optional wait))
 (declare-function niwa-session-control-fs-program-value "niwa-session-control-fs" (result))
 (declare-function niwa-session-control-fs-read-file "niwa-session-control-fs"
                   (path &optional coding-system max-bytes))
@@ -90,6 +96,12 @@
 
 (defvar niwa-dispatcher--scanning nil
   "Non-nil during an intake scan, preventing timer reentry.")
+
+(defvar niwa-dispatcher--instance nil
+  "Identity of this Emacs in durable dispatcher run claims.")
+
+(defvar niwa-dispatcher--leases nil
+  "Control helpers holding dispatcher ownership, keyed by store directory.")
 
 (defvar niwa-dispatcher-lobby-snapshot nil
   "Latest display snapshot from a dispatcher poll, or nil when disabled.")
@@ -427,6 +439,13 @@ as ASSIGNMENTS."
             (gethash "published_at" entry)))
     (plist-put record :consumed consumed)))
 
+(defun niwa-dispatcher--retire-hold-cause (record root key)
+  "Keep a durable removal of ROOT's hold notice KEY in RECORD."
+  (let ((cause (cons root key)))
+    (cl-pushnew cause (plist-get record :pending-close-causes) :test #'equal)
+    (setf (plist-get record :close-causes) (remove cause (plist-get record :close-causes))))
+  record)
+
 (defun niwa-dispatcher--rematch-waiting (record assignments)
   "Re-route RECORD's waiting entries for assignments absent from ASSIGNMENTS."
   ;; Settlement still owns the entries of a live run, even if its card is gone.
@@ -435,6 +454,8 @@ as ASSIGNMENTS."
       (unless (or (equal (car pair) running-key) (assoc (car pair) assignments))
         (let* ((section (cdr pair))
                (publication (plist-get section :publication)))
+          (when-let* ((cause (plist-get (plist-get section :hold) :key)))
+            (setq record (niwa-dispatcher--retire-hold-cause record (caar pair) cause)))
           (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal)
                 (when (plist-get publication :pending) (list :publication publication)))
           (dolist (entry (plist-get section :waiting))
@@ -849,62 +870,105 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
       (niwa-session-control-fs-write-file path after))
     (equal before "on\n")))
 
+(defun niwa-dispatcher--lease (directory)
+  "Try to acquire the dispatcher ownership lock in DIRECTORY."
+  (require 'niwa-session-control-fs)
+  (let ((path (file-name-concat directory "owner")))
+    (condition-case err
+        (progn
+          (with-file-modes #o700 (make-directory path t))
+          (niwa-session-control-fs-lock-session-open path .5))
+      (file-error
+       (unless (string-prefix-p "Control lock wait expired" (or (cadr err) ""))
+         (niwa-diagnostic-message 'global "Dispatcher ownership unavailable: %s"
+                                  (error-message-string err)))
+       nil))))
+
 (defun niwa-dispatcher-scan ()
-  "Recover claims, drain the configured inbox and reconcile work records."
-  (when (and (not niwa-dispatcher--scanning) (niwa-dispatcher-directory))
+  "Recover claims and drain the inbox only while owning its dispatcher store."
+  (when-let* (((not niwa-dispatcher--scanning))
+              (directory (niwa-dispatcher-directory)))
     (let* ((niwa-dispatcher--scanning t)
-           (inbox (expand-file-name niwa-dispatcher-inbox-directory "/"))
-           (new (file-name-concat inbox "new"))
-           (cur (file-name-concat inbox "cur")))
-      (when (file-directory-p inbox)
-        (let ((default-directory (file-name-as-directory inbox))
-              (cutoff (niwa-dispatcher--committed-through inbox))
-              (assignments 'unread))
-          (when (or (file-symlink-p cur) (file-symlink-p new))
-            (error "Symlinked dispatcher maildir"))
-          (with-file-modes #o700
-            (make-directory cur t))
-          (dolist (directory (list cur new))
-            (when (file-directory-p directory)
-              (dolist (path (directory-files directory t "\\.json\\'"))
-                (condition-case err
-                    (let ((claim (file-name-concat cur (file-name-nondirectory path))))
-                      (unless (equal directory cur)
-                        (when (file-directory-p claim)
-                          (error "Claim path is a directory"))
-                        (rename-file path claim))
-                      (if-let* ((entry (niwa-dispatcher--read-entry claim)))
-                          (progn
-                            (when (and (eq assignments 'unread)
-                                       (not (seq-contains-p (gethash "kinds" entry) "pr_closed")))
-                              (setq assignments (niwa-workspace-schedule-event-assignments)))
-                            (niwa-dispatcher--store-entry entry assignments)
-                            (delete-file claim))
-                        (niwa-dispatcher--reject claim inbox)))
-                  (error (niwa-diagnostic-message
-                          'global "Dispatcher claim %S left for retry (%s); check the inbox, record store or schedule inventory if it persists"
-                          (replace-regexp-in-string "[[:cntrl:]]" "?" (file-name-base path))
-                          (car err)))))))
-          ;; Check new before cur: an overlapping scanner can move a file only that way.
-          (when (and (file-directory-p new)
-                     (null (directory-files new nil "\\.json\\'" t))
-                     (null (directory-files cur nil "\\.json\\'" t)))
-            (condition-case err
-                (progn
-                  (niwa-dispatcher--maintain-records
-                   (lambda ()
-                     (when (eq assignments 'unread)
-                       (setq assignments (niwa-workspace-schedule-event-assignments)))
-                     assignments)
-                   cutoff)
-                  (niwa-dispatcher-observe-unattended)
-                  (when (default-value 'niwa-dispatcher-unattended)
-                    (when (eq assignments 'unread)
-                      (setq assignments (niwa-workspace-schedule-event-assignments)))
-                    (niwa-dispatcher-start-runs assignments)))
-              (error (niwa-diagnostic-message
-                      'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
-      (niwa-dispatcher--update-lobby-snapshot inbox))))
+           (current (alist-get directory niwa-dispatcher--leases nil nil #'equal))
+           (lease (if (process-live-p current) current
+                    (when current (niwa-session-control-fs-lock-session-close current))
+                    (niwa-dispatcher--lease directory)))
+           (retain (or (eq current lease) niwa-dispatcher--started
+                       (default-value 'niwa-dispatcher-unattended))))
+      (when lease
+        (when retain
+          (unless niwa-dispatcher--instance
+            (setq niwa-dispatcher--instance (make-temp-name (format "%s/" (current-time)))))
+          (setf (alist-get directory niwa-dispatcher--leases nil nil #'equal) lease))
+        (unwind-protect
+            (niwa-dispatcher--scan-owned)
+          ;; One-shot scans that cannot launch leave no background helper.
+          (unless retain (niwa-session-control-fs-lock-session-close lease)))))))
+
+(defun niwa-dispatcher--scan-owned ()
+  "Recover and reconcile dispatcher work while holding the origin lease."
+  (let* ((inbox (expand-file-name niwa-dispatcher-inbox-directory "/"))
+         (new (file-name-concat inbox "new"))
+         (cur (file-name-concat inbox "cur")))
+    (condition-case err
+        (niwa-dispatcher-map-records
+         (lambda (record)
+           (when (or (plist-get record :run)
+                     (seq-some (lambda (pair)
+                                 (let ((hold (plist-get (cdr pair) :hold)))
+                                   (and (consp hold) (plist-get hold :pending))))
+                               (plist-get record :assignments)))
+             (niwa-dispatcher-reconcile-run record))))
+      (error (niwa-diagnostic-message 'global "Dispatcher run recovery will retry (%s)" (car err))))
+    (when (file-directory-p inbox)
+      (let ((default-directory (file-name-as-directory inbox))
+            (cutoff (niwa-dispatcher--committed-through inbox))
+            (assignments 'unread))
+        (when (or (file-symlink-p cur) (file-symlink-p new))
+          (error "Symlinked dispatcher maildir"))
+        (with-file-modes #o700
+          (make-directory cur t))
+        (dolist (directory (list cur new))
+          (when (file-directory-p directory)
+            (dolist (path (directory-files directory t "\\.json\\'"))
+              (condition-case err
+                  (let ((claim (file-name-concat cur (file-name-nondirectory path))))
+                    (unless (equal directory cur)
+                      (when (file-directory-p claim)
+                        (error "Claim path is a directory"))
+                      (rename-file path claim))
+                    (if-let* ((entry (niwa-dispatcher--read-entry claim)))
+                        (progn
+                          (when (and (eq assignments 'unread)
+                                     (not (seq-contains-p (gethash "kinds" entry) "pr_closed")))
+                            (setq assignments (niwa-workspace-schedule-event-assignments)))
+                          (niwa-dispatcher--store-entry entry assignments)
+                          (delete-file claim))
+                      (niwa-dispatcher--reject claim inbox)))
+                (error (niwa-diagnostic-message
+                        'global "Dispatcher claim %S left for retry (%s); check the inbox, record store or schedule inventory if it persists"
+                        (replace-regexp-in-string "[[:cntrl:]]" "?" (file-name-base path))
+                        (car err)))))))
+        ;; Check new before cur: an overlapping scanner can move a file only that way.
+        (when (and (file-directory-p new)
+                   (null (directory-files new nil "\\.json\\'" t))
+                   (null (directory-files cur nil "\\.json\\'" t)))
+          (condition-case err
+              (progn
+                (niwa-dispatcher--maintain-records
+                 (lambda ()
+                   (when (eq assignments 'unread)
+                     (setq assignments (niwa-workspace-schedule-event-assignments)))
+                   assignments)
+                 cutoff)
+                (niwa-dispatcher-observe-unattended)
+                (when (default-value 'niwa-dispatcher-unattended)
+                  (when (eq assignments 'unread)
+                    (setq assignments (niwa-workspace-schedule-event-assignments)))
+                  (niwa-dispatcher-start-runs assignments)))
+            (error (niwa-diagnostic-message
+                    'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
+    (niwa-dispatcher--update-lobby-snapshot inbox)))
 
 (autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
 
@@ -921,7 +985,7 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
     (niwa-dispatcher--update-lobby-snapshot nil)))
 
 (defun niwa-dispatcher-stop ()
-  "Stop dispatcher polling until the host initializes it again."
+  "Stop dispatcher polling, retaining ownership for in-flight reports."
   (setq niwa-dispatcher--started nil)
   (cancel-function-timers #'niwa-propose-reconcile-startup)
   (cancel-function-timers #'niwa-dispatcher-scan))
@@ -931,7 +995,8 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
   (niwa-notice-register-action 'start-gptel
                                (lambda (notice cause) (niwa-dispatcher-start-suggestion notice cause t))
                                #'niwa-dispatcher-default-acp-p)
-  (niwa-notice-register-action 'dismiss #'niwa-dispatcher-dismiss-suggestion))
+  (niwa-notice-register-action 'dismiss #'niwa-dispatcher-dismiss-suggestion)
+  (niwa-notice-register-action 'release #'niwa-dispatcher-release-hold))
 
 (provide 'niwa-dispatcher)
 ;;; niwa-dispatcher.el ends here

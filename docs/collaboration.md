@@ -908,6 +908,18 @@ mention from a listed author is eligible for push. If an event matches several
 assignments, none gets that event; the owner gets a conflict naming the cards.
 The dispatcher rechecks retained entries on its next scan after a card changes.
 
+A failed event report keeps its entries and retries once, no earlier than 15
+minutes after the failure. A second failure holds the thread and adds an owner
+notice. **Release** removes that cause and makes the accumulated entries eligible
+for one merged report under the normal run checks. A report waiting on an
+owner-only permission card still occupies its thread and run slot, without a
+timeout.
+
+Only one Emacs owns the dispatcher store at a time. When it restarts, a claim
+left by the previous origin without a committed outcome counts as one failure.
+Recovery frees the slot without replaying the interrupted request or deleting
+its saved transcript.
+
 A suggestion belongs to the repository's sole assignment workspace by default.
 Set `niwa-dispatcher-suggestion-workspaces` to an alist of exact GitHub repository
 names and absolute workspace roots to override that choice or supply a workspace
