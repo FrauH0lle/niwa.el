@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": "c13f61b296e6122a09adce706e49ac2b47713f384b444c7e7b68b962f9d4825b",
+  "source": "github",
+  "repo": "FrauH0lle/niwa.el",
+  "published_at": "2026-12-01T12:01:00Z",
+  "thread": "github:FrauH0lle/niwa.el/pull/31",
+  "kinds": [
+    "pr_updated"
+  ],
+  "url": "https://github.com/FrauH0lle/niwa.el/pull/31",
+  "author": {
+    "id": 49699333,
+    "login": "dependabot[bot]",
+    "type": "Bot",
+    "association": "CONTRIBUTOR",
+    "edited": false
+  },
+  "mentions": [],
+  "mentions_truncated": false,
+  "snapshot": {
+    "title": "Bump again",
+    "body": "Update dependencies.",
+    "state": "open",
+    "head_sha": "abc123",
+    "base_ref": "master",
+    "ci_conclusion": "unknown",
+    "merge_base": "unknown",
+    "merge_base_ci": "unknown"
+  },
+  "context": {}
+}

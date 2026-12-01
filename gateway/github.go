@@ -24,16 +24,13 @@ const (
 
 // The gateway polls repositories serially, sharing one cache and request deadline.
 type githubSource struct {
-	http          *http.Client
-	token         string
-	cache         map[string]githubPage
-	cacheBytes    int
-	now           func() time.Time
-	notBefore     time.Time
-	backoff       time.Duration
-	rateRemaining *int
-	requestsLeft  int
-	bytesLeft     int
+	pollPacer
+	http         *http.Client
+	token        string
+	cache        map[string]githubPage
+	cacheBytes   int
+	requestsLeft int
+	bytesLeft    int
 }
 
 type githubPage struct {
@@ -47,78 +44,37 @@ func (p githubPage) size(endpoint string) int {
 
 func newGitHub(token string, now func() time.Time) *githubSource {
 	return &githubSource{
-		token: token, cache: make(map[string]githubPage), now: now,
-		http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
+		token: token, cache: make(map[string]githubPage),
+		pollPacer: pollPacer{now: now}, http: newPollHTTPClient(),
 	}
 }
 
-var errGitHubNotFound = errors.New("GitHub object unavailable")
+func (*githubSource) Name() string                  { return defaultSourceName }
+func (*githubSource) ValidRepository(r string) bool { return validRepository(r) }
+
 var errGitHubUnprocessable = errors.New("GitHub could not process request")
-var errGitHubPollLimit = errors.New("GitHub repository scan exceeded its request or response byte limit")
-var errGitHubCheckpoint = errors.New("invalid GitHub checkpoint")
-var errGitHubPagination = errors.New("invalid GitHub pagination link")
 
-func secondsHeader(value string) time.Duration {
-	n, err := strconv.ParseUint(value, 10, 32)
-	if err != nil {
-		return 0
-	}
-	return time.Duration(n) * time.Second
-}
-
-func (s *githubSource) pace(resp *http.Response) {
-	now := s.now()
-	h := resp.Header
-	retry := secondsHeader(h.Get("Retry-After"))
-	if date, err := http.ParseTime(h.Get("Retry-After")); err == nil {
-		retry = max(0, date.Sub(now))
-	}
-	if remaining, err := strconv.Atoi(h.Get("X-RateLimit-Remaining")); err == nil && remaining >= 0 {
-		s.rateRemaining = &remaining
-		if remaining == 0 {
-			if epoch, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-				retry = max(retry, time.Unix(epoch, 0).Sub(now))
-			}
-			if retry <= 0 {
-				retry = time.Minute
-			}
-		}
-	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		s.backoff = min(15*time.Minute, max(time.Minute, 2*s.backoff))
-		if retry == 0 {
-			retry = s.backoff
-		}
-	} else {
-		s.backoff = 0
-	}
-	s.notBefore = now.Add(max(retry, secondsHeader(h.Get("X-Poll-Interval"))))
-}
+const (
+	errGitHubPollLimit  = pollStatus("GitHub repository scan exceeded its request or response byte limit")
+	errGitHubCheckpoint = pollStatus("invalid GitHub checkpoint")
+	errGitHubPagination = pollStatus("invalid GitHub pagination link")
+)
 
 func (s *githubSource) get(ctx context.Context, endpoint string, out any) (string, error) {
 	if s.requestsLeft == 0 || s.bytesLeft == 0 {
 		return "", errGitHubPollLimit
 	}
 	s.requestsLeft--
-	if delay := s.notBefore.Sub(s.now()); delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+	if err := s.wait(ctx); err != nil {
+		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, githubAPI+endpoint, nil)
-	if err != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || !strings.HasPrefix(req.URL.Path, "/repos/") {
+	req, err := newPollGET(ctx, githubAPI+endpoint, "api.github.com", "/repos/")
+	if err != nil {
 		return "", errors.New("invalid GitHub request")
 	}
 	req.Header.Set("Authorization", "Bearer "+s.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "niwa-gateway")
 	cached, found := s.cache[endpoint]
 	if found {
 		req.Header.Set("If-None-Match", cached.etag)
@@ -128,10 +84,12 @@ func (s *githubSource) get(ctx context.Context, endpoint string, out any) (strin
 		return "", errors.New("GitHub request failed")
 	}
 	defer resp.Body.Close()
-	s.pace(resp)
+	h := resp.Header
+	s.observe(h.Get("Retry-After"), h.Get("X-RateLimit-Remaining"), h.Get("X-RateLimit-Reset"), secondsHeader(h.Get("X-Poll-Interval")),
+		resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests)
 	switch resp.StatusCode {
 	case http.StatusNotFound:
-		return "", errGitHubNotFound
+		return "", errPollNotFound
 	case http.StatusUnprocessableEntity:
 		return "", errGitHubUnprocessable
 	case http.StatusNotModified:
@@ -240,7 +198,7 @@ func githubPages[T any](ctx context.Context, s *githubSource, endpoint string, q
 		}
 		links, err := s.get(ctx, endpoint+"?"+query.Encode(), out)
 		if err != nil {
-			if page != 1 && errors.Is(err, errGitHubNotFound) {
+			if page != 1 && errors.Is(err, errPollNotFound) {
 				return errors.New("incomplete GitHub list")
 			}
 			return err
@@ -285,7 +243,7 @@ func (pr githubPull) observation(repo, kind string) Observation {
 		author = &Author{ID: pr.User.ID, Login: pr.User.Login, Type: pr.User.Type, Association: pr.Association}
 	}
 	return Observation{
-		ObjectKind: "pull", ObjectID: number, Thread: "github:" + path,
+		ObjectKind: "pull", ObjectID: number, Thread: defaultSourceName + ":" + path,
 		Kinds: []string{kind}, URL: "https://github.com/" + path, Author: author,
 		Snapshot: Snapshot{Title: pr.Title, Body: pr.Body, State: pr.State, HeadSHA: pr.Head.SHA, BaseRef: pr.Base.Ref},
 	}
@@ -378,7 +336,7 @@ func (s *githubSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		}
 		var pr githubPull
 		_, err := s.get(ctx, endpoint+"/"+strconv.FormatInt(number, 10), &pr)
-		if err != nil && !errors.Is(err, errGitHubNotFound) {
+		if err != nil && !errors.Is(err, errPollNotFound) {
 			return Batch{}, err
 		}
 		if err == nil && (pr.Number != number || (pr.User != nil && pr.User.ID != dependabotID)) {

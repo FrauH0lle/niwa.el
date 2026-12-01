@@ -127,7 +127,7 @@ func (s *githubSource) commitCI(ctx context.Context, endpoint, sha, branch strin
 		query.Set("branch", branch)
 	}
 	runs, err := githubList[run](ctx, s, endpoint+"/actions/runs", query, "workflow_runs")
-	if errors.Is(err, errGitHubNotFound) {
+	if errors.Is(err, errPollNotFound) {
 		return next, nil, nil
 	}
 	if err != nil {
@@ -187,7 +187,7 @@ func (s *githubSource) failingJobs(ctx context.Context, endpoint string, ci gith
 			path += "/attempts/" + strconv.Itoa(final.Attempt)
 		}
 		jobs, err := githubList[job](ctx, s, path+"/jobs", url.Values{"per_page": {"100"}}, "jobs")
-		if errors.Is(err, errGitHubNotFound) {
+		if errors.Is(err, errPollNotFound) {
 			continue
 		}
 		if err != nil {
@@ -221,7 +221,7 @@ func (s *githubSource) baseFacts(ctx context.Context, endpoint string, ob *Obser
 		MergeBase struct{ SHA string } `json:"merge_base_commit"`
 	}
 	_, err := s.get(ctx, endpoint+"/compare/"+url.PathEscape(snapshot.BaseRef)+"..."+snapshot.HeadSHA+"?per_page=1", &cmp)
-	if errors.Is(err, errGitHubNotFound) || errors.Is(err, errGitHubUnprocessable) {
+	if errors.Is(err, errPollNotFound) || errors.Is(err, errGitHubUnprocessable) {
 		return nil
 	}
 	if err != nil {

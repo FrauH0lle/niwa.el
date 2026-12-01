@@ -47,9 +47,10 @@ func (c githubComment) observation(repo string) (Observation, error) {
 	if u := c.User; u != nil && u.ID > 0 && u.Login != "" && u.Type != "" && !strings.EqualFold(u.Login, "ghost") {
 		author = &Author{ID: u.ID, Login: u.Login, Type: u.Type, Association: c.Association, Edited: c.Updated.After(c.Created)}
 	}
-	mentions, truncated := commentMentions(c.Body)
+	var blocks githubMentionBlocks
+	mentions, truncated := commentMentions(c.Body, githubMentionHandle, blocks.skip)
 	return Observation{
-		ObjectKind: "comment", ObjectID: id, Thread: "github:" + path,
+		ObjectKind: "comment", ObjectID: id, Thread: defaultSourceName + ":" + path,
 		Kinds: []string{"comment"}, URL: parent + "#issuecomment-" + id, Author: author,
 		Mentions: mentions, MentionsTruncated: truncated,
 		Snapshot: Snapshot{CommentBody: c.Body, Parent: parent}, commentUpdated: c.Updated.UTC(),

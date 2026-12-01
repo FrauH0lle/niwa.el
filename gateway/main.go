@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const defaultSourceName = "github"
+
 type config struct {
 	Inbox        string        `json:"inbox"`
 	PollInterval string        `json:"poll_interval"`

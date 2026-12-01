@@ -1,0 +1,47 @@
+{
+  "repo": "FrauH0lle/niwa.el",
+  "checkpoint": "{\"open_pulls\":[31],\"pull_ci\":{\"31\":{\"pr_hash\":\"78f95f5608fe6549d988d6f03fbaa347b7dbe1dd0ed3e5c821996dde4017905a\",\"head\":{\"sha\":\"abc123\"},\"base\":{\"sha\":\"unknown\",\"branch\":\"master\"}}},\"comments_through\":\"2026-12-01T12:01:00Z\"}",
+  "changes": [
+    {
+      "key": "c5111051ce2566c73b82a033e7874d24e3bb8019632e6653aa0e9956c55da274",
+      "object_kind": "pull",
+      "object_id": "31",
+      "version": {
+        "counter": 2,
+        "hash": "78f95f5608fe6549d988d6f03fbaa347b7dbe1dd0ed3e5c821996dde4017905a"
+      },
+      "entry": {
+        "schema": 1,
+        "id": "c13f61b296e6122a09adce706e49ac2b47713f384b444c7e7b68b962f9d4825b",
+        "source": "github",
+        "repo": "FrauH0lle/niwa.el",
+        "published_at": "2026-12-01T12:01:00Z",
+        "thread": "github:FrauH0lle/niwa.el/pull/31",
+        "kinds": [
+          "pr_updated"
+        ],
+        "url": "https://github.com/FrauH0lle/niwa.el/pull/31",
+        "author": {
+          "id": 49699333,
+          "login": "dependabot[bot]",
+          "type": "Bot",
+          "association": "CONTRIBUTOR",
+          "edited": false
+        },
+        "mentions": [],
+        "mentions_truncated": false,
+        "snapshot": {
+          "title": "Bump again",
+          "body": "Update dependencies.",
+          "state": "open",
+          "head_sha": "abc123",
+          "base_ref": "master",
+          "ci_conclusion": "unknown",
+          "merge_base": "unknown",
+          "merge_base_ci": "unknown"
+        },
+        "context": {}
+      }
+    }
+  ]
+}

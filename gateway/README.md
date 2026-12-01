@@ -123,6 +123,9 @@ Keep `.gateway/` when restarting. If publication stops before the ledger
 commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
 After the ledger commit, recovery finishes the checkpoint without republishing.
+The poll source supplies the instance name used in entries and ledger keys.
+The built-in `github` source keeps bare repository checkpoint keys and reads
+staged batches without a source name as its own.
 Each repository advances independently, only after its whole scan succeeds.
 An incomplete poll publishes no entries for that repository. Pagination must
 be consecutive; each repository poll is limited to 1,000 requests and

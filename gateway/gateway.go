@@ -14,9 +14,19 @@ import (
 )
 
 type source interface {
+	// Name identifies this instance in published entries and on disk.
+	Name() string
+	ValidRepository(repo string) bool
 	// An incomplete poll returns an error, even if it obtained partial results.
 	Poll(ctx context.Context, repo, checkpoint string) (Batch, error)
 }
+
+var errPollNotFound = errors.New("source object unavailable")
+
+// Only source-owned, static diagnostics may appear in the heartbeat.
+type pollStatus string
+
+func (s pollStatus) Error() string { return string(s) }
 
 type Batch struct {
 	Observations  []Observation
@@ -70,6 +80,25 @@ type pendingBatch struct {
 	Repo       string        `json:"repo"`
 	Checkpoint *string       `json:"checkpoint"`
 	Changes    []publication `json:"changes"`
+}
+
+type stagedBatch struct {
+	pendingBatch
+	Source string `json:"source,omitempty"`
+}
+
+func (p stagedBatch) instance() string {
+	if p.Source == "" {
+		return defaultSourceName
+	}
+	return p.Source
+}
+
+func checkpointKey(instance, repo string) string {
+	if instance == defaultSourceName {
+		return repo
+	}
+	return instance + ":" + repo
 }
 
 func digest(v any) string {
@@ -137,7 +166,8 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
 		return errors.New("cannot read scan checkpoints")
 	}
-	var pending pendingBatch
+	instance := g.source.Name()
+	var pending stagedBatch
 	if err := readState(g.statePath("pending.json"), &pending); err == nil {
 		if err := g.validatePending(l, pending); err != nil {
 			return err
@@ -153,8 +183,9 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 			return nil
 		}
 		status := g.heartbeat.Repositories[repo]
+		key := checkpointKey(instance, repo)
 		var checkpoint string
-		if saved, exists := checkpoints[repo]; exists {
+		if saved, exists := checkpoints[key]; exists {
 			if saved == nil {
 				status.LastError = "invalid repository checkpoint"
 				g.heartbeat.Repositories[repo] = status
@@ -170,11 +201,10 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		status.LastError = ""
 		if err != nil {
 			status.LastError = "repository poll failed"
-			switch {
-			case errors.Is(err, errGitHubNotFound):
+			if errors.Is(err, errPollNotFound) {
 				status.LastError = "repository unavailable: no access or gone"
-			case err == errGitHubCheckpoint || err == errGitHubPagination || err == errGitHubPollLimit:
-				status.LastError = err.Error()
+			} else if safe, ok := err.(pollStatus); ok {
+				status.LastError = safe.Error()
 			}
 			g.heartbeat.Repositories[repo] = status
 			continue
@@ -186,14 +216,17 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 			continue
 		}
 		if len(changes) > 0 {
-			pending := pendingBatch{repo, &batch.Checkpoint, changes}
+			pending := stagedBatch{pendingBatch{repo, &batch.Checkpoint, changes}, instance}
+			if instance == defaultSourceName {
+				pending.Source = ""
+			}
 			if writeJSON(g.statePath(""), g.statePath("pending.json"), pending) != nil {
 				err = errors.New("cannot stage inbox entries for crash replay")
 			} else {
 				err = g.finishBatch(l, checkpoints, pending)
 			}
 		} else {
-			err = g.commitCheckpoint(checkpoints, repo, batch.Checkpoint)
+			err = g.commitCheckpoint(checkpoints, key, batch.Checkpoint)
 		}
 		if err != nil {
 			status.LastError = err.Error()
@@ -222,6 +255,7 @@ func (g *gateway) containsCredential(value any) bool {
 }
 
 func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, error) {
+	instance := g.source.Name()
 	var changes []publication
 	seen := make(map[string]bool)
 	now := g.now().UTC()
@@ -235,7 +269,7 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 		if g.containsCredential(ob) || g.containsCredential([2]string{ob.ObjectKind, ob.ObjectID}) {
 			return nil, errors.New("source observation contains credential material")
 		}
-		key := objectKey("github", repo, ob.ObjectKind, ob.ObjectID)
+		key := objectKey(instance, repo, ob.ObjectKind, ob.ObjectID)
 		if seen[key] || !validObjectIdentity(ob.ObjectKind, ob.ObjectID) {
 			return nil, errors.New("invalid or duplicate source object")
 		}
@@ -246,7 +280,7 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 			continue
 		}
 		if ob.ObjectKind == "comment" && ob.Author != nil && prior.Counter > 0 {
-			// GitHub timestamps can be identical for creation and the first edit.
+			// A changed comment is an edit even when the timestamps agree.
 			author := *ob.Author
 			author.Edited = true
 			ob.Author = &author
@@ -259,7 +293,7 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 		if ob.Mentions == nil {
 			ob.Mentions = []string{}
 		}
-		e := entry{schema, version.id(key), "github", repo, now, ob}
+		e := entry{schema, version.id(key), instance, repo, now, ob}
 		if err := e.checkLimits(); err != nil {
 			return nil, err
 		}
@@ -268,9 +302,10 @@ func (g *gateway) prepare(repo string, batch Batch, l *ledger) ([]publication, e
 	return changes, nil
 }
 
-func (g *gateway) validatePending(l *ledger, pending pendingBatch) error {
+func (g *gateway) validatePending(l *ledger, pending stagedBatch) error {
 	invalid := errors.New("invalid staged publication batch")
-	if len(pending.Changes) == 0 || !validRepository(pending.Repo) ||
+	instance := pending.instance()
+	if instance != g.source.Name() || len(pending.Changes) == 0 || !g.source.ValidRepository(pending.Repo) ||
 		pending.Checkpoint == nil || g.containsCredential(*pending.Checkpoint) {
 		return invalid
 	}
@@ -281,7 +316,7 @@ func (g *gateway) validatePending(l *ledger, pending pendingBatch) error {
 	seen := make(map[string]bool)
 	for _, change := range pending.Changes {
 		e, v := change.Entry, change.Version
-		if e.Schema != schema || e.Source != "github" || e.Repo != pending.Repo || !e.PublishedAt.Equal(first.PublishedAt) ||
+		if e.Schema != schema || e.Source != instance || e.Repo != pending.Repo || !e.PublishedAt.Equal(first.PublishedAt) ||
 			!validObjectIdentity(change.ObjectKind, change.ObjectID) || change.Key != objectKey(e.Source, e.Repo, change.ObjectKind, change.ObjectID) ||
 			seen[change.Key] || v.Counter == 0 || !validDigest(v.Hash) || e.ID != v.id(change.Key) ||
 			e.checkLimits() != nil || g.containsCredential(change) {
@@ -300,7 +335,7 @@ func (g *gateway) validatePending(l *ledger, pending pendingBatch) error {
 	return nil
 }
 
-func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending pendingBatch) error {
+func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending stagedBatch) error {
 	// Retain the exact batch until both commits finish, even if a consumer claims it.
 	if at := pending.Changes[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
 		for _, change := range pending.Changes {
@@ -316,7 +351,7 @@ func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending
 		}
 		l.CommittedThrough = at
 	}
-	if err := g.commitCheckpoint(checkpoints, pending.Repo, *pending.Checkpoint); err != nil {
+	if err := g.commitCheckpoint(checkpoints, checkpointKey(pending.instance(), pending.Repo), *pending.Checkpoint); err != nil {
 		return err
 	}
 	if err := os.Remove(g.statePath("pending.json")); err != nil {
@@ -325,9 +360,9 @@ func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending
 	return nil
 }
 
-func (g *gateway) commitCheckpoint(checkpoints map[string]*string, repo, checkpoint string) error {
-	if saved := checkpoints[repo]; saved == nil || *saved != checkpoint {
-		checkpoints[repo] = &checkpoint
+func (g *gateway) commitCheckpoint(checkpoints map[string]*string, key, checkpoint string) error {
+	if saved := checkpoints[key]; saved == nil || *saved != checkpoint {
+		checkpoints[key] = &checkpoint
 		if writeJSON(g.statePath(""), g.statePath("checkpoints.json"), checkpoints) != nil {
 			return errors.New("cannot commit scan checkpoints")
 		}
