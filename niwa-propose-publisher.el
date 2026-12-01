@@ -1,0 +1,768 @@
+;;; niwa-propose-publisher.el --- Host-owned proposal publication -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Build one pinned commit, then journal and reconcile writes to its fork PR.
+;; Callers own the review card, mandate, and unapproved pending proposal.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'json)
+(require 'niwa-dispatcher)
+(require 'niwa-propose-checks)
+(require 'niwa-session-control-fs)
+(require 'seq)
+(require 'subr-x)
+(require 'url-util)
+
+;; `url-http'
+(defvar url-http-end-of-headers)
+(defvar url-http-response-status)
+
+(defvar niwa-propose-publisher--active (make-hash-table :test #'equal))
+(defvar niwa-propose-publisher--dispatched nil
+  "Non-nil once the current write called its transport.")
+
+(defun niwa-propose-publisher-directory ()
+  "Return the proposal store, under the restricted-read state denial."
+  (file-name-concat (or (getenv "XDG_STATE_HOME") (expand-file-name "~/.local/state"))
+                    "niwa" "proposals"))
+
+(defun niwa-propose-publisher--directory (key)
+  "Return the private store directory for KEY."
+  (file-name-concat (niwa-propose-publisher-directory)
+                    (secure-hash 'sha256 (prin1-to-string key))))
+
+(defun niwa-propose-publisher--stop (reason message)
+  "Return a stopped result with REASON and MESSAGE."
+  (throw 'niwa-propose-stopped (list :status 'stopped :reason reason :message message)))
+
+(defun niwa-propose-publisher--oid (value)
+  "Return VALUE if it is a GitHub object ID, otherwise stop."
+  (if (and (stringp value) (string-match-p "\\`[0-9a-f]\\{40\\}\\'" value)) value
+    (niwa-propose-publisher--stop 'git-object "Could not verify the Git object ID.")))
+
+(defun niwa-propose-publisher--git-url (repository)
+  "Return the explicit HTTPS Git URL for verified REPOSITORY."
+  (format "https://github.com/%s.git" repository))
+
+(defun niwa-propose-publisher--git (directory args &optional repository token identity)
+  "Run Git in DIRECTORY with ARGS and return (STATUS . OUTPUT).
+If given REPOSITORY and TOKEN, scope authentication to that Git URL.
+IDENTITY contains the commit author and committer environment, if needed."
+  (let ((default-directory (file-name-as-directory directory))
+        (process-environment
+         (append identity (list "GIT_CONFIG_NOSYSTEM=1" (concat "GIT_CONFIG_GLOBAL=" null-device)
+                                "GIT_TERMINAL_PROMPT=0" "GIT_NO_REPLACE_OBJECTS=1" "LC_ALL=C")
+                 (seq-remove (lambda (entry) (string-prefix-p "GIT_" entry)) process-environment))))
+    (with-temp-buffer
+      (let ((child (let ((process-environment
+                         (if token (niwa-propose-git-environment repository token)
+                           process-environment)))
+                     (make-process
+                      :name "niwa-proposal-git" :buffer (current-buffer) :noquery t
+                      :connection-type 'pipe :sentinel #'ignore :coding 'utf-8-unix
+                      :command (append (list "git" (concat "--git-dir=" directory)
+                                             "-c" (concat "core.hooksPath=" null-device)
+                                             "-c" "gc.auto=0" "-c" "protocol.ext.allow=never"
+                                             "-c" "transfer.fsckObjects=true") args))))
+            (deadline (+ (float-time) 90)))
+        (unwind-protect
+            (progn
+              (while (and (process-live-p child) (< (float-time) deadline))
+                (accept-process-output child 0.1))
+              (when (process-live-p child)
+                (niwa-propose-publisher--stop 'git-timeout "Git did not reply before its deadline."))
+              (while (accept-process-output child 0.01 nil t))
+              (cons (if (eq (process-status child) 'exit) (process-exit-status child) -1)
+                    (string-trim (buffer-string))))
+          (when (process-live-p child) (delete-process child)))))))
+
+(defun niwa-propose-publisher--git-ok (directory &rest args)
+  "Run Git ARGS in DIRECTORY, returning output only on success."
+  (pcase (niwa-propose-publisher--git directory args)
+    (`(0 . ,output) output)
+    (_ (niwa-propose-publisher--stop 'git "Could not read or prepare the proposal's Git objects."))))
+
+(defun niwa-propose-publisher--api (method path token &optional payload)
+  "Call GitHub METHOD on PATH with TOKEN and optional JSON PAYLOAD.
+Return (STATUS . JSON), or stop on a transport or decoding error."
+  (let ((default-directory (expand-file-name "~/"))
+        (url-request-method method)
+        (url-request-data (and payload (encode-coding-string (json-serialize payload) 'utf-8)))
+        (url-request-extra-headers
+         `(("Accept" . "application/vnd.github+json") ("Content-Type" . "application/json")
+           ("Authorization" . ,(concat "Bearer " token)) ("Cache-Control" . "no-cache")
+           ("X-GitHub-Api-Version" . "2026-03-10")))
+        (url-max-redirections 0) (url-debug nil) (url-automatic-caching nil)
+        (gnutls-verify-error t) (network-security-level 'high))
+    (or (condition-case nil
+            (when-let* ((buffer (url-retrieve-synchronously
+                                 (concat "https://api.github.com" path) t t 10)))
+              (unwind-protect
+                  (with-current-buffer buffer
+                    (let ((status url-http-response-status))
+                      (goto-char url-http-end-of-headers)
+                      (cons status (when (memq status '(200 201)) (json-parse-buffer)))))
+                (kill-buffer buffer)))
+          (error nil))
+        (niwa-propose-publisher--stop 'forge-unavailable "Could not verify the GitHub response."))))
+
+(defun niwa-propose-publisher--get (repository path token)
+  "Read PATH under GitHub REPOSITORY using TOKEN, or stop."
+  (pcase (niwa-propose-publisher--api "GET" (concat "/repos/" repository path) token)
+    (`(200 . ,data) data)
+    (_ (niwa-propose-publisher--stop 'forge-unavailable "Could not read current state from GitHub."))))
+
+(defun niwa-propose-publisher--checked (repository function)
+  "Call FUNCTION with freshly checked REPOSITORY metadata and credential."
+  (let ((result (niwa-propose-with-checked-agent repository
+                  (lambda (metadata token) (cons t (funcall function metadata token))))))
+    (if (eq (car result) t) (cdr result)
+      (niwa-propose-publisher--stop (plist-get result :reason) (plist-get result :message)))))
+
+(defun niwa-propose-publisher--branch (key repository)
+  "Derive the branch stem for KEY in REPOSITORY without using source text."
+  (pcase-let* ((`(,kind ,root ,id . ,rest) key)
+               (thread (car rest)))
+    (unless (and (stringp root) (file-name-absolute-p root) (not (file-remote-p root))
+                 (stringp id) (string-match-p "\\`[A-Za-z0-9][A-Za-z0-9_-]*\\'" id)
+                 (pcase kind
+                   ('session (null rest))
+                   ('assignment (and (null (cdr rest)) (stringp thread)
+                                     (let ((case-fold-search t))
+                                       (string-match
+                                        (concat "\\`github:" (regexp-quote repository)
+                                                "/\\(pull\\|issue\\)/\\([1-9][0-9]*\\)\\'") thread))))))
+      (niwa-propose-publisher--stop 'key "Invalid proposal work key."))
+    (if (eq kind 'session) (concat "niwa/s/" id)
+      (concat "niwa/a/" id "/" (match-string 1 thread) "-" (match-string 2 thread)))))
+
+(defun niwa-propose-publisher--repo (key)
+  "Open or initialize KEY's bare Git repository outside its workspace."
+  (let ((directory (niwa-propose-publisher--directory key)))
+    (unless (and (file-name-absolute-p directory) (not (file-remote-p directory))
+                 (not (file-in-directory-p (file-truename directory)
+                                            (file-truename (nth 1 key)))))
+      (niwa-propose-publisher--stop 'store "The proposal store must be local and outside the workspace."))
+    (with-file-modes #o700 (make-directory directory t))
+    (unless (file-exists-p (file-name-concat directory "objects"))
+      (niwa-propose-publisher--git-ok directory "init" "--bare" "--template="))
+    directory))
+
+(defun niwa-propose-publisher--ref-path (branch)
+  "Encode BRANCH for the GitHub git-ref API."
+  (concat "/git/ref/heads/" (mapconcat #'url-hexify-string (split-string branch "/") "/")))
+
+(defun niwa-propose-publisher--ref (repository branch token &optional missing-ok)
+  "Read REPOSITORY's BRANCH with TOKEN, allowing a 404 only if MISSING-OK."
+  (pcase (niwa-propose-publisher--api
+          "GET" (concat "/repos/" repository (niwa-propose-publisher--ref-path branch)) token)
+    (`(200 . ,data)
+     (unless (equal (gethash "ref" data) (concat "refs/heads/" branch))
+       (niwa-propose-publisher--stop 'forge-ref "GitHub returned a different branch."))
+     (niwa-propose-publisher--oid (gethash "sha" (gethash "object" data))))
+    (`(404 . ,_) (unless missing-ok
+                  (niwa-propose-publisher--stop 'forge-ref "The upstream default branch is missing.")))
+    (_ (niwa-propose-publisher--stop 'forge-ref "Could not verify the GitHub branch."))))
+
+(defun niwa-propose-publisher--anchors (metadata source token)
+  "Read current anchors using METADATA, SOURCE PR number and TOKEN."
+  (let* ((repository (plist-get metadata :repository))
+         (base (niwa-propose-publisher--ref repository (plist-get metadata :default-branch) token))
+         (pr (and source (niwa-propose-publisher--get repository (format "/pulls/%d" source) token))))
+    (cons base
+          (when pr
+            (unless (equal (gethash "number" pr) source)
+              (niwa-propose-publisher--stop 'source-pr "GitHub returned a different source PR."))
+            (pcase (gethash "state" pr)
+              ("open" (niwa-propose-publisher--oid (gethash "sha" (gethash "head" pr))))
+              ("closed" (pcase (gethash "merged" pr)
+                           ('t base)
+                           (:false (niwa-propose-publisher--stop 'source-closed "The source PR closed without merging."))
+                           (_ (niwa-propose-publisher--stop 'source-pr "The source PR's merge state is unknown."))))
+              (_ (niwa-propose-publisher--stop 'source-pr "The source PR's state is unknown.")))))))
+
+(defun niwa-propose-publisher--fetch (directory metadata oid token &optional optional)
+  "Fetch upstream OID under METADATA with TOKEN into DIRECTORY.
+If OPTIONAL, leave absence for the subsequent checkout import to detect."
+  (let ((repository (plist-get metadata :repository)))
+    (unless (or (eq 0 (car (niwa-propose-publisher--git
+                            directory (list "fetch" "--no-tags" "--no-write-fetch-head"
+                                            (niwa-propose-publisher--git-url repository) oid)
+                            repository token))) optional)
+      (niwa-propose-publisher--stop 'source-fetch "Could not fetch the verified upstream commit."))))
+
+(defun niwa-propose-publisher--read-small (path)
+  "Read the small Git metadata file at PATH without invoking Git."
+  (unless (and (not (file-remote-p path)) (not (file-symlink-p path)) (file-regular-p path))
+    (signal 'file-error '("Not a local regular Git metadata file")))
+  (with-temp-buffer
+    (insert-file-contents-literally path nil 0 4096)
+    (string-trim-right (buffer-string) "[\r\n]+")))
+
+(defun niwa-propose-publisher--checkout (checkout)
+  "Read CHECKOUT's HEAD and common object directory without loading its config."
+  (let* ((marker (file-name-concat checkout ".git"))
+         (gitdir (if (file-directory-p marker) marker
+                   (let ((pointer (niwa-propose-publisher--read-small marker)))
+                     (unless (string-prefix-p "gitdir: " pointer) (signal 'file-error '("Invalid Git directory")))
+                     (expand-file-name (substring pointer 8) checkout))))
+         (commondir (file-name-concat gitdir "commondir"))
+         (common (if (and (not (file-remote-p commondir)) (file-exists-p commondir))
+                     (expand-file-name (niwa-propose-publisher--read-small commondir) gitdir)
+                   gitdir))
+         (head (niwa-propose-publisher--read-small (file-name-concat gitdir "HEAD"))))
+    (when (string-prefix-p "ref: " head)
+      (let* ((ref (substring head 5)) (path (file-name-concat common ref)))
+        (unless (and (not (file-remote-p path)) (string-prefix-p "refs/heads/" ref)
+                     (not (string-match-p "\\.\\.\\|[[:cntrl:]\\\\]" ref)))
+          (signal 'file-error '("Invalid Git HEAD")))
+        (setq head (if (file-exists-p path) (niwa-propose-publisher--read-small path)
+                     (with-temp-buffer
+                       (let ((packed (file-name-concat common "packed-refs")))
+                         (unless (and (not (file-symlink-p packed)) (file-regular-p packed))
+                           (signal 'file-error '("Invalid packed refs")))
+                         (insert-file-contents-literally packed))
+                       (goto-char (point-min))
+                       (when (re-search-forward (concat "^\\([0-9a-f]+\\) " (regexp-quote ref) "$") nil t)
+                         (match-string 1)))))))
+    (cons (niwa-propose-publisher--oid head) (file-name-concat common "objects"))))
+
+(defun niwa-propose-publisher--import (directory checkout)
+  "Import CHECKOUT's exact tip into DIRECTORY without its Git metadata.
+Only object files are exposed to the quarantine; inherited objects resolve
+from the host's verified upstream store, not from checkout alternates."
+  (pcase-let* ((`(,head . ,objects) (niwa-propose-publisher--checkout checkout))
+               (quarantine (make-temp-file (file-name-concat directory "import-") t)))
+    (unwind-protect
+        (progn
+          (when (or (file-remote-p objects) (file-symlink-p objects))
+            (signal 'file-error '("Invalid checkout object directory")))
+          (niwa-propose-publisher--git-ok quarantine "init" "--bare" "--template=")
+          (dolist (name (directory-files objects nil "\\`\\(?:[0-9a-f][0-9a-f]\\|pack\\)\\'"))
+            (let ((source (file-name-concat objects name))
+                  (target (file-name-concat quarantine "objects" name)))
+              (when (and (not (file-symlink-p source)) (file-directory-p source))
+                (make-directory target t)
+                (dolist (file (directory-files source t (if (equal name "pack")
+                                                           "\\`pack-[0-9a-f]+\\.\\(?:pack\\|idx\\)\\'"
+                                                         "\\`[0-9a-f]\\{38\\}\\'")))
+                  (when (and (not (file-symlink-p file)) (file-regular-p file))
+                    (make-symbolic-link file (file-name-concat target (file-name-nondirectory file))))))))
+          (let ((coding-system-for-write 'utf-8-unix))
+            (write-region (concat (file-name-concat directory "objects") "\n") nil
+                          (file-name-concat quarantine "objects/info/alternates") nil 'silent))
+          (niwa-propose-publisher--git-ok directory "fetch" "--no-tags" "--no-write-fetch-head" quarantine head)
+          head)
+      (delete-directory quarantine t))))
+
+(defun niwa-propose-publisher--identity (metadata)
+  "Return the Git commit identity environment derived from verified METADATA."
+  (let ((login (plist-get metadata :agent-login)))
+    (list (concat "GIT_AUTHOR_NAME=" (plist-get metadata :author-name))
+          (concat "GIT_AUTHOR_EMAIL=" (plist-get metadata :author-email))
+          (concat "GIT_COMMITTER_NAME=" login)
+          (format "GIT_COMMITTER_EMAIL=%d+%s@users.noreply.github.com" (plist-get metadata :agent-id) login))))
+
+(defun niwa-propose-publisher--commit (directory tree parent title metadata)
+  "Make a commit in DIRECTORY with TREE, PARENT, TITLE and verified METADATA."
+  (pcase (niwa-propose-publisher--git directory (list "commit-tree" tree "-p" parent "-m" title)
+                                    nil nil (niwa-propose-publisher--identity metadata))
+    (`(0 . ,oid) (niwa-propose-publisher--oid oid))
+    (_ (niwa-propose-publisher--stop 'git "Could not build the host proposal commit."))))
+
+(defun niwa-propose-publisher--tree (directory commit)
+  "Return COMMIT's tree in DIRECTORY."
+  (niwa-propose-publisher--oid (niwa-propose-publisher--git-ok
+                              directory "rev-parse" "--verify" (concat commit "^{tree}"))))
+
+(defun niwa-propose-publisher--merge-base (directory base commit)
+  "Return the unique merge base of BASE and COMMIT in DIRECTORY."
+  (pcase (niwa-propose-publisher--git directory (list "merge-base" "--all" base commit))
+    (`(0 . ,oid) (niwa-propose-publisher--oid oid))
+    (_ (niwa-propose-publisher--stop 'merge-base "No common commit with the upstream default branch."))))
+
+(defun niwa-propose-publisher--pr (metadata branch token)
+  "Return the agent's open or closed PR for BRANCH using METADATA and TOKEN."
+  (let* ((repository (plist-get metadata :repository))
+         (fork (plist-get metadata :fork))
+         (agent (plist-get metadata :agent-login))
+         (items (niwa-propose-publisher--get
+                 repository (concat "/pulls?state=all&per_page=100&head="
+                                    (url-hexify-string (concat agent ":" branch))) token)))
+    (unless (and (vectorp items) (<= (length items) 1))
+      (niwa-propose-publisher--stop 'forge-pr "GitHub did not identify a unique PR for this fork branch."))
+    (when (> (length items) 0)
+      (let* ((pr (aref items 0))
+             (head (gethash "head" pr)) (base (gethash "base" pr))
+             (number (gethash "number" pr)) (state (gethash "state" pr))
+             (title (gethash "title" pr)) (body (gethash "body" pr))
+             (closed (gethash "closed_at" pr))
+             (merged (gethash "merged_at" pr)))
+        (unless (and (integerp number) (> number 0) (member state '("open" "closed"))
+                     (stringp title) (stringp body)
+                     (eql (gethash "id" (gethash "user" pr)) (plist-get metadata :agent-id))
+                     (equal (gethash "ref" head) branch)
+                     (niwa-propose--same-name-p (gethash "full_name" (gethash "repo" head)) fork)
+                     (niwa-propose--same-name-p (gethash "full_name" (gethash "repo" base)) repository)
+                     (or (equal state "open") (and (stringp closed) (or (eq merged :null) (stringp merged))))
+                     (stringp (gethash "ref" base)))
+          (niwa-propose-publisher--stop 'forge-pr "GitHub returned an unexpected PR for the fork branch."))
+        (list :number number :state state :head (niwa-propose-publisher--oid (gethash "sha" head))
+              :base (gethash "ref" base) :title title :body body :closed-at closed
+              :merged (stringp merged)
+              :url (format "https://github.com/%s/pull/%d" repository number))))))
+
+(defun niwa-propose-publisher--assignment-state (record key)
+  "Return KEY's publication journal from dispatcher RECORD."
+  (plist-get (cdr (assoc (cons (nth 1 key) (nth 2 key)) (plist-get record :assignments)))
+             :publication))
+
+(defun niwa-propose-publisher--owner-bytes (key)
+  "Read KEY's host journal bytes, returning nil only for explicit absence."
+  (condition-case nil
+      (niwa-session-control-fs-read-file (file-name-concat (niwa-propose-publisher--directory key) "publication.eld"))
+    (niwa-session-control-fs-absent nil)))
+
+(defun niwa-propose-publisher--decode (bytes)
+  "Decode the host publication journal BYTES."
+  (when bytes
+    (pcase-let ((`(,journal . ,end) (read-from-string bytes)))
+      (unless (and (= end (length bytes)) (eq (plist-get journal :version) 1))
+        (error "Invalid proposal journal"))
+      journal)))
+
+(defun niwa-propose-publisher--journal (key)
+  "Read KEY's publication journal from its owning store."
+  (if (eq (car key) 'assignment)
+      (niwa-propose-publisher--assignment-state (niwa-dispatcher-read-record (nth 3 key)) key)
+    (niwa-propose-publisher--decode (niwa-propose-publisher--owner-bytes key))))
+
+(defun niwa-propose-publisher--save (key previous journal)
+  "Replace KEY's PREVIOUS journal with JOURNAL using the owning store's CAS."
+  (if (eq (car key) 'assignment)
+      (niwa-dispatcher-update-record
+       (nth 3 key)
+       (lambda (record)
+         (unless (and record (not (plist-get record :ended-at))
+                      (equal previous (niwa-propose-publisher--assignment-state record key)))
+           (niwa-propose-publisher--stop 'journal-changed "Another publisher changed the work record."))
+         (let* ((id (cons (nth 1 key) (nth 2 key)))
+                (sections (plist-get record :assignments))
+                (section (plist-put (cdr (assoc id sections)) :publication journal)))
+           (plist-put record :assignments (cons (cons id section) (assoc-delete-all id sections))))))
+    (let* ((directory (niwa-propose-publisher--directory key))
+           (path (file-name-concat directory "publication.eld"))
+           (bytes (niwa-propose-publisher--owner-bytes key))
+           (print-length nil) (print-level nil) (print-circle nil))
+      (unless (equal previous (niwa-propose-publisher--decode bytes))
+        (niwa-propose-publisher--stop 'journal-changed "Another publisher changed this session's proposal."))
+      (let ((results (niwa-session-control-fs-run-program
+                      (append (when bytes (list (list :op 'verify :path path :content bytes)))
+                              (list (list :op (if bytes 'write 'create) :path path :content (prin1-to-string journal))
+                                    (list :op 'sync-file-and-directories :path path))) directory)))
+        (unless (cl-every (lambda (result) (eq (plist-get result :status) 'ok)) results)
+          (error "Could not commit the proposal journal")))))
+  journal)
+
+(defun niwa-propose-publisher--digest (proposal)
+  "Return the approval digest of PROPOSAL's immutable inputs."
+  (let ((print-length nil) (print-level nil))
+    (secure-hash 'sha256 (prin1-to-string (plist-put (copy-sequence proposal) :digest nil)))))
+
+(defun niwa-propose-publisher--destination (input journal metadata stem tree token)
+  "Read destination state for INPUT given JOURNAL, METADATA, STEM, TREE and TOKEN."
+  (let* ((published (plist-get journal :last))
+         (prior (plist-get published :proposal))
+         (sequence (or (plist-get prior :sequence) 1))
+         (branch (if prior (plist-get prior :branch) stem))
+         (tip (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t))
+         (pr (niwa-propose-publisher--pr metadata branch token))
+         predecessor)
+    (cond
+     ((null prior)
+      (when (or tip pr)
+        (niwa-propose-publisher--stop 'foreign-branch "This unrecorded fork branch or PR already exists.")))
+     ((not (and (equal (plist-get prior :metadata) metadata)
+                (or (not pr) (equal (plist-get prior :commit) (plist-get pr :head)))
+                (equal (plist-get (plist-get published :pr) :number) (plist-get pr :number))))
+      (niwa-propose-publisher--stop 'foreign-pr "The prior PR no longer matches the recorded publication."))
+     ((equal (plist-get pr :state) "closed")
+      (when (or (equal tree (plist-get prior :tree))
+                (and (not (plist-get pr :merged)) (eq (car (plist-get input :key)) 'assignment)
+                     (not (and (numberp (plist-get input :entries-after))
+                               (stringp (plist-get pr :closed-at))
+                               (> (plist-get input :entries-after)
+                                  (float-time (date-to-time (plist-get pr :closed-at))))))))
+        (niwa-propose-publisher--stop
+         (if (plist-get pr :merged) 'merged-pr 'closed-pr)
+         (format (if (equal tree (plist-get prior :tree)) "PR #%d is closed; the proposed files are unchanged."
+                   "PR #%d is closed; successor proposals require new source entries.")
+                 (plist-get pr :number))))
+      (setq predecessor pr sequence (1+ sequence) branch (format "%s-%d" stem sequence)
+            tip (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t)
+            pr (niwa-propose-publisher--pr metadata branch token))
+      (when (or tip pr)
+        (niwa-propose-publisher--stop 'foreign-branch "The successor branch or PR already exists.")))
+     ((not (and (equal tip (plist-get prior :commit)) (equal pr (plist-get published :pr))))
+      (niwa-propose-publisher--stop 'foreign-pr "The fork branch or open PR changed outside publication.")))
+    (list :branch branch :sequence sequence :expected-tip tip :expected-pr pr :predecessor predecessor
+          :previous-commit (plist-get prior :commit) :previous-start (plist-get prior :start))))
+
+(defun niwa-propose-build (input)
+  "Build and pin a reviewable proposal from trusted host INPUT.
+Required keys: :key (session ROOT ID) or (assignment ROOT ID THREAD),
+:repository (mandated GitHub upstream), :checkout, :title, and :body.
+Optional :start is the recorded old start; :source-pr is the source PR number
+for a session (derived from THREAD for assignments); :entries-after is the
+oldest new entry's receipt time for a closed-PR successor, in epoch seconds.
+Return a proposal with :status `ready', or `stopped' with :reason and :message."
+  (catch 'niwa-propose-stopped
+    (condition-case nil
+        (let* ((key (plist-get input :key)) (repository (plist-get input :repository))
+               (checkout (plist-get input :checkout)) (title (plist-get input :title))
+               (body (plist-get input :body))
+               (stem (niwa-propose-publisher--branch key repository))
+               (source (if (eq (car key) 'assignment)
+                           (when (string-match "/pull/\\([0-9]+\\)\\'" (nth 3 key))
+                             (string-to-number (match-string 1 (nth 3 key))))
+                         (plist-get input :source-pr)))
+               (old (when-let* ((start (plist-get input :start))) (niwa-propose-publisher--oid start)))
+               (run (plist-get input :run-id))
+               (journal (niwa-propose-publisher--journal key)))
+          (unless (and (stringp checkout) (file-name-absolute-p checkout) (not (file-remote-p checkout))
+                       (stringp title) (not (string-blank-p title))
+                       (not (string-match-p "[[:cntrl:]]" title)) (stringp body)
+                       (not (string-match-p "[\0\r]" body))
+                       (or (not run) (and (stringp run) (string-match-p "\\`[A-Za-z0-9_-]+\\'" run)))
+                       (or (not source) (and (integerp source) (> source 0)))
+                       (or (not (or source (eq (car key) 'assignment))) old))
+            (niwa-propose-publisher--stop 'input "The proposal is missing a valid checkout, start point or PR text."))
+          (when (plist-get journal :pending)
+            (niwa-propose-publisher--stop 'pending-publication "Reconcile the previous publication before building another."))
+          (niwa-propose-publisher--checked
+           repository
+           (lambda (metadata token)
+             (pcase-let* ((directory (niwa-propose-publisher--repo key))
+                          (`(,base . ,source-head) (niwa-propose-publisher--anchors metadata source token))
+                          (_ (niwa-propose-publisher--fetch directory metadata base token))
+                          (_ (when (and source-head (not (equal source-head base)))
+                               (niwa-propose-publisher--fetch directory metadata source-head token)))
+                          (_ (when (and old (not (eq 0 (car (niwa-propose-publisher--git
+                                                             directory (list "cat-file" "-e" old))))))
+                               (niwa-propose-publisher--fetch directory metadata old token t)))
+                          (tip (niwa-propose-publisher--import directory checkout))
+                          (old (or old (niwa-propose-publisher--merge-base directory base tip)))
+                          (start (or source-head (if (eq (car key) 'assignment) base
+                                                   (niwa-propose-publisher--merge-base directory base tip))))
+                          (tree (if (equal old start) (niwa-propose-publisher--tree directory tip)
+                                  (pcase (niwa-propose-publisher--git
+                                          directory (list "merge-tree" "--write-tree" "--no-messages"
+                                                          (concat "--merge-base=" old) start tip))
+                                    (`(0 . ,oid) (niwa-propose-publisher--oid oid))
+                                    (`(1 . ,_) (niwa-propose-publisher--stop 'needs-new-run "The start point moved and the change conflicts; start a new run."))
+                                    (_ (niwa-propose-publisher--stop 'git "Could not re-apply the proposal on the current start point.")))))
+                          (title (string-trim title)))
+               (unless (equal old (niwa-propose-publisher--merge-base directory old tip))
+                 (niwa-propose-publisher--stop 'start "The recorded start is not an ancestor of the checkout tip."))
+               (when (equal tree (niwa-propose-publisher--tree directory start))
+                 (niwa-propose-publisher--stop 'empty "The proposal has no change at the current start point."))
+               (let* ((destination (niwa-propose-publisher--destination input journal metadata stem tree token))
+                      (commit (niwa-propose-publisher--commit directory tree start title metadata))
+                      (proposal (append (list :status 'ready :digest nil :key key :git-dir directory
+                                              :metadata metadata :source-pr source :base-tip base :start start
+                                              :comparison (niwa-propose-publisher--merge-base directory base commit)
+                                              :tree tree :commit commit :title title
+                                              :body (concat "Niwa proposal\n\n" (format "- %s: `%s`\n" (capitalize (symbol-name (car key))) (nth 2 key))
+                                                            (if source (format "- Source PR: #%d\n" source) "")
+                                                            (if (nth 3 key) (format "- Thread: `%s`\n" (nth 3 key)) "")
+                                                            (if run (format "- Run: `%s`\n" run) "")
+                                                            "\n" body)) destination)))
+                 (niwa-propose-publisher--git-ok directory "update-ref" (concat "refs/niwa/pinned/" commit) commit)
+                 (plist-put proposal :digest (niwa-propose-publisher--digest proposal)))))))
+      (file-error (niwa-propose-publisher--stop 'local-state "Could not read the proposal's checkout or host state."))
+      (wrong-type-argument (niwa-propose-publisher--stop 'invalid-state "The proposal or GitHub response is incomplete.")))))
+
+(defun niwa-propose-publisher--expected-pr (proposal)
+  "Return the expected old PR after PROPOSAL's branch change."
+  (when-let* ((pr (plist-get proposal :expected-pr)))
+    (plist-put (copy-sequence pr) :head (plist-get proposal :commit))))
+
+(defun niwa-propose-publisher--matches (proposal pr)
+  "Return non-nil if PR proves PROPOSAL's exact PR effect."
+  (and (equal (plist-get pr :head) (plist-get proposal :commit))
+       (equal (plist-get pr :base) (plist-get (plist-get proposal :metadata) :default-branch))
+       (equal (plist-get pr :title) (plist-get proposal :title))
+       (equal (plist-get pr :body) (plist-get proposal :body))
+       (or (not (plist-get proposal :expected-pr))
+           (equal (plist-get pr :number) (plist-get (plist-get proposal :expected-pr) :number)))))
+
+(defun niwa-propose-publisher--verify (proposal metadata)
+  "Check that current METADATA still agrees with approved PROPOSAL."
+  (unless (equal metadata (plist-get proposal :metadata))
+    (niwa-propose-publisher--stop 'stale "The destination, default branch or commit identity changed; review again.")))
+
+(defun niwa-propose-publisher--predecessor (proposal metadata token)
+  "Verify PROPOSAL's closed predecessor against METADATA and TOKEN."
+  (when-let* ((pr (plist-get proposal :predecessor)))
+    (let* ((branch (plist-get proposal :branch))
+           (seq (plist-get proposal :sequence))
+           (stem (string-remove-suffix (format "-%d" seq) branch))
+           (previous (if (= seq 2) stem (format "%s-%d" stem (1- seq)))))
+      (unless (equal pr (niwa-propose-publisher--pr metadata previous token))
+        (niwa-propose-publisher--stop 'stale "The reviewed closed predecessor changed; review again.")))))
+
+(defun niwa-propose-publisher--observe (proposal)
+  "Return PROPOSAL's observed (FORK-TIP . PR), without mutating GitHub."
+  (niwa-propose-publisher--checked
+   (plist-get (plist-get proposal :metadata) :repository)
+   (lambda (metadata token)
+     (unless (cl-every (lambda (key) (equal (plist-get metadata key)
+                                           (plist-get (plist-get proposal :metadata) key)))
+                       '(:repository :fork :agent-id :agent-login))
+       (niwa-propose-publisher--stop 'forge-changed "The recorded GitHub account or fork no longer matches."))
+     (let ((branch (plist-get proposal :branch)))
+       (cons (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t)
+             (niwa-propose-publisher--pr metadata branch token))))))
+
+(defun niwa-propose-publisher--fresh (proposal)
+  "Refuse if PROPOSAL's reviewed anchors or closed predecessor moved."
+  (niwa-propose-publisher--checked
+   (plist-get (plist-get proposal :metadata) :repository)
+   (lambda (metadata token)
+     (niwa-propose-publisher--verify proposal metadata)
+     (pcase-let ((`(,base . ,source-head)
+                  (niwa-propose-publisher--anchors metadata (plist-get proposal :source-pr) token)))
+       (unless (and (equal base (plist-get proposal :base-tip))
+                    (or (not source-head) (equal source-head (plist-get proposal :start))))
+         (niwa-propose-publisher--stop 'stale "The reviewed start or default branch moved; review again.")))
+     (niwa-propose-publisher--predecessor proposal metadata token))))
+
+(defun niwa-propose-publisher--send (proposal step authorize)
+  "Send PROPOSAL's STEP if host predicate AUTHORIZE still admits it.
+Return nil after success, or a definite rejection message."
+  (niwa-propose-publisher--checked
+   (plist-get (plist-get proposal :metadata) :repository)
+   (lambda (metadata token)
+     (niwa-propose-publisher--verify proposal metadata)
+     (unless (and authorize (funcall authorize proposal))
+       (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+     (let* ((repository (plist-get metadata :repository))
+            (branch (plist-get proposal :branch))
+            (fork (plist-get metadata :fork)))
+       (if (eq step 'push)
+           (let* ((ref (concat "refs/heads/" branch))
+                  (result (progn
+                            (setq niwa-propose-publisher--dispatched t)
+                            (niwa-propose-publisher--git
+                             (plist-get proposal :git-dir)
+                             (list "push" "--porcelain" "--no-follow-tags" "--no-verify"
+                                   (format "--force-with-lease=%s:%s" ref (or (plist-get proposal :expected-tip) ""))
+                                   (niwa-propose-publisher--git-url fork)
+                                   (concat (plist-get proposal :commit) ":" ref)) fork token))))
+             (unless (eq (car result) 0)
+               (let ((output (cdr result)))
+                 (if (string-match-p "\\[\\(?:remote rejected\\|rejected\\)\\]" output)
+                     (truncate-string-to-width
+                      (replace-regexp-in-string "[[:cntrl:]]" " " (string-replace token "[redacted]" output)) 1024)
+                   (niwa-propose-publisher--stop 'git-unknown "Git did not confirm the push outcome.")))))
+         (let* ((open (eq step 'pr_open))
+                (payload `((title . ,(plist-get proposal :title)) (body . ,(plist-get proposal :body)))))
+           ;; shortcut: GitHub's PR write has no lease; compare again at dispatch until the forge offers CAS.
+           (unless (and (equal (niwa-propose-publisher--pr metadata branch token)
+                               (niwa-propose-publisher--expected-pr proposal))
+                        (equal (niwa-propose-publisher--ref fork branch token t) (plist-get proposal :commit)))
+             (niwa-propose-publisher--stop 'foreign-effect "The fork branch or PR changed before the PR write."))
+           (unless (funcall authorize proposal)
+             (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+           (when open
+             (setq payload (append payload
+                                   `((head . ,(concat (plist-get metadata :agent-login) ":" branch))
+                                     (base . ,(plist-get metadata :default-branch))
+                                     (maintainer_can_modify . :false)))))
+           (setq niwa-propose-publisher--dispatched t)
+           (let ((status (car (niwa-propose-publisher--api
+                               (if open "POST" "PATCH")
+                               (concat "/repos/" repository "/pulls"
+                                       (unless open (format "/%d" (plist-get (plist-get proposal :expected-pr) :number))))
+                               token payload))))
+             (cond ((eq status (if open 201 200)) nil)
+                   ((memq status '(400 401 403 404 422)) (format "GitHub rejected the PR write (HTTP %d)." status))
+                   (t (niwa-propose-publisher--stop 'pr-unknown "GitHub did not confirm the PR write outcome."))))))))))
+
+(defun niwa-propose-publisher--transition (key journal pending)
+  "Replace KEY's current JOURNAL pending state with PENDING."
+  (niwa-propose-publisher--save key journal
+                               (plist-put (or (copy-sequence journal) (list :version 1)) :pending pending)))
+
+(defun niwa-propose-publisher--progress (proposal journal authorize retry)
+  "Reconcile JOURNAL's PROPOSAL and advance known-safe writes with AUTHORIZE.
+RETRY allows a new attempt after a definite, rejected request."
+  (let* ((key (plist-get proposal :key))
+         (pending (plist-get journal :pending))
+         (step (plist-get pending :step))
+         (phase (plist-get pending :phase))
+         (commit (plist-get proposal :commit))
+         (observation (niwa-propose-publisher--observe proposal))
+         (tip (car observation)) (pr (cdr observation)))
+    (cond
+     ((and (equal tip commit) (niwa-propose-publisher--matches proposal pr))
+      (niwa-propose-publisher--save key journal
+                                   (list :version 1 :pending nil :last (list :proposal proposal :pr pr :complete t)))
+      (list :status 'published :url (plist-get pr :url) :pr pr))
+     ((and (eq step 'push) (equal tip commit)
+           (equal pr (niwa-propose-publisher--expected-pr proposal)))
+      (niwa-propose-publisher--progress
+       proposal (niwa-propose-publisher--transition
+                 key journal (list :proposal proposal :step (if pr 'pr_update 'pr_open)
+                                   :phase 'intent :observed-push tip)) authorize retry))
+     (t
+      (unless (if (eq step 'push)
+                  (and (equal tip (plist-get proposal :expected-tip)) (equal pr (plist-get proposal :expected-pr)))
+                (and (equal tip commit) (equal pr (niwa-propose-publisher--expected-pr proposal))))
+        (niwa-propose-publisher--stop 'foreign-effect "The fork branch or PR differs from both recorded states; nothing was overwritten."))
+      (pcase phase
+        ('sent (niwa-propose-publisher--stop 'unconfirmed "A sent write may still take effect; it will not be repeated."))
+        ('rejected (unless retry (niwa-propose-publisher--stop 'forge-rejected (plist-get pending :message)))))
+      (unless (and authorize (funcall authorize proposal))
+        (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+      (niwa-propose-publisher--fresh proposal)
+      ;; The intent is safe to resume; an armed/sent write is never replayed on absence alone.
+      (setq pending (plist-put (copy-sequence pending) :phase 'sent)
+            journal (niwa-propose-publisher--transition key journal pending))
+      (let* ((niwa-propose-publisher--dispatched nil)
+             (result (catch 'niwa-propose-stopped
+                       (cons t (niwa-propose-publisher--send proposal step authorize)))))
+        (unless (eq (car result) t)
+          (unless niwa-propose-publisher--dispatched
+            (niwa-propose-publisher--transition key journal (plist-put (copy-sequence pending) :phase 'intent)))
+          (throw 'niwa-propose-stopped result))
+        (when (cdr result)
+          (niwa-propose-publisher--transition key journal
+                                              (plist-put (plist-put (copy-sequence pending) :phase 'rejected)
+                                                         :message (cdr result)))
+          (niwa-propose-publisher--stop 'forge-rejected (cdr result))))
+      (niwa-propose-publisher--progress proposal journal authorize nil)))))
+
+(defun niwa-propose-publisher--execute (key proposal digest authorize)
+  "Run KEY's reconciliation or publish PROPOSAL with DIGEST and AUTHORIZE."
+  (catch 'niwa-propose-stopped
+    (condition-case nil
+        (niwa-propose-publisher--locked key proposal digest authorize)
+      (error (niwa-propose-publisher--stop 'publication-state "Could not verify local or forge state; reconcile before retrying.")))))
+
+(defun niwa-propose-publisher--locked (key proposal digest authorize)
+  "Run KEY's approved PROPOSAL and DIGEST with AUTHORIZE without reentry."
+    (when (gethash key niwa-propose-publisher--active)
+      (niwa-propose-publisher--stop 'busy "Publication is already in progress."))
+    (puthash key t niwa-propose-publisher--active)
+    (unwind-protect
+        (let* ((journal (niwa-propose-publisher--journal key))
+               (existing (plist-get (plist-get journal :pending) :proposal))
+               (published (plist-get journal :last)))
+          (when proposal
+            (unless (and (eq (plist-get proposal :status) 'ready)
+                         (equal digest (plist-get proposal :digest))
+                         (equal digest (niwa-propose-publisher--digest proposal)))
+              (niwa-propose-publisher--stop 'approval "This is not the exact reviewed proposal."))
+            (unless (or (not existing) (equal existing proposal))
+              (niwa-propose-publisher--stop 'pending-publication "Reconcile the previous publication before another write.")))
+          (cond (existing (niwa-propose-publisher--progress existing journal authorize (and proposal t)))
+                ((or (not proposal) (equal proposal (plist-get published :proposal)))
+                 (if (plist-get published :complete)
+                     (list :status 'published :url (plist-get (plist-get published :pr) :url) :pr (plist-get published :pr))
+                   (list :status 'none :pushed (plist-get (plist-get published :proposal) :commit))))
+                (t
+                 (unless (equal (plist-get proposal :previous-commit)
+                                (plist-get (plist-get published :proposal) :commit))
+                   (niwa-propose-publisher--stop 'stale "A newer proposal was already published; review again."))
+                 (unless (and authorize (funcall authorize proposal))
+                   (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+                 (niwa-propose-publisher--fresh proposal)
+                 (niwa-propose-publisher--progress
+                  proposal (niwa-propose-publisher--transition
+                            key journal (list :proposal proposal :step 'push :phase 'intent)) authorize nil))))
+      (remhash key niwa-propose-publisher--active)))
+
+(defun niwa-propose-publish (proposal digest authorize)
+  "Publish exactly PROPOSAL approved as DIGEST by the host's owner card.
+AUTHORIZE is a host predicate of the proposal; recheck current owner or
+assignment authorization including the pending digest.  It must not yield
+when called at the write boundary.  Return `published' with :url or `stopped'
+with :reason and :message under :status.  Run outside the interactive path."
+  (niwa-propose-publisher--execute (plist-get proposal :key) proposal digest authorize))
+
+(defun niwa-propose-reconcile (key &optional authorize)
+  "Read forge state for KEY and record exact observed effects.
+With a non-nil AUTHORIZE predicate (as in `niwa-propose-publish'), advance
+the previously approved publication when it is safe to do so.  No write
+is sent if a prior request may still take effect.  Return the same status
+plist as publishing, or (:status none) for an unjournaled key."
+  (niwa-propose-publisher--execute key nil nil authorize))
+
+(defun niwa-propose-discard-publication (key digest)
+  "Discard KEY's write intent approved as DIGEST, without undoing any write.
+An unknown or active write cannot be discarded.  Reconcile it first.
+Keep the observed fork tip as the lease for a later freshly approved proposal."
+  (catch 'niwa-propose-stopped
+    (when (gethash key niwa-propose-publisher--active)
+      (niwa-propose-publisher--stop 'busy "Publication is already in progress."))
+    (let* ((journal (niwa-propose-publisher--journal key))
+           (pending (plist-get journal :pending))
+           (proposal (plist-get pending :proposal)))
+      (when pending
+        (unless (equal digest (plist-get proposal :digest))
+          (niwa-propose-publisher--stop 'stale "A newer proposal has replaced this one."))
+        (when (eq (plist-get pending :phase) 'sent)
+          (niwa-propose-publisher--stop 'unconfirmed "A sent write may still take effect; reconcile before discarding."))
+        (niwa-propose-publisher--save
+         key journal
+         (list :version 1 :pending nil
+               :last (if (plist-get pending :observed-push)
+                         (list :proposal proposal :pr (niwa-propose-publisher--expected-pr proposal))
+                       (plist-get journal :last)))))
+      (list :status 'discarded))))
+
+(defun niwa-propose-publisher--owner-authorized-p (proposal)
+  "Check that PROPOSAL's reviewed upstream remains the owner workspace setting."
+  (let* ((root (directory-file-name (nth 1 (plist-get proposal :key))))
+         (entry (seq-find (lambda (item) (equal (directory-file-name (expand-file-name (car item))) root))
+                          (default-value 'niwa-propose-workspace-repositories))))
+    (niwa-propose--same-name-p (cdr entry) (plist-get (plist-get proposal :metadata) :repository))))
+
+(defvar niwa-propose-assignment-recovery-authorizer nil
+  "Host predicate admitting a journaled assignment proposal during recovery.
+See AUTHORIZE in `niwa-propose-publish'.  Without it, recovery only observes.")
+
+(defvar niwa-propose-recovery-functions nil
+  "Functions called after startup reconciliation with work KEY and result.")
+
+(defun niwa-propose-publisher--recover (key authorize)
+  "Reconcile one startup KEY using AUTHORIZE, isolating errors from other keys."
+  (condition-case nil
+      (run-hook-with-args 'niwa-propose-recovery-functions key (niwa-propose-reconcile key authorize))
+    (error (message "Could not reconcile a proposal journal; its state is unchanged."))))
+
+(defun niwa-propose-reconcile-startup ()
+  "Reconcile outstanding host and dispatcher proposal journals at startup."
+  (dolist (directory (niwa-session-control-fs-list-directory
+                      (niwa-propose-publisher-directory) "\\`[0-9a-f]\\{64\\}\\'"))
+    (let ((path (file-name-concat directory "publication.eld")))
+      (when (file-exists-p path)
+        (condition-case nil
+            (let* ((journal (niwa-propose-publisher--decode (niwa-session-control-fs-read-file path)))
+                   (proposal (plist-get (plist-get journal :pending) :proposal))
+                   (key (plist-get proposal :key)))
+              (when (and (eq (car key) 'session) (equal directory (niwa-propose-publisher--directory key)))
+                (niwa-propose-publisher--recover key #'niwa-propose-publisher--owner-authorized-p)))
+          (error (message "Could not read a host proposal journal."))))))
+  (niwa-dispatcher-map-records
+   (lambda (record)
+     (dolist (pair (plist-get record :assignments))
+       (when (plist-get (plist-get (cdr pair) :publication) :pending)
+         (niwa-propose-publisher--recover (list 'assignment (caar pair) (cdar pair) (plist-get record :thread))
+                                           niwa-propose-assignment-recovery-authorizer))))))
+
+(provide 'niwa-propose-publisher)
+;;; niwa-propose-publisher.el ends here

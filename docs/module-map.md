@@ -198,6 +198,7 @@ Chat / view
   niwa-artifacts-list.el   artifacts cockpit: list, create, open, attach, versions, duplicate, delete
   niwa-permissions-list.el remembered authority cockpit and per-row revoke
   niwa-worktree.el         Git worktrees, status/list surfaces, fork plumbing
+  niwa-propose-publisher.el host Git commit construction and fork/PR write reconciliation
   niwa-instruction-registry.el workspace instruction buckets, IDs, links
   niwa-overlays.el         instruction geometry, tags, context, prompts
   niwa-note-source.el note anchor/presentation lifecycle and command-scoped replacement

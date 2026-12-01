@@ -414,10 +414,13 @@ as ASSIGNMENTS."
   (let ((running-key (plist-get (plist-get record :run) :assignment)))
     (dolist (pair (plist-get record :assignments))
       (unless (or (equal (car pair) running-key) (assoc (car pair) assignments))
-        (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal) nil)
-        (dolist (entry (plist-get (cdr pair) :waiting))
-          (setq record (niwa-dispatcher--route-entry record entry assignments)))
-        (setq record (niwa-dispatcher--consume-entries record (plist-get (cdr pair) :context))))))
+        (let* ((section (cdr pair))
+               (publication (plist-get section :publication)))
+          (setf (alist-get (car pair) (plist-get record :assignments) nil 'remove #'equal)
+                (when (plist-get publication :pending) (list :publication publication)))
+          (dolist (entry (plist-get section :waiting))
+            (setq record (niwa-dispatcher--route-entry record entry assignments)))
+          (setq record (niwa-dispatcher--consume-entries record (plist-get section :context)))))))
   record)
 
 (defun niwa-dispatcher--suggestion-workspace (entry assignments)
@@ -521,7 +524,8 @@ Only ASSIGNMENTS' source, handles and senders matter for reporting."
   (if (or (plist-get record :ended-at)
           (null record)
           (plist-get record :run)
-          (seq-some (lambda (pair) (plist-get (cdr pair) :waiting))
+          (seq-some (lambda (pair) (or (plist-get (cdr pair) :waiting)
+                                      (plist-get (plist-get (cdr pair) :publication) :pending)))
                     (plist-get record :assignments))
           (not (or (eq (plist-get record :state) 'closed)
                    (when-let* ((last (niwa-dispatcher--utc-nanoseconds
@@ -844,10 +848,15 @@ Reject a stale action rather than dismissing the replacement suggestion."
                       'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
       (niwa-dispatcher--update-lobby-snapshot inbox))))
 
+(autoload 'niwa-propose-reconcile-startup "niwa-propose-publisher")
+
 (defun niwa-dispatcher-start ()
   "Recover the configured inbox and start its independent 30-second poll."
   (setq niwa-dispatcher--started t)
   (cancel-function-timers #'niwa-dispatcher-scan)
+  (cancel-function-timers #'niwa-propose-reconcile-startup)
+  (when (bound-and-true-p niwa-propose-agent-login)
+    (run-with-idle-timer 0 nil #'niwa-propose-reconcile-startup))
   (if niwa-dispatcher-inbox-directory
       (progn (run-at-time 30 30 #'niwa-dispatcher-scan)
              (niwa-dispatcher-scan))
@@ -856,6 +865,7 @@ Reject a stale action rather than dismissing the replacement suggestion."
 (defun niwa-dispatcher-stop ()
   "Stop dispatcher polling until the host initializes it again."
   (setq niwa-dispatcher--started nil)
+  (cancel-function-timers #'niwa-propose-reconcile-startup)
   (cancel-function-timers #'niwa-dispatcher-scan))
 
 (with-eval-after-load 'niwa-notice-actions

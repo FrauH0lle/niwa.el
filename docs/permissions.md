@@ -69,6 +69,15 @@ Fresh and sandbox Eval mount only the exact bootstrap file and, for fresh
 Eval, its result file from host scratch. Sandbox Eval replaces a persistent
 child when its read policy or mount inputs change.
 
+The host proposal publisher keeps its bare Git repositories and owner-session
+journals under `$XDG_STATE_HOME/niwa/proposals` (default: `~/.local/state/niwa/proposals`),
+inside the denied state directory. Assignment write journals live in the denied
+dispatcher store. Proposal Git uses host-owned storage and explicit upstream
+URLs; checkout remotes, hooks, and alternates are not loaded. The agent
+credential goes only to host HTTPS and into URL-scoped Git configuration in the
+Git child's environment, not into arguments, files, or a restricted launch.
+Restricted launches use a private `/proc`, so they cannot inspect that child.
+
 A restricted child launch probes the guarded Bubblewrap launcher again and
 refuses to start if the probe fails. Neither Full Access nor the `off`
 preference turns off the restricted read boundary. Additive child grants
