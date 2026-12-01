@@ -599,6 +599,8 @@ snapshot text, measured in UTF-8. Provenance cannot contain duplicate or
 unknown fields. Markup from the entry is escaped. In the transcript, the
 external event notice expands to show the provenance and snapshot, not a user
 turn. Delivery uses the same receipt-based deduplication as other mail.
+Claude Code/ACP sessions reject new `EVENT` mail and leave restored `EVENT`
+mail queued without delivering or acknowledging it.
 
 ## Review and verify commands
 

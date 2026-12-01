@@ -375,7 +375,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                 (or steering
                                     (not (niwa-claude-code-context-hook-fits-p body)))))
                  (messages (and context (niwa-tools--mailbox-new-messages
-                                         context (plist-get info :buffer))))
+                                         context (plist-get info :buffer) 'EVENT)))
                  selected)
             (while (and messages
                         (let ((block (concat (niwa-tools--message-delivery-block (car messages)) "\n")))

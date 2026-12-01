@@ -5,8 +5,10 @@
 
 ;;; Code:
 
-(require 'niwa-pending-inputs)
+(require 'niwa-agent-exec)
+(require 'niwa-agent-persistence)
 (require 'niwa-claude-code-context)
+(require 'niwa-pending-inputs)
 (require 'niwa-tools)
 
 (require 'niwa-engine-test-support
@@ -349,6 +351,44 @@
   (should-not (niwa-claude-code-context-hook-fits-p (make-string 10001 ?x)))
   (should (niwa-claude-code-context-hook-fits-p (make-string 5000 #x1F600)))
   (should-not (niwa-claude-code-context-hook-fits-p (make-string 5001 #x1F600))))
+
+(niwa-deftest niwa-agent-control-enqueue-event/claude (:quiet t)
+  ,test
+  (test)
+  :doc "a saved ACP session refuses EVENT mail"
+  (niwa-engine-test--with-claude-session
+    (should (niwa-session-save-path session))
+    (with-temp-buffer
+      (should-error
+       (niwa-agent-control-enqueue-event session "github" "thread" "entry" nil "Event")))
+    (should-not (niwa-agent-control-context-mailbox session))))
+
+(niwa-deftest niwa-claude-code-context-prepare/restored-event (:quiet t)
+  ,test
+  (test)
+  :doc "ACP delivers ordinary mail without delivering or acknowledging restored EVENT mail"
+  (niwa-engine-test--with-claude-session
+    (let* ((unread '(:id "unread-event" :type EVENT :sender "/root" :recipient "/root"
+                     :payload "EVENT-CONTENT" :timestamp 1
+                     :meta (:source "github" :thread "thread" :entry-id "entry")))
+           (overlap (plist-put (copy-sequence unread) :id "overlapping-event"))
+           (restored (niwa-agent-persistence-sanitize-mailbox
+                      (list unread overlap) "/root")))
+      (should (= (length restored) 2))
+      (setf (niwa-session-messages session) restored)
+      (insert "Question?\n\n" (niwa-agent-control-message-receipt overlap) "\n")
+      (should (equal '((:type mailbox-receipt :id "overlapping-event"))
+                     (niwa-transcript-audit-records (buffer-string) 'mailbox-receipt)))
+      (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+      (niwa-claude-code-context-system request "sys")
+      (niwa-agent-control-send-message session "/root" "ORDINARY-MAIL")
+      (let ((body (niwa-claude-code-context-prepare request)))
+        (should (string-search "ORDINARY-MAIL" body))
+        (should-not (string-search "EVENT-CONTENT" body))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--hook-receipt body)))
+      (should (equal restored (niwa-session-messages session)))
+      (should-not (string-search "EVENT-CONTENT" (buffer-string))))))
 
 (niwa-deftest niwa-claude-code-context-prepare (:quiet t)
   ,test
