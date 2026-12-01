@@ -484,16 +484,11 @@ test('A lost peer cannot receive approval; reconnect must not leave a permanent 
     {name: 'Lobby · niwa', host: 'server', hostLink: false,
      link: `https://relay.example/#twin.${secretOf(7, 64)}`}]);
   // Notices of another workspace open through its held owner lobby.
-  assert.equal(controller.ownerLobby('srv-ws'), `https://relay.example/#twin.${secretOf(7, 64)}`);
-  assert.equal(controller.ownerLobby('g-ws'), null);
-  assert.equal(controller.ownerLobby(''), null);
-  assert.equal(controller.ownerLobby(undefined), null);
   // The Rooms sheet stays this workspace's.
   assert.deepEqual(plain(controller.rooms().map(room => room.name)), ['draw']);
   for (const tier of [32, 48]) {
     const guest = build(tier, seed, [], 'mine');
     assert.deepEqual(plain(guest.controller.projects()), []);
-    assert.equal(guest.controller.ownerLobby('srv-ws'), null);
   }
 }
 

@@ -203,10 +203,10 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
           {id: '/home/o/a-project-with-a-rather-long-name/', project: 'a-project-with-a-rather-long-name',
            running: false}]});
         reply({t: 'owner-notices', groups: [
-          {workspace: '/home/o/proj/', workspaceKey: 'ws', notices: [
+          {workspace: '/home/o/proj/', notices: [
             {id: 'n1', createdAt: '2026-07-12T19:00:00+00:00', causes: [
               {key: 'c', text: 'Dependabot #31: recheck after rebase', actions: ['open', 'clear']}]}]},
-          {workspace: '/home/o/notes/', notices: [
+          {workspace: '/home/o/a-project-with-a-rather-long-name/', notices: [
             {id: 'n2', createdAt: '2026-07-12T19:05:00+00:00', causes: [
               {key: 'c', text: 'Held: run failed twice', actions: ['open', 'clear']}]}]}]});
       } else if (frame.t === 'host-open') {
@@ -338,19 +338,19 @@ test('owner Needs you combines notices and waiting sessions without growing a se
       const before = await row.elementHandle();
       const height = (await before.boundingBox()).height;
       const push = page.push[lobbyRoom.id];
-      await push({t: 'owner-notices', groups: ['This project', 'Other workspace'].map((workspace, id) => ({
-        workspace, notices: [{id: `notice-${id}`, createdAt: '2026-11-23T08:00:00Z', causes: [
-          {key: 'run', text: `Review ${workspace}`, actions: ['open', 'clear']},
+      await push({t: 'owner-notices', groups: [{
+        workspace: 'This project', notices: [{id: 'notice-0', createdAt: '2026-11-23T08:00:00Z', causes: [
+          {key: 'run', text: 'Review This project', actions: ['open', 'clear']},
         ]}],
-      }))});
-      await section.getByRole('heading', {name: 'Other workspace'}).waitFor();
+      }]});
       await section.getByRole('heading', {name: 'This project'}).waitFor();
+      assert.equal(await section.locator('#lobby-notice-groups h3').count(), 1);
       const patch = state => push({t: 'lobby-session-patch', id: session.id, state});
       await patch('needs-you');
       const chip = row.getByText('Needs you', {exact: true});
       await chip.waitFor({timeout: 3000});
       const count = text => page.locator('.lobby-head').getByText(text, {exact: true});
-      await count('3 need you').waitFor({timeout: 3000});
+      await count('2 need you').waitFor({timeout: 3000});
       await section.getByRole('button', {name: `Open ${session.name}`}).waitFor();
       assert.equal((await row.boundingBox()).height, height, `${viewport.width}px row height`);
       assert.ok(await before.evaluate(node => node.isConnected), 'patch kept the same row');
@@ -362,7 +362,7 @@ test('owner Needs you combines notices and waiting sessions without growing a se
       await capture(page, `lobby-needs-you-${viewport.width}`);
       await patch(null);
       await chip.waitFor({state: 'hidden', timeout: 3000});
-      await count('2 need you').waitFor({timeout: 3000});
+      await count('1 need you').waitFor({timeout: 3000});
       await push({t: 'owner-notices', groups: []});
       await section.waitFor({state: 'hidden', timeout: 3000});
       assert.equal((await row.boundingBox()).height, height);
@@ -2555,7 +2555,7 @@ test('the host overview fits 375 x 629, opens a lobby, and only owner lobbies sw
     await notices.getByText('Held: run failed twice').waitFor();
     assert.equal(await page.locator('#lobby-notice-heading').textContent(), 'Needs you · UTC');
     assert.match(await notices.innerText(), /12 Jul 2026, 19:00/);
-    assert.match(await notices.innerText(), /\/home\/o\/proj\/[\s\S]*Dependabot[\s\S]*\/home\/o\/notes\//);
+    assert.match(await notices.innerText(), /\/home\/o\/proj\/[\s\S]*Dependabot[\s\S]*\/home\/o\/a-project-with-a-rather-long-name\//);
     // Never offered for sharing; no project tabs, New or schedules.
     for (const selector of ['#invite-button', '#lobby-tabs', '#lobby-new', '#lobby-schedules']) {
       assert.equal(await visible(page, selector), false, selector);
@@ -2570,7 +2570,7 @@ test('the host overview fits 375 x 629, opens a lobby, and only owner lobbies sw
       if (frame.t === 'notice-action') done(frame);
     }));
     await notices.getByRole('button', {name: 'Open: Held: run failed twice'}).click();
-    assert.equal((await noticeFrame).workspace, '/home/o/notes/');
+    assert.equal((await noticeFrame).workspace, '/home/o/a-project-with-a-rather-long-name/');
 
     // Start asks the host for that recorded project's lobby, then opens it.
     const asked = new Promise(done => page.on('host-frame', frame => {

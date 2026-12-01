@@ -63,7 +63,7 @@ its value."
   (let* ((notice (cl-find-if (lambda (item)
                                (and (equal workspace (plist-get item :workspace))
                                     (equal id (plist-get item :id))))
-                             (niwa-notice-store-list)))
+                             (niwa-notice-store-list workspace)))
          (cause (cl-find key (plist-get notice :causes) :test #'equal
                          :key (lambda (item) (plist-get item :key)))))
     (unless (and cause (memq action (niwa-notice-cause-actions cause)))
@@ -77,8 +77,9 @@ its value."
              (when (and (memq action '(start start-gptel)) (buffer-live-p result))
                (funcall present result))))))))
 
-(defun niwa-notice-groups (&optional include-seen)
+(defun niwa-notice-groups (&optional include-seen workspace)
   "Group owner notices by workspace; INCLUDE-SEEN also shows retained notices.
+Read only WORKSPACE's notices when non-nil.
 Host-only suggestions group under nil, without publishing a state path."
   (seq-group-by
    (lambda (notice)
@@ -86,7 +87,7 @@ Host-only suggestions group under nil, without publishing a state path."
                        (plist-get notice :causes))
        (plist-get notice :workspace)))
    (seq-filter (lambda (notice) (or include-seen (not (plist-get notice :seen-at))))
-               (niwa-notice-store-list))))
+               (niwa-notice-store-list workspace))))
 
 (defun niwa-notice--open-in-emacs (notice cause)
   "Display NOTICE's CAUSE session in Emacs when it has one."

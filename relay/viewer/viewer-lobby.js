@@ -44,7 +44,6 @@
   // names the tab the entry asks for first.
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
-                   takeNotice = () => null,
                    confirm = text => window.confirm(text)}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
@@ -80,7 +79,6 @@
     // A host link's overview reuses this page: its notices and a project list.
     let hosted = false;
     // This lobby's opaque workspace key, as its listing names it.
-    let workspaceKey;
     let tab = 'sessions';
     let requestSequence = 0;
     const opening = new Map();
@@ -339,17 +337,13 @@
 
     function showNotices(frame) {
       const groups = active && state.owner && Array.isArray(frame.groups) ? frame.groups : [];
-      // A notice opened toward this lobby from another one, consumed by the
-      // first listing so Back or reload cannot replay it.
-      const held = active && state.owner && !hosted && Array.isArray(frame.groups) ? takeNotice() : null;
-      let pending = null;
       noticeCount = groups.reduce((count, group) => count + group.notices.length, 0);
       const format = groups.length && scheduleFormat(timeZone);
       noticeHeading.textContent = format ? `Needs you · ${timeZone}` : 'Needs you';
       const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
         ['clear', 'Clear'], ['start', 'Start'], ['start-gptel', 'Start with gptel'],
         ['dismiss', 'Dismiss'], ['release', 'Release']]);
-      noticeGroups.replaceChildren(...groups.map(({workspace, workspaceKey: key, notices}) => {
+      noticeGroups.replaceChildren(...groups.map(({workspace, notices}) => {
         const group = el('div');
         group.append(el('h3', 'lobby-name', workspace || 'Unassigned repository'));
         const rows = el('ul', 'lobby-list');
@@ -368,16 +362,9 @@
               const button = el('button', 'btn quiet', label);
               button.type = 'button';
               button.setAttribute('aria-label', `${label}: ${cause.text}`);
-              const act = async () => {
+              button.addEventListener('click', async () => {
                 if (action === 'open-in-emacs') {
                   notice('In Emacs on the host, run M-x niwa-notices and choose Open.');
-                  return;
-                }
-                // A workspace lobby opens only its own notices; the host link opens any.
-                if (action === 'open' && !hosted && key !== workspaceKey) {
-                  const link = sessions.ownerLobby(key);
-                  if (link) navigate(link, {notice: {key, id: row.id, cause: cause.key}});
-                  else notice('In Emacs on the host, run M-x niwa-notices and choose Open.');
                   return;
                 }
                 if (button.disabled) return;
@@ -388,10 +375,7 @@
                                 cause: cause.key, action}) === false) {
                   noticeResult({reqId, message: 'Not connected; reconnect to act on this notice'});
                 }
-              };
-              button.addEventListener('click', act);
-              if (action === 'open' && held && held.key === workspaceKey && key === workspaceKey
-                  && held.id === row.id && held.cause === cause.key) pending = act;
+              });
               buttons.append(button);
             }
             main.append(buttons);
@@ -403,7 +387,6 @@
         return group;
       }));
       updateNeedCount();
-      pending?.();
     }
 
     function noticeResult(frame) {
@@ -522,7 +505,6 @@
 
     function show(frame) {
       timeZone = frame.timeZone;
-      workspaceKey = frame.workspace;
       if (!active) {
         active = true;
         document.body.dataset.lobby = '';

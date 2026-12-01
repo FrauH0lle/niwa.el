@@ -122,21 +122,20 @@ republished after rename; `currentSegment` remains frame metadata.
   have zero counts; null means unavailable). The owner-only `lobby-dispatcher`
   frame replaces both fields without replacing the schedule or session rows.
 - After a lobby listing on join or refresh, the host sends only validated
-  owner peers an `owner-notices` snapshot. Its `groups` are
-  `{workspace, workspaceKey, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`.
-  `workspaceKey` is the live lobby's opaque workspace key, if available;
+  owner peers an `owner-notices` snapshot of that workspace's unseen notices.
+  Its `groups` are `{workspace, notices: [{id, createdAt, causes: [{key, text, actions}]}]}`.
   `createdAt` uses the snapshot's `timeZone` for display. Host-only notices
-  use a null workspace and have no actions. `open-in-emacs` is a viewer hint,
-  not a remote action. A sealed `notice-action` request carries `reqId`,
-  `workspace`, notice `id`, cause `key` as `cause`, and `action`. The host
-  checks the admitted owner and resolves the exact stored cause. Its targeted
-  reply echoes `reqId` with `ok` and optional `message` or `link`, and a
-  success refreshes that peer's notice snapshot. A workspace connection can
-  open notices in its own workspace only. `start-gptel` is the explicit
+  appear only on the host link, use a null workspace, and have no actions.
+  `open-in-emacs` is a viewer hint, not a remote action. A sealed `notice-action`
+  request carries `reqId`, `workspace`, notice `id`, cause `key` as `cause`, and
+  `action`. The host checks owner tier and link scope before resolving the
+  stored cause. Its targeted reply echoes `reqId` with `ok` and optional `message` or `link`, and a
+  success refreshes that peer's notice snapshot. `start-gptel` is the explicit
   gptel choice offered on startable notices when the default engine is ACP.
 - The host link uses a separate ordinary relay room, with no view or full
   admission. Owner `hello` and `host-refresh` receive `host-overview` with
-  `host` and `projects: [{id, project, running}]`, followed by `owner-notices`.
+  `host` and `projects: [{id, project, running}]`, followed by `owner-notices`
+  for all workspaces. Only this room accepts cross-workspace notice actions.
   Only on that room, `host-open` with `reqId` and project `id` can start or
   open a lobby in the restore list. Its `host-open` reply, with the same
   `reqId`, `ok` and either `link` or `message`, targets only the requester.

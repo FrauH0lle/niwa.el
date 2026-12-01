@@ -682,8 +682,8 @@ and optional BUFFERS with live buffers by session ID."
                           (vconcat (cl-loop for (key . row) across counts
                                            when (equal root (car key)) collect row))))))
 
-(defun niwa-collaboration-lobby--notice-row (notice live)
-  "Project NOTICE for an owner; LIVE means its workspace has a lobby."
+(defun niwa-collaboration-lobby--notice-row (notice can-open)
+  "Project NOTICE for an owner; CAN-OPEN allows opening it in the browser."
   (list :id (plist-get notice :id)
         :createdAt (niwa-schedule-format-time (plist-get notice :created-at))
         :causes
@@ -694,29 +694,28 @@ and optional BUFFERS with live buffers by session ID."
                                 :text (plist-get cause :text)
                                 :actions (vconcat
                                           (mapcar (lambda (action)
-                                                    (if (and (eq action 'open) (not live))
+                                                    (if (and (eq action 'open) (not can-open))
                                                         "open-in-emacs"
                                                       (symbol-name action)))
                                                   actions)))))))
 
 (defun niwa-collaboration-lobby--send-notices (lobby peer &optional host-roots)
-  "Send the owner PEER in LOBBY the notice snapshot.
-HOST-ROOTS is a vector of recorded roots for a host overview, or nil."
+  "Send owner PEER the unseen notices scoped to LOBBY.
+For a host overview, HOST-ROOTS is a vector of roots that can be opened;
+the snapshot includes unseen notices across all workspaces."
   (when (niwa-collaboration--owner lobby peer)
     (niwa-collaboration--transport-send
      (plist-get lobby :transport) peer
      (list :t "owner-notices" :timeZone (niwa-host-time-zone) :groups
            (vconcat
-            (cl-loop for (workspace . notices) in (niwa-notice-groups)
-                     for live = (and workspace (gethash workspace niwa-collaboration-lobby--lobbies))
+            (cl-loop with root = (unless host-roots (plist-get lobby :directory))
+                     for (workspace . notices) in (niwa-notice-groups nil root)
+                     for can-open = (or (not host-roots) (seq-contains-p host-roots workspace))
+                     when (or host-roots (and root (equal root workspace)))
                      collect (list :workspace workspace
-                                   :workspaceKey (and live (niwa-collaboration--workspace-key live))
                                    :notices (vconcat
                                              (mapcar (lambda (notice)
-                                                       (niwa-collaboration-lobby--notice-row
-                                                        notice (if host-roots
-                                                                   (seq-contains-p host-roots workspace)
-                                                                 live)))
+                                                       (niwa-collaboration-lobby--notice-row notice can-open))
                                                      notices)))))))))
 
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
@@ -918,11 +917,7 @@ already; PEER receives the room at its own tier."
 
 (defun niwa-collaboration-lobby--open-notice (lobby open-lobby notice cause)
   "Open NOTICE's CAUSE in LOBBY, or resolve its lobby with OPEN-LOBBY."
-  (let* ((root (plist-get notice :workspace))
-         (target (if open-lobby (funcall open-lobby root)
-                   (and (equal root (plist-get lobby :directory)) lobby))))
-    (unless target
-      (user-error "Open this notice from its own workspace lobby or in Emacs"))
+  (let ((target (if open-lobby (funcall open-lobby (plist-get notice :workspace)) lobby)))
     (if-let* ((id (plist-get (plist-get cause :action) :session-id)))
         (niwa-collaboration-lobby--share-notice-session
          (niwa-collaboration-lobby-session-buffer (plist-get target :workspace) id))
@@ -946,6 +941,8 @@ OPEN-LOBBY resolves recorded workspaces for a host-connection action only."
                   (unless (and (member action '("open" "clear" "start" "start-gptel" "dismiss" "release"))
                                (stringp workspace) (stringp id) (stringp key))
                     (user-error "Invalid notice action"))
+                  (unless (or open-lobby (equal workspace (plist-get lobby :directory)))
+                    (user-error "This workspace link can only act on its own notices"))
                   (let ((link (niwa-notice-act (intern action) workspace id key
                                               (apply-partially #'niwa-collaboration-lobby--open-notice lobby open-lobby)
                                               #'niwa-collaboration-lobby--share-notice-session)))

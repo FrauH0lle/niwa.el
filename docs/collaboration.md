@@ -816,15 +816,17 @@ push service, and leaves the notice unread if delivery is unavailable.
 
 **Link scope** is what a link reaches: a session room, a workspace lobby,
 or the host overview. **Tier** is what its holder can do there. An owner
-link to a workspace does not let the holder start other lobbies or obtain
-their links. Invite still shares only session and workspace links.
+link to a workspace does not let the holder start other lobbies, obtain
+their links, or see or act on their notices. Invite still shares only
+session and workspace links.
 
 The **host link** is the owner-only link to the host overview. In Emacs,
 `M-x niwa-collaboration-host-link` starts the overview if needed and prints
 its link. Keep it private: it can start and open any workspace lobby in
-the restore list. The overview lists those projects and the owner's
-unseen notices; it never lists or starts a lobby explicitly stopped in
-Emacs. Opening a project sends its owner link only to the requesting tab.
+the restore list and act on notices across workspaces. The overview lists
+only restore-list projects, but shows unseen notices from the entire host,
+grouped by workspace. Opening a project sends its owner link only to the
+requesting tab.
 
 `M-x niwa-collaboration-host-start` enables the overview across restarts;
 `M-x niwa-collaboration-host-stop` disables it without revoking the link.
@@ -928,14 +930,18 @@ is unscoped and offers no workspace action. Dismissing a workspace suggestion
 discards its unassigned entries without re-admitting them on replay.
 
 The **Needs you** section of an owner lobby gathers this workspace's sessions
-waiting for a phone answer and unseen owner notices from the entire host. The
-notices are grouped by workspace and dated in the host's time zone. The section
-is hidden when empty, and only owners see it. **Open** marks a notice
-seen and opens its session if one is attached. For another workspace without
-a running lobby, **Open in Emacs** points to `M-x niwa-notices` instead of
-starting sharing. That command lists the same notices, including seen notices
-still retained in the store. **Clear** removes a run notice cause, leaving any
-other causes on the same thread intact. Open and clear persist across reconnects.
+waiting for a phone answer and its unseen notices. On the host overview it
+shows unseen notices across workspaces, including unassigned suggestions
+without actions. The section is hidden when empty, and times use the host's
+time zone. View and full links receive no owner notices. The host checks both
+owner tier and link scope for every notice action.
+
+**Open** marks a notice seen and opens its session if one is attached. On the
+host overview it can start a recorded lobby, but for a workspace not on the
+restore list **Open in Emacs** points to `M-x niwa-notices` instead of starting
+sharing. That command lists notices across workspaces, including retained seen
+notices. **Clear** removes a run notice cause, leaving other causes on the
+same thread intact. Open and clear persist across reconnects.
 
 Live session rows on owner and full links show the most important state the
 host can establish, in this order:

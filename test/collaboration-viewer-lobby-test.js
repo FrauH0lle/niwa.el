@@ -17,7 +17,7 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway', 'lobby-notices',
              'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects', 'lobby-needs-sessions', 'lobby-need-count'];
 
-function build({writable = true, owner = false, wanted = null, phone = false, held = null} = {}) {
+function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
   nodes.lobby.hidden = true;
   nodes['lobby-notices'].hidden = true;
@@ -42,8 +42,6 @@ function build({writable = true, owner = false, wanted = null, phone = false, he
   const sent = [];
   const notices = [];
   const followed = [];
-  const riders = [];
-  const taken = [];
   const remembered = [];
   const newSession = [];
   const filesCalls = [];
@@ -67,15 +65,13 @@ function build({writable = true, owner = false, wanted = null, phone = false, he
       rememberCurrent: (name, lobby, host) => remembered.push(
         (lobby === true ? `${name} (lobby)` : name) + (host ? ` @${host}` : '')),
       openNewSession: note => newSession.push(note),
-      ownerLobby: key => (key === 'held-ws' ? 'https://relay.example/#held.secret' : null),
     },
-    navigate: (link, extra) => { followed.push(link); riders.push(extra); },
-    takeNotice: () => { taken.push(held); const notice = held; held = null; return notice; },
+    navigate: link => followed.push(link),
     onTab: name => tabs.push(name),
     initialTab: () => wanted,
     confirm: text => { confirms.push(text); return confirmAnswer.value; },
   });
-  return {lobby, nodes, body, document, sent, notices, followed, riders, taken, confirms, tabs,
+  return {lobby, nodes, body, document, sent, notices, followed, confirms, tabs,
           confirmAnswer, remembered, newSession, filesCalls, storeCalls, media,
           age: window.niwaLobbyView.age};
 }
@@ -127,16 +123,16 @@ function openButton(nodes, index) {
   assert.doesNotMatch(textOf(first), /Finished/);
 }
 
-// Only owners see host-wide notices; controls send the stored workspace and cause.
+// An owner lobby counts its own notices and waiting sessions; full links ignore notices.
 {
-  const frame = {t: 'owner-notices', groups: ['/active/', '/stopped/'].map((workspace, index) => ({
-    workspace, notices: [{id: `n${index}`, createdAt: '2026-07-12T19:00:00+00:00', causes: [
-      {key: `run${index}`, text: '<Review>', actions: [index ? 'open-in-emacs' : 'open', 'clear']},
+  const frame = {t: 'owner-notices', groups: [{
+    workspace: '/active/', notices: [{id: 'n0', createdAt: '2026-07-12T19:00:00+00:00', causes: [
+      {key: 'run0', text: '<Review>', actions: ['open', 'clear']},
       {key: 'related', text: 'Related event', actions: []},
     ]}],
-  }))};
+  }]};
   const {lobby, nodes, sent, notices, followed} = build({owner: true});
-  lobby.show({...listing, timeZone: 'Europe/Berlin', sessions: [
+  lobby.show({...listing, workspace: 'ws', timeZone: 'Europe/Berlin', sessions: [
     {...listing.sessions[0], state: 'needs-you'}, {...listing.sessions[1], state: 'needs-emacs'},
   ]});
   assert.equal(nodes['lobby-notices'].hidden, false, 'a waiting session is enough');
@@ -144,22 +140,20 @@ function openButton(nodes, index) {
   assert.equal(textOf(nodes['lobby-need-count']), '1 need you');
   lobby.showNotices(frame);
   const groups = nodes['lobby-notice-groups'].children;
-  assert.equal(groups.length, 2);
+  assert.equal(groups.length, 1);
   assert.match(textOf(groups[0]), /\/active\/.*21:00.*<Review>/);
   assert.match(textOf(nodes['lobby-notice-heading']), /Europe\/Berlin/);
-  assert.equal(textOf(nodes['lobby-need-count']), '3 need you', 'count notices, not causes');
+  assert.equal(textOf(nodes['lobby-need-count']), '2 need you', 'count notices, not causes');
   const buttons = node => node.tagName === 'button' ? [node] : node.children.flatMap(buttons);
   const button = (group, index) => buttons(group)[index];
-  assert.equal(textOf(button(groups[1], 0)), 'Open in Emacs');
-  button(groups[1], 0).dispatch('click');
-  assert.match(notices.pop(), /M-x niwa-notices/);
-  assert.deepEqual(sent, []);
-  button(groups[1], 1).dispatch('click');
-  assert.deepEqual(plain(sent[0]), {t: 'notice-action', reqId: 1, workspace: '/stopped/',
-                                  id: 'n1', cause: 'run1', action: 'clear'});
+  button(groups[0], 1).dispatch('click');
+  assert.deepEqual(plain(sent[0]), {t: 'notice-action', reqId: 1, workspace: '/active/',
+                                  id: 'n0', cause: 'run0', action: 'clear'});
   lobby.noticeResult({reqId: 1, ok: false, message: 'Please refresh'});
   assert.equal(notices.pop(), 'Please refresh');
   button(groups[0], 0).dispatch('click');
+  assert.deepEqual(plain(sent[1]), {t: 'notice-action', reqId: 2, workspace: '/active/',
+                                  id: 'n0', cause: 'run0', action: 'open'});
   lobby.noticeResult({reqId: 2, ok: true, link: 'https://relay.example/#room.secret'});
   assert.deepEqual(followed, ['https://relay.example/#room.secret']);
   const waiting = nodes['lobby-needs-sessions'];
@@ -173,7 +167,7 @@ function openButton(nodes, index) {
   lobby.patchSession({id: 'a', state: null});
   assert.equal(waiting.children.length, 0);
   assert.equal(nodes['lobby-notices'].hidden, false, 'notices still need attention');
-  assert.equal(textOf(nodes['lobby-need-count']), '2 need you');
+  assert.equal(textOf(nodes['lobby-need-count']), '1 need you');
   lobby.showNotices({groups: []});
   assert.equal(nodes['lobby-notices'].hidden, true);
   lobby.patchSession({id: 'a', state: 'needs-you'});
@@ -188,64 +182,18 @@ function openButton(nodes, index) {
 }
 
 const buttonsOf = node => (node.tagName === 'button' ? [node] : node.children.flatMap(buttonsOf));
-const noticeGroup = (workspace, workspaceKey) => ({workspace, workspaceKey, notices: [
+const noticeGroup = (workspace, action = 'open') => ({workspace, notices: [
   {id: workspace, createdAt: '2026-07-12T19:00:00+00:00',
-   causes: [{key: 'c', text: 'Review', actions: ['open']}]}]});
+   causes: [{key: 'c', text: 'Review', actions: [action]}]}]});
 
-// A workspace lobby opens only its own notices; another workspace's opens
-// through the owner lobby this browser holds, else in Emacs. The owner
-// listing's host label is kept with the lobby.
+// Only an owner tab keeps the host label with the lobby.
 {
-  const {lobby, nodes, sent, notices, followed, riders, remembered} = build({owner: true});
+  const {lobby, remembered} = build({owner: true});
   lobby.show({...listing, workspace: 'ws', host: 'desktop'});
   assert.deepEqual(remembered, ['Lobby · niwa (lobby) @desktop']);
-  lobby.showNotices({t: 'owner-notices', groups: [
-    noticeGroup('/here/', 'ws'), noticeGroup('/far/', 'held-ws'),
-    noticeGroup('/cold/', 'cold-ws'), noticeGroup('/stopped/')]});
-  const [here, far, cold, stopped] = nodes['lobby-notice-groups'].children.map(g => buttonsOf(g)[0]);
-  here.dispatch('click');
-  assert.deepEqual(plain(sent), [{t: 'notice-action', reqId: 1, workspace: '/here/',
-                                  id: '/here/', cause: 'c', action: 'open'}]);
-  far.dispatch('click');
-  assert.deepEqual(followed, ['https://relay.example/#held.secret']);
-  // The held lobby opens that notice once it lists it: one click, not two.
-  assert.deepEqual(plain(riders.at(-1)), {notice: {key: 'held-ws', id: '/far/', cause: 'c'}});
-  for (const button of [cold, stopped]) {
-    button.dispatch('click');
-    assert.match(notices.pop(), /M-x niwa-notices/);
-  }
-  assert.equal(sent.length, 1);
-  // A full tab never stores a host label, even if one were sent.
   const guest = build();
   guest.lobby.show({...listing, host: 'desktop'});
   assert.deepEqual(guest.remembered, ['Lobby · niwa (lobby)']);
-}
-
-// The lobby a notice was opened toward acts on it once, and only for an
-// owner tab of that workspace while the notice still offers Open.
-{
-  const rider = {key: 'ws', id: '/far/', cause: 'c'};
-  const target = build({owner: true, held: rider});
-  target.lobby.show({...listing, workspace: 'ws'});
-  // A disconnect's empty list does not consume it.
-  target.lobby.disconnected();
-  assert.deepEqual(target.taken, []);
-  target.lobby.showNotices({t: 'owner-notices', groups: [noticeGroup('/far/', 'ws')]});
-  assert.deepEqual(plain(target.sent), [{t: 'notice-action', reqId: 1, workspace: '/far/',
-                                         id: '/far/', cause: 'c', action: 'open'}]);
-  target.lobby.showNotices({t: 'owner-notices', groups: [noticeGroup('/far/', 'ws')]});
-  assert.equal(target.sent.length, 1);
-  assert.equal(target.taken.length, 2, 'consumed on the first listing');
-  // Another workspace's key, a notice gone, or a full tab: consumed, nothing sent.
-  for (const [options, groups] of [
-    [{owner: true, held: {...rider, key: 'other-ws'}}, [noticeGroup('/far/', 'ws')]],
-    [{owner: true, held: rider}, [noticeGroup('/else/', 'ws')]],
-    [{owner: false, held: rider}, [noticeGroup('/far/', 'ws')]]]) {
-    const other = build(options);
-    other.lobby.show({...listing, workspace: 'ws'});
-    other.lobby.showNotices({t: 'owner-notices', groups});
-    assert.deepEqual(other.sent, []);
-  }
 }
 
 // The host overview: Needs you notices and the recorded projects, each
@@ -285,10 +233,18 @@ const noticeGroup = (workspace, workspaceKey) => ({workspace, workspaceKey, noti
   nodes['lobby-refresh'].dispatch('click');
   assert.deepEqual(plain(sent.at(-1)), {t: 'host-refresh'});
   // Every notice route is the host's here, whatever its workspace.
-  lobby.showNotices({t: 'owner-notices', groups: [noticeGroup('/cold/', 'cold-ws')]});
+  lobby.showNotices({t: 'owner-notices', groups: [noticeGroup('/cold/'), noticeGroup('/stopped/', 'open-in-emacs')]});
   assert.equal(textOf(nodes['lobby-notice-heading']), 'Needs you');
-  buttonsOf(nodes['lobby-notice-groups'])[0].dispatch('click');
-  assert.equal(plain(sent.at(-1)).t, 'notice-action');
+  const groups = nodes['lobby-notice-groups'];
+  assert.equal(groups.children.length, 2);
+  assert.equal(textOf(nodes['lobby-need-count']), '2 need you');
+  const [open, inEmacs] = buttonsOf(groups);
+  open.dispatch('click');
+  assert.deepEqual(plain(sent.at(-1)), {t: 'notice-action', reqId: 3, workspace: '/cold/',
+                                       id: '/cold/', cause: 'c', action: 'open'});
+  inEmacs.dispatch('click');
+  assert.match(notices.pop(), /M-x niwa-notices/);
+  assert.equal(sent.length, 4);
   assert.equal(rows().length, 2);
   lobby.showHost({t: 'host-overview', host: 'desktop', projects: []});
   assert.equal(nodes['lobby-empty'].hidden, false);

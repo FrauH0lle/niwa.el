@@ -408,14 +408,9 @@
   });
   const lobby = window.niwaLobbyView.create(
     {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore,
-     navigate: (link, extra) => nav.navigate(link, extra),
+     navigate: link => nav.navigate(link),
      onTab: tab => nav.note({tab}),
-     initialTab: () => nav.entry().tab,
-     takeNotice: () => {
-       const held = nav.entry().notice;
-       if (held) nav.note({notice: null});
-       return held && typeof held === 'object' ? held : null;
-     }});
+     initialTab: () => nav.entry().tab});
   const nav = window.niwaNav.create({
     state, el, parse: parseFragment, sessions, lobby, openStore,
     openRooms: sessions.openRooms,

@@ -170,14 +170,6 @@
         .filter(room => room.link);
     }
 
-    // The owner link this browser holds for KEY's lobby, or null.
-    function ownerLobby(key) {
-      if (!key || held() < TIERS[2].bytes) return null;
-      const lobby = stored().find(room => room.workspace === key && room.lobby === true
-                                  && ownerTier(room));
-      return lobby ? roomLink(lobby) : null;
-    }
-
     // The room a tab is standing in is kept but never listed: it is not
     // somewhere to go.
     function elsewhere() {
@@ -705,7 +697,7 @@
                           showResult, showModels, offerRoom, fork, historyAction, historyResult,
                           useCredentials, setWorkspace, disconnected,
                           rememberCurrent, rememberLobby, rememberHost, lobbyLink, rooms,
-                          projects, ownerLobby,
+                          projects,
                           stored: () => stored().some(room => room.room === roomId),
                           forgetCurrent: () => forgetRoom(roomId),
                           knownLobby: () => stored().some(room => room.room === roomId && room.lobby === true),
