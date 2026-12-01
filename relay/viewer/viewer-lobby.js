@@ -34,6 +34,11 @@
     }
   }
 
+  const stateLabels = new Map([
+    ['needs-you', 'Needs you'], ['needs-emacs', 'Needs Emacs'],
+    ['working', 'Working'], ['finished', 'Finished'],
+  ]);
+
   // NAVIGATE opens a room in this tab as a history entry. ON-TAB hears
   // the tab shown, so a reload or Back comes back to it, and INITIAL-TAB
   // names the tab the entry asks for first.
@@ -60,6 +65,8 @@
     const ownerNotices = document.getElementById('lobby-notices');
     const noticeHeading = document.getElementById('lobby-notice-heading');
     const noticeGroups = document.getElementById('lobby-notice-groups');
+    const waitingList = document.getElementById('lobby-needs-sessions');
+    const needCount = document.getElementById('lobby-need-count');
     const title = document.getElementById('lobby-title');
     const projectsHeading = document.getElementById('lobby-projects');
     const newButton = document.getElementById('lobby-new');
@@ -77,10 +84,12 @@
     let tab = 'sessions';
     let requestSequence = 0;
     const opening = new Map();
+    const sessionOpening = new Map();
     const deleting = new Map();
     const renaming = new Map();
     const scheduleActions = new Map();
     const noticeActions = new Map();
+    let noticeCount = 0;
     let timeZone;
     // How many browsers are in each live session, by session id.
     let here = new Map();
@@ -133,13 +142,38 @@
       if (menuRefresh) menuRefresh.hidden = !(active && phone?.matches);
     }
 
-    // KIND is `open-session', or `host-open' for a host overview's project.
-    function open(row, button, kind = 'open-session') {
+    function openProject(row, button) {
       const reqId = ++requestSequence;
       opening.set(reqId, {id: row.id, button, label: button.textContent});
       button.disabled = true;
       button.textContent = 'Opening…';
-      send({t: kind, reqId, id: row.id});
+      send({t: 'host-open', reqId, id: row.id});
+    }
+
+    function setOpening(id, pending) {
+      for (const target of [list, waitingList]) {
+        const row = Array.from(target.children).find(item => item.dataset.id === id);
+        const button = row?.querySelector('.lobby-open');
+        if (!button) continue;
+        button.disabled = pending;
+        button.textContent = pending ? 'Opening…' : 'Open';
+      }
+    }
+
+    function openButton(row) {
+      const pending = Array.from(sessionOpening.values()).includes(row.id);
+      const button = el('button', 'btn quiet lobby-open', pending ? 'Opening…' : 'Open');
+      button.type = 'button';
+      button.disabled = pending;
+      button.setAttribute('aria-label', `Open ${row.name || 'session'}`);
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        const reqId = ++requestSequence;
+        sessionOpening.set(reqId, row.id);
+        setOpening(row.id, true);
+        send({t: 'open-session', reqId, id: row.id});
+      });
+      return button;
     }
 
     function remove(row, button) {
@@ -177,10 +211,42 @@
       slot.title = slot.textContent;
     }
 
+    function renderState(slot, value) {
+      const label = value !== 'needs-emacs' || state.owner ? stateLabels.get(value) : undefined;
+      slot.textContent = label || '';
+      slot.dataset.state = label ? value : '';
+      slot.hidden = !label;
+    }
+
+    function updateNeedCount() {
+      const waiting = state.owner ? waitingList.children.length
+        : state.writable ? shown.filter(row => row.state === 'needs-you').length : 0;
+      const count = waiting + (state.owner ? noticeCount : 0);
+      ownerNotices.hidden = !state.owner || !count;
+      const text = count ? `${count} need you` : '';
+      if (needCount.textContent !== text) needCount.textContent = text;
+    }
+
+    function showWaitingSessions() {
+      if (state.owner) showRows(waitingList, shown.filter(row => row.state === 'needs-you'), row => {
+        const item = el('li', 'lobby-row');
+        item.append(el('span', 'lobby-name', row.name || 'Untitled'), openButton(row));
+        return item;
+      });
+      updateNeedCount();
+    }
+
     function renderRow(row) {
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
-      main.append(el('span', 'lobby-name', row.name || 'Untitled'));
+      const heading = el('div', 'lobby-row-title');
+      heading.append(el('span', 'lobby-name', row.name || 'Untitled'));
+      if (state.writable) {
+        const chip = el('span', 'lobby-state-chip');
+        renderState(chip, row.state);
+        heading.append(chip);
+      }
+      main.append(heading);
       const meta = [age(row.updated)];
       if (row.shared === true) meta.push('shared');
       else if (row.live === true) meta.push('open in Emacs');
@@ -201,12 +267,7 @@
       item.append(main);
       if (state.writable) {
         // On a phone this button covers the row: a tap on the row opens it.
-        const button = el('button', 'btn quiet lobby-open', 'Open');
-        button.type = 'button';
-        button.setAttribute('aria-label', `Open ${row.name || 'session'}`);
-        button.addEventListener('click', () => open(row, button));
-        restorePending(opening, row.id, button);
-        item.append(button);
+        item.append(openButton(row));
       }
       if (state.owner) {
         const rename = el('button', 'btn quiet', 'Rename');
@@ -270,7 +331,7 @@
       const button = el('button', 'btn quiet', label);
       button.type = 'button';
       button.setAttribute('aria-label', `${label} ${name}`);
-      button.addEventListener('click', () => open(row, button, 'host-open'));
+      button.addEventListener('click', () => openProject(row, button));
       restorePending(opening, row.id, button);
       item.append(button);
       return item;
@@ -282,10 +343,9 @@
       // first listing so Back or reload cannot replay it.
       const held = active && state.owner && !hosted && Array.isArray(frame.groups) ? takeNotice() : null;
       let pending = null;
-      ownerNotices.hidden = !groups.length;
+      noticeCount = groups.reduce((count, group) => count + group.notices.length, 0);
       const format = groups.length && scheduleFormat(timeZone);
-      const heading = hosted ? 'Needs you' : 'Owner notices';
-      noticeHeading.textContent = format ? `${heading} · ${timeZone}` : heading;
+      noticeHeading.textContent = format ? `Needs you · ${timeZone}` : 'Needs you';
       const labels = new Map([['open', 'Open'], ['open-in-emacs', 'Open in Emacs'],
         ['clear', 'Clear'], ['start', 'Start'], ['dismiss', 'Dismiss'], ['release', 'Release']]);
       noticeGroups.replaceChildren(...groups.map(({workspace, workspaceKey: key, notices}) => {
@@ -341,6 +401,7 @@
         group.append(rows);
         return group;
       }));
+      updateNeedCount();
       pending?.();
     }
 
@@ -481,6 +542,7 @@
       const rows = Array.isArray(frame.sessions) ? frame.sessions : [];
       shown = rows;
       showRows(list, rows, renderRow);
+      showWaitingSessions();
       empty.hidden = rows.length > 0;
       const more = typeof frame.omitted === 'number' ? frame.omitted : 0;
       omitted.hidden = more === 0;
@@ -532,19 +594,28 @@
         shown[index].lateDelivery = frame.lateDelivery;
         renderLateDelivery(item.querySelector('.lobby-late-delivery'), frame.lateDelivery);
       }
+      if (Object.hasOwn(frame, 'state') && shown[index].state !== frame.state) {
+        const wasWaiting = shown[index].state === 'needs-you';
+        shown[index].state = frame.state;
+        renderState(item.querySelector('.lobby-state-chip'), frame.state);
+        if (wasWaiting !== (frame.state === 'needs-you')) showWaitingSessions();
+      }
     }
 
     function opened(frame) {
       const request = opening.get(frame.reqId);
-      if (!request) return;
-      const {button} = request;
+      if (!request && !sessionOpening.has(frame.reqId)) return;
+      const id = sessionOpening.get(frame.reqId);
       opening.delete(frame.reqId);
+      sessionOpening.delete(frame.reqId);
       if (frame.ok === true && typeof frame.link === 'string') {
         navigate(frame.link);
         return;
       }
-      button.disabled = false;
-      button.textContent = request.label;
+      if (request) {
+        request.button.disabled = false;
+        request.button.textContent = request.label;
+      } else setOpening(id, false);
       notice(typeof frame.message === 'string' ? frame.message
              : 'The session could not be opened.');
     }
@@ -601,7 +672,15 @@
     return Object.freeze({show, showHost, patchSession, patchDispatcher, opened, deleted, renamed, created, counts, select, scheduleResult,
                           showNotices, noticeResult,
                           disconnected: () => {
-                            for (const requests of [opening, deleting, renaming, scheduleActions, noticeActions]) requests.clear();
+                            if (!active) return;
+                            for (const requests of [opening, sessionOpening, deleting, renaming, scheduleActions, noticeActions]) requests.clear();
+                            shown.forEach((row, index) => {
+                              if (row.state == null) return;
+                              row.state = null;
+                              const chip = list.children[index].querySelector('.lobby-state-chip');
+                              if (chip) renderState(chip, null);
+                            });
+                            showWaitingSessions();
                             showNotices({});
                           },
                           tab: () => tab, active: () => active, host: () => hosted});

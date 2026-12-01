@@ -32,17 +32,21 @@
 (require 'niwa-collaboration-transport)
 (require 'button)
 (require 'niwa-dispatcher)
+(require 'niwa-interaction-prompt)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
+(require 'niwa-permission-prompt)
 (require 'niwa-schedule)
 (require 'niwa-session-persistence)
 (require 'niwa-session-durability)
 (require 'niwa-structs)
+(require 'niwa-turn)
 (require 'niwa-utilities)
 ;; Restoring a session loads the chat view.  Its first load initializes
 ;; D-Bus (through `battery'), which reads events and so cannot happen
 ;; inside a lobby frame; load it here so lease cases test ownership only.
 (require 'niwa-view-stream)
+(require 'niwa-view-interaction)
 (require 'niwa-workspace)
 (require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
@@ -669,7 +673,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                        (when (eq in-use 'error) (error "Disk gone"))
                        (unless in-use (push path deleted))))
                     ((symbol-function 'niwa-collaboration-lobby--listings)
-                     (lambda (_lobby) '((:t "lobby") :t "lobby"))))
+                     (lambda (_lobby) '((:t "lobby") (:t "lobby") (:t "lobby")))))
             (let ((delete (lambda (peer id)
                             (setq sent nil)
                             (niwa-collaboration-lobby--handle-delete
@@ -731,7 +735,7 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
     (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
                (lambda (_transport peer frame) (push (cons peer frame) sent) t))
               ((symbol-function 'niwa-collaboration-lobby--listings)
-               (lambda (_lobby) '((:t "lobby") :t "lobby")))
+               (lambda (_lobby) '((:t "lobby") (:t "lobby") (:t "lobby"))))
               ((symbol-function 'niwa-model-candidates)
                (lambda () '(("Codex:gpt-6-luna" . provider))))
               ((symbol-function 'niwa-collaboration-lobby--handle-open)
@@ -2272,6 +2276,108 @@ The list of stopped transports is bound to `stopped'."
       (niwa-dispatcher-scan)
       (should (equal [(:id "s-ab1234" :waiting 2 :running 0 :held 1)]
                      (plist-get (car replies) :threadCounts))))))
+
+(niwa-deftest niwa-collaboration-lobby/row-turn-state
+  (:doc "a live gptel or ACP turn patches writable tiers until its row closes")
+  (niwa-collaboration-lobby-test--with-relay
+    (let* ((session (niwa-session-create "Phone request" workspace))
+           (id (niwa-session-session-id session))
+           (buffer (generate-new-buffer " *lobby turn*"))
+           (view (generate-new-buffer " *lobby turn view*")))
+      (unwind-protect
+          (progn
+            (setf (niwa-session-root-buffer session) buffer)
+            (with-current-buffer view
+              (setq-local niwa--data-buffer buffer
+                          niwa-view--interaction-marker (copy-marker (point-min)))
+              (niwa-view-interaction-initialize))
+            (with-current-buffer buffer
+              (org-mode)
+              (insert "Saved transcript\n")
+              (setq-local niwa--session session)
+              (setq-local niwa--view-buffer view)
+              (niwa-session-artifacts-save session buffer))
+            (cl-loop for tier in '(view full owner) for peer from 1 do
+                     (hello peer (format "state-%d" peer) tier))
+            (cl-labels ((row ()
+                          (let ((frame (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies)))
+                            (aref (plist-get frame :sessions) 0)))
+                        (expect (state &optional peers)
+                          (accept-process-output nil 0.1)
+                          (setq peers (or peers '(2 3)))
+                          (should (equal (sort recipients #'<) peers))
+                          (should (equal replies
+                                         (make-list (length peers) (list :t "lobby-session-patch"
+                                                                        :id id :state state))))
+                          (setq replies nil recipients nil)))
+              (setq replies nil recipients nil)
+              (with-current-buffer buffer
+                (let ((request (niwa-request-begin session)))
+                  (setf (niwa-request-fsm request)
+                        (gptel-make-fsm :info (niwa-request-context request)))))
+              (expect "working")
+              (send 1 '(:t "lobby-refresh"))
+              (should-not (plist-member (row) :state))
+              (send 3 '(:t "lobby-refresh"))
+              (should (equal "working" (plist-get (row) :state)))
+              (setq replies nil recipients nil)
+              (let ((host-only (with-current-buffer buffer
+                                 (niwa--prompt-user-with-overlay
+                                  "Wait" "Host only" "Proceed?" nil #'ignore t))))
+                (expect "needs-emacs" '(3))
+                (niwa--prompt--settle host-only 'deny)
+                (expect "working" '(3)))
+              (let ((permission (with-current-buffer buffer
+                                  (niwa-permission--prompt-async-with-content
+                                   "Permit an edit?" nil #'ignore))))
+                (expect "needs-you")
+                (niwa--prompt--settle permission 'deny-once)
+                (expect "working"))
+              (let ((answer (with-current-buffer buffer
+                              (niwa--prompt-user-with-overlay
+                               "Review" "Pending plan" "Proceed?" nil #'ignore))))
+                (with-current-buffer view
+                  (overlay-put answer 'niwa--remote
+                               '(:options ((approve . "Approve")) :options-owner-only t :feedback t))
+                  (niwa--prompt-announce answer))
+                (expect "needs-you" '(3))
+                (send 2 '(:t "lobby-refresh"))
+                (should (equal "working" (plist-get (row) :state)))
+                (setq replies nil recipients nil)
+                (niwa--prompt--settle answer 'deny)
+                (expect "working" '(3)))
+              (with-current-buffer buffer (niwa-request-end))
+              (expect "finished")
+              (with-current-buffer buffer
+                (let ((request (niwa-request-begin session)))
+                  (setf (niwa-request-context request)
+                        (plist-put (niwa-request-context request) :external-history t))))
+              (expect "working")
+              (let ((ask (with-current-buffer buffer
+                           (niwa--prompt-user-with-overlay
+                            "Ask" "Which scope?" "Respond" nil #'ignore))))
+                (with-current-buffer view
+                  (overlay-put ask 'niwa--remote (list :answer #'ignore))
+                  (dotimes (_ 4) (niwa--prompt-announce ask)))
+                (expect "needs-you")
+                (niwa--prompt--settle ask 'aborted)
+                (expect "working"))
+              (cl-letf (((symbol-function 'niwa-workspace-schedule-list)
+                         (lambda (_workspace &optional _strict)
+                           (with-current-buffer buffer (niwa-request-end))
+                           (accept-process-output nil 0.1)
+                           nil)))
+                (send 3 '(:t "lobby-refresh")))
+              (should (equal "finished" (plist-get (row) :state)))
+              (should (= 2 (cl-count "lobby-session-patch" replies
+                                     :key (lambda (frame) (plist-get frame :t)) :test #'equal)))
+              (setq replies nil recipients nil)
+              (test-niwa-session-persistence--release-and-kill buffer session)
+              (expect nil)))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (niwa-request-end))
+          (test-niwa-session-persistence--release-and-kill buffer session))
+        (kill-buffer view)))))
 
 (provide 'test-niwa-collaboration-lobby)
 ;;; test-niwa-collaboration-lobby.el ends here

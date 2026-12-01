@@ -443,12 +443,56 @@ Dedicated artifact conversations are reached only through their artifact."
         (push (cons id (cons name buffer)) live)))
     (nreverse live)))
 
-(defun niwa-collaboration-lobby--rows (workspace &optional late-deliveries)
+(defvar niwa-turn-user-ended-p nil)
+(defvar-local niwa-collaboration-lobby--row-timer nil)
+(defvar niwa-side-conversation--side-buffer nil)
+(defvar niwa-view-interaction-changed-hook)
+(defvar niwa-interaction-prompt-created-hook)
+(defvar niwa-execution-state-change-hook)
+(declare-function niwa-view-interaction-prompt-overlays "niwa-view-interaction" (view))
+(declare-function niwa-execution-working-p "niwa-execution" (&optional session))
+(declare-function niwa-collaboration--remote-answerable-p "niwa-collaboration" (remote owner))
+
+(defun niwa-collaboration-lobby--row-state (buffer)
+  "Return (FULL . OWNER) lobby states from live root BUFFER."
+  (when-let* ((session (and (buffer-live-p buffer)
+                            (buffer-local-value 'niwa--session buffer))))
+    (with-current-buffer buffer
+      (let* ((side (and (buffer-live-p niwa-side-conversation--side-buffer)
+                        niwa-side-conversation--side-buffer))
+             (work-buffers
+              (cons buffer (cons side (mapcar (lambda (entry)
+                                                (niwa-agent-record-conversation-buffer (cdr entry)))
+                                              (niwa-session-agent-registry session)))))
+             (fallback (cond ((or (seq-some (lambda (buf)
+                                              (and (buffer-live-p buf)
+                                                   (buffer-local-value 'niwa--current-request buf)))
+                                            work-buffers)
+                                   (and (fboundp 'niwa-execution-working-p)
+                                        (niwa-execution-working-p session)))
+                              "working")
+                             (niwa-turn-user-ended-p "finished")))
+             full owner host)
+        (when (fboundp 'niwa-view-interaction-prompt-overlays)
+          (dolist (buf (list buffer side))
+            (when buf
+              (dolist (overlay (niwa-view-interaction-prompt-overlays
+                                (buffer-local-value 'niwa--view-buffer buf)))
+                (let ((remote (overlay-get overlay 'niwa--remote)))
+                  (if (and remote (niwa-collaboration--remote-answerable-p remote t))
+                      (setq owner t
+                            full (or full (niwa-collaboration--remote-answerable-p remote nil)))
+                    (setq host t)))))))
+        (cons (if full "needs-you" fallback)
+              (cond (owner "needs-you") (host "needs-emacs") (t fallback)))))))
+
+(defun niwa-collaboration-lobby--rows (workspace &optional late-deliveries buffers)
   "Return WORKSPACE's session rows for the lobby, newest first.
 Live sessions that were never saved lead; saved ones follow in their
 own order, marked live or shared when they are open here.  A row's
 `:updated' is in seconds since the epoch.
-Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
+Fill optional LATE-DELIVERIES with confirmed receipts by session ID,
+and optional BUFFERS with live buffers by session ID."
   (let* ((live (niwa-collaboration-lobby--live-sessions workspace))
          (saved (niwa-session-persistence-without-dedicated
                  workspace (niwa-session-persistence-list-sessions workspace)))
@@ -458,6 +502,7 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                             saved))
          (row (lambda (id name updated preview)
                 (let ((buffer (cddr (assoc id live))))
+                  (when (and buffer buffers) (puthash id buffer buffers))
                   (list :id id :name (or name "Untitled")
                         :updated updated :preview preview
                         :live (if buffer t :json-false)
@@ -506,12 +551,22 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                       "%H:%M" "%-d %b %H:%M") due)
           :count (length entries))))
 
+(defun niwa-collaboration-lobby--listing-with-state (frame states select)
+  "Add to FRAME the row STATES projected by SELECT."
+  (plist-put (copy-sequence frame) :sessions
+             (vconcat
+              (cl-loop for row across (plist-get frame :sessions)
+                       for state = (funcall select (gethash (plist-get row :id) states))
+                       collect (if state (append row (list :state state)) row)))))
+
 (defun niwa-collaboration-lobby--listings (lobby)
-  "Return LOBBY's (VIEW . WRITABLE) listings from one store snapshot."
+  "Return LOBBY's (VIEW FULL OWNER) listings from one store snapshot."
   (let* ((workspace (plist-get lobby :workspace))
          (late-deliveries (make-hash-table :test #'equal))
+         (buffers (make-hash-table :test #'equal))
+         (states (make-hash-table :test #'equal))
          (frame (niwa-collaboration-lobby--frame
-                 lobby (niwa-collaboration-lobby--rows workspace late-deliveries)))
+                 lobby (niwa-collaboration-lobby--rows workspace late-deliveries buffers)))
          (writable-frame
           (plist-put (copy-sequence frame) :sessions
                      (vconcat
@@ -545,12 +600,22 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                   (list :lastOutcome (symbol-name outcome))))))
               (push row view)
               (push (append row (list :name (plist-get job :name))) writable)))
-          (cons (append frame (list :schedules (vconcat (nreverse view))))
-                (append writable-frame (list :schedules (vconcat (nreverse writable))))))
+          (setq frame (append frame (list :schedules (vconcat (nreverse view))))
+                writable-frame (append writable-frame (list :schedules (vconcat (nreverse writable))))))
       (error
        (niwa--warn-once (plist-get lobby :directory) 'lobby-schedule-listing
-                           "Could not list lobby schedules: %s" (error-message-string err))
-       (cons frame writable-frame)))))
+                        "Could not list lobby schedules: %s" (error-message-string err))))
+    ;; A schedule read can deliver a newer turn patch before the listing is sent.
+    (seq-doseq (row (plist-get frame :sessions))
+      (when-let* ((id (plist-get row :id))
+                  (buffer (gethash id buffers))
+                  ((buffer-live-p buffer)))
+        (puthash id (niwa-collaboration-lobby--row-state buffer) states)
+        (with-current-buffer buffer
+          (add-hook 'kill-buffer-hook #'niwa-collaboration-lobby--session-closing nil t))))
+    (list frame
+          (niwa-collaboration-lobby--listing-with-state writable-frame states #'car)
+          (niwa-collaboration-lobby--listing-with-state writable-frame states #'cdr))))
 
 (defun niwa-collaboration-lobby--publish-schedules (lobby &optional peer)
   "Send just LOBBY's active schedule times to subscribed PEER or all subscribers."
@@ -660,11 +725,15 @@ An owner also receives launch models and the host default permission mode."
   (let* ((guest (niwa-collaboration--guest lobby peer))
          (listings (or listings (niwa-collaboration-lobby--listings lobby)))
          (writable (plist-get guest :writable))
-         (frame (if writable (cdr listings) (car listings))))
+         (frame (cond ((and writable (plist-get guest :owner)) (nth 2 listings))
+                      (writable (nth 1 listings))
+                      (t (car listings)))))
     (when writable
-      (puthash peer (plist-put guest :lobby-session-ids
-                              (mapcar (lambda (row) (plist-get row :id)) (plist-get frame :sessions)))
-               (plist-get lobby :guests)))
+      (let ((states (make-hash-table :test #'equal)))
+        (seq-doseq (row (plist-get frame :sessions))
+          (puthash (plist-get row :id) (plist-get row :state) states))
+        (puthash peer (plist-put guest :lobby-session-states states)
+                 (plist-get lobby :guests))))
     (niwa-collaboration--transport-send
      (plist-get lobby :transport) peer
      (append frame
@@ -695,10 +764,64 @@ An owner also receives launch models and the host default permission mode."
   "Send changed public FIELDS of session ID to writable guests listing it in LOBBY."
   (let ((frame (append (list :t "lobby-session-patch" :id id) fields)))
     (maphash (lambda (peer guest)
-               (when (and (plist-get guest :writable)
-                          (member id (plist-get guest :lobby-session-ids)))
+               (when-let* (((plist-get guest :writable))
+                           (states (plist-get guest :lobby-session-states))
+                           ((not (eq 'unlisted (gethash id states 'unlisted)))))
                  (niwa-collaboration--transport-send (plist-get lobby :transport) peer frame)))
              (plist-get lobby :guests))))
+
+(defun niwa-collaboration-lobby--patch-state (lobby id buffer)
+  "Send LOBBY's writable peers changes to the state of ID in BUFFER."
+  (let ((states (niwa-collaboration-lobby--row-state buffer)))
+    (maphash (lambda (peer guest)
+               (when-let* (((plist-get guest :writable))
+                           (listed (plist-get guest :lobby-session-states)))
+                 (let ((previous (gethash id listed 'unlisted))
+                       (state (if (plist-get guest :owner) (cdr states) (car states))))
+                   (unless (or (eq previous 'unlisted) (equal previous state))
+                     (puthash id state listed)
+                     (niwa-collaboration--send-guarded
+                      lobby peer (list :t "lobby-session-patch" :id id :state state))))))
+             (plist-get lobby :guests))))
+
+(defun niwa-collaboration-lobby--request-changed (data-buffer)
+  "Queue a row update for the session owning DATA-BUFFER."
+  (when-let* ((session (and (buffer-live-p data-buffer)
+                            (buffer-local-value 'niwa--session data-buffer)))
+              (buffer (niwa-session-root-buffer session))
+              ((buffer-live-p buffer))
+              (workspace (niwa-session-workspace session))
+              (lobby (niwa-collaboration-lobby--find workspace))
+              ((> (hash-table-count (plist-get lobby :guests)) 0))
+              (id (niwa-session-session-id session)))
+    (with-current-buffer buffer
+      (unless niwa-collaboration-lobby--row-timer
+        (setq niwa-collaboration-lobby--row-timer
+              (run-at-time
+               0 nil
+               (lambda ()
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (setq niwa-collaboration-lobby--row-timer nil)))
+                 (when (eq lobby (niwa-collaboration-lobby--find workspace))
+                   (niwa-collaboration-lobby--patch-state
+                    lobby id (niwa-session-root-buffer session))))))))))
+
+(defun niwa-collaboration-lobby--session-closing ()
+  "Clear the lobby chip once the current buffer is gone."
+  (niwa-collaboration-lobby--request-changed (current-buffer)))
+
+(defun niwa-collaboration-lobby--interactions-changed (&optional _overlay)
+  "Queue a row update after the current view's decision registry changes."
+  (niwa-collaboration-lobby--request-changed niwa--data-buffer))
+
+(defun niwa-collaboration-lobby--execution-changed (session _data-buffer)
+  "Queue a row update after managed work of SESSION changes."
+  (niwa-collaboration-lobby--request-changed (niwa-session-root-buffer session)))
+
+(add-hook 'niwa-view-interaction-changed-hook #'niwa-collaboration-lobby--interactions-changed)
+(add-hook 'niwa-interaction-prompt-created-hook #'niwa-collaboration-lobby--interactions-changed)
+(add-hook 'niwa-execution-state-change-hook #'niwa-collaboration-lobby--execution-changed)
 
 (defun niwa-collaboration-lobby--wake-up-changed (root id)
   "Patch the lobby row for a committed wake-up change in session ID of ROOT."

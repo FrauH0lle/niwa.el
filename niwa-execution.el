@@ -2632,23 +2632,22 @@ not active work and cannot keep session transfer or history changes blocked."
              when (niwa-execution--spool-path record)
              collect (expand-file-name (niwa-execution--spool-path record)))))
 
-(defun niwa-execution-working-p ()
-  "Return non-nil while any session's managed execution is working.
+(defun niwa-execution-working-p (&optional session)
+  "Return non-nil while SESSION's managed execution is working.
+With no SESSION, check every session.
 A monitor waiting for events is live but not working."
   (catch 'working
-    (maphash
-     (lambda (session _present)
-       (when-let* ((state (niwa-session-execution-state session)))
-         (maphash (lambda (_id record)
-                    (when (and (not (eq (niwa-execution--record-kind record)
-                                        'monitor))
-                               (or (niwa-execution--managed-live-p record)
-                                   (and (eq (niwa-execution--record-kind record) 'service)
-                                        (niwa-execution--record-service-active-p record)
-                                        (not (niwa-execution--record-finished-p record)))))
-                      (throw 'working t)))
-                  (niwa-execution--state-records state))))
-     niwa-execution--sessions)
+    (cl-flet ((check (candidate _present)
+                (when-let* ((state (niwa-session-execution-state candidate)))
+                  (maphash (lambda (_id record)
+                             (when (and (not (eq (niwa-execution--record-kind record) 'monitor))
+                                        (or (niwa-execution--managed-live-p record)
+                                            (and (eq (niwa-execution--record-kind record) 'service)
+                                                 (niwa-execution--record-service-active-p record)
+                                                 (not (niwa-execution--record-finished-p record)))))
+                               (throw 'working t)))
+                           (niwa-execution--state-records state)))))
+      (if session (check session t) (maphash #'check niwa-execution--sessions)))
     nil))
 
 (defun niwa-execution-monitoring-p ()

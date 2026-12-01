@@ -122,6 +122,9 @@
 (defvar-local niwa-view--interaction-overlays nil
   "Hash table of live interaction-zone overlays keyed by descriptor id.")
 
+(defvar niwa-view-interaction-changed-hook nil
+  "Hook run in the view after changes to its interaction registry.")
+
 (defvar-local niwa-view--interaction-lifecycle nil
   "Hash table of interaction lifecycle metadata retained across redraws.
 Keyed by descriptor id from first registration until the interaction
@@ -226,6 +229,23 @@ while the owner waits for the other, settlement-blocking interactions."
       (plist-get descriptor :active-work-paused)
     (memq (plist-get descriptor :kind)
           '(ask permission plan preview request))))
+
+(defun niwa-view-interaction-prompt-overlays (view)
+  "Return VIEW's registered, unsettled decision overlays."
+  (when (buffer-live-p view)
+    (with-current-buffer view
+      (when (hash-table-p niwa-view--interaction-descriptors)
+        (let (pending)
+          (maphash
+           (lambda (id descriptor)
+             (when-let* ((overlay (gethash id niwa-view--interaction-overlays))
+                         ((overlay-buffer overlay))
+                         ((not (overlay-get overlay 'niwa-settled)))
+                         ((or (overlay-get overlay 'niwa--remote)
+                              (niwa-view--interaction-pauses-active-work-p descriptor))))
+               (push overlay pending)))
+           niwa-view--interaction-descriptors)
+          pending)))))
 
 (defun niwa-view--interaction-active-work-paused-p ()
   "Return non-nil when the current view awaits actionable user input."
@@ -687,7 +707,8 @@ Only materialization is deferred; descriptor registration remains immediate."
     (if (derived-mode-p 'niwa-view-mode)
         (niwa-view-render-mutate 'interaction #'niwa-view--interaction-render-now)
       ;; Isolated interaction buffers have no transcript projection.
-      (niwa-view--interaction-render-now))))
+      (niwa-view--interaction-render-now)))
+  (run-hooks 'niwa-view-interaction-changed-hook))
 
 (defun niwa-view--interaction-render-now (&optional visits)
   "Materialize interactions without reentering a projection writer.

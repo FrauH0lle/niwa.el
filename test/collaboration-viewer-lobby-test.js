@@ -15,11 +15,12 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-heading',
              'lobby-schedule-list', 'lobby-schedule-empty', 'lobby-gateway', 'lobby-notices',
-             'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects'];
+             'lobby-notice-heading', 'lobby-notice-groups', 'lobby-projects', 'lobby-needs-sessions', 'lobby-need-count'];
 
 function build({writable = true, owner = false, wanted = null, phone = false, held = null} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
   nodes.lobby.hidden = true;
+  nodes['lobby-notices'].hidden = true;
   nodes['lobby-refresh-menu'].hidden = true;
   nodes['lobby-projects'].hidden = true;
   const body = new Element('body');
@@ -95,20 +96,58 @@ function openButton(nodes, index) {
   return row.children[row.children.length - 1];
 }
 
+// Writable lobby frames change one row in place; view links have no state UI.
+{
+  const frame = {...listing, sessions: listing.sessions.map((row, i) => ({
+    ...row, state: ['needs-you', 'needs-emacs', 'unknown'][i],
+  }))};
+  const {lobby, nodes} = build();
+  lobby.show(frame);
+  const [first, second, third] = nodes['lobby-list'].children;
+  assert.match(textOf(first), /designNeeds you/);
+  assert.doesNotMatch(textOf(second), /Needs Emacs/);
+  assert.doesNotMatch(textOf(third), /unknown/);
+  assert.equal(textOf(nodes['lobby-need-count']), '1 need you');
+  assert.equal(nodes['lobby-notices'].hidden, true);
+  const view = build({writable: false});
+  view.lobby.show({...frame, sessions: frame.sessions.map(row => ({...row}))});
+  assert.doesNotMatch(textOf(view.nodes['lobby-list']), /Needs you|Needs Emacs/);
+  view.lobby.patchSession({id: 'a', state: 'working'});
+  assert.doesNotMatch(textOf(view.nodes['lobby-list']), /Working/);
+  assert.equal(textOf(view.nodes['lobby-need-count']), '');
+  lobby.patchSession({id: 'a', wakeUp: {due: '2026-07-12T19:00:00Z', label: '19:00'}});
+  assert.match(textOf(first), /Needs you.*19:00/);
+  lobby.patchSession({id: 'a', state: 'working'});
+  assert.equal(nodes['lobby-list'].children[0], first);
+  assert.match(textOf(first), /Working.*19:00/);
+  assert.equal(textOf(nodes['lobby-need-count']), '');
+  lobby.patchSession({id: 'a', state: 'finished'});
+  assert.match(textOf(first), /Finished/);
+  lobby.patchSession({id: 'a', state: null});
+  assert.doesNotMatch(textOf(first), /Finished/);
+}
+
 // Only owners see host-wide notices; controls send the stored workspace and cause.
 {
   const frame = {t: 'owner-notices', groups: ['/active/', '/stopped/'].map((workspace, index) => ({
     workspace, notices: [{id: `n${index}`, createdAt: '2026-07-12T19:00:00+00:00', causes: [
       {key: `run${index}`, text: '<Review>', actions: [index ? 'open-in-emacs' : 'open', 'clear']},
+      {key: 'related', text: 'Related event', actions: []},
     ]}],
   }))};
   const {lobby, nodes, sent, notices, followed} = build({owner: true});
-  lobby.show({...listing, timeZone: 'Europe/Berlin'});
+  lobby.show({...listing, timeZone: 'Europe/Berlin', sessions: [
+    {...listing.sessions[0], state: 'needs-you'}, {...listing.sessions[1], state: 'needs-emacs'},
+  ]});
+  assert.equal(nodes['lobby-notices'].hidden, false, 'a waiting session is enough');
+  assert.match(textOf(nodes['lobby-list']), /notesNeeds Emacs/);
+  assert.equal(textOf(nodes['lobby-need-count']), '1 need you');
   lobby.showNotices(frame);
   const groups = nodes['lobby-notice-groups'].children;
   assert.equal(groups.length, 2);
   assert.match(textOf(groups[0]), /\/active\/.*21:00.*<Review>/);
   assert.match(textOf(nodes['lobby-notice-heading']), /Europe\/Berlin/);
+  assert.equal(textOf(nodes['lobby-need-count']), '3 need you', 'count notices, not causes');
   const buttons = node => node.tagName === 'button' ? [node] : node.children.flatMap(buttons);
   const button = (group, index) => buttons(group)[index];
   assert.equal(textOf(button(groups[1], 0)), 'Open in Emacs');
@@ -123,8 +162,24 @@ function openButton(nodes, index) {
   button(groups[0], 0).dispatch('click');
   lobby.noticeResult({reqId: 2, ok: true, link: 'https://relay.example/#room.secret'});
   assert.deepEqual(followed, ['https://relay.example/#room.secret']);
+  const waiting = nodes['lobby-needs-sessions'];
+  const waitingOpen = button(waiting, 0);
+  const listingOpen = button(nodes['lobby-list'].children[0], 0);
+  waitingOpen.dispatch('click');
+  assert.deepEqual(plain(sent[2]), {t: 'open-session', reqId: 3, id: 'a'});
+  assert.ok(waitingOpen.disabled && listingOpen.disabled);
+  lobby.opened({reqId: 3, ok: false, message: 'Please retry'});
+  assert.ok(!waitingOpen.disabled && !listingOpen.disabled);
+  lobby.patchSession({id: 'a', state: null});
+  assert.equal(waiting.children.length, 0);
+  assert.equal(nodes['lobby-notices'].hidden, false, 'notices still need attention');
+  assert.equal(textOf(nodes['lobby-need-count']), '2 need you');
+  lobby.showNotices({groups: []});
+  assert.equal(nodes['lobby-notices'].hidden, true);
+  lobby.patchSession({id: 'a', state: 'needs-you'});
   lobby.disconnected();
   assert.equal(nodes['lobby-notices'].hidden, true);
+  assert.equal(textOf(nodes['lobby-need-count']), '');
   const guest = build();
   guest.lobby.show(listing);
   guest.lobby.showNotices(frame);

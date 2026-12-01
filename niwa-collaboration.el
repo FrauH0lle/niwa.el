@@ -933,9 +933,13 @@ room, and follows a rename, including an automatic title."
     (setq room (plist-put room :publish-timer nil))
     (niwa-collaboration--publish room)))
 
+(declare-function niwa-collaboration-lobby--request-changed "niwa-collaboration-lobby" (data-buffer))
+
 (defun niwa-collaboration-notify-request-changed (data-buffer &optional completed-trigger)
   "Publish DATA-BUFFER's status.
 COMPLETED-TRIGGER names the finished root turn's initiator."
+  (when (fboundp 'niwa-collaboration-lobby--request-changed)
+    (niwa-collaboration-lobby--request-changed data-buffer))
   (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
     (condition-case err
         (progn

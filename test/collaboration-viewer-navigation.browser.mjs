@@ -318,6 +318,60 @@ test('standing schedules show only public metadata at phone width on every lobby
 
 const LATE_DELIVERY = 'Wake-up delivered 7h 46m late · 2026-11-23 15:00 CET';
 
+test('owner Needs you combines notices and waiting sessions without growing a session row', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const viewport of [{width: 375, height: 629}, {width: 390, height: 664},
+                            {width: 1200, height: 800}]) {
+      const session = {id: 'waiting', name: 'A very long session name that may need truncation on a phone',
+                       live: true, shared: true, preview: 'A long preview that belongs on the third line'};
+      const page = await open(browser, {viewport, touch: viewport.width < 640, lobbySessions: [
+        session, {id: 'host-only', name: 'On the host', live: true, state: 'needs-emacs'},
+      ]});
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(lobbyRoom.link);
+      const row = page.locator('#lobby-list li').filter({hasText: session.name});
+      await row.waitFor();
+      const section = page.getByRole('region', {name: /^Needs you/});
+      assert.equal(await section.isVisible(), false);
+      const before = await row.elementHandle();
+      const height = (await before.boundingBox()).height;
+      const push = page.push[lobbyRoom.id];
+      await push({t: 'owner-notices', groups: ['This project', 'Other workspace'].map((workspace, id) => ({
+        workspace, notices: [{id: `notice-${id}`, createdAt: '2026-11-23T08:00:00Z', causes: [
+          {key: 'run', text: `Review ${workspace}`, actions: ['open', 'clear']},
+        ]}],
+      }))});
+      await section.getByRole('heading', {name: 'Other workspace'}).waitFor();
+      await section.getByRole('heading', {name: 'This project'}).waitFor();
+      const patch = state => push({t: 'lobby-session-patch', id: session.id, state});
+      await patch('needs-you');
+      const chip = row.getByText('Needs you', {exact: true});
+      await chip.waitFor({timeout: 3000});
+      const count = text => page.locator('.lobby-head').getByText(text, {exact: true});
+      await count('3 need you').waitFor({timeout: 3000});
+      await section.getByRole('button', {name: `Open ${session.name}`}).waitFor();
+      assert.equal((await row.boundingBox()).height, height, `${viewport.width}px row height`);
+      assert.ok(await before.evaluate(node => node.isConnected), 'patch kept the same row');
+      const name = await row.getByText(session.name).boundingBox();
+      const badge = await chip.boundingBox();
+      const preview = await row.getByText(session.preview).boundingBox();
+      assert.ok(badge.x >= name.x + name.width && badge.y < name.y + name.height && badge.y < preview.y);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await capture(page, `lobby-needs-you-${viewport.width}`);
+      await patch(null);
+      await chip.waitFor({state: 'hidden', timeout: 3000});
+      await count('2 need you').waitFor({timeout: 3000});
+      await push({t: 'owner-notices', groups: []});
+      await section.waitFor({state: 'hidden', timeout: 3000});
+      assert.equal((await row.boundingBox()).height, height);
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    }
+  } finally { await browser.close(); }
+});
+
 test('closed-session wake-ups and late deliveries are informational at phone width', async () => {
   const browser = await chromium.launch();
   try {

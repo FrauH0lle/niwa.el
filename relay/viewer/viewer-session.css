@@ -332,8 +332,36 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 
 .lobby-main { flex: 1; min-width: 0; display: grid; gap: .15rem; }
 .lobby-name { font-weight: 600; overflow-wrap: anywhere; }
+.lobby-row-title { display: flex; align-items: center; gap: .45rem; }
+.lobby-row-title .lobby-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-state-chip, #lobby-need-count:not(:empty) {
+  flex: none;
+  border-radius: 1rem;
+  padding: 0 .45rem;
+  font-size: .75rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.lobby-state-chip:is([data-state="needs-you"], [data-state="needs-emacs"]), #lobby-need-count:not(:empty) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+#lobby-need-count:empty { position: absolute; }
+#lobby-need-count { align-self: center; }
 .lobby-meta { color: var(--muted); font-size: .85rem; }
+#lobby-notices { margin-bottom: 1rem; }
+#lobby-notices h2 { margin: .65rem 0; font-size: 1rem; }
+#lobby-notices h3 { margin: .65rem 0 .25rem; font-size: .9rem; }
+#lobby-needs-sessions:empty { display: none; }
+#lobby-needs-sessions .lobby-name { flex: 1; min-width: 0; }
 .lobby-notice-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 640px) {
+  #lobby-notices { padding-inline: 1rem; }
+  #lobby-notices .btn { min-height: 44px; }
+}
 /* Reserve space for live patches, including a notice wrapping on phones. */
 .lobby-wake-up { min-height: 1lh; }
 .lobby-late-delivery {

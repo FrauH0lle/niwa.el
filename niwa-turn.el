@@ -618,6 +618,9 @@ ABORT-PLAN-APPROVAL is non-nil, abort it too."
                  (fboundp 'niwa-plan-approval-abort))
         (niwa-plan-approval-abort session)))))
 
+(defvar-local niwa-turn-user-ended-p nil
+  "Non-nil after a user turn ended in this live root buffer.")
+
 (defun niwa-request-end (&optional abort-plan-approval)
   "Cancel the current request, then clear `niwa--current-request'.
 
@@ -667,14 +670,16 @@ is returned here."
             ;; little longer rather than collecting repeatedly through them.
             (let ((until (+ (float-time) niwa--gc-settlement-grace)))
               (niwa--gc-hold request (lambda () (< (float-time) until))))
-            (when (fboundp 'niwa-collaboration-notify-request-changed)
-              (let ((context (plist-get (niwa-engine-info (niwa-engine-owner request)) :context))
-                    (session (niwa-request-session request)))
+            (let* ((context (plist-get (niwa-engine-info (niwa-engine-owner request)) :context))
+                   (session (niwa-request-session request))
+                   (trigger (and session (eq (current-buffer) (niwa-session-root-buffer session))
+                                 (or (and (listp context) (plist-get context :turn-trigger))
+                                     'user))))
+              (when (eq trigger 'user)
+                (setq niwa-turn-user-ended-p t))
+              (when (fboundp 'niwa-collaboration-notify-request-changed)
                 (niwa-collaboration-notify-request-changed
-                 (current-buffer)
-                 (and session (eq (current-buffer) (niwa-session-root-buffer session))
-                      (or (and (listp context) (plist-get context :turn-trigger))
-                          'user)))))))))))
+                 (current-buffer) trigger)))))))))
 
 
 ;;

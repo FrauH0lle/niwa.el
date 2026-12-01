@@ -908,14 +908,32 @@ when no assignment exists. Without a unique workspace or a mapping, the notice
 is unscoped and offers no workspace action. Dismissing a workspace suggestion
 discards its unassigned entries without re-admitting them on replay.
 
-An owner lobby also shows unseen owner notices from the entire host, grouped
-by workspace and dated in the host's time zone. Full-control and view guests
-receive neither the list nor permission to act on it. **Open** marks a notice
+The **Needs you** section of an owner lobby gathers this workspace's sessions
+waiting for a phone answer and unseen owner notices from the entire host. The
+notices are grouped by workspace and dated in the host's time zone. The section
+is hidden when empty, and only owners see it. **Open** marks a notice
 seen and opens its session if one is attached. For another workspace without
 a running lobby, **Open in Emacs** points to `M-x niwa-notices` instead of
 starting sharing. That command lists the same notices, including seen notices
 still retained in the store. **Clear** removes a run notice cause, leaving any
 other causes on the same thread intact. Open and clear persist across reconnects.
+
+Live session rows on owner and full links show the most important state the
+host can establish, in this order:
+
+| Chip | When it appears |
+| --- | --- |
+| **Needs you** | A pending card offers an answer this link can submit. Feedback alone does not count. |
+| **Needs Emacs** | A registered decision cannot be answered from the phone; owner links only. |
+| **Working** | A turn or background work is running. |
+| **Finished** | The last user turn ended in this Emacs run; no success or failure is implied. |
+
+Closed sessions, unknown states and view links have no chip. The lobby's
+**N need you** count includes Needs you sessions, plus unseen notices on an
+owner link. The host sends changes as they happen, without polling. A state
+patch updates the affected row without moving or resizing it. The sealed
+listing includes `state` only when known and allowed for that link. In a
+`lobby-session-patch`, absent `state` leaves it alone and `null` clears it.
 
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due

@@ -81,6 +81,7 @@
           <button id="lobby-tab-files" class="lobby-tab" type="button" role="tab" aria-selected="false" aria-controls="lobby-files">Files</button>
         </div>
         <div class="lobby-actions">
+          <span id="lobby-need-count" role="status"></span>
           <button id="lobby-refresh" class="btn quiet" type="button">Refresh</button>
           <button id="lobby-new" class="btn" type="button" hidden aria-label="New session"><span aria-hidden="true">+</span> New<span class="lobby-new-what"> session</span></button>
           <span id="lobby-store-create" class="lobby-create" hidden></span>
@@ -89,7 +90,8 @@
       </div>
       <div id="lobby-sessions" role="tabpanel" aria-labelledby="lobby-tab-sessions">
         <section id="lobby-notices" aria-labelledby="lobby-notice-heading" hidden>
-          <h2 id="lobby-notice-heading">Owner notices</h2>
+          <h2 id="lobby-notice-heading">Needs you</h2>
+          <ul id="lobby-needs-sessions" class="lobby-list" aria-label="Sessions needing you"></ul>
           <div id="lobby-notice-groups"></div>
         </section>
         <h2 id="lobby-projects" hidden>Projects</h2>
