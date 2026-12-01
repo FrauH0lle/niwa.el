@@ -401,25 +401,11 @@ directory, signal `user-error' instead of silently switching context."
                         (niwa--workspace-sessions workspace))))
          (_ (when (cdr matches)
               (user-error "Several sessions have this name; select one by ID")))
-         (buf (if matches
-                  (cons (cdar matches) nil)
-                (when create
-                  (cons (generate-new-buffer " *niwa-new-session*") t))))
-         (created-p (cdr buf))
-         (buf (car buf))
+         (buf (cdar matches))
          (working-directory (and working-directory
                                  (file-name-as-directory
                                   (expand-file-name working-directory)))))
-    (when created-p
-      (let (setup-complete-p)
-        (unwind-protect
-            (progn
-              (niwa--chat-buffer-setup
-               buf workspace session-name working-directory)
-              (setq setup-complete-p t))
-          (unless setup-complete-p
-            (niwa-chat-discard-buffers buf)))))
-    (when (and buf working-directory (not created-p))
+    (when (and buf working-directory)
       (with-current-buffer buf
         (when (and (bound-and-true-p niwa--session)
                    (not (equal working-directory
@@ -429,7 +415,23 @@ directory, signal `user-error' instead of silently switching context."
                       session-name
                       (niwa-session-working-directory
                        niwa--session)))))
-    buf))
+    (or buf (and create (niwa-chat-create-fresh session-name workspace working-directory)))))
+
+(defun niwa-chat-create-fresh (name workspace workdir &optional launch)
+  "Create a windowless chat named NAME in WORKSPACE with WORKDIR.
+LAUNCH may supply `:session-id', `:source-text-p' and
+`:source-text-unattended-p'.
+Never reuse an existing buffer with the same name."
+  (let ((buffer (generate-new-buffer " *niwa-new-session*")) complete)
+    (unwind-protect
+        (progn
+          (if launch
+              (niwa--chat-buffer-setup buffer workspace name workdir launch)
+            (niwa--chat-buffer-setup buffer workspace name workdir))
+          (setq complete t)
+          buffer)
+      (unless complete
+        (niwa-chat-discard-buffers buffer)))))
 
 (defvar-local niwa--session-start-hooks-pending nil
   "Non-nil while asynchronous SessionStart hooks are still running.")
@@ -697,8 +699,8 @@ M-x niwa-retry-plan-implementation resumes it")))
     (unless inspection-p
       (niwa--run-session-start-hooks source))))
 
-(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory)
-  "Set up chat buffer BUF in WORKSPACE with SESSION-NAME and WORKING-DIRECTORY."
+(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory launch)
+  "Set up BUF in WORKSPACE with SESSION-NAME, WORKING-DIRECTORY and LAUNCH policy."
   (require 'niwa-session-persistence)
   (with-current-buffer buf
     ;; The data buffer is locked to `org-mode' so the persistence layer
@@ -708,8 +710,12 @@ M-x niwa-retry-plan-implementation resumes it")))
     (setq-local niwa--session
                 (niwa-session-create
                  session-name workspace working-directory
-                 (niwa-session-persistence-allocate-session-id
-                  (niwa-session-artifacts-sessions-dir workspace))))
+                 (or (plist-get launch :session-id)
+                     (niwa-session-persistence-allocate-session-id
+                      (niwa-session-artifacts-sessions-dir workspace)))))
+    (setf (niwa-session-source-text-p niwa--session) (plist-get launch :source-text-p)
+          (niwa-session-source-text-unattended-p niwa--session)
+          (plist-get launch :source-text-unattended-p))
     (rename-buffer (niwa-session-buffer-name
                     (niwa-session-name niwa--session) workspace) t)
     (niwa--chat-buffer-init-common buf workspace "startup")))

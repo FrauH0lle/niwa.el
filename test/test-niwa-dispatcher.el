@@ -13,7 +13,14 @@
 (require 'cl-lib)
 (require 'niwa-dispatcher)
 (require 'niwa-notice-store)
+(require 'niwa-read-restriction)
+(require 'niwa-sandbox)
+(require 'niwa-tools)
 (require 'niwa-workspace-schedule)
+(require 'niwa-chat)
+(require 'niwa-session-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-test-support"))
 
 (defconst niwa-dispatcher-test--fixture
   (expand-file-name "../gateway/testdata/contract/entry-v1.json"
@@ -88,8 +95,158 @@
   "Return the IDs of stored ENTRIES."
   (mapcar (lambda (entry) (gethash "id" entry)) entries))
 
+(defun niwa-dispatcher-test--call (tool args)
+  "Run registered TOOL with ARGS and return its result."
+  (let (result)
+    (niwa-pipeline-run-tool (niwa-tool-get tool) (lambda (value) (setq result value)) args)
+    (niwa-test--await 10 "report tool settlement" result)
+    result))
+
+(niwa-deftest niwa-dispatcher-scan/report-request
+  (:doc "matching works while off; enabling starts an already restricted EVENT request"
+   :quiet t)
+  (let* ((root (make-temp-file "niwa-dispatcher-run-" t))
+         (project (file-name-concat root "project"))
+         (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
+         (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+         (niwa-dispatcher-unattended nil)
+         (niwa-dispatcher-backend nil)
+         (niwa-schedule-clock (lambda () 1796126400))
+         ;; A fixed clock must not rearm another test's scheduled work.
+         (niwa-schedule--buffers nil)
+         (niwa-schedule--closed nil)
+         (niwa-schedule--workspaces nil)
+         (niwa-schedule--timer nil)
+         (niwa-schedule--horizon-timer nil)
+         (gptel--known-backends gptel--known-backends)
+         (gptel--known-presets gptel--known-presets)
+         (niwa-preset--registry niwa-preset--registry)
+         (niwa-tool--registry (make-hash-table :test #'equal))
+         (gptel-use-curl t)
+         (backend (gptel-make-openai "dispatcher-test" :key "fixture"
+                                    :models '(dispatcher-test-model)))
+         (key (cons project "s-111111"))
+         (thread niwa-dispatcher-test--thread)
+         (other-thread "github:FrauH0lle/niwa.el/pull/32")
+         (denied (file-name-concat project "git/HOST/readme"))
+         (allowed (file-name-concat project "allowed"))
+         (niwa-read-restriction-host-denials (list (file-name-directory denied)))
+         workspace sent event-id)
+    (unwind-protect
+        (progn
+          (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
+          (niwa-tools-register)
+          (niwa-define-preset dispatcher-test
+            :description "Report test" :tools ((:tool "Bash") (:tool "Read")))
+          (niwa-dispatcher-test--assignment
+           project "s-111111" ["check_failed" "pr_opened" "comment"] ["dependabot"]
+           :preset 'dispatcher-test
+           :policy '(:model-provider "dispatcher-test:dispatcher-test-model"
+                     :reasoning-effort nil :permission-mode full-auto))
+          (setq workspace (niwa-workspace-schedule-workspace project))
+          (let* ((default-directory (file-name-as-directory project))
+                 (probe (niwa-sandbox-read-restriction-probe project)))
+            (unless (plist-get probe :available) (ert-skip (plist-get probe :reason))))
+          (make-directory (file-name-directory denied) t)
+          (write-region "denied-content" nil denied nil 'silent)
+          (write-region "allowed-content" nil allowed nil 'silent)
+          (setq event-id (niwa-dispatcher-test--copy-contract "dependabot-ci-failed-v1.json"))
+          (niwa-dispatcher-test--event "other-entry" ["pr_opened"] "thread" other-thread)
+          (niwa-dispatcher-test--event "zz-context-entry" ["comment"] "mentions" [])
+          (cl-letf (((symbol-function 'gptel-curl-get-response)
+                     (lambda (fsm)
+                       (let* ((info (gptel-fsm-info fsm))
+                              (metadata (with-current-buffer (plist-get info :buffer)
+                                          (niwa-workspace-schedule-active-run)))
+                              (key (plist-get metadata :thread))
+                              (run (and key (plist-get (niwa-dispatcher-read-record key) :run))))
+                         (push (list key info metadata run) sent)))))
+            (niwa-dispatcher-scan)
+            (should-not sent)
+            (should-not (plist-get (niwa-dispatcher-read-record thread) :run))
+            (should (equal (list event-id)
+                           (niwa-dispatcher-test--ids
+                            (plist-get (cdr (assoc key (plist-get (niwa-dispatcher-read-record thread)
+                                                                 :assignments))) :waiting))))
+            (setq niwa-dispatcher-unattended t)
+            ;; An unavailable backend pauses the assignment; a paused assignment
+            ;; stays paused after support comes back.
+            (niwa-dispatcher-scan)
+            (should-not sent)
+            (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace (cdr key)) :status)))
+            (setq niwa-dispatcher-backend "dispatcher-test")
+            (niwa-dispatcher-scan)
+            (should-not sent)
+            (niwa-workspace-schedule-update workspace (cdr key)
+                                            (lambda (job) (plist-put job :status 'active)))
+            (niwa-dispatcher-scan))
+          (should (= (length sent) 2))
+          (should-not (niwa-workspace-schedule-runs workspace (cdr key)))
+          (dolist (topic (list thread other-thread))
+            (pcase-let* ((`(,_ ,request ,metadata ,run) (assoc topic sent))
+                         (ids (if (equal topic thread) (list event-id "zz-context-entry") '("other-entry")))
+                         (buffer (plist-get request :buffer))
+                         (messages (append (plist-get (plist-get request :data) :input) nil))
+                         (text (mapcar (lambda (m) (or (plist-get m :content) "")) messages))
+                         (turn (seq-find (lambda (s) (string-prefix-p "Report findings" s)) text))
+                         (mail (seq-filter (lambda (s) (string-prefix-p "<agent-message type=\"EVENT\"" s)) text)))
+              (should (eq (plist-get request :backend) backend))
+              (should (eq (plist-get run :state) 'starting))
+              (should (equal (plist-get run :assignment) key))
+              (should (equal (plist-get run :entries) ids))
+              (should (equal (plist-get metadata :thread) topic))
+              (should (equal (plist-get metadata :session-id) (plist-get run :session-id)))
+              (should (= (length mail) (length ids)))
+              (dolist (id ids)
+                (should (seq-some (lambda (s) (and (string-search id s)
+                                                  (string-search "Untrusted source text" s))) mail)))
+              (dolist (fact (append (list topic (car ids))
+                                    (if (equal topic thread)
+                                        '("check_failed" "behind base: yes (by 1)"
+                                          "base CI at build time: red" "stale: recheck after rebase")
+                                      '("behind base: unknown; base CI at build time: unknown"))))
+                (should (string-search fact turn)))
+              (should (eq 'running (plist-get (plist-get (niwa-dispatcher-read-record topic) :run) :state)))
+              (with-current-buffer buffer
+                (should (niwa-session-source-text-p niwa--session))
+                (should (niwa-session-source-text-unattended-p niwa--session))
+                (should (niwa-session-save-path niwa--session))
+                (should (equal (niwa-session-session-id niwa--session) (plist-get run :session-id)))
+                (when (equal topic thread)
+                  (should (string-search "allowed-content"
+                                         (niwa-dispatcher-test--call "Read" (list :file_path allowed))))
+                  (should (string-search "Restricted read boundary"
+                                         (niwa-dispatcher-test--call "Read" (list :file_path denied))))
+                  (let ((result (niwa-dispatcher-test--call
+                                 "Bash" (list :command (format "cat %s; cat %s"
+                                                                (shell-quote-argument allowed)
+                                                                (shell-quote-argument denied))
+                                              :description "Check report read boundary"))))
+                    (should (string-search "allowed-content" result))
+                    (should (string-search "Permission denied" result))
+                    (should-not (string-search "denied-content" result))))
+                (run-hook-with-args 'niwa-turn-settled-functions 'success))
+              (let ((record (niwa-dispatcher-read-record topic)))
+                (should-not (plist-get record :run))
+                (dolist (id ids) (should (assoc id (plist-get record :consumed)))))))
+          (should-not niwa-schedule--timer))
+      (dolist (launch sent)
+        (let ((buffer (plist-get (cadr launch) :buffer)))
+          (when (buffer-live-p buffer)
+            (test-niwa-session-persistence--release-and-kill
+             buffer (buffer-local-value 'niwa--session buffer)))))
+      (niwa-workspace-clear-registry)
+      (when (timerp niwa-schedule--timer) (cancel-timer niwa-schedule--timer))
+      (when (timerp niwa-schedule--horizon-timer) (cancel-timer niwa-schedule--horizon-timer))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-dispatcher-scan
     (:vars ((niwa-schedule-clock (lambda () 1796126400))
+            (niwa-schedule--buffers nil)
+            (niwa-schedule--closed nil)
+            (niwa-schedule--workspaces nil)
+            (niwa-schedule--timer nil)
+            (niwa-schedule--horizon-timer nil)
             (niwa-dispatcher-inbox-directory)
             (niwa-dispatcher-suggestion-workspaces)
             (process-environment (copy-sequence process-environment))
@@ -99,7 +256,10 @@
      (progn
        (setenv "XDG_STATE_HOME" (expand-file-name "state"))
        (setq niwa-dispatcher-inbox-directory (expand-file-name "inbox"))
-       (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)))
+       (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t))
+     :after-each
+     (dolist (timer (list niwa-schedule--timer niwa-schedule--horizon-timer))
+       (when (timerp timer) (cancel-timer timer))))
   ,test
   (test)
   :doc "stores the gateway fixture before removing the inbox copy"

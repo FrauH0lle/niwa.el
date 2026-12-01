@@ -33,14 +33,25 @@
 (require 'niwa-workspace)
 
 ;; `niwa-chat'
-(declare-function niwa--chat-buffer "niwa-chat"
-                  (session-name &optional create workspace working-directory))
+(declare-function niwa-chat-create-fresh "niwa-chat" (name workspace workdir &optional launch))
+(declare-function niwa-chat-discard-buffers "niwa-chat" (data-buffer &optional discard-modifications))
 (declare-function niwa--submit-generated-turn "niwa-chat"
                   (prompt &optional display-text prompt-submission prepared-outcome trigger))
 (declare-function niwa--workspace-sessions "niwa-chat" (workspace))
-(autoload 'niwa--chat-buffer "niwa-chat")
+(autoload 'niwa-chat-create-fresh "niwa-chat")
 (autoload 'niwa--submit-generated-turn "niwa-chat")
 (autoload 'niwa--workspace-sessions "niwa-chat")
+
+;; `niwa-dispatcher'
+(defvar niwa-dispatcher-backend)
+
+;; `niwa-dispatcher-support'
+(declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
+(autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
+
+;; `niwa-dispatcher-runs'
+(declare-function niwa-dispatcher-settle-run "niwa-dispatcher-runs" (run outcome))
+(autoload 'niwa-dispatcher-settle-run "niwa-dispatcher-runs")
 
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
@@ -126,8 +137,9 @@ firing a schedule and updating a run record all run it.")
 
 (defvar-local niwa-workspace-schedule-run nil
   "The workspace schedule run this root data buffer was started for, or nil.
-A plist of `:workspace' (its root), `:schedule-id', `:scheduled-at' and
-`:session-id'.  It is not persisted: a reopened run session is ordinary.")
+A plist of `:workspace' (its root), `:schedule-id', `:session-id' and
+either `:scheduled-at' (timed) or `:thread' and `:assignment' (event).
+It is not persisted: the event session stays restricted but is no longer active.")
 (put 'niwa-workspace-schedule-run 'permanent-local t)
 
 (defvar-local niwa-workspace-schedule--run-active nil
@@ -972,6 +984,63 @@ Emacs fired it."
               (niwa-schedule-format-time (plist-get run :scheduled-at))
               (niwa--duration-label late)))))
 
+(defun niwa-workspace-schedule--fresh-run (workspace name &optional launch)
+  "Create a windowless run in WORKSPACE with unique NAME and LAUNCH policy."
+  (let ((base name) (count 1))
+    (while (assoc name (niwa--workspace-sessions workspace))
+      (setq name (format "%s (%d)" base (cl-incf count)))))
+  (niwa-chat-create-fresh name workspace (niwa-workspace-root workspace) launch))
+
+(defun niwa-workspace-schedule--save-fresh-run (schedule &optional provider)
+  "Apply SCHEDULE's approved policy and optional resolved PROVIDER, then save."
+  (let ((session niwa--session) (policy (plist-get schedule :policy)))
+    (niwa-preset-apply (plist-get schedule :preset) (current-buffer))
+    (niwa-model-set-session-provider
+     session (or provider (niwa-model-resolve-provider (plist-get policy :model-provider)))
+     (current-buffer))
+    (niwa-model-set-session-effort
+     session (plist-get policy :reasoning-effort) (current-buffer))
+    (niwa-permission-mode-transition (plist-get policy :permission-mode))
+    (niwa-session-artifacts-save session (current-buffer) nil t)))
+
+(defun niwa-workspace-schedule-launch-event (workspace schedule thread session-id prompt prepare)
+  "Start SCHEDULE of WORKSPACE for THREAD in a fresh session with SESSION-ID.
+The dispatcher must already have checked support and durably claimed the run.
+Call PREPARE with the saved, restricted session to enqueue EVENT mail, then
+submit PROMPT.  Return the data buffer or signal on setup failure."
+  (let* ((inhibit-interaction t)
+         (provider (niwa-model-resolve-provider
+                    (plist-get (plist-get schedule :policy) :model-provider)))
+         (root (niwa-workspace-schedule--root workspace))
+         (id (plist-get schedule :id))
+         buffer complete)
+    (unless (and (plist-get schedule :event) (stringp session-id)
+                 (eq (plist-get provider :backend)
+                     (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend))))
+      (error "Event launch does not use the designated dispatcher backend"))
+    (unwind-protect
+        (progn
+          (setq buffer (niwa-workspace-schedule--fresh-run
+                        workspace (plist-get schedule :name)
+                        (list :session-id session-id :source-text-p t :source-text-unattended-p t)))
+          (with-current-buffer buffer
+            (niwa-workspace-schedule--save-fresh-run schedule provider)
+            (funcall prepare niwa--session)
+            (setq-local niwa-workspace-schedule-run
+                        (list :workspace root :schedule-id id :assignment (cons root id)
+                              :thread thread :session-id session-id
+                              :guarded-web (eq t (plist-get (plist-get schedule :event) :guarded-web)))
+                        niwa-workspace-schedule--run-active t)
+            (niwa--submit-generated-turn
+             prompt nil nil nil (list :turn-trigger 'workspace-schedule
+                                      :workspace-schedule-run niwa-workspace-schedule-run)))
+          (setq complete t)
+          buffer)
+      (when (and (not complete) (buffer-live-p buffer))
+        (with-current-buffer buffer
+          (setq-local niwa-workspace-schedule--run-active nil))
+        (niwa-chat-discard-buffers buffer)))))
+
 (cl-defun niwa-workspace-schedule--launch (workspace schedule run)
   "Start claimed RUN of SCHEDULE in a new session of WORKSPACE.
 The session's own preset, model, effort and permission mode start as the
@@ -990,23 +1059,10 @@ window.  Return the committed run record, `setup-error' on failure."
                                 workspace (plist-get run :schedule-id) (plist-get run :scheduled-at))))))
             (unless (and (eq 'claimed (plist-get current :status)) (not (plist-get current :outcome)))
               (cl-return-from niwa-workspace-schedule--launch current)))
-          ;; An open session with this name, as from a same-named schedule
-          ;; due at the same time, must not receive this run.
-          (let ((base name) (count 1))
-            (while (assoc name (niwa--workspace-sessions workspace))
-              (setq name (format "%s (%d)" base (cl-incf count)))))
-          (setq buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace)))
+          (setq buffer (niwa-workspace-schedule--fresh-run workspace name))
           (with-current-buffer buffer
-            (let ((session niwa--session)
-                  (policy (plist-get schedule :policy)))
-              (niwa-preset-apply (plist-get schedule :preset) buffer)
-              (niwa-model-set-session-provider
-               session (niwa-model-resolve-provider (plist-get policy :model-provider))
-               buffer)
-              (niwa-model-set-session-effort
-               session (plist-get policy :reasoning-effort) buffer)
-              (niwa-permission-mode-transition (plist-get policy :permission-mode))
-              (niwa-session-artifacts-save session buffer nil t)
+            (let ((session niwa--session))
+              (niwa-workspace-schedule--save-fresh-run schedule)
               (setq run (niwa-workspace-schedule--record
                          workspace run :status 'launched
                          :session-id (niwa-session-session-id session)))
@@ -1035,7 +1091,9 @@ OUTCOME is its terminal outcome.  The record's `:settled-at' tells another
 Emacs that the run no longer blocks the next one."
   (when (and niwa-workspace-schedule--run-active niwa-workspace-schedule-run)
     (setq-local niwa-workspace-schedule--run-active nil)
-    (niwa-workspace-schedule-run-settled niwa-workspace-schedule-run outcome)
+    (if (plist-get niwa-workspace-schedule-run :thread)
+        (niwa-dispatcher-settle-run niwa-workspace-schedule-run outcome)
+      (niwa-workspace-schedule-run-settled niwa-workspace-schedule-run outcome))
     (run-hook-with-args 'niwa-workspace-schedule-run-settled-functions
                         niwa-workspace-schedule-run outcome)))
 

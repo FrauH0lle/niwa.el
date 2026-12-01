@@ -2,7 +2,8 @@
 
 ;;; Commentary:
 ;; Claim gateway entries, match standing assignments, and commit thread records.
-;; Entry snapshots remain untrusted data; intake does not launch anything.
+;; Entry snapshots remain untrusted data.  A separate run step uses the
+;; committed records after intake, only on unattended hosts.
 
 ;;; Code:
 
@@ -15,6 +16,10 @@
 ;; `niwa-dispatcher-support'
 (declare-function niwa-dispatcher-validate-backend "niwa-dispatcher-support" (name))
 (autoload 'niwa-dispatcher-validate-backend "niwa-dispatcher-support")
+
+;; `niwa-dispatcher-runs'
+(declare-function niwa-dispatcher-start-runs "niwa-dispatcher-runs" (assignments))
+(autoload 'niwa-dispatcher-start-runs "niwa-dispatcher-runs")
 
 ;; `niwa-notice-actions'
 (declare-function niwa-notice-register-action "niwa-notice-actions" (action function))
@@ -36,6 +41,8 @@
 (declare-function niwa-session-control-fs-program-value "niwa-session-control-fs" (result))
 (declare-function niwa-session-control-fs-read-file "niwa-session-control-fs"
                   (path &optional coding-system max-bytes))
+(declare-function niwa-session-control-fs-write-file "niwa-session-control-fs"
+                  (path content &optional coding-system))
 (declare-function niwa-session-control-fs-run-program "niwa-session-control-fs"
                   (operations &optional lock-directory))
 (autoload 'niwa-session-control-fs-call-with-locks "niwa-session-control-fs")
@@ -109,6 +116,12 @@ Keep the key in host auth-source or another path hidden from restricted runs."
   :set (lambda (symbol value)
          (when value (niwa-dispatcher-validate-backend value))
          (set-default symbol value))
+  :group 'niwa)
+
+(defcustom niwa-dispatcher-unattended nil
+  "Whether this host starts restricted event report runs.
+When nil, inbox matching, records and suggestions still work."
+  :type 'boolean
   :group 'niwa)
 
 (defcustom niwa-dispatcher-suggestion-workspaces nil
@@ -797,6 +810,20 @@ Reject a stale action rather than dismissing the replacement suggestion."
       (setq niwa-dispatcher-lobby-snapshot snapshot)
       (run-hooks 'niwa-dispatcher-lobby-changed-hook))))
 
+(defun niwa-dispatcher-observe-unattended ()
+  "Persist the host's unattended setting and return its previous boolean value."
+  (require 'niwa-session-control-fs)
+  (let* ((directory (niwa-dispatcher-directory))
+         (path (file-name-concat directory "unattended"))
+         (before (condition-case nil
+                     (niwa-session-control-fs-read-file path nil 4)
+                   (niwa-session-control-fs-absent nil)))
+         (after (if (default-value 'niwa-dispatcher-unattended) "on\n" "off\n")))
+    (unless (equal before after)
+      (with-file-modes #o700 (make-directory directory t))
+      (niwa-session-control-fs-write-file path after))
+    (equal before "on\n")))
+
 (defun niwa-dispatcher-scan ()
   "Recover claims, drain the configured inbox and reconcile work records."
   (when (and (not niwa-dispatcher--scanning) (niwa-dispatcher-directory))
@@ -838,12 +865,18 @@ Reject a stale action rather than dismissing the replacement suggestion."
                      (null (directory-files new nil "\\.json\\'" t))
                      (null (directory-files cur nil "\\.json\\'" t)))
             (condition-case err
-                (niwa-dispatcher--maintain-records
-                 (lambda ()
-                   (when (eq assignments 'unread)
-                     (setq assignments (niwa-workspace-schedule-event-assignments)))
-                   assignments)
-                 cutoff)
+                (progn
+                  (niwa-dispatcher--maintain-records
+                   (lambda ()
+                     (when (eq assignments 'unread)
+                       (setq assignments (niwa-workspace-schedule-event-assignments)))
+                     assignments)
+                   cutoff)
+                  (niwa-dispatcher-observe-unattended)
+                  (when (default-value 'niwa-dispatcher-unattended)
+                    (when (eq assignments 'unread)
+                      (setq assignments (niwa-workspace-schedule-event-assignments)))
+                    (niwa-dispatcher-start-runs assignments)))
               (error (niwa-diagnostic-message
                       'global "Dispatcher record maintenance will retry (%s)" (car err)))))))
       (niwa-dispatcher--update-lobby-snapshot inbox))))
