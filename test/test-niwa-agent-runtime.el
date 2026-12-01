@@ -1856,6 +1856,38 @@ ARTIFACT-P selects whether its sidecar counts as committed."
              (should-not (test-niwa-publication-async--restored-mail session)))
          (niwa-execution-teardown-session session))))))
 
+(defun niwa-agent-runtime-test--retry-warning (pending)
+  "Fail one settlement retry, PENDING publication or not; return its warning."
+  (let* ((buffer (generate-new-buffer " *pending-settlement*"))
+         (invocation (niwa-agent-runtime-test--invocation buffer))
+         (session (niwa-session--create))
+         ran captured)
+    (unwind-protect
+        (progn
+          (setf (niwa-agent-invocation-parent-session invocation) session
+                (niwa-session-pending-publication session)
+                (and pending '(:batches nil)))
+          (cl-letf (((symbol-function 'niwa-agent-control-settle)
+                     (lambda (&rest _)
+                       (setq ran t)
+                       (user-error "Injected settlement failure"))))
+            (niwa-test--with-captured-diagnostics captured
+              (niwa-agent-runtime--retry-settlement invocation "done" nil)
+              (let ((deadline (+ (float-time) 2)))
+                (while (and (not ran) (< (float-time) deadline))
+                  (accept-process-output nil 0.02)))))
+          (should ran)
+          (string-match-p "Settlement retry" (or captured "")))
+      (kill-buffer buffer))))
+
+(niwa-deftest niwa-agent-runtime--retry-settlement/pending-publication ()
+  ,test
+  (test)
+  :doc "a retry refused by pending publication does not repeat its warning"
+  (should-not (niwa-agent-runtime-test--retry-warning t))
+  :doc "another settlement failure still warns"
+  (should (niwa-agent-runtime-test--retry-warning nil)))
+
 (niwa-deftest niwa-agent-runtime--setup-transcript
   ()
   ,test

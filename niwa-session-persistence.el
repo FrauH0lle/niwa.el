@@ -861,17 +861,24 @@ cleared on the next successful save.  Surfaced by
 visible cue in addition to the `display-warning'.")
 
 (defun niwa-session-persistence--note-autosave-failure (buffer err &optional scope)
-  "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (setq-local niwa-session--save-failed t)
-      (force-mode-line-update)))
-  (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
-   'niwa
-   (format "Could not auto-save %s: %s"
-           (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
-           (error-message-string err))
-   :warning))
+  "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE.
+While its session has pending publication every save fails on it, and
+recording it already warned with the cause, so only the mark is kept."
+  (let (pending)
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (setq pending (and (bound-and-true-p niwa--session)
+                           (niwa-session-pending-publication
+                            (niwa-session-audit-target niwa--session))))
+        (setq-local niwa-session--save-failed t)
+        (force-mode-line-update)))
+    (unless pending
+      (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
+       'niwa
+       (format "Could not auto-save %s: %s"
+               (if (buffer-live-p buffer) (buffer-name buffer) "buffer")
+               (error-message-string err))
+       :warning))))
 
 (defun niwa-session-persistence-autosave-buffer (buffer &optional token)
   "Save BUFFER's owned conversation, containing and reporting save failures.

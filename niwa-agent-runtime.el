@@ -613,12 +613,16 @@ outlasts it still holds the slot until interrupted, add backoff if seen."
          (condition-case err
              (niwa-agent-control-settle invocation response event)
            ((error quit)
-            (niwa-diagnostic-warning
-             (niwa-diagnostic-scope session) 'niwa
-             (format "Settlement retry of %s failed: %s"
-                     (or (niwa-agent-invocation-path invocation) "unknown")
-                     (error-message-string err))
-             :warning)))))
+            ;; Pending publication already warned once with its cause.
+            (unless (and session
+                         (niwa-session-pending-publication
+                          (niwa-session-audit-target session)))
+              (niwa-diagnostic-warning
+               (niwa-diagnostic-scope session) 'niwa
+               (format "Settlement retry of %s failed: %s"
+                       (or (niwa-agent-invocation-path invocation) "unknown")
+                       (error-message-string err))
+               :warning))))))
      nil 0)))
 
 (defun niwa-agent-runtime-queue-execution-completion
