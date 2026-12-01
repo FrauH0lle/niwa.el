@@ -108,7 +108,7 @@ func (f *forgeBroker) advertisePush(w http.ResponseWriter, ctx context.Context, 
 
 // pushRef uses a successful matching-refs read to distinguish absence from a failed lookup.
 func (f *forgeBroker) pushRef(ctx context.Context, o forgeOperation) string {
-	u := f.broker.config.Forge.TestUpstream + "/repos/" + o.Fork + "/git/matching-refs/heads/" + o.Branch
+	u := f.api + "/repos/" + o.Fork + "/git/matching-refs/heads/" + o.Branch
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return ""
@@ -196,7 +196,7 @@ func pushBody(r io.Reader, size int64, o forgeOperation) (io.Reader, int64, bool
 func (f *forgeBroker) push(ctx context.Context, o forgeOperation, body io.Reader, size int64) bool {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
-	u := f.broker.config.Forge.TestUpstream + "/" + o.Fork + ".git/" + gitReceive
+	u := f.git + "/" + o.Fork + ".git/" + gitReceive
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, u, body)
 	if err != nil {
 		return true

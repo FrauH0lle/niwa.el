@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	forgeRoute = "/v1/forge/operations"
-	forgeKind  = "pr_update"
-	forgeLimit = 256 << 10
-	forgeTTL   = 5 * time.Minute
+	forgeRoute        = "/v1/forge/operations"
+	forgeReceiptRoute = "/v1/forge/receipt"
+	forgeKind         = "pr_update"
+	forgeLimit        = 256 << 10
+	forgeTTL          = 5 * time.Minute
+	githubGit         = "https://github.com"
 )
 
 var (
@@ -48,10 +50,11 @@ type forgeRepository struct {
 
 type forgeBroker struct {
 	broker    *broker
-	testMode  bool
 	pat       string
 	app       *forgeApp
 	client    http.Client
+	api       string
+	git       string
 	ledger    string
 	receipts  string
 	mu        sync.Mutex
@@ -60,8 +63,16 @@ type forgeBroker struct {
 
 func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shared []string) (*forgeBroker, func(), error) {
 	c := b.config.Forge
-	if !testMode || !brokerLoopbackOrigin(c.TestUpstream) {
-		return nil, nil, errors.New("forge requires -test-mode and a loopback HTTP test_upstream")
+	api, git := githubAPI, githubGit
+	if testMode || c.TestUpstream != "" {
+		if !testMode || !brokerLoopbackOrigin(c.TestUpstream) {
+			return nil, nil, errors.New("forge test_upstream requires -test-mode and a loopback HTTP origin")
+		}
+		api, git = c.TestUpstream, c.TestUpstream
+	}
+	if b.config.Isolation != "container" && b.config.Isolation != "separate_user" {
+		// Emacs can read a same-user gateway's files, so it keeps its own publisher and no forge credential.
+		return nil, nil, errors.New("forge requires an isolated gateway (container or separate_user)")
 	}
 	dir := filepath.Dir(c.Socket)
 	modelDir, err := resolveInbox(filepath.Dir(b.config.Socket))
@@ -86,7 +97,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		if !validRepository(p.Fork) ||
 			strings.EqualFold(repo, p.Fork) || p.AgentID <= 0 || p.Base == "" || len(p.Branches) == 0 ||
 			len(p.Operations) == 0 || slices.ContainsFunc(p.Operations, func(kind string) bool {
-			return kind != forgeKind && kind != forgePush
+			return kind != forgeKind && kind != forgePush && kind != forgeOpen
 		}) {
 			return nil, nil, errors.New("invalid forge repository policy")
 		}
@@ -113,7 +124,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	if strings.Contains(c.Socket, b.key) {
 		return nil, nil, errors.New("invalid or shared broker credential material")
 	}
-	f := &forgeBroker{broker: b, testMode: testMode, pat: pat, client: *b.client,
+	f := &forgeBroker{broker: b, pat: pat, client: *b.client, api: api, git: git,
 		ledger: filepath.Join(inbox, ".gateway"), receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
 	if hasApp {
 		f.app, err = loadForgeApp(c, b, shared)
@@ -176,6 +187,7 @@ type forgeOperation struct {
 	Approved    forgeText `json:"approved,omitzero"`
 	Fork        string    `json:"fork,omitempty"`
 	Lease       string    `json:"lease,omitempty"`
+	Base        string    `json:"base,omitempty"`
 }
 
 func (o *forgeOperation) UnmarshalJSON(data []byte) error {
@@ -185,19 +197,23 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		return invalid
 	}
 	keys := []string{"schema", "operation_id", "kind", "repository", "thread", "branch", "head"}
+	texts := []string{"approved"}
 	switch fields.text("kind") {
 	case forgeKind:
 		keys = append(keys, "pull_request", "previous", "approved")
-		for _, key := range []string{"previous", "approved"} {
-			var text brokerObject
-			if json.Unmarshal(fields[key], &text) != nil || len(text) != 2 || text["title"] == nil || text["body"] == nil {
-				return invalid
-			}
-		}
+		texts = append(texts, "previous")
+	case forgeOpen:
+		keys = append(keys, "fork", "base", "approved")
 	case forgePush:
-		keys = append(keys, "fork", "lease")
+		keys, texts = append(keys, "fork", "lease"), nil
 	default:
 		return invalid
+	}
+	for _, key := range texts {
+		var text brokerObject
+		if json.Unmarshal(fields[key], &text) != nil || len(text) != 2 || text["title"] == nil || text["body"] == nil {
+			return invalid
+		}
 	}
 	if len(fields) != len(keys) {
 		return invalid
@@ -220,6 +236,8 @@ func (o forgeOperation) valid() bool {
 	switch o.Kind {
 	case forgeKind:
 		return o.PullRequest > 0 && o.Previous.valid() && o.Approved.valid()
+	case forgeOpen:
+		return validRepository(o.Fork) && validForgeBase(o.Base) && o.Approved.valid()
 	case forgePush:
 		return validRepository(o.Fork) && forgeHead.MatchString(o.Lease) && o.Head != gitZero && o.Head != o.Lease
 	default:
@@ -239,7 +257,8 @@ func (f *forgeBroker) grantScope(nonce string) (forgeScope, bool) {
 
 func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 	s, ok := f.grantScope(nonce)
-	if !ok || (o.Kind == forgePush && (s.Lease != o.Lease || s.Branch != o.Branch || s.Head != o.Head)) {
+	if !ok || (o.Kind == forgePush && s.Lease != o.Lease) ||
+		((o.Kind == forgePush || o.Kind == forgeOpen) && (s.Branch != o.Branch || s.Head != o.Head)) {
 		return false
 	}
 	return strings.EqualFold(s.Repository, o.Repository) && s.Thread == o.Thread && slices.Contains(s.Operations, o.Kind) &&
@@ -248,8 +267,13 @@ func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 
 func (f *forgeBroker) permits(o forgeOperation) bool {
 	p := f.broker.config.Forge.Repositories[o.Repository]
-	return (o.Kind != forgePush || p.Fork == o.Fork) && slices.Contains(p.Operations, o.Kind) && slices.ContainsFunc(p.Branches, func(pattern string) bool {
-		match, _ := path.Match(pattern, o.Branch)
+	return (o.Kind == forgeKind || p.Fork == o.Fork) && (o.Kind != forgeOpen || p.Base == o.Base) &&
+		slices.Contains(p.Operations, o.Kind) && p.branchAllowed(o.Branch)
+}
+
+func (p forgeRepository) branchAllowed(branch string) bool {
+	return forgeBranchName.MatchString(branch) && slices.ContainsFunc(p.Branches, func(pattern string) bool {
+		match, _ := path.Match(pattern, branch)
 		return match
 	})
 }
@@ -262,17 +286,16 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveAppCheck(w, r)
 		return
 	}
-	if r.Method != http.MethodPost || r.RequestURI != forgeRoute {
+	if r.Method == http.MethodPost && r.RequestURI == forgeReadRoute {
+		f.serveRead(w, r)
+		return
+	}
+	if r.Method != http.MethodPost || (r.RequestURI != forgeRoute && r.RequestURI != forgeReceiptRoute) {
 		modelError(w, 403, "permission_error", "forge route not allowed")
 		return
 	}
-	// shortcut: fake-only PR PATCH until the forge can enforce the reviewed text precondition.
-	if !f.testMode || !brokerLoopbackOrigin(f.broker.config.Forge.TestUpstream) {
-		modelError(w, 403, "permission_error", "automatic PR text updates require a forge-enforced write precondition")
-		return
-	}
 	var o forgeOperation
-	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || o.Kind != forgeKind || !o.valid() {
+	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || o.Kind == forgePush || !o.valid() {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
 		return
 	}
@@ -293,7 +316,14 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, "permission_error", "forge operation not authorized")
 		return
 	}
-	receipt, refusal := f.perform(r.Context(), nonce, o, content, f.patchPR)
+	var send func(context.Context, forgeOperation) bool // the receipt route only recovers recorded intent
+	if r.RequestURI == forgeRoute {
+		send = f.patchPR
+		if o.Kind == forgeOpen {
+			send = f.openPR
+		}
+	}
+	receipt, refusal := f.perform(r.Context(), nonce, o, content, send)
 	writeForgeResult(w, receipt, refusal)
 }
 
@@ -321,11 +351,18 @@ func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal strin
 
 type forgePR struct {
 	forgeText
-	Number int64              `json:"number"`
-	State  string             `json:"state"`
-	User   struct{ ID int64 } `json:"user"`
-	Head   forgePRRef         `json:"head"`
-	Base   forgePRRef         `json:"base"`
+	Number int64  `json:"number"`
+	State  string `json:"state"`
+	User   struct {
+		ID int64 `json:"id"`
+	} `json:"user"`
+	Head           forgePRRef `json:"head"`
+	Base           forgePRRef `json:"base"`
+	HTMLURL        string     `json:"html_url"`
+	Merged         *bool      `json:"merged,omitempty"` // absent from PR listings
+	MergeCommitSHA *string    `json:"merge_commit_sha"`
+	ClosedAt       *string    `json:"closed_at"`
+	MergedAt       *string    `json:"merged_at"`
 }
 
 type forgePRRef struct {
@@ -341,7 +378,7 @@ func (f *forgeBroker) upstream(ctx context.Context, o forgeOperation, method str
 }
 
 func (f *forgeBroker) github(ctx context.Context, token, method, path string, body []byte) (*http.Response, error) {
-	u := f.broker.config.Forge.TestUpstream + path
+	u := f.api + path
 	r, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -366,17 +403,16 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 			return forgeUnknown
 		}
 	}
+	if o.Kind == forgeOpen {
+		return f.observeOpen(ctx, o)
+	}
 	r, err := f.upstream(ctx, o, http.MethodGet, nil)
 	if err != nil {
 		return forgeUnknown
 	}
 	defer r.Body.Close()
 	var pr forgePR
-	p := f.broker.config.Forge.Repositories[o.Repository]
-	if r.StatusCode != 200 || readBoundedJSON(r.Body, 1<<20, &pr) != nil ||
-		pr.Number != o.PullRequest || pr.State != "open" || pr.User.ID != p.AgentID ||
-		pr.Head.Ref != o.Branch || pr.Head.SHA != o.Head || !strings.EqualFold(pr.Head.Repo.Name, p.Fork) ||
-		pr.Base.Ref != p.Base || !strings.EqualFold(pr.Base.Repo.Name, o.Repository) {
+	if r.StatusCode != 200 || readBoundedJSON(r.Body, 1<<20, &pr) != nil || pr.Number != o.PullRequest || !f.openAt(pr, o) {
 		return forgeUnknown
 	}
 	if pr.forgeText.same(o.Approved) {
@@ -386,6 +422,14 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 		return forgeNotDone
 	}
 	return forgeUnknown
+}
+
+// openAt reports whether pr is the agent's open PR from its fork branch at o's head into the configured base.
+func (f *forgeBroker) openAt(pr forgePR, o forgeOperation) bool {
+	p := f.broker.config.Forge.Repositories[o.Repository]
+	return pr.State == "open" && pr.User.ID == p.AgentID &&
+		pr.Head.Ref == o.Branch && pr.Head.SHA == o.Head && strings.EqualFold(pr.Head.Repo.Name, p.Fork) &&
+		pr.Base.Ref == p.Base && strings.EqualFold(pr.Base.Repo.Name, o.Repository)
 }
 
 func (f *forgeBroker) patchPR(ctx context.Context, o forgeOperation) bool {

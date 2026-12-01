@@ -7,6 +7,7 @@
 
 (require 'cl-lib)
 (require 'ert)
+(require 'niwa-propose-broker)
 (require 'niwa-propose-checks)
 (require 'niwa-propose-publisher)
 (require 'niwa-propose-review)
@@ -117,6 +118,115 @@
   "Approve freshly reviewed PROPOSAL as the owner."
   (should (eq (plist-get proposal :status) 'ready))
   (niwa-propose-publish proposal (plist-get proposal :digest) #'always))
+
+(ert-deftest niwa-propose-publisher-cutover-does-not-fall-back ()
+  (niwa-propose-publisher-test--with-forge
+    (should (plist-get (niwa-propose-check "owner/project") :ok))
+    (let ((niwa-propose-broker-forges '("github.com")))
+      (cl-letf (((symbol-function 'auth-source-search)
+                 (lambda (&rest _) (ert-fail "A cut-over forge looked up an Emacs PAT"))))
+        (let ((result (niwa-propose-check "owner/project")))
+          (should-not (plist-get result :ok))
+          (should (eq (plist-get result :reason) 'broker-unavailable)))))))
+
+(defun niwa-propose-publisher-test--start-broker (root endpoint)
+  "Start the broker binary under ROOT with loopback fake GitHub ENDPOINT."
+  (let* ((binary (file-name-concat root "gateway"))
+         (config (file-name-concat root "gateway-config.json"))
+         (inbox (file-name-concat root "inbox"))
+         (model (file-name-concat root "model"))
+         (forge (file-name-concat root "forge"))
+         (credentials (file-name-concat root "credentials"))
+         (token (file-name-concat credentials "poll"))
+         (pat (file-name-concat credentials "pat"))
+         (key (file-name-concat credentials "model"))
+         (default-directory (expand-file-name "../../gateway/" (file-name-directory niwa-propose-publisher-test--forge))))
+    (with-temp-buffer
+      (unless (eq 0 (call-process "go" nil (list t t) nil "build" "-o" binary "."))
+        (ert-fail (buffer-string))))
+    (dolist (directory (list model forge credentials (file-name-concat root "grants")))
+      (make-directory directory))
+    (with-file-modes #o600
+      (write-region "fake-poll-token" nil token nil 'silent)
+      (write-region "ghp_fixture" nil pat nil 'silent)
+      (write-region "fake-model-key" nil key nil 'silent))
+    (write-region
+     (json-serialize
+      `(:inbox ,inbox :poll_interval "1s" :repositories ["owner/project"] :token_file ,token
+        :broker (:socket ,(file-name-concat model "m.sock") :isolation "container"
+                 :model_key_file ,key :max_run_tokens 50000 :host_cap_tokens 500000 :test_upstream ,endpoint
+                 :forge (:socket ,(file-name-concat forge "f.sock") :pat_file ,pat :test_upstream ,endpoint
+                         :repositories ((owner/project . (:fork "agent/project" :agent_id 99 :base "main"
+                                                          :branches ["niwa/s/*" "niwa/a/*/*"]
+                                                          :operations ["push" "pr_open" "pr_update"])))))))
+     nil config nil 'silent)
+    (let ((process (make-process :name "niwa-proposal-test-broker" :buffer (generate-new-buffer " *forge-broker*")
+                                 :command (list binary "-config" config "-test-mode")
+                                 :noquery t :sentinel #'ignore)))
+      (let ((deadline (+ (float-time) 5)))
+        (while (and (process-live-p process) (not (file-exists-p (file-name-concat inbox "gateway.json")))
+                    (< (float-time) deadline))
+          (accept-process-output process 0.1)))
+      (unless (file-exists-p (file-name-concat inbox "gateway.json"))
+        (when (process-live-p process) (delete-process process))
+        (ert-fail (with-current-buffer (process-buffer process) (buffer-string))))
+      process)))
+
+(defun niwa-propose-publisher-test--state (root)
+  "Read fake GitHub's state under ROOT."
+  (with-temp-buffer
+    (insert-file-contents (file-name-concat root "forge.json"))
+    (json-parse-buffer)))
+
+(defun niwa-propose-publisher-test--write-state (root state)
+  "Save STATE for fake GitHub under ROOT."
+  (write-region (json-serialize state) nil (file-name-concat root "forge.json") nil 'silent))
+
+(ert-deftest niwa-propose-publisher-broker-receipts-and-lost-response ()
+  (skip-unless (and (executable-find "go") (executable-find "curl")))
+  (niwa-propose-publisher-test--with-forge
+    (let ((broker (niwa-propose-publisher-test--start-broker root endpoint))
+          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+          (niwa-propose-broker-forges '("github.com")))
+      (unwind-protect
+          (cl-letf (((symbol-function 'auth-source-search)
+                     (lambda (&rest _) (ert-fail "A brokered publication tried to read auth-source"))))
+            (delete-file auth-file)
+            (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+            (let ((facts (niwa-propose-broker-read "owner/project" "check")))
+              (should (equal (gethash "fork" facts) "agent/project"))
+              (should (equal (gethash "agent_id" facts) 99)))
+            (should (plist-get (niwa-propose-check "owner/project") :ok))
+            (niwa-propose-publisher-test--write-state root '(:prs [] :agent_can_push t))
+            (should (eq 'upstream-permissions (plist-get (niwa-propose-check "owner/project") :reason)))
+            (niwa-propose-publisher-test--write-state root '(:prs [] :disconnect "POST"))
+            (let* ((proposal (niwa-propose-build input))
+                   (result (niwa-propose-publisher-test--publish proposal))
+                   (key (plist-get input :key)))
+              (unless (eq 'published (plist-get result :status)) (ert-fail result))
+              (should (equal (niwa-propose-publisher-test--git fork "rev-parse" "refs/heads/niwa/s/abc")
+                             (plist-get proposal :commit)))
+              (should (equal result (niwa-propose-reconcile key)))
+              (should (= 2 (length (directory-files (file-name-concat root "forge-receipts") nil "\\.json\\'"))))
+              (should (= 1 (length (gethash "prs" (niwa-propose-publisher-test--state root)))))
+              (setq input (plist-put input :title "Reviewed update"))
+              (let* ((update (niwa-propose-build input))
+                     (updated (niwa-propose-publisher-test--publish update)))
+                (unless (eq 'published (plist-get updated :status)) (ert-fail updated)))
+              (should (= 1 (length (gethash "prs" (niwa-propose-publisher-test--state root))))))
+            (let* ((state (niwa-propose-publisher-test--state root))
+                   (key (list 'session checkout "unknown")))
+              (puthash "disconnect_before_write" t state)
+              (niwa-propose-publisher-test--write-state root state)
+              (setq input (plist-put input :key key))
+              (let* ((proposal (niwa-propose-build input))
+                     (result (niwa-propose-publisher-test--publish proposal)))
+                (should (eq 'outcome-unknown (plist-get result :reason)))
+                (should (string-match-p "outcome unknown" (plist-get result :message)))
+                (should (equal result (niwa-propose-reconcile key #'always)))
+                (should (= 1 (length (gethash "prs" (niwa-propose-publisher-test--state root))))))))
+        (when (process-live-p broker) (delete-process broker))
+        (kill-buffer (process-buffer broker))))))
 
 (niwa-deftest niwa-propose-build nil
   ,test

@@ -383,34 +383,45 @@ revoke: a revoked, expired, or superseded version never falls back to an older
 one. A new signed version must increase the version number. This carrier
 does not authorize forge writes; merge and dispatch remain unavailable.
 
-## Forge broker (test mode)
+## Forge broker
 
-Add this optional `forge` object inside `broker` for a loopback fake GitHub:
+Add this optional `forge` object inside `broker` for GitHub proposals:
 
 ```json
 {
   "socket": "/srv/niwa/shared/forge/github.sock",
-  "pat_file": "/run/niwa-credentials/test-agent-pat",
-  "test_upstream": "http://127.0.0.1:8081",
+  "pat_file": "/run/niwa-credentials/proposal-agent-pat",
   "repositories": {
     "owner/project": {
       "fork": "agent/project",
       "agent_id": 123,
       "base": "main",
       "branches": ["niwa/s/*", "niwa/a/*/*"],
-      "operations": ["pr_update", "push"]
+      "operations": ["push", "pr_open", "pr_update"]
     }
   }
 }
 ```
 
 Use the gateway's private credential volume and mode `0600` or stricter for
-the test PAT. The model and forge socket directories must be disjoint; grant
+the proposal PAT. The forge listener requires `broker.isolation` to be
+`container` or `separate_user`. Verify that Emacs cannot read that volume;
+the setting alone does not establish isolation. The model and forge socket
+directories must be disjoint; grant
 the Niwa host access to both, but **never mount the forge socket or its
 directory in a run or ACP box**. The heartbeat advertises `broker.forge_socket`
 and `broker.routes.forge.{up,key_configured,app_configured}`. App credentials
-are configured separately from the propose PAT. Start with `-test-mode`;
-C's publisher still uses its existing path.
+are configured separately from the propose PAT. The production origins are
+`https://api.github.com` and `https://github.com`, with no redirects. A
+`test_upstream` override is only accepted under `-test-mode` and must be a
+loopback HTTP origin. See [the cutover procedure](../docs/propose-checks.md#cut-over-github-to-the-broker).
+
+`POST /v1/forge/read` takes `schema: 1`, `repository`, and a `kind` on the
+host-only socket. `check` returns bounded readiness facts (identity, public
+repository permissions, fork parent and access, and configured base). `ref`
+takes a `side` (`upstream` or `fork`) and `branch`; `pull_request` takes a
+positive `number`; `branch_pull_request` takes a configured proposal `branch`.
+These are read-only and use static repository policy, not write grants.
 
 The host sends `POST /v1/forge/operations` over the forge socket with one
 `X-Niwa-Run` header. Publish a fresh [forge grant](testdata/contract/forge-grant-v1.json)
@@ -418,22 +429,26 @@ as for model grants, with only `routes: ["forge"]`, no `model` or `limit`, and
 at most five minutes remaining. Its scope must match the repository, thread,
 operation kind and at least one of branch and head. If both are supplied,
 both must match. Static repository keys are lowercase. Branch patterns use Go
-`path.Match` (a `*` does not match `/`). In tests, the broker only PATCHes
-title and body on the open PR matching the configured agent, fork, base and
-reviewed head. Automatic PR text updates are disabled for live repositories:
-GitHub offers no write precondition that protects a human edit made between
-the final read and PATCH. Use a loopback fake, not a proxy to live repositories.
+`path.Match` (a `*` does not match `/`). `pr_open` names the configured fork
+and base plus the approved title and body; it never grants maintainers write
+access to the fork. `pr_update` only PATCHes title and body on the open PR
+matching the configured agent, fork, base and reviewed head.
 
 An [operation](testdata/contract/forge-operation-v1.json) has a retry-stable,
 repository-scoped ID bound to its content. Keep `inbox/.gateway/forge-*.json`
-across restarts: intent is durable before PATCH, and outcome is durable before
+across restarts: intent is durable before writes, and outcome is durable before
 receipt publication. A replay returns the recorded outcome without another
 upstream request; a changed payload under the same ID returns `409`
 (`operation_conflict`). Pending entries are observed on an authorized retry
-or before a new write on their thread; they are never resent. Observed approved
-title and body mean `done`; observed previous text and proof the PATCH cannot
-land mean `not_done`; anything else is `outcome_unknown`. An unknown outcome
-holds new operations on the thread (`409`, `thread_held`).
+or before a new write on their thread; they are never resent. Use
+`POST /v1/forge/receipt` with the same operation and a fresh grant to reconcile
+without sending a write. An exact open PR on the reviewed head and base, with
+approved text, means `done`. Absence (for open) or previous text (for update)
+means `not_done` only if the write is known not to land. Otherwise the outcome
+is `outcome_unknown` and further writes on the thread are held (`409`,
+`thread_held`). The broker reads before and after PATCH. GitHub offers no
+conditional PR PATCH, so an edit in between may be overwritten without the
+broker being able to detect it.
 
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,
@@ -513,5 +528,4 @@ wildcard rules. Missing or truncated bypass evidence fails closed. It revokes
 the token even when the check fails or the caller disconnects. If the gateway
 dies or loses the mint response before it learns the token, GitHub's one-hour
 expiration is the backstop. The key, JWT and tokens are never returned or
-persisted by the broker. The forge listener still requires `-test-mode` and a
-loopback upstream; no merge or dispatch write is enabled here.
+persisted by the broker. This check grants no merge or dispatch write.

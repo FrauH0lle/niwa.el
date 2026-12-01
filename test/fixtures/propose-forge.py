@@ -1,5 +1,6 @@
 """Loopback GitHub for publisher ERT; refs are read from real Git repos."""
 
+import base64
 import json
 import os
 import subprocess
@@ -38,6 +39,25 @@ class Forge(BaseHTTPRequestHandler):
     def request_json(self):
         return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
 
+    def receive_pack(self):
+        expected = "Basic " + base64.b64encode(b"agent:ghp_fixture").decode()
+        if self.headers.get("Authorization") != expected:
+            return self.respond(401, {})
+        size = self.headers["Content-Length"]
+        env = dict(os.environ, GIT_PROJECT_ROOT=str(root), GIT_HTTP_EXPORT_ALL="1",
+                   REQUEST_METHOD="POST", PATH_INFO="/fork/git-receive-pack", REMOTE_USER="agent",
+                   CONTENT_TYPE=self.headers["Content-Type"], CONTENT_LENGTH=size)
+        reply = subprocess.run(["git", "http-backend"], env=env,
+                               input=self.rfile.read(int(size)), capture_output=True, check=True)
+        headers, body = reply.stdout.split(b"\r\n\r\n", 1)
+        self.send_response(200)
+        for header in headers.decode().splitlines():
+            name, value = header.split(":", 1)
+            self.send_header(name, value.strip())
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def model(self):
         request = self.request_json()
         if any(message["role"] == "tool" for message in request["messages"]):
@@ -65,6 +85,8 @@ class Forge(BaseHTTPRequestHandler):
             return self.model()
         with (root / "calls").open("a") as log:
             log.write(f"{self.command} {self.path}\n")
+        if self.command == "POST" and self.path == "/agent/project.git/git-receive-pack":
+            return self.receive_pack()
         if self.headers.get("Authorization") != "Bearer ghp_fixture":
             return self.respond(401, {})
         parsed = urlsplit(self.path)
@@ -90,6 +112,11 @@ class Forge(BaseHTTPRequestHandler):
                 "parent": {"id": 1, "full_name": "owner/project"},
                 "permissions": {"push": True},
             })
+        if self.command == "GET" and "/git/matching-refs/heads/" in path:
+            _, _, login, repo, _, _, branch = path.split("/", 6)
+            if repo == "project" and login in ("agent", "owner"):
+                oid = sha("fork" if login == "agent" else "upstream", branch)
+                return self.respond(200, [{"ref": f"refs/{branch}", "object": {"sha": oid, "type": "commit"}}] if oid else [])
         if self.command == "GET" and "/git/ref/heads/" in path:
             _, _, login, repo, _, _, branch = path.split("/", 6)
             if repo == "project" and login in ("agent", "owner"):
@@ -105,6 +132,12 @@ class Forge(BaseHTTPRequestHandler):
                 "base": {"ref": state.get("source_base", "main"),
                          "repo": {"full_name": state.get("source_repo", "owner/project")}},
             })
+        if self.command == "GET" and path.startswith("/repos/owner/project/pulls/"):
+            for pr in prs:
+                if str(pr["number"]) == path.rsplit("/", 1)[1]:
+                    if pr["state"] == "open":
+                        pr["head"]["sha"] = sha("fork", f"refs/heads/{pr['head']['ref']}")
+                    return self.respond(200, pr)
         if self.command == "GET" and path == "/repos/owner/project/pulls":
             branch = parse_qs(parsed.query).get("head", [""])[0].removeprefix("agent:")
             results = [pr for pr in prs if pr["head"]["ref"] == branch]
@@ -113,6 +146,9 @@ class Forge(BaseHTTPRequestHandler):
                     pr["head"]["sha"] = sha("fork", f"refs/heads/{branch}")
             return self.respond(200, results)
         if self.command == "POST" and path == "/repos/owner/project/pulls":
+            if state.get("disconnect_before_write"):
+                self.close_connection = True
+                return
             data = self.request_json()
             branch = data["head"].removeprefix("agent:")
             if any(pr["head"]["ref"] == branch for pr in prs):

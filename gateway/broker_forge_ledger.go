@@ -139,7 +139,7 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		return forgeReceipt{}, unavailable
 	}
 	// Git may stop at the advertisement when the approved ref is already present.
-	if send == nil && f.observe(ctx, o) != forgeDone {
+	if send == nil && (o.Kind != forgePush || f.observe(ctx, o) != forgeDone) {
 		return forgeReceipt{}, "operation_not_found"
 	}
 	held, err := f.clearPending(context.WithoutCancel(ctx), o)

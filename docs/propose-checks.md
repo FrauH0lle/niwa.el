@@ -66,6 +66,35 @@ it in Git config or invoking inherited credential helpers. The
 excludes auth-source files and isolates `/proc`; this does not protect the
 credential from unrestricted code running as the same host user.
 
+## Cut over GitHub to the broker
+
+Cutover is per forge instance. `github.com` can use the gateway; this switch
+does not move any GitLab instance to it. A same-user gateway must not receive
+the proposal PAT; keep the Emacs publisher on that host.
+
+1. Quiesce publication on the old route. Resolve its pending intents, or
+   keep them held. Do not copy uncertain writes to the new route or replay
+   an old intent with a new operation ID.
+2. Set up the [gateway forge socket](../gateway/README.md#forge-broker) and
+   policy on a `container` or `separate_user` gateway. From Emacs's actual
+   execution identity verify that the credential volume is not readable. Do
+   not mount the forge socket in any run.
+3. Configure `niwa-propose-broker-forges` to include `"github.com"` in host
+   Emacs. Check readiness and verify a new test proposal via the broker.
+   A cut-over forge never falls back to Emacs on failure.
+4. Revoke the old agent PAT in GitHub and confirm it is rejected there.
+   Provision the replacement only in the gateway's private volume, restart
+   the gateway, verify readiness again, and delete the old auth-source
+   entry. Deleting the entry alone does not revoke the credential.
+
+The host runs the same card-time, launch and pre-publication checks via the
+gateway. Each approved write uses a short-lived forge-only grant; the gateway
+keeps the operation ledger, and the publication record stores its receipts as
+outside actions. Recovery reads those receipts rather than inferring a write
+from a forge listing. An unknown outcome stops publication and is never
+retried automatically. The brokered Git push requires Git with Unix SOCKS
+proxy support and libcurl 7.84 or later.
+
 ## Approve a proposing assignment
 
 Set `niwa-dispatcher-dedicated-execution-host` to `t` only in the configuration

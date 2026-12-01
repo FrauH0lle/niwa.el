@@ -182,6 +182,16 @@ Return (STATUS . JSON), or stop on a transport or decoding error."
                   (niwa-propose-publisher--stop 'forge-ref "The upstream default branch is missing.")))
     (_ (niwa-propose-publisher--stop 'forge-ref "Could not verify the GitHub branch."))))
 
+(defun niwa-propose-publisher--read-ref (metadata branch token &optional fork)
+  "Read BRANCH in METADATA's upstream or FORK, using TOKEN on the legacy route."
+  (if token
+      (niwa-propose-publisher--ref (plist-get metadata (if fork :fork :repository)) branch token fork)
+    (let* ((data (niwa-propose-broker-read (plist-get metadata :repository) "ref"
+                                           :side (if fork "fork" "upstream") :branch branch))
+           (sha (and data (gethash "sha" data))))
+      (if (and fork (eq sha :null)) nil
+        (niwa-propose-publisher--oid sha)))))
+
 (defun niwa-propose-publisher--anchors (metadata source token)
   "Read current (DEFAULT-TIP . SOURCE-ANCHOR) using METADATA and TOKEN.
 SOURCE is the PR number, or nil when there is no source PR."
@@ -189,7 +199,9 @@ SOURCE is the PR number, or nil when there is no source PR."
          (branch (plist-get metadata :default-branch))
          (anchor
           (when source
-            (let* ((pr (niwa-propose-publisher--get repository (format "/pulls/%d" source) token))
+            (let* ((pr (if token
+                           (niwa-propose-publisher--get repository (format "/pulls/%d" source) token)
+                         (niwa-propose-broker-read repository "pull_request" :number source)))
                    (base (and (hash-table-p pr) (gethash "base" pr)))
                    (repo (and (hash-table-p base) (gethash "repo" base))))
               (unless (and (hash-table-p repo) (equal (gethash "number" pr) source)
@@ -209,7 +221,7 @@ SOURCE is the PR number, or nil when there is no source PR."
                    (niwa-propose-publisher--stop 'source-pr "The source PR did not merge into the current target branch."))
                  (list :state 'merged :merge (niwa-propose-publisher--oid (gethash "merge_commit_sha" pr))))
                 (_ (niwa-propose-publisher--stop 'source-pr "The source PR's merge state is unknown.")))))))
-    (cons (niwa-propose-publisher--ref repository branch token) anchor)))
+    (cons (niwa-propose-publisher--read-ref metadata branch token) anchor)))
 
 (defun niwa-propose-source-closure (input)
   "Verify the source PR's closure from held INPUT without reading its checkout."
@@ -229,7 +241,7 @@ SOURCE is the PR number, or nil when there is no source PR."
     (unless (eq 0 (car (niwa-propose-publisher--git
                         directory (list "fetch" "--no-tags" "--no-write-fetch-head"
                                         (niwa-propose-publisher--git-url repository) oid)
-                        repository token)))
+                        repository token (unless token (list (concat "HOME=" directory))))))
       (niwa-propose-publisher--stop 'source-fetch "Could not fetch the verified upstream commit."))))
 
 (defun niwa-propose-publisher--fetch-recorded-start (directory root source)
@@ -375,9 +387,13 @@ With private SOURCE, snapshot its launch-bound Git objects and HEAD."
   (let* ((repository (plist-get metadata :repository))
          (fork (plist-get metadata :fork))
          (agent (plist-get metadata :agent-login))
-         (items (niwa-propose-publisher--get
-                 repository (concat "/pulls?state=all&per_page=100&head="
-                                    (url-hexify-string (concat agent ":" branch))) token)))
+         (items (if token
+                    (niwa-propose-publisher--get
+                     repository (concat "/pulls?state=all&per_page=100&head="
+                                        (url-hexify-string (concat agent ":" branch))) token)
+                  (when-let* ((data (niwa-propose-broker-read repository "branch_pull_request" :branch branch)))
+                    (let ((pr (gethash "pull_request" data)))
+                      (if (eq pr :null) [] (vector pr)))))))
     (unless (and (vectorp items) (<= (length items) 1))
       (niwa-propose-publisher--stop 'forge-pr "GitHub did not identify a unique PR for this fork branch."))
     (when (> (length items) 0)
@@ -481,7 +497,7 @@ Check the held assignment proposal's VERSION when starting its intent."
          (prior (plist-get published :proposal))
          (sequence (or (plist-get prior :sequence) 1))
          (branch (if prior (plist-get prior :branch) stem))
-         (tip (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t))
+         (tip (niwa-propose-publisher--read-ref metadata branch token t))
          (pr (niwa-propose-publisher--pr metadata branch token))
          predecessor)
     (cond
@@ -505,7 +521,7 @@ Check the held assignment proposal's VERSION when starting its intent."
                    "PR #%d is closed; successor proposals require new source entries.")
                  (plist-get pr :number))))
       (setq predecessor pr sequence (1+ sequence) branch (format "%s-%d" stem sequence)
-            tip (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t)
+            tip (niwa-propose-publisher--read-ref metadata branch token t)
             pr (niwa-propose-publisher--pr metadata branch token))
       (when (or tip pr)
         (niwa-propose-publisher--stop 'foreign-branch "The successor branch or PR already exists.")))
@@ -690,7 +706,7 @@ With CLOSED, wait for the forge to confirm source PR closure."
                        '(:repository :fork :agent-id :agent-login))
        (niwa-propose-publisher--stop 'forge-changed "The recorded GitHub account or fork no longer matches."))
      (let ((branch (plist-get proposal :branch)))
-       (cons (niwa-propose-publisher--ref (plist-get metadata :fork) branch token t)
+       (cons (niwa-propose-publisher--read-ref metadata branch token t)
              (niwa-propose-publisher--pr metadata branch token))))))
 
 (defun niwa-propose-publisher--fresh (proposal)
@@ -771,7 +787,123 @@ Return nil after success, or a definite rejection message."
   "Return the completed publication result for PROPOSAL and PR."
   (list :status 'published :url (plist-get pr :url) :pr pr :digest (plist-get proposal :digest)))
 
+(defun niwa-propose-publisher--broker-operation (proposal pending)
+  "Build the exact broker operation for approved PROPOSAL and PENDING step."
+  (let* ((key (plist-get proposal :key))
+         (metadata (plist-get proposal :metadata))
+         (step (plist-get pending :step))
+         (prior (plist-get proposal :expected-pr)))
+    (append
+     (list :schema 1 :kind (symbol-name step)
+           :operation_id (secure-hash 'sha256 (format "%s:%s:%s" (plist-get proposal :digest)
+                                                       step (or (plist-get pending :attempt) 0)))
+           :repository (plist-get metadata :repository)
+           :thread (or (nth 3 key) (concat "session:" (plist-get proposal :branch)))
+           :branch (plist-get proposal :branch) :head (plist-get proposal :commit))
+     (if (eq step 'push)
+         (list :fork (plist-get metadata :fork) :lease (or (plist-get proposal :expected-tip) (make-string 40 ?0)))
+       (append (list :approved (list :title (plist-get proposal :title) :body (plist-get proposal :body)))
+               (if (eq step 'pr_open)
+                   (list :fork (plist-get metadata :fork) :base (plist-get metadata :default-branch))
+                 (list :pull_request (plist-get prior :number)
+                       :previous (list :title (plist-get prior :title) :body (plist-get prior :body)))))))))
+
+(defun niwa-propose-publisher--broker-push (proposal socket nonce id)
+  "Push PROPOSAL to SOCKET with NONCE and operation ID over Git HTTP."
+  (let ((ref (concat "refs/heads/" (plist-get proposal :branch))))
+    (niwa-propose-broker-with-git
+     socket nonce id
+     (lambda (environment)
+       (niwa-propose-publisher--git
+        (plist-get proposal :git-dir)
+        (list "push" "--porcelain" "--no-follow-tags" "--no-verify"
+              (format "--force-with-lease=%s:%s" ref (or (plist-get proposal :expected-tip) ""))
+              "http://niwa.invalid/v1/forge/git" (concat (plist-get proposal :commit) ":" ref))
+        nil nil environment)))))
+
+(defun niwa-propose-publisher--broker-ready (proposal step)
+  "Verify PROPOSAL's anchors and the intended starting state for STEP."
+  (niwa-propose-publisher--fresh proposal)
+  (pcase-let ((`(,tip . ,pr) (niwa-propose-publisher--observe proposal)))
+    (unless (if (eq step 'push)
+                (and (equal tip (plist-get proposal :expected-tip)) (equal pr (plist-get proposal :expected-pr)))
+              (and (equal tip (plist-get proposal :commit))
+                   (equal pr (niwa-propose-publisher--expected-pr proposal))))
+      (niwa-propose-publisher--stop 'foreign-effect "The fork branch or PR changed; nothing was overwritten."))))
+
+(defun niwa-propose-publisher--broker-progress (proposal journal authorize retry)
+  "Advance PROPOSAL in JOURNAL with AUTHORIZE and explicit RETRY after rejection."
+  (let* ((key (plist-get proposal :key))
+         (pending (copy-sequence (plist-get journal :pending)))
+         (step (plist-get pending :step))
+         (phase (plist-get pending :phase))
+         (operation (niwa-propose-publisher--broker-operation proposal pending)))
+    (pcase phase
+      ('unknown (niwa-propose-publisher--stop 'outcome-unknown "Publication outcome unknown; the broker will not repeat the write."))
+      ('rejected
+       (unless retry (niwa-propose-publisher--stop 'forge-rejected "The broker verified that the write did not land."))
+       (when (eq retry 'review) (throw 'niwa-propose-stopped proposal))
+       (setq pending (plist-put pending :attempt (1+ (or (plist-get pending :attempt) 0)))
+             operation (niwa-propose-publisher--broker-operation proposal pending))))
+    (when (and (not (eq phase 'sent)) (eq retry 'review))
+      (throw 'niwa-propose-stopped proposal))
+    (let ((write (memq phase '(intent rejected))))
+      (when write
+        (unless authorize (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+        (niwa-propose-publisher--broker-ready proposal step)
+        (unless (funcall authorize proposal)
+          (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
+        (setq pending (plist-put pending :phase 'sent)
+              journal (niwa-propose-publisher--transition key journal pending)))
+      (let* ((receipt (condition-case nil
+                          (niwa-propose-broker-operation
+                           operation write (lambda (socket nonce id)
+                                             (niwa-propose-publisher--broker-push proposal socket nonce id)))
+                        (error nil)))
+             (outcome (and receipt (gethash "outcome" receipt))))
+        (unless receipt
+          (niwa-propose-publisher--stop 'outcome-unknown "Publication outcome unknown; no broker receipt is available yet."))
+        (let* ((action (cl-loop for field in '(schema operation_id kind repository thread outcome)
+                                append (list field (gethash (symbol-name field) receipt))))
+               (next (plist-put (copy-sequence journal) :outside-actions
+                                (cons action (remove action (plist-get journal :outside-actions))))))
+          (pcase outcome
+            ("done"
+             (if (eq step 'push)
+                 (let ((pr (plist-get proposal :expected-pr)))
+                   (setq next (plist-put next :pending
+                                         (list :proposal proposal :backend 'broker :step (if pr 'pr_update 'pr_open)
+                                               :phase 'intent :observed-push (plist-get proposal :commit))))
+                   (niwa-propose-publisher--broker-progress
+                    proposal (niwa-propose-publisher--save key journal next) authorize retry))
+               (pcase-let ((`(,tip . ,pr) (niwa-propose-publisher--observe proposal)))
+                 (unless (and (equal tip (plist-get proposal :commit))
+                              (niwa-propose-publisher--matches proposal pr))
+                   (niwa-propose-publisher--save key journal next)
+                   (niwa-propose-publisher--stop 'foreign-effect "The broker recorded the write, but the branch or PR changed afterward."))
+                 (niwa-propose-publisher--save key journal
+                                              (plist-put (plist-put next :pending nil) :last
+                                                         (list :proposal proposal :pr pr :complete t)))
+                 (niwa-propose-publisher--published proposal pr))))
+            ("not_done"
+             (niwa-propose-publisher--save key journal
+                                          (plist-put next :pending (plist-put (copy-sequence pending) :phase 'rejected)))
+             (if (eq retry 'review) proposal
+               (niwa-propose-publisher--stop 'forge-rejected "The broker verified that the write did not land.")))
+            ("outcome_unknown"
+             (niwa-propose-publisher--save key journal
+                                          (plist-put next :pending (plist-put (copy-sequence pending) :phase 'unknown)))
+             (niwa-propose-publisher--stop 'outcome-unknown "Publication outcome unknown; the broker will not repeat the write."))))))))
+
 (defun niwa-propose-publisher--progress (proposal journal authorize retry)
+  "Reconcile JOURNAL's PROPOSAL using its recorded publication route."
+  (let ((broker (eq 'broker (plist-get (plist-get journal :pending) :backend))))
+    (unless (eq broker (and (niwa-propose-broker-p) t))
+      (niwa-propose-publisher--stop 'publication-cutover "The pending publication belongs to a different route; resolve or hold it before cutover."))
+    (if broker (niwa-propose-publisher--broker-progress proposal journal authorize retry)
+      (niwa-propose-publisher--legacy-progress proposal journal authorize retry))))
+
+(defun niwa-propose-publisher--legacy-progress (proposal journal authorize retry)
   "Reconcile JOURNAL's PROPOSAL and advance known-safe writes with AUTHORIZE.
 RETRY allows a new attempt after a definite rejection; `review' only observes."
   (let* ((key (plist-get proposal :key))
@@ -859,10 +991,18 @@ With REVIEW, only observe its pending write and return it if safely retryable."
                    (niwa-propose-publisher--stop 'stale "A newer proposal was already published; review again."))
                  (unless (and authorize (funcall authorize proposal))
                    (niwa-propose-publisher--stop 'authority "Publication authority is no longer current."))
-                 (niwa-propose-publisher--fresh proposal)
-                 (niwa-propose-publisher--progress
-                  proposal (niwa-propose-publisher--transition
-                            key journal (list :proposal proposal :step 'push :phase 'intent) version) authorize nil))))
+                 (let* ((broker (niwa-propose-broker-p))
+                        (unchanged-tip (and broker (equal (plist-get proposal :commit) (plist-get proposal :expected-tip))))
+                        (step (if unchanged-tip 'pr_update 'push)))
+                   (when (and (not broker) (plist-get journal :outside-actions))
+                     (niwa-propose-publisher--stop 'publication-cutover "A brokered publication cannot fall back to Emacs."))
+                   (niwa-propose-publisher--fresh proposal)
+                   (niwa-propose-publisher--progress
+                    proposal (niwa-propose-publisher--transition
+                              key journal (list :proposal proposal :step step :phase 'intent
+                                                :backend (and broker 'broker)
+                                                :observed-push (and unchanged-tip (plist-get proposal :commit))) version)
+                    authorize nil)))))
       (remhash key niwa-propose-publisher--active)))
 
 (defun niwa-propose-publish (proposal digest authorize &optional version)
@@ -936,10 +1076,10 @@ Keep the observed fork tip as the lease for a later freshly approved proposal."
           (niwa-propose-publisher--stop 'unconfirmed "A sent write may still take effect; reconcile before discarding."))
         (niwa-propose-publisher--save
          key journal
-         (list :version 1 :pending nil
-               :last (if (plist-get pending :observed-push)
-                         (list :proposal proposal :pr (niwa-propose-publisher--expected-pr proposal))
-                       (plist-get journal :last)))))
+         (plist-put (plist-put (copy-sequence journal) :pending nil)
+                    :last (if (plist-get pending :observed-push)
+                              (list :proposal proposal :pr (niwa-propose-publisher--expected-pr proposal))
+                            (plist-get journal :last)))))
       (list :status 'discarded))))
 
 (defun niwa-propose-publisher--owner-authorized-p (proposal)

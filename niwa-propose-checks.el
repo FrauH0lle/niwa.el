@@ -9,6 +9,7 @@
 (require 'cl-lib)
 (require 'gnutls)
 (require 'mail-utils)
+(require 'niwa-propose-broker)
 (require 'seq)
 (require 'subr-x)
 (require 'url-http)
@@ -205,8 +206,30 @@ AUTHOR-NAME and AUTHOR-EMAIL are the verified host author settings."
               :default-branch branch :agent-login agent :agent-id agent-id
               :author-name author-name :author-email author-email)))))
 
+(defun niwa-propose--verify-broker (repository login name email)
+  "Verify REPOSITORY and LOGIN at the broker for author NAME and EMAIL."
+  (let* ((data (niwa-propose-broker-read repository "check"))
+         (reason (and data (gethash "reason" data)))
+         (agent (and data (gethash "agent_login" data)))
+         (id (and data (gethash "agent_id" data)))
+         (fork (and data (gethash "fork" data)))
+         (base (and data (gethash "default_branch" data))))
+    (unless (and data (eq t (gethash "ok" data))
+                 (niwa-propose--same-name-p login agent) (integerp id) (> id 0)
+                 (niwa-propose--repository-p fork) (stringp base) (not (string-blank-p base)))
+      (niwa-propose--refuse
+       (or (and (stringp reason) (intern-soft reason))
+           (if (and agent (not (niwa-propose--same-name-p login agent)))
+               'wrong-token-owner 'broker-unavailable))
+       "The proposal gateway did not verify the configured agent and repository."
+       "Check the isolated gateway's GitHub credential, repository policy and health."))
+    (list :ok t :message "Propose available" :repository (or (gethash "repository" data) repository)
+          :fork fork :default-branch base :agent-login agent :agent-id id
+          :author-name name :author-email email)))
+
 (defun niwa-propose-with-checked-agent (repository function)
   "Check REPOSITORY and call host FUNCTION with the success plist and token.
+The token is nil on a forge that uses the broker.
 Return a refusal plist without calling FUNCTION if any check fails.
 FUNCTION must not retain the token, include it in its result, or serialize it."
   (let (token)
@@ -228,11 +251,13 @@ FUNCTION must not retain the token, include it in its result, or serialize it."
                             (string-match-p "\\`[^<>@[:space:][:cntrl:]]+@[^<>@[:space:][:cntrl:]]+\\'" email))
                  (niwa-propose--refuse 'author-identity "The owner's commit identity is missing or invalid."
                                        "Set niwa-propose-author-name and niwa-propose-author-email."))
-               (setq token (niwa-propose--credential login))
-               (unless token
-                 (niwa-propose--refuse 'agent-token "No usable classic token was found for the agent."
-                                       "Add the agent token to the configured auth-source entry on the host."))
-               (niwa-propose--verify repository login token (string-trim name) email)))))
+               (if (niwa-propose-broker-p)
+                   (niwa-propose--verify-broker repository login (string-trim name) email)
+                 (setq token (niwa-propose--credential login))
+                 (unless token
+                   (niwa-propose--refuse 'agent-token "No usable classic token was found for the agent."
+                                         "Add the agent token to the configured auth-source entry on the host."))
+                 (niwa-propose--verify repository login token (string-trim name) email))))))
       (if (plist-get result :ok) (funcall function result token) result))))
 
 (defun niwa-propose-check (repository)

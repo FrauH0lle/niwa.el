@@ -245,7 +245,7 @@ func TestForgeHeartbeatAndStartupRefusals(t *testing.T) {
 	}
 	production := c
 	production.TestUpstream = ""
-	assertRefusal(production, false, "forge requires -test-mode")
+	assertRefusal(production, false, "forge test_upstream requires -test-mode")
 	sameDir := c
 	policy := *c.Forge
 	sameDir.Forge = &policy
@@ -257,27 +257,42 @@ func TestForgeHeartbeatAndStartupRefusals(t *testing.T) {
 	assertRefusal(c, true, "mode 0600 or stricter")
 }
 
-func TestForgeRefusesPRUpdateOutsideFakeMode(t *testing.T) {
+type forgeTestTransport func(*http.Request) (*http.Response, error)
+
+func (f forgeTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestForgeProductionPRUpdateReadsBeforeAndAfterPatch(t *testing.T) {
 	body, op := forgeTestOperation(t)
 	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("disabled PR update reached upstream: %s %s", r.Method, r.URL.Path)
-		forgeTestPR(w, op.Previous, op.Head, op.Branch)
+		t.Errorf("production PR update used the test override: %s %s", r.Method, r.URL.Path)
 	})
-	b, _ := startTestBroker(t, c, inbox, forgeClock)
-	// Bypass startup's test-only restriction to exercise the separate PR route gate.
-	f := &forgeBroker{broker: b, pat: b.forge.pat, client: b.forge.client, ledger: b.forge.ledger, receipts: b.forge.receipts}
-	r := httptest.NewRequest(http.MethodPost, forgeRoute, bytes.NewReader(body))
-	r.Header.Set("X-Niwa-Run", fakeNonce)
-	if !f.permits(op) || !f.allows(fakeNonce, op) {
-		t.Fatal("fixture PR update must be authorized")
+	c.TestUpstream, c.Forge.TestUpstream = "", ""
+	b, err := openBroker(c, inbox, false, forgeClock)
+	if err != nil {
+		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	f.ServeHTTP(w, r)
-	if w.Code != 403 || !strings.Contains(w.Body.String(), "forge-enforced write precondition") {
-		t.Fatalf("PR update status %d: %s", w.Code, w.Body)
-	}
-	if _, err := os.Stat(filepath.Join(f.ledger, op.ledgerName())); !os.IsNotExist(err) {
-		t.Fatalf("disabled PR update did not leave the ledger untouched: %v", err)
+	defer b.close()
+	var calls atomic.Int64
+	b.forge.client.Transport = forgeTestTransport(func(r *http.Request) (*http.Response, error) {
+		step := calls.Add(1)
+		wantMethod := http.MethodGet
+		if step == 2 {
+			wantMethod = http.MethodPatch
+		}
+		if r.Method != wantMethod || r.URL.String() != "https://api.github.com/repos/owner/project/pulls/42" {
+			t.Errorf("step %d sent %s %s", step, r.Method, r.URL)
+		}
+		w := httptest.NewRecorder()
+		if step == 1 {
+			forgeTestPR(w, op.Previous, op.Head, op.Branch)
+		} else if step == 3 {
+			forgeTestPR(w, op.Approved, op.Head, op.Branch)
+		}
+		return w.Result(), nil
+	})
+	status, data := forgeTestPost(t, brokerClient(t, c.Forge.Socket), fakeNonce, body)
+	if status != 200 || !bytes.Contains(data, []byte(`"outcome":"done"`)) || calls.Load() != 3 {
+		t.Fatalf("expected before/PATCH/after and done, got HTTP %d: %s", status, data)
 	}
 }
 
@@ -315,6 +330,37 @@ func TestForgeRefusesChangedPRAndRevokedGrantBeforePatch(t *testing.T) {
 				t.Fatalf("expected outcome unknown, got %d: %s", status, data)
 			}
 		})
+	}
+}
+
+func TestForgeHoldsThreadWhenPRChangesAfterPatch(t *testing.T) {
+	body, op := forgeTestOperation(t)
+	var patches atomic.Int64
+	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			patches.Add(1)
+			return
+		}
+		text := op.Previous
+		if patches.Load() != 0 {
+			text.Title = "Intervening edit"
+		}
+		forgeTestPR(w, text, op.Head, op.Branch)
+	})
+	startTestBroker(t, c, inbox, forgeClock)
+	client := brokerClient(t, c.Forge.Socket)
+	for i := 0; i < 2; i++ {
+		status, data := forgeTestPost(t, client, fakeNonce, body)
+		var receipt forgeReceipt
+		if status != 200 || json.Unmarshal(data, &receipt) != nil || receipt.Outcome != forgeUnknown {
+			t.Fatalf("expected an unknown receipt, got HTTP %d: %s", status, data)
+		}
+	}
+	op.ID += "-next"
+	next, _ := json.Marshal(op)
+	status, data := forgeTestPost(t, client, fakeNonce, next)
+	if status != 409 || !bytes.Contains(data, []byte("thread_held")) || patches.Load() != 1 {
+		t.Fatalf("expected thread hold after one PATCH, got HTTP %d: %s", status, data)
 	}
 }
 
