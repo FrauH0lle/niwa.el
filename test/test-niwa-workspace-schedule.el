@@ -573,6 +573,17 @@ sessions, as an Emacs restart would."
 (niwa-deftest niwa-workspace-schedule-restore ()
   ,test
   (test)
+  :doc "a missing index is empty, but a file in its place is an error"
+  (let ((niwa-user-dir (make-temp-file "niwa-user-" t)))
+    (unwind-protect
+        (let ((index (niwa-schedule-workspace-index-directory)))
+          (should-not (file-exists-p index))
+          (should-not (niwa-workspace-schedule-restore))
+          (should-not (file-exists-p index))
+          (write-region "not an index directory" nil index nil 'silent)
+          (should-error (niwa-workspace-schedule-restore) :type 'file-error))
+      (delete-directory niwa-user-dir t)))
+
   :doc "an active schedule fires after a restart and stale index entries are dropped"
   (niwa-workspace-schedule-test--with-workspace
     (let* ((schedule (niwa-workspace-schedule-test--create workspace :when "30m"))

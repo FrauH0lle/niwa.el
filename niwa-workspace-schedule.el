@@ -606,11 +606,14 @@ and a re-read that signals puts the entry back before the error propagates."
 ;;;###autoload
 (defun niwa-workspace-schedule-restore ()
   "Schedule the active workspace schedules of every indexed workspace.
-Run at startup.  Only entries proven stale are removed: malformed ones,
-and those whose workspace is provably gone or whose readable store holds
-no active schedule.  An entry that cannot be read now is kept."
+Run at startup.  A missing index is empty.  Only entries proven stale are
+removed: malformed ones, and those whose workspace is provably gone or whose
+readable store holds no active schedule.  An entry that cannot be read now
+is kept."
   (let ((inhibit-interaction t))
-    (dolist (file (directory-files (niwa-schedule-workspace-index-directory) t "\\.eld\\'"))
+    (dolist (file (condition-case nil
+                      (directory-files (niwa-schedule-workspace-index-directory) t "\\.eld\\'")
+                    (file-missing nil)))
       (let (root)
         (condition-case err
             (progn
