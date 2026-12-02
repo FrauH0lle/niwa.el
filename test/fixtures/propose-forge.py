@@ -101,7 +101,8 @@ class Forge(BaseHTTPRequestHandler):
             with (root / "writes").open("a") as log:
                 log.write(f"{self.command} {path}\n")
         if self.command == "GET" and path == "/user":
-            return self.respond(200, {"login": account, "id": account_id})
+            login = state.get("owner_login", "owner") if account == "owner" else account
+            return self.respond(200, {"login": login, "id": account_id})
         if self.command == "GET" and path == "/repos/owner/project":
             return self.respond(200, {
                 "id": 1, "full_name": "owner/project", "private": False,
@@ -146,8 +147,10 @@ class Forge(BaseHTTPRequestHandler):
                         pr["head"]["sha"] = sha("fork", f"refs/heads/{pr['head']['ref']}")
                     return self.respond(200, pr)
         if self.command == "GET" and path == "/repos/owner/project/pulls":
-            branch = parse_qs(parsed.query).get("head", [""])[0].removeprefix(f"{account}:")
-            results = [pr for pr in prs if pr["head"]["ref"] == branch and pr["user"]["id"] == account_id]
+            # Like GitHub, filter by the head repository's owner, not by the caller.
+            owner, _, branch = parse_qs(parsed.query).get("head", [""])[0].partition(":")
+            results = [pr for pr in prs if pr["head"]["ref"] == branch
+                       and pr["head"]["repo"]["full_name"].split("/")[0] == owner]
             for pr in results:
                 if pr["state"] == "open":
                     pr["head"]["sha"] = sha("fork" if account == "agent" else "upstream", f"refs/heads/{branch}")

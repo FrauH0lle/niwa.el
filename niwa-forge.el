@@ -406,11 +406,12 @@ Authenticate with TOKEN and check the response against METADATA.
 Use REQUEST for direct HTTP and BROKER-READ for broker evidence."
   (let* ((repository (plist-get metadata :repository))
          (fork (plist-get metadata :destination))
-         (agent (plist-get metadata :account))
          (items (if token
+                    ;; GitHub filters `head' by the head repository's owner, an organization for owner work.
                     (niwa-forge--github-get
                      repository (concat "/pulls?state=all&per_page=100&head="
-                                        (url-hexify-string (concat agent ":" branch))) token request)
+                                        (url-hexify-string (concat (car (split-string fork "/")) ":" branch)))
+                     token request)
                   (when-let* ((data (funcall broker-read repository "branch_pull_request" :branch branch)))
                     (let ((pr (gethash "pull_request" data)))
                       (if (eq pr :null) [] (vector pr)))))))

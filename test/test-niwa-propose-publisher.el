@@ -427,6 +427,19 @@
       (should (eq (plist-get (niwa-propose-reconcile (plist-get input :key) #'always) :reason) 'forge-rejected))
       (should-not (file-exists-p (file-name-concat root "writes"))))))
 
+(ert-deftest niwa-propose-publisher-owner-finds-its-pr-in-an-organization-upstream ()
+  (niwa-propose-publisher-test--with-forge
+    (let ((niwa-forge-instances '(("github" :owner-credential (:user "alice")))))
+      (write-region "machine api.github.com port https login alice password github_pat_owner\n"
+                    nil auth-file t 'silent)
+      (niwa-propose-publisher-test--write state "{\"owner_login\":\"alice\"}")
+      (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
+      (let ((result (niwa-propose-publisher-test--publish
+                     (niwa-propose-build (plist-put input :allow-owner t)))))
+        (should (equal "https://github.com/owner/project/pull/1" (plist-get result :url)))
+        (should (equal "POST /repos/owner/project/pulls\n"
+                       (niwa-propose-publisher-test--read (file-name-concat root "writes"))))))))
+
 (ert-deftest niwa-propose-publisher-rejects-credential-change-after-review ()
   (niwa-propose-publisher-test--with-forge
     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
