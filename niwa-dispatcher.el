@@ -1338,8 +1338,10 @@ DATE is UTC YYYY-MM-DD or unknown.  STATUS is an optional safe summary."
   (setq niwa-dispatcher--started t)
   (cancel-function-timers #'niwa-dispatcher-scan)
   (cancel-function-timers #'niwa-propose-reconcile-startup)
-  (when (let ((github (niwa-forge-instance "github")))
-          (or (plist-get github :agent-login) (plist-get github :owner-credential)))
+  (when (seq-some (lambda (name)
+                    (let ((instance (niwa-forge-instance name)))
+                      (or (plist-get instance :agent-login) (plist-get instance :owner-credential))))
+                  (cons "github" (mapcar #'car (default-value 'niwa-forge-instances))))
     (run-with-idle-timer 0 nil #'niwa-propose-reconcile-startup))
   (if niwa-dispatcher-inbox-directory
       (progn (run-at-time 30 30 #'niwa-dispatcher-scan)
