@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "8cfc97de6bb21bd88825e6b96d77300c356233281183ef939faa9abfb337cf44",
+  "source": "lab",
+  "repo": "group/nested/project",
+  "published_at": "2026-12-01T00:00:00.000000005Z",
+  "thread": "lab:group/nested/project/merge_requests/7",
+  "kinds": [
+    "pr_closed"
+  ],
+  "url": "https://lab.example.test/gitlab/group/nested/project/-/merge_requests/7",
+  "author": {
+    "id": 42,
+    "login": "dependency-bot",
+    "type": "",
+    "association": "",
+    "edited": false
+  },
+  "mentions": [],
+  "mentions_truncated": false,
+  "snapshot": {
+    "title": "Bump dependency",
+    "body": "Changelog",
+    "state": "merged",
+    "head_sha": "0123456789abcdef0123456789abcdef01234567",
+    "base_ref": "release/1",
+    "ci_conclusion": "skipped",
+    "behind": true,
+    "merge_base": "9876543210abcdef9876543210abcdef98765432",
+    "merge_base_ci": "failure"
+  },
+  "context": {
+    "behind_by": 13
+  }
+}

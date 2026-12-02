@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,11 +26,12 @@ type sourceIdentity struct {
 
 type sourceConfig struct {
 	sourceIdentity
-	Name         string   `json:"name"`
-	CABundle     string   `json:"ca_bundle"`
-	TokenFile    string   `json:"token_file"`
-	Repositories []string `json:"repositories"`
-	client       *http.Client
+	Name                 string             `json:"name"`
+	CABundle             string             `json:"ca_bundle"`
+	TokenFile            string             `json:"token_file"`
+	Repositories         []string           `json:"repositories"`
+	ChangeRequestAuthors map[string][]int64 `json:"change_request_authors,omitempty"`
+	client               *http.Client
 }
 
 var sourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
@@ -128,6 +130,18 @@ func (c *sourceConfig) validate() error {
 			return errors.New("repositories must be distinct paths valid for the source kind")
 		}
 		seen[key] = true
+	}
+	for repo, ids := range c.ChangeRequestAuthors {
+		if c.Kind != "gitlab" || !slices.Contains(c.Repositories, repo) {
+			return errors.New("change_request_authors must name a configured GitLab repository")
+		}
+		idsSeen := make(map[int64]bool)
+		for _, id := range ids {
+			if id <= 0 || idsSeen[id] {
+				return errors.New("change_request_authors requires distinct positive user IDs")
+			}
+			idsSeen[id] = true
+		}
 	}
 	var err error
 	c.client, err = sourceHTTPClient(c.CABundle)

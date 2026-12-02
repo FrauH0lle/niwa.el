@@ -135,10 +135,10 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 		return nil, errors.New("cannot resolve inbox path")
 	}
 	g := &gateway{
-		inbox: inbox, interval: interval, now: now,
+		inbox: inbox, configuredInbox: c.Inbox, interval: interval, now: now,
 		heartbeat: heartbeat{
 			Version: "0.1.0", SupportedSchemas: []int{schema}, StartedAt: now().UTC(),
-			PollInterval: interval.String(), Sources: make(map[string]sourceIdentity), Repositories: make(map[string]repoStatus),
+			PollInterval: interval.String(), Sources: make(map[string]sourceStatus), Repositories: make(map[string]repoStatus),
 		},
 	}
 	var tokens []string
@@ -156,6 +156,8 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 			gh := newGitHub(token, now)
 			gh.http = cfg.client
 			poller = gh
+		} else if !testMode && cfg.Kind == "gitlab" {
+			poller = newGitLab(cfg, token, len(g.credentials)-1, now)
 		}
 		if poller != nil {
 			if poller.Name() != cfg.Name {
@@ -163,7 +165,7 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 			}
 			g.sources = append(g.sources, pollInstance{cfg, poller})
 		}
-		g.heartbeat.Sources[cfg.Name] = cfg.sourceIdentity
+		g.heartbeat.Sources[cfg.Name] = sourceStatus{sourceIdentity: cfg.sourceIdentity}
 		for _, repo := range cfg.Repositories {
 			status := repoStatus{}
 			if poller == nil && !testMode {

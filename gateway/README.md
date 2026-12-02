@@ -48,8 +48,19 @@ A `gitlab` source takes an HTTPS `base_url` such as
 `https://git.example.org:8443/gitlab` and full project paths such as
 `group/subgroup/project`. Names are unique and match `[a-z0-9][a-z0-9.-]*`.
 If omitted for GitLab, the name defaults to the lowercased hostname without
-the port. Use distinct names for distinct installations. GitLab sources are
-validated and advertised in the heartbeat; they do not poll yet.
+the port. Use distinct names for distinct installations. Configure MR intake
+in the GitLab source, keyed by the exact project path in `repositories`:
+
+```json
+"change_request_authors": {"group/subgroup/project": [42, 137]}
+```
+
+Only those numeric user IDs qualify; an omitted or empty list publishes no
+MRs. Intake is not authorization. The gateway checks the full open list
+each cycle and requires a detail read that says `closed` or `merged` before
+publishing `pr_closed`. It reports the head pipeline, failed jobs, behind
+count and merge-base pipeline; missing CI evidence is `unknown`. A pending
+pipeline or a change only to the raw behind count doesn't trigger an entry.
 
 An optional `ca_bundle` is an absolute path to PEM certificates. The file
 must be owned by root or the gateway user and must not be writable by group
@@ -58,6 +69,13 @@ source. Hostname checks stay enabled and polling does not follow redirects.
 
 There is one polling token per instance. A GitLab project access token
 covers one project; do not list other projects for a source using one.
+GitLab polling requires 18.11 or later and a token that can report its own
+scopes, with `read_api` and optionally `read_repository` only. Do not add
+broader scopes to make introspection succeed. The gateway checks the
+version at startup and the token at startup, on replacement and daily.
+The instance record in `gateway.json` reports `version_status` and
+`credential` (`status`, numeric `id` when known, and `expires_at` as a UTC
+date or `unknown`). A refusal does not disable other instances.
 Use a fine-grained GitHub PAT scoped to the configured repositories with
 **Pull requests**, **Issues**, **Actions**, and **Contents** set to **read**.
 Keep it outside the inbox in

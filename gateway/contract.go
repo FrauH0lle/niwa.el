@@ -59,11 +59,15 @@ type Snapshot struct {
 	Parent       string   `json:"parent,omitempty"`
 	Truncated    []string `json:"truncated,omitempty"`
 	finalChecks  map[string]string
+	hashCI       *[2]string
 }
 
 func (s Snapshot) changeHash() string {
 	// Raw poll context and job labels do not independently trigger an entry.
 	ci, base := s.CIConclusion, s.MergeBaseCI
+	if s.hashCI != nil {
+		ci, base = s.hashCI[0], s.hashCI[1]
+	}
 	if ci == "unknown" {
 		ci = ""
 	}
@@ -178,12 +182,25 @@ type repoStatus struct {
 }
 
 type heartbeat struct {
-	Version          string                    `json:"version"`
-	SupportedSchemas []int                     `json:"supported_schemas"`
-	StartedAt        time.Time                 `json:"started_at"`
-	PollInterval     string                    `json:"poll_interval"`
-	CommittedThrough *time.Time                `json:"committed_through"`
-	Sources          map[string]sourceIdentity `json:"sources"`
-	Repositories     map[string]repoStatus     `json:"repositories"`
-	Broker           *brokerHeartbeat          `json:"broker,omitempty"`
+	Version          string                  `json:"version"`
+	SupportedSchemas []int                   `json:"supported_schemas"`
+	StartedAt        time.Time               `json:"started_at"`
+	PollInterval     string                  `json:"poll_interval"`
+	CommittedThrough *time.Time              `json:"committed_through"`
+	Sources          map[string]sourceStatus `json:"sources"`
+	Repositories     map[string]repoStatus   `json:"repositories"`
+	Broker           *brokerHeartbeat        `json:"broker,omitempty"`
+}
+
+type sourceStatus struct {
+	sourceIdentity
+	Version       string                `json:"version,omitempty"`
+	VersionStatus string                `json:"version_status,omitempty"`
+	Credential    *pollCredentialStatus `json:"credential,omitempty"`
+}
+
+type pollCredentialStatus struct {
+	Status    string `json:"status"`
+	ID        int64  `json:"id,omitempty"`
+	ExpiresAt string `json:"expires_at"`
 }

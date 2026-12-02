@@ -205,7 +205,7 @@ func TestGitHubRestartsFromPreSourceSeamState(t *testing.T) {
 	if err := readState(filepath.Join(inbox, "gateway.json"), &status); err != nil {
 		t.Fatal(err)
 	}
-	if status.Sources["sibling"] != (sourceIdentity{"gitlab", "https://git.example.test:8443/gitlab"}) ||
+	if status.Sources["sibling"].sourceIdentity != (sourceIdentity{"gitlab", "https://git.example.test:8443/gitlab"}) ||
 		len(status.Repositories) != 2 || status.Repositories["github:"+testRepo].LastSuccess == nil ||
 		status.Repositories["sibling:"+testRepo].LastSuccess == nil {
 		t.Fatal("heartbeat did not report both instances independently")

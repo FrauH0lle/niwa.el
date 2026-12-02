@@ -40,13 +40,14 @@ type pollInstance struct {
 }
 
 type gateway struct {
-	inbox       string
-	interval    time.Duration
-	sources     []pollInstance
-	now         func() time.Time
-	credentials [][]byte
-	heartbeat   heartbeat
-	broker      *broker
+	inbox           string
+	configuredInbox string
+	interval        time.Duration
+	sources         []pollInstance
+	now             func() time.Time
+	credentials     [][]byte
+	heartbeat       heartbeat
+	broker          *broker
 }
 
 type objectVersion struct {
@@ -184,6 +185,11 @@ func (g *gateway) cycle(ctx context.Context) error {
 }
 
 func (g *gateway) scan(ctx context.Context, l *ledger) error {
+	for _, instance := range g.sources {
+		if s, ok := instance.source.(*gitlabSource); ok {
+			s.refreshCredential(g, instance.config.TokenFile)
+		}
+	}
 	checkpoints := make(map[string]*string)
 	if err := readState(g.statePath("checkpoints.json"), &checkpoints); err != nil && !errors.Is(err, os.ErrNotExist) || checkpoints == nil {
 		return errors.New("cannot read scan checkpoints")
@@ -202,6 +208,9 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 	for _, instance := range g.sources {
 		if err := g.scanInstance(ctx, l, checkpoints, instance); err != nil {
 			return err
+		}
+		if s, ok := instance.source.(*gitlabSource); ok {
+			g.heartbeat.Sources[instance.config.Name] = s.status
 		}
 	}
 	return nil
