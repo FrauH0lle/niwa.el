@@ -637,8 +637,10 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
 
 (niwa-deftest niwa-collaboration-lobby--handle-delete
   (:doc "deletes an owner's session, closing a live one, and relists it")
-  (let* ((guests (make-hash-table :test #'eql))
-         (lobby (list :transport 'transport :guests guests :workspace 'ws))
+  (let* ((niwa-dispatcher-lobby-snapshot '(:gateway (:state "ok")))
+         (guests (make-hash-table :test #'eql))
+         (lobby (list :transport 'transport :guests guests :workspace 'ws
+                      :directory default-directory))
          (live (generate-new-buffer " *lobby-delete-live*"))
          (in-use nil)
          (busy nil)
@@ -726,8 +728,10 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
 
 (niwa-deftest niwa-collaboration-lobby--on-frame
   (:doc "admits guests, routes lobby frames, and contains failures")
-  (let* ((niwa-collaboration-lobby--lobbies (make-hash-table :test #'equal))
+  (let* ((niwa-dispatcher-lobby-snapshot '(:gateway (:state "ok")))
+         (niwa-collaboration-lobby--lobbies (make-hash-table :test #'equal))
          (lobby (list :transport 'transport
+                      :directory "/root/"
                       :guests (make-hash-table :test #'eql)
                       :write-token (make-string 16 ?w)
                       :owner-token (make-string 16 ?o)))
