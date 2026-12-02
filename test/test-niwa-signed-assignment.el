@@ -302,7 +302,9 @@
                                               :key (lambda (receipt) (gethash "outcome" receipt)))))
                  (process-send-string process "writes\n")
                  (should (= 2 (niwa-signed-assignment-test--read process))))))
-         (delete-directory root t))))))
+         (delete-directory root t)
+         ;; The removed schedule store must also disappear from the live scheduler.
+         (when workspace (niwa-workspace-schedule--refresh workspace)))))))
 
 (niwa-deftest niwa-signed-assignment-gitlab-card
   (:doc "a GitLab card signs its instance binding after the gateway checks the apply token"
