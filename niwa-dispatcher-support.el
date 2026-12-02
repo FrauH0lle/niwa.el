@@ -25,6 +25,8 @@
 ;; `niwa-dispatcher'
 (declare-function niwa-dispatcher--commit-record "niwa-dispatcher" (thread function allow-delete &optional lock))
 (declare-function niwa-dispatcher-directory "niwa-dispatcher" ())
+(declare-function niwa-dispatcher-forge-binding-problem "niwa-dispatcher" (source binding &optional gateway))
+(autoload 'niwa-dispatcher-forge-binding-problem "niwa-dispatcher")
 (declare-function niwa-dispatcher-read-record "niwa-dispatcher" (thread))
 (defvar niwa-dispatcher-backend)
 
@@ -144,7 +146,9 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
 
 (defun niwa-dispatcher--proposal-readiness (event)
   "Return the verified agent identity or an :unavailable reason for EVENT."
-  (if (not (eq t (default-value 'niwa-dispatcher-dedicated-execution-host)))
+  (if (not (equal (plist-get event :source) "github"))
+      '(:unavailable "GitLab proposal checks are not yet available.")
+    (if (not (eq t (default-value 'niwa-dispatcher-dedicated-execution-host)))
       '(:unavailable "Propose requires a dedicated execution target; run this assignment on a dedicated Niwa host.")
     (require 'niwa-propose-checks)
     (let ((inhibit-interaction t) agent)
@@ -162,7 +166,7 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
                 (throw 'unavailable
                        '(:unavailable "The proposal agent changed during verification; retry with one configured bot account.")))
               (setq agent identity))))
-        agent))))
+        agent)))))
 
 (defun niwa-dispatcher-require-assignment-support (workdir schedule &optional prefer-propose)
   "Refuse unsupported event SCHEDULE in WORKDIR without prompting.
@@ -174,6 +178,10 @@ non-nil.  A failed propose mandate signals; a failed preference does not."
     (unless (niwa-web-guard-available-p)
       (user-error "Event guarded web access needs a working public-address connection guard; install Python 3 and the Niwa helper on the Emacs host")))
   (when (and (plist-get schedule :event) (eq (plist-get schedule :status) 'active))
+    (when-let* ((reason (niwa-dispatcher-forge-binding-problem
+                         (plist-get (plist-get schedule :event) :source)
+                         (niwa-workspace-schedule-event-binding schedule))))
+      (user-error "%s" reason))
     (when (plist-get schedule :signed-mandate)
       (niwa-signed-assignment-check schedule))
     (require 'niwa-models)
@@ -308,7 +316,8 @@ Stale, paused and expired schedules do not launch or create a notice."
                                    nil)
                           (user-error (error-message-string err)))))
           (progn (niwa-dispatcher--pause-unsupported workspace thread schedule reason) nil)
-        (and (or (not expiry) (< (niwa-schedule-now) expiry))
+        (and (equal (plist-get (plist-get schedule :event) :source) "github")
+             (or (not expiry) (< (niwa-schedule-now) expiry))
              (equal schedule (niwa-workspace-schedule-get workspace id)))))))
 
 (provide 'niwa-dispatcher-support)

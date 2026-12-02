@@ -67,7 +67,10 @@ Only the gateway verifies the signature; this validates the scope locally."
       (user-error "The gateway's signed mandate does not match this assignment"))
     (unless (equal (car (niwa-signed-assignment-binding raw))
                    (plist-get (plist-get schedule :event) :source))
-      (user-error "The signed mandate belongs to a different forge instance"))))
+      (user-error "The signed mandate belongs to a different forge instance"))
+    (when-let* ((reason (niwa-dispatcher-forge-binding-problem
+                         "github" (niwa-workspace-schedule-event-binding schedule))))
+      (user-error "%s" reason))))
 
 (defun niwa-signed-assignment--install (workspace schedule selector ceiling raw)
   "Attach RAW signed SELECTOR and CEILING to unchanged SCHEDULE in WORKSPACE."
@@ -100,7 +103,7 @@ Only the gateway verifies the signature; this validates the scope locally."
           (lambda (sender)
             (let* ((id (pcase sender
                          ("dependabot" niwa-dispatcher--github-dependabot-id)
-                         ("owner" (cdr (assoc "github" niwa-workspace-schedule-owner-author-ids)))
+                         ("owner" (cdr (assoc "github" (default-value 'niwa-workspace-schedule-owner-author-ids))))
                          (_ sender)))
                    (number (and (niwa-workspace-schedule--event-id-p id)
                                 (string-to-number id))))
@@ -129,6 +132,9 @@ STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
       (user-error "Select a current active event assignment that has not been signed"))
     (unless (equal (plist-get event :source) (car niwa-forge-github-binding))
       (user-error "Apply/operate on GitLab arrives with ticket 10"))
+    (when-let* ((reason (niwa-dispatcher-forge-binding-problem
+                         "github" (niwa-workspace-schedule-event-binding schedule))))
+      (user-error "%s" reason))
     (unless (and expiry (> expiry (niwa-schedule-now)))
       (user-error "Set a future expiry on this assignment before asking an owner device to sign"))
     (unless (and ceiling (seq-contains-p (plist-get event :repositories) repo)

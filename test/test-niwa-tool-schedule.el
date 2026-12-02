@@ -598,13 +598,13 @@ presets are registered.  `workspace' is the session's workspace."
           (base '(:source "github" :repositories ["octo/project"] :kinds ["pr_opened"]
                           :senders ["dependabot"]))
           (create "(Schedule :action \"create\" :target \"workspace\" :name \"Event\" :note \"Report.\" :event '%S)"))
-      (dolist (case '((:source "elsewhere" "event source")
+      (dolist (case '((:source "elsewhere" "forge instance")
                       (:repositories [] "repositories")
                       (:kinds ["pr_closed"] "Unknown event kind")
                       (:kinds ["comment"] "required for conversation comments")
-                      (:senders ["some-login"] "stable GitHub author IDs")
+                      (:senders ["some-login"] "stable author IDs")
                       (:senders ["owner"] "niwa-workspace-schedule-owner-author-ids")
-                      (:ceiling "apply" "event.ceiling")))
+                      (:ceiling "apply" "Emacs approval stops at propose")))
         (pcase-let* ((`(,field ,value ,reason) case)
                      (result (niwa-tool-schedule-test--call
                               (format create (plist-put (copy-sequence base) field value)))))
@@ -613,6 +613,29 @@ presets are registered.  `workspace' is the session's workspace."
             (should (string-search reason (plist-get result :result))))))
       (should-not niwa-pq-test--driven)
       (should-not (niwa-workspace-schedule-list workspace))))
+
+  :doc "a GitLab card names the bot and accepts exact group mentions, but not GitHub-only authority"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (require 'niwa-dispatcher)
+    (let* ((niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example/gitlab")))
+           (niwa-dispatcher--source-users (make-hash-table :test #'equal))
+           (binding '("lab" "gitlab" "https://lab.example/gitlab"))
+           (command (concat "(Schedule :action \"create\" :target \"workspace\" :name \"GitLab\""
+                            " :note \"Report.\" :event '(:source \"lab\" :repositories [\"team/nested/project\"]"
+                            " :kinds [\"comment\"] :handle \"@team/agents\" :senders [%S] :ceiling %S))")))
+      (puthash (cons binding "42") "renovate-bot" niwa-dispatcher--source-users)
+      (dolist (case '(("dependabot" "report" "numeric user ID")
+                      ("42" "apply" "Apply/operate on GitLab arrives with ticket 10")
+                      ("42" "operate" "Apply/operate on GitLab arrives with ticket 10")))
+        (let ((result (niwa-tool-schedule-test--call (format command (nth 0 case) (nth 1 case)))))
+          (should (eq (plist-get result :status) 'error))
+          (should (string-search (nth 2 case) (plist-get result :result)))))
+      (should-not niwa-pq-test--driven)
+      (should-not (eq (plist-get (niwa-tool-schedule-test--call (format command "42" "report")) :status) 'error))
+      (let ((entry (car (niwa-workspace-schedule-list workspace))))
+        (should (equal (plist-get entry :event-binding) binding))
+        (should (equal (plist-get (plist-get entry :event) :handle) "@team/agents")))
+      (should (string-search "42 (renovate-bot)" (prin1-to-string niwa-pq-test--driven)))))
 
   :doc "the owner alone approves the visible guarded-web mandate even with automatic review on"
   (let ((niwa-permission-reviewer 'auto))
@@ -674,7 +697,7 @@ presets are registered.  `workspace' is the session's workspace."
     (dolist (ceiling '("apply" "operate"))
       (let ((result (niwa-tool-schedule-test--create-event nil nil nil ceiling)))
         (should (eq 'error (plist-get result :status)))
-        (should (string-search "expected one of [\"report\", \"propose\"]" (plist-get result :result))))
+        (should (string-search "Emacs approval stops at propose" (plist-get result :result))))
       (let ((err (should-error
                   (niwa-workspace-schedule-check-event-approval (list :event (list :ceiling ceiling)))
                   :type 'user-error)))

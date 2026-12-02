@@ -504,19 +504,26 @@
     function renderGateway(gateway) {
       const label = {up: 'up', down: 'down', missing: 'missing',
         unsupported: 'unsupported schema', unreadable: 'unreadable heartbeat'}[gateway?.state];
-      gatewayStatus.hidden = !label;
+      const credentials = gateway?.credentials || [];
+      gatewayStatus.hidden = !label && !credentials.length;
       gatewayStatus.replaceChildren();
-      if (!label) return;
-      const poll = scheduleTime(gateway.lastPoll, hostTimeFormat);
-      const rejected = Number.isInteger(gateway.rejected) ? `${gateway.rejected} rejected` : 'Rejected count unavailable';
-      gatewayStatus.append(el('div', 'lobby-meta',
-        [`Gateway: ${label}`, poll && `Last poll: ${poll}`, rejected].filter(Boolean).join(' · ')));
-      for (const repo of gateway.repositories || []) {
+      if (label) {
+        const poll = scheduleTime(gateway.lastPoll, hostTimeFormat);
+        const rejected = Number.isInteger(gateway.rejected) ? `${gateway.rejected} rejected` : 'Rejected count unavailable';
+        gatewayStatus.append(el('div', 'lobby-meta',
+          [`Gateway: ${label}`, poll && `Last poll: ${poll}`, rejected].filter(Boolean).join(' · ')));
+      }
+      for (const repo of gateway?.repositories || []) {
         const success = scheduleTime(repo.lastSuccess, hostTimeFormat);
         gatewayStatus.append(el('div', 'lobby-meta', [repo.repo,
           success && `Last success: ${success}`, repo.lastError && `Last error: ${repo.lastError}`,
           Number.isInteger(repo.rateRemaining) && `${repo.rateRemaining} requests remaining`,
         ].filter(Boolean).join(' · ')));
+      }
+      for (const credential of credentials) {
+        gatewayStatus.append(el('div', 'lobby-meta',
+          [`${credential.instance}: ${credential.role} credential`,
+            `Expiry: ${credential.expiresAt}`, credential.status].filter(Boolean).join(' · ')));
       }
     }
 

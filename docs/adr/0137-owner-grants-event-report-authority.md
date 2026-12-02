@@ -12,10 +12,14 @@ card. As with [timed workspace schedules](0135-wake-sessions-through-schedules.m
 granting standing authority is a separate decision from executing an invocation.
 
 The gateway publishes evidence. The dispatcher checks the stored mandate against
-source, repository, event kind and stable author ID; comments must also meet the
+forge instance, repository, event kind and stable author ID; comments must also meet the
 mention and edit checks to trigger. The first request separates the approved
 prompt and code-computed event facts from the untrusted snapshots in `EVENT`
 mail. Being delivered as background mail does not make source prose trusted.
+
+Approving an assignment binds the instance name, kind and HTTPS base URL.
+An endpoint change pauses the old approval; it does not move its authority or
+queued work. Legacy approvals are limited to the built-in GitHub.com instance.
 
 ## Rationale
 

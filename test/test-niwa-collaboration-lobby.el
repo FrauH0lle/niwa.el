@@ -2728,6 +2728,27 @@ The list of stopped transports is bound to `stopped'."
           (insert "{\"supported_schemas\":[2]}"))
         (poll "unsupported")))))
 
+(niwa-deftest niwa-collaboration-lobby/forge-credentials
+  (:doc "Only owners receive credential status, including on hosts without a dispatcher")
+  (niwa-collaboration-lobby-test--with-relay
+    (let ((niwa-dispatcher-inbox-directory nil)
+          (niwa-dispatcher-lobby-snapshot nil)
+          (niwa-dispatcher--expiry-reports nil)
+          (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example/gitlab"))))
+      (hello 1 "writer" 'full)
+      (hello 2 "owner" 'owner)
+      (setq replies nil recipients nil)
+      (niwa-dispatcher-report-forge-expiry '("lab" "gitlab" "https://lab.example/gitlab")
+                                           "reader" 42 "2029-01-15")
+      (should (equal '(2) recipients))
+      (let* ((gateway (plist-get (car replies) :gateway))
+             (credential (aref (plist-get gateway :credentials) 0)))
+        (should (equal "2029-01-15" (plist-get credential :expiresAt))))
+      (should-not (niwa-notice-store-list))
+      (setq replies nil)
+      (send 1 '(:t "lobby-refresh"))
+      (should-not (seq-some (lambda (frame) (plist-member frame :gateway)) replies)))))
+
 (niwa-deftest niwa-collaboration-lobby/thread-counts
   (:doc "event assignments count threads in disjoint buckets in their own workspace")
   (niwa-collaboration-lobby-test--with-relay

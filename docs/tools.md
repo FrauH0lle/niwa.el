@@ -1849,7 +1849,20 @@ before forwarding each request.
 
 ### Event assignments
 
-For a GitHub event assignment, supply `event` instead of `when`. Its ceiling
+For a forge event assignment, supply `event` instead of `when`. The event's
+`source` is a host-configured `niwa-forge-instances` name (`github` is built in),
+and the repositories and numeric sender IDs belong to that instance. GitLab
+uses full project paths and accepts group handles such as `@team/agents`.
+On GitLab add the bot's numeric ID rather than `dependabot`. GitLab events
+can be queued; the GitLab checkout and proposal path are not yet available,
+and GitLab does not offer apply or operate.
+
+Each approval is tied to the instance name, kind and canonical HTTPS URL.
+A missing or changed binding, including a conflicting gateway heartbeat,
+pauses the assignment with a notice. Approve it again rather than resuming
+it against a new endpoint. Existing GitHub approvals bind to GitHub.com.
+
+On GitHub the ceiling
 is `report` or `propose`; see
 [assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
 Without a verified bot account and a dedicated execution host, a new assignment

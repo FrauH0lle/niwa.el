@@ -1009,9 +1009,10 @@ Keep the observed fork tip as the lease for a later freshly approved proposal."
 
 (defun niwa-propose-publisher--owner-authorized-p (proposal)
   "Check that PROPOSAL's reviewed upstream remains the owner workspace setting."
-  (niwa-forge-same-name-p niwa-forge-default-kind
-   (niwa-propose-workspace-repository (nth 1 (plist-get proposal :key)))
-   (plist-get (plist-get proposal :metadata) :repository)))
+  (let ((target (niwa-propose-workspace-repository (nth 1 (plist-get proposal :key)))))
+    (and (equal (car target) "github")
+         (niwa-forge-same-name-p niwa-forge-default-kind (cdr target)
+                                 (plist-get (plist-get proposal :metadata) :repository)))))
 
 (defvar niwa-propose-recovery-functions nil
   "Functions called after startup reconciliation with work KEY and result.

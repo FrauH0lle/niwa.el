@@ -133,9 +133,12 @@ retry or discard an already journaled owner proposal."
          (body (plist-get args :body)))
     (unless (and root checkout (not (file-remote-p root)) (not (file-remote-p checkout)))
       (user-error "Propose needs a local workspace and session checkout"))
-    (let ((repository (niwa-propose-workspace-repository root)))
-      (unless repository
+    (let* ((target (niwa-propose-workspace-repository root))
+           (repository (cdr target)))
+      (unless target
         (user-error "Set this workspace's forge upstream in niwa-propose-workspace-repositories"))
+      (unless (equal (car target) "github")
+        (user-error "GitLab proposals are not yet available"))
       (when (and (niwa-session-source-text-p session) (not source))
         (user-error "This source session has no recorded proposal checkout; start a new session from the suggestion"))
       (when source

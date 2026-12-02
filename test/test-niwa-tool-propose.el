@@ -84,7 +84,7 @@
 
 (ert-deftest niwa-tool-propose-without-bot-publishes-only-owner-work ()
   (niwa-propose-publisher-test--with-forge
-    (let* ((niwa-propose-bot-account nil)
+    (let* ((niwa-forge-instances '(("github" :owner-credential (:user "owner"))))
            (workspace (niwa-workspace--create :root checkout))
            (session (niwa-session-create "proposal" workspace checkout "abc")))
       (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
@@ -115,7 +115,7 @@
         (niwa-pq-test--with-session-view session view
           (funcall (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose")))
                    (lambda (value) (setq answer value)) "Fix result" "Review this.")
-          (should (string-search "Set niwa-propose-bot-account" answer))
+          (should (string-search "Set :agent-login for github" answer))
           (should-not (niwa-pq-test--cards view))))
       (should (equal "POST /repos/owner/project/pulls\n"
                      (niwa-propose-publisher-test--read (file-name-concat root "writes")))))))
@@ -138,7 +138,7 @@
                 (pcase change
                   ('head (niwa-propose-publisher-test--commit private "New work" "result" "unseen\n"))
                   ('title (aset title 0 ?X))
-                  ('destination (setq niwa-propose-workspace-repositories (list (cons checkout "elsewhere/project")))))
+                  ('destination (setq niwa-propose-workspace-repositories (list (cons checkout '("github" . "elsewhere/project"))))))
                 (niwa-pq-test--press card (if (eq change 'deny) "d" "RET"))
                 (niwa-test--await 5 (format "Refusal did not answer for %s" change) answer)
                 (should (string-prefix-p "Error:" answer))))))

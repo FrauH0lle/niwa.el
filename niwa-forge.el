@@ -23,11 +23,86 @@
 (defvar url-http-response-status)
 
 (defconst niwa-forge-default-kind 'github
-  "Forge kind used by the current single-forge configuration.")
+  "Forge kind of the built-in GitHub.com instance.")
 
 (defconst niwa-forge-github-binding
   '("github" "github" "https://github.com")
   "Fixed instance name, kind and base URL of GitHub.com.")
+
+(defconst niwa-forge--github-instance
+  '(:kind github :base-url "https://github.com" :auth-source-host "api.github.com"))
+
+(defcustom niwa-forge-instances nil
+  "Host forge instances, as (NAME . PLIST) entries.
+GitHub.com is built in as \"github\"; an entry with that name can set its
+account options but not its endpoint.  For GitLab supply `:kind' gitlab and
+the HTTPS `:base-url', including any installation path.  Optional settings
+are `:ca-bundle', `:agent-login', `:auth-source-host', `:owner-credential'
+and `:read-credential'.  The last two are auth-source selector plists
+with `:user' and optional `:host' and `:port', not credentials."
+  :type '(alist :key-type string :value-type plist)
+  :group 'niwa)
+
+(defun niwa-forge-instance (name)
+  "Return the host configuration of instance NAME, or nil if unknown."
+  (let* ((entries (default-value 'niwa-forge-instances))
+         (entry (assoc name entries)))
+    (unless (assoc name (cdr (member entry entries)))
+      (if (equal name "github")
+          (append (cdr entry) niwa-forge--github-instance)
+        (cdr entry)))))
+
+(defun niwa-forge-canonical-base-url (url)
+  "Return canonical HTTPS forge base URL for URL, or nil if invalid."
+  (let ((case-fold-search nil))
+    (when (and (stringp url)
+               (string-match
+                (concat "\\`https://\\([A-Za-z0-9][A-Za-z0-9.-]*\\|\\[[A-Fa-f0-9:]+\\]\\)"
+                        "\\(?::\\([0-9]+\\)\\)?\\(\\(?:/[A-Za-z0-9._~-]+\\)*/?\\)\\'")
+                url))
+      (let* ((host (string-remove-suffix "." (downcase (match-string 1 url))))
+             (port (and (match-beginning 2) (string-to-number (match-string 2 url))))
+             (path (string-remove-suffix "/" (match-string 3 url))))
+        (when (and (or (not port) (<= 1 port 65535))
+                   (not (seq-intersection (split-string path "/" t) '("." ".."))))
+          (concat "https://" host (and port (/= port 443) (format ":%d" port)) path))))))
+
+(defun niwa-forge-instance-binding (name)
+  "Return the trusted (NAME KIND BASE-URL) binding, or nil if invalid."
+  (let* ((case-fold-search nil)
+         (entry (niwa-forge-instance name))
+         (kind (plist-get entry :kind))
+         (base (niwa-forge-canonical-base-url (plist-get entry :base-url))))
+    (cond ((equal name "github")
+           (and (eq kind 'github) (equal base (nth 2 niwa-forge-github-binding))
+                niwa-forge-github-binding))
+          ((and (eq kind 'gitlab) base (stringp name)
+                (string-match-p "\\`[a-z0-9][a-z0-9.-]*\\'" name))
+           (list name "gitlab" base)))))
+
+(defun niwa-forge-instance-kind (name)
+  "Return the method dispatch kind of configured instance NAME."
+  (pcase (cadr (niwa-forge-instance-binding name))
+    ("github" 'github) ("gitlab" 'gitlab)))
+
+(cl-defmethod niwa-forge-repository-p ((_kind (eql gitlab)) name)
+  "Return non-nil if NAME is a GitLab project path."
+  (and (stringp name)
+       (string-match-p "\\`[A-Za-z0-9_][A-Za-z0-9_.-]*\\(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*\\)+\\'" name)))
+
+(defun niwa-forge-handle-p (kind handle)
+  "Return non-nil if HANDLE is a complete mention for forge KIND."
+  (and (stringp handle)
+       (if (eq kind 'gitlab)
+           (and (string-match-p "\\`@[A-Za-z0-9_.][A-Za-z0-9_.-]*\\(?:/[A-Za-z0-9_.][A-Za-z0-9_.-]*\\)*\\'" handle)
+                (let ((path (split-string (substring handle 1) "/")))
+                  (and (<= (length path) 21)
+                       (seq-every-p (lambda (part)
+                                      (and (<= (length part) 255)
+                                           (not (seq-some (lambda (suffix) (string-suffix-p suffix part))
+                                                          '("." ".git" ".atom")))))
+                                    path))))
+         (string-match-p "\\`@[A-Za-z0-9-]+\\'" handle))))
 
 (defconst niwa-forge--github-api-host "api.github.com")
 (defconst niwa-forge--github-host "github.com")
@@ -465,6 +540,10 @@ TOOL-RESULT preserves the HTTPS link recognition of saved tool results."
       (seq-some (lambda (mention)
                   (and (stringp mention) (equal (downcase mention) folded)))
                 mentions))))
+
+(cl-defmethod niwa-forge-mentions-p ((_kind (eql gitlab)) mentions handle)
+  "Return non-nil if MENTIONS includes the exact complete HANDLE."
+  (and (vectorp mentions) (stringp handle) (seq-contains-p mentions handle)))
 
 (provide 'niwa-forge)
 ;;; niwa-forge.el ends here

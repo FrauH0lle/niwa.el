@@ -27,6 +27,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'niwa-engine)
+(require 'niwa-forge)
 (require 'niwa-implementation-policy)
 (require 'niwa-schedule)
 (require 'niwa-session-control-fs)
@@ -126,9 +127,9 @@
   "Most characters a workspace schedule's name may contain.")
 
 (defcustom niwa-workspace-schedule-owner-author-ids nil
-  "Host owner's stable author ID by event source, as an alist of strings.
+  "Host owner's stable author ID by forge instance, as an alist of strings.
 For example, ((\"github\" . \"1234\")); do not use account logins."
-  :type '(alist :key-type (const "github") :value-type string)
+  :type '(alist :key-type string :value-type string)
   :group 'niwa)
 
 (defconst niwa-workspace-schedule-event-kind-labels
@@ -286,12 +287,12 @@ created, whose directory the same commit writes and so cannot prove."
     proof))
 
 (defun niwa-workspace-schedule--event-id-p (id)
-  "Return non-nil if ID is a canonical GitHub account ID string."
+  "Return non-nil if ID is a canonical forge account ID string."
   (and (stringp id) (string-match-p "\\`[1-9][0-9]*\\'" id)))
 
-(defun niwa-workspace-schedule--validate-event (event)
+(defun niwa-workspace-schedule--validate-event (event &optional stored)
   "Signal a user error for an invalid EVENT mandate, else return it.
-Whether a sender class can resolve on this host is checked separately."
+When STORED, keep schedules readable even if their instance was removed."
   (unless (and (proper-list-p event) (cl-evenp (length event))
                (cl-loop for (key _) on event by #'cddr
                         always (memq key '(:source :repositories :kinds :senders :handle
@@ -299,23 +300,18 @@ Whether a sender class can resolve on this host is checked separately."
     (user-error "Event must be an object with mandate fields"))
   (unless (memq (plist-get event :guarded-web) '(nil t :json-false))
     (user-error "Event guarded-web must be true or false"))
-  (let ((source (plist-get event :source))
+  (let* ((source (plist-get event :source))
+        (kind (if stored (if (equal source "github") 'github 'gitlab)
+                (niwa-forge-instance-kind source)))
         (repos (plist-get event :repositories))
         (kinds (plist-get event :kinds))
         (senders (plist-get event :senders))
         (handle (plist-get event :handle)))
-    (unless (equal source "github")
-      (user-error "Unsupported event source %S; use github" source))
-    ;; Match the gateway's OWNER/REPO grammar.
+    (unless (and kind (stringp source) (string-match-p "\\`[a-z0-9][a-z0-9.-]*\\'" source))
+      (user-error "Unknown or invalid forge instance %S; check niwa-forge-instances" source))
     (unless (and (vectorp repos) (> (length repos) 0)
-                 (let ((case-fold-search nil))
-                   (seq-every-p (lambda (repo)
-                                  (and (stringp repo)
-                                       (string-match-p "\\`[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+\\'" repo)
-                                       (not (or (string-suffix-p "/." repo)
-                                                (string-suffix-p "/.." repo)))))
-                                repos)))
-      (user-error "Event repositories must list at least one GitHub OWNER/REPO"))
+                 (seq-every-p (lambda (repo) (niwa-forge-repository-p kind repo)) repos))
+      (user-error "Event repositories must list valid project paths for %s" source))
     (unless (and (vectorp kinds) (> (length kinds) 0))
       (user-error "Event needs at least one kind"))
     (seq-doseq (kind kinds)
@@ -326,10 +322,14 @@ Whether a sender class can resolve on this host is checked separately."
                                 (or (member sender '("dependabot" "owner"))
                                     (niwa-workspace-schedule--event-id-p sender)))
                               senders))
-      (user-error "Event senders must list stable GitHub author IDs, dependabot or owner"))
+      (user-error "Event senders must list stable author IDs, dependabot or owner"))
+    (when (and (eq kind 'gitlab) (seq-contains-p senders "dependabot"))
+      (user-error "GitLab does not support dependabot; add the bot's numeric user ID"))
     (when (or handle (seq-contains-p kinds "comment"))
-      (unless (and (stringp handle) (string-match-p "\\`@[A-Za-z0-9-]+\\'" handle))
-        (user-error "Event handle must be a GitHub @mention; required for conversation comments")))
+      (unless (niwa-forge-handle-p kind handle)
+        (user-error "Event handle must be a valid @mention; required for conversation comments")))
+    (when (and (eq kind 'gitlab) (member (plist-get event :ceiling) '("apply" "operate")))
+      (user-error "Apply/operate on GitLab arrives with ticket 10"))
     (unless (member (plist-get event :ceiling) '("report" "propose" "apply" "operate"))
       (user-error "Unsupported event ceiling %S; use report or propose" (plist-get event :ceiling))))
   event)
@@ -346,9 +346,13 @@ Whether a sender class can resolve on this host is checked separately."
     (niwa-workspace-schedule--check-unsigned-ceiling event)
     (let ((source (plist-get event :source))
           (expiry (plist-get entry :expires-at)))
+      (when (plist-member entry :event-format)
+        (unless (and (plist-get entry :event-binding)
+                     (equal (plist-get entry :event-binding) (niwa-forge-instance-binding source)))
+          (user-error "Forge instance changed while awaiting approval; propose the assignment again")))
       (when (and (seq-contains-p (plist-get event :senders) "owner")
                  (not (niwa-workspace-schedule--event-id-p
-                       (cdr (assoc source niwa-workspace-schedule-owner-author-ids)))))
+                       (cdr (assoc source (default-value 'niwa-workspace-schedule-owner-author-ids))))))
         (user-error "Event sender owner needs a stable %s author ID in niwa-workspace-schedule-owner-author-ids"
                     source))
       (when (and expiry (<= expiry (niwa-schedule-now)))
@@ -356,7 +360,8 @@ Whether a sender class can resolve on this host is checked separately."
 
 (defun niwa-workspace-schedule-event-trigger-label (entry)
   "Return the public trigger label of event ENTRY, or nil for a timed entry."
-  (when (plist-get entry :event) "GitHub events"))
+  (when-let* ((event (plist-get entry :event)))
+    (if (equal (plist-get event :source) "github") "GitHub events" "Forge events")))
 
 (defun niwa-workspace-schedule-entry-p (entry)
   "Return non-nil when ENTRY is a well-formed stored workspace schedule.
@@ -372,7 +377,7 @@ Keys this module does not own are allowed."
            (and (not (plist-member entry :due)) (not (plist-get entry :timing))
                 (eq (and (member (plist-get event :ceiling) '("apply" "operate")) t)
                     (and (plist-get entry :signed-mandate) t))
-                (ignore-errors (niwa-workspace-schedule--validate-event event)))
+                (ignore-errors (niwa-workspace-schedule--validate-event event t)))
          (and (niwa-schedule-timing-p (plist-get entry :timing) (plist-get entry :created-at))
               (not (plist-get entry :signed-mandate))
               (let ((due (plist-get entry :due)))
@@ -660,10 +665,12 @@ default expiry."
                   :policy (copy-tree policy)
                   :overlap 'skip
                   :status status)
-            (if event (list :event (copy-tree event t)) (list :timing timing :due due))
+            (if event (list :event (copy-tree event t) :event-format 2
+                            :event-binding (niwa-forge-instance-binding (plist-get event :source)))
+              (list :timing timing :due due))
             ;; Keys owned by other modules survive a change.
             (cl-loop for (key value) on previous by #'cddr
-                     unless (memq key '(:id :name :prompt :event :timing :created-at :due
+                     unless (memq key '(:id :name :prompt :event :event-format :event-binding :timing :created-at :due
                                             :expires-at :preset :policy :overlap :status))
                      append (list key value)))))
 
@@ -676,6 +683,9 @@ active or paused schedules."
                    (plist-put (copy-sequence entry) :id
                               (niwa-workspace-schedule--new-id workspace))
                  entry)))
+    (when (and (plist-get entry :event) (not (plist-member entry :event-format)))
+      (setq entry (append entry (list :event-format 2 :event-binding
+                                     (niwa-forge-instance-binding (plist-get (plist-get entry :event) :source))))))
     (unless (niwa-workspace-schedule-entry-p entry)
       (error "Invalid workspace schedule: %S" entry))
     (niwa-workspace-schedule-check-event-approval entry)
@@ -803,6 +813,32 @@ The returned provider carries `:legacy-acp' only for the legacy exception."
         (error "Invalid workspace schedule index: %s" file))
       root)))
 
+(declare-function niwa-signed-assignment-binding "niwa-signed-assignment" (payload))
+(autoload 'niwa-signed-assignment-binding "niwa-signed-assignment")
+
+(defun niwa-workspace-schedule-event-binding (schedule)
+  "Return the approved instance binding of SCHEDULE, or nil if missing."
+  (let* ((source (plist-get (plist-get schedule :event) :source))
+         (signed (plist-get schedule :signed-mandate))
+         (binding (cond ((eq (plist-get schedule :event-format) 2)
+                         (plist-get schedule :event-binding))
+                        ((and (not (plist-member schedule :event-format))
+                              (not (plist-member schedule :event-binding))
+                              (equal source "github"))
+                         niwa-forge-github-binding))))
+    (when (and (consp binding) (equal (car binding) source)
+               (or (not signed)
+                   (equal binding (ignore-errors
+                                    (niwa-signed-assignment-binding (plist-get signed :payload))))))
+      binding)))
+
+(defun niwa-workspace-schedule-event-mandate (entry)
+  "Project ENTRY's event and approved binding for dispatcher matching."
+  (append (plist-get entry :event)
+          (list :forge-binding (niwa-workspace-schedule-event-binding entry))
+          (when-let* ((signed (plist-get entry :signed-mandate)))
+            (list :signed-thread (plist-get signed :thread)))))
+
 (defun niwa-workspace-schedule-event-assignments ()
   "Return eligible event mandates indexed on this host, keyed by (ROOT . ID).
 Include paused assignments, but not expired ones.  Signal on a failed store
@@ -821,9 +857,7 @@ read rather than treating an unknown workspace as having no assignments."
               (when (and mandate (niwa-workspace-schedule--holds-slot-p entry)
                          (or (null expiry) (< now expiry)))
                 (push (cons (cons root (plist-get entry :id))
-                            (if-let* ((signed (plist-get entry :signed-mandate)))
-                                (append mandate (list :signed-thread (plist-get signed :thread)))
-                              mandate))
+                            (niwa-workspace-schedule-event-mandate entry))
                       assignments)))))))
     (nreverse assignments)))
 

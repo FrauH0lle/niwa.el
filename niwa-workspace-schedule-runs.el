@@ -45,6 +45,8 @@ Return the committed schedule.  Repeating the same operation is harmless."
        (unless (eq status desired)
          (cond
           ((plist-get entry :event)
+           (when (and (not paused) (eq (plist-get entry :pause-reason) 'forge-binding))
+             (user-error "Forge instance binding changed; approve the assignment again"))
            (when-let* (((not paused))
                        (expiry (plist-get entry :expires-at))
                        ((<= expiry (niwa-schedule-now))))

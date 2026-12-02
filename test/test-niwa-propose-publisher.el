@@ -221,7 +221,7 @@
       (unwind-protect
           (cl-letf (((symbol-function 'auth-source-search)
                      (lambda (&rest _) (ert-fail "A brokered publication tried to read auth-source"))))
-            (let ((niwa-propose-bot-account nil))
+            (let ((niwa-forge-instances '(("github" :owner-credential (:user "owner")))))
               (should (eq 'agent-login
                           (plist-get (niwa-propose-build (plist-put (copy-sequence input) :allow-owner t))
                                      :reason))))

@@ -34,7 +34,7 @@
   `(let* ((default-directory (file-name-as-directory (make-temp-file "niwa-propose-" t)))
           (auth-file (file-name-concat default-directory ".authinfo"))
           (auth-sources (list auth-file))
-          (niwa-propose-bot-account "agent")
+          (niwa-forge-instances '(("github" :agent-login "agent")))
           (niwa-propose-author-name "An Owner")
           (niwa-propose-author-email "123+owner@users.noreply.github.com")
           (responses (append ,overrides
@@ -134,11 +134,11 @@
   :doc "refuses missing host setup before making authenticated requests"
   (niwa-propose-test--with-github '(("/user" 500 "not expected"))
     (should (eq (plist-get (niwa-propose-check "//other.example/project") :reason) 'repository))
-    (let ((niwa-propose-bot-account nil))
+    (let ((niwa-forge-instances nil))
       (should (eq (plist-get (niwa-propose-check "owner/project") :reason) 'agent-login)))
     (let ((niwa-propose-author-email nil))
       (should (eq (plist-get (niwa-propose-check "owner/project") :reason) 'author-identity)))
-    (let ((niwa-propose-auth-source-host "other-entry"))
+    (let ((niwa-forge-instances '(("github" :agent-login "agent" :auth-source-host "other-entry"))))
       (should (eq (plist-get (niwa-propose-check "owner/project") :reason) 'agent-token)))))
 
 (niwa-deftest niwa-propose-check-workspace nil
@@ -153,9 +153,9 @@
       (should (equal (niwa-propose-check-workspace default-directory)
                      '(:reason workspace-repository
                        :message "This workspace has no configured proposal upstream."
-                       :fix "Set its forge OWNER/REPO in niwa-propose-workspace-repositories."))))
+                       :fix "Set its (INSTANCE . PROJECT-PATH) in niwa-propose-workspace-repositories."))))
     (let ((niwa-propose-workspace-repositories
-           (list (cons (directory-file-name default-directory) "owner/project"))))
+           (list (cons (directory-file-name default-directory) '("github" . "owner/project")))))
       (should (plist-get (niwa-propose-check-workspace default-directory) :ok)))))
 
 (niwa-deftest niwa-propose-with-checked-account nil

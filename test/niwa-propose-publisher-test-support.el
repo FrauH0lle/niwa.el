@@ -66,11 +66,10 @@ With ASSIGNMENT, use it for the assignment key instead of a session key."
           (capture (generate-new-buffer " *niwa-proposal-test-forge*"))
           (process-environment (copy-sequence process-environment))
           (auth-sources (list auth-file))
-          (niwa-propose-bot-account "agent")
-          (niwa-propose-owner-account "owner")
+          (niwa-forge-instances '(("github" :agent-login "agent" :owner-credential (:user "owner"))))
           (niwa-propose-author-name "An Owner")
           (niwa-propose-author-email "owner@example.org")
-          (niwa-propose-workspace-repositories (list (cons checkout "owner/project")))
+          (niwa-propose-workspace-repositories (list (cons checkout '("github" . "owner/project"))))
           (url-proxy-services '(("no_proxy" . ".*")))
           (input (list :key (list 'session checkout "abc") :repository "owner/project"
                        :checkout checkout :title "Reviewed title" :body "Reviewed body"))

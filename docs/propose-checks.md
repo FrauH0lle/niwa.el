@@ -30,7 +30,7 @@ or dispatcher records.
    machine api.github.com login my-proposal-agent port https password TOKEN
    ```
 
-   Set `niwa-propose-auth-source-host` to select a different `machine` entry
+   Set `:auth-source-host` for the `github` instance to select a different `machine` entry
    without changing the forge endpoint. Keep this file and token out of
    checkouts, process arguments, and the host's exported environment.
 5. In your host Emacs configuration, set the account, your commit author
@@ -38,11 +38,11 @@ or dispatcher records.
    proposals. Niwa does not consult the checkout's `origin` for this setting.
 
    ```elisp
-   (setq niwa-propose-bot-account "my-proposal-agent"
+   (setq niwa-forge-instances '(("github" :agent-login "my-proposal-agent"))
          niwa-propose-author-name "My Name"
          niwa-propose-author-email "12345+my-login@users.noreply.github.com"
          niwa-propose-workspace-repositories
-         '(("/absolute/workspace/path/" . "my-login/project")))
+         '(("/absolute/workspace/path/" "github" . "my-login/project")))
    ```
 
    Your commit author email is visible in published history. For privacy,
@@ -82,8 +82,8 @@ from a suggestion still requires an owner-only card, which names any fork
 to be created. The change request body links to the source thread when there
 is one; Niwa does not post a thread comment.
 
-On the Emacs route, without a bot, set `niwa-propose-owner-account` to your
-forge login and keep the author and workspace settings above. Put an expiring fine-grained token
+On the Emacs route, without a bot, set `:owner-credential (:user "my-login")`
+in the `github` entry and keep the author and workspace settings above. Put an expiring fine-grained token
 for that account in the matching host `auth-source` entry. Select the
 upstream repository and grant **Contents: Read and write** and **Pull requests:
 Read and write**; grant **Workflows: Read and write** if you publish workflow
@@ -114,7 +114,7 @@ the proposal PAT; keep the Emacs publisher on that host.
 3. Configure `niwa-propose-broker-forges` to include `"github.com"` in host
    Emacs. Check readiness and verify a new test proposal via the broker.
    A cut-over forge never falls back to Emacs on failure. The broker needs
-   a configured `niwa-propose-bot-account` and an existing verified fork.
+   a configured `:agent-login` in the `github` entry and an existing verified fork.
    It neither creates forks nor uses owner credentials.
 4. Revoke the old agent PAT in GitHub and confirm it is rejected there.
    Provision the replacement only in the gateway's private volume, restart

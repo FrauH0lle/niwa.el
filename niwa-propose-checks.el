@@ -13,23 +13,6 @@
 (require 'subr-x)
 (require 'url-http)
 
-(defcustom niwa-propose-bot-account nil
-  "Forge login of the optional dedicated proposal bot account."
-  :type '(choice (const nil) string)
-  :group 'niwa)
-
-(defcustom niwa-propose-owner-account nil
-  "Forge login of the owner account used when no proposal bot is configured."
-  :type '(choice (const nil) string)
-  :group 'niwa)
-
-(defcustom niwa-propose-auth-source-host
-  (niwa-forge-auth-source-host niwa-forge-default-kind)
-  "Auth-source machine for forge tokens, with account login and port https.
-This selects a credential entry; it does not change the forge API endpoint."
-  :type 'string
-  :group 'niwa)
-
 (defcustom niwa-propose-author-name nil
   "Owner's name used as the author of proposal commits."
   :type '(choice (const nil) string)
@@ -42,14 +25,17 @@ This selects a credential entry; it does not change the forge API endpoint."
 
 (defcustom niwa-propose-workspace-repositories nil
   "Owner-configured forge upstreams for owner-session proposals.
-Each entry pairs an absolute workspace root with an OWNER/REPO string."
-  :type '(alist :key-type directory :value-type string)
+Each entry pairs an absolute workspace root with (INSTANCE . PROJECT-PATH)."
+  :type '(alist :key-type directory :value-type (cons string string))
   :group 'niwa)
 
 
 (defun niwa-propose--credential (login owner)
   "Read the host token for LOGIN, using the owner token format if OWNER."
-  (let ((host (default-value 'niwa-propose-auth-source-host))
+  (let* ((instance (niwa-forge-instance "github"))
+        (selector (and owner (plist-get instance :owner-credential)))
+        (host (or (plist-get selector :host) (plist-get instance :auth-source-host)))
+        (port (or (plist-get selector :port) "https"))
         (default-directory (expand-file-name "~/"))
         (auth-source-do-cache nil)
         (auth-source-netrc-cache nil)
@@ -63,7 +49,7 @@ Each entry pairs an absolute workspace root with an OWNER/REPO string."
                        (default-value 'auth-sources))))
     (condition-case nil
         (when (and (stringp host) (not (string-blank-p host)))
-          (let* ((entry (car (auth-source-search :host host :user login :port "https"
+          (let* ((entry (car (auth-source-search :host host :user login :port port
                                                  :require '(:secret) :max 1)))
                  (secret (plist-get entry :secret))
                  (token (if (functionp secret) (funcall secret) secret)))
@@ -101,21 +87,23 @@ FUNCTION must not retain the token, include it in its result, or serialize it."
   (let (token)
     (let ((result
            (catch 'niwa-propose-refusal
-             (unless (niwa-forge-repository-p niwa-forge-default-kind repository)
+             (unless (and (niwa-forge-instance-binding "github")
+                          (niwa-forge-repository-p niwa-forge-default-kind repository))
                (niwa-forge-refuse 'repository "No valid forge upstream was specified."
                                      "Set the proposal upstream to OWNER/REPO."))
-             (let* ((broker (niwa-propose-broker-p))
-                    (bot (default-value 'niwa-propose-bot-account))
+             (let* ((instance (niwa-forge-instance "github"))
+                    (broker (niwa-propose-broker-p))
+                    (bot (plist-get instance :agent-login))
                     (owner (and allow-owner (not broker) (not bot) t))
-                    (login (if owner (default-value 'niwa-propose-owner-account) bot))
+                    (login (if owner (plist-get (plist-get instance :owner-credential) :user) bot))
                    (name (default-value 'niwa-propose-author-name))
                    (email (default-value 'niwa-propose-author-email)))
                (unless (niwa-forge-login-p niwa-forge-default-kind login)
                  (if owner
                      (niwa-forge-refuse 'owner-account "The owner forge account is not configured."
-                                           "Set niwa-propose-owner-account to the owner's forge login.")
+                                           "Set the owner's :owner-credential selector for github in niwa-forge-instances.")
                    (niwa-forge-refuse 'agent-login "The proposal bot account is not configured."
-                                         "Set niwa-propose-bot-account to the bot's forge login.")))
+                                         "Set :agent-login for github in niwa-forge-instances.")))
                (unless (and (stringp name) (not (string-blank-p name))
                             (not (string-match-p "[<>[:cntrl:]]" name))
                             (stringp email)
@@ -144,15 +132,19 @@ Return verified metadata with :ok t and :message, or :reason, :message and
          (entry (seq-find (lambda (setting)
                             (equal root (directory-file-name (expand-file-name (car setting)))))
                           (default-value 'niwa-propose-workspace-repositories))))
-    (cdr entry)))
+    (let ((target (cdr entry)))
+      (when (and (consp target) (niwa-forge-instance-binding (car target))
+                 (niwa-forge-repository-p (niwa-forge-instance-kind (car target)) (cdr target)))
+        target))))
 
 (defun niwa-propose-check-workspace (workspace-root)
   "Check the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
-  (if-let* ((repository (niwa-propose-workspace-repository workspace-root)))
-      (niwa-propose-check repository)
+  (if-let* ((target (niwa-propose-workspace-repository workspace-root)))
+      (if (equal (car target) "github") (niwa-propose-check (cdr target))
+        '(:reason unsupported-forge :message "GitLab proposals are not yet available."))
       (list :reason 'workspace-repository
             :message "This workspace has no configured proposal upstream."
-            :fix "Set its forge OWNER/REPO in niwa-propose-workspace-repositories.")))
+            :fix "Set its (INSTANCE . PROJECT-PATH) in niwa-propose-workspace-repositories.")))
 
 (defun niwa-propose-git-environment (repository token)
   "Return a host Git child environment for REPOSITORY and TOKEN."

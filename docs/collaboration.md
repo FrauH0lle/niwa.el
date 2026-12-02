@@ -995,10 +995,15 @@ Event schedule rows show waiting, running, and held thread counts. A thread
 counts once per assignment: held takes precedence over running (including a
 run starting), then waiting. These are counts, not a record browser. The
 existing dispatcher poll updates them without refreshing the session list.
+Only owners see forge credential status. A known GitLab credential expiry
+within 14 days raises one host-overview notice per credential and date, even
+after a restart. Without a dispatcher inbox, host-reported expiry appears
+only in credential status.
 
-**Event suggestions and assignment conflicts.** An uncovered Dependabot PR
-event or a comment mentioning a configured handle can leave one suggestion per
-thread. GitHub handles match without regard to case. An ordinary comment
+**Event suggestions and assignment conflicts.** An uncovered change request
+or a comment mentioning a configured handle can leave one suggestion per
+thread. GitHub handles match without regard to case. GitLab handles match
+exactly, including all group components. An ordinary comment
 instead adds context only when that assignment
 already has work on the thread and the card approves the sender; otherwise it
 is dropped. A suggestion never starts a run by itself. Only a fresh direct
@@ -1020,8 +1025,8 @@ Recovery frees the slot without replaying the interrupted request or deleting
 its saved transcript.
 
 A suggestion belongs to the repository's sole assignment workspace by default.
-Set `niwa-dispatcher-suggestion-workspaces` to an alist of exact GitHub repository
-names and absolute workspace roots to override that choice or supply a workspace
+Set `niwa-dispatcher-suggestion-workspaces` to an alist mapping exact
+`(instance . project-path)` pairs to absolute workspace roots to override that choice or supply a workspace
 when no assignment exists. Without a unique workspace or a mapping, the notice
 is unscoped and offers no workspace action. Dismissing a workspace suggestion
 discards its unassigned entries without re-admitting them on replay.
