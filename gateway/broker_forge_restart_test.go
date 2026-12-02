@@ -46,7 +46,7 @@ func TestForgePendingIntentFromBeforeAdapterSeamResolves(t *testing.T) {
 				gets++
 				forgeTestPR(w, tc.text, op.Head, op.Branch)
 			})
-			if err := os.WriteFile(filepath.Join(inbox, ".gateway", op.ledgerName()), tc.entry, 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(defaultStateDir(inbox), op.ledgerName()), tc.entry, 0600); err != nil {
 				t.Fatal(err)
 			}
 			startTestBroker(t, c, inbox, forgeClock)

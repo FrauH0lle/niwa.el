@@ -537,7 +537,7 @@ func TestGitHubNeverFollowsRedirectsOrLeaksToken(t *testing.T) {
 
 func TestGitHubRecoversTrackingAfterCheckpointWriteFails(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
-	checkpoint := filepath.Join(inbox, ".gateway", "checkpoints.json")
+	checkpoint := filepath.Join(defaultStateDir(inbox), "checkpoints.json")
 	g := githubGateway(t, config, func(w http.ResponseWriter, r *http.Request) {
 		if noGitHubCI(w, r) {
 			return

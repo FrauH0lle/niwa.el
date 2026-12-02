@@ -596,7 +596,7 @@ func TestForgeGitLabRestartReconcilesEachKind(t *testing.T) {
 				c, inbox := gitlabBroker(t, lab)
 				content, _ := json.Marshal(o)
 				entry := forgeEntry{Operation: o, Fingerprint: forgeDigest(string(content)), State: tc.state, Destination: lab.source.BaseURL}
-				if err := writeJSON(filepath.Join(inbox, ".gateway"), filepath.Join(inbox, ".gateway", o.ledgerName()), entry); err != nil {
+				if err := writeJSON(defaultStateDir(inbox), filepath.Join(defaultStateDir(inbox), o.ledgerName()), entry); err != nil {
 					t.Fatal(err)
 				}
 				startTestBroker(t, c, inbox, forgeClock)
@@ -634,7 +634,7 @@ func TestForgeGitLabRestartReconcilesEachKind(t *testing.T) {
 		json.Unmarshal(gitlabOperation("lab", forgeOpen, "f09-moved", "Approved"), &o)
 		content, _ := json.Marshal(o)
 		entry := forgeEntry{Operation: o, Fingerprint: forgeDigest(string(content)), State: forgeSent, Destination: "https://old.example.test/gitlab"}
-		if err := writeJSON(filepath.Join(inbox, ".gateway"), filepath.Join(inbox, ".gateway", o.ledgerName()), entry); err != nil {
+		if err := writeJSON(defaultStateDir(inbox), filepath.Join(defaultStateDir(inbox), o.ledgerName()), entry); err != nil {
 			t.Fatal(err)
 		}
 		startTestBroker(t, c, inbox, forgeClock)
@@ -759,14 +759,14 @@ func TestForgeGitLabStartupRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, inbox := gitlabBroker(t, newFakeGitLabBroker(t, "lab"))
 			tc.mutate(&c, filepath.Dir(inbox))
-			if b, err := openBroker(c, inbox, true, forgeClock); err == nil {
+			if b, err := openBroker(c, inbox, defaultStateDir(inbox), true, forgeClock); err == nil {
 				b.close()
 				t.Fatal("accepted an invalid GitLab forge instance")
 			}
 		})
 	}
 	c, inbox := gitlabBroker(t, newFakeGitLabBroker(t, "lab"))
-	b, err := openBroker(c, inbox, true, forgeClock)
+	b, err := openBroker(c, inbox, defaultStateDir(inbox), true, forgeClock)
 	if err != nil {
 		t.Fatal(err)
 	}

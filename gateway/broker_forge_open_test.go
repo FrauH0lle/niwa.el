@@ -347,7 +347,7 @@ func delIf(ok bool, v map[string]any, key string) {
 func TestForgeProductionUsesFixedGitHubOnlyWhenIsolated(t *testing.T) {
 	c, inbox := forgeTestConfig(t, func(http.ResponseWriter, *http.Request) { t.Error("startup reached GitHub") })
 	c.TestUpstream, c.Forge.TestUpstream = "", ""
-	b, err := openBroker(c, inbox, false, forgeClock)
+	b, err := openBroker(c, inbox, defaultStateDir(inbox), false, forgeClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestForgeProductionUsesFixedGitHubOnlyWhenIsolated(t *testing.T) {
 	}
 	b.close()
 	c.Isolation = "same_user"
-	if b, err := openBroker(c, inbox, false, forgeClock); err == nil || !strings.Contains(err.Error(), "isolated gateway") {
+	if b, err := openBroker(c, inbox, defaultStateDir(inbox), false, forgeClock); err == nil || !strings.Contains(err.Error(), "isolated gateway") {
 		if b != nil {
 			b.close()
 		}

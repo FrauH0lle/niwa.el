@@ -121,7 +121,7 @@ func TestPollSourceReplaysOnlyItsOwnBatch(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
 	ctx := context.Background()
 	const checkpoint = "complete first scan"
-	ledger := filepath.Join(inbox, ".gateway", "ledger.json")
+	ledger := filepath.Join(defaultStateDir(inbox), "ledger.json")
 	g := startNamedTestSource(t, config, "first", func(_ context.Context, _, _ string) (Batch, error) {
 		if err := os.Mkdir(ledger, 0700); err != nil {
 			t.Fatal(err)

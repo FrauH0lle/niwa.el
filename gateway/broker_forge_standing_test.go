@@ -20,7 +20,7 @@ func standingFixtureGateway(t *testing.T, inbox string, now func() time.Time) *g
 			t.Fatal(err)
 		}
 	}
-	return &gateway{inbox: inbox, now: now, heartbeat: heartbeat{Repositories: map[string]repoStatus{}}}
+	return &gateway{inbox: inbox, state: defaultStateDir(inbox), now: now, heartbeat: heartbeat{Repositories: map[string]repoStatus{}}}
 }
 
 func setStandingFixtureSource(g *gateway, name, repo string, poll fakeSource) {
@@ -102,6 +102,17 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 	writeFixture(t, mail, forgery, 0600)
 	post("host-file", forgedID, 403, needsTap)
 	if err := os.Remove(mail); err != nil {
+		t.Fatal(err)
+	}
+	// Evidence the host can write, in the legacy inbox/.gateway location, is not authority either.
+	legacy := legacyStateDir(inbox)
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	forgedFacts, _ := json.Marshal(publishedEvent{"", mergeFixtureRepo, ob.Thread, ob.Snapshot.HeadSHA, ob.Kinds, ob.Author.ID})
+	writeFixture(t, filepath.Join(legacy, publishedEventName(forgedID)), forgedFacts, 0600)
+	post("host-evidence", forgedID, 403, needsTap)
+	if err := os.RemoveAll(legacy); err != nil {
 		t.Fatal(err)
 	}
 	// An inbox file published just before a failed ledger commit is not authority.

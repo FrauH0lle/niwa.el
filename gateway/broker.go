@@ -79,7 +79,7 @@ type broker struct {
 	closeOnce sync.Once
 }
 
-func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Time) (*broker, error) {
+func openBroker(c brokerConfig, inbox, state string, testMode bool, now func() time.Time) (*broker, error) {
 	if !filepath.IsAbs(c.Socket) || c.ModelKeyFile == "" && c.OpenAIKeyFile == "" ||
 		(c.Isolation != "container" && c.Isolation != "separate_user" && c.Isolation != "same_user") ||
 		c.MaxRunTokens <= 0 || c.MaxRunTokens > maxTokenCount || c.HostCapTokens <= 0 || c.HostCapTokens > maxTokenCount {
@@ -93,7 +93,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	}
 	grants := filepath.Join(filepath.Dir(inbox), "grants")
 	status := filepath.Join(filepath.Dir(inbox), "grants-status")
-	shared := []string{inbox, grants, status, filepath.Dir(c.Socket)}
+	shared := []string{inbox, grants, status, filepath.Dir(c.Socket), state}
 	if c.Forge != nil {
 		shared = append(shared, filepath.Dir(c.Forge.Socket), filepath.Join(filepath.Dir(inbox), "forge-receipts"))
 	}
@@ -125,10 +125,10 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	if info, err := os.Lstat(grants); err != nil || !info.IsDir() || info.Mode().Perm()&0002 != 0 {
 		return nil, errors.New("broker grants must be a protected directory")
 	}
-	if !brokerOwnedDir(filepath.Join(inbox, ".gateway"), 0077) || !brokerOwnedDir(filepath.Dir(c.Socket), 0022) {
+	if !brokerOwnedDir(state, 0077) || !brokerOwnedDir(filepath.Dir(c.Socket), 0022) {
 		return nil, errors.New("broker state and socket directories must be writable only by the gateway user")
 	}
-	lock, err := os.OpenFile(filepath.Join(inbox, ".gateway", "broker.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := os.OpenFile(filepath.Join(state, "broker.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, errors.New("cannot open broker lock")
 	}
@@ -141,7 +141,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 		c.wait = modelWait
 	}
 	b := &broker{config: c, keys: keys, grants: grants, now: now, wait: c.wait,
-		spending: brokerSpending{statusDir: status, ledgerPath: filepath.Join(inbox, ".gateway", "model-spend.json")},
+		spending: brokerSpending{statusDir: status, ledgerPath: filepath.Join(state, "model-spend.json")},
 		bodies:   make(chan struct{}, modelBodySlots),
 		queues:   make(map[string]*allowanceQueue),
 		client: &http.Client{Transport: transport, Timeout: modelTimeout,
@@ -160,7 +160,7 @@ func openBroker(c brokerConfig, inbox string, testMode bool, now func() time.Tim
 	stopForge := func() {}
 	if c.Forge != nil {
 		var err error
-		b.forge, stopForge, err = openForge(ctx, b, inbox, testMode, shared)
+		b.forge, stopForge, err = openForge(ctx, b, inbox, state, testMode, shared)
 		if err != nil {
 			cancel()
 			listener.Close()

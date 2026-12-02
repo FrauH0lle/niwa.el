@@ -280,7 +280,7 @@ func TestForgeAppSocketRefusalsAreCredentialFree(t *testing.T) {
 				t.Fatalf("expected %s and its fix, got HTTP %d (%s)", tc.code, status, failure.Error.Type)
 			}
 			heartbeat, err := json.Marshal(b.heartbeat())
-			files, fileErr := os.ReadDir(filepath.Join(inbox, ".gateway"))
+			files, fileErr := os.ReadDir(defaultStateDir(inbox))
 			if err != nil || fileErr != nil {
 				t.Fatal("could not read gateway outputs")
 			}
@@ -309,7 +309,7 @@ func TestForgeAppStartupRefusesUnsafeKeys(t *testing.T) {
 	forgeAppConfigure(t, c.Forge, inbox, secret)
 	refused := func(why string) {
 		t.Helper()
-		b, err := openBroker(c, inbox, true, forgeClock)
+		b, err := openBroker(c, inbox, defaultStateDir(inbox), true, forgeClock)
 		if err == nil {
 			b.close()
 			t.Fatal("started with an unsafe App key")

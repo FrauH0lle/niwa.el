@@ -47,6 +47,7 @@ type pollInstance struct {
 
 type gateway struct {
 	inbox           string
+	state           string
 	configuredInbox string
 	interval        time.Duration
 	sources         []pollInstance
@@ -176,11 +177,12 @@ func (g *gateway) cycle(ctx context.Context) error {
 	if !l.CommittedThrough.IsZero() {
 		g.heartbeat.CommittedThrough = &l.CommittedThrough
 	}
-	tmp, mode := filepath.Join(g.inbox, "tmp"), os.FileMode(0600)
+	// Group-readable so a separate gateway user can share the inbox with the host through a group.
+	tmp, mode := filepath.Join(g.inbox, "tmp"), os.FileMode(0640)
 	if g.broker != nil {
 		g.broker.prune()
 		g.heartbeat.Broker = g.broker.heartbeat()
-		tmp, mode = g.inbox, 0640
+		tmp = g.inbox
 	}
 	if g.containsCredential(g.heartbeat) {
 		return errors.Join(err, errors.New("gateway heartbeat contains credential material"))
@@ -298,7 +300,7 @@ func repositoryPollError(err error) string {
 }
 
 func (g *gateway) statePath(name string) string {
-	return filepath.Join(g.inbox, ".gateway", name)
+	return filepath.Join(g.state, name)
 }
 
 func (g *gateway) containsCredential(value any) bool {
@@ -404,7 +406,7 @@ func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending
 	if at := pending.Changes[0].Entry.PublishedAt; at.After(l.CommittedThrough) {
 		for _, change := range pending.Changes {
 			e := change.Entry
-			if err := writeJSON(filepath.Join(g.inbox, "tmp"), filepath.Join(g.inbox, "new", e.ID+".json"), e); err != nil {
+			if err := writeJSONMode(filepath.Join(g.inbox, "tmp"), filepath.Join(g.inbox, "new", e.ID+".json"), e, 0640); err != nil {
 				return errors.New("cannot publish inbox entry")
 			}
 			l.Objects[change.Key] = change.Version

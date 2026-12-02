@@ -268,7 +268,7 @@ func TestForgeProductionPRUpdateReadsBeforeAndAfterPatch(t *testing.T) {
 		t.Errorf("production PR update used the test override: %s %s", r.Method, r.URL.Path)
 	})
 	c.TestUpstream, c.Forge.TestUpstream = "", ""
-	b, err := openBroker(c, inbox, false, forgeClock)
+	b, err := openBroker(c, inbox, defaultStateDir(inbox), false, forgeClock)
 	if err != nil {
 		t.Fatal(err)
 	}

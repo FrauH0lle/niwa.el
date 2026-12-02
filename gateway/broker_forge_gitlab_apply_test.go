@@ -561,7 +561,7 @@ func TestForgeGitLabApplyRestartReconciles(t *testing.T) {
 			if tc.kind == forgeDispatch {
 				entry.Dispatch = &forgeDispatchEvidence{Started: forgeClock(), Actor: labBotName}
 			}
-			if err := writeJSON(filepath.Join(f.inbox, ".gateway"), filepath.Join(f.inbox, ".gateway", o.ledgerName()), entry); err != nil {
+			if err := writeJSON(defaultStateDir(f.inbox), filepath.Join(defaultStateDir(f.inbox), o.ledgerName()), entry); err != nil {
 				t.Fatal(err)
 			}
 			f.b.close()
@@ -596,7 +596,7 @@ func TestForgeGitLabMergeCloseReadsOnce(t *testing.T) {
 			content, _ := json.Marshal(o)
 			entry := forgeEntry{Operation: o, Fingerprint: forgeDigest(string(content)), State: forgeUnknown, Evidence: forgeSent,
 				Destination: lab.source.BaseURL}
-			if err := writeJSON(filepath.Join(f.inbox, ".gateway"), filepath.Join(f.inbox, ".gateway", o.ledgerName()), entry); err != nil {
+			if err := writeJSON(defaultStateDir(f.inbox), filepath.Join(defaultStateDir(f.inbox), o.ledgerName()), entry); err != nil {
 				t.Fatal(err)
 			}
 			lab.apply.mr["state"], lab.apply.mr["target_branch"] = "merged", tc.target
@@ -713,7 +713,7 @@ func TestForgeGitLabStandingNeedsTheInstancesEvent(t *testing.T) {
 				lab = moved
 			}
 			id := strings.Repeat("ab", 32)
-			if err := writeJSON(filepath.Join(f.inbox, ".gateway"), filepath.Join(f.inbox, ".gateway", publishedEventName(id)),
+			if err := writeJSON(defaultStateDir(f.inbox), filepath.Join(defaultStateDir(f.inbox), publishedEventName(id)),
 				publishedEvent{tc.source, labRepo, labMRThread, labHead, []string{"pr_updated"}, 555}); err != nil {
 				t.Fatal(err)
 			}
@@ -759,7 +759,7 @@ func TestForgeGitLabApplyTokenChecksAndNoPush(t *testing.T) {
 	instance := c.Forge.Instances["lab"]
 	instance.TokenFile, instance.Repositories = "", nil
 	c.Forge.Instances["lab"] = instance
-	b, err := openBroker(c, inbox, true, forgeClock)
+	b, err := openBroker(c, inbox, defaultStateDir(inbox), true, forgeClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,7 +820,7 @@ func TestForgeGitLabApplyStartupRefusals(t *testing.T) {
 			lab := newFakeGitLabBroker(t, "lab")
 			c, inbox := gitlabBroker(t, lab)
 			tc.mutate(&c, lab, filepath.Dir(inbox))
-			if b, err := openBroker(c, inbox, true, forgeClock); err == nil {
+			if b, err := openBroker(c, inbox, defaultStateDir(inbox), true, forgeClock); err == nil {
 				b.close()
 				t.Fatal("accepted an invalid GitLab apply configuration")
 			}

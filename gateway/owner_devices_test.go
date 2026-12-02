@@ -320,7 +320,7 @@ func TestOwnerDeviceRefusesSharedAdminAndCorruptRegistry(t *testing.T) {
 	d := c.OwnerDevices
 	openErr := func() {
 		t.Helper()
-		if b, err := openBroker(c, inbox, true, time.Now); err == nil {
+		if b, err := openBroker(c, inbox, defaultStateDir(inbox), true, time.Now); err == nil {
 			b.close()
 			t.Fatal("gateway started with unsafe owner device setup")
 		}

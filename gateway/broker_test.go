@@ -42,7 +42,7 @@ func brokerFixture(t *testing.T, upstream http.HandlerFunc) (brokerConfig, strin
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	inbox := filepath.Join(root, "inbox")
-	for _, dir := range []string{filepath.Join(inbox, ".gateway"), filepath.Join(root, "grants"), filepath.Join(root, "socket")} {
+	for _, dir := range []string{inbox, defaultStateDir(inbox), filepath.Join(root, "grants"), filepath.Join(root, "socket")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func brokerFixture(t *testing.T, upstream http.HandlerFunc) (brokerConfig, strin
 
 func startTestBroker(t *testing.T, c brokerConfig, inbox string, now func() time.Time) (*broker, *http.Client) {
 	t.Helper()
-	b, err := openBroker(c, inbox, true, now)
+	b, err := openBroker(c, inbox, defaultStateDir(inbox), true, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestBrokerCrashHelper(t *testing.T) {
 	if err != nil || c.Broker == nil || c.Broker.TestUpstream == "" {
 		t.Fatal("invalid helper config")
 	}
-	_, err = openBroker(*c.Broker, c.Inbox, true, time.Now)
+	_, err = openBroker(*c.Broker, c.Inbox, defaultStateDir(c.Inbox), true, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

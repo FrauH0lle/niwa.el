@@ -50,6 +50,18 @@ Move the old top-level `repositories` and `token_file` into `sources`; the
 gateway refuses the old shape. `github` is reserved for github.com. Omit
 `base_url` on that source: polling still uses `https://api.github.com`.
 
+The gateway keeps its private state (publication ledger, checkpoints, event
+evidence, forge and spend ledgers) in `state_dir`, default `gateway-state`
+beside the inbox. It must be outside the inbox and writable only by the
+gateway user; in a split deployment, put it on a volume only the gateway
+mounts. Earlier versions kept this state in `inbox/.gateway/`, which the host
+can write; the gateway refuses to start while that directory exists. Stop the
+gateway and run `niwa-gateway -config PATH -migrate-state` once, as the
+gateway user. It moves the known state files to `state_dir`, discards the
+broker lock and temporary files, then removes `inbox/.gateway/`. It refuses,
+before writing, unknown files and files present in both places. It moves
+existing evidence as is, so it cannot tell evidence the host wrote earlier.
+
 A `gitlab` source takes an HTTPS `base_url` such as
 `https://git.example.org:8443/gitlab` and full project paths such as
 `group/subgroup/project`. Names are unique and match `[a-z0-9][a-z0-9.-]*`.
@@ -171,14 +183,14 @@ option to nil to stop polling.
 stage replay batch -> publish to new/ -> commit ledger and event evidence -> advance checkpoints
 ```
 
-Keep `.gateway/` when restarting. If publication stops before the ledger
+Keep `state_dir` when restarting. If publication stops before the ledger
 commit, the next cycle republishes the staged entries with the same IDs and
 timestamps, even if a consumer already claimed them or the source changed.
 After the ledger commit, recovery finishes the private `event-*.json` evidence
 and the checkpoint without republishing. This evidence records the repository,
 thread, event kinds, GitHub author ID and any observed head for standing forge
 actions. The host can claim inbox entries but must not be able to replace
-`.gateway/` or write its contents. Entries published before evidence recording
+`state_dir` or write its contents. Entries published before evidence recording
 was installed remain eligible only for a one-call approval.
 
 The poll source supplies the instance name used in entries and ledger keys.
@@ -238,12 +250,15 @@ Provision ownership and group access before starting a split-user deployment:
 | --- | --- | --- |
 | `grants/` (and each grant file) | Niwa host | Gateway |
 | `grants-status/` and socket directory | Gateway | Niwa host via shared group |
-| `inbox/.gateway/` | Gateway only | Gateway only |
+| `inbox/` entries and `gateway.json` | Gateway (`0640`) | Niwa host via shared group, which claims entries |
+| `state_dir` | Gateway only | Gateway only |
 
 Use shared-group setgid directories (for example `2750`), group-readable grant
 files, and parent directories that do not let an untrusted process replace
-these paths. The gateway writes status files and the heartbeat as `0640` when
-the broker is enabled, and the listener as `0660`. Grant writers must publish
+these paths. The gateway writes status files, inbox entries and the heartbeat
+as `0640`, and the listener as `0660`. The host claims entries by renaming
+them, so give its group write access to `inbox/new` and `inbox/cur` (for
+example `2770`). Grant writers must publish
 by atomic rename. Pass only the socket, not its parent, credentials, grant
 directories, or inbox, into a restricted adapter box. Do not mount the broker
 socket in its tool sandboxes.
@@ -313,7 +328,7 @@ unaccounted requests keep their
 reservation through the window, including after a crash. This is a token cap,
 not an exact provider bill: the input estimate is not a provider-guaranteed
 bound. Set the provider-side spend limit as a backstop. Keep
-`inbox/.gateway/model-spend.json`, `inbox/.gateway/model-retired-*.json`, and
+`model-spend.json` and `model-retired-*.json` in `state_dir`, and
 `grants-status/` across restarts; deleting them loses accounting evidence.
 
 For hermetic tests only, start `niwa-gateway -config PATH -test-mode` with
@@ -534,7 +549,7 @@ access to the fork. `pr_update` only PATCHes title and body on the open PR
 matching the configured agent, fork, base and reviewed head.
 
 An [operation](testdata/contract/forge-operation-v1.json) has a retry-stable,
-repository-scoped ID bound to its content. Keep `inbox/.gateway/forge-*.json`
+repository-scoped ID bound to its content. Keep `forge-*.json` in `state_dir`
 across restarts: intent is durable before writes, and outcome is durable before
 receipt publication. A replay returns the recorded outcome without another
 upstream request; a changed payload under the same ID returns `409`

@@ -18,6 +18,7 @@ import (
 
 type config struct {
 	Inbox        string         `json:"inbox"`
+	StateDir     string         `json:"state_dir"`
 	PollInterval string         `json:"poll_interval"`
 	Sources      []sourceConfig `json:"sources"`
 	Broker       *brokerConfig  `json:"broker"`
@@ -89,6 +90,31 @@ func pathInside(dir, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// defaultStateDir keeps private state beside the inbox, never inside the host-writable maildir.
+func defaultStateDir(inbox string) string {
+	return filepath.Join(filepath.Dir(inbox), "gateway-state")
+}
+
+// resolvePaths returns the resolved inbox and private state directory.
+func resolvePaths(c config) (string, string, error) {
+	inbox, err := resolveInbox(c.Inbox)
+	if err != nil {
+		return "", "", errors.New("cannot resolve inbox path")
+	}
+	state := c.StateDir
+	if state == "" {
+		state = defaultStateDir(c.Inbox)
+	}
+	if !filepath.IsAbs(state) {
+		return "", "", errors.New("state_dir must be an absolute path")
+	}
+	resolved, err := resolveInbox(state)
+	if err != nil || pathInside(inbox, resolved) || pathInside(resolved, inbox) || pathInside(c.Inbox, state) {
+		return "", "", errors.New("state_dir must be outside the inbox, including symlink aliases")
+	}
+	return inbox, resolved, nil
+}
+
 func readToken(path string) (string, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -130,12 +156,15 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 	if err != nil {
 		return nil, err
 	}
-	inbox, err := resolveInbox(c.Inbox)
+	inbox, state, err := resolvePaths(c)
 	if err != nil {
-		return nil, errors.New("cannot resolve inbox path")
+		return nil, err
+	}
+	if _, err := os.Lstat(legacyStateDir(inbox)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("inbox/.gateway holds legacy private state; stop the gateway and run niwa-gateway -config PATH -migrate-state")
 	}
 	g := &gateway{
-		inbox: inbox, configuredInbox: c.Inbox, interval: interval, now: now,
+		inbox: inbox, state: state, configuredInbox: c.Inbox, interval: interval, now: now,
 		heartbeat: heartbeat{
 			Version: "0.1.0", SupportedSchemas: []int{schema}, StartedAt: now().UTC(),
 			PollInterval: interval.String(), Sources: make(map[string]sourceStatus), Repositories: make(map[string]repoStatus),
@@ -177,14 +206,14 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 	if g.containsCredential(g.heartbeat) {
 		return nil, errors.New("gateway configuration contains credential material")
 	}
-	for _, dir := range []string{"tmp", "new", "cur", ".gateway"} {
-		if err := os.MkdirAll(filepath.Join(inbox, dir), 0700); err != nil {
+	for _, dir := range []string{filepath.Join(inbox, "tmp"), filepath.Join(inbox, "new"), filepath.Join(inbox, "cur"), state} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, errors.New("cannot create inbox directories")
 		}
 	}
 	if c.Broker != nil {
 		c.Broker.sources = c.Sources
-		g.broker, err = openBroker(*c.Broker, inbox, testMode, now)
+		g.broker, err = openBroker(*c.Broker, inbox, state, testMode, now)
 		if err != nil {
 			return nil, err
 		}
@@ -223,7 +252,8 @@ func main() {
 	deviceAction := flags.String("owner-devices", "", "code, list, activate, or remove owner devices")
 	deviceSocket := flags.String("owner-device-socket", "", "path to the owner device admin Unix socket")
 	fingerprint := flags.String("fingerprint", "", "owner device fingerprint for activate or remove")
-	const usage = "usage: niwa-gateway -config PATH [-test-mode] or -owner-devices code|list|activate|remove -owner-device-socket PATH [-fingerprint FP]"
+	migrate := flags.Bool("migrate-state", false, "move legacy inbox/.gateway state to state_dir, then exit")
+	const usage = "usage: niwa-gateway -config PATH [-test-mode | -migrate-state] or -owner-devices code|list|activate|remove -owner-device-socket PATH [-fingerprint FP]"
 	err := flags.Parse(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		log.Print(usage)
@@ -240,6 +270,15 @@ func main() {
 	}
 	if *configPath == "" || *deviceAction != "" || *deviceSocket != "" || *fingerprint != "" {
 		log.Fatal(usage)
+	}
+	if *migrate {
+		if *testMode {
+			log.Fatal(usage)
+		}
+		if err := migrateState(*configPath); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	g, err := openGateway(*configPath, nil, time.Now, *testMode)
 	if err != nil {

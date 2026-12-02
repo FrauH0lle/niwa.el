@@ -110,7 +110,7 @@ type forgeAdapter interface {
 	observeDispatch(ctx context.Context, token string, e *forgeEntry)
 }
 
-func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shared []string) (*forgeBroker, func(), error) {
+func openForge(ctx context.Context, b *broker, inbox, state string, testMode bool, shared []string) (*forgeBroker, func(), error) {
 	c := b.config.Forge
 	var origin string
 	if testMode || c.TestUpstream != "" {
@@ -161,7 +161,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		return nil, nil, errors.New("invalid or shared broker credential material")
 	}
 	f := &forgeBroker{broker: b, pat: pat, forgeEndpoint: forgeEndpoint{client: *b.client, api: origin, git: origin},
-		ledger: filepath.Join(inbox, ".gateway"), receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
+		ledger: state, receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
 	f.client.Timeout = 10 * time.Second
 	if f.adapter, err = newGitHubForge(b, &f.forgeEndpoint, pat, hasApp, shared); err != nil {
 		return nil, nil, err

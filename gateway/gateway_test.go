@@ -125,7 +125,7 @@ func TestPublishesOnlySnapshotChangesAcrossRestarts(t *testing.T) {
 
 func TestRestartReplaysUncommittedPublicationBeforePolling(t *testing.T) {
 	inbox, _, config := testConfig(t, testRepo)
-	ledger := filepath.Join(inbox, ".gateway", "ledger.json")
+	ledger := filepath.Join(defaultStateDir(inbox), "ledger.json")
 	g := startGateway(t, config, func(_ context.Context, _, checkpoint string) (Batch, error) {
 		if checkpoint != "" {
 			t.Fatalf("initial checkpoint = %q", checkpoint)
