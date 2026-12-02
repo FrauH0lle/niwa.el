@@ -367,6 +367,35 @@ Use the assignment's existing view so killing its data buffer closes it."
         (should-not (memq 'publish actions)))
       (should-not (file-exists-p (file-name-concat root "writes"))))))
 
+(niwa-deftest niwa-dispatcher-scan/proposal-merge-notices
+  (:doc "A verified source merge re-applies for a fresh card, or ends a proposal it already includes" :quiet t)
+  (dolist (case '(("other" "theirs\n" "re-applied for fresh owner review" publish)
+                  ("result" "mine\n" "already included at the current start point" nil)))
+    (niwa-propose-assignment-test--with-run "propose"
+      (niwa-propose-assignment-test--send "proposal-before-merge")
+      (niwa-dispatcher-scan)
+      (niwa-propose-assignment-test--propose (car requests) "Proposed file" "mine\n")
+      (let ((version (plist-get (niwa-propose-assignment-test--held) :version))
+            (writer (file-name-concat root "merge-writer")))
+        (should (niwa-propose-assignment-test--notice checkout))
+        (niwa-propose-publisher-test--git root "clone" upstream writer)
+        (let ((merged (niwa-propose-publisher-test--commit writer "Merged source" (nth 0 case) (nth 1 case))))
+          (niwa-propose-publisher-test--git writer "push" upstream "HEAD:refs/heads/main")
+          (niwa-propose-publisher-test--write
+           state (format "{\"source_state\":\"closed\",\"source_merged\":true,\"source_merge_sha\":\"%s\"}" merged)))
+        (niwa-propose-assignment-test--send "proposal-merged" "pr_closed")
+        (niwa-dispatcher-scan)
+        (let ((texts (mapcan (lambda (notice) (mapcar (lambda (cause) (plist-get cause :text)) (plist-get notice :causes)))
+                             (niwa-notice-store-list checkout)))
+              (held (niwa-propose-assignment-test--held)))
+          (should (seq-some (lambda (text) (string-search (nth 2 case) text)) texts))
+          (if (nth 3 case)
+              (let ((cause (niwa-propose-assignment-test--cause (niwa-propose-assignment-test--notice checkout))))
+                (should-not (equal version (plist-get held :version)))
+                (should (memq 'publish (niwa-notice-cause-actions cause))))
+            (should-not (plist-get held :review))))
+        (should-not (file-exists-p (file-name-concat root "writes")))))))
+
 (niwa-deftest niwa-dispatcher-scan/proposal-replacement-during-approval
   (:doc "A replacement during forge validation cannot inherit the old card's intent" :quiet t)
   (niwa-propose-assignment-test--with-run "propose"
