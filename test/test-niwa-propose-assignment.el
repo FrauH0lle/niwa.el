@@ -99,7 +99,8 @@
       (plist-get call :result))))
 
 (defmacro niwa-propose-assignment-test--with-run (ceiling &rest body)
-  "Exercise BODY with inbox, forge, workspace and stubbed model at CEILING."
+  "Exercise BODY with inbox, forge, workspace and stubbed model at CEILING.
+Use the assignment's existing view so killing its data buffer closes it."
   (declare (indent 1) (debug (form body)))
   `(niwa-propose-publisher-test--with-forge
      (let* ((niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
@@ -194,7 +195,7 @@
             (should (plist-get (niwa-propose-assignment-test--cause original) :push))
             (untouched)
             (with-current-buffer (niwa-propose-assignment-test--buffer first)
-              (niwa-pq-test--with-view-here old-view
+              (let ((old-view niwa--view-buffer))
                 (should (eq (current-buffer) (niwa-propose-assignment-test--act 'publish original)))
                 (let* ((old-card (niwa-pq-test--card old-view))
                        (opened (seq-find (lambda (notice) (equal (plist-get notice :id) (plist-get original :id)))
@@ -213,7 +214,7 @@
                   (let ((current (niwa-propose-assignment-test--notice checkout)))
                     (should-not (plist-get (niwa-propose-assignment-test--cause current) :push))
                     (with-current-buffer (niwa-propose-assignment-test--buffer second)
-                      (niwa-pq-test--with-view-here view
+                      (let ((view niwa--view-buffer))
                         (should (eq (current-buffer) (niwa-propose-assignment-test--act 'publish current)))
                         (untouched)
                         (let ((card (niwa-pq-test--card view)))
@@ -318,7 +319,7 @@
     (let ((fsm (car requests)))
       (niwa-propose-assignment-test--propose fsm "Do not overwrite" "mine\n")
       (with-current-buffer (niwa-propose-assignment-test--buffer fsm)
-        (niwa-pq-test--with-view-here view
+        (let ((view niwa--view-buffer))
           (niwa-propose-assignment-test--act 'publish (niwa-propose-assignment-test--notice checkout))
           (let* ((review (plist-get (niwa-propose-assignment-test--held) :review))
                  (ref (concat "refs/heads/" (plist-get review :branch))))
@@ -377,7 +378,7 @@
       (niwa-test--await 5 "assignment slot was not released"
         (not (plist-get (niwa-propose-assignment-test--record) :run)))
       (with-current-buffer (niwa-propose-assignment-test--buffer first)
-        (niwa-pq-test--with-view-here view
+        (let ((view niwa--view-buffer))
           (niwa-propose-assignment-test--act 'publish (niwa-propose-assignment-test--notice checkout))
           (let ((card (niwa-pq-test--card view))
                 (publish (symbol-function 'niwa-propose-publish))
