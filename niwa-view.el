@@ -22,6 +22,7 @@
 (require 'button)
 (require 'cl-lib)
 (require 'niwa-execution)
+(require 'niwa-pending-inputs)
 (require 'niwa-present)
 (require 'niwa-theme-faces)
 (require 'niwa-tool-task)
@@ -74,11 +75,6 @@
 (declare-function niwa-implementation-policy-current
                   "niwa-implementation-policy" (&optional session buffer))
 (autoload 'niwa-implementation-policy-current "niwa-implementation-policy")
-
-;; `niwa-pending-inputs'
-(declare-function niwa-pending-inputs-clear
-                  "niwa-pending-inputs" ())
-(defvar niwa-pending-inputs--event-trigger)
 
 ;; `niwa-permission-queue'
 (declare-function niwa-permission-queue-abort-all
@@ -1220,17 +1216,17 @@ the conversation, so the pinned prompt looks past it.  A preview matches
 when it is the whole trigger, or ends in `niwa-preview-ellipsis' after a
 long prefix of it; a user prompt that merely starts like the trigger is
 kept."
-  (when-let* ((trigger (bound-and-true-p niwa-pending-inputs--event-trigger))
-              (preview (plist-get entry :preview))
+  (when-let* ((preview (plist-get entry :preview))
               ((stringp preview))
               (preview (string-trim preview)))
-    (or (equal preview trigger)
-        (when-let* (((string-suffix-p niwa-preview-ellipsis preview))
-                    (text (string-trim-right
-                           (string-remove-suffix niwa-preview-ellipsis
-                                                 preview))))
-          (and (>= (length text) (min 60 (length trigger)))
-               (string-prefix-p text trigger))))))
+    (let ((trigger niwa-pending-inputs--event-trigger))
+      (or (equal preview trigger)
+          (when-let* (((string-suffix-p niwa-preview-ellipsis preview))
+                      (text (string-trim-right
+                             (string-remove-suffix niwa-preview-ellipsis
+                                                   preview))))
+            (and (>= (length text) (min 60 (length trigger)))
+                 (string-prefix-p text trigger)))))))
 
 (defun niwa-view--refresh-continuation-prompt (data-buffer historical-p)
   "Cache the prompt governing DATA-BUFFER's compacted live segment.
