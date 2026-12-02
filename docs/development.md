@@ -220,13 +220,17 @@ breaks [commits.md](commits.md) before the commit exists
 The hook runs only after the pre-commit tier passes; check a draft with the same
 command first ([Checking a draft](commits.md#checking-a-draft)).
 
-#### Restricted-run egress acceptance
+#### Broker acceptance in CI
 
-With Eask, the installed Claude Code CLI, and Go on `PATH`, run:
+The partitioned CI job provisions the pinned Claude Code CLI and adapter and
+requires all ten restricted model broker cases (including no-egress), plus the
+real forge broker merge fixture. Both steps reject skipped tests. With Eask
+and Go on `PATH`, run the same lanes locally from the checkout root:
 
 ```bash
-NIWA_TEST_ACP_ADAPTER=/path/to/claude-agent-acp \
-  python3 test/restricted-acp.broker.py RestrictedAcp.test_no_egress
+NIWA_TEST_ACP_RUNTIME=/path/to/runtime.json python3 test/restricted-acp.broker.py
+(cd gateway && NIWA_E09_ERT_COMMAND='python3 test/run_tests.py test/test-niwa-merge.el' \
+  go test -count=1 -v -run '^TestForgeMergeHostERT$')
 ```
 
 The harness needs Python 3, usable Bubblewrap with the restricted tool guard,

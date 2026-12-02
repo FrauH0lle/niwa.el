@@ -242,9 +242,10 @@ For OpenAI Responses, set `openai_key_file` to a separate private OpenAI API
 key. Configure either or both key files; the two providers share one socket
 and host cap.
 Run the gateway in a container or as a separate user to keep the key out of
-the Emacs user's reach. `isolation` declares `container`, `separate_user`, or
-`same_user`; it is not an isolation test. `same_user` does not protect the key
-from an unrestricted Emacs process.
+the Emacs user's reach. Desktop model brokers may also use `same_user`:
+unrestricted Emacs sessions running as that user can read the key. `isolation`
+declares the deployment mode, not the result of an isolation test. This desktop
+option does not enable the forge broker.
 
 `grants/` and `grants-status/` sit beside the inbox on the shared volume.
 Provision ownership and group access before starting a split-user deployment:

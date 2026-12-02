@@ -1831,8 +1831,9 @@ switch engines or silently drop tools.
 A new timed Claude Code schedule needs a current restricted self-test
 (`M-x niwa-claude-code-restricted-self-test`) and a healthy gateway model
 route. Its card discloses a scoped API key billed to the configured API
-account, not the Claude subscription. On a desktop, run the gateway in a
-container or under a separate OS user. On a host that has never passed the
+account, not the Claude subscription. On a desktop, a `same_user` model broker
+is supported, but unrestricted sessions running as that user can read its key.
+Use a container or separate OS user to protect it from those sessions. On a host that has never passed the
 self-test, only already-approved timed Claude Code jobs may still launch
 unrestricted, as marked in the lobby's Schedules list. The first pass pauses
 those jobs for owner re-approval. Use `Schedule` `change` with `paused` false
@@ -1919,8 +1920,9 @@ one of these model routes:
 
 - **gptel:** use the Anthropic Messages or OpenAI Responses broker backend named by
   `niwa-dispatcher-backend`, configured below.
-- **Claude Code:** use a gateway with a model key in a container or separate
-  OS user. Run `M-x niwa-claude-code-restricted-self-test` for the installed
+- **Claude Code:** use a gateway with a scoped model key. A desktop `same_user`
+  model broker is supported, but its key is readable by unrestricted sessions
+  running as that user. Run `M-x niwa-claude-code-restricted-self-test` for the installed
   CLI and adapter and the current gateway route. Each run gets a scoped
   grant and a model budget; the isolated adapter never uses the owner's
   Claude login. Niwa revokes the grant when the turn settles.

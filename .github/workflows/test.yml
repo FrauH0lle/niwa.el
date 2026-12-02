@@ -74,6 +74,9 @@ jobs:
       run: |
         sudo apt-get update -o Acquire::Retries=3
         sudo apt-get -y install ripgrep bubblewrap locales imagemagick
+        if [ '${{ matrix.test-lane }}' = partitioned ]; then
+          sudo apt-get -y install openssh-server
+        fi
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
     - name: Provision German UTF-8 locale for control filesystem tests
@@ -162,15 +165,27 @@ jobs:
           '{status: "ready", cli: $cli, adapter: $adapter}' > "$runtime/runtime.json"
         printf 'NIWA_TEST_ACP_RUNTIME=%s/runtime.json\n' "$runtime" >> "$GITHUB_ENV"
 
-    - name: Require real restricted ACP stream
+    - name: Require restricted model broker and no-egress acceptance
       if: matrix.test-lane == 'partitioned'
       shell: bash
       run: |
         # unittest exits successfully on a skip; acceptance requires a pass.
-        python3 test/restricted-acp.broker.py RestrictedAcp.test_niwa_stream 2>&1 \
+        python3 test/restricted-acp.broker.py 2>&1 \
           | tee "$RUNNER_TEMP/restricted-acp.log"
-        grep -Eq '^Ran 1 test in ' "$RUNNER_TEMP/restricted-acp.log"
+        grep -Eq '^Ran 10 tests in ' "$RUNNER_TEMP/restricted-acp.log"
         grep -Fxq 'OK' "$RUNNER_TEMP/restricted-acp.log"
+
+    - name: Require real forge broker merge acceptance
+      if: matrix.test-lane == 'partitioned'
+      working-directory: gateway
+      shell: bash
+      env:
+        NIWA_E09_ERT_COMMAND: python3 test/run_tests.py test/test-niwa-merge.el
+      run: |
+        go test -count=1 -v -run '^TestForgeMergeHostERT$' \
+          | tee "$RUNNER_TEMP/forge-merge.log"
+        grep -q '^--- PASS: TestForgeMergeHostERT ' "$RUNNER_TEMP/forge-merge.log"
+        grep -q '0 unexpected; 0 skipped$' "$RUNNER_TEMP/forge-merge.log"
 
     - name: Check compilation and tests
       if: matrix.test-lane == 'partitioned'
