@@ -23,6 +23,37 @@ type namedTestSource struct {
 
 func (s namedTestSource) Name() string { return s.name }
 
+type managedTestSource struct {
+	namedTestSource
+	refreshed string
+}
+
+func (s *managedTestSource) refreshCredential(_ *gateway, tokenFile string) {
+	s.refreshed = tokenFile
+}
+
+func (s *managedTestSource) pollStatus() sourceStatus {
+	return sourceStatus{VersionStatus: "fake verified"}
+}
+
+func TestPollSourceRefreshesAndReportsStatus(t *testing.T) {
+	_, tokenFile, config := testConfig(t, testRepo)
+	fake := &managedTestSource{namedTestSource: namedTestSource{name: "github"}}
+	fake.fakeSource = func(_ context.Context, _, _ string) (Batch, error) {
+		if fake.refreshed != tokenFile {
+			t.Fatalf("credential not refreshed before poll: %q", fake.refreshed)
+		}
+		return Batch{}, nil
+	}
+	g, err := openGateway(config, func(sourceConfig, string) source { return fake }, time.Now, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitLabCycle(t, g).Sources[fake.name].VersionStatus; got != "fake verified" {
+		t.Fatalf("missing status from source: %q", got)
+	}
+}
+
 func startNamedTestSource(t *testing.T, path, name string, poll fakeSource, now time.Time) *gateway {
 	t.Helper()
 	configureTestGitLab(t, path, name, "https://"+name+".example.test/gitlab", false)

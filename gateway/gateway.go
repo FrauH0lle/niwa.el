@@ -17,8 +17,13 @@ type source interface {
 	// Name identifies this instance in published entries and on disk.
 	Name() string
 	ValidRepository(repo string) bool
-	// An incomplete poll returns an error, even if it obtained partial results.
+	// An error discards the batch; PartialError reports an independently failed scan.
 	Poll(ctx context.Context, repo, checkpoint string) (Batch, error)
+}
+
+type managedPollSource interface {
+	refreshCredential(*gateway, string)
+	pollStatus() sourceStatus
 }
 
 var errPollNotFound = errors.New("source object unavailable")
@@ -188,7 +193,7 @@ func (g *gateway) cycle(ctx context.Context) error {
 
 func (g *gateway) scan(ctx context.Context, l *ledger) error {
 	for _, instance := range g.sources {
-		if s, ok := instance.source.(*gitlabSource); ok {
+		if s, ok := instance.source.(managedPollSource); ok {
 			s.refreshCredential(g, instance.config.TokenFile)
 		}
 	}
@@ -211,8 +216,8 @@ func (g *gateway) scan(ctx context.Context, l *ledger) error {
 		if err := g.scanInstance(ctx, l, checkpoints, instance); err != nil {
 			return err
 		}
-		if s, ok := instance.source.(*gitlabSource); ok {
-			g.heartbeat.Sources[instance.config.Name] = s.status
+		if s, ok := instance.source.(managedPollSource); ok {
+			g.heartbeat.Sources[instance.config.Name] = s.pollStatus()
 		}
 	}
 	return nil

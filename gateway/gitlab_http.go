@@ -53,6 +53,7 @@ func newGitLab(cfg sourceConfig, token string, scrubSlot int, now func() time.Ti
 
 func (s *gitlabSource) Name() string                { return s.config.Name }
 func (*gitlabSource) ValidRepository(r string) bool { return validGitLabProject(r) }
+func (s *gitlabSource) pollStatus() sourceStatus    { return s.status }
 
 func (s *gitlabSource) credentialStatus(status string) {
 	s.status.Credential = &pollCredentialStatus{Status: status, ExpiresAt: "unknown"}
@@ -140,11 +141,8 @@ func (s *gitlabSource) verifyCredential(ctx context.Context) error {
 var gitLabVersion = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?$`)
 
 func (s *gitlabSource) verifyVersion(ctx context.Context) error {
-	switch s.status.VersionStatus {
-	case "verified":
+	if s.status.VersionStatus == "verified" {
 		return nil
-	case string(errGitLabOld):
-		return errGitLabOld
 	}
 	var info struct{ Version string }
 	if _, err := s.get(ctx, "/version", nil, &info); err != nil {

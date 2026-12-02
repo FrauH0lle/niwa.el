@@ -164,6 +164,72 @@ func matchGitLabContract(t *testing.T, value any, fixture string) {
 	}
 }
 
+func TestGitLabPollingRequiresCurrentScopeEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, body string
+		want       pollStatus
+	}{
+		{"null scopes", `{"id":22,"scopes":null}`, errGitLabScopes},
+		{"unverifiable scopes", `{"id":22,"scopes":"read_api"}`, errGitLabScopes},
+		{"expired", `{"id":22,"scopes":["read_api"],"expires_at":"2026-11-30"}`, errGitLabRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := fakeGitLab(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() != gitLabAPI+"/personal_access_tokens/self" {
+					t.Errorf("unverified token reached %s", r.URL)
+				}
+				fmt.Fprint(w, tc.body)
+			})
+			g := gitLabTestGateway(t, func() time.Time { return now }, cfg)
+			status := gitLabCycle(t, g)
+			if got := status.Repositories["lab:"+gitLabTestRepo].LastError; got != string(tc.want) {
+				t.Fatalf("repository error = %q, want %q", got, tc.want)
+			}
+			if got := gitLabEntries(t, g); len(got) != 0 {
+				t.Fatalf("unverified token published %d entries", len(got))
+			}
+		})
+	}
+}
+
+func TestGitLabPollsAfterServerUpgrade(t *testing.T) {
+	var upgraded atomic.Bool
+	cfg := fakeGitLabWithNoNotes(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case gitLabAPI + "/personal_access_tokens/self":
+			fmt.Fprint(w, `{"id":22,"scopes":["read_api"]}`)
+		case gitLabAPI + "/version":
+			if upgraded.Load() {
+				fmt.Fprint(w, `{"version":"18.11.0"}`)
+			} else {
+				fmt.Fprint(w, `{"version":"18.10.0"}`)
+			}
+		case gitLabMRs:
+			fmt.Fprint(w, `[{"iid":7,"state":"opened","author":{"id":42}}]`)
+		case gitLabMRs + "/7":
+			fmt.Fprint(w, `{"iid":7,"state":"opened","author":{"id":42}}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	g := gitLabTestGateway(t, time.Now, cfg)
+	if got := gitLabCycle(t, g).Sources["lab"].VersionStatus; got != string(errGitLabOld) {
+		t.Fatalf("old version status = %q", got)
+	}
+	if got := len(gitLabEntries(t, g)); got != 0 {
+		t.Fatalf("published %d entries before upgrade", got)
+	}
+	upgraded.Store(true)
+	if got := gitLabCycle(t, g).Sources["lab"].VersionStatus; got != "verified" {
+		t.Fatalf("upgraded version status = %q", got)
+	}
+	if got := len(gitLabEntries(t, g)); got != 1 {
+		t.Fatalf("published %d entries after upgrade, want 1", got)
+	}
+}
+
 func TestGitLabCredentialIsolationAndReplacement(t *testing.T) {
 	var firstPhase atomic.Int32
 	var versionReads, scopeReads atomic.Int32
