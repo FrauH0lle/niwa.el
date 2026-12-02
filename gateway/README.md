@@ -57,10 +57,13 @@ gateway user; in a split deployment, put it on a volume only the gateway
 mounts. Earlier versions kept this state in `inbox/.gateway/`, which the host
 can write; the gateway refuses to start while that directory exists. Stop the
 gateway and run `niwa-gateway -config PATH -migrate-state` once, as the
-gateway user. It moves the known state files to `state_dir`, discards the
-broker lock and temporary files, then removes `inbox/.gateway/`. It refuses,
-before writing, unknown files and files present in both places. It moves
-existing evidence as is, so it cannot tell evidence the host wrote earlier.
+gateway user. It moves the ledger, checkpoints, staged batch, and spend and
+forge ledgers to `state_dir`, then removes `inbox/.gateway/`. It discards the
+broker lock, temporary files and the `event-*.json` trigger evidence, logging
+each discarded file: the host could have written that evidence. Entries
+published before migration therefore need a one-call approval rather than a
+standing mandate. It refuses, before writing, unknown files and files present
+in both places.
 
 A `gitlab` source takes an HTTPS `base_url` such as
 `https://git.example.org:8443/gitlab` and full project paths such as

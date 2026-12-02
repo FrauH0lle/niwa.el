@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,12 +13,13 @@ import (
 func legacyStateDir(inbox string) string { return filepath.Join(inbox, ".gateway") }
 
 // legacyStateFamily reports whether name is moved (true), discarded (false), or unknown (error).
+// Trigger evidence is discarded: the host could write it, and the broker trusts it without re-verification.
 func legacyStateFamily(name string) (bool, error) {
 	switch {
 	case name == "ledger.json", name == "checkpoints.json", name == "pending.json", name == "model-spend.json",
-		strings.HasPrefix(name, "event-"), strings.HasPrefix(name, "forge-"), strings.HasPrefix(name, "model-retired-"):
+		strings.HasPrefix(name, "forge-"), strings.HasPrefix(name, "model-retired-"):
 		return true, nil
-	case name == "broker.lock", strings.HasPrefix(name, ".write-"):
+	case strings.HasPrefix(name, "event-"), name == "broker.lock", strings.HasPrefix(name, ".write-"):
 		return false, nil
 	}
 	return false, fmt.Errorf("inbox/.gateway contains unknown file %q; move it by hand", name)
@@ -64,6 +66,8 @@ func migrateState(path string) error {
 			if err := copyStateFile(from, filepath.Join(state, item.Name())); err != nil {
 				return fmt.Errorf("cannot move %s: %w", item.Name(), err)
 			}
+		} else {
+			log.Printf("migrate-state: discarding inbox/.gateway/%s", item.Name())
 		}
 		if err := os.Remove(from); err != nil {
 			return err

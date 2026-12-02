@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -104,7 +105,7 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 	if err := os.Remove(mail); err != nil {
 		t.Fatal(err)
 	}
-	// Evidence the host can write, in the legacy inbox/.gateway location, is not authority either.
+	// Evidence the host could write in the legacy inbox/.gateway is not authority, before or after migration.
 	legacy := legacyStateDir(inbox)
 	if err := os.MkdirAll(legacy, 0700); err != nil {
 		t.Fatal(err)
@@ -112,9 +113,17 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 	forgedFacts, _ := json.Marshal(publishedEvent{"", mergeFixtureRepo, ob.Thread, ob.Snapshot.HeadSHA, ob.Kinds, ob.Author.ID})
 	writeFixture(t, filepath.Join(legacy, publishedEventName(forgedID)), forgedFacts, 0600)
 	post("host-evidence", forgedID, 403, needsTap)
-	if err := os.RemoveAll(legacy); err != nil {
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	data, _ := json.Marshal(config{Inbox: inbox, PollInterval: "1m",
+		Sources: githubTestConfig(filepath.Join(filepath.Dir(cfgPath), "token"), mergeFixtureRepo)})
+	writeFixture(t, cfgPath, data, 0600)
+	if err := migrateState(cfgPath); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Lstat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("migration left inbox/.gateway")
+	}
+	post("migrated-evidence", forgedID, 403, needsTap)
 	// An inbox file published just before a failed ledger commit is not authority.
 	setStandingFixtureSource(g, "github", mergeFixtureRepo, func(context.Context, string, string) (Batch, error) {
 		if err := os.Mkdir(g.statePath("ledger.json"), 0700); err != nil {

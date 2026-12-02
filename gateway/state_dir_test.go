@@ -87,9 +87,9 @@ func TestMigrateStateMovesLegacyFamilies(t *testing.T) {
 	if err := os.MkdirAll(old, 0700); err != nil {
 		t.Fatal(err)
 	}
-	kept := []string{"checkpoints.json", "event-" + strings.Repeat("b", 64) + ".json", "forge-x-merge.json",
+	kept := []string{"checkpoints.json", "forge-x-merge.json",
 		"ledger.json", "model-retired-a.json", "model-spend.json", "pending.json"}
-	for _, name := range append(slices.Clone(kept), "broker.lock", ".write-123") {
+	for _, name := range append(slices.Clone(kept), "broker.lock", ".write-123", "event-"+strings.Repeat("b", 64)+".json") {
 		writeFixture(t, filepath.Join(old, name), []byte(name), 0600)
 	}
 	// Refuse before any write when a file exists in both places.
