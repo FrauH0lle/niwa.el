@@ -149,7 +149,7 @@ func TestDispatchMandateAndSignedCall(t *testing.T) {
 	const thread = "github:owner/project/issues/42"
 	const scope = `"workflow":"deploy.yml","ref":"main","refKind":"branch","refMode":"evolving"`
 	base := `"mandateId":"dispatch","version":1,"repository":"owner/project","thread":"` + thread + `","operation":"dispatch"`
-	mandate := fmt.Sprintf(`{"kind":"mandate",%s,"expiresAt":%d,"workflows":[{%s,"inputs":{"target":["test","production"]}}],"standing":{"kinds":["comment"],"authors":[123]}}`, base, forgeClock().Unix()+3600, scope)
+	mandate := bindTestMandate(fmt.Sprintf(`{"kind":"mandate",%s,"expiresAt":%d,"workflows":[{%s,"inputs":{"target":["test","production"]}}],"standing":{"kinds":["comment"],"authors":[123]}}`, base, forgeClock().Unix()+3600, scope))
 	prepare(mandate, 409)
 	fake.mode.Store(0)
 	prepare(strings.Replace(mandate, `"evolving"`, `"reviewed"`, 1), 400)

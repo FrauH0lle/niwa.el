@@ -11,6 +11,7 @@
 (require 'niwa-collaboration-host)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-support)
+(require 'niwa-forge)
 (require 'niwa-model-grant)
 (require 'niwa-workspace-schedule)
 (require 'seq)
@@ -37,19 +38,45 @@
     (unless selector (user-error "This assignment has no device-signed mandate"))
     (niwa-collaboration-host-mandate-call action selector)))
 
+(defun niwa-signed-assignment-binding (payload)
+  "Read the instance binding from signed PAYLOAD without changing its bytes.
+Only the gateway verifies the signature; this validates the scope locally."
+  (let* ((data (json-parse-string payload :object-type 'alist))
+         (binding (alist-get 'binding data))
+         (thread (alist-get 'thread data)))
+    (unless (and (equal (alist-get 'kind data) "mandate")
+                 (stringp thread)
+                 (or (string-prefix-p "github:" thread)
+                     (not (string-search ":" thread)))
+                 (if (or (assq 'format data) (assq 'binding data))
+                     (and (eq (alist-get 'format data) 2)
+                          (proper-list-p binding) (= (length binding) 3)
+                          (equal (mapcar (lambda (key) (alist-get key binding))
+                                         '(name kind baseUrl))
+                                 niwa-forge-github-binding))
+                   (not (assq 'instance data))))
+      (user-error "The signed mandate has an invalid GitHub instance binding"))
+    niwa-forge-github-binding))
+
 (defun niwa-signed-assignment-check (schedule)
   "Require live support and the exact active broker mandate for SCHEDULE."
   (niwa-signed-assignment--check-advertisement)
   (let* ((body (niwa-signed-assignment-control schedule "mandate-status"))
          (raw (gethash "payload" body)))
     (unless (and (stringp raw) (equal raw (plist-get (plist-get schedule :signed-mandate) :payload)))
-      (user-error "The gateway's signed mandate does not match this assignment"))))
+      (user-error "The gateway's signed mandate does not match this assignment"))
+    (unless (equal (car (niwa-signed-assignment-binding raw))
+                   (plist-get (plist-get schedule :event) :source))
+      (user-error "The signed mandate belongs to a different forge instance"))))
 
 (defun niwa-signed-assignment--install (workspace schedule selector ceiling raw)
   "Attach RAW signed SELECTOR and CEILING to unchanged SCHEDULE in WORKSPACE."
   (let* ((candidate (copy-tree schedule))
          (payload (json-parse-string raw :object-type 'plist))
          (thread (plist-get payload :thread)))
+    (unless (equal (car (niwa-signed-assignment-binding raw))
+                   (plist-get (plist-get schedule :event) :source))
+      (user-error "The signed mandate belongs to a different forge instance"))
     (setf (plist-get candidate :status) 'paused
           (plist-get candidate :signed-mandate) (list :selector selector :payload raw :thread thread)
           (plist-get (plist-get candidate :event) :repositories) (vector (plist-get payload :repository))
@@ -100,6 +127,8 @@ STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
                  (not (plist-get schedule :signed-mandate))
                  (equal schedule (niwa-workspace-schedule-get workspace id)))
       (user-error "Select a current active event assignment that has not been signed"))
+    (unless (equal (plist-get event :source) (car niwa-forge-github-binding))
+      (user-error "Apply/operate on GitLab arrives with ticket 10"))
     (unless (and expiry (> expiry (niwa-schedule-now)))
       (user-error "Set a future expiry on this assignment before asking an owner device to sign"))
     (unless (and ceiling (seq-contains-p (plist-get event :repositories) repo)
@@ -117,7 +146,10 @@ STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
                           :version (car (time-convert nil 1000000))))
           (opt-in (when standing (list :standing (niwa-signed-assignment--standing-scope event standing)))))
       (niwa-collaboration-host-offer-mandate
-       (append (list :kind "mandate" :expiresAt expiry) selector scope opt-in)
+       (pcase-let ((`(,name ,kind ,url) niwa-forge-github-binding))
+         (append (list :kind "mandate" :expiresAt expiry :format 2
+                       :binding (list :name name :kind kind :baseUrl url))
+                 selector scope opt-in))
        (apply-partially #'niwa-signed-assignment--install workspace schedule selector ceiling)))))
 
 (provide 'niwa-signed-assignment)

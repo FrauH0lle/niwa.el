@@ -453,6 +453,11 @@ key, rechecks expiry, scope and version, and consumes the challenge under
 the device registry lock. Challenges are held for at most five minutes and
 lost on restart. A refusal requires a fresh signing request.
 
+New mandates require `format: 2` and a signed `binding` of
+`{"name":"github","kind":"github","baseUrl":"https://github.com"}`.
+Already signed mandates with neither field are GitHub.com-only. Verification
+uses the original payload and proof; the gateway does not rewrite either.
+
 On the same host-only carrier, `mandate-support` takes no payload (or `{}`).
 `mandate-status`, `mandate-pause`, `mandate-resume`, and `mandate-revoke`
 take `payload: {"mandateId":"assignment-id","version":1}`. Status returns

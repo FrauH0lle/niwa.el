@@ -25,6 +25,10 @@
 (defconst niwa-forge-default-kind 'github
   "Forge kind used by the current single-forge configuration.")
 
+(defconst niwa-forge-github-binding
+  '("github" "github" "https://github.com")
+  "Fixed instance name, kind and base URL of GitHub.com.")
+
 (defconst niwa-forge--github-api-host "api.github.com")
 (defconst niwa-forge--github-host "github.com")
 (defconst niwa-forge--github-login-pattern "[A-Za-z0-9][A-Za-z0-9-]*")

@@ -896,6 +896,8 @@ PR author restriction.
 The host overview shows the card on connected owner viewers. Only a tap on
 an enrolled device attaches the signed ceiling and narrows the assignment to
 that thread. Ordinary Emacs schedule approvals still stop at **propose**.
+New signatures cover the forge instance shown on the card. Existing GitHub
+signatures retain their original bytes and can only authorize GitHub.com.
 Both desktop and server execution targets need a deployment-verified container
 or separate-user gateway, an advertised forge route, and a passing admission
 record for the deployed build and viewer origin. Losing support at launch

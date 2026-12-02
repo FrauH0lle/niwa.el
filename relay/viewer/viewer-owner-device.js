@@ -36,6 +36,11 @@
       names.every(name => Object.hasOwn(object, name));
     const fields = ['kind', 'host', 'challenge', 'build', 'viewerOrigin', 'mandateId', 'version',
       'repository', 'thread', 'operation', 'expiresAt'];
+    if (p.kind === 'mandate') {
+      if (p.format !== 2 || !p.binding || !hasFields(p.binding, ['name', 'kind', 'baseUrl']) ||
+          p.binding.name !== 'github' || p.binding.kind !== 'github' || p.binding.baseUrl !== 'https://github.com') return;
+      fields.push('format', 'binding');
+    }
     if (!['mandate', 'approval'].includes(p.kind) ||
         !text(p.build, /^[A-Za-z0-9._:+-]{1,128}$/) ||
         p.viewerOrigin !== window.location.origin || p.viewerOrigin === 'null' ||
@@ -247,6 +252,7 @@
       }
       field('Destination', p.pr ? link(`${p.repository} #${p.pr}`, `/pull/${p.pr}/commits/${p.head}`) : link(p.repository));
       field('Assignment / version', `${p.mandateId} / ${p.version}`);
+      if (mandate) field('Forge instance', `${p.binding.name} (${p.binding.baseUrl})`);
       field('Thread', p.thread);
       if (merge) {
         field('Base', p.base);

@@ -364,12 +364,13 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
     document.getElementById('artifact-panel').hidden = true;
   });
   await signing.getByRole('button', {name: 'Close'}).tap();
-  const mandate = String.raw`{"kind":"mandate","host":"${hostId}","challenge":"${bootstrap}","build":"${build}","viewerOrigin":"${viewerOrigin}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflows":[`
+  const mandate = String.raw`{"kind":"mandate","format":2,"binding":{"name":"github","kind":"github","baseUrl":"https://github.com"},"host":"${hostId}","challenge":"${bootstrap}","build":"${build}","viewerOrigin":"${viewerOrigin}","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflows":[`
     + `{"workflow":"run.yml","ref":"main","refKind":"branch","refMode":"evolving","inputs":{"dryRun":true,"target":["1",1,false]}},`
     + String.raw`{"workflow":"Deploy.yml","ref":"v2","refKind":"tag","refMode":"reviewed","inputs":{"label":"\u003cb\u003eplain  text\u003c/b\u003e"}}]}`;
   await push({t: 'owner-approval', payload: mandate});
   await review.tap();
   const mandateSheet = page.getByRole('dialog', {name: 'Sign dispatch mandate'});
+  await mandateSheet.getByText('github (https://github.com)', {exact: true}).waitFor();
   await mandateSheet.getByText('Each workflow dispatch requires a separate signed approval.', {exact: true}).waitFor();
   for (const [workflow, ref, mode] of [
     ['run.yml', 'main (branch)', 'evolving'], ['Deploy.yml', 'v2 (tag)', 'reviewed'],

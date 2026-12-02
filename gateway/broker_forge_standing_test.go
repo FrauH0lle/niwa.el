@@ -48,6 +48,7 @@ func TestStandingMergeRequiresCommittedGatewayEvent(t *testing.T) {
 	owner := brokerClient(t, fixture.deviceSocket)
 	mandate := map[string]any{
 		"kind": "mandate", "mandateId": "weekly", "version": 2, "repository": mergeFixtureRepo,
+		"format": 2, "binding": map[string]string{"name": "github", "kind": "github", "baseUrl": "https://github.com"},
 		"thread": mergeFixtureThread, "operation": "merge", "expiresAt": now().Add(48 * time.Hour).Unix(),
 		"base": "main", "method": "squash", "authors": []string{fake.author},
 		"standing": map[string]any{"kinds": []string{"pr_opened"}, "authors": []int64{49699333}, "dailyCap": 1},

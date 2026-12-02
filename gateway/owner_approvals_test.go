@@ -89,7 +89,8 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	support(200)
 	post(`{"action":"mandate-support","payload":{ }}`, 200, nil)
 	post(`{"action":"mandate-support","payload":{"build":"override"}}`, 400, nil)
-	mandate := `{"kind":"mandate","mandateId":"weekly","version":1,"repository":"octo/project","thread":"github:octo/project/pull/17","operation":"merge","expiresAt":1796122800,"base":"main","method":"squash","authors":["octocat"]}`
+	legacy := `{"kind":"mandate","mandateId":"weekly","version":1,"repository":"octo/project","thread":"github:octo/project/pull/17","operation":"merge","expiresAt":1796122800,"base":"main","method":"squash","authors":["octocat"]}`
+	mandate := bindTestMandate(legacy)
 	approval := `{"kind":"approval","mandateId":"weekly","version":1,"repository":"octo/project","thread":"github:octo/project/pull/17","operation":"merge","expiresAt":1796119260,"base":"main","method":"squash","author":"octocat","pr":17,"head":"0123456789abcdef0123456789abcdef01234567"}`
 	prepare := func(value string, status int) string {
 		t.Helper()
@@ -107,6 +108,29 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	}
 	const first = `{"mandateId":"weekly","version":1}`
 	const second = `{"mandateId":"weekly","version":2}`
+	legacySigned := strings.Replace(legacy, `"kind":"mandate"`,
+		`"kind":"mandate","host":"`+state.Host+`","build":"e07-fixture","viewerOrigin":"https://viewer.example"`, 1)
+	legacyPath := (&ownerDevices{path: filepath.Join(stateDir, ownerRegistryFile)}).mandatePath("weekly")
+	legacyBytes := func(raw string) {
+		t.Helper()
+		if err := writeJSON(stateDir, legacyPath, storedMandate{Payload: raw, Signer: signer, Proof: approvalProof(t, key, raw)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyBytes(strings.Replace(legacySigned, `"thread":"github:`, `"thread":"other:`, 1))
+	control("status", first, 503, nil)
+	legacyBytes(strings.Replace(legacySigned, `"repository":`, `"instance":"other","repository":`, 1))
+	control("status", first, 503, nil)
+	legacyBytes(legacySigned)
+	var old struct{ Payload string }
+	control("status", first, 200, &old)
+	if old.Payload != legacySigned {
+		t.Fatal("legacy mandate bytes changed")
+	}
+	prepare(approval, 200)
+	if err := os.Remove(legacyPath); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(admission); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +140,8 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	setAdmission(c.OwnerDevices.Build, "https://other.example", "pass")
 	support(403)
 	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
+	prepare(legacy, 400)
+	prepare(strings.Replace(mandate, "https://github.com", "https://other.example", 1), 400)
 	prepare(approval, 403)
 	prepare(strings.Replace(mandate, `"authors"`, `"html"`, 1), 400)
 	prepared := prepare(mandate, 200)
@@ -174,7 +200,7 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	post(approvalPacket("submit-sign", fresh, otherKey, approvalProof(t, otherPriv, fresh)), 403, nil)
 	submit(fresh, 200)
 
-	ops := `{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"merge","expiresAt":1796119500,"base":"main","method":"squash","authors":["octocat"]}`
+	ops := bindTestMandate(`{"kind":"mandate","mandateId":"ops","version":1,"repository":"octo/project","thread":"ops","operation":"merge","expiresAt":1796119500,"base":"main","method":"squash","authors":["octocat"]}`)
 	submit(prepare(ops, 200), 200)
 	control("resume", `{"mandateId":"ops","version":1}`, 200, nil)
 	forge := brokerClient(t, c.Forge.Socket)
@@ -214,6 +240,10 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	control("status", `{"mandateId":"ops","version":1}`, 403, nil)
 	deviceCall(t, admin, "/v1/owner/device/admin", `{"action":"remove","fingerprint":"`+fingerprint+`"}`, 200, nil)
 	support(403)
+}
+
+func bindTestMandate(raw string) string {
+	return strings.TrimSuffix(raw, "}") + `,"format":2,"binding":{"name":"github","kind":"github","baseUrl":"https://github.com"}}`
 }
 
 func TestViewerOwnerApprovalGolden(t *testing.T) {

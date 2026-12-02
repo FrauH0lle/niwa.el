@@ -35,6 +35,8 @@ var (
 
 type ownerApproval struct {
 	Kind         string               `json:"kind"`
+	Format       json.RawMessage      `json:"format,omitempty"`
+	Binding      json.RawMessage      `json:"binding,omitempty"`
 	Host         string               `json:"host,omitempty"`
 	Challenge    string               `json:"challenge,omitempty"`
 	Build        string               `json:"build,omitempty"`
@@ -78,13 +80,25 @@ func validOwnerThread(thread, repository string) bool {
 	return ownerThread.MatchString(thread) || m != nil && strings.EqualFold(m[1], repository)
 }
 
+// V1 has no format or binding fields: its only possible destination was GitHub.com.
+// V2 names that destination explicitly. Neither form can authorize GitLab writes.
+func (p ownerApproval) validForgeBinding() bool {
+	if len(p.Format) == 0 && len(p.Binding) == 0 {
+		return true
+	}
+	var binding map[string]string
+	return p.Kind == "mandate" && bytes.Equal(p.Format, []byte("2")) &&
+		json.Unmarshal(p.Binding, &binding) == nil && len(binding) == 3 &&
+		binding["name"] == defaultSourceName && binding["kind"] == "github" && binding["baseUrl"] == "https://github.com"
+}
+
 func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 	var p ownerApproval
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
 	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil ||
-		(p.Kind != "mandate" && p.Kind != "approval") || !ownerID.MatchString(p.MandateID) ||
+		(p.Kind != "mandate" && p.Kind != "approval") || !p.validForgeBinding() || !ownerID.MatchString(p.MandateID) ||
 		p.Version < 1 || p.Version > ownerSafeInteger || !ownerRepository.MatchString(p.Repository) ||
 		!validOwnerThread(p.Thread, p.Repository) || p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 ||
 		(p.Standing != nil && (p.Kind != "mandate" || !p.Standing.valid())) {
@@ -153,7 +167,7 @@ func (m ownerApproval) coversApproval(p ownerApproval) bool {
 
 func (d *ownerDevices) prepareApproval(data []byte, now time.Time) (any, *ownerDeviceError) {
 	p, ok := parseOwnerApproval(data)
-	if !ok || p.Host != "" || p.Challenge != "" || p.Build != "" || p.ViewerOrigin != "" {
+	if !ok || p.Kind == "mandate" && len(p.Binding) == 0 || p.Host != "" || p.Challenge != "" || p.Build != "" || p.ViewerOrigin != "" {
 		return nil, ownerInvalid
 	}
 	if failure := d.mandateSupport(); failure != nil {

@@ -124,6 +124,7 @@ func startMergeFixture(t *testing.T, fake *mergeFake, now func() time.Time) merg
 	b.close()
 	startTestBroker(t, c, inbox, now)
 	mandate := ownerApproval{Kind: "mandate", MandateID: "weekly", Version: 1, Repository: mergeFixtureRepo, Thread: mergeFixtureThread,
+		Format: json.RawMessage(`2`), Binding: json.RawMessage(`{"name":"github","kind":"github","baseUrl":"https://github.com"}`),
 		Operation: "merge", ExpiresAt: now().Add(time.Hour).Unix(), Base: "main", Method: "squash", Authors: []string{"octocat"}}
 	fixture := mergeFixture{inbox: inbox, forgeSocket: c.Forge.Socket, deviceSocket: c.OwnerDevices.Socket, signer: signer, key: key}
 	fixture.mandate = fixture.prepare(t, mandate)
