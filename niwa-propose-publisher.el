@@ -1005,10 +1005,23 @@ RETRY allows a new attempt after a definite rejection; `review' only observes."
 (defun niwa-propose-publisher--execute (key proposal digest authorize &optional version review)
   "Reconcile KEY or publish PROPOSAL with DIGEST, AUTHORIZE and VERSION.
 With REVIEW, only observe queued writes and return a safely retryable proposal."
-  (catch 'niwa-propose-stopped
-    (condition-case nil
-        (niwa-propose-publisher--locked key proposal digest authorize version review)
-      (error (niwa-forge-stop 'publication-state "Could not verify local or forge state; reconcile before retrying.")))))
+  (niwa-propose-publisher--with-fork
+   key (catch 'niwa-propose-stopped
+         (condition-case nil
+             (niwa-propose-publisher--locked key proposal digest authorize version review)
+           (error (niwa-forge-stop 'publication-state "Could not verify local or forge state; reconcile before retrying."))))))
+
+(defun niwa-propose-publisher--with-fork (key result)
+  "Name in stopped RESULT the fork that KEY's pending publication created.
+Set :fork-uncertain when the fork creation request may still take effect."
+  (let* ((pending (and (eq (plist-get result :status) 'stopped)
+                       (ignore-errors (plist-get (niwa-propose-publisher--journal key) :pending))))
+         (metadata (plist-get (plist-get pending :proposal) :metadata))
+         (fork-step (eq (plist-get pending :step) 'fork)))
+    (if (and (plist-get metadata :fork-needed)
+             (or (not fork-step) (memq (plist-get pending :phase) '(sent unknown))))
+        (append (list :fork (plist-get metadata :destination) :fork-uncertain fork-step) result)
+      result)))
 
 (defun niwa-propose-publisher--locked (key proposal digest authorize version review)
   "Reconcile KEY's approved PROPOSAL with DIGEST, AUTHORIZE and VERSION.

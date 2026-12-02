@@ -62,6 +62,21 @@
               (should (string-search "discarded" second))
               (should-not (file-exists-p (file-name-concat root "writes"))))))))))
 
+(ert-deftest niwa-tool-propose-names-a-created-fork-when-a-later-step-fails ()
+  (niwa-propose-publisher-test--with-forge
+    (niwa-propose-publisher-test--write state "{\"fork_missing\":true}")
+    (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
+    (let ((hook (file-name-concat fork "hooks/pre-receive")))
+      (niwa-propose-publisher-test--write hook "#!/bin/sh\nexit 1\n")
+      (set-file-modes hook #o700))
+    (let* ((proposal (niwa-propose-build input))
+           (result (niwa-propose-publish proposal (plist-get proposal :digest) #'always)))
+      (should (eq 'forge-rejected (plist-get result :reason)))
+      (should (equal "agent/project" (plist-get result :fork)))
+      (should-not (plist-get result :fork-uncertain))
+      (should (string-search "Created fork: agent/project."
+                             (plist-get (niwa-tool-propose--result result) :result))))))
+
 (ert-deftest niwa-tool-propose-owner-publishes-in-full-auto ()
   (niwa-propose-publisher-test--with-forge
     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")

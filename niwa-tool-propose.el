@@ -165,7 +165,13 @@ retry or discard an already journaled owner proposal."
     ('pending (list :result (plist-get result :message)))
     (_ (list :status 'error :result
              (string-join (delq nil (list (concat "Error: " (plist-get result :message))
-                                          (plist-get result :fix))) " ")))))
+                                          (plist-get result :fix)
+                                          (when-let* ((fork (plist-get result :fork)))
+                                            (format (if (plist-get result :fork-uncertain)
+                                                        "Fork creation may have taken effect: %s."
+                                                      "Created fork: %s.")
+                                                    fork))))
+                          " ")))))
 
 (defun niwa-tool-propose--render (name _args result render-data)
   "Render NAME's pending RESULT or its published link and fork from RENDER-DATA."
