@@ -152,7 +152,10 @@ func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
 		v = list
 	case "GET /projects/19/merge_requests/1":
 		if m := f.mr(1); m != nil {
-			v = m
+			v = clone(m)
+			if _, ok := m["lock_version"]; !ok {
+				v.(map[string]any)["lock_version"] = 0
+			}
 		} else {
 			status, v = 404, map[string]any{}
 		}
@@ -171,6 +174,14 @@ func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		m := f.mr(1)
+		version, _ := m["lock_version"].(int)
+		if body["lock_version"] != float64(version) {
+			status, v = 409, map[string]any{"message": "409 Conflict"}
+			break
+		}
+		if m["title"] != body["title"] || m["description"] != body["description"] {
+			m["lock_version"] = version + 1
+		}
 		m["title"], m["description"] = body["title"], body["description"]
 		v = m
 	default:

@@ -97,6 +97,15 @@ class Forge(BaseHTTPRequestHandler):
         path = unquote(parsed.path)
         state = json.loads(state_file.read_text())
         prs = state.setdefault("prs", [])
+        if self.command == "POST" and path == "/graphql":
+            # The PR's title and body history, as GitHub's userContentEdits and RenamedTitleEvent.
+            number = self.request_json()["variables"]["number"]
+            pr = next((pr for pr in prs if pr["number"] == number), None)
+            if not pr:
+                return self.respond(200, {"data": {"repository": {"pullRequest": None}}})
+            return self.respond(200, {"data": {"repository": {"pullRequest": {
+                "userContentEdits": {"nodes": pr.get("edits", [])},
+                "timelineItems": {"nodes": pr.get("renames", [])}}}}})
         if self.command != "GET":
             with (root / "writes").open("a") as log:
                 log.write(f"{self.command} {path}\n")
@@ -189,7 +198,16 @@ class Forge(BaseHTTPRequestHandler):
             if not pr or pr["state"] != "open":
                 return self.respond(422, {})
             data = self.request_json()
-            pr.update(title=data["title"], body=data["body"])
+            # A maintainer edit can land just before this PATCH.
+            edit = state.pop("edit_before_patch", None)
+            for login, text in ([("maintainer", dict(pr, **edit))] if edit else []) + [(account, data)]:
+                if text["title"] != pr["title"]:
+                    renames = pr.setdefault("renames", [])
+                    renames.append({"id": f"r{len(renames)}", "actor": {"login": login}, "previousTitle": pr["title"]})
+                if text["body"] != pr["body"]:
+                    edits = pr.setdefault("edits", [])
+                    edits.append({"id": f"e{len(edits)}", "editor": {"login": login}, "diff": text["body"]})
+                pr.update(title=text["title"], body=text["body"])
             status = 200
         else:
             return self.respond(404, {})

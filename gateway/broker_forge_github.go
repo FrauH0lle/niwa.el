@@ -143,14 +143,126 @@ func (g *githubForge) openPR(ctx context.Context, o forgeOperation) bool {
 	return forgeHTTPRejection(response.StatusCode)
 }
 
-func (g *githubForge) updatePR(ctx context.Context, o forgeOperation) bool {
-	payload, _ := json.Marshal(o.Approved)
-	response, err := g.request(context.WithoutCancel(ctx), g.pat, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", o.Repository, o.PullRequest), payload)
+// updatePR PATCHes the approved text. GitHub has no conditional PATCH, so it compares the
+// title and body edit history around the write and restores an unapproved edit it overwrote.
+func (g *githubForge) updatePR(ctx context.Context, o forgeOperation) string {
+	ctx = context.WithoutCancel(ctx)
+	before, ok := g.textHistory(ctx, o)
+	if !ok {
+		return forgeRejected // nothing was sent
+	}
+	if pr, status := g.readPR(ctx, o.Repository, o.PullRequest); status != 200 || !pr.forgeText.same(o.Previous) {
+		return forgeRejected
+	}
+	if status := g.patchPR(ctx, o, o.Approved); status == 0 {
+		return ""
+	} else if forgeHTTPRejection(status) {
+		return forgeRejected
+	}
+	after, ok := g.textHistory(ctx, o)
+	if !ok {
+		return forgeUnknown
+	}
+	restore, collided, ok := after.collision(before, forkOwner(g.repos[o.Repository].Fork), o)
+	switch {
+	case !collided:
+		return ""
+	case !ok || g.patchPR(ctx, o, restore) != 200:
+		return forgeUnknown
+	}
+	return forgeCollision
+}
+
+func (g *githubForge) patchPR(ctx context.Context, o forgeOperation, text forgeText) int {
+	payload, _ := json.Marshal(text)
+	response, err := g.request(ctx, g.pat, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", o.Repository, o.PullRequest), payload)
 	if err != nil {
-		return false
+		return 0
 	}
 	response.Body.Close()
-	return forgeHTTPRejection(response.StatusCode)
+	return response.StatusCode
+}
+
+// githubTextHistory is the PR's latest body edits and title renames, oldest first.
+type githubTextHistory struct {
+	Edits []struct {
+		ID     string `json:"id"`
+		Editor *struct{ Login string }
+		Diff   *string `json:"diff"` // the body as of this edit
+	}
+	Renames []struct {
+		ID            string `json:"id"`
+		Actor         *struct{ Login string }
+		PreviousTitle string `json:"previousTitle"`
+	}
+}
+
+const githubTextHistoryQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){` +
+	`userContentEdits(last:50){nodes{id editor{login} diff}} ` +
+	`timelineItems(last:50,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{id actor{login} previousTitle}}}}}}`
+
+func (g *githubForge) textHistory(ctx context.Context, o forgeOperation) (githubTextHistory, bool) {
+	owner, name, _ := strings.Cut(o.Repository, "/")
+	var output struct {
+		Errors []json.RawMessage `json:"errors"`
+		Data   struct {
+			Repository *struct {
+				PullRequest *struct {
+					Edits   struct{ Nodes *json.RawMessage } `json:"userContentEdits"`
+					Renames struct{ Nodes *json.RawMessage } `json:"timelineItems"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	input := map[string]any{"query": githubTextHistoryQuery, "variables": map[string]any{"owner": owner, "name": name, "number": o.PullRequest}}
+	var h githubTextHistory
+	if g.appJSON(ctx, g.pat, http.MethodPost, "/graphql", input, 200, &output) != 200 || len(output.Errors) != 0 ||
+		output.Data.Repository == nil || output.Data.Repository.PullRequest == nil {
+		return h, false
+	}
+	pr := output.Data.Repository.PullRequest
+	return h, pr.Edits.Nodes != nil && pr.Renames.Nodes != nil &&
+		json.Unmarshal(*pr.Edits.Nodes, &h.Edits) == nil && json.Unmarshal(*pr.Renames.Nodes, &h.Renames) == nil
+}
+
+// collision finds an edit by someone other than agent that preceded the agent's write among the
+// entries new since before, and returns the title and body that were in place just before the write.
+func (h githubTextHistory) collision(before githubTextHistory, agent string, o forgeOperation) (forgeText, bool, bool) {
+	seen := map[string]bool{}
+	for _, e := range before.Edits {
+		seen[e.ID] = true
+	}
+	for _, r := range before.Renames {
+		seen[r.ID] = true
+	}
+	isAgent := func(actor *struct{ Login string }) bool { return actor != nil && strings.EqualFold(actor.Login, agent) }
+	restore := forgeText{Title: o.Approved.Title, Body: o.Previous.Body}
+	collided, ok := false, true
+	var human *string // the latest unapproved body; nil until one is seen
+	unreadable := false
+	for _, e := range h.Edits {
+		switch {
+		case seen[e.ID]:
+		case isAgent(e.Editor):
+			if human != nil || unreadable {
+				collided, restore.Body, ok = true, human, !unreadable
+			}
+		default:
+			human, unreadable = e.Diff, e.Diff == nil
+		}
+	}
+	humanRename := false
+	for _, r := range h.Renames {
+		switch {
+		case seen[r.ID]:
+		case isAgent(r.Actor):
+			restore.Title = r.PreviousTitle
+			collided = collided || humanRename
+		default:
+			humanRename = true
+		}
+	}
+	return restore, collided, ok
 }
 
 type githubRepo struct {

@@ -571,8 +571,16 @@ approved text, means `done`. Absence (for open) or previous text (for update)
 means `not_done` only if the write is known not to land. Otherwise the outcome
 is `outcome_unknown` and further writes on the thread are held (`409`,
 `thread_held`). The broker reads before and after PATCH. GitHub offers no
-conditional PR PATCH, so an edit in between may be overwritten without the
-broker being able to detect it.
+conditional PR PATCH, so the broker also reads the PR's body edit history
+(`userContentEdits`) and title renames through GraphQL just before and after
+it. If someone other than the bot edited either one after the pre-read and
+before the PATCH, the broker restores the title and body that were in place
+just before its PATCH and records `collision`. A GitLab update sends the
+`lock_version` it read (GitLab 19.7 or later; an older instance refuses the
+update), and GitLab's `409` is likewise `collision`, leaving the edit in place.
+A `collision` is final, does not hold the thread, and is never resent: Emacs
+keeps the approved text in its publication record and notifies the owner, who
+decides whether to approve it again.
 
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,

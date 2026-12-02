@@ -143,9 +143,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             mr = next((item for item in mrs if item["iid"] == iid), None)
             if mr and self.command == "GET":
                 repo = upstream if mr["source_project_id"] == 19 else fork
-                return self.reply(200, dict(mr, sha=git(repo, "rev-parse", f"refs/heads/{mr['source_branch']}")))
+                return self.reply(200, dict(mr, lock_version=mr.get("lock_version", 0),
+                                            sha=git(repo, "rev-parse", f"refs/heads/{mr['source_branch']}")))
             if mr and self.command == "PUT" and mr["author"]["id"] == uid and pid == 19:
-                mr.update(json.loads(raw))
+                data = json.loads(raw)
+                version = mr.get("lock_version", 0)
+                # Like GitLab 19.7+, a stale lock_version leaves the title and description alone.
+                if data.pop("lock_version", version) != version:
+                    return self.reply(409, {"message": "409 Conflict"})
+                if any(data.get(key, mr.get(key)) != mr.get(key) for key in ("title", "description")):
+                    mr["lock_version"] = version + 1
+                mr.update(data)
                 return self.reply(200, mr)
         return self.reply(404, {})
 

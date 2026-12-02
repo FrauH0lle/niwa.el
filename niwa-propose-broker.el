@@ -155,7 +155,7 @@ For a Git push, call PUSH with socket, grant nonce and operation ID first."
                   (equal (gethash "instance" receipt) (plist-get operation :instance))
                   (equal (gethash "thread" receipt) (plist-get operation :thread))
                   (equal (gethash "repository" receipt) (downcase (plist-get operation :repository)))
-                  (member (gethash "outcome" receipt) '("done" "not_done" "outcome_unknown")))
+                  (member (gethash "outcome" receipt) '("done" "not_done" "outcome_unknown" "collision")))
          receipt)))))
 
 (defun niwa-propose-broker--close (process _event)

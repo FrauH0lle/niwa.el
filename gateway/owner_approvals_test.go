@@ -38,6 +38,8 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	var writes atomic.Int64
 	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			forgeTestHistory(w, nil, nil)
 		case r.URL.Path != "/repos/owner/project/pulls/42":
 			t.Errorf("unexpected forge destination: %s", r.URL.Path)
 		case r.Method == http.MethodPatch:

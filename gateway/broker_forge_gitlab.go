@@ -456,11 +456,33 @@ func (g *gitlabForge) openPR(ctx context.Context, o forgeOperation) bool {
 	return g.writeRejected(ctx, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests", fork.ID), payload)
 }
 
-func (g *gitlabForge) updatePR(ctx context.Context, o forgeOperation) bool {
+// updatePR sends the approved text only at the lock_version it verified (GitLab 19.7 and later);
+// GitLab answers 409 if the title or description changed since, keeping that edit.
+func (g *gitlabForge) updatePR(ctx context.Context, o forgeOperation) string {
 	up, status := g.project(ctx, o.Repository)
 	if status != 200 {
-		return true // nothing was sent
+		return forgeRejected // nothing was sent
 	}
-	payload, _ := json.Marshal(map[string]string{"title": o.Approved.Title, "description": *o.Approved.Body})
-	return g.writeRejected(ctx, http.MethodPut, fmt.Sprintf("/projects/%d/merge_requests/%d", up.ID, o.PullRequest), payload)
+	path := fmt.Sprintf("/projects/%d/merge_requests/%d", up.ID, o.PullRequest)
+	var m struct {
+		gitlabChange
+		LockVersion *int64 `json:"lock_version"`
+	}
+	if status, _ := g.get(ctx, path, &m); status != 200 || m.LockVersion == nil || m.IID != o.PullRequest ||
+		!(forgeText{Title: m.Title, Body: m.Description}).same(o.Previous) {
+		return forgeRejected
+	}
+	payload, _ := json.Marshal(map[string]any{"title": o.Approved.Title, "description": *o.Approved.Body, "lock_version": *m.LockVersion})
+	response, err := g.request(context.WithoutCancel(ctx), http.MethodPut, path, payload)
+	if err != nil {
+		return ""
+	}
+	response.Body.Close()
+	switch {
+	case response.StatusCode == 409:
+		return forgeCollision
+	case forgeHTTPRejection(response.StatusCode):
+		return forgeRejected
+	}
+	return ""
 }

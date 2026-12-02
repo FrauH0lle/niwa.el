@@ -42,6 +42,7 @@
 
 (declare-function niwa-forge-gitlab--ca "niwa-forge-gitlab")
 (declare-function niwa-forge-gitlab--token-check "niwa-forge-gitlab")
+(declare-function niwa-notice-store-add "niwa-notice-store")
 (defvar niwa-forge-gitlab--git-ca nil)
 
 (defun niwa-propose-publisher--git-ca (directory)
@@ -914,6 +915,19 @@ Return nil after success, or a definite rejection message."
                                           (plist-put next :pending (plist-put (copy-sequence pending) :phase 'rejected)))
              (if (eq retry 'review) proposal
                (niwa-forge-stop 'forge-rejected "The broker verified that the write did not land.")))
+            ("collision"
+             ;; The owner decides: record the restored text as current and never resend the approved text.
+             (pcase-let ((`(,_tip . ,pr) (niwa-propose-publisher--observe proposal)))
+               (niwa-notice-store-add
+                (nth 1 key) 'notify
+                (format "Your edit to %s collided with Niwa's approved update; your title and description were kept. Niwa's approved text remains in this %s's publication record; approve it again to apply it."
+                        (plist-get pr :url) (if (eq (car key) 'assignment) "assignment" "session"))
+                (concat "proposal-collision:" (plist-get operation :operation_id))
+                :thread (nth 3 key) :push t)
+               (niwa-propose-publisher--save key journal
+                                            (plist-put (plist-put next :pending nil) :last
+                                                       (list :proposal proposal :change-request pr))))
+             (niwa-forge-stop 'collision "An unapproved edit collided with the update; it was kept and the owner was notified."))
             ("outcome_unknown"
              (niwa-propose-publisher--save key journal
                                           (plist-put next :pending (plist-put (copy-sequence pending) :phase 'unknown)))

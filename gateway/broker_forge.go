@@ -88,9 +88,11 @@ type forgeProposer interface {
 	receivePack(ctx context.Context, fork string, body io.Reader) (*http.Request, error)
 	readPR(ctx context.Context, repo string, number int64) (*forgePR, int)
 	branchPR(ctx context.Context, repo, fork, branch string) (*forgePR, bool)
-	// openPR and updatePR report whether the write is known not to have landed.
+	// openPR reports whether the write is known not to have landed.
 	openPR(ctx context.Context, o forgeOperation) bool
-	updatePR(ctx context.Context, o forgeOperation) bool
+	// updatePR returns forgeRejected when the write is known not to have landed, forgeCollision when
+	// an unapproved edit collided and its text is in place, forgeUnknown when that is unverifiable, or "".
+	updatePR(ctx context.Context, o forgeOperation) string
 	// createFork reports whether fork creation is known not to have landed; forkState observes it.
 	createFork(ctx context.Context, o forgeOperation) bool
 	forkState(ctx context.Context, repo string, p forgeRepository) string
@@ -514,15 +516,15 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		modelError(w, 403, "permission_error", "forge operation not authorized")
 		return
 	}
-	var send func(context.Context, forgeOperation) bool // the receipt route only recovers recorded intent
+	var send func(context.Context, forgeOperation) string // the receipt route only recovers recorded intent
 	if r.RequestURI == forgeRoute {
 		a, _, _ := f.proposer(o.Instance, o.Repository)
 		send = a.updatePR
 		if o.Kind == forgeOpen {
-			send = a.openPR
+			send = knownNotSent(a.openPR)
 		}
 		if o.Kind == forgeFork {
-			send = a.createFork
+			send = knownNotSent(a.createFork)
 		}
 	}
 	receipt, refusal := f.perform(r.Context(), nonce, o, content, send)

@@ -11,6 +11,7 @@
 (require 'niwa-propose-checks)
 (require 'niwa-propose-publisher)
 (require 'niwa-propose-review)
+(require 'niwa-notice-store)
 
 (ert-deftest niwa-propose-publisher-reconciles-one-fork-before-push ()
   (niwa-propose-publisher-test--with-forge
@@ -281,6 +282,38 @@
                              (niwa-propose-publisher-test--git fork "rev-parse" "refs/heads/niwa/s/abc")))
               (should (equal "POST /repos/owner/project/forks\nPOST /repos/owner/project/pulls\n"
                              (niwa-propose-publisher-test--read (file-name-concat root "writes"))))))
+        (when (process-live-p broker) (delete-process broker))
+        (kill-buffer (process-buffer broker))))))
+
+(ert-deftest niwa-propose-publisher-broker-keeps-a-colliding-edit-and-notifies ()
+  (skip-unless (and (executable-find "go") (executable-find "curl")))
+  (niwa-propose-publisher-test--with-forge
+    (let ((broker (niwa-propose-publisher-test--start-broker root endpoint))
+          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+          (niwa-propose-broker-forges '("github.com")))
+      (unwind-protect
+          (progn
+            (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+            (should (eq 'published (plist-get (niwa-propose-publisher-test--publish (niwa-propose-build input))
+                                              :status)))
+            (let ((state (niwa-propose-publisher-test--state root)))
+              (puthash "edit_before_patch" #s(hash-table data ("title" "Maintainer title")) state)
+              (niwa-propose-publisher-test--write-state root state))
+            (let* ((update (niwa-propose-build (plist-put input :title "Approved update")))
+                   (result (niwa-propose-publisher-test--publish update))
+                   (pr (aref (gethash "prs" (niwa-propose-publisher-test--state root)) 0)))
+              (should (eq 'collision (plist-get result :reason)))
+              (should (equal "Maintainer title" (gethash "title" pr)))
+              (should (equal (plist-get update :body) (gethash "body" pr)))
+              (should (string-search "collided" (plist-get (car (plist-get (car (niwa-notice-store-list checkout))
+                                                                         :causes))
+                                                           :text)))
+              (should-not (niwa-propose-publication-unresolved-p (plist-get input :key)))
+              ;; A fresh approval starts from the maintainer's text instead of overwriting it silently.
+              (let ((again (niwa-propose-build (plist-put input :title "Approved again"))))
+                (should (equal "Maintainer title"
+                               (plist-get (plist-get again :expected-change-request) :title)))
+                (should (eq 'published (plist-get (niwa-propose-publisher-test--publish again) :status))))))
         (when (process-live-p broker) (delete-process broker))
         (kill-buffer (process-buffer broker))))))
 

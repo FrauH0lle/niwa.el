@@ -93,10 +93,21 @@ func forgeTestOperation(t *testing.T) ([]byte, forgeOperation) {
 	return data, o
 }
 
+// forgeTestHistory answers the PR text history query with edit and rename nodes, oldest first.
+func forgeTestHistory(w http.ResponseWriter, edits, renames []map[string]any) {
+	json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
+		"userContentEdits": map[string]any{"nodes": append([]map[string]any{}, edits...)},
+		"timelineItems":    map[string]any{"nodes": append([]map[string]any{}, renames...)}}}}})
+}
+
 func TestForgeSocketAuthorizationLedgerAndReceipt(t *testing.T) {
 	body, op := forgeTestOperation(t)
 	var gets, patches atomic.Int64
 	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+			forgeTestHistory(w, nil, nil)
+			return
+		}
 		if r.URL.RequestURI() != "/repos/owner/project/pulls/42" || r.Header.Get("Authorization") != "Bearer "+fakeForgePAT || r.Header.Get("X-Niwa-Run") != "" {
 			t.Error("forge did not build a fresh scoped upstream request")
 		}
@@ -195,7 +206,8 @@ func TestForgeSocketAuthorizationLedgerAndReceipt(t *testing.T) {
 	if status, data := forgeTestPost(t, forge, fakeNonce, modified); status != 409 || !bytes.Contains(data, []byte("operation_conflict")) {
 		t.Fatalf("changed payload status %d: %s", status, data)
 	}
-	if gets.Load() != 2 || patches.Load() != 1 {
+	// GETs: the pre-read, the check just before the PATCH, and the read-back.
+	if gets.Load() != 3 || patches.Load() != 1 {
 		t.Fatalf("upstream requests: GET %d PATCH %d", gets.Load(), patches.Load())
 	}
 }
@@ -274,25 +286,28 @@ func TestForgeProductionPRUpdateReadsBeforeAndAfterPatch(t *testing.T) {
 	}
 	defer b.close()
 	var calls atomic.Int64
+	// The pre-read, history, the check before the PATCH, the PATCH, history again, and the read-back.
+	steps := []string{"GET /repos/owner/project/pulls/42", "POST /graphql", "GET /repos/owner/project/pulls/42",
+		"PATCH /repos/owner/project/pulls/42", "POST /graphql", "GET /repos/owner/project/pulls/42"}
 	b.forge.client.Transport = forgeTestTransport(func(r *http.Request) (*http.Response, error) {
 		step := calls.Add(1)
-		wantMethod := http.MethodGet
-		if step == 2 {
-			wantMethod = http.MethodPatch
-		}
-		if r.Method != wantMethod || r.URL.String() != "https://api.github.com/repos/owner/project/pulls/42" {
+		if step > int64(len(steps)) || r.Method+" "+strings.TrimPrefix(r.URL.String(), "https://api.github.com") != steps[step-1] {
 			t.Errorf("step %d sent %s %s", step, r.Method, r.URL)
+			return httptest.NewRecorder().Result(), nil
 		}
 		w := httptest.NewRecorder()
-		if step == 1 {
+		switch step {
+		case 1, 3:
 			forgeTestPR(w, op.Previous, op.Head, op.Branch)
-		} else if step == 3 {
+		case 2, 5:
+			forgeTestHistory(w, nil, nil)
+		case 6:
 			forgeTestPR(w, op.Approved, op.Head, op.Branch)
 		}
 		return w.Result(), nil
 	})
 	status, data := forgeTestPost(t, brokerClient(t, c.Forge.Socket), fakeNonce, body)
-	if status != 200 || !bytes.Contains(data, []byte(`"outcome":"done"`)) || calls.Load() != 3 {
+	if status != 200 || !bytes.Contains(data, []byte(`"outcome":"done"`)) || calls.Load() != 6 {
 		t.Fatalf("expected before/PATCH/after and done, got HTTP %d: %s", status, data)
 	}
 }
@@ -340,6 +355,10 @@ func TestForgeHoldsThreadWhenPRChangesAfterPatch(t *testing.T) {
 	c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPatch {
 			patches.Add(1)
+			return
+		}
+		if r.Method == http.MethodPost {
+			forgeTestHistory(w, nil, nil)
 			return
 		}
 		text := op.Previous
@@ -437,6 +456,10 @@ func TestForgeCrashRecovery(t *testing.T) {
 			var recovering atomic.Bool
 			blocked := make(chan struct{})
 			c, inbox := forgeTestConfig(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/graphql" {
+					forgeTestHistory(w, nil, nil)
+					return
+				}
 				if r.Method == http.MethodPatch {
 					io.Copy(io.Discard, r.Body)
 					writes.Add(1)
@@ -452,7 +475,8 @@ func TestForgeCrashRecovery(t *testing.T) {
 					return
 				}
 				call := reads.Add(1)
-				if !recovering.Load() && (call == 1 && tc.crashAt == "preflight" || call == 2 && tc.crashAt == "readback") {
+				// Read 2 is the check just before the PATCH; read 3 is the read-back.
+				if !recovering.Load() && (call == 1 && tc.crashAt == "preflight" || call == 3 && tc.crashAt == "readback") {
 					close(blocked)
 					<-r.Context().Done()
 					return

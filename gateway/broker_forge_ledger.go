@@ -23,6 +23,8 @@ const (
 	forgeObserved = "observed"
 	forgeIncident = "incident"
 	forgeClosed   = "closed"
+	// forgeCollision: an unapproved edit collided with the write; the edit's text is in place.
+	forgeCollision = "collision"
 )
 
 type forgeEntry struct {
@@ -77,7 +79,7 @@ func (o forgeOperation) ledgerName() string {
 
 func (e forgeEntry) final() bool {
 	switch e.State {
-	case forgeDone, forgeNotDone, forgeUnknown, forgeWaiting, forgeObserved, forgeIncident, forgeClosed:
+	case forgeDone, forgeNotDone, forgeUnknown, forgeWaiting, forgeObserved, forgeIncident, forgeClosed, forgeCollision:
 		return true
 	}
 	return false
@@ -167,8 +169,18 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 	return held, nil
 }
 
-// send reports whether a write is known not to land; nil is a push receipt lookup.
-func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte, send func(context.Context, forgeOperation) bool) (forgeReceipt, string) {
+// knownNotSent adapts a write that reports only whether it is known not to have landed.
+func knownNotSent(send func(context.Context, forgeOperation) bool) func(context.Context, forgeOperation) string {
+	return func(ctx context.Context, o forgeOperation) string {
+		if send(ctx, o) {
+			return forgeRejected
+		}
+		return ""
+	}
+}
+
+// send returns forgeRejected, a final state, or "" to observe; nil is a push receipt lookup.
+func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperation, content []byte, send func(context.Context, forgeOperation) string) (forgeReceipt, string) {
 	unavailable := "forge_unavailable"
 	result := func(receipt forgeReceipt, err error) (forgeReceipt, string) {
 		if err != nil {
@@ -229,11 +241,19 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		}
 		return forgeReceipt{}, "permission_error"
 	}
-	if send(ctx, o) {
+	switch outcome := send(ctx, o); outcome {
+	case forgeRejected:
 		entry.State = forgeRejected
 		if f.save(entry) != nil {
 			return forgeReceipt{}, unavailable
 		}
+	case forgeCollision, forgeUnknown:
+		// Never resent: the owner decides after a collision.
+		entry.State = outcome
+		if f.save(entry) != nil {
+			return forgeReceipt{}, unavailable
+		}
+		return result(f.writeReceipt(entry))
 	}
 	return result(f.finish(entry, f.observe(context.WithoutCancel(ctx), o)))
 }

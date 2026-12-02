@@ -52,7 +52,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 
-	var send func(context.Context, forgeOperation) bool
+	var send func(context.Context, forgeOperation) string
 	if r.Method == http.MethodPost {
 		if r.Header.Get("Content-Type") != gitReceiveMIME+"-request" || r.Header.Get("Content-Encoding") != "" {
 			modelError(w, 400, "invalid_request_error", "invalid receive-pack headers")
@@ -67,7 +67,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 			modelError(w, 400, "invalid_request_error", "receive-pack must contain only the approved ref update")
 			return true
 		}
-		send = func(ctx context.Context, o forgeOperation) bool { return push(ctx, adapter, o, body, size) }
+		send = knownNotSent(func(ctx context.Context, o forgeOperation) bool { return push(ctx, adapter, o, body, size) })
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
