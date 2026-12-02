@@ -4,6 +4,11 @@ Niwa publishes committed changes as change requests (pull requests on
 GitHub). The setup below is for GitHub. Preflight makes only authenticated
 reads and never creates a fork or changes repository settings.
 
+Elisp dispatches GitHub's protocol, Git authentication, thread keys and
+change request links through `niwa-forge.el`. The proposal publisher still
+owns approval and recovery; the forge methods do not change saved proposal
+or dispatcher records.
+
 ## Set up the optional bot account
 
 1. Create a dedicated GitHub machine user. Do not give it push, maintain, or

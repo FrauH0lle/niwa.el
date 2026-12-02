@@ -6,6 +6,7 @@
 
 ;;; Code:
 
+(require 'niwa-forge)
 (require 'niwa-structs)
 (require 'niwa-utilities)
 
@@ -84,15 +85,11 @@ With ASSIGNMENT, reuse the checkout for (ASSIGNMENT, THREAD), keeping its
 original :start for computing the agent's change.  :source-head is the
 freshly fetched head.  With TARGET-START, use the default branch after a
 verified source PR merge.  Return trusted metadata including :checkout."
-  (let ((case-fold-search nil))
-    (unless (and (not (file-remote-p workspace))
-                 (string-match
-                  "\\`github:\\([A-Za-z0-9-]+/[A-Za-z0-9_.-]+\\)/\\(pull\\|issues\\)/\\([1-9][0-9]*\\)\\'"
-                  thread))
-      (error "Private checkout requires a local workspace and a GitHub thread")))
-  (let* ((repository (match-string 1 thread))
-         (source-pr (and (equal (match-string 2 thread) "pull")
-                         (string-to-number (match-string 3 thread))))
+  (let* ((kind niwa-forge-default-kind)
+         (parts (and (not (file-remote-p workspace)) (niwa-forge-thread-parts kind thread)))
+         (repository (car parts))
+         (source-pr (and (eq (nth 1 parts) 'change-request) (string-to-number (nth 2 parts))))
+         (_ (unless parts (error "Private checkout requires a local workspace and a GitHub thread")))
          (workspace (directory-file-name (file-truename workspace)))
          (directory (niwa-propose-checkout--directory workspace thread session-id assignment))
          (stage (concat directory ".stage"))
@@ -119,8 +116,8 @@ verified source PR merge.  Return trusted metadata including :checkout."
     (when source (niwa-propose-checkout-alternates source))
     (niwa-propose-checkout--git
      workspace "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance"
-     "--no-write-fetch-head" "--refmap=" (format "https://github.com/%s.git" repository)
-     (format "+%s:%s/source" (if (and source-pr (not target-start)) (format "refs/pull/%d/head" source-pr) "HEAD") git-ref))
+     "--no-write-fetch-head" "--refmap=" (niwa-forge-git-url kind repository)
+     (format "+%s:%s/source" (niwa-forge-source-ref kind source-pr target-start) git-ref))
     (setq head (niwa-propose-checkout--git workspace "rev-parse" (concat git-ref "/source^{commit}")))
     (if source
         (progn

@@ -6,20 +6,22 @@
 ;;; Code:
 
 (require 'json)
+(require 'niwa-forge)
 (require 'niwa-model-grant)
 (require 'subr-x)
 
 (defcustom niwa-propose-broker-forges nil
   "Forge instances whose proposal publisher has been cut over to the broker.
-Only github.com supports cutover now.  Enable it only after verifying that
-the Emacs user cannot read the gateway's credential volume.  An unavailable
+Only the built-in forge supports cutover now.  Enable it only after verifying
+that the Emacs user cannot read the gateway's credential volume.  An unavailable
 broker never falls back to the Emacs publisher for a listed instance."
   :type '(repeat string)
   :group 'niwa)
 
 (defun niwa-propose-broker-p ()
-  "Return non-nil when proposals on github.com use the broker."
-  (member "github.com" (default-value 'niwa-propose-broker-forges)))
+  "Return non-nil when proposals on the built-in forge use the broker."
+  (member (niwa-forge-web-host niwa-forge-default-kind)
+          (default-value 'niwa-propose-broker-forges)))
 
 (defun niwa-propose-broker--socket ()
   "Return the healthy PAT route on the isolated gateway, or signal an error."

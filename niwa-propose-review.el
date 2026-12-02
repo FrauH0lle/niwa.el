@@ -8,6 +8,7 @@
 
 (require 'cl-lib)
 (require 'json)
+(require 'niwa-forge)
 (require 'niwa-propose-publisher)
 (require 'seq)
 (require 'subr-x)
@@ -105,7 +106,7 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                 (let* ((add (match-string 1 record)) (del (match-string 2 record))
                        (path (niwa-propose-review--visible (substring record (match-end 0)) t)))
                   (when (equal add "-") (cl-pushnew 'binary niwa-propose-review--warnings))
-                  (when (string-prefix-p ".github/workflows/" path t)
+                  (when (niwa-forge-ci-file-p niwa-forge-default-kind path)
                     (cl-pushnew 'workflow niwa-propose-review--warnings))
                   (format "  +%s -%s  %s\n" add del path)))
               (split-string stats "\0" t) ""))

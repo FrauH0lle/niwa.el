@@ -6,6 +6,7 @@
 ;;; Code:
 
 (require 'niwa-engine)
+(require 'niwa-forge)
 (require 'niwa-permission-queue)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
@@ -165,8 +166,8 @@ retry or discard an already journaled owner proposal."
 
 (defun niwa-tool-propose--render (name _args result render-data)
   "Render NAME's pending RESULT or its published link and fork from RENDER-DATA."
-  (if (string-match-p "\\`https://[^[:space:]<>]+\\'" result)
-      (list :header (concat name ": Change request published"
+  (if (niwa-forge-change-request-url-p niwa-forge-default-kind result t)
+      (list :header (concat name ": " (niwa-forge-published-heading niwa-forge-default-kind)
                             (when-let* ((fork (plist-get render-data :fork))) (concat " — fork: " fork)))
             :body (concat "<" result ">") :body-mode 'markdown-mode)
     (list :header (concat name ": " result))))

@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'niwa-forge)
 (require 'rx)
 (require 'seq)
 (require 'subr-x)
@@ -91,7 +92,8 @@
 (defvar niwa-workspace-schedule-owner-author-ids)
 (autoload 'niwa-workspace-schedule-event-assignments "niwa-workspace-schedule")
 
-(defconst niwa-dispatcher--github-dependabot-id "49699333"
+(defconst niwa-dispatcher--github-dependabot-id
+  (niwa-forge-dependabot-id niwa-forge-default-kind)
   "Stable GitHub account ID of Dependabot.")
 
 (defconst niwa-dispatcher--entry-byte-limit (* 512 1024)
@@ -362,12 +364,8 @@ Use the already-held dispatcher LOCK when supplied."
             entry))))))
 
 (defun niwa-dispatcher--mentions-p (mentions handle)
-  "Return non-nil if GitHub MENTIONS includes HANDLE, ignoring case."
-  (when (and (vectorp mentions) (stringp handle))
-    (let ((folded (downcase handle)))
-      (seq-some (lambda (mention)
-                  (and (stringp mention) (equal (downcase mention) folded)))
-                mentions))))
+  "Return non-nil if MENTIONS includes the assignment HANDLE."
+  (niwa-forge-mentions-p niwa-forge-default-kind mentions handle))
 
 (defun niwa-dispatcher--addressed-p (entry assignments)
   "Return non-nil if ENTRY mentions any ASSIGNMENTS handle for its source."
@@ -389,7 +387,7 @@ Use the already-held dispatcher LOCK when supplied."
     (let ((id (number-to-string id))
           (senders (plist-get mandate :senders)))
       (or (seq-contains-p senders id)
-          (and (equal source "github") (equal id niwa-dispatcher--github-dependabot-id)
+          (and (niwa-forge-source-p niwa-forge-default-kind source) (equal id niwa-dispatcher--github-dependabot-id)
                (seq-contains-p senders "dependabot"))
           (and (seq-contains-p senders "owner")
                (equal id (cdr (assoc source (bound-and-true-p niwa-workspace-schedule-owner-author-ids)))))))))
@@ -527,12 +525,12 @@ as ASSIGNMENTS."
 
 (defun niwa-dispatcher--suggestion-workspace (entry assignments)
   "Choose a workspace for ENTRY from the host map or ASSIGNMENTS."
-  (when (equal (gethash "source" entry) "github")
+  (when (niwa-forge-source-p niwa-forge-default-kind (gethash "source" entry))
     (let* ((repo (gethash "repo" entry))
            (explicit (cdr (assoc repo niwa-dispatcher-suggestion-workspaces)))
            (roots (delete-dups
                    (cl-loop for ((root . _) . mandate) in assignments
-                            when (and (equal (plist-get mandate :source) "github")
+                            when (and (equal (plist-get mandate :source) (gethash "source" entry))
                                       (seq-contains-p (plist-get mandate :repositories) repo))
                             collect root))))
       (or (and (stringp explicit) (file-name-absolute-p explicit) explicit)
