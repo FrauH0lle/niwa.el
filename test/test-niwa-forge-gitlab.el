@@ -8,6 +8,7 @@
 (require 'ert)
 (require 'niwa-forge-gitlab)
 (require 'niwa-propose-checks)
+(require 'niwa-propose-review)
 (require 'url-http)
 (require 'niwa-notice-actions)
 (require 'niwa-propose-publisher-test-support
@@ -19,6 +20,44 @@
 
 (defconst niwa-propose-gitlab-test--gateway
   (expand-file-name "../gateway/" (file-name-directory load-file-name)))
+
+(ert-deftest niwa-propose-gitlab-review-discloses-ci-changes ()
+  (let ((repo (make-temp-file "niwa-gitlab-review-" t))
+        (warning "Warning: GitLab CI configuration changes.")
+        (unknown "The project's configured CI path is unknown.")
+        (fork "A project member can run a fork pipeline in the parent project with its resources."))
+    (unwind-protect
+        (progn
+          (niwa-propose-publisher-test--git repo "init" "-b" "main")
+          (niwa-propose-publisher-test--commit repo "Default CI" ".gitlab-ci.yml" "# default\n")
+          (make-directory (file-name-concat repo "ci"))
+          (let* ((base (niwa-propose-publisher-test--commit repo "Custom CI" "ci/custom.yml" "# custom\n"))
+                 (meta (list :binding '("lab" "gitlab" "https://lab.example.test") :ci-path nil))
+                 (proposal (list :git-dir (file-name-concat repo ".git") :base-tip base
+                                 :start base :comparison base :metadata meta :title "Change CI" :body "Review")))
+            (cl-labels ((body ()
+                          (let* ((tip (niwa-propose-publisher-test--git repo "rev-parse" "HEAD"))
+                                 (review (niwa-propose-review
+                                          (append proposal (list :checkout-tip tip :commit tip)))))
+                            (should-not (plist-get review :blocked))
+                            (plist-get review :body))))
+              (niwa-propose-publisher-test--git repo "mv" "ci/custom.yml" "ci/renamed.yml")
+              (niwa-propose-publisher-test--git repo "-c" "user.name=Owner" "-c" "user.email=owner@example.test"
+                                                "commit" "-m" "Rename custom CI")
+              (let ((text (body)))
+                (should (string-search unknown text))
+                (should (string-search fork text))
+                (should-not (string-search warning text)))
+              (setf (plist-get meta :ci-path) "ci/custom.yml")
+              (let ((text (body)))
+                (should (string-search warning text))
+                (should-not (string-search unknown text)))
+              (setf (plist-get meta :ci-path) nil)
+              (niwa-propose-publisher-test--git repo "rm" ".gitlab-ci.yml")
+              (niwa-propose-publisher-test--git repo "-c" "user.name=Owner" "-c" "user.email=owner@example.test"
+                                                "commit" "-m" "Remove default CI")
+              (should (string-search warning (body))))))
+      (delete-directory repo t))))
 
 (ert-deftest niwa-propose-gitlab-checks-account-evidence ()
   (let* ((niwa-forge-instances

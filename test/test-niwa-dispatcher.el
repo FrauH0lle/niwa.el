@@ -1859,7 +1859,9 @@ Release each run with MODEL-GO and inspect REQUESTS-FILE, using LOG for failures
              (workspace (niwa-workspace-schedule-workspace project))
              (destination (file-name-concat root "gitlab-b"))
              (published (file-name-concat destination "published.json"))
-             (url (concat (nth 2 (niwa-forge-instance-binding "gitlab-b")) "/team/project/-/merge_requests/1")))
+             (url (concat (nth 2 (niwa-forge-instance-binding "gitlab-b")) "/team/project/-/merge_requests/1"))
+             (request-review (symbol-function 'niwa-propose-request-review))
+             result)
         (should (equal b (gethash "thread" entry)))
         (should (equal ["pr_updated"] (gethash "kinds" entry)))
         (let* ((session-id (finish entry "Updated dependency" "propose"))
@@ -1867,15 +1869,22 @@ Release each run with MODEL-GO and inspect REQUESTS-FILE, using LOG for failures
                                         (niwa-notice-store-list project))))
                (cause (should (seq-find (lambda (item) (eq (plist-get item :kind) 'proposal))
                                         (plist-get notice :causes)))))
-          (with-current-buffer (niwa-collaboration-lobby-session-buffer workspace session-id)
-            (niwa-pq-test--with-view-here view
-              (niwa-notice-act 'publish project (plist-get notice :id) (plist-get cause :key) #'ignore #'identity)
-              (should-not (file-exists-p published))
-              (let ((card (niwa-pq-test--card view)))
-                (should (string-search "Fix result" (plist-get card :text)))
-                (should (string-search "+reviewed change" (plist-get card :text)))
-                (niwa-pq-test--press card "RET")))))
-        (niwa-test--await 10 "GitLab MR link did not reach owner notices"
+          (cl-letf (((symbol-function 'niwa-propose-request-review)
+                     (lambda (proposal authorize callback &rest args)
+                       (apply request-review proposal authorize
+                              (lambda (value) (funcall callback value) (setq result value)) args))))
+            (with-current-buffer (niwa-collaboration-lobby-session-buffer workspace session-id)
+              (niwa-pq-test--with-view-here view
+                (niwa-notice-act 'publish project (plist-get notice :id) (plist-get cause :key) #'ignore #'identity)
+                (should-not (file-exists-p published))
+                (let ((card (niwa-pq-test--card view)))
+                  (should (string-search "Fix result" (plist-get card :text)))
+                  (should (string-search "+reviewed change" (plist-get card :text)))
+                  (niwa-pq-test--press card "RET"))))))
+        ;; The approved publish runs on a timer and still rechecks the forge after POST.
+        (niwa-test--await 60 (format "GitLab publication did not finish (posted=%S)" (file-exists-p published)) result)
+        (should (eq (plist-get result :status) 'published))
+        (should
           (seq-some (lambda (notice)
                       (member url (mapcar #'niwa-notice-cause-change-request-url (plist-get notice :causes))))
                     (niwa-notice-store-list project)))

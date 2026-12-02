@@ -148,6 +148,7 @@
          (workspace (niwa-workspace-schedule-workspace root))
          (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example.test/gitlab")))
          (thread "lab:team/project/merge_requests/7")
+         (repo "team/project")
          (binding '(:name "lab" :kind "gitlab" :baseUrl "https://lab.example.test/gitlab"))
          (expiry (+ (niwa-schedule-now) 3600))
          (mandate (lambda (operation ceiling &rest scope)
@@ -156,7 +157,7 @@
                           (list :thread thread :selector '(:mandateId "s-a6c012" :version 1)
                                 :payload (json-serialize
                                           (append (list :kind "mandate" :format 2 :binding binding :operation operation
-                                                        :repository "team/project" :thread thread :expiresAt expiry
+                                                        :repository repo :thread thread :expiresAt expiry
                                                         :mandateId "s-a6c012" :version 1)
                                                   scope))))))
          (schedules (list (funcall mandate "merge" "apply" :authors ["555"] :method "squash" :base "main")
@@ -170,6 +171,17 @@
                (lambda (kind _workspace _session payload &rest _) (push (cons kind payload) requested) nil)))
       (with-temp-buffer
         (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "s-111111"))
+        ;; A matching signed string still has to be a valid forge thread.
+        (let ((valid-schedules schedules)
+              (valid-thread thread)
+              (valid-repo repo))
+          (unwind-protect
+              (progn
+                (setq repo "team//project" thread "lab:team//project/merge_requests/7"
+                      schedules (list (funcall mandate "merge" "apply" :authors ["555"] :method "squash" :base "main")))
+                (should-error (niwa-merge-request thread niwa-test-merge--head "555") :type 'user-error)
+                (should-not requested))
+            (setq schedules valid-schedules thread valid-thread repo valid-repo)))
         ;; GitLab authors are numeric user IDs; a username is not covered.
         (should-error (niwa-merge-request thread niwa-test-merge--head "someone") :type 'user-error)
         (niwa-merge-request thread niwa-test-merge--head "555")
