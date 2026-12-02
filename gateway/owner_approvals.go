@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,10 +87,41 @@ func (p ownerApproval) validForgeBinding() bool {
 	if len(p.Format) == 0 && len(p.Binding) == 0 {
 		return true
 	}
-	var binding map[string]string
+	var binding brokerObject
 	return p.Kind == "mandate" && bytes.Equal(p.Format, []byte("2")) &&
 		json.Unmarshal(p.Binding, &binding) == nil && len(binding) == 3 &&
-		binding["name"] == defaultSourceName && binding["kind"] == "github" && binding["baseUrl"] == "https://github.com"
+		binding.text("name") == defaultSourceName && binding.text("kind") == "github" && binding.text("baseUrl") == "https://github.com"
+}
+
+// Match the JSON tags exactly: encoding/json otherwise accepts case-folded names.
+func exactOwnerFields[T any](fields brokerObject) bool {
+	typ := reflect.TypeFor[T]()
+	remaining := len(fields)
+	for i := 0; i < typ.NumField(); i++ {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if _, present := fields[name]; present {
+			remaining--
+		}
+	}
+	return remaining == 0
+}
+
+func validOwnerApprovalFields(data []byte, p ownerApproval) bool {
+	var fields, standing, inputs brokerObject
+	var workflows []brokerObject
+	if json.Unmarshal(data, &fields) != nil || !exactOwnerFields[ownerApproval](fields) ||
+		(p.Standing != nil && (json.Unmarshal(fields["standing"], &standing) != nil || !exactOwnerFields[ownerStanding](standing))) ||
+		(p.Inputs != nil && json.Unmarshal(fields["inputs"], &inputs) != nil) ||
+		(len(p.Workflows) > 0 && json.Unmarshal(fields["workflows"], &workflows) != nil) {
+		return false
+	}
+	for i, scope := range workflows {
+		if !exactOwnerFields[ownerWorkflowScope](scope) ||
+			(p.Workflows[i].Inputs != nil && json.Unmarshal(scope["inputs"], &inputs) != nil) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseOwnerApproval(data []byte) (ownerApproval, bool) {
@@ -97,7 +129,7 @@ func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
-	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil ||
+	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil || !validOwnerApprovalFields(data, p) ||
 		(p.Kind != "mandate" && p.Kind != "approval") || !p.validForgeBinding() || !ownerID.MatchString(p.MandateID) ||
 		p.Version < 1 || p.Version > ownerSafeInteger || !ownerRepository.MatchString(p.Repository) ||
 		!validOwnerThread(p.Thread, p.Repository) || p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 ||

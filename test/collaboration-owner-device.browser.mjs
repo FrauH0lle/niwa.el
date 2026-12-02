@@ -449,7 +449,10 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
   assert.ok(verifies(dispatch, signedDispatch.proof));
 
   if (process.env.NIWA_WRITE_APPROVAL_GOLDEN) {
-    await writeFile(new URL('../gateway/testdata/owner-approval-viewer.json', import.meta.url),
-      JSON.stringify([signed[0], signedMandate], null, 2) + '\n');
+    const golden = new URL('../gateway/testdata/owner-approval-viewer.json', import.meta.url);
+    const vectors = JSON.parse(await readFile(golden, 'utf8'));
+    // Keep the original approval and legacy mandate as historical wire proofs.
+    vectors[2] = signedMandate;
+    await writeFile(golden, JSON.stringify(vectors, null, 2) + '\n');
   }
 });

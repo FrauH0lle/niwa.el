@@ -141,6 +141,10 @@ func TestOwnerApprovalCarrier(t *testing.T) {
 	support(403)
 	setAdmission(c.OwnerDevices.Build, c.OwnerDevices.ViewerOrigin, "pass")
 	prepare(legacy, 400)
+	t.Run("prepare rejects duplicate binding key", func(t *testing.T) {
+		deviceCall(t, carrier, "/v1/owner/device", approvalPacket("prepare-sign", json.RawMessage(
+			strings.Replace(mandate, `"baseUrl":`, `"baseUrl":"https://other.example","baseUrl":`, 1)), "", ""), 400, nil)
+	})
 	prepare(strings.Replace(mandate, "https://github.com", "https://other.example", 1), 400)
 	prepare(approval, 403)
 	prepare(strings.Replace(mandate, `"authors"`, `"html"`, 1), 400)
@@ -246,21 +250,65 @@ func bindTestMandate(raw string) string {
 	return strings.TrimSuffix(raw, "}") + `,"format":2,"binding":{"name":"github","kind":"github","baseUrl":"https://github.com"}}`
 }
 
+func TestOwnerApprovalRejectsAmbiguousFields(t *testing.T) {
+	mandate := bindTestMandate(`{"kind":"mandate","mandateId":"weekly","version":2,"repository":"octo/project","thread":"deps","operation":"dispatch","expiresAt":1893456000,"workflows":[{"workflow":"run.yml","ref":"main","refKind":"branch","refMode":"evolving","inputs":{"dryRun":true}}],"standing":{"kinds":["pr_opened"],"authors":[42],"dailyCap":7}}`)
+	if _, ok := parseOwnerApproval([]byte(mandate)); !ok {
+		t.Fatal("control mandate was rejected")
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"duplicate field", `"binding":`, `"binding":{"name":"other"},"binding":`},
+		{"case-folded format", `"format":`, `"Format":`},
+		{"case-folded binding", `"binding":`, `"Binding":`},
+		{"duplicate binding field", `"baseUrl":`, `"baseUrl":"https://other.example","baseUrl":`},
+		{"escaped duplicate binding field", `"baseUrl":`, `"base\u0055rl":"https://other.example","baseUrl":`},
+		{"case-folded binding field", `"baseUrl":`, `"BaseUrl":`},
+		{"duplicate workflow field", `"ref":`, `"ref":"other","ref":`},
+		{"case-folded workflow field", `"refKind":`, `"refkind":`},
+		{"duplicate input", `"dryRun":`, `"dryRun":false,"dryRun":`},
+		{"duplicate standing field", `"dailyCap":`, `"dailyCap":1,"dailyCap":`},
+		{"case-folded standing field", `"dailyCap":`, `"DailyCap":`},
+		{"trailing object", `"https://github.com"}}`, `"https://github.com"}} {}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if data := strings.Replace(mandate, tc.from, tc.to, 1); data == mandate {
+				t.Fatal("test did not change the control mandate")
+			} else if _, ok := parseOwnerApproval([]byte(data)); ok {
+				t.Fatal("accepted ambiguous signed payload")
+			}
+		})
+	}
+}
+
 func TestViewerOwnerApprovalGolden(t *testing.T) {
 	data, err := os.ReadFile("testdata/owner-approval-viewer.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var vectors []struct{ Payload, Signer, Proof string }
-	if err := json.Unmarshal(data, &vectors); err != nil || len(vectors) != 2 {
-		t.Fatalf("expected two signed viewer payloads, got %d: %v", len(vectors), err)
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
 	}
-	for _, vector := range vectors {
-		p, ok := parseOwnerApproval([]byte(vector.Payload))
-		canonical, err := json.Marshal(p)
-		if !ok || err != nil || string(canonical) != vector.Payload || !verifyOwnerApproval(vector.Signer, vector.Payload, vector.Proof) ||
-			verifyOwnerApproval(vector.Signer, strings.Replace(vector.Payload, "octo/project", "octo/other", 1), vector.Proof) {
-			t.Fatal("Go did not accept the real viewer signature and refuse altered bytes")
-		}
+	for i, want := range []struct{ name, kind, format string }{
+		{"approval", "approval", ""}, {"legacy mandate", "mandate", ""}, {"bound mandate", "mandate", "2"},
+	} {
+		t.Run(want.name, func(t *testing.T) {
+			if i >= len(vectors) {
+				t.Fatal("missing signed viewer vector")
+			}
+			vector := vectors[i]
+			p, ok := parseOwnerApproval([]byte(vector.Payload))
+			canonical, err := json.Marshal(p)
+			if !ok || err != nil || string(canonical) != vector.Payload || p.Kind != want.kind || string(p.Format) != want.format ||
+				!verifyOwnerApproval(vector.Signer, vector.Payload, vector.Proof) {
+				t.Fatal("Go did not accept the expected real viewer signature over the original bytes")
+			}
+			altered := strings.Replace(vector.Payload, "octo/project", "octo/other", 1)
+			if want.format == "2" {
+				altered = strings.Replace(vector.Payload, "https://github.com", "https://other.example", 1)
+			}
+			if verifyOwnerApproval(vector.Signer, altered, vector.Proof) {
+				t.Fatal("signature verified over altered bytes")
+			}
+		})
 	}
 }

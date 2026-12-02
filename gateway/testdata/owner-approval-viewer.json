@@ -10,5 +10,11 @@
     "payload": "{\"kind\":\"mandate\",\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:36759\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflows\":[{\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"refMode\":\"evolving\",\"inputs\":{\"dryRun\":true,\"target\":[\"1\",1,false]}},{\"workflow\":\"Deploy.yml\",\"ref\":\"v2\",\"refKind\":\"tag\",\"refMode\":\"reviewed\",\"inputs\":{\"label\":\"\\u003cb\\u003eplain  text\\u003c/b\\u003e\"}}]}",
     "signer": "BMbQ8Ut4a9mWnfEIFraiiURZQkm-ghpAf-KmLsogsAq3yWbjz-F9OQQ6RajTyRKVxa87xWza8Wp9fCniwZkQWnc",
     "proof": "yE8y20D58ZOaJnHNVOtVVNVNCcQsUtwSAfcBFPRoT8V6YJnk3bguqLd7bdI0ZAT_bSSsGfz_poSqwO2cOERzHA"
+  },
+  {
+    "action": "submit-sign",
+    "payload": "{\"kind\":\"mandate\",\"format\":2,\"binding\":{\"name\":\"github\",\"kind\":\"github\",\"baseUrl\":\"https://github.com\"},\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:45997\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflows\":[{\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"refMode\":\"evolving\",\"inputs\":{\"dryRun\":true,\"target\":[\"1\",1,false]}},{\"workflow\":\"Deploy.yml\",\"ref\":\"v2\",\"refKind\":\"tag\",\"refMode\":\"reviewed\",\"inputs\":{\"label\":\"\\u003cb\\u003eplain  text\\u003c/b\\u003e\"}}]}",
+    "signer": "BAYOY_VoUVZBRD_gz0LxREyUceEFpCshWFnAQHQUc09ezoYVKeeEBQew587uDStoeC-aENnmrwmwgG39TUmBCbw",
+    "proof": "57CHNlIMwxdnDBDrlt_sqOpYZLC4i6WVdLa_kfHFmugP_x6_JRZCNYNkO0tFhrh2rM98TY3gOx7wwvuKXpbuOA"
   }
 ]
