@@ -1017,12 +1017,13 @@ Return a marker at the start of the turn's Agent Task heading."
            on-invocation path frozen-configuration
            retained-id retained-buffer retained-transcript
            pending-hook-context on-hook-context parent-tool-use-id
-           plan-read-only token working-directory)
+           plan-read-only token working-directory run-provider)
   "Start one asynchronous retained agent turn and return its invocation.
 AGENT starts a new conversation; FROZEN-CONFIGURATION and the three retained
 identity values continue one.  PATH is the conversation's canonical address.
 ON-INVOCATION publishes the started invocation; until it returns, a terminal
 callback cannot settle the turn.  `niwa-agent-control-settle' settles it.
+RUN-PROVIDER can replace `niwa-agent-exec-run' for an offline diagnostic.
 TOKEN, when the caller runs under a queued publication preparation, is its
 gate ownership: every persisting step of the turn setup and of its error
 settlement carries it, so the error cleanup cannot wait on its own gate.
@@ -1174,7 +1175,7 @@ conversation's optional execution directory, never a resource grant."
                             invocation)
                            "first transcript save did not complete")))
               (let ((fsm
-                     (niwa-agent-exec-run
+                     (funcall (or run-provider #'niwa-agent-exec-run)
                       (apply-partially
                        #'niwa-agent-runtime--handle-provider-result
                        invocation)

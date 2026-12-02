@@ -2889,9 +2889,11 @@ The list of stopped transports is bound to `stopped'."
                           (let ((frame (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies)))
                             (aref (plist-get frame :sessions) 0)))
                         (expect (state &optional peers)
-                          (accept-process-output nil 0.1)
                           (setq peers (or peers '(2 3)))
-                          (should (equal (sort recipients #'<) peers))
+                          (niwa-test--await 2 (format "Lobby state %s did not arrive" state)
+                            (>= (length replies) (length peers)))
+                          (ert-info ((format "Expected lobby state: %s" state))
+                            (should (equal (sort recipients #'<) peers)))
                           (should (equal replies
                                          (make-list (length peers) (list :t "lobby-session-patch"
                                                                         :id id :state state))))

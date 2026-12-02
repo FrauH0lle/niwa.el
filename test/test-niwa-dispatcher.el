@@ -1219,12 +1219,24 @@
   :doc "ends a closed idle record, retaining IDs but not the entry bodies"
   (let ((closed-at "2026-12-01T12:00:00.1Z"))
     (copy-file niwa-dispatcher-test--fixture (niwa-dispatcher-test--path "new"))
+    (let ((root (expand-file-name "project/")))
+      (niwa-notice-store-add root 'suggestion "Routing" "close-routing" :thread niwa-dispatcher-test--thread)
+      (niwa-notice-store-add root 'notify "Unseen report" "close-report" :thread niwa-dispatcher-test--thread)
+      (niwa-dispatcher-scan)
+      (niwa-dispatcher-update-record
+       niwa-dispatcher-test--thread
+       (lambda (record) (plist-put record :close-causes (list (cons root "close-routing"))))))
     (niwa-dispatcher-test--publish "close" "pr_closed" closed-at)
     (niwa-dispatcher-scan)
     (let ((closed (niwa-dispatcher-read-record niwa-dispatcher-test--thread)))
       (should (eq (plist-get closed :state) 'closed))
       (should (plist-get closed :ended-at))
       (should-not (plist-get closed :unassigned)))
+    (let ((notices (niwa-notice-store-list (expand-file-name "project/"))))
+      (should (= (length notices) 1))
+      (should (equal (mapcar (lambda (cause) (plist-get cause :key))
+                             (plist-get (car notices) :causes))
+                     '("close-report"))))
     (copy-file niwa-dispatcher-test--fixture (niwa-dispatcher-test--path "new"))
     (niwa-dispatcher-test--publish "close" "pr_closed" closed-at)
     (niwa-dispatcher-scan)
@@ -1668,6 +1680,7 @@ Return the actual publication, whose observation time and ID can vary."
     (if comment
         (progn
           (should (string-search "Author: (:id 42 :login \"octocat\"" (elt mail 0)))
+          (should (string-search "Mention facts: [\"@agent\"]; list truncated: no" (elt mail 0)))
           (should (string-search "mention matched: \"@AgEnt\"; mention list truncated: no" turn))
           (should-not (string-search "stale: recheck after rebase" turn)))
       (should (string-search "behind base: yes (by 1); base CI at build time: red; stale: recheck after rebase" turn))

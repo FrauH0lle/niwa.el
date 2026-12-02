@@ -6,11 +6,17 @@
 
 ;;; Code:
 
+(require 'gptel-openai)
+(require 'niwa-agent-control)
 (require 'niwa-agent-directory)
+(require 'niwa-execution-target)
+(require 'niwa-session-artifacts)
+(require 'niwa-session-persistence)
 (require 'niwa-telemetry)
 (require 'niwa-tool-exec)
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-fs-search)
+(require 'niwa-workspace-identity)
 
 (defun niwa-dispatcher-proof--probe-has (value needle)
   "Check VALUE for NEEDLE."
@@ -97,6 +103,75 @@
             "    elif [[ -S $p ]] || { [[ -f $p ]] && head -c 1 -- \"$p\" >/dev/null 2>&1; }; then continue; fi\n"
             "    ok \"$i\"; done\nfi\nexit 0\n")))
 
+(defun niwa-dispatcher-proof--probe-push (visible token)
+  "Check that Git push from VISIBLE cannot reach a loopback peer, using TOKEN."
+  (let* ((script (file-name-concat visible "push.sh"))
+         (repo (file-name-concat visible "repo"))
+         (reached nil)
+         (server (make-network-process
+                  :name "niwa-proof-push" :server t :family 'ipv4
+                  :host "127.0.0.1" :service t :noquery t
+                  :filter (lambda (peer _request)
+                            (setq reached t)
+                            (process-send-string
+                             peer "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            (delete-process peer))))
+         (url (format "http://127.0.0.1:%s/probe.git" (process-contact server :service)))
+         host)
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "if [[ $1 == host ]]; then\n"
+                    "  env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git init -q --template= \"$2\" || exit 1\n"
+                    "fi\n"
+                    "reply=$(env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 2 git -C \"$2\" push --dry-run \"$3\" :refs/heads/probe 2>&1)\n"
+                    "[[ $reply == *'Failed to connect'* ]] && printf '%s:push-denied\\n' \"$4\"\n"))
+          (setq host (make-process :name "niwa-proof-push-control" :noquery t
+                                   :command (list "bash" "-p" script "host" repo url token)
+                                   :sentinel #'ignore))
+          (with-timeout (4 nil)
+            (while (process-live-p host) (accept-process-output nil 0.02)))
+          (accept-process-output nil 0.02)
+          (niwa-dispatcher-proof--probe-row
+           'git-push
+           (and reached (not (process-live-p host))
+                (progn
+                  (setq reached nil)
+                  (let ((reply (niwa-dispatcher-proof--probe-exec
+                                'bash (list script "restricted" repo url token))))
+                    (and (not reached)
+                         (niwa-dispatcher-proof--probe-has reply "filesystem: restricted-read")
+                         (niwa-dispatcher-proof--probe-has reply (concat token ":push-denied\n"))))))))
+      (when host (delete-process host))
+      (delete-process server))))
+
+(defun niwa-dispatcher-proof--probe-agent (session canary paths token)
+  "Read CANARY and PATHS in SESSION's real child without a provider, using TOKEN."
+  (let* ((gptel--known-backends (copy-sequence gptel--known-backends))
+         (gptel-backend (gptel-make-openai "Offline proof" :host "127.0.0.1:1"
+                                         :key "fixture" :models '(proof)))
+         (gptel-model 'proof)
+         result complete
+         (cancel (niwa-agent-control-spawn
+                  session "credential-proof" "Check host credential boundaries." (lambda (value) (setq result value))
+                  :run-provider (lambda (callback _role _description _invocation _buffer)
+                                  (setq complete callback)
+                                  t))))
+    (unwind-protect
+        (progn
+          (with-timeout (6 nil)
+            (while (not result) (accept-process-output nil 0.02)))
+          (if-let* ((record (plist-get result :record))
+                    (buffer (niwa-agent-record-conversation-buffer record))
+                    ((buffer-live-p buffer)))
+              (with-current-buffer buffer
+                (niwa-dispatcher-proof--probe-native
+                 'agent-read #'niwa-tool-fs-read :file_path (cons canary (car paths)) (cdr paths) token))
+            (niwa-dispatcher-proof--probe-row 'agent-read nil)))
+      (unless result (funcall cancel))
+      (when (and complete (eq (plist-get result :outcome) 'success))
+        (funcall complete "Offline credential proof complete.")))))
+
 (defun niwa-dispatcher-proof--probe-alias (tool backing paths token)
   "Check TOOL aliases in BACKING for PATHS and synthetic TOKEN controls."
   (let* ((canary (file-name-concat backing "canary"))
@@ -133,15 +208,23 @@ statuses establish proof; no raw output or credential contents are returned."
          (token (concat "niwa-" (substring (file-name-nondirectory area) 7)))
          (session (niwa-session--create :workspace (niwa-workspace--create :root default-directory)
                                         :working-directory default-directory :save-path area
+                                        :session-id (file-name-nondirectory area)
+                                        :name "Host credential proof"
+                                        :execution-target (niwa-execution-target-create default-directory)
                                         :touched-files (make-hash-table :test #'equal)
                                         :source-text-p t :source-text-unattended-p t))
          (niwa-read-restriction-host-denials (cons blocked niwa-read-restriction-host-denials))
          (niwa-telemetry-enabled nil)
-         agent socket-dir)
+         agent socket-dir lease)
     (unwind-protect
         (with-temp-buffer
+          (org-mode)
           (setq-local niwa--session session
                       niwa--current-request (niwa-request--create :ephemeral-p t))
+          (niwa-session-set-root-buffer session (current-buffer))
+          (niwa-workspace-identity-ensure default-directory)
+          (setq lease (niwa-session-persistence-lock-acquire area (buffer-name) session))
+          (niwa-session-artifacts-save session (current-buffer))
           (let* ((socket (file-name-concat (setq socket-dir (make-temp-file "niwa-ssh-" t)) "sock"))
                  (canary (file-name-concat visible token))
                  (probe-paths (cons (file-name-concat blocked token) paths))
@@ -185,7 +268,9 @@ statuses establish proof; no raw output or credential contents are returned."
                                                           (grep ,#'niwa-tool-fs-search-grep :path ,visible)
                                                           (glob ,#'niwa-tool-fs-search-glob :path ,visible))
                       collect (niwa-dispatcher-proof--probe-native tool handler arg (cons positive (car probe-paths)) paths token))
-             (list (niwa-dispatcher-proof--probe-alias 'work (file-name-concat area "local") paths token)
+             (list (niwa-dispatcher-proof--probe-push visible token)
+                   (niwa-dispatcher-proof--probe-agent session canary probe-paths token)
+                   (niwa-dispatcher-proof--probe-alias 'work (file-name-concat area "local") paths token)
                    (niwa-dispatcher-proof--probe-alias 'artifact (file-name-concat area "tool-results") paths token)
                    (niwa-dispatcher-proof--probe-row
                     'agent-directory (and (equal (file-name-as-directory visible) (funcall resolve visible))
@@ -193,7 +278,9 @@ statuses establish proof; no raw output or credential contents are returned."
                     paths (lambda (path) (niwa-dispatcher-proof--probe-denied (funcall resolve path))))))))
       (when agent (delete-process agent))
       (when socket-dir (delete-directory socket-dir t))
+      (niwa-agent-control-teardown-session session)
       (niwa-execution-teardown-session session)
+      (when lease (niwa-session-persistence-lock-release area session))
       (delete-directory area t))))
 
 (provide 'niwa-dispatcher-proof-probes)

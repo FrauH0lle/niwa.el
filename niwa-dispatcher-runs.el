@@ -93,9 +93,13 @@
                 for value = (gethash field author)
                 when (and value (not (eq value :null)))
                 append (list key (if (eq key :edited) (eq value t) value))))
-     (if snapshot
-         (niwa--truncate-bytes (json-serialize snapshot) 65536 "\n[Snapshot truncated]")
-       ""))))
+     (concat
+      (when (seq-contains-p (gethash "kinds" entry) "comment")
+        (format "Mention facts: %s; list truncated: %s\n"
+                (json-serialize (vconcat (gethash "mentions" entry)))
+                (if (eq t (gethash "mentions_truncated" entry)) "yes" "no")))
+      (when snapshot
+        (niwa--truncate-bytes (json-serialize snapshot) 65536 "\n[Snapshot truncated]"))))))
 
 (defun niwa-dispatcher--suggestion-acp-provider (workdir)
   "Return the checked Claude Code provider for a suggestion in WORKDIR."

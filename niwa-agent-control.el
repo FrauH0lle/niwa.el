@@ -2233,13 +2233,14 @@ alone.  The agent stays retained, as after `InterruptAgent'."
 (cl-defun niwa-agent-control-spawn
     (session task-name message callback
              &key role agent context model effort model-policy working-directory
-             description on-invocation result-handler
+             description on-invocation result-handler run-provider
              skill-permission-rules skill-hook-rules parent-tool-use-id)
   "Prepare and spawn TASK-NAME with MESSAGE asynchronously in SESSION.
 CALLBACK receives a success, error, or aborted outcome plist.  Return an
 idempotent cancellation thunk for the unpublished preparation transaction.
 WORKING-DIRECTORY selects an existing execution directory; omission inherits
-the caller's optional override, without changing shared resource authority."
+the caller's optional override, without changing shared resource authority.
+RUN-PROVIDER overrides submission for an offline diagnostic."
   (niwa-agent-control--validate-spawn session task-name message)
   (unless (functionp callback)
     (error "Agent spawn callback must be a function"))
@@ -2318,6 +2319,7 @@ the caller's optional override, without changing shared resource authority."
                           :parent-tool-use-id parent-tool-use-id
                           :path (niwa-agent-record-path record)
                           :working-directory directory
+                          :run-provider run-provider
                           :on-invocation
                           (lambda (invocation)
                             (niwa-agent-control--record-invocation
