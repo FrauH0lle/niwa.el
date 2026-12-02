@@ -639,8 +639,11 @@ expired claim that never activated, see `niwa-session-durability--elect'."
 (defun niwa-session-durability--stale-claim-seconds ()
   "Age after which an unreadable lease generation has expired, whatever it held.
 A record written at target mtime M expires by M plus the longer lease
-period, plus a second of reused clock; twice that period leaves margin."
-  (* 2 (max niwa-session-lease-seconds niwa-session-publication-lease-seconds)))
+period, plus a second of reused clock; twice that period leaves margin.
+The writer's periods may be longer than this machine's, so it is never less
+than a day."
+  (max (* 2 (max niwa-session-lease-seconds niwa-session-publication-lease-seconds))
+       86400))
 
 (defvar niwa-session-durability--stale-warned (make-hash-table :test #'equal)
   "Stale lease generation paths already reported once.")

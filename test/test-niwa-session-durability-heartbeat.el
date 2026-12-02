@@ -350,13 +350,13 @@ filesystem.  Subsequent phases retain the ordinary carrier."
   (should (eq 'lost (plist-get (niwa-session-lease session) :state))))
 
 (defun test-niwa-heartbeat--stale-empty-newer (session root)
-  "Write an empty generation above SESSION's lease in ROOT, a day old.
+  "Write an empty generation above SESSION's lease in ROOT, two days old.
 Return its path."
   (let ((path (niwa-session-durability-record-generation-path
                (niwa-session-durability--lease-path root)
                (1+ (plist-get (niwa-session-lease session) :generation)))))
     (write-region "" nil path nil 'silent)
-    (set-file-times path (time-subtract nil 86400))
+    (set-file-times path (time-subtract nil (* 2 86400)))
     path))
 
 (defmacro test-niwa-heartbeat--warnings (var &rest body)
@@ -420,6 +420,26 @@ Return its path."
       (should (string-match-p (regexp-quote path) (error-message-string err)))
       (should (string-match-p "s old; it counts as an expired claim from"
                               (error-message-string err)))
+      (should (file-exists-p path))
+      (should-not (niwa-session-durability-lease-owned-p session))))
+  :doc "r9 short local periods do not shorten the limit below a day"
+  (let ((niwa-session-lease-seconds 10)
+        (niwa-session-publication-lease-seconds 20))
+    (should (= 86400 (niwa-session-durability--stale-claim-seconds))))
+  (let ((niwa-session-publication-lease-seconds 50000))
+    (should (= 100000 (niwa-session-durability--stale-claim-seconds))))
+  :doc "r9 with short local periods a two-hour-old unreadable file still refuses"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--expire session)
+    (let ((path (niwa-session-durability-record-generation-path
+                 (niwa-session-durability--lease-path root)
+                 (1+ (plist-get (niwa-session-lease session) :generation)))))
+      (write-region "" nil path nil 'silent)
+      (set-file-times path (time-subtract nil 7200))
+      (let ((niwa-session-lease-seconds 10)
+            (niwa-session-publication-lease-seconds 20))
+        (should-error (niwa-session-durability-lease-acquire
+                       root "*heartbeat*" session)))
       (should (file-exists-p path))
       (should-not (niwa-session-durability-lease-owned-p session)))))
 

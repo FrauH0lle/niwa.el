@@ -1326,8 +1326,9 @@ lease past such a generation. The refusal names the file, its age and when
 it becomes eligible for recovery. An existing generation only changes through
 a write that verifies valid expected bytes, so nothing renews through an
 unreadable one: once its target modification time is older than twice the
-longer of the lease and publication periods (two hours by default), it
-counts as an expired claim that never activated. Election skips it, the next
+longer of the lease and publication periods, and never less than a day
+because the writer's periods may exceed this machine's, it counts as an
+expired claim that never activated. Election skips it, the next
 claim fences it, that claim's activation deletes it, and a warning names it
 once. Read-only status and publication discovery still skip such a
 generation at any age. Changed job identity, lease binding, save path or root
