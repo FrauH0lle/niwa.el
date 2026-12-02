@@ -323,6 +323,10 @@
                    (proposal (niwa-propose-build (append (list :key key :allow-owner t) input)))
                    (git (symbol-function 'niwa-propose-publisher--git))
                    scheduled recovered)
+              (niwa-propose-publisher-test--write (file-name-concat root "owner-level") "20")
+              (should (eq 'owner-permissions
+                          (plist-get (niwa-propose-build (append (list :key key :allow-owner t) input)) :reason)))
+              (delete-file (file-name-concat root "owner-level"))
               (cl-letf (((symbol-function 'run-with-idle-timer)
                          (lambda (_secs _repeat function &rest _) (push function scheduled)))
                         ((symbol-function 'run-at-time) #'ignore))
@@ -344,7 +348,10 @@
                 (niwa-propose-reconcile-startup))
               (should (string-suffix-p "/merge_requests/3" (plist-get recovered :url)))
               (should (equal (plist-get proposal :commit)
-                             (niwa-propose-publisher-test--git upstream "rev-parse" "refs/heads/niwa/s/owner"))))
+                             (niwa-propose-publisher-test--git upstream "rev-parse" "refs/heads/niwa/s/owner")))
+              (should (equal "An Owner <owner@example.test> | An Owner <owner@example.test>"
+                             (niwa-propose-publisher-test--git upstream "log" "-1" "--format=%an <%ae> | %cn <%ce>"
+                                                              "refs/heads/niwa/s/owner"))))
             (dolist (role '("bot" "owner-publish" "owner-read"))
               (should (assoc (cons binding role) niwa-dispatcher--expiry-reports)))
             (let ((seen (niwa-propose-publisher-test--read request-log)))

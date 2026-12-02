@@ -100,6 +100,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         permissions=dict(project_access=None, group_access={"access_level": 20})))
         if action == "/members/all/42":
             return self.reply(200, dict(id=42, access_level=20))
+        if action == "/members/all/11":
+            level = self.root / "owner-level"
+            return self.reply(200, dict(id=11, access_level=int(level.read_text()) if level.exists() else 30))
         if action.startswith("/repository/branches/"):
             branch = urllib.parse.unquote(action.removeprefix("/repository/branches/"))
             try:

@@ -209,6 +209,15 @@ OWNER permits the explicitly requested owner publication route."
                           "Check the configured project path, the token's access, and the project's default branch."))
       (let* ((destination (if owner path (concat account "/" (file-name-nondirectory path))))
              (fork-id (and owner pid)) fork-needed)
+        (when owner
+          ;; Developer is GitLab's least role that both pushes branches and opens merge requests.
+          (pcase-let* ((`(,code ,member . ,_) (niwa-forge-gitlab--request
+                                              "GET" (format "/projects/%d/members/all/%d" pid id) token))
+                       (level (niwa-forge-gitlab--field member "access_level")))
+            (unless (and (eq code 200) (eql id (niwa-forge-gitlab--field member "id"))
+                         (integerp level) (>= level 30))
+              (niwa-forge-refuse 'owner-permissions "GitLab did not confirm the owner can push branches and open merge requests."
+                                "Give the owner account at least the Developer role on this project."))))
         (unless owner
           (unless (eq :false (niwa-forge-gitlab--field
                               (nth 1 (niwa-forge-gitlab--request "GET" "/metadata" token)) "enterprise"))
@@ -249,7 +258,7 @@ OWNER permits the explicitly requested owner publication route."
               :destination destination :destination-id fork-id :fork-needed fork-needed
               :binding niwa-forge-binding :default-branch branch :account account :account-id id
               :owner-p owner :author-name name :author-email email
-              :committer-name account :committer-email committer
+              :committer-name (if owner name account) :committer-email committer
               :ci-path (let ((ci (gethash "ci_config_path" project)))
                          (when (stringp ci) (if (string-empty-p ci) ".gitlab-ci.yml" ci))))))))
 
