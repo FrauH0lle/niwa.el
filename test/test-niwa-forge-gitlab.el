@@ -16,6 +16,9 @@
 (defconst niwa-propose-gitlab-test--fixture
   (file-name-concat (file-name-directory load-file-name) "fixtures/propose-gitlab.py"))
 
+(defconst niwa-propose-gitlab-test--gateway
+  (expand-file-name "../gateway/" (file-name-directory load-file-name)))
+
 (ert-deftest niwa-propose-gitlab-checks-account-evidence ()
   (let* ((niwa-forge-instances
           '(("lab" :kind gitlab :base-url "https://example.test/gitlab"
@@ -258,6 +261,177 @@
                   ((string-match-p "Traceback" errors)))
         (message "GitLab fixture errors: %s" errors))
       (kill-buffer capture)
+      (delete-directory root t))))
+
+(defun niwa-propose-gitlab-test--certificates (root)
+  "Write a fake CA and a server certificate for 127.0.0.1 and 127.0.0.2 in ROOT."
+  (let ((default-directory (file-name-as-directory root)))
+    (with-temp-buffer
+      (dolist (args '(("req" "-x509" "-newkey" "rsa:2048" "-days" "1" "-nodes"
+                        "-subj" "/CN=Fake GitLab CA" "-out" "ca.pem" "-keyout" "ca.key"
+                        "-addext" "basicConstraints=critical,CA:TRUE"
+                        "-addext" "keyUsage=critical,keyCertSign")
+                       ("req" "-new" "-newkey" "rsa:2048" "-nodes" "-subj" "/CN=127.0.0.1"
+                        "-out" "server.csr" "-keyout" "server.key"
+                        "-addext" "subjectAltName=IP:127.0.0.1,IP:127.0.0.2")
+                       ("x509" "-req" "-in" "server.csr" "-out" "server.pem" "-days" "1"
+                        "-CA" "ca.pem" "-CAkey" "ca.key" "-copy_extensions" "copy")))
+        (should (eq 0 (apply #'call-process "openssl" nil (list t nil) nil args)))))))
+
+(defun niwa-propose-gitlab-test--start-broker (root instances)
+  "Start the gateway under ROOT with GitLab INSTANCES, each (NAME URL BOT-TOKEN)."
+  (let* ((binary (file-name-concat root "gateway"))
+         (config (file-name-concat root "gateway-config.json"))
+         (inbox (file-name-concat root "inbox"))
+         (credentials (file-name-concat root "credentials"))
+         (key (file-name-concat credentials "model"))
+         (default-directory niwa-propose-gitlab-test--gateway)
+         sources forge)
+    (with-temp-buffer
+      (unless (eq 0 (call-process "go" nil (list t t) nil "build" "-modcacherw" "-o" binary "."))
+        (ert-fail (buffer-string))))
+    (dolist (directory (list (file-name-concat root "model") (file-name-concat root "forge") credentials))
+      (make-directory directory))
+    (with-file-modes #o600
+      (write-region "fake-model-key" nil key nil 'silent)
+      (pcase-dolist (`(,name ,url ,token) instances)
+        (let ((poll (file-name-concat credentials (concat name "-poll")))
+              (bot (file-name-concat credentials (concat name "-bot"))))
+          (write-region (concat "fake-poll-" name) nil poll nil 'silent)
+          (write-region token nil bot nil 'silent)
+          (push `(:name ,name :kind "gitlab" :base_url ,url :ca_bundle ,(file-name-concat root "ca.pem")
+                  :token_file ,poll :repositories ["team/project"])
+                sources)
+          (push (cons (intern name)
+                      `(:token_file ,bot
+                        :repositories ((team/project . (:fork "bot/project" :agent_id 42 :base "main"
+                                                        :branches ["niwa/s/*"]
+                                                        :operations ["push" "pr_open" "pr_update"])))))
+                forge))))
+    (write-region
+     (json-serialize
+      `(:inbox ,inbox :poll_interval "1s" :sources ,(vconcat (nreverse sources))
+        :broker (:socket ,(file-name-concat root "model/m.sock") :isolation "container"
+                 :model_key_file ,key :max_run_tokens 50000 :host_cap_tokens 500000
+                 :test_upstream "http://127.0.0.1:9"
+                 :forge (:socket ,(file-name-concat root "forge/f.sock") :test_upstream "http://127.0.0.1:9"
+                         :instances ,forge))))
+     nil config nil 'silent)
+    (let ((process (make-process :name "niwa-gitlab-test-broker" :buffer (generate-new-buffer " *gitlab-broker*")
+                                 :command (list binary "-config" config "-test-mode")
+                                 :noquery t :sentinel #'ignore))
+          (deadline (+ (float-time) 10)))
+      (while (and (process-live-p process) (not (file-exists-p (file-name-concat inbox "gateway.json")))
+                  (< (float-time) deadline))
+        (accept-process-output process 0.1))
+      (unless (file-exists-p (file-name-concat inbox "gateway.json"))
+        (when (process-live-p process) (delete-process process))
+        (ert-fail (with-current-buffer (process-buffer process) (buffer-string))))
+      process)))
+
+(ert-deftest niwa-propose-gitlab-publishes-through-the-broker ()
+  (skip-unless (and (executable-find "go") (executable-find "curl") (executable-find "openssl")))
+  (let* ((root (make-temp-file "niwa-gitlab-broker-" t))
+         (sibling-root (file-name-concat root "sibling"))
+         (workspace (file-name-concat root "work"))
+         (upstream (file-name-concat root "team/project.git"))
+         (fork (file-name-concat root "bot/project.git"))
+         (auth (file-name-concat root "authinfo"))
+         (auth-sources (list auth))
+         (capture (generate-new-buffer " *fake GitLab lab*"))
+         (sibling-capture (generate-new-buffer " *fake GitLab sibling*"))
+         (process-environment (cons (concat "XDG_STATE_HOME=" (file-name-concat root "state"))
+                                    (copy-sequence process-environment)))
+         (niwa-propose-broker-forges '("lab" "sibling"))
+         (niwa-propose-author-name "An Owner")
+         (niwa-propose-author-email "owner@example.test")
+         (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+         (niwa-dispatcher--expiry-reports nil)
+         (credential (symbol-function 'niwa-propose--credential))
+         server sibling broker niwa-forge-instances)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-propose--credential)
+                   (lambda (login owner &optional instance read-only)
+                     (unless read-only (ert-fail (list "A cut-over GitLab instance read a write token" login)))
+                     (funcall credential login owner instance read-only))))
+          (make-directory workspace)
+          (make-directory (file-name-directory upstream) t)
+          (make-directory sibling-root)
+          (niwa-propose-publisher-test--git workspace "init" "-b" "main")
+          (niwa-propose-publisher-test--commit workspace "Base" ".gitlab-ci.yml" "# old CI\n")
+          (niwa-propose-publisher-test--git root "clone" "--bare" workspace upstream)
+          (niwa-propose-publisher-test--git upstream "config" "http.receivepack" "true")
+          ;; The gateway never creates forks; provision the bot's fork as the operator would.
+          (niwa-propose-publisher-test--git root "clone" "--bare" upstream fork)
+          (niwa-propose-publisher-test--git fork "config" "http.receivepack" "true")
+          (niwa-propose-gitlab-test--certificates root)
+          (dolist (file '("server.pem" "server.key"))
+            (copy-file (file-name-concat root file) (file-name-concat sibling-root file)))
+          ;; Emacs keeps only the owner's read credential; the bot token exists only in the gateway.
+          (with-file-modes #o600
+            (niwa-propose-publisher-test--write
+             auth "machine fake-gitlab-read port https login owner password fake-gitlab-reader\n"))
+          (pcase-let ((`(,process . ,url) (niwa-propose-gitlab-test--start root capture "127.0.0.1")))
+            (setq server process)
+            (pcase-let ((`(,other . ,other-url) (niwa-propose-gitlab-test--start sibling-root sibling-capture "127.0.0.2")))
+              (setq sibling other
+                    niwa-forge-instances
+                    `(("lab" :kind gitlab :base-url ,url :ca-bundle ,(file-name-concat root "ca.pem")
+                       :agent-id 42 :agent-login "bot" :auth-source-host "fake-gitlab"
+                       :read-credential (:host "fake-gitlab-read" :user "owner"))
+                      ("sibling" :kind gitlab :base-url ,other-url :ca-bundle ,(file-name-concat root "ca.pem")
+                       :agent-id 42 :agent-login "bot" :auth-source-host "fake-gitlab")))
+              ;; A cut-over instance without a healthy gateway refuses instead of falling back.
+              (should (eq 'broker-unavailable (plist-get (niwa-propose-check "team/project" "lab") :reason)))
+              (setq broker (niwa-propose-gitlab-test--start-broker
+                            root `(("lab" ,url "fake-gitlab-bot") ("sibling" ,other-url "fake-gitlab-bot-sibling"))))))
+          (let* ((binding (niwa-forge-instance-binding "lab"))
+                 (key (list 'session workspace "abc"))
+                 (input (list :key key :binding binding :repository "team/project"
+                              :checkout workspace :title "Reviewed title" :body "Reviewed body"))
+                 (check (niwa-propose-check "team/project" "lab")))
+            (unless (plist-get check :ok) (ert-fail check))
+            (should (equal (plist-get check :committer-email) "private@noreply.example.test"))
+            (should (equal (plist-get check :ci-path) "ci/custom.yml"))
+            (should (equal (plist-get check :destination) "bot/project"))
+            (should (assoc (cons binding "bot") niwa-dispatcher--expiry-reports))
+            (niwa-propose-publisher-test--commit workspace "Update CI" ".gitlab-ci.yml" "# new CI\n")
+            (let* ((proposal (niwa-propose-build input))
+                   (result (niwa-propose-publish proposal (plist-get proposal :digest) #'always)))
+              (unless (eq 'published (plist-get result :status)) (ert-fail result))
+              (should (string-suffix-p "/gitlab/team/project/-/merge_requests/1" (plist-get result :url)))
+              (should (equal (plist-get proposal :commit)
+                             (niwa-propose-publisher-test--git fork "rev-parse" "refs/heads/niwa/s/abc")))
+              (should (equal result (niwa-propose-reconcile key))))
+            (niwa-propose-publisher-test--commit workspace "Again" ".gitlab-ci.yml" "# newer CI\n")
+            (let* ((proposal (niwa-propose-build (plist-put input :title "New title")))
+                   (result (niwa-propose-publish proposal (plist-get proposal :digest) #'always)))
+              (unless (eq 'published (plist-get result :status)) (ert-fail result))
+              (should (string-suffix-p "/merge_requests/1" (plist-get result :url))))
+            (let ((actions (plist-get (niwa-propose-publisher--journal key) :outside-actions)))
+              (should (= 4 (length actions)))
+              (should (seq-every-p (lambda (action) (and (equal (plist-get action 'instance) "lab")
+                                                         (equal (plist-get action 'outcome) "done")))
+                                   actions))
+              (should (equal '("pr_update" "push" "pr_open" "push")
+                             (mapcar (lambda (action) (plist-get action 'kind)) actions))))
+            (should (= 4 (length (directory-files (file-name-concat root "forge-receipts") nil "\\.json\\'")))))
+          (let ((seen (niwa-propose-publisher-test--read (file-name-concat root "requests"))))
+            (dolist (event '("git push fork" "POST /projects/43/merge_requests" "PUT /projects/19/merge_requests/1"))
+              (should (string-search event seen)))
+            (should-not (string-search "git push upstream" seen)))
+          (should-not (file-exists-p (file-name-concat sibling-root "requests")))
+          (dolist (file (directory-files-recursively root "" nil (lambda (dir) (not (string-suffix-p "/credentials" dir)))))
+            (when (and (file-regular-p file) (not (string-match-p "/credentials/\\|/gateway\\'\\|\\.git/objects/" file)))
+              (should-not (string-search "fake-gitlab-bot" (niwa-propose-publisher-test--read file))))))
+      (dolist (process (list server sibling broker))
+        (when (and process (process-live-p process)) (delete-process process)))
+      (when broker (kill-buffer (process-buffer broker)))
+      (dolist (buffer (list capture sibling-capture))
+        (when-let* ((errors (with-current-buffer buffer (buffer-string)))
+                    ((string-match-p "Traceback" errors)))
+          (message "GitLab fixture errors: %s" errors))
+        (kill-buffer buffer))
       (delete-directory root t))))
 
 ;;; test-niwa-forge-gitlab.el ends here

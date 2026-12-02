@@ -38,6 +38,13 @@ type forgeConfig struct {
 	AppKeyFile   string                     `json:"app_key_file"`
 	TestUpstream string                     `json:"test_upstream"`
 	Repositories map[string]forgeRepository `json:"repositories"`
+	Instances    map[string]forgeInstance   `json:"instances,omitempty"`
+}
+
+// forgeInstance is a GitLab source's propose credential and policy; its URL and CA come from the source.
+type forgeInstance struct {
+	TokenFile    string                     `json:"token_file"`
+	Repositories map[string]forgeRepository `json:"repositories"`
 }
 
 type forgeRepository struct {
@@ -53,6 +60,7 @@ type forgeBroker struct {
 	broker    *broker
 	pat       string
 	adapter   forgeAdapter
+	gitlab    map[string]*gitlabForge
 	owners    atomic.Pointer[ownerDevices]
 	ledger    string
 	receipts  string
@@ -66,10 +74,12 @@ type forgeEndpoint struct {
 	api, git string
 }
 
-// forgeAdapter is one forge kind's request building, evidence reads and credential checks.
+func (e *forgeEndpoint) endpoint() *forgeEndpoint { return e }
+
+// forgeProposer is one forge kind's propose requests, evidence reads and credential check.
 // The broker core keeps operations, grants, ledger, receipts and push inspection.
-type forgeAdapter interface {
-	// Propose operations use the configured propose token.
+type forgeProposer interface {
+	endpoint() *forgeEndpoint
 	check(ctx context.Context, repo string, p forgeRepository) map[string]any
 	// ref returns the branch head, gitZero when absent, or "" when unverifiable.
 	ref(ctx context.Context, repo, branch string) string
@@ -79,7 +89,11 @@ type forgeAdapter interface {
 	// openPR and updatePR report whether the write is known not to have landed.
 	openPR(ctx context.Context, o forgeOperation) bool
 	updatePR(ctx context.Context, o forgeOperation) bool
+}
 
+// forgeAdapter adds GitHub's apply and operate writes to the propose operations.
+type forgeAdapter interface {
+	forgeProposer
 	// Apply and operate use a write credential scoped to one repository and operation kind.
 	writeConfigured() bool
 	withWriteToken(ctx context.Context, repo, kind string, use func(token string) error) error
@@ -111,7 +125,7 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		pathInside(modelDir, forgeDir) || pathInside(forgeDir, modelDir) || !brokerOwnedDir(dir, 0022) {
 		return nil, nil, errors.New("forge requires absolute paths and a protected socket directory separate from the model socket")
 	}
-	if len(c.Repositories) == 0 {
+	if len(c.Repositories) == 0 && len(c.Instances) == 0 {
 		return nil, nil, errors.New("forge requires a static repository policy")
 	}
 	hasApp := c.AppID != 0 || c.AppKeyFile != ""
@@ -124,17 +138,8 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 			continue
 		}
 		needsPAT = true
-		if !validRepository(p.Fork) ||
-			strings.EqualFold(repo, p.Fork) || p.AgentID <= 0 || p.Base == "" || len(p.Branches) == 0 ||
-			len(p.Operations) == 0 || slices.ContainsFunc(p.Operations, func(kind string) bool {
-			return kind != forgeKind && kind != forgePush && kind != forgeOpen
-		}) {
-			return nil, nil, errors.New("invalid forge repository policy")
-		}
-		for _, pattern := range p.Branches {
-			if _, err := path.Match(pattern, ""); err != nil {
-				return nil, nil, errors.New("invalid forge branch pattern")
-			}
+		if err := p.validPropose(repo, validRepository); err != nil {
+			return nil, nil, err
 		}
 	}
 	var pat string
@@ -142,13 +147,9 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		if !filepath.IsAbs(c.PATFile) {
 			return nil, nil, errors.New("forge propose operations require an absolute pat_file path")
 		}
-		pat, err = readBrokerCredential(c.PATFile, "forge PAT", shared...)
+		pat, err = readForgeCredential(b, c.PATFile, "forge PAT", shared)
 		if err != nil {
 			return nil, nil, err
-		}
-		if b.isModelKey(pat) || strings.Contains(c.Socket, pat) || strings.Contains(b.config.Socket, pat) ||
-			strings.IndexFunc(pat, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
-			return nil, nil, errors.New("invalid or shared broker credential material")
 		}
 	}
 	if b.containsModelKey([]byte(c.Socket)) {
@@ -158,6 +159,9 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 		ledger: filepath.Join(inbox, ".gateway"), receipts: filepath.Join(filepath.Dir(inbox), "forge-receipts")}
 	f.client.Timeout = 10 * time.Second
 	if f.adapter, err = newGitHubForge(b, &f.forgeEndpoint, pat, hasApp, shared); err != nil {
+		return nil, nil, err
+	}
+	if f.gitlab, err = openGitLabForges(b, c.Instances, shared, pat); err != nil {
 		return nil, nil, err
 	}
 	if err := os.MkdirAll(f.receipts, 0750); err != nil || !brokerOwnedDir(f.receipts, 0022) {
@@ -178,7 +182,71 @@ func openForge(ctx context.Context, b *broker, inbox string, testMode bool, shar
 	}, nil
 }
 
+func (p forgeRepository) validPropose(repo string, validRepo func(string) bool) error {
+	if !validRepo(p.Fork) ||
+		strings.EqualFold(repo, p.Fork) || p.AgentID <= 0 || p.Base == "" || len(p.Branches) == 0 ||
+		len(p.Operations) == 0 || slices.ContainsFunc(p.Operations, func(kind string) bool {
+		return kind != forgeKind && kind != forgePush && kind != forgeOpen
+	}) {
+		return errors.New("invalid forge repository policy")
+	}
+	for _, pattern := range p.Branches {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return errors.New("invalid forge branch pattern")
+		}
+	}
+	return nil
+}
+
+func readForgeCredential(b *broker, file, label string, shared []string) (string, error) {
+	token, err := readBrokerCredential(file, label, shared...)
+	if err != nil {
+		return "", err
+	}
+	if b.isModelKey(token) || strings.Contains(b.config.Forge.Socket, token) || strings.Contains(b.config.Socket, token) ||
+		strings.IndexFunc(token, func(c rune) bool { return c <= ' ' || c >= 127 }) >= 0 {
+		return "", errors.New("invalid or shared broker credential material")
+	}
+	return token, nil
+}
+
+// tokens lists every forge credential the broker holds, for scrubbing and distinctness checks.
+func (f *forgeBroker) tokens() []string {
+	var tokens []string
+	if f.pat != "" {
+		tokens = append(tokens, f.pat)
+	}
+	for _, g := range f.gitlab {
+		tokens = append(tokens, g.token)
+	}
+	return tokens
+}
+
+// proposer resolves an operation's instance to its adapter and repository policy; absence means github.
+func (f *forgeBroker) proposer(instance, repo string) (forgeProposer, forgeRepository, bool) {
+	if instance == "" {
+		p, ok := f.broker.config.Forge.Repositories[repo]
+		return f.adapter, p, ok
+	}
+	g := f.gitlab[instance]
+	if g == nil {
+		return nil, forgeRepository{}, false
+	}
+	p, ok := g.repos[repo]
+	return g, p, ok
+}
+
+// destination is the resolved base URL a ledger entry is bound to; empty for github's unchanged entries.
+func (f *forgeBroker) destination(instance string) string {
+	if g := f.gitlab[instance]; g != nil {
+		return g.base
+	}
+	return ""
+}
+
 type forgeScope struct {
+	Instance       string   `json:"instance,omitempty"`
+	Destination    string   `json:"destination,omitempty"` // the base URL Emacs approved for instance
 	Repository     string   `json:"repository"`
 	Thread         string   `json:"thread"`
 	Operations     []string `json:"operations"`
@@ -211,6 +279,7 @@ type forgeOperation struct {
 	Schema      int                 `json:"schema"`
 	ID          string              `json:"operation_id"`
 	Kind        string              `json:"kind"`
+	Instance    string              `json:"instance,omitempty"`
 	Repository  string              `json:"repository"`
 	Thread      string              `json:"thread"`
 	Branch      string              `json:"branch"`
@@ -256,7 +325,11 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if len(fields) != len(keys) {
-		return invalid
+		// Only propose kinds take an instance; its absence means github.
+		propose := slices.Contains([]string{forgeKind, forgeOpen, forgePush}, fields.text("kind"))
+		if !propose || fields["instance"] == nil || fields.text("instance") == "" || len(fields) != len(keys)+1 {
+			return invalid
+		}
 	}
 	for _, key := range keys {
 		if fields[key] == nil {
@@ -278,17 +351,17 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 
 func (o forgeOperation) valid() bool {
 	if o.Kind == "merge" {
-		return o.Schema == schema && allowanceName.MatchString(o.ID) && validRepository(o.Repository) &&
+		return o.Schema == schema && o.Instance == "" && allowanceName.MatchString(o.ID) && validRepository(o.Repository) &&
 			mergeThread(o.Repository, o.PullRequest) == o.Thread && forgeHead.MatchString(o.Head) &&
 			o.Branch == "" && o.PullRequest > 0 && validOwnerRef(o.Base) && ownerAuthor.MatchString(o.Author) &&
 			(o.Method == "merge" || o.Method == "squash" || o.Method == "rebase")
 	}
-	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !validRepository(o.Repository) ||
+	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !o.validRepo(o.Repository) ||
 		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") {
 		return false
 	}
 	if o.Kind == forgeDispatch {
-		return o.Dispatch != nil && o.Branch == "" && o.Head == "" && validOwnerThread(o.Thread, o.Repository)
+		return o.Instance == "" && o.Dispatch != nil && o.Branch == "" && o.Head == "" && validOwnerThread(o.Thread, o.Repository)
 	}
 	if len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
 		return false
@@ -297,12 +370,20 @@ func (o forgeOperation) valid() bool {
 	case forgeKind:
 		return o.PullRequest > 0 && o.Previous.valid() && o.Approved.valid()
 	case forgeOpen:
-		return validRepository(o.Fork) && validForgeBase(o.Base) && o.Approved.valid()
+		return o.validRepo(o.Fork) && validForgeBase(o.Base) && o.Approved.valid()
 	case forgePush:
-		return validRepository(o.Fork) && forgeHead.MatchString(o.Lease) && o.Head != gitZero && o.Head != o.Lease
+		return o.validRepo(o.Fork) && forgeHead.MatchString(o.Lease) && o.Head != gitZero && o.Head != o.Lease
 	default:
 		return false
 	}
+}
+
+// validRepo checks a project path for the operation's forge kind; a named instance is GitLab.
+func (o forgeOperation) validRepo(repo string) bool {
+	if o.Instance == "" {
+		return validRepository(repo)
+	}
+	return o.Instance != defaultSourceName && sourceName.MatchString(o.Instance) && validGitLabProject(repo)
 }
 
 func (f *forgeBroker) grantScope(nonce string) (forgeScope, bool) {
@@ -317,7 +398,8 @@ func (f *forgeBroker) grantScope(nonce string) (forgeScope, bool) {
 
 func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 	s, ok := f.grantScope(nonce)
-	if !ok || (o.Kind == forgePush && s.Lease != o.Lease) ||
+	// The grant names the destination Emacs verified; a reconfigured instance cannot take the write.
+	if !ok || s.Instance != o.Instance || s.Destination != f.destination(o.Instance) || (o.Kind == forgePush && s.Lease != o.Lease) ||
 		((o.Kind == forgePush || o.Kind == forgeOpen) && (s.Branch != o.Branch || s.Head != o.Head)) {
 		return false
 	}
@@ -330,8 +412,8 @@ func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 }
 
 func (f *forgeBroker) permits(o forgeOperation) bool {
-	p := f.broker.config.Forge.Repositories[o.Repository]
-	return (o.Kind == forgeKind || p.Fork == o.Fork) && (o.Kind != forgeOpen || p.Base == o.Base) &&
+	_, p, ok := f.proposer(o.Instance, o.Repository)
+	return ok && (o.Kind == forgeKind || p.Fork == o.Fork) && (o.Kind != forgeOpen || p.Base == o.Base) &&
 		slices.Contains(p.Operations, o.Kind) && p.branchAllowed(o.Branch)
 }
 
@@ -390,9 +472,10 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var send func(context.Context, forgeOperation) bool // the receipt route only recovers recorded intent
 	if r.RequestURI == forgeRoute {
-		send = f.adapter.updatePR
+		a, _, _ := f.proposer(o.Instance, o.Repository)
+		send = a.updatePR
 		if o.Kind == forgeOpen {
-			send = f.adapter.openPR
+			send = a.openPR
 		}
 	}
 	receipt, refusal := f.perform(r.Context(), nonce, o, content, send)
@@ -401,8 +484,12 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *forgeBroker) operationContent(o forgeOperation) ([]byte, bool) {
 	content, _ := json.Marshal(o)
-	return content, len(content) <= forgeLimit && (f.pat == "" || !bytes.Contains(content, jsonStringContents(f.pat))) &&
-		!f.broker.containsModelKey(content)
+	for _, token := range f.tokens() {
+		if bytes.Contains(content, jsonStringContents(token)) {
+			return nil, false
+		}
+	}
+	return content, len(content) <= forgeLimit && !f.broker.containsModelKey(content)
 }
 
 func writeForgeResult(w http.ResponseWriter, receipt forgeReceipt, refusal string) {
@@ -451,8 +538,12 @@ type forgePRRef struct {
 }
 
 func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
+	a, _, ok := f.proposer(o.Instance, o.Repository)
+	if !ok {
+		return forgeUnknown
+	}
 	if o.Kind == forgePush {
-		switch f.adapter.ref(ctx, o.Fork, o.Branch) {
+		switch a.ref(ctx, o.Fork, o.Branch) {
 		case o.Head:
 			return forgeDone
 		case o.Lease:
@@ -462,9 +553,9 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 		}
 	}
 	if o.Kind == forgeOpen {
-		return f.observeOpen(ctx, o)
+		return f.observeOpen(ctx, a, o)
 	}
-	pr, status := f.adapter.readPR(ctx, o.Repository, o.PullRequest)
+	pr, status := a.readPR(ctx, o.Repository, o.PullRequest)
 	if status != 200 || !f.openAt(*pr, o) {
 		return forgeUnknown
 	}
@@ -479,8 +570,8 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 
 // openAt reports whether pr is the agent's open PR from its fork branch at o's head into the configured base.
 func (f *forgeBroker) openAt(pr forgePR, o forgeOperation) bool {
-	p := f.broker.config.Forge.Repositories[o.Repository]
-	return pr.State == "open" && pr.User.ID == p.AgentID &&
+	_, p, ok := f.proposer(o.Instance, o.Repository)
+	return ok && pr.State == "open" && pr.User.ID == p.AgentID &&
 		pr.Head.Ref == o.Branch && pr.Head.SHA == o.Head && strings.EqualFold(pr.Head.Repo.Name, p.Fork) &&
 		pr.Base.Ref == p.Base && strings.EqualFold(pr.Base.Repo.Name, o.Repository)
 }

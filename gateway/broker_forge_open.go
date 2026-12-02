@@ -11,13 +11,14 @@ func validForgeBase(base string) bool {
 	return base != "" && len(base) <= 255 && !strings.ContainsFunc(base, func(c rune) bool { return c <= ' ' || c == 127 })
 }
 
-func (f *forgeBroker) observeOpen(ctx context.Context, o forgeOperation) string {
-	pr, ok := f.adapter.branchPR(ctx, o.Repository, f.broker.config.Forge.Repositories[o.Repository].Fork, o.Branch)
+func (f *forgeBroker) observeOpen(ctx context.Context, a forgeProposer, o forgeOperation) string {
+	_, p, _ := f.proposer(o.Instance, o.Repository)
+	pr, ok := a.branchPR(ctx, o.Repository, p.Fork, o.Branch)
 	switch {
 	case !ok:
 		return forgeUnknown
 	case pr == nil:
-		if f.adapter.ref(ctx, o.Fork, o.Branch) == o.Head {
+		if a.ref(ctx, o.Fork, o.Branch) == o.Head {
 			return forgeNotDone
 		}
 		return forgeUnknown

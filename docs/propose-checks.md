@@ -185,8 +185,10 @@ uses your workflow's authority; it does not grant upstream rights to the bot.
 
 Configure a GitLab instance in `niwa-forge-instances` and use its name in
 `niwa-propose-workspace-repositories`. Use its HTTPS base, including any
-installation path, and optionally a host-owned `:ca-bundle`. GitLab still
-publishes through Emacs after GitHub has moved to the broker.
+installation path, and optionally a host-owned `:ca-bundle`. A GitLab
+instance publishes through Emacs until you
+[cut it over to the broker](#cut-over-a-gitlab-instance-to-the-broker), even
+after GitHub has moved.
 
 For bot publishing, set `:agent-login`, numeric `:agent-id`, and
 `:auth-source-host` for a dedicated account's personal `api` token. Do not
@@ -204,3 +206,39 @@ These are auth-source selectors rather than token strings. Do not put either
 token in a workspace or run environment. Review the exact published diff:
 GitLab allows project members to run a fork merge request's pipeline in the
 parent project with its resources.
+
+## Cut over a GitLab instance to the broker
+
+Cutover is per GitLab instance and works like the GitHub cutover. Do it only
+on a host whose gateway is `container` or `separate_user`. After cutover the
+bot token lives only in the gateway, and Emacs never publishes to that
+instance itself again.
+
+1. Quiesce Emacs publication to the instance. Resolve or hold its pending
+   intents; never replay an Emacs intent through the broker.
+2. Create the bot's same-name fork if Niwa has not created it yet. The
+   broker does not create forks.
+3. Add the instance under the gateway's
+   [`forge.instances`](../gateway/README.md#propose-on-a-gitlab-instance).
+   Reference the existing GitLab source by name and put the current bot
+   token in a file on the private credential volume. Keep `:agent-login` and
+   `:agent-id` in Emacs; the gateway's policy names the same fork and agent
+   ID. Restart the gateway. Check that `gateway.json` lists the instance
+   under `broker.routes.forge.instances` and advertises the same base URL as
+   Emacs.
+4. Add the instance name to `niwa-propose-broker-forges` in host Emacs.
+   Check readiness and verify a new test proposal through the broker.
+5. Revoke the old bot token in GitLab and confirm the instance rejects it.
+   Create a replacement personal token for the bot with `api`, put it only
+   in the gateway's token file, restart the gateway, and check readiness
+   again.
+6. Delete the bot's auth-source entry. Deleting it alone does not revoke the
+   token. Keep `:read-credential`: host fetches still use the owner's
+   read-only token.
+
+A cut-over instance refuses when the gateway is unavailable, does not list
+the instance, or advertises a different base URL. Owner publishing is not
+available through the broker. The broker returns the bot's commit email;
+`:agent-commit-email` still overrides it, and the primary address is never
+used. Token expiry reported by the broker feeds the same owner notice as the
+Emacs route.

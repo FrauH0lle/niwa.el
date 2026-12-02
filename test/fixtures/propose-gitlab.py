@@ -1,4 +1,4 @@
-"""Loopback GitLab API and real git-http-backend for F08."""
+"""Loopback GitLab API and real git-http-backend for the Emacs and broker publishers."""
 
 import base64
 import http.server
@@ -71,6 +71,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         commit_email="private@noreply.example.test", can_create_project=True))
         if path == "/metadata":
             return self.reply(200, dict(enterprise=False))
+        if path == "/version":
+            return self.reply(200, dict(version="18.11.0"))
         match = re.fullmatch(r"/projects/([^/]+)(/.*)?", path)
         if not match:
             return self.reply(404, {})
@@ -125,6 +127,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, dict(iid=12, state="opened", target_project_id=19,
                                             target_branch="main", sha=git(UPSTREAM, "rev-parse", "refs/merge-requests/12/head")))
             mr = next((item for item in MRS if item["iid"] == iid), None)
+            if mr and self.command == "GET":
+                repo = UPSTREAM if mr["source_project_id"] == 19 else FORK
+                return self.reply(200, dict(mr, sha=git(repo, "rev-parse", f"refs/heads/{mr['source_branch']}")))
             if mr and self.command == "PUT" and mr["author"]["id"] == uid and pid == 19:
                 mr.update(json.loads(raw))
                 return self.reply(200, mr)

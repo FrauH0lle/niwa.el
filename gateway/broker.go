@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,13 +45,15 @@ type brokerConfig struct {
 	TestUpstream  string              `json:"test_upstream"`
 	Forge         *forgeConfig        `json:"forge"`
 	OwnerDevices  *ownerDevicesConfig `json:"owner_devices"`
+	sources       []sourceConfig      // the gateway's configured instances, referenced by forge instances
 	wait          time.Duration
 }
 
 type brokerRouteStatus struct {
-	Up            bool  `json:"up"`
-	KeyConfigured bool  `json:"key_configured"`
-	AppConfigured *bool `json:"app_configured,omitempty"`
+	Up            bool     `json:"up"`
+	KeyConfigured bool     `json:"key_configured"`
+	AppConfigured *bool    `json:"app_configured,omitempty"`
+	Instances     []string `json:"instances,omitempty"` // GitLab instances with a propose credential
 }
 
 type brokerHeartbeat struct {
@@ -277,9 +281,15 @@ func (b *broker) heartbeat() *brokerHeartbeat {
 	if b.forge != nil {
 		status.ForgeSocket = b.config.Forge.Socket
 		appConfigured := b.forge.adapter.writeConfigured()
-		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: b.forge.pat != "", AppConfigured: &appConfigured}
+		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: b.forge.pat != "", AppConfigured: &appConfigured,
+			Instances: slices.Sorted(maps.Keys(b.forge.gitlab))}
 	}
 	return status
+}
+
+// holdsCredential reports whether token is any credential this broker uses.
+func (b *broker) holdsCredential(token string) bool {
+	return b.isModelKey(token) || b.forge != nil && slices.Contains(b.forge.tokens(), token)
 }
 
 type runGrant struct {

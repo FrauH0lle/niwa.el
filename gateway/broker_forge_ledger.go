@@ -29,6 +29,7 @@ type forgeEntry struct {
 	Operation   forgeOperation         `json:"operation"`
 	Fingerprint string                 `json:"fingerprint"`
 	State       string                 `json:"state"`
+	Destination string                 `json:"destination,omitempty"`
 	ActualBase  string                 `json:"actual_base,omitempty"`
 	Evidence    string                 `json:"evidence,omitempty"`
 	Dispatch    *forgeDispatchEvidence `json:"dispatch,omitempty"`
@@ -46,6 +47,7 @@ type forgeReceipt struct {
 	Schema     int     `json:"schema"`
 	ID         string  `json:"operation_id"`
 	Kind       string  `json:"kind"`
+	Instance   string  `json:"instance,omitempty"`
 	Repository string  `json:"repository"`
 	Thread     string  `json:"thread"`
 	Outcome    string  `json:"outcome"`
@@ -55,13 +57,22 @@ type forgeReceipt struct {
 }
 
 func forgeDigest(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
+
+// scope keeps github's ledger and receipt names; other instances use <instance>:<path>.
+func (o forgeOperation) scope() string {
+	if o.Instance == "" {
+		return o.Repository
+	}
+	return o.Instance + ":" + o.Repository
+}
+
 func (o forgeOperation) receiptName() string {
-	return forgeDigest(o.Repository+"\n"+o.ID) + ".json"
+	return forgeDigest(o.scope()+"\n"+o.ID) + ".json"
 }
 
 func forgeLedgerPrefix(repo string) string { return "forge-" + forgeDigest(repo) + "-" }
 func (o forgeOperation) ledgerName() string {
-	return forgeLedgerPrefix(o.Repository) + o.receiptName()
+	return forgeLedgerPrefix(o.scope()) + o.receiptName()
 }
 
 func (e forgeEntry) final() bool {
@@ -78,6 +89,7 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 	}
 	content, _ := json.Marshal(e.Operation)
 	if !e.Operation.valid() || e.Operation.ledgerName() != name || e.Fingerprint != forgeDigest(string(content)) ||
+		(e.Operation.Instance == "") != (e.Destination == "") ||
 		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected &&
 			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
@@ -99,7 +111,8 @@ func (f *forgeBroker) save(e forgeEntry) error {
 
 func (f *forgeBroker) writeReceipt(e forgeEntry) (forgeReceipt, error) {
 	o := e.Operation
-	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Repository: o.Repository, Thread: o.Thread, Outcome: e.State, ActualBase: e.ActualBase}
+	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Instance: o.Instance, Repository: o.Repository, Thread: o.Thread,
+		Outcome: e.State, ActualBase: e.ActualBase}
 	if e.Dispatch != nil {
 		r.RunID, r.Candidates = e.Dispatch.RunID, e.Dispatch.Candidates
 	}
@@ -125,7 +138,7 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 		return false, err
 	}
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), forgeLedgerPrefix(o.Repository)) {
+		if !strings.HasPrefix(entry.Name(), forgeLedgerPrefix(o.scope())) {
 			continue
 		}
 		var prior forgeEntry
@@ -139,7 +152,8 @@ func (f *forgeBroker) clearPending(ctx context.Context, o forgeOperation) (held 
 			if prior.Operation.Kind == forgeDispatch {
 				return true, nil
 			}
-			if !f.permits(prior.Operation) {
+			// Never reconcile against a different server than the one the intent was bound to.
+			if !f.permits(prior.Operation) || prior.Destination != f.destination(prior.Operation.Instance) {
 				return true, nil
 			}
 			r, err := f.finish(prior, f.observe(ctx, prior.Operation))
@@ -172,6 +186,9 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		if entry.final() {
 			return result(f.writeReceipt(entry))
 		}
+		if entry.Destination != f.destination(o.Instance) {
+			return forgeReceipt{}, "thread_held"
+		}
 		return result(f.finish(entry, f.observe(context.WithoutCancel(ctx), o)))
 	case !errors.Is(err, os.ErrNotExist):
 		return forgeReceipt{}, unavailable
@@ -190,7 +207,7 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 	if ctx.Err() != nil || !f.allows(nonce, o) {
 		return forgeReceipt{}, "permission_error"
 	}
-	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgePrepared}
+	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgePrepared, Destination: f.destination(o.Instance)}
 	if send == nil {
 		return result(f.finish(entry, forgeDone))
 	}

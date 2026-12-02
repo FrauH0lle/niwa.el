@@ -12,6 +12,7 @@ const forgeReadRoute = "/v1/forge/read"
 type forgeRead struct {
 	Schema     int    `json:"schema"`
 	Kind       string `json:"kind"`
+	Instance   string `json:"instance,omitempty"`
 	Repository string `json:"repository"`
 	Side       string `json:"side,omitempty"`
 	Branch     string `json:"branch,omitempty"`
@@ -22,13 +23,14 @@ func (f *forgeBroker) serveRead(w http.ResponseWriter, r *http.Request) {
 	var q forgeRead
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&q) != nil || decoder.More() || q.Schema != schema || !validRepository(q.Repository) {
+	if decoder.Decode(&q) != nil || decoder.More() || q.Schema != schema ||
+		!(forgeOperation{Instance: q.Instance}).validRepo(q.Repository) {
 		modelError(w, 400, "invalid_request_error", "invalid forge read")
 		return
 	}
 	q.Repository = strings.ToLower(q.Repository)
-	p, ok := f.broker.config.Forge.Repositories[q.Repository]
-	if !ok || p.Fork == "" || f.pat == "" {
+	adapter, p, ok := f.proposer(q.Instance, q.Repository)
+	if !ok || p.Fork == "" || (q.Instance == "" && f.pat == "") {
 		modelError(w, 403, "permission_error", "forge read not authorized")
 		return
 	}
@@ -44,13 +46,13 @@ func (f *forgeBroker) serveRead(w http.ResponseWriter, r *http.Request) {
 	status := 200
 	switch q.Kind {
 	case "check":
-		result = f.adapter.check(r.Context(), q.Repository, p)
+		result = adapter.check(r.Context(), q.Repository, p)
 	case "ref":
 		target := q.Repository
 		if q.Side == "fork" {
 			target = p.Fork
 		}
-		sha := f.adapter.ref(r.Context(), target, q.Branch)
+		sha := adapter.ref(r.Context(), target, q.Branch)
 		result = map[string]any{"sha": sha}
 		if sha == gitZero {
 			result = map[string]any{"sha": nil}
@@ -58,10 +60,10 @@ func (f *forgeBroker) serveRead(w http.ResponseWriter, r *http.Request) {
 			status = 503
 		}
 	case "pull_request":
-		pr, code := f.adapter.readPR(r.Context(), q.Repository, q.Number)
+		pr, code := adapter.readPR(r.Context(), q.Repository, q.Number)
 		result, status = pr, code
 	case "branch_pull_request":
-		pr, ok := f.adapter.branchPR(r.Context(), q.Repository, p.Fork, q.Branch)
+		pr, ok := adapter.branchPR(r.Context(), q.Repository, p.Fork, q.Branch)
 		result = map[string]*forgePR{"pull_request": pr}
 		if !ok {
 			status = 503

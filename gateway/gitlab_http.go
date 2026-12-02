@@ -67,7 +67,7 @@ func (s *gitlabSource) refreshCredential(g *gateway, path string) {
 		s.credentialStatus(s.readyErr.Error())
 		return
 	}
-	if g.broker != nil && (g.broker.isModelKey(token) || g.broker.forge != nil && g.broker.forge.pat == token) {
+	if g.broker != nil && g.broker.holdsCredential(token) {
 		s.credentialAt = time.Time{}
 		s.prepared, s.readyErr = true, pollStatus("polling and broker credentials must be distinct")
 		s.credentialStatus(s.readyErr.Error())

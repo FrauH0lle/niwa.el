@@ -8,29 +8,46 @@
 (require 'json)
 (require 'niwa-forge)
 (require 'niwa-model-grant)
+(require 'seq)
 (require 'subr-x)
 
 (defcustom niwa-propose-broker-forges nil
   "Forge instances whose proposal publisher has been cut over to the broker.
-Only the built-in forge supports cutover now.  Enable it only after verifying
-that the Emacs user cannot read the gateway's credential volume.  An unavailable
+Name the built-in GitHub as \"github.com\" and a GitLab instance by its
+`niwa-forge-instances' name.  Enable an entry only after verifying that the
+Emacs user cannot read the gateway's credential volume.  An unavailable
 broker never falls back to the Emacs publisher for a listed instance."
   :type '(repeat string)
   :group 'niwa)
 
-(defun niwa-propose-broker-p ()
-  "Return non-nil when proposals on the built-in forge use the broker."
-  (member (niwa-forge-web-host niwa-forge-default-kind)
+(defun niwa-propose-broker-p (&optional instance)
+  "Return non-nil when proposals on INSTANCE use the broker.
+INSTANCE defaults to the built-in GitHub instance."
+  (member (if (member instance '(nil "github")) (niwa-forge-web-host niwa-forge-default-kind) instance)
           (default-value 'niwa-propose-broker-forges)))
 
-(defun niwa-propose-broker--socket ()
-  "Return the healthy PAT route on the isolated gateway, or signal an error."
+(defun niwa-propose-broker-instance-field (instance)
+  "Return the contract's instance field for INSTANCE; absence means GitHub."
+  (unless (member instance '(nil "github")) (list :instance instance)))
+
+(defun niwa-propose-broker--socket (&optional instance)
+  "Return the healthy forge route for INSTANCE on the isolated gateway.
+For a GitLab instance the gateway must hold its credential and advertise the
+same kind and base URL as this host's binding.  Signal an error otherwise."
   (let* ((data (niwa-model-grant-require-fresh-heartbeat))
          (broker (gethash "broker" data))
          (socket (and broker (gethash "forge_socket" broker)))
          (routes (and broker (gethash "routes" broker)))
-         (forge (and routes (gethash "forge" routes))))
-    (unless (and forge (eq t (gethash "up" forge)) (eq t (gethash "key_configured" forge))
+         (forge (and routes (gethash "forge" routes)))
+         (binding (and instance (niwa-forge-instance-binding instance)))
+         (source (and binding (hash-table-p (gethash "sources" data)) (gethash instance (gethash "sources" data)))))
+    (unless (and forge (eq t (gethash "up" forge))
+                 (if (member instance '(nil "github"))
+                     (eq t (gethash "key_configured" forge))
+                   (and (equal (cadr binding) "gitlab") (hash-table-p source)
+                        (equal (gethash "kind" source) "gitlab")
+                        (equal (niwa-forge-canonical-base-url (gethash "base_url" source)) (nth 2 binding))
+                        (seq-contains-p (gethash "instances" forge) instance)))
                  (member (gethash "isolation" broker) '("container" "separate_user"))
                  (stringp socket) (file-name-absolute-p socket) (not (file-remote-p socket)))
       (error "The isolated gateway's proposal route is unavailable"))
@@ -63,26 +80,32 @@ Return (HTTP-STATUS . JSON) or nil.  Never log transport output."
       (error nil))))
 
 (defun niwa-propose-broker-read (repository kind &rest fields)
-  "Read the typed KIND for REPOSITORY, with additional plist FIELDS."
-  (condition-case nil
-      (pcase (niwa-propose-broker--request
-              (niwa-propose-broker--socket) "POST" "/v1/forge/read"
-              (append (list :schema 1 :kind kind :repository repository) fields))
-        (`(200 . ,(and data (pred hash-table-p))) data))
-    (error nil)))
+  "Read the typed KIND for REPOSITORY, with additional plist FIELDS.
+The instance is the current `niwa-forge-binding'."
+  (let ((instance (car niwa-forge-binding)))
+    (condition-case nil
+        (pcase (niwa-propose-broker--request
+                (niwa-propose-broker--socket instance) "POST" "/v1/forge/read"
+                (append (list :schema 1 :kind kind) (niwa-propose-broker-instance-field instance)
+                        (list :repository repository) fields))
+          (`(200 . ,(and data (pred hash-table-p))) data))
+      (error nil))))
 
 (defun niwa-propose-broker-with-grant (operation function)
   "Call FUNCTION with the socket and a fresh forge-only grant for OPERATION."
-  (let* ((socket (niwa-propose-broker--socket))
+  (let* ((instance (plist-get operation :instance))
+         (socket (niwa-propose-broker--socket instance))
          (inbox (niwa-model-grant--inbox))
          (directory (file-name-concat (file-name-directory inbox) "grants"))
          (nonce (niwa-model-grant--nonce))
          (kind (plist-get operation :kind))
          (id (plist-get operation :operation_id))
          (path (file-name-concat directory (concat (secure-hash 'sha256 nonce) ".json")))
-         (scope (list :repository (plist-get operation :repository) :thread (plist-get operation :thread)
-                      :branch (plist-get operation :branch) :head (plist-get operation :head)
-                      :operations (vector kind))))
+         (scope (append (niwa-propose-broker-instance-field instance)
+                        (when instance (list :destination (nth 2 (niwa-forge-instance-binding instance))))
+                        (list :repository (plist-get operation :repository) :thread (plist-get operation :thread)
+                              :branch (plist-get operation :branch) :head (plist-get operation :head)
+                              :operations (vector kind)))))
     (when (equal kind "push") (setq scope (plist-put scope :lease (plist-get operation :lease))))
     (unless (and (file-directory-p directory) (not (file-symlink-p directory))
                  (zerop (logand (file-modes directory) #o002)))
@@ -116,6 +139,7 @@ For a Git push, call PUSH with socket, grant nonce and operation ID first."
        (when (and (eq (car response) 200) (hash-table-p receipt)
                   (equal (gethash "schema" receipt) 1) (equal (gethash "operation_id" receipt) id)
                   (equal (gethash "kind" receipt) kind)
+                  (equal (gethash "instance" receipt) (plist-get operation :instance))
                   (equal (gethash "thread" receipt) (plist-get operation :thread))
                   (equal (gethash "repository" receipt) (downcase (plist-get operation :repository)))
                   (member (gethash "outcome" receipt) '("done" "not_done" "outcome_unknown")))

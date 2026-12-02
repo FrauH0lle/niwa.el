@@ -13,7 +13,7 @@ Read [README.md](README.md) for configuration, the inbox contract, and recovery.
 - Keep forge handlers on the host-only forge socket, separate from the model
   socket. Persist forge intent before any write, and outcome before its
   receipt. Reconcile pending writes by evidence, not by resending them; test
-  against a loopback fake GitHub only.
+  against a loopback fake forge only.
 
 ## Checks
 

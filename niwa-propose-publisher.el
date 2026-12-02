@@ -163,10 +163,7 @@ ALLOW-OWNER permits owner publication.  INSTANCE selects the forge."
 
 (defun niwa-propose-publisher--broker-p (proposal)
   "Return non-nil if PROPOSAL's instance has moved to the broker."
-  (and (equal (or (plist-get (plist-get proposal :metadata) :binding)
-                  niwa-forge-github-binding)
-              niwa-forge-github-binding)
-       (niwa-propose-broker-p)))
+  (niwa-propose-broker-p (car (plist-get (plist-get proposal :metadata) :binding))))
 
 (defun niwa-propose-publisher--checked-proposal (proposal function)
   "Check the destination of PROPOSAL and call FUNCTION with metadata and token."
@@ -804,8 +801,9 @@ Return nil after success, or a definite rejection message."
     (append
      (list :schema 1 :kind (symbol-name step)
            :operation_id (secure-hash 'sha256 (format "%s:%s:%s" (plist-get proposal :digest)
-                                                       step (or (plist-get pending :attempt) 0)))
-           :repository (plist-get metadata :repository)
+                                                       step (or (plist-get pending :attempt) 0))))
+     (niwa-propose-broker-instance-field (car (plist-get metadata :binding)))
+     (list :repository (plist-get metadata :repository)
            :thread (or (nth 3 key) (concat "session:" (plist-get proposal :branch)))
            :branch (plist-get proposal :branch) :head (plist-get proposal :commit))
      (if (eq step 'push)
@@ -871,8 +869,10 @@ Return nil after success, or a definite rejection message."
              (outcome (and receipt (gethash "outcome" receipt))))
         (unless receipt
           (niwa-forge-stop 'outcome-unknown "Publication outcome unknown; no broker receipt is available yet."))
-        (let* ((action (cl-loop for field in '(schema operation_id kind repository thread outcome)
-                                append (list field (gethash (symbol-name field) receipt))))
+        (let* ((action (cl-loop for field in '(schema operation_id kind instance repository thread outcome)
+                                for value = (gethash (symbol-name field) receipt)
+                                unless (and (eq field 'instance) (null value))
+                                append (list field value)))
                (next (plist-put (copy-sequence journal) :outside-actions
                                 (cons action (remove action (plist-get journal :outside-actions))))))
           (pcase outcome

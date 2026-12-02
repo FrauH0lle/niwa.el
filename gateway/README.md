@@ -550,9 +550,67 @@ broker being able to detect it.
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,
 where `digest` is lowercase SHA-256 of `lowercase(repository) + "\n" + operation_id`.
+For a GitLab instance the repository part is `instance + ":" + lowercase(path)`.
 Give the host group read access to `forge-receipts/`; the gateway writes receipts
 as `0640` and prunes them after 30 days without a write. Receipt pruning does
 not remove ledger evidence, and a replay can restore a missing receipt.
+
+### Propose on a GitLab instance
+
+GitLab proposals use the same routes, grants, ledger and receipts. Add the
+instance under `forge.instances`, keyed by the name of a configured `gitlab`
+source; the broker takes the base URL and CA bundle from that source:
+
+```json
+"instances": {
+  "lab": {
+    "token_file": "/run/niwa-credentials/lab-proposal-bot",
+    "repositories": {
+      "team/project": {
+        "fork": "bot/project",
+        "agent_id": 42,
+        "base": "main",
+        "branches": ["niwa/s/*", "niwa/a/*/*"],
+        "operations": ["push", "pr_open", "pr_update"]
+      }
+    }
+  }
+}
+```
+
+The token is the bot's personal access token with `api` (no `sudo` or
+`admin_mode`). It must differ from the source's polling token and from
+every other broker credential. The fork is the bot's same-name project, and
+it must already exist: the broker does not create forks. The heartbeat lists
+instances that have a propose credential in `broker.routes.forge.instances`.
+
+Grants, operations, reads and receipts for a GitLab instance carry its name
+in `instance`. An absent `instance` means only the built-in `github`, so the
+GitHub contract bytes are unchanged. An explicit `"github"`, an unconfigured
+name, or a grant for another instance is refused before any GitLab request.
+A GitLab grant also names, in `forge.destination`, the base URL that the host
+checked against the heartbeat. The broker refuses each write whose grant
+names a different URL from the configured source.
+Merge and dispatch take no `instance`. Each ledger entry records the
+instance's base URL. If the configured URL changes, a pending entry is held,
+and the broker does not reconcile it against the new server.
+
+`check` applies the Emacs route's GitLab rules with the bot token: own user,
+own token, `enterprise: false` metadata, effective upstream membership and
+project permissions at most Reporter with no custom role, a protected default
+branch the bot cannot push, and a fork whose parent is the upstream. It also
+returns the bot's `commit_email`. This is `null` when GitLab reports only the
+primary address, because the broker never returns that address. The check
+also returns `ci_config_path`, the instance `version`, and the token's
+`token_id` and `token_expires_at`. A refusal still returns the expiry facts
+and `credential_rejected` for the host's expiry notice.
+
+The broker finds a merge request by source project, branch and target project.
+It opens the merge request from the fork with `allow_collaboration: false`,
+and updates only title and description. Pushes use the same ref inspection
+as GitHub and send the bot token to the instance's Git endpoint with Basic
+authentication. A `409` from GitLab on open (another open merge request uses
+the branch) counts as a definite rejection.
 
 ### Use a standing authorization
 

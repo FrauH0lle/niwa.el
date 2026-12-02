@@ -183,6 +183,7 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 		}
 	}
 	if c.Broker != nil {
+		c.Broker.sources = c.Sources
 		g.broker, err = openBroker(*c.Broker, inbox, testMode, now)
 		if err != nil {
 			return nil, err
@@ -191,10 +192,12 @@ func openGateway(path string, makeSource func(sourceConfig, string) source, now 
 			g.credentials = append(g.credentials, jsonStringContents(key))
 		}
 		if g.broker.forge != nil {
-			g.credentials = append(g.credentials, jsonStringContents(g.broker.forge.pat))
+			for _, token := range g.broker.forge.tokens() {
+				g.credentials = append(g.credentials, jsonStringContents(token))
+			}
 		}
 		for _, token := range tokens {
-			if g.broker.isModelKey(token) || g.broker.forge != nil && g.broker.forge.pat == token {
+			if g.broker.holdsCredential(token) {
 				g.broker.close()
 				return nil, errors.New("polling and broker credentials must be distinct")
 			}

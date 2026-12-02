@@ -34,9 +34,10 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 	nonce := r.Header.Get("X-Niwa-Run")
 	s, ok := f.grantScope(nonce)
 	repo := strings.ToLower(s.Repository)
-	o := forgeOperation{Schema: schema, ID: r.Header.Get("X-Niwa-Operation"), Kind: forgePush, Repository: repo,
-		Fork: f.broker.config.Forge.Repositories[repo].Fork, Thread: s.Thread, Branch: s.Branch, Head: s.Head, Lease: s.Lease}
-	if !ok || len(r.Header.Values("X-Niwa-Run")) != 1 || len(r.Header.Values("X-Niwa-Operation")) != 1 ||
+	adapter, p, configured := f.proposer(s.Instance, repo)
+	o := forgeOperation{Schema: schema, ID: r.Header.Get("X-Niwa-Operation"), Kind: forgePush, Instance: s.Instance, Repository: repo,
+		Fork: p.Fork, Thread: s.Thread, Branch: s.Branch, Head: s.Head, Lease: s.Lease}
+	if !ok || !configured || len(r.Header.Values("X-Niwa-Run")) != 1 || len(r.Header.Values("X-Niwa-Operation")) != 1 ||
 		!slices.Contains(s.Operations, forgePush) || !o.valid() || !f.permits(o) {
 		noAuthority()
 		return true
@@ -47,7 +48,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if r.Method == http.MethodGet && r.RequestURI != forgeGit+"/receipt" {
-		f.advertisePush(w, r.Context(), o)
+		f.advertisePush(w, r.Context(), adapter, o)
 		return true
 	}
 
@@ -66,7 +67,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 			modelError(w, 400, "invalid_request_error", "receive-pack must contain only the approved ref update")
 			return true
 		}
-		send = func(ctx context.Context, o forgeOperation) bool { return f.push(ctx, o, body, size) }
+		send = func(ctx context.Context, o forgeOperation) bool { return push(ctx, adapter, o, body, size) }
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -91,8 +92,8 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 
 func (o forgeOperation) gitRef() string { return "refs/heads/" + o.Branch }
 
-func (f *forgeBroker) advertisePush(w http.ResponseWriter, ctx context.Context, o forgeOperation) {
-	sha := f.adapter.ref(ctx, o.Fork, o.Branch)
+func (f *forgeBroker) advertisePush(w http.ResponseWriter, ctx context.Context, adapter forgeProposer, o forgeOperation) {
+	sha := adapter.ref(ctx, o.Fork, o.Branch)
 	if sha == "" {
 		modelError(w, 503, "forge_unavailable", "cannot verify the fork ref")
 		return
@@ -157,16 +158,16 @@ func pushBody(r io.Reader, size int64, o forgeOperation) (io.Reader, int64, bool
 	return io.MultiReader(strings.NewReader(prefix), r), size, false
 }
 
-func (f *forgeBroker) push(ctx context.Context, o forgeOperation, body io.Reader, size int64) bool {
+func push(ctx context.Context, adapter forgeProposer, o forgeOperation, body io.Reader, size int64) bool {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
-	r, err := f.adapter.receivePack(ctx, o.Fork, body)
+	r, err := adapter.receivePack(ctx, o.Fork, body)
 	if err != nil {
 		return true
 	}
 	r.Header.Set("Content-Type", gitReceiveMIME+"-request")
 	r.ContentLength = size
-	response, err := f.client.Do(r)
+	response, err := adapter.endpoint().client.Do(r)
 	if err != nil {
 		return !connected.Load()
 	}

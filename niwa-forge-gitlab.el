@@ -16,6 +16,7 @@
 
 (autoload 'niwa-dispatcher-report-forge-expiry "niwa-dispatcher")
 (autoload 'niwa-dispatcher-report-forge-setup "niwa-dispatcher")
+(declare-function niwa-propose-broker-read "niwa-propose-broker")
 
 (defvar niwa-forge-gitlab--git-ca nil)
 
@@ -233,6 +234,100 @@ OWNER permits the explicitly requested owner publication route."
               :ci-path (let ((ci (gethash "ci_config_path" project)))
                          (when (stringp ci) (if (string-empty-p ci) ".gitlab-ci.yml" ci))))))))
 
+(defconst niwa-forge-gitlab--broker-refusals
+  '((token-evidence "GitLab credential rejected, expired, or its scope could not be verified."
+                    "Install an active, unexpired bot token with api and without sudo or admin_mode in the gateway's credential volume; check the instance policy.")
+    (identity-evidence "GitLab did not verify the configured account and its privileges."
+                       "Match the configured ID and username to an active, unlocked account; the bot must not be external or an administrator.")
+    (custom-role-evidence "GitLab did not positively rule out custom roles for the bot."
+                          "Use an instance that reports enterprise: false, or use report-only.")
+    (upstream-evidence "GitLab did not verify the active upstream and default branch."
+                       "Check the configured project path, the token's access, and the project's default branch.")
+    (upstream-permissions "GitLab did not prove the bot has at most Reporter access and no custom role."
+                          "Remove higher or custom access, including inherited memberships, and restore the membership read.")
+    (branch-protection "GitLab did not prove the default branch is protected against bot pushes."
+                       "Protect the default branch and remove the bot and its groups from branch rules.")
+    (fork-missing "The bot's fork does not exist; the gateway does not create forks."
+                  "Create the fork in the bot's namespace, then check again.")
+    (fork-parent "The same-name GitLab project is not a verified fork of the upstream."
+                 "Rename the conflicting project or provision the correct fork in the bot namespace.")
+    (fork-evidence "GitLab did not verify the bot's destination."
+                   "Configure the gateway fork as the bot's same-name project and restore access to it.")
+    (base-mismatch "The upstream default branch differs from the gateway's repository policy."
+                   "Update the policy's base branch in the gateway configuration."))
+  "Refusals the broker's GitLab check reports, with message and fix.")
+
+(defun niwa-forge-gitlab-verify-broker (repository login name email)
+  "Verify REPOSITORY and LOGIN at the broker for author NAME and EMAIL.
+Apply the Emacs route's identity, custom-role and commit email rules to the
+facts the gateway's bot token reports."
+  (let* ((instance (niwa-forge-instance (car niwa-forge-binding)))
+         (data (niwa-propose-broker-read repository "check"))
+         (field (lambda (key) (niwa-forge-gitlab--field data key)))
+         (token-id (funcall field "token_id"))
+         (id (funcall field "agent_id"))
+         (account (funcall field "agent_login"))
+         (path (funcall field "repository"))
+         (fork (funcall field "fork"))
+         (base (funcall field "default_branch"))
+         (ci (funcall field "ci_config_path"))
+         (committer (or (plist-get instance :agent-commit-email) (funcall field "commit_email"))))
+    (when data
+      (niwa-dispatcher-report-forge-expiry
+       niwa-forge-binding "bot" (and (niwa-forge-gitlab--id-p token-id) (number-to-string token-id))
+       (funcall field "token_expires_at")
+       (and (eq t (funcall field "credential_rejected")) "credential rejected")))
+    (unless (and data (eq t (gethash "ok" data)))
+      (let* ((reason (funcall field "reason"))
+             (entry (and (stringp reason) (assq (intern-soft reason) niwa-forge-gitlab--broker-refusals))))
+        (when (eq (car entry) 'custom-role-evidence)
+          (niwa-forge-gitlab--setup (car entry) (plist-get instance :agent-id) (nth 1 entry) (nth 2 entry)))
+        (if entry (niwa-forge-refuse (car entry) (nth 1 entry) (nth 2 entry))
+          (niwa-forge-refuse 'broker-unavailable "The proposal gateway did not verify the GitLab bot and project."
+                            "Check the isolated gateway's GitLab credential, repository policy and health."))))
+    (unless (and (niwa-forge-gitlab--id-p id) (eql id (plist-get instance :agent-id))
+                 (niwa-forge-login-p 'gitlab account) (niwa-forge-same-name-p 'gitlab login account)
+                 (niwa-forge-gitlab--id-p (funcall field "repository_id"))
+                 (niwa-forge-repository-p 'gitlab path) (niwa-forge-same-name-p 'gitlab path repository)
+                 (niwa-forge-gitlab--id-p (funcall field "fork_id"))
+                 (niwa-forge-same-name-p 'gitlab fork (concat account "/" (file-name-nondirectory path)))
+                 (stringp base) (not (string-blank-p base)))
+      (niwa-forge-refuse 'identity-evidence "The proposal gateway's bot does not match the configured GitLab account."
+                        "Match :agent-login and :agent-id to the gateway's bot token and repository policy."))
+    (unless (and (stringp committer)
+                 (string-match-p "\\`[^<>@[:space:][:cntrl:]]+@[^<>@[:space:][:cntrl:]]+\\'" committer))
+      (niwa-forge-gitlab--setup 'committer-email id "The bot has no safe GitLab commit email."
+                               "In the bot's GitLab profile, select the private commit email (the ID-username noreply address), or set :agent-commit-email for this account in niwa-forge-instances."))
+    (list :ok t :message "Propose available" :repository path :repository-id (funcall field "repository_id")
+          :destination fork :destination-id (funcall field "fork_id") :fork-needed nil
+          :binding niwa-forge-binding :default-branch base :account account :account-id id
+          :owner-p nil :author-name name :author-email email
+          :committer-name account :committer-email committer :ci-path (and (stringp ci) ci))))
+
+(defun niwa-forge-gitlab--broker-mr (pr metadata)
+  "Return the broker's neutral change request PR for METADATA, or nil for none."
+  (unless (eq pr :null)
+    (let* ((field (lambda (data &rest keys)
+                    (dolist (key keys data) (setq data (niwa-forge-gitlab--field data key)))))
+           (number (funcall field pr "number"))
+           (state (funcall field pr "state"))
+           (merged (eq t (funcall field pr "merged")))
+           (title (funcall field pr "title"))
+           (body (funcall field pr "body"))
+           (base (funcall field pr "base" "ref"))
+           (closed (funcall field pr (if merged "merged_at" "closed_at"))))
+      (unless (and (niwa-forge-gitlab--id-p number)
+                   (eql (funcall field pr "user" "id") (plist-get metadata :account-id))
+                   (niwa-forge-same-name-p 'gitlab (funcall field pr "head" "repo" "full_name")
+                                           (plist-get metadata :destination))
+                   (member state '("open" "closed")) (stringp title) (stringp body) (stringp base)
+                   (or (equal state "open") (stringp closed)))
+        (niwa-forge-stop 'forge-pr "GitLab returned an unexpected merge request for this branch."))
+      (list :number number :state state :head (niwa-forge-git-oid (funcall field pr "head" "sha")) :base base
+            :title title :body body :closed-at closed :merged merged
+            :url (format "%s/%s/-/merge_requests/%d" (nth 2 niwa-forge-binding)
+                         (plist-get metadata :repository) number)))))
+
 (cl-defmethod niwa-forge-publish-request ((_kind (eql gitlab)) method path token &optional payload)
   "Send METHOD, PATH and PAYLOAD to GitLab using TOKEN."
   (pcase (niwa-forge-gitlab--request method path token payload)
@@ -282,67 +377,86 @@ OWNER permits the explicitly requested owner publication route."
   (concat (niwa-forge-gitlab--project project) "/merge_requests" (when iid (format "/%d" iid))))
 
 (cl-defmethod niwa-forge-find-change-request
-    ((_kind (eql gitlab)) metadata branch token _request _broker-read)
-  "Find an MR for METADATA and BRANCH using TOKEN and verified project IDs."
-  (when-let* ((source (plist-get metadata :destination-id)))
-    (let ((target (plist-get metadata :repository-id)) (page "1") found)
-      (dotimes (_ 100)
-        (when page
-          (pcase (niwa-forge-gitlab--request
-                  "GET" (concat (niwa-forge-gitlab--mr-path target)
-                                "?scope=all&state=all&per_page=100&page=" page
-                                "&source_branch=" (url-hexify-string branch)) token)
-            (`(200 ,items ,next)
-             (unless (and (vectorp items) (or (not next) (string-match-p "\\`\\(?:[1-9][0-9]*\\)?\\'" next)))
-               (niwa-forge-stop 'forge-pr "GitLab returned invalid merge request results."))
-             (dolist (item (append items nil))
-               (unless (and (niwa-forge-gitlab--id-p (niwa-forge-gitlab--field item "source_project_id"))
-                            (stringp (gethash "source_branch" item)))
-                 (niwa-forge-stop 'forge-pr "GitLab did not report the source of a merge request."))
-               (when (and (eql (gethash "source_project_id" item) source)
-                          (equal (gethash "source_branch" item) branch))
-                 (when found (niwa-forge-stop 'forge-pr "More than one merge request uses this branch."))
-                 (setq found item)))
-             (setq page (and next (not (string-empty-p next)) next)))
-            (_ (niwa-forge-stop 'forge-pr "Could not verify the GitLab merge request list.")))))
-      (when page (niwa-forge-stop 'forge-pr "GitLab merge request pagination did not complete."))
-      (when found
-        (let* ((iid (gethash "iid" found))
-               (state (gethash "state" found)) (title (gethash "title" found))
-               (body (gethash "description" found)) (base (gethash "target_branch" found))
-               (closed (gethash (if (equal state "merged") "merged_at" "closed_at") found)))
-          (unless (and (niwa-forge-gitlab--id-p iid) (eql (gethash "target_project_id" found) target)
-                       (eql (niwa-forge-gitlab--field (gethash "author" found) "id")
-                            (plist-get metadata :account-id))
-                       (member state '("opened" "closed" "merged"))
-                       (stringp title) (stringp body) (stringp base)
-                       (or (equal state "opened") (stringp closed)))
-            (niwa-forge-stop 'forge-pr "GitLab returned an unexpected merge request for this branch."))
-          (list :number iid :state (if (equal state "opened") "open" "closed")
-                :head (niwa-forge-git-oid (gethash "sha" found)) :base base
-                :title title :body body :closed-at closed :merged (equal state "merged")
-                :url (format "%s/%s/-/merge_requests/%d" (nth 2 niwa-forge-binding)
-                             (plist-get metadata :repository) iid)))))))
+    ((_kind (eql gitlab)) metadata branch token _request broker-read)
+  "Find an MR for METADATA and BRANCH using TOKEN and verified project IDs.
+Without TOKEN, read it through BROKER-READ."
+  (if (not token)
+      (let ((data (funcall broker-read (plist-get metadata :repository) "branch_pull_request" :branch branch)))
+        (unless data (niwa-forge-stop 'forge-pr "Could not verify the GitLab merge request list."))
+        (niwa-forge-gitlab--broker-mr (gethash "pull_request" data) metadata))
+    (when-let* ((source (plist-get metadata :destination-id)))
+      (let ((target (plist-get metadata :repository-id)) (page "1") found)
+        (dotimes (_ 100)
+          (when page
+            (pcase (niwa-forge-gitlab--request
+                    "GET" (concat (niwa-forge-gitlab--mr-path target)
+                                  "?scope=all&state=all&per_page=100&page=" page
+                                  "&source_branch=" (url-hexify-string branch)) token)
+              (`(200 ,items ,next)
+               (unless (and (vectorp items) (or (not next) (string-match-p "\\`\\(?:[1-9][0-9]*\\)?\\'" next)))
+                 (niwa-forge-stop 'forge-pr "GitLab returned invalid merge request results."))
+               (dolist (item (append items nil))
+                 (unless (and (niwa-forge-gitlab--id-p (niwa-forge-gitlab--field item "source_project_id"))
+                              (stringp (gethash "source_branch" item)))
+                   (niwa-forge-stop 'forge-pr "GitLab did not report the source of a merge request."))
+                 (when (and (eql (gethash "source_project_id" item) source)
+                            (equal (gethash "source_branch" item) branch))
+                   (when found (niwa-forge-stop 'forge-pr "More than one merge request uses this branch."))
+                   (setq found item)))
+               (setq page (and next (not (string-empty-p next)) next)))
+              (_ (niwa-forge-stop 'forge-pr "Could not verify the GitLab merge request list.")))))
+        (when page (niwa-forge-stop 'forge-pr "GitLab merge request pagination did not complete."))
+        (when found
+          (let* ((iid (gethash "iid" found))
+                 (state (gethash "state" found)) (title (gethash "title" found))
+                 (body (gethash "description" found)) (base (gethash "target_branch" found))
+                 (closed (gethash (if (equal state "merged") "merged_at" "closed_at") found)))
+            (unless (and (niwa-forge-gitlab--id-p iid) (eql (gethash "target_project_id" found) target)
+                         (eql (niwa-forge-gitlab--field (gethash "author" found) "id")
+                              (plist-get metadata :account-id))
+                         (member state '("opened" "closed" "merged"))
+                         (stringp title) (stringp body) (stringp base)
+                         (or (equal state "opened") (stringp closed)))
+              (niwa-forge-stop 'forge-pr "GitLab returned an unexpected merge request for this branch."))
+            (list :number iid :state (if (equal state "opened") "open" "closed")
+                  :head (niwa-forge-git-oid (gethash "sha" found)) :base base
+                  :title title :body body :closed-at closed :merged (equal state "merged")
+                  :url (format "%s/%s/-/merge_requests/%d" (nth 2 niwa-forge-binding)
+                               (plist-get metadata :repository) iid))))))))
 
 (cl-defmethod niwa-forge-source-anchor
-    ((_kind (eql gitlab)) repository branch source token request _broker-read)
+    ((_kind (eql gitlab)) repository branch source token request broker-read)
   "Read MR SOURCE in REPOSITORY for target BRANCH.
-Use TOKEN and REQUEST for the verified GitLab read."
-  (pcase (funcall request "GET" (niwa-forge-gitlab--mr-path repository source) token)
-    (`(200 . ,data)
-     (unless (and (eql (niwa-forge-gitlab--field data "iid") source)
-                  (stringp (gethash "target_branch" data)))
-       (niwa-forge-stop 'source-pr "Could not verify the source merge request."))
-     (pcase (gethash "state" data)
-       ("opened" (list :state 'open :target (gethash "target_branch" data)
-                       :head (niwa-forge-git-oid (gethash "sha" data))))
-       ("closed" (niwa-forge-stop 'source-closed "The source merge request closed without merging."))
-       ("merged"
-        (unless (equal branch (gethash "target_branch" data))
-          (niwa-forge-stop 'source-pr "The source merge request merged into a different branch."))
-        (list :state 'merged :merge (niwa-forge-git-oid (gethash "merge_commit_sha" data))))
-       (_ (niwa-forge-stop 'source-pr "The source merge request's state is unknown."))))
-    (_ (niwa-forge-stop 'source-pr "Could not read the source merge request."))))
+Use TOKEN and REQUEST for the verified GitLab read; without TOKEN, use
+BROKER-READ."
+  (if (not token)
+      (let* ((data (funcall broker-read repository "pull_request" :number source))
+             (target (niwa-forge-gitlab--field (niwa-forge-gitlab--field data "base") "ref")))
+        (unless (and (eql (niwa-forge-gitlab--field data "number") source) (stringp target))
+          (niwa-forge-stop 'source-pr "Could not read the source merge request."))
+        (cond ((equal (gethash "state" data) "open")
+               (list :state 'open :target target
+                     :head (niwa-forge-git-oid (niwa-forge-gitlab--field (gethash "head" data) "sha"))))
+              ((not (eq t (gethash "merged" data)))
+               (niwa-forge-stop 'source-closed "The source merge request closed without merging."))
+              ((not (equal branch target))
+               (niwa-forge-stop 'source-pr "The source merge request merged into a different branch."))
+              (t (list :state 'merged :merge (niwa-forge-git-oid (gethash "merge_commit_sha" data))))))
+    (pcase (funcall request "GET" (niwa-forge-gitlab--mr-path repository source) token)
+      (`(200 . ,data)
+       (unless (and (eql (niwa-forge-gitlab--field data "iid") source)
+                    (stringp (gethash "target_branch" data)))
+         (niwa-forge-stop 'source-pr "Could not verify the source merge request."))
+       (pcase (gethash "state" data)
+         ("opened" (list :state 'open :target (gethash "target_branch" data)
+                         :head (niwa-forge-git-oid (gethash "sha" data))))
+         ("closed" (niwa-forge-stop 'source-closed "The source merge request closed without merging."))
+         ("merged"
+          (unless (equal branch (gethash "target_branch" data))
+            (niwa-forge-stop 'source-pr "The source merge request merged into a different branch."))
+          (list :state 'merged :merge (niwa-forge-git-oid (gethash "merge_commit_sha" data))))
+         (_ (niwa-forge-stop 'source-pr "The source merge request's state is unknown."))))
+      (_ (niwa-forge-stop 'source-pr "Could not read the source merge request.")))))
 
 (cl-defmethod niwa-forge-create-fork ((_kind (eql gitlab)) repository token send)
   "Create a GitLab fork of REPOSITORY with TOKEN through SEND."

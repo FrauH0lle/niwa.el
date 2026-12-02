@@ -13,6 +13,8 @@
 (require 'subr-x)
 (require 'url-http)
 
+(declare-function niwa-forge-gitlab-verify-broker "niwa-forge-gitlab")
+
 (defcustom niwa-propose-author-name nil
   "Owner's name used as the author of proposal commits."
   :type '(choice (const nil) string)
@@ -99,7 +101,7 @@ FUNCTION must not retain the token, include it in its result, or serialize it."
                (niwa-forge-refuse 'repository "No valid forge upstream was specified."
                                      "Set a valid project path on a configured forge instance."))
              (let* ((instance (niwa-forge-instance instance-name))
-                    (broker (and (eq kind 'github) (niwa-propose-broker-p)))
+                    (broker (niwa-propose-broker-p instance-name))
                     (bot (plist-get instance :agent-login))
                     (owner (and allow-owner (not broker) (not bot) t))
                     (login (if owner (plist-get (plist-get instance :owner-credential) :user) bot))
@@ -118,7 +120,9 @@ FUNCTION must not retain the token, include it in its result, or serialize it."
                  (niwa-forge-refuse 'author-identity "The owner's commit identity is missing or invalid."
                                        "Set niwa-propose-author-name and niwa-propose-author-email."))
                (if broker
-                   (niwa-propose--verify-broker repository login (string-trim name) email)
+                   (if (eq kind 'gitlab)
+                       (niwa-forge-gitlab-verify-broker repository login (string-trim name) email)
+                     (niwa-propose--verify-broker repository login (string-trim name) email))
                  (setq token (if (eq kind 'github) (niwa-propose--credential login owner)
                                (niwa-propose--credential login owner instance-name)))
                  (unless token
