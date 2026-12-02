@@ -9,6 +9,7 @@
 (require 'cl-lib)
 (require 'niwa-forge)
 (require 'niwa-propose-broker)
+(require 'niwa-utilities)
 (require 'seq)
 (require 'subr-x)
 (require 'url-http)
@@ -139,13 +140,20 @@ Return verified metadata with :ok t and :message, or :reason, :message and
 Intended for background work."
   (niwa-propose-with-checked-account repository (lambda (result _token) result) nil instance-name))
 
+(defun niwa-propose-workspace-provisioned-file (root)
+  "Return the host-owned path for ROOT's provisioned upstream."
+  (file-name-concat niwa-user-dir "provisioned-upstreams"
+                    (secure-hash 'sha256 (directory-file-name (expand-file-name root)))))
+
 (defun niwa-propose-workspace-repository (workspace-root)
   "Return the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
   (let* ((root (directory-file-name (expand-file-name workspace-root)))
          (entry (seq-find (lambda (setting)
                             (equal root (directory-file-name (expand-file-name (car setting)))))
                           (default-value 'niwa-propose-workspace-repositories))))
-    (let ((target (cdr entry)))
+    (let ((target (if entry (cdr entry)
+                    (unless (file-remote-p root)
+                      (niwa--read-data-file (niwa-propose-workspace-provisioned-file root))))))
       (when (and (consp target) (niwa-forge-instance-binding (car target))
                  (niwa-forge-repository-p (niwa-forge-instance-kind (car target)) (cdr target)))
         target))))

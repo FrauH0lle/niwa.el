@@ -856,12 +856,22 @@ Set `niwa-collaboration-host-projects-root` to an existing local directory
 controlled by the host owner to enable **New project from Git URL** in the
 host overview. It is hidden by default and unavailable on workspace links.
 Enter a direct HTTPS Git URL with no embedded credentials or parameters.
-The host runs Git without credentials or redirects, derives the project
-directory name from the URL, and never replaces an existing path. Private
-repositories are not supported. The clone runs on the host without an agent
-or project setup hook. A failed transfer leaves no project directory. After
-a successful clone, the host records and starts the lobby, and opens it in
-the requesting tab. If lobby startup fails, the checkout stays on disk.
+The host checks the URL with Git before cloning, follows no redirects, and
+never replaces an existing project path. Public repositories clone without
+credentials. For private repositories on GitHub.com and configured GitLab
+instances, set the instance's `:owner-credential` selector in
+`niwa-forge-instances` and store the token in host `auth-source`. The host
+retries with that credential only on the matching forge; it does not store
+the token in the checkout.
+
+Before opening the lobby, Niwa installs Git exclusions for host-local files
+such as `.xdg/`, lobby credentials and generated state. To supply host
+instructions, put `host-project-instructions.md` in `niwa-user-dir`; Niwa
+installs it as the excluded `AGENTS.local.md`. Neither step runs a project
+hook. Niwa also records the trusted proposal upstream for a supported forge
+from the approved URL, not from `.git/config`. The usual Propose account
+checks still apply. A failed transfer leaves no project directory; if lobby
+startup fails after installation, the checkout stays on disk.
 
 When a gateway is configured for owner devices, the host overview also shows
 **Owner devices**. The first device needs a one-time code from the server
