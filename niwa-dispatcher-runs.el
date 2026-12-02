@@ -135,7 +135,7 @@ ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
          (entries (if conflict (plist-get conflict :entries)
                     (niwa-dispatcher-suggestion-entries
                      (niwa-dispatcher-read-record thread) notice cause :start)))
-         workspace session-id source buffer committed)
+         workspace session-id source buffer committed forge-binding)
     (dolist (entry entries)
       (let* ((instance (gethash "source" entry))
              (binding (niwa-forge-instance-binding instance))
@@ -143,8 +143,9 @@ ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
         (when reason (user-error "%s" reason))
         (unless (niwa-dispatcher-entry-binding-p entry binding)
           (user-error "This suggestion belongs to a different forge endpoint"))
-        (unless (equal instance "github")
-          (user-error "GitLab event checkouts are not yet available"))))
+        (when (and forge-binding (not (equal forge-binding binding)))
+          (user-error "This suggestion mixes forge destinations"))
+        (setq forge-binding binding)))
     (unless (eq engine 'acp)
       (let ((probe (niwa-sandbox-read-restriction-probe default-directory)))
         (unless (plist-get probe :available)
@@ -152,7 +153,9 @@ ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
     (setq workspace (niwa-workspace-schedule-workspace default-directory)
           session-id (niwa-session-persistence-allocate-session-id
                       (niwa-session-artifacts-sessions-dir workspace))
-          source (niwa-propose-checkout-prepare default-directory thread session-id nil (plist-get conflict :closure)))
+          source (apply #'niwa-propose-checkout-prepare default-directory thread session-id nil
+                        (plist-get conflict :closure)
+                        (when (equal (cadr forge-binding) "gitlab") (list forge-binding))))
     (unwind-protect
         (progn
           (setq buffer (niwa-chat-create-fresh

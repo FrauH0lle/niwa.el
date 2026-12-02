@@ -91,7 +91,8 @@ to PRESENT and return its value.  Mark the notice seen after opening review."
 (defun niwa-notice-cause-change-request-url (cause)
   "Return CAUSE's change request URL if it is canonical for the forge."
   (let ((url (plist-get (plist-get cause :action) :change-request-url)))
-    (when (niwa-forge-change-request-url-p niwa-forge-default-kind url) url)))
+    (when (or (niwa-forge-change-request-url-p niwa-forge-default-kind url)
+              (niwa-forge-gitlab-change-request-url-p url)) url)))
 
 (defun niwa-notice-groups (&optional include-seen workspace)
   "Group owner notices by workspace, retaining seen proposal causes.

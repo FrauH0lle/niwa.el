@@ -87,6 +87,9 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
         (t (char-to-string c))))
      decoded "")))
 
+(defvar niwa-propose-review--gitlab nil)
+(defvar niwa-propose-review--ci-path nil)
+
 (defun niwa-propose-review--diff (directory from to label)
   "Return stats and patch for FROM to TO in DIRECTORY, below LABEL."
   (let* ((args (list "diff" "--no-color" "--no-renames" "--no-ext-diff" "--no-textconv"
@@ -104,9 +107,12 @@ Stop if DISCLOSURE exceeds LIMIT, or if Git fails or takes too long."
                 (unless (string-match "\\`\\([0-9]+\\|-\\)\t\\([0-9]+\\|-\\)\t" record)
                   (niwa-propose-review--stop "Could not read proposal file statistics; rebuild the proposal."))
                 (let* ((add (match-string 1 record)) (del (match-string 2 record))
-                       (path (niwa-propose-review--visible (substring record (match-end 0)) t)))
+                       (raw (substring record (match-end 0)))
+                       (path (niwa-propose-review--visible raw t)))
                   (when (equal add "-") (cl-pushnew 'binary niwa-propose-review--warnings))
-                  (when (niwa-forge-ci-file-p niwa-forge-default-kind path)
+                  (when (if niwa-propose-review--gitlab
+                            (or (equal raw ".gitlab-ci.yml") (equal raw niwa-propose-review--ci-path))
+                          (niwa-forge-ci-file-p niwa-forge-default-kind raw))
                     (cl-pushnew 'workflow niwa-propose-review--warnings))
                   (format "  +%s -%s  %s\n" add del path)))
               (split-string stats "\0" t) ""))
@@ -160,6 +166,8 @@ KEY selects the host launch record for a restricted checkout."
   (let* ((meta (plist-get proposal :metadata))
          (base (plist-get proposal :base-tip))
          (comparison (plist-get proposal :comparison))
+         (niwa-propose-review--gitlab (equal (cadr (plist-get meta :binding)) "gitlab"))
+         (niwa-propose-review--ci-path (plist-get meta :ci-path))
          (start (plist-get proposal :start))
          (commit (plist-get proposal :commit))
          (previous (plist-get proposal :previous-commit))
@@ -170,7 +178,7 @@ KEY selects the host launch record for a restricted checkout."
          (destination
           (niwa-propose-review--visible
            (format "%s %s\nDestination: %s:%s -> %s:%s\n%s: %s\nBase tip: %s\nChange request comparison: %s\nStart: %s\nCommit: %s\n"
-                   (if pr "Update" "Open") (or (plist-get pr :url) "a change request")
+                   (if pr "Update" "Open") (or (plist-get pr :url) (if niwa-propose-review--gitlab "a merge request" "a change request"))
                    (plist-get meta :account) (plist-get proposal :branch)
                    (plist-get meta :repository) (plist-get meta :default-branch)
                    (cond ((plist-get meta :fork-needed) "Create fork")
@@ -209,7 +217,13 @@ KEY selects the host launch record for a restricted checkout."
                 identities (format "Title: %s\n\nChange request body:\n%s\n" title text)
                 (format "\nInherited commits: %s\n%s" count log)
                 (when (equal comparison start) "The complete change request diff is the agent change.\n")
-                (when (memq 'workflow niwa-propose-review--warnings) "Warning: Forge workflow files change.\n")
+                (when (memq 'workflow niwa-propose-review--warnings)
+                  (if niwa-propose-review--gitlab "Warning: GitLab CI configuration changes.\n"
+                    "Warning: Forge workflow files change.\n"))
+                (when niwa-propose-review--gitlab
+                  (concat (unless niwa-propose-review--ci-path "The project's configured CI path is unknown.\n")
+                          (unless (plist-get meta :owner-p)
+                            "A project member can run a fork pipeline in the parent project with its resources.\n")))
                 (when (memq 'invisible niwa-propose-review--warnings)
                   "Warning: Invisible or bidirectional characters are marked [U+XXXX].\n")
                 (when (memq 'checkout-gitlink niwa-propose-review--warnings)

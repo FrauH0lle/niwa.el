@@ -45,7 +45,7 @@
 (declare-function niwa-preset-resolve-declared-tools "niwa-presets" (name))
 
 ;; `niwa-propose-checks'
-(declare-function niwa-propose-check "niwa-propose-checks" (repository))
+(declare-function niwa-propose-check "niwa-propose-checks" (repository &optional instance-name))
 
 ;; `niwa-read-restriction'
 (declare-function niwa-read-restriction-tool-covered-p "niwa-read-restriction"
@@ -146,15 +146,15 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
 
 (defun niwa-dispatcher--proposal-readiness (event)
   "Return the verified agent identity or an :unavailable reason for EVENT."
-  (if (not (equal (plist-get event :source) "github"))
-      '(:unavailable "GitLab proposal checks are not yet available.")
-    (if (not (eq t (default-value 'niwa-dispatcher-dedicated-execution-host)))
+  (if (not (eq t (default-value 'niwa-dispatcher-dedicated-execution-host)))
       '(:unavailable "Propose requires a dedicated execution target; run this assignment on a dedicated Niwa host.")
     (require 'niwa-propose-checks)
     (let ((inhibit-interaction t) agent)
       (catch 'unavailable
         (seq-doseq (repository (plist-get event :repositories))
-          (let ((result (niwa-propose-check repository)))
+          (let ((result (if (equal (plist-get event :source) "github")
+                            (niwa-propose-check repository)
+                          (niwa-propose-check repository (plist-get event :source)))))
             (unless (plist-get result :ok)
               (throw 'unavailable
                      (list :unavailable (format "Propose unavailable for %s: %s %s"
@@ -166,7 +166,7 @@ SCHEDULE, when supplied, carries the event's approved guarded-web policy."
                 (throw 'unavailable
                        '(:unavailable "The proposal agent changed during verification; retry with one configured bot account.")))
               (setq agent identity))))
-        agent)))))
+        agent))))
 
 (defun niwa-dispatcher-require-assignment-support (workdir schedule &optional prefer-propose)
   "Refuse unsupported event SCHEDULE in WORKDIR without prompting.

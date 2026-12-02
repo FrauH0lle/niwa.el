@@ -38,9 +38,32 @@
 
 (defun niwa-propose-publisher--git-url (repository)
   "Return the explicit HTTPS Git URL for verified REPOSITORY."
-  (niwa-forge-git-url niwa-forge-default-kind repository))
+  (niwa-forge-git-url (niwa-forge-bound-kind) repository))
 
-(defun niwa-propose-publisher--git (directory args &optional repository token identity)
+(declare-function niwa-forge-gitlab--ca "niwa-forge-gitlab")
+(declare-function niwa-forge-gitlab--token-check "niwa-forge-gitlab")
+(defvar niwa-forge-gitlab--git-ca nil)
+
+(defun niwa-propose-publisher--git-ca (directory)
+  "Build a temporary CA bundle in DIRECTORY if the instance has a CA.
+Include the system roots as well as that configured CA."
+  (when-let* ((ca (and (eq (niwa-forge-bound-kind) 'gitlab) (niwa-forge-gitlab--ca))))
+    (let ((bundle (make-temp-file (file-name-concat directory "ca-"))) complete)
+      (unwind-protect
+          (progn
+            (with-temp-buffer
+              (unless (eq 0 (call-process "openssl" nil nil nil "crl2pkcs7" "-nocrl" "-certfile" ca))
+                (niwa-forge-stop 'forge-ca "The GitLab CA bundle is invalid."))
+              (dolist (file (append (seq-filter #'file-readable-p gnutls-trustfiles) (list ca)))
+                (insert-file-contents-literally file)
+                (goto-char (point-max))
+                (insert "\n"))
+              (write-region nil nil bundle nil 'silent))
+            (setq complete t)
+            bundle)
+        (unless complete (delete-file bundle))))))
+
+(defun niwa-propose-publisher--git-child (directory args repository token identity)
   "Run Git in DIRECTORY with ARGS and return (STATUS . OUTPUT).
 If given REPOSITORY and TOKEN, scope authentication to that Git URL.
 IDENTITY contains the commit author and committer environment, if needed."
@@ -72,6 +95,39 @@ IDENTITY contains the commit author and committer environment, if needed."
                     (string-trim (buffer-string))))
           (when (process-live-p child) (delete-process child)))))))
 
+(defun niwa-propose-publisher--git (directory args &optional repository token identity)
+  "Run Git in DIRECTORY with ARGS and optional REPOSITORY, TOKEN and IDENTITY."
+  (let ((niwa-forge-gitlab--git-ca (and token (niwa-propose-publisher--git-ca directory))))
+    (unwind-protect
+        (niwa-propose-publisher--git-child directory args repository token identity)
+      (when niwa-forge-gitlab--git-ca (delete-file niwa-forge-gitlab--git-ca)))))
+
+(defun niwa-propose-fetch-gitlab (directory binding repository ref)
+  "Fetch trusted REPOSITORY's REF into host-owned DIRECTORY using BINDING."
+  (let* ((niwa-forge-binding (niwa-propose-publisher--binding binding))
+         (name (car binding))
+         (selector (plist-get (niwa-forge-instance name) :read-credential))
+         (user (plist-get selector :user))
+         (token (and (eq (niwa-forge-bound-kind) 'gitlab) (niwa-forge-login-p 'gitlab user)
+                     (niwa-propose--credential user nil name t)))
+         (check (and token (catch 'niwa-propose-refusal
+                             (niwa-forge-gitlab--token-check token 'owner-read)
+                             t))))
+    (unless (eq check t)
+      (niwa-forge-stop 'source-fetch "Set a separate active GitLab owner :read-credential with only read_repository."))
+    (unless (and (stringp ref) (or (equal ref "HEAD")
+                                 (string-prefix-p "refs/heads/" ref)
+                                 (string-match-p "\\`refs/merge-requests/[1-9][0-9]*/head\\'" ref))
+                 (not (string-match-p "[[:space:][:cntrl:]:*?]" ref)))
+      (niwa-forge-stop 'source-fetch "Invalid configured GitLab fetch ref."))
+    (unless (eq 0 (car (niwa-propose-publisher--git
+                        directory (list "fetch" "--no-tags" "--no-recurse-submodules" "--no-write-fetch-head"
+                                        (niwa-propose-publisher--git-url repository)
+                                        (concat "+" ref ":refs/niwa/imported-gitlab"))
+                        repository token)))
+      (niwa-forge-stop 'source-fetch "Could not fetch the configured GitLab ref with the owner read credential."))
+    (niwa-propose-publisher--git-ok directory "rev-parse" "--verify" "refs/niwa/imported-gitlab^{commit}")))
+
 (defun niwa-propose-publisher--git-ok (directory &rest args)
   "Run Git ARGS in DIRECTORY, returning output only on success."
   (pcase (niwa-propose-publisher--git directory args)
@@ -80,26 +136,44 @@ IDENTITY contains the commit author and committer environment, if needed."
 
 (defun niwa-propose-publisher--api (method path token &optional payload)
   "Call the publisher transport with METHOD, PATH, TOKEN and PAYLOAD."
-  (niwa-forge-publish-request niwa-forge-default-kind method path token payload))
+  (niwa-forge-publish-request (niwa-forge-bound-kind) method path token payload))
 
-(defun niwa-propose-publisher--checked (repository function &optional allow-owner)
+(defun niwa-propose-publisher--checked (repository function &optional allow-owner instance)
   "Call FUNCTION with checked REPOSITORY metadata and credential.
-ALLOW-OWNER permits publication with the owner account if no bot is set."
-  (let ((result (niwa-propose-with-checked-account repository
-                  (lambda (metadata token) (cons t (funcall function metadata token))) allow-owner)))
+ALLOW-OWNER permits owner publication.  INSTANCE selects the forge."
+  (let ((result (apply #'niwa-propose-with-checked-account repository
+                       (lambda (metadata token) (cons t (funcall function metadata token)))
+                       allow-owner (unless (member instance '(nil "github")) (list instance)))))
     (if (eq (car result) t) (cdr result)
       (throw 'niwa-propose-stopped (plist-put result :status 'stopped)))))
 
 (defun niwa-propose-publisher--source-pr (key input)
   "Return the source PR number from KEY or trusted INPUT."
   (if (eq (car key) 'assignment)
-      (niwa-forge-thread-change-request niwa-forge-default-kind (nth 3 key))
+      (niwa-forge-thread-change-request (niwa-forge-bound-kind) (nth 3 key))
     (plist-get input :source-change-request)))
+
+(defun niwa-propose-publisher--binding (binding)
+  "Verify saved BINDING before any host forge request."
+  (let ((binding (or binding niwa-forge-github-binding)))
+    (unless (equal binding (niwa-forge-instance-binding (car binding)))
+      (niwa-forge-stop 'forge-binding "The forge instance changed; approve a new proposal."))
+    (when (equal (cadr binding) "gitlab") (require 'niwa-forge-gitlab))
+    binding))
+
+(defun niwa-propose-publisher--broker-p (proposal)
+  "Return non-nil if PROPOSAL's instance has moved to the broker."
+  (and (equal (or (plist-get (plist-get proposal :metadata) :binding)
+                  niwa-forge-github-binding)
+              niwa-forge-github-binding)
+       (niwa-propose-broker-p)))
 
 (defun niwa-propose-publisher--checked-proposal (proposal function)
   "Check the destination of PROPOSAL and call FUNCTION with metadata and token."
-  (niwa-propose-publisher--checked (plist-get (plist-get proposal :metadata) :repository)
-                                  function (plist-get proposal :allow-owner)))
+  (let* ((metadata (plist-get proposal :metadata))
+         (niwa-forge-binding (niwa-propose-publisher--binding (plist-get metadata :binding))))
+    (niwa-propose-publisher--checked (plist-get metadata :repository) function
+                                    (plist-get proposal :allow-owner) (car niwa-forge-binding))))
 
 (defun niwa-propose-publisher--branch (key repository)
   "Derive the branch stem for KEY in REPOSITORY without using source text."
@@ -112,10 +186,11 @@ ALLOW-OWNER permits publication with the owner account if no bot is set."
                    ('session (null rest))
                    ('assignment (and (null (cdr rest)) (stringp thread)
                                      (setq parts (niwa-forge-thread-parts
-                                                  niwa-forge-default-kind thread repository))))))
+                                                  (niwa-forge-bound-kind) thread repository))))))
       (niwa-forge-stop 'key "Invalid proposal work key."))
     (if (eq kind 'session) (concat "niwa/s/" id)
-      (concat "niwa/a/" id "/" (if (eq (nth 1 parts) 'issue) "issue" "pull")
+      (concat "niwa/a/" id "/" (cond ((eq (nth 1 parts) 'issue) "issue")
+                    ((eq (niwa-forge-bound-kind) 'gitlab) "mr") (t "pull"))
               "-" (nth 2 parts)))))
 
 (defun niwa-propose-publisher--repo (key)
@@ -133,7 +208,7 @@ ALLOW-OWNER permits publication with the owner account if no bot is set."
 (defun niwa-propose-publisher--read-ref (metadata branch token &optional fork)
   "Read BRANCH in METADATA's upstream or FORK, using TOKEN on the legacy route."
   (if token
-      (niwa-forge-branch-tip niwa-forge-default-kind
+      (niwa-forge-branch-tip (niwa-forge-bound-kind)
                              (plist-get metadata (if fork :destination :repository))
                              branch token #'niwa-propose-publisher--api fork)
     (let* ((data (niwa-propose-broker-read (plist-get metadata :repository) "ref"
@@ -149,7 +224,7 @@ SOURCE is the PR number, or nil when there is no source PR."
          (branch (plist-get metadata :default-branch))
          (anchor
           (when source
-            (niwa-forge-source-anchor niwa-forge-default-kind repository branch source token
+            (niwa-forge-source-anchor (niwa-forge-bound-kind) repository branch source token
                                       #'niwa-propose-publisher--api #'niwa-propose-broker-read))))
     (cons (niwa-propose-publisher--read-ref metadata branch token) anchor)))
 
@@ -162,17 +237,25 @@ SOURCE is the PR number, or nil when there is no source PR."
        (let ((anchor (cdr (niwa-propose-publisher--anchors
                            metadata (niwa-propose-publisher--source-pr (plist-get input :key) input) token))))
          (unless (eq (plist-get anchor :state) 'merged)
-           (niwa-forge-stop 'source-pr "The source PR closure is not yet confirmed."))
-         (list :status 'ready))))))
+           (niwa-forge-stop 'source-pr "The source change request closure is not yet confirmed."))
+         (list :status 'ready))) nil
+     (car (niwa-propose-publisher--binding (plist-get input :binding))))))
 
-(defun niwa-propose-publisher--fetch (directory metadata oid token)
-  "Fetch upstream OID under METADATA with TOKEN into DIRECTORY."
+(defun niwa-propose-publisher--fetch (directory metadata oid token &optional source)
+  "Fetch upstream OID under METADATA with TOKEN into DIRECTORY.
+SOURCE is the source merge request IID when fetching its head."
   (let ((repository (plist-get metadata :repository)))
-    (unless (eq 0 (car (niwa-propose-publisher--git
+    (if (eq (niwa-forge-bound-kind) 'gitlab)
+        (unless (equal oid (niwa-propose-fetch-gitlab
+                            directory niwa-forge-binding repository
+                            (if source (format "refs/merge-requests/%d/head" source)
+                              (concat "refs/heads/" (plist-get metadata :default-branch)))))
+          (niwa-forge-stop 'source-fetch "The GitLab source ref moved during the fetch."))
+      (unless (eq 0 (car (niwa-propose-publisher--git
                         directory (list "fetch" "--no-tags" "--no-write-fetch-head"
                                         (niwa-propose-publisher--git-url repository) oid)
                         repository token (unless token (list (concat "HOME=" directory))))))
-      (niwa-forge-stop 'source-fetch "Could not fetch the verified upstream commit."))))
+      (niwa-forge-stop 'source-fetch "Could not fetch the verified upstream commit.")))))
 
 (defun niwa-propose-publisher--fetch-recorded-start (directory root source)
   "Fetch SOURCE's pinned start from trusted ROOT into DIRECTORY."
@@ -313,7 +396,7 @@ With private SOURCE, snapshot its launch-bound Git objects and HEAD."
 
 (defun niwa-propose-publisher--pr (metadata branch token)
   "Look up the change request for METADATA and BRANCH using TOKEN or the broker."
-  (niwa-forge-find-change-request niwa-forge-default-kind metadata branch token
+  (niwa-forge-find-change-request (niwa-forge-bound-kind) metadata branch token
                                   #'niwa-propose-publisher--api #'niwa-propose-broker-read))
 
 (defun niwa-propose-publisher--assignment-state (record key)
@@ -392,8 +475,12 @@ Check the held assignment proposal's VERSION when starting its intent."
 
 (defun niwa-propose-publisher--same-metadata-p (left right)
   "Compare LEFT and RIGHT, ignoring whether their verified fork needs creation."
-  (equal (plist-put (copy-sequence left) :fork-needed nil)
-         (plist-put (copy-sequence right) :fork-needed nil)))
+  (let ((left (plist-put (copy-sequence left) :fork-needed nil))
+        (right (plist-put (copy-sequence right) :fork-needed nil)))
+    (when (and (equal (cadr (plist-get left :binding)) "gitlab")
+               (not (plist-get left :destination-id)))
+      (setq right (plist-put right :destination-id nil)))
+    (equal left right)))
 
 (defun niwa-propose-publisher--destination (input journal metadata stem tree token)
   "Read destination state for INPUT given JOURNAL, METADATA, STEM, TREE and TOKEN."
@@ -426,7 +513,7 @@ Check the held assignment proposal's VERSION when starting its intent."
          (if (plist-get pr :merged) 'merged-pr 'closed-pr)
          (format (if (equal tree (plist-get prior :tree)) "%s is closed; the proposed files are unchanged."
                    "%s is closed; successor proposals require new source entries.")
-                 (niwa-forge-change-request-label niwa-forge-default-kind (plist-get pr :number)))))
+                 (niwa-forge-change-request-label (niwa-forge-bound-kind) (plist-get pr :number)))))
       (setq predecessor pr sequence (1+ sequence) branch (format "%s-%d" stem sequence)
             tip (niwa-propose-publisher--read-ref metadata branch token t)
             pr (niwa-propose-publisher--pr metadata branch token))
@@ -474,7 +561,8 @@ result as in `niwa-propose-build'."
 With CLOSED, wait for the forge to confirm source PR closure."
   (catch 'niwa-propose-stopped
     (condition-case nil
-        (let* ((key (plist-get input :key)) (repository (plist-get input :repository))
+        (let* ((niwa-forge-binding (niwa-propose-publisher--binding (plist-get input :binding)))
+               (key (plist-get input :key)) (repository (plist-get input :repository))
                (checkout (plist-get input :checkout)) (title (plist-get input :title))
                (body (plist-get input :body))
                (stem (niwa-propose-publisher--branch key repository))
@@ -486,7 +574,9 @@ With CLOSED, wait for the forge to confirm source PR closure."
                (journal (niwa-propose-publisher--journal key))
                (allow-owner (and (plist-get input :allow-owner) (eq (car key) 'session)
                                  (not (or old source thread)))))
-          (when (and held (not (and (eq (plist-get held :status) 'ready)
+          (when (and held (not (and (equal (or (plist-get (plist-get held :metadata) :binding)
+                                                      niwa-forge-github-binding) niwa-forge-binding)
+                                    (eq (plist-get held :status) 'ready)
                                     (equal key (plist-get held :key))
                                     (equal source (plist-get held :source-change-request))
                                     (equal repository (plist-get (plist-get held :metadata) :repository))
@@ -502,7 +592,7 @@ With CLOSED, wait for the forge to confirm source PR closure."
                        (or (not thread) (eq (car key) 'assignment)
                            (and (stringp thread)
                                 (niwa-forge-session-thread-p
-                                 niwa-forge-default-kind thread repository source))))
+                                 (niwa-forge-bound-kind) thread repository source))))
             (niwa-forge-stop 'input "The proposal is missing a valid checkout, start point or PR text."))
           (when (plist-get journal :pending)
             (niwa-forge-stop 'pending-publication "Reconcile the previous publication before building another."))
@@ -512,7 +602,9 @@ With CLOSED, wait for the forge to confirm source PR closure."
                        (not (and context (equal old (plist-get context :start))
                                  (equal source (plist-get context :source-pr))
                                  (equal thread (plist-get context :thread))
-                                 (niwa-forge-same-name-p niwa-forge-default-kind repository (plist-get context :repository)))))
+                                 (equal (or (plist-get context :binding) niwa-forge-github-binding)
+                                        niwa-forge-binding)
+                                 (niwa-forge-same-name-p (niwa-forge-bound-kind) repository (plist-get context :repository)))))
               (niwa-forge-stop 'checkout "The private checkout does not match its host launch record."))
             (niwa-propose-publisher--checked
            repository
@@ -520,7 +612,7 @@ With CLOSED, wait for the forge to confirm source PR closure."
              (pcase-let* ((directory (niwa-propose-publisher--repo key))
                           (`(,base . ,anchor) (niwa-propose-publisher--anchors metadata source token))
                           (_ (when (and closed (not (eq (plist-get anchor :state) 'merged)))
-                               (niwa-forge-stop 'source-pr "The source PR closure is not yet confirmed.")))
+                               (niwa-forge-stop 'source-pr "The source change request closure is not yet confirmed.")))
                           (source-head (plist-get anchor :head))
                           (merge (plist-get anchor :merge))
                           (_ (niwa-propose-publisher--fetch directory metadata base token))
@@ -528,7 +620,9 @@ With CLOSED, wait for the forge to confirm source PR closure."
                                                                directory (list "merge-base" "--is-ancestor" merge base))))))
                                (niwa-forge-stop 'source-pr "The merge is not verified on the current target branch.")))
                           (_ (when (and source-head (not (equal source-head base)))
-                               (niwa-propose-publisher--fetch directory metadata source-head token)))
+                               (if (eq (niwa-forge-bound-kind) 'gitlab)
+                                   (niwa-propose-publisher--fetch directory metadata source-head token source)
+                                 (niwa-propose-publisher--fetch directory metadata source-head token))))
                           (_ (when context
                                (niwa-propose-publisher--fetch-recorded-start directory (nth 1 key) context)))
                           (tip (if held (niwa-propose-publisher--pinned-tip directory held)
@@ -567,14 +661,14 @@ With CLOSED, wait for the forge to confirm source PR closure."
                                               :tree tree :commit commit :title title
                                               :body (or (plist-get held :body)
                                                        (concat "Niwa proposal\n\n" (format "- %s: `%s`\n" (capitalize (symbol-name (car key))) (nth 2 key))
-                                                            (niwa-forge-source-reference niwa-forge-default-kind metadata source thread)
+                                                            (niwa-forge-source-reference (niwa-forge-bound-kind) metadata source thread)
                                                             (if run (format "- Run: `%s`\n" run) "")
                                                             "\n" body))) destination)))
                      (niwa-propose-publisher--git-ok directory "update-ref" (concat "refs/niwa/pinned/" commit) commit)
                      (plist-put proposal :digest (niwa-propose-publisher--digest proposal)))))))
-           allow-owner)))
+           allow-owner (car niwa-forge-binding))))
       (file-error (niwa-forge-stop 'local-state "Could not read the proposal's checkout or host state."))
-      (wrong-type-argument (niwa-forge-stop 'invalid-state "The proposal or GitHub response is incomplete.")))))
+      (wrong-type-argument (niwa-forge-stop 'invalid-state "The proposal or forge response is incomplete.")))))
 
 (defun niwa-propose-publisher--expected-pr (proposal)
   "Return the expected old PR after PROPOSAL's branch change."
@@ -592,7 +686,7 @@ With CLOSED, wait for the forge to confirm source PR closure."
 
 (defun niwa-propose-publisher--verify (proposal metadata)
   "Check that current METADATA still agrees with approved PROPOSAL."
-  (unless (niwa-propose-publisher--same-metadata-p metadata (plist-get proposal :metadata))
+  (unless (niwa-propose-publisher--same-metadata-p (plist-get proposal :metadata) metadata)
     (niwa-forge-stop 'stale "The destination, default branch or commit identity changed; review again.")))
 
 (defun niwa-propose-publisher--predecessor (proposal metadata token)
@@ -653,7 +747,7 @@ Return nil after success, or a definite rejection message."
        (unless (or (memq step '(fork push))
                    (and (equal (niwa-propose-publisher--pr metadata branch token)
                                (niwa-propose-publisher--expected-pr proposal))
-                        (equal (niwa-forge-branch-tip niwa-forge-default-kind fork branch token #'niwa-propose-publisher--api t) (plist-get proposal :commit))))
+                        (equal (niwa-forge-branch-tip (niwa-forge-bound-kind) fork branch token #'niwa-propose-publisher--api t) (plist-get proposal :commit))))
          (niwa-forge-stop 'foreign-effect "The destination branch or change request changed before the PR write."))
        (niwa-propose-publisher--verify-anchors proposal metadata token)
        (unless (and authorize (funcall authorize proposal))
@@ -661,7 +755,7 @@ Return nil after success, or a definite rejection message."
        (cond
         ((eq step 'fork)
          (when (plist-get metadata :fork-needed)
-           (niwa-forge-create-fork niwa-forge-default-kind repository token
+           (niwa-forge-create-fork (niwa-forge-bound-kind) repository token
                                    #'niwa-propose-publisher--send-api)))
         ((eq step 'push)
            (let* ((ref (concat "refs/heads/" branch))
@@ -676,11 +770,12 @@ Return nil after success, or a definite rejection message."
              (unless (eq (car result) 0)
                (let ((output (cdr result)))
                  (if (string-match-p "\\[\\(?:remote rejected\\|rejected\\)\\]" output)
-                     (truncate-string-to-width
-                      (replace-regexp-in-string "[[:cntrl:]]" " " (string-replace token "[redacted]" output)) 1024)
+                     (if (eq (niwa-forge-bound-kind) 'gitlab) "GitLab rejected the push."
+                       (truncate-string-to-width
+                      (replace-regexp-in-string "[[:cntrl:]]" " " (string-replace token "[redacted]" output)) 1024))
                    (niwa-forge-stop 'git-unknown "Git did not confirm the push outcome."))))))
         (t
-         (niwa-forge-write-change-request niwa-forge-default-kind proposal metadata token
+         (niwa-forge-write-change-request (niwa-forge-bound-kind) proposal metadata token
                                           (eq step 'change_request_open)
                                           #'niwa-propose-publisher--send-api)))))))
 
@@ -811,7 +906,7 @@ Return nil after success, or a definite rejection message."
 (defun niwa-propose-publisher--progress (proposal journal authorize retry)
   "Reconcile JOURNAL's PROPOSAL using its recorded publication route."
   (let ((broker (eq 'broker (plist-get (plist-get journal :pending) :backend))))
-    (unless (eq broker (and (niwa-propose-broker-p) t))
+    (unless (eq broker (and (niwa-propose-publisher--broker-p proposal) t))
       (niwa-forge-stop 'publication-cutover "The pending publication belongs to a different route; resolve or hold it before cutover."))
     (if broker (niwa-propose-publisher--broker-progress proposal journal authorize retry)
       (niwa-propose-publisher--legacy-progress proposal journal authorize retry))))
@@ -914,7 +1009,7 @@ With REVIEW, only observe its pending write and return it if safely retryable."
                    (niwa-forge-stop 'stale "A newer proposal was already published; review again."))
                  (unless (and authorize (funcall authorize proposal))
                    (niwa-forge-stop 'authority "Publication authority is no longer current."))
-                 (let* ((broker (niwa-propose-broker-p))
+                 (let* ((broker (niwa-propose-publisher--broker-p proposal))
                         (unchanged-tip (and broker (equal (plist-get proposal :commit) (plist-get proposal :expected-tip))))
                         (step (cond (unchanged-tip 'pr_update)
                                     ((plist-get (plist-get proposal :metadata) :fork-needed) 'fork)
@@ -1011,7 +1106,9 @@ Keep the observed fork tip as the lease for a later freshly approved proposal."
   "Check that PROPOSAL's reviewed upstream remains the owner workspace setting."
   (let ((target (niwa-propose-workspace-repository (nth 1 (plist-get proposal :key)))))
     (and (equal (car target) "github")
-         (niwa-forge-same-name-p niwa-forge-default-kind (cdr target)
+         (equal (niwa-forge-instance-binding (car target))
+                (or (plist-get (plist-get proposal :metadata) :binding) niwa-forge-github-binding))
+         (niwa-forge-same-name-p (niwa-forge-instance-kind (car target)) (cdr target)
                                  (plist-get (plist-get proposal :metadata) :repository)))))
 
 (defvar niwa-propose-recovery-functions nil

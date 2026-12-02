@@ -180,3 +180,27 @@ filter and the head-repository/branch lookup, then validate the exact pull
 request and its head before enabling GitHub's native auto-merge. Do not
 checkout or execute code from the fork in the write-enabled workflow. This
 uses your workflow's authority; it does not grant upstream rights to the bot.
+
+## GitLab proposals
+
+Configure a GitLab instance in `niwa-forge-instances` and use its name in
+`niwa-propose-workspace-repositories`. Use its HTTPS base, including any
+installation path, and optionally a host-owned `:ca-bundle`. GitLab still
+publishes through Emacs after GitHub has moved to the broker.
+
+For bot publishing, set `:agent-login`, numeric `:agent-id`, and
+`:auth-source-host` for a dedicated account's personal `api` token. Do not
+assign the bot more than Reporter upstream, a custom role, or a branch rule
+naming it or its groups. Protect the default branch and enable forking into
+the bot's namespace. The preflight requires positive evidence that custom
+roles are absent; currently the non-Enterprise `enterprise: false` response
+supplies that evidence. Where it is unavailable, use report-only or owner
+publishing instead. Select the bot's GitLab private commit email or configure
+`:agent-commit-email` explicitly; Niwa refuses a fallback to the primary email.
+
+Set `:owner-credential` for owner publishing if no bot is configured and a
+separate `:read-credential` with only `read_repository` for host fetches.
+These are auth-source selectors rather than token strings. Do not put either
+token in a workspace or run environment. Review the exact published diff:
+GitLab allows project members to run a fork merge request's pipeline in the
+parent project with its resources.

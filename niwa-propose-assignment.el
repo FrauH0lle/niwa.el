@@ -149,7 +149,8 @@ KEEP-INTENT permits updating only the notice of a matching pending write."
                  (niwa-propose-assignment--covered-p assignment entries assignments))
       (user-error "Propose requires a current propose-ceiling assignment covering this repository and thread"))
     (let* ((input (list :key (list 'assignment (car assignment) (cdr assignment) thread)
-                        :repository repository :checkout checkout :start (plist-get source :start)
+                        :repository repository :binding (plist-get source :binding)
+                        :checkout checkout :start (plist-get source :start)
                         :title (plist-get args :title) :body (plist-get args :body) :run-id session-id
                         :entries-after (cl-loop for entry in entries
                                                 minimize (float-time (date-to-time (gethash "published_at" entry))))))

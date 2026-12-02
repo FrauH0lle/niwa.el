@@ -268,6 +268,8 @@
          (niwa-tool--registry (make-hash-table :test #'equal))
          (gptel-use-curl t)
          (denied (file-name-concat root "denied"))
+         (gitlab-auth (file-name-concat root "gitlab-authinfo"))
+         (auth-sources (list gitlab-auth))
          backend buffer request other fallback assignment-run)
     (unwind-protect
         (progn
@@ -283,6 +285,10 @@
                                            "https://github.com/FrauH0lle/niwa.el.git"))))
           (make-directory (file-name-concat niwa-dispatcher-inbox-directory "new") t)
           (write-region "denied-content" nil denied nil 'silent)
+          (with-file-modes #o600
+            (write-region (concat "machine lab login bot port https password restricted-gitlab-bot\n"
+                                  "machine lab-read login owner port https password restricted-gitlab-reader\n")
+                          nil gitlab-auth nil 'silent))
           (niwa-tools-register)
           (niwa-define-preset niwa-implement :description "Suggestion test" :tools ((:tool "Read")))
           (setq backend (gptel-make-openai "suggestion-test" :key "fixture"
@@ -381,7 +387,7 @@
                      (niwa-workspace-schedule-workspace project)
                      '(:id "s-111111" :name "Propose fixture" :preset niwa-implement
                        :policy (:model-provider "suggestion-test:suggestion-test-model" :permission-mode full-auto)
-                       :event (:ceiling "propose"))
+                       :event (:source "github" :ceiling "propose"))
                      "github:FrauH0lle/niwa.el/issues/9" "s-c05005" "Prepare a proposal" #'ignore)))
             (with-current-buffer assignment-run
               (let* ((run (niwa-workspace-schedule-active-run))
@@ -394,7 +400,17 @@
                 (should-not (plist-get source :source-pr))
                 (should (file-equal-p (plist-get source :checkout)
                                       (niwa-session-working-directory niwa--session)))
-                (should (file-readable-p (file-name-concat (plist-get source :checkout) "base.txt")))))))
+                (should (file-readable-p (file-name-concat (plist-get source :checkout) "base.txt")))
+                (should (file-readable-p gitlab-auth))
+                (should (string-search "Restricted read boundary"
+                                       (niwa-dispatcher-test--call "Read" (list :file_path gitlab-auth))))
+                (let ((result (niwa-execution-run-one-shot
+                               :session niwa--session :name "proposal credentials" :timeout 5
+                               :workdir (plist-get source :checkout)
+                               :command (list "sh" "-c" (concat "! test -r \"$1\" && "
+                                                                  "! env | grep -Eq 'restricted-gitlab-|Authorization: Basic'")
+                                              "test" gitlab-auth))))
+                  (should (equal 0 (plist-get result :exit-code))))))))
       (when (buffer-live-p buffer)
         (test-niwa-session-persistence--release-and-kill
          buffer (buffer-local-value 'niwa--session buffer)))

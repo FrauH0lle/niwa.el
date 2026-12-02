@@ -30,10 +30,13 @@ Each entry pairs an absolute workspace root with (INSTANCE . PROJECT-PATH)."
   :group 'niwa)
 
 
-(defun niwa-propose--credential (login owner)
-  "Read the host token for LOGIN, using the owner token format if OWNER."
-  (let* ((instance (niwa-forge-instance "github"))
-        (selector (and owner (plist-get instance :owner-credential)))
+(defun niwa-propose--credential (login owner &optional instance-name read-only)
+  "Read the host token for LOGIN on INSTANCE-NAME.
+Use OWNER or READ-ONLY to select the corresponding owner credential."
+  (let* ((instance-name (or instance-name "github"))
+        (instance (niwa-forge-instance instance-name))
+        (selector (plist-get instance (cond (read-only :read-credential) (owner :owner-credential))))
+        (kind (niwa-forge-instance-kind instance-name))
         (host (or (plist-get selector :host) (plist-get instance :auth-source-host)))
         (port (or (plist-get selector :port) "https"))
         (default-directory (expand-file-name "~/"))
@@ -53,7 +56,7 @@ Each entry pairs an absolute workspace root with (INSTANCE . PROJECT-PATH)."
                                                  :require '(:secret) :max 1)))
                  (secret (plist-get entry :secret))
                  (token (if (functionp secret) (funcall secret) secret)))
-            (and (niwa-forge-token-p niwa-forge-default-kind token owner) token)))
+            (and (niwa-forge-token-p kind token owner) token)))
       (error nil))))
 
 (defun niwa-propose--verify-broker (repository login name email)
@@ -78,32 +81,36 @@ Each entry pairs an absolute workspace root with (INSTANCE . PROJECT-PATH)."
           :author-name name :author-email email :committer-name agent
           :committer-email (niwa-forge-committer-email niwa-forge-default-kind id agent))))
 
-(defun niwa-propose-with-checked-account (repository function &optional allow-owner)
+(defun niwa-propose-with-checked-account (repository function &optional allow-owner instance-name)
   "Check REPOSITORY and call host FUNCTION with the success plist and token.
 The token is nil on a forge that uses the broker.
 Return a refusal plist without calling FUNCTION if any check fails.
 ALLOW-OWNER permits the Emacs route to use the owner account without a bot.
+INSTANCE-NAME defaults to the built-in GitHub instance.
 FUNCTION must not retain the token, include it in its result, or serialize it."
-  (let (token)
+  (let* ((instance-name (or instance-name "github"))
+         (niwa-forge-binding (niwa-forge-instance-binding instance-name))
+         (kind (niwa-forge-bound-kind))
+         token)
+    (when (eq kind 'gitlab) (require 'niwa-forge-gitlab))
     (let ((result
            (catch 'niwa-propose-refusal
-             (unless (and (niwa-forge-instance-binding "github")
-                          (niwa-forge-repository-p niwa-forge-default-kind repository))
+             (unless (and kind (niwa-forge-repository-p kind repository))
                (niwa-forge-refuse 'repository "No valid forge upstream was specified."
-                                     "Set the proposal upstream to OWNER/REPO."))
-             (let* ((instance (niwa-forge-instance "github"))
-                    (broker (niwa-propose-broker-p))
+                                     "Set a valid project path on a configured forge instance."))
+             (let* ((instance (niwa-forge-instance instance-name))
+                    (broker (and (eq kind 'github) (niwa-propose-broker-p)))
                     (bot (plist-get instance :agent-login))
                     (owner (and allow-owner (not broker) (not bot) t))
                     (login (if owner (plist-get (plist-get instance :owner-credential) :user) bot))
                    (name (default-value 'niwa-propose-author-name))
                    (email (default-value 'niwa-propose-author-email)))
-               (unless (niwa-forge-login-p niwa-forge-default-kind login)
+               (unless (niwa-forge-login-p kind login)
                  (if owner
                      (niwa-forge-refuse 'owner-account "The owner forge account is not configured."
-                                           "Set the owner's :owner-credential selector for github in niwa-forge-instances.")
+                                           "Set the owner's :owner-credential selector for this instance in niwa-forge-instances.")
                    (niwa-forge-refuse 'agent-login "The proposal bot account is not configured."
-                                         "Set :agent-login for github in niwa-forge-instances.")))
+                                         (format "Set :agent-login for %s in niwa-forge-instances." instance-name))))
                (unless (and (stringp name) (not (string-blank-p name))
                             (not (string-match-p "[<>[:cntrl:]]" name))
                             (stringp email)
@@ -112,19 +119,21 @@ FUNCTION must not retain the token, include it in its result, or serialize it."
                                        "Set niwa-propose-author-name and niwa-propose-author-email."))
                (if broker
                    (niwa-propose--verify-broker repository login (string-trim name) email)
-                 (setq token (niwa-propose--credential login owner))
+                 (setq token (if (eq kind 'github) (niwa-propose--credential login owner)
+                               (niwa-propose--credential login owner instance-name)))
                  (unless token
                    (niwa-forge-refuse (if owner 'owner-token 'agent-token)
                                          "No usable token was found for the forge account."
                                          "Add the account token to the configured auth-source entry on the host."))
-                 (niwa-forge-check-account niwa-forge-default-kind repository login token (string-trim name) email owner))))))
+                 (niwa-forge-check-account kind repository login token (string-trim name) email owner))))))
       (if (plist-get result :ok) (funcall function result token) result))))
 
-(defun niwa-propose-check (repository)
+(defun niwa-propose-check (repository &optional instance-name)
   "Check whether this host's bot can propose to forge REPOSITORY (OWNER/REPO).
 Return verified metadata with :ok t and :message, or :reason, :message and
-:fix on refusal.  Never return a credential.  Intended for background work."
-  (niwa-propose-with-checked-account repository (lambda (result _token) result)))
+:fix on refusal.  Never return a credential.  INSTANCE-NAME defaults to GitHub.
+Intended for background work."
+  (niwa-propose-with-checked-account repository (lambda (result _token) result) nil instance-name))
 
 (defun niwa-propose-workspace-repository (workspace-root)
   "Return the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
@@ -140,15 +149,14 @@ Return verified metadata with :ok t and :message, or :reason, :message and
 (defun niwa-propose-check-workspace (workspace-root)
   "Check the owner-configured proposal upstream for absolute WORKSPACE-ROOT."
   (if-let* ((target (niwa-propose-workspace-repository workspace-root)))
-      (if (equal (car target) "github") (niwa-propose-check (cdr target))
-        '(:reason unsupported-forge :message "GitLab proposals are not yet available."))
+      (niwa-propose-check (cdr target) (car target))
       (list :reason 'workspace-repository
             :message "This workspace has no configured proposal upstream."
             :fix "Set its (INSTANCE . PROJECT-PATH) in niwa-propose-workspace-repositories.")))
 
 (defun niwa-propose-git-environment (repository token)
   "Return a host Git child environment for REPOSITORY and TOKEN."
-  (niwa-forge-git-environment niwa-forge-default-kind repository token))
+  (niwa-forge-git-environment (niwa-forge-bound-kind) repository token))
 
 (provide 'niwa-propose-checks)
 ;;; niwa-propose-checks.el ends here

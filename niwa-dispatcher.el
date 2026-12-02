@@ -1033,6 +1033,14 @@ When EXPECTED-IDS is nil, consume all current unassigned entries."
              (format "forge-expiry:%s:%s:%s" instance id date)
              :action (list :host-only t :forge-expiry fact) :dedupe-text nil)))))))
 
+(defun niwa-dispatcher-report-forge-setup (binding id reason message)
+  "File a one-time owner-only setup MESSAGE for BINDING, account ID and REASON."
+  (when (equal binding (niwa-forge-instance-binding (car binding)))
+    (niwa-notice-store-add
+     (or niwa-dispatcher-inbox-directory (niwa-notice-store-directory)) 'notify message
+     (format "forge-setup:%s:%s:%s" (secure-hash 'sha256 (prin1-to-string binding)) id reason)
+     :action '(:host-only t) :dedupe-text nil)))
+
 (defun niwa-dispatcher-report-forge-expiry (binding role id date &optional status)
   "Report non-secret credential expiry facts for approved BINDING.
 ROLE identifies the credential slot; ID is a non-secret stable identity.

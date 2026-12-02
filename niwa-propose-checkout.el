@@ -12,6 +12,7 @@
 
 ;; `niwa-propose-publisher'
 (autoload 'niwa-propose-publication-unresolved-p "niwa-propose-publisher")
+(autoload 'niwa-propose-fetch-gitlab "niwa-propose-publisher")
 
 (defun niwa-propose-checkout--git (directory &rest args)
   "Run host Git with ARGS in DIRECTORY and return its stdout."
@@ -79,17 +80,22 @@ KEY is (assignment ROOT ID THREAD) or (session ROOT ID)."
       (error "Private checkout's Git alternates moved"))
     (list host target)))
 
-(defun niwa-propose-checkout-prepare (workspace thread session-id &optional assignment target-start)
+(defun niwa-propose-checkout-prepare (workspace thread session-id &optional assignment target-start binding)
   "Fetch THREAD into WORKSPACE and prepare a private checkout for SESSION-ID.
 With ASSIGNMENT, reuse the checkout for (ASSIGNMENT, THREAD), keeping its
 original :start for computing the agent's change.  :source-head is the
 freshly fetched head.  With TARGET-START, use the default branch after a
-verified source PR merge.  Return trusted metadata including :checkout."
-  (let* ((kind niwa-forge-default-kind)
+verified source change request merge.  BINDING identifies the approved forge.
+Return trusted metadata including :checkout."
+  (let* ((niwa-forge-binding (or binding niwa-forge-github-binding))
+         (_ (unless (equal niwa-forge-binding (niwa-forge-instance-binding (car niwa-forge-binding)))
+              (error "The approved forge instance changed")))
+         (kind (niwa-forge-bound-kind))
+         (_ (when (eq kind 'gitlab) (require 'niwa-forge-gitlab)))
          (parts (and (not (file-remote-p workspace)) (niwa-forge-thread-parts kind thread)))
          (repository (car parts))
          (source-pr (and (eq (nth 1 parts) 'change-request) (string-to-number (nth 2 parts))))
-         (_ (unless parts (error "Private checkout requires a local workspace and a GitHub thread")))
+         (_ (unless parts (error "Private checkout requires a local workspace and a configured forge thread")))
          (workspace (directory-file-name (file-truename workspace)))
          (directory (niwa-propose-checkout--directory workspace thread session-id assignment))
          (stage (concat directory ".stage"))
@@ -113,11 +119,28 @@ verified source PR merge.  Return trusted metadata including :checkout."
     (when (and source (not (and (niwa-propose-checkout--canonical-directory-p checkout)
                                (equal objects (plist-get source :objects)))))
       (error "Existing private checkout or its object store moved"))
-    (when source (niwa-propose-checkout-alternates source))
-    (niwa-propose-checkout--git
-     workspace "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance"
-     "--no-write-fetch-head" "--refmap=" (niwa-forge-git-url kind repository)
-     (format "+%s:%s/source" (niwa-forge-source-ref kind source-pr target-start) git-ref))
+    (when source
+      (unless (equal (or (plist-get source :binding) niwa-forge-github-binding) niwa-forge-binding)
+        (error "The existing private checkout belongs to another forge endpoint"))
+      (niwa-propose-checkout-alternates source))
+    (let ((ref (niwa-forge-source-ref kind source-pr target-start)))
+      (if (eq kind 'gitlab)
+          (let ((bare (make-temp-file "niwa-gitlab-checkout-" t)))
+            (unwind-protect
+                (progn
+                  (niwa-propose-checkout--git bare "init" "--bare" "--template=")
+                  (let ((result (catch 'niwa-propose-stopped
+                                  (niwa-propose-fetch-gitlab bare niwa-forge-binding repository ref))))
+                    (when (plistp result) (error "%s" (plist-get result :message))))
+                  (niwa-propose-checkout--git
+                   workspace "-c" "protocol.file.allow=always" "fetch" "--no-tags" "--no-recurse-submodules"
+                   "--no-auto-maintenance" "--no-write-fetch-head" "--refmap=" bare
+                   (concat "+refs/niwa/imported-gitlab:" git-ref "/source")))
+              (delete-directory bare t)))
+        (niwa-propose-checkout--git
+         workspace "fetch" "--no-tags" "--no-recurse-submodules" "--no-auto-maintenance"
+         "--no-write-fetch-head" "--refmap=" (niwa-forge-git-url kind repository)
+         (format "+%s:%s/source" ref git-ref))))
     (setq head (niwa-propose-checkout--git workspace "rev-parse" (concat git-ref "/source^{commit}")))
     (if source
         (progn
@@ -141,6 +164,7 @@ verified source PR merge.  Return trusted metadata including :checkout."
         (setq source (list :checkout checkout :objects objects :repository repository
                            :start head :start-ref start-ref :source-head head :source-pr source-pr
                            :thread thread :assignment assignment :session-id session-id
+                           :binding binding
                            :git-identity
                            (mapcar (lambda (path)
                                      (file-attribute-file-identifier

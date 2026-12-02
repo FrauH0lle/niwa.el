@@ -1239,7 +1239,11 @@ submit PROMPT.  Return the data buffer or signal on setup failure."
                          (niwa-dispatcher-validate-backend (default-value 'niwa-dispatcher-backend)))))
       (error "Event launch does not use the designated dispatcher backend"))
     (when (equal "propose" (plist-get event :ceiling))
-      (setq source (niwa-propose-checkout-prepare root thread session-id id)))
+      (let ((binding (niwa-workspace-schedule-event-binding schedule)))
+        (unless binding (error "The proposal assignment needs a verified forge binding"))
+        (setq source (if (equal binding niwa-forge-github-binding)
+                         (niwa-propose-checkout-prepare root thread session-id id)
+                       (niwa-propose-checkout-prepare root thread session-id id nil binding)))))
     (unwind-protect
         (progn
           (setq buffer (niwa-workspace-schedule--fresh-run

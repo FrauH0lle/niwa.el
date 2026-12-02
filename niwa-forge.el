@@ -29,6 +29,14 @@
   '("github" "github" "https://github.com")
   "Fixed instance name, kind and base URL of GitHub.com.")
 
+(defvar niwa-forge-binding niwa-forge-github-binding
+  "Verified destination of the current host proposal operation.")
+
+(defun niwa-forge-bound-kind ()
+  "Return the method kind for the current host proposal."
+  (pcase (cadr niwa-forge-binding)
+    ("github" 'github) ("gitlab" 'gitlab)))
+
 (defconst niwa-forge--github-instance
   '(:kind github :base-url "https://github.com" :auth-source-host "api.github.com"))
 
@@ -39,7 +47,9 @@ account options but not its endpoint.  For GitLab supply `:kind' gitlab and
 the HTTPS `:base-url', including any installation path.  Optional settings
 are `:ca-bundle', `:agent-login', `:auth-source-host', `:owner-credential'
 and `:read-credential'.  The last two are auth-source selector plists
-with `:user' and optional `:host' and `:port', not credentials."
+with `:user' and optional `:host' and `:port', not credentials.
+GitLab bots also need numeric `:agent-id'; `:agent-commit-email' explicitly
+selects the commit address for that account."
   :type '(alist :key-type string :value-type plist)
   :group 'niwa)
 
@@ -516,6 +526,19 @@ TOOL-RESULT preserves the HTTPS link recognition of saved tool results."
            (string-match-p
             "\\`https://github\\.com/[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+/pull/[1-9][0-9]*\\'" url)
            (not (string-match-p "/\\.\\.?/" url))))))
+
+(defun niwa-forge-gitlab-change-request-url-p (url)
+  "Return non-nil if URL is an MR URL on a configured GitLab instance."
+  (when (stringp url)
+    (let ((case-fold-search nil))
+      (seq-some
+       (lambda (entry)
+         (let* ((binding (niwa-forge-instance-binding (car entry)))
+                (prefix (concat (nth 2 binding) "/")))
+           (and (equal (cadr binding) "gitlab") (string-prefix-p prefix url)
+                (string-match "\\`\\(.+\\)/-/merge_requests/[1-9][0-9]*\\'" (substring url (length prefix)))
+                (niwa-forge-repository-p 'gitlab (match-string 1 (substring url (length prefix)))))))
+       (default-value 'niwa-forge-instances)))))
 
 (cl-defmethod niwa-forge-published-heading ((_kind (eql github)))
   "Return the heading for a published change request in the transcript."
