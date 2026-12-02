@@ -128,6 +128,38 @@
     (let ((review (niwa-propose-review (niwa-propose-build input))))
       (should (string-search "submodule" (plist-get review :blocked))))))
 
+(ert-deftest niwa-propose-review-names-the-update-and-the-closed-predecessor ()
+  (niwa-propose-publisher-test--with-forge
+    (should (eq 'empty (plist-get (niwa-propose-build input) :reason)))
+    (niwa-propose-publisher-test--commit checkout "First" "result" "first\n")
+    (should (eq 'published (plist-get (niwa-propose-publisher-test--publish (niwa-propose-build input)) :status)))
+    (niwa-propose-publisher-test--commit checkout "Second" "second" "second\n")
+    (let* ((update (niwa-propose-build input))
+           (body (plist-get (niwa-propose-review update) :body))
+           ;; The delta is the last diff section.
+           (delta (substring body (cl-search "Update delta since last publish" body :from-end t))))
+      (should (string-prefix-p "Update https://github.com/owner/project/pull/1\n" body))
+      (should (string-search "+second" delta))
+      (should-not (string-search "+first" delta))
+      (should (eq 'published (plist-get (niwa-propose-publisher-test--publish update) :status)))
+      ;; Close the PR at its published head.
+      (let* ((state (niwa-propose-publisher-test--state root))
+             (pr (aref (gethash "prs" state) 0)))
+        (puthash "state" "closed" pr)
+        (puthash "closed_at" "2026-12-01T10:00:00Z" pr)
+        (puthash "sha" (plist-get update :commit) (gethash "head" pr))
+        (niwa-propose-publisher-test--write-state root state)))
+    (niwa-propose-publisher-test--commit checkout "Third" "third" "third\n")
+    (let* ((successor (niwa-propose-build input))
+           (body (plist-get (niwa-propose-review successor) :body)))
+      (should (equal "niwa/s/abc-2" (plist-get successor :branch)))
+      (should (string-search "Closed predecessor: https://github.com/owner/project/pull/1 (not merged)" body))))
+  (niwa-propose-publisher-test--with-forge
+    (let ((unrelated (file-name-concat root "unrelated")))
+      (niwa-propose-publisher-test--git root "init" "-b" "main" unrelated)
+      (niwa-propose-publisher-test--commit unrelated "Unrelated" "other" "other\n")
+      (should (eq 'merge-base (plist-get (niwa-propose-build (plist-put input :checkout unrelated)) :reason))))))
+
 (ert-deftest niwa-propose-unpin-discards-only-an-unapproved-ref ()
   (niwa-propose-publisher-test--with-forge
     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\n")
