@@ -309,7 +309,7 @@
               (should (string-suffix-p "/merge_requests/1" (plist-get result :url))))
             (dolist (state '("closed" "merged"))
               (niwa-propose-publisher-test--write (file-name-concat root "mr-state") state)
-              (should (eq (if (equal state "closed") 'closed-pr 'merged-pr)
+              (should (eq (if (equal state "closed") 'closed-change-request 'merged-change-request)
                           (plist-get (niwa-propose-build input) :reason))))
             (niwa-propose-publisher-test--commit workspace "Successor" ".gitlab-ci.yml" "# successor CI\n")
             (let* ((proposal (niwa-propose-build input))

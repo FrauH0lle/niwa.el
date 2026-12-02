@@ -12,7 +12,7 @@
 
 ;; `niwa-propose-publisher'
 (autoload 'niwa-propose-publication-unresolved-p "niwa-propose-publisher")
-(autoload 'niwa-propose-fetch-gitlab "niwa-propose-publisher")
+(autoload 'niwa-propose-fetch-source-ref "niwa-propose-publisher")
 
 (defun niwa-propose-checkout--git (directory &rest args)
   "Run host Git with ARGS in DIRECTORY and return its stdout."
@@ -130,7 +130,7 @@ Return trusted metadata including :checkout."
                 (progn
                   (niwa-propose-checkout--git bare "init" "--bare" "--template=")
                   (let ((result (catch 'niwa-propose-stopped
-                                  (niwa-propose-fetch-gitlab bare niwa-forge-binding repository ref))))
+                                  (niwa-propose-fetch-source-ref bare niwa-forge-binding repository ref))))
                     (when (plistp result) (error "%s" (plist-get result :message))))
                   (niwa-propose-checkout--git
                    workspace "-c" "protocol.file.allow=always" "fetch" "--no-tags" "--no-recurse-submodules"

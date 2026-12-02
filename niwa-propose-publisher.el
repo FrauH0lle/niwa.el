@@ -105,7 +105,7 @@ IDENTITY contains the commit author and committer environment, if needed."
         (niwa-propose-publisher--git-child directory args repository token identity)
       (when niwa-forge-gitlab--git-ca (delete-file niwa-forge-gitlab--git-ca)))))
 
-(defun niwa-propose-fetch-gitlab (directory binding repository ref)
+(defun niwa-propose-fetch-source-ref (directory binding repository ref)
   "Fetch trusted REPOSITORY's REF into host-owned DIRECTORY using BINDING."
   (let* ((niwa-forge-binding (niwa-propose-publisher--binding binding))
          (name (car binding))
@@ -246,7 +246,7 @@ SOURCE is the PR number, or nil when there is no source PR."
 SOURCE is the source merge request IID when fetching its head."
   (let ((repository (plist-get metadata :repository)))
     (if (eq (niwa-forge-bound-kind) 'gitlab)
-        (unless (equal oid (niwa-propose-fetch-gitlab
+        (unless (equal oid (niwa-propose-fetch-source-ref
                             directory niwa-forge-binding repository
                             (if source (format "refs/merge-requests/%d/head" source)
                               (concat "refs/heads/" (plist-get metadata :default-branch)))))
@@ -510,7 +510,7 @@ Check the held assignment proposal's VERSION when starting its intent."
                                (> (plist-get input :entries-after)
                                   (float-time (date-to-time (plist-get pr :closed-at))))))))
         (niwa-forge-stop
-         (if (plist-get pr :merged) 'merged-pr 'closed-pr)
+         (if (plist-get pr :merged) 'merged-change-request 'closed-change-request)
          (format (if (equal tree (plist-get prior :tree)) "%s is closed; the proposed files are unchanged."
                    "%s is closed; successor proposals require new source entries.")
                  (niwa-forge-change-request-label (niwa-forge-bound-kind) (plist-get pr :number)))))
@@ -700,14 +700,14 @@ With CLOSED, wait for the forge to confirm source PR closure."
         (niwa-forge-stop 'stale "The reviewed closed predecessor changed; review again.")))))
 
 (defun niwa-propose-publisher--observe (proposal)
-  "Return PROPOSAL's observed (FORK-TIP . PR), without mutating GitHub."
+  "Return PROPOSAL's observed (FORK-TIP . PR), without mutating the forge."
   (niwa-propose-publisher--checked-proposal
    proposal
    (lambda (metadata token)
      (unless (cl-every (lambda (key) (equal (plist-get metadata key)
                                            (plist-get (plist-get proposal :metadata) key)))
                        '(:repository :repository-id :destination :account-id :account))
-       (niwa-forge-stop 'forge-changed "The recorded GitHub account or fork no longer matches."))
+       (niwa-forge-stop 'forge-changed "The recorded forge account or fork no longer matches."))
      (let ((branch (plist-get proposal :branch)))
        (when (plist-get metadata :fork-needed)
          (niwa-forge-stop 'fork-missing "The approved destination fork is missing."))
