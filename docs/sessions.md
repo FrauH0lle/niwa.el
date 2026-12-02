@@ -1319,7 +1319,11 @@ renewal or mutation for renewal and own-expiry reclaim, not a blocking timer.
 The heartbeat updates a private lease binding and verifies the final target head
 and clock before adoption. Its head is the newest valid, non-aborted
 generation, and an unreadable generation newer than that head leaves the lease
-unproved, as in admission. Changed job identity, lease binding, save path or root
+unproved, as in admission. Acquisition, renewal, the unsettled-mutation latch,
+abandoned-lease recovery, transfer release and artifact leases select their
+head the same way, so no path re-owns a lease past such a generation; they
+refuse until it is repaired. Read-only status and publication discovery still
+skip it. Changed job identity, lease binding, save path or root
 buffer, or cancelled renewal, fences later phases and prevents a stale callback
 from rebinding the live session or restarting its timer. An already-running
 program remains part of the mutation drain until its outcome arrives; ignoring a

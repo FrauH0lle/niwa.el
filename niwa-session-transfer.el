@@ -762,7 +762,7 @@ acceptance alone never changes the lease owner."
          (directory (and session-dir
                          (niwa-session-durability--lease-path session-dir)))
          (current (and directory
-                       (niwa-session-durability-lease-head directory)))
+                       (niwa-session-durability--strict-lease-head directory)))
          (now (and directory
                    (niwa-session-durability-target-time directory)))
          (release-generation

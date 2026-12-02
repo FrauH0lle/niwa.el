@@ -1220,9 +1220,11 @@ holder identity is recorded by an owner lease acquired before the call."
               (should (eq 'foreign
                           (niwa-session-durability-lease-state
                            session-dir)))
+              ;; It refuses by signalling: the phantom could be the holder.
               (should-not
-               (niwa-session-durability-lease-acquire
-                session-dir "*successor*")))))
+               (ignore-errors
+                 (niwa-session-durability-lease-acquire
+                  session-dir "*successor*"))))))
       (when (file-directory-p root)
         (delete-directory root t)))))
 

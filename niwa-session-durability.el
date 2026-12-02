@@ -652,6 +652,24 @@ two writers apart."
     (niwa-session-durability--resolve-lease-head
      directory paths (niwa-session-durability--read-records paths))))
 
+(defun niwa-session-durability--strict-lease-head (directory &optional names)
+  "Return DIRECTORY's lease winner for an ownership decision.
+NAMES is as for `niwa-session-durability-lease-head'.  Records are read
+strictly and the winner chosen by `niwa-session-durability--validated-head':
+an unreadable or invalid generation newer than it signals instead of being
+skipped, since it could be the holder.  A failure over a listing that has
+since changed is read once more: a successor may have pruned it."
+  (let ((paths (niwa-session-durability--generation-paths directory names)))
+    (condition-case err
+        (niwa-session-durability--validated-head
+         paths (niwa-session-durability--read-records paths t))
+      (error
+       (let ((fresh (niwa-session-durability--generation-paths directory)))
+         (when (equal fresh paths)
+           (signal (car err) (cdr err)))
+         (niwa-session-durability--validated-head
+          fresh (niwa-session-durability--read-records fresh t)))))))
+
 (defun niwa-session-durability--ensure-lease-directory (directory)
   "Ensure that lease generation DIRECTORY exists."
   (niwa-session-control-fs-physical-path directory)
@@ -1249,7 +1267,7 @@ Only an explicit user takeover command should pass FORCE."
          (now (let ((niwa-session-durability--observed-time
                      (plist-get observed :now)))
                 (niwa-session-durability-target-time directory)))
-         (existing (niwa-session-durability-lease-head
+         (existing (niwa-session-durability--strict-lease-head
                     directory
                     (niwa-session-durability--observed-names observed)))
          (lease
@@ -1273,7 +1291,7 @@ Only an explicit user takeover command should pass FORCE."
               (niwa-session-durability--write-generation directory record)
               (and (niwa-session-durability--same-generation-p
                     record
-                    (niwa-session-durability-lease-head directory))
+                    (niwa-session-durability--strict-lease-head directory))
                    record)))
            ((and (equal niwa-session-durability--client-id
                         (plist-get existing :client-id))
@@ -1363,7 +1381,7 @@ Only an explicit user takeover command should pass FORCE."
            (t
             (niwa-session-durability--claim-next
              directory existing buffer-name)))))
-    (let* ((current (niwa-session-durability-lease-head directory))
+    (let* ((current (niwa-session-durability--strict-lease-head directory))
            (current-now (niwa-session-durability-target-time directory))
            (owned
             (and lease
@@ -1672,7 +1690,7 @@ lease, including on nonlocal exit; never publish a new session head."
          (_ (niwa-session-durability--assert-no-pid-lock session-dir))
          (directory (niwa-session-durability--lease-path session-dir))
          (_ (niwa-session-durability--ensure-lease-directory directory))
-         (existing (niwa-session-durability-lease-head directory))
+         (existing (niwa-session-durability--strict-lease-head directory))
          (now (niwa-session-durability-target-time directory)))
     (when (and existing (not (niwa-session-durability-valid-lease-p existing)))
       (error "Invalid portable session lease: %s" directory))
@@ -1799,14 +1817,14 @@ asynchronous update reports; the latest authority is still bound to SESSION."
                              (plist-get observed :bytes)))
            ;; The bound generation is the head whenever no newer record was
            ;; allocated, which is the steady state; only a foreign claim costs
-           ;; the extra reads to derive the head.
+           ;; the extra reads to derive the head.  Those are strict and their
+           ;; failure propagates: an unreadable newer generation could be the
+           ;; holder, and nothing may be bound from it.
            (head
             (or (and assumed existing)
                 (niwa-session-durability--observed-head
                  existing (plist-get observed :names))
-                (condition-case nil
-                    (niwa-session-durability-lease-head directory)
-                  (error nil))))
+                (niwa-session-durability--strict-lease-head directory)))
            (decline (niwa-session-durability--update-decline
                      existing head now accepted-status
                      expected-publication-head-p expected-publication-head))
@@ -1826,7 +1844,7 @@ asynchronous update reports; the latest authority is still bound to SESSION."
                          ;; Retried below without reading anything.
                          ((and assumed (null verdict)) nil)
                          (decline (or head existing))
-                         (t (niwa-session-durability-lease-head
+                         (t (niwa-session-durability--strict-lease-head
                              directory)))))
       (cond
        ;; An assumed precondition that no longer holds is not a lost lease:
@@ -1899,7 +1917,7 @@ Return non-nil only when the current owned lease generation commits VALUE."
            (head
             (or (niwa-session-durability--observed-head
                  existing (plist-get observed :names))
-                (niwa-session-durability-lease-head
+                (niwa-session-durability--strict-lease-head
                  directory
                  (niwa-session-durability--observed-names observed)))))
       (if (niwa-session-durability--update-decline
@@ -1923,7 +1941,7 @@ Return non-nil only when the current owned lease generation commits VALUE."
                  (niwa-session-durability-record-bytes successor))
                 t)
             (niwa-session-durability--bind-latest
-             session (niwa-session-durability-lease-head directory)
+             session (niwa-session-durability--strict-lease-head directory)
              directory now)
             nil)))))
 
@@ -2269,9 +2287,12 @@ bytes so the next renewal observes the target instead of assuming."
                          generation))
              ;; A newer generation appeared.  An aborted claim leaves this
              ;; client the head; anything else is decided by the next
-             ;; renewal, which observes instead of assuming.
-             (let ((head (niwa-session-durability-lease-head
-                          directory (plist-get listing :value))))
+             ;; renewal, which observes instead of assuming.  A head that
+             ;; cannot be proved is not this client's either.
+             (let ((head (condition-case nil
+                             (niwa-session-durability--strict-lease-head
+                              directory (plist-get listing :value))
+                           (error nil))))
                (unless (niwa-session-durability--same-generation-p
                         head lease)
                  (niwa-session-durability--bind-lease

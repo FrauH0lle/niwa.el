@@ -333,6 +333,68 @@ filesystem.  Subsequent phases retain the ordinary carrier."
     (should-not (eq 'owned (plist-get (niwa-session-lease session) :state)))
     (should-not (niwa-session-durability-lease-owned-p session))))
 
+(defun test-niwa-heartbeat--unreadable-newer (session root)
+  "Write an unparsable generation just above SESSION's lease in ROOT."
+  (write-region "(:generation" nil
+                (niwa-session-durability-record-generation-path
+                 (niwa-session-durability--lease-path root)
+                 (1+ (plist-get (niwa-session-lease session) :generation)))
+                nil 'silent))
+
+(defun test-niwa-heartbeat--lose-to-unreadable (session root tick)
+  "Leave SESSION `lost' after TICK meets an unreadable successor in ROOT."
+  (test-niwa-heartbeat--unreadable-newer session root)
+  (cl-letf (((symbol-function 'display-warning) #'ignore))
+    (funcall tick session)
+    (test-niwa-heartbeat--await session))
+  (should (eq 'lost (plist-get (niwa-session-lease session) :state))))
+
+(niwa-deftest niwa-session-durability--strict-lease-head ()
+  ,test
+  (test)
+  :doc "r7 #1 acquisition after the heartbeat lost cannot re-own past it"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--lose-to-unreadable session root tick)
+    (should-error (niwa-session-durability-lease-acquire root "*heartbeat*" session))
+    (should-not (niwa-session-durability-lease-owned-p session)))
+  :doc "r7 #1 renewal after the heartbeat lost cannot reclaim past it"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--lose-to-unreadable session root tick)
+    (cl-letf (((symbol-function 'display-warning) #'ignore))
+      (should-not (ignore-errors (niwa-session-durability-lease-renew session))))
+    (should-not (niwa-session-durability-lease-owned-p session)))
+  :doc "r7 #1 an owned lease's renewal does not commit beside it"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--unreadable-newer session root)
+    (niwa-session-durability--bind-lease
+     session (niwa-session-durability--strip-assumption (niwa-session-lease session))
+     'owned)
+    (cl-letf (((symbol-function 'display-warning) #'ignore))
+      (should-not (ignore-errors (niwa-session-durability-lease-renew session))))
+    (should-not (niwa-session-durability-lease-owned-p session)))
+  :doc "r7 #1 the unsettled-mutation latch does not commit beside it"
+  (test-niwa-heartbeat--with-session
+    (niwa-session-durability--cancel-renewal session)
+    (test-niwa-heartbeat--unreadable-newer session root)
+    (should-error (niwa-session-durability-set-unsettled-mutation session t))
+    (should-not (niwa-session-durability-unsettled-mutation-p session)))
+  :doc "r7 #1 ordinary admission after the heartbeat lost refuses"
+  (test-niwa-heartbeat--with-session
+    (require 'niwa-session-artifacts)
+    (test-niwa-heartbeat--lose-to-unreadable session root tick)
+    (should-error
+     (cl-letf (((symbol-function 'display-warning) #'ignore))
+       (niwa-session-durability-with-transaction
+         (niwa-session-artifacts-assert-mutation-authority session)))))
+  :doc "a stale listing whose generation vanished is read once more"
+  (test-niwa-heartbeat--with-session
+    (let ((directory (niwa-session-durability--lease-path root)))
+      (should (equal (niwa-session-durability-lease-head directory)
+                     (niwa-session-durability--strict-lease-head
+                      directory
+                      (cons (format "%020d.eld" 99)
+                            (directory-files directory nil "\\.eld\\'"))))))))
+
 (niwa-deftest niwa-session-durability-capture-context/heartbeat ()
   ,test
   (test)

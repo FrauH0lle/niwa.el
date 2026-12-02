@@ -69,7 +69,7 @@
                                    (with-temp-file path (insert "(:corrupted t)")))
                                   ('redirected (make-symbolic-link root path t))))))))
                        ((symbol-function 'niwa-session-durability--read-records)
-                        (lambda (paths)
+                        (lambda (paths &optional strict)
                           (when (and in-discovery paths
                                      (string-match-p "/\\.lease/" (car paths)))
                             (cl-incf lease-reads)
@@ -77,7 +77,7 @@
                               ;; The one refreshed set also disappears.  This
                               ;; must report instability, not retry forever.
                               (successor)))
-                          (funcall read-records paths))))
+                          (funcall read-records paths strict))))
                     (setq in-discovery t)
                     (let* ((directory (niwa-session-save-path session))
                            (result

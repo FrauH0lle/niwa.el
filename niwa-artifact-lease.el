@@ -169,7 +169,7 @@ stopped renewing, such as a suspended laptop, is taken over."
              (now (let ((niwa-session-durability--observed-time
                          (plist-get observed :now)))
                     (niwa-artifact-lease--now directory)))
-             (head (niwa-session-durability-lease-head
+             (head (niwa-session-durability--strict-lease-head
                     directory (niwa-session-durability--observed-names observed)))
              (claim (lambda () (niwa-artifact-lease--claim directory head id now)))
              (record
