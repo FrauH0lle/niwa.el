@@ -76,20 +76,22 @@ keywords before BODY are `:rules' and `:mode', evaluated for the session."
 
 (defmacro niwa-pq-test--with-view-here (view &rest body)
   "Run BODY with a live view, bound to VIEW, for the current buffer.
-For a test that owns its data buffer and session and needs the real card the
-queue renders there.  The view is killed afterwards."
+Reuse the buffer's existing view so its lifecycle stays intact.
+Only a view created by this fixture is killed afterwards."
   (declare (indent 1) (debug t))
-  `(let ((,view (generate-new-buffer " *pq-test-view*")))
+  `(let* ((pq--new-view (unless (buffer-live-p niwa--view-buffer)
+                         (generate-new-buffer " *pq-test-view*")))
+          (,view (or pq--new-view niwa--view-buffer)))
      (unwind-protect
          (progn
-           (niwa-view--setup ,view (current-buffer))
+           (when pq--new-view (niwa-view--setup pq--new-view (current-buffer)))
            (cl-letf (((symbol-function 'niwa-recovery-save) #'ignore)
                      ((symbol-function 'niwa-view--position-screen-y)
                       (if noninteractive
                           #'niwa-view-test--position-screen-y
                         (symbol-function 'niwa-view--position-screen-y))))
              ,@body))
-       (when (buffer-live-p ,view) (kill-buffer ,view)))))
+       (when (buffer-live-p pq--new-view) (kill-buffer pq--new-view)))))
 
 (defmacro niwa-pq-test--with-session-view (session view &rest body)
   "Run BODY in a data buffer for SESSION with a live view bound to VIEW.
