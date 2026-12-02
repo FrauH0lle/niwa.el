@@ -45,6 +45,9 @@
                   "niwa-view-disclosure" (line-count))
 (declare-function niwa-view-disclosure-mailbox-line-count
                   "niwa-view-disclosure" (start end))
+(autoload 'niwa-view-disclosure-collapse-mailbox-body "niwa-view-disclosure")
+(autoload 'niwa-view-disclosure-mailbox-hint "niwa-view-disclosure")
+(autoload 'niwa-view-disclosure-mailbox-line-count "niwa-view-disclosure")
 
 ;; `niwa-view-render'
 (declare-function niwa-view--debug-log "niwa-view-render" (event &rest data))
