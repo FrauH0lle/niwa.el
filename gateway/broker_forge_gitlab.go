@@ -143,6 +143,7 @@ type gitlabProject struct {
 	Path          string  `json:"path_with_namespace"`
 	DefaultBranch string  `json:"default_branch"`
 	Archived      *bool   `json:"archived"`
+	ForkingAccess string  `json:"forking_access_level"`
 	CIPath        *string `json:"ci_config_path"`
 	ForkedFrom    *struct {
 		ID int64 `json:"id"`
@@ -191,6 +192,7 @@ func (g *gitlabForge) check(ctx context.Context, repo string, p forgeRepository)
 		IsAdmin     *bool  `json:"is_admin"`
 		Email       string `json:"email"`
 		CommitEmail string `json:"commit_email"`
+		CanCreate   *bool  `json:"can_create_project"`
 	}
 	switch status, _ := g.get(ctx, "/user", &user); {
 	case status == 401 || status == 403:
@@ -266,14 +268,18 @@ func (g *gitlabForge) check(ctx context.Context, repo string, p forgeRepository)
 		return refuse("branch-protection")
 	}
 	fork, status := g.project(ctx, p.Fork)
+	// A missing fork is created by the first approved publication; can_create_project includes quota.
+	needed := status == 404
 	switch {
-	case status == 404:
-		return refuse("fork-missing")
+	case needed && (up.ForkingAccess != "enabled" || !isTrue(user.CanCreate)):
+		return refuse("fork-policy")
+	case needed:
 	case status != 200:
 		return refuse("fork-evidence")
 	case fork.ForkedFrom == nil || fork.ForkedFrom.ID != up.ID:
 		return refuse("fork-parent")
-	case up.DefaultBranch != p.Base:
+	}
+	if up.DefaultBranch != p.Base {
 		return refuse("base-mismatch")
 	}
 	var ci, version any
@@ -290,10 +296,15 @@ func (g *gitlabForge) check(ctx context.Context, repo string, p forgeRepository)
 		!strings.ContainsFunc(v.Version, func(c rune) bool { return c < ' ' || c == 127 }) {
 		version = v.Version
 	}
-	for key, value := range map[string]any{"ok": true, "repository": up.Path, "repository_id": up.ID, "fork": fork.Path,
-		"fork_id": fork.ID, "default_branch": up.DefaultBranch, "agent_login": user.Username, "agent_id": user.ID,
+	for key, value := range map[string]any{"ok": true, "repository": up.Path, "repository_id": up.ID,
+		"default_branch": up.DefaultBranch, "agent_login": user.Username, "agent_id": user.ID,
 		"ci_config_path": ci, "version": version} {
 		facts[key] = value
+	}
+	if needed {
+		facts["fork"], facts["fork_needed"] = p.Fork, true
+	} else {
+		facts["fork"], facts["fork_id"] = fork.Path, fork.ID
 	}
 	return facts
 }
@@ -399,6 +410,9 @@ func (g *gitlabForge) readPR(ctx context.Context, repo string, number int64) (*f
 func (g *gitlabForge) branchPR(ctx context.Context, repo, fork, branch string) (*forgePR, bool) {
 	up, upStatus := g.project(ctx, repo)
 	source, sourceStatus := g.project(ctx, fork)
+	if upStatus == 200 && sourceStatus == 404 {
+		return nil, true // no merge request can come from a fork that does not exist yet
+	}
 	if upStatus != 200 || sourceStatus != 200 {
 		return nil, false
 	}

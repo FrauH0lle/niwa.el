@@ -242,9 +242,13 @@ func (g *githubForge) check(ctx context.Context, repo string, p forgeRepository)
 		return refuse("token-scope")
 	}
 	var fork githubRepo
-	switch status := g.readRepo(ctx, p.Fork, &fork); {
-	case status == 404:
-		return refuse("fork-missing")
+	status := g.readRepo(ctx, p.Fork, &fork)
+	// A missing fork is created by the first approved publication.
+	needed := status == 404
+	switch {
+	case needed && isFalse(up.AllowForking):
+		return refuse("fork-policy")
+	case needed:
 	case status != 200 || !strings.EqualFold(fork.FullName, p.Fork) || !isTrue(fork.Fork) ||
 		fork.Owner.ID != user.ID || !strings.EqualFold(fork.Owner.Login, user.Login):
 		return refuse("agent-fork")
@@ -252,11 +256,16 @@ func (g *githubForge) check(ctx context.Context, repo string, p forgeRepository)
 		return refuse("fork-parent")
 	case fork.Permissions == nil || !isTrue(fork.Permissions.Push):
 		return refuse("fork-permissions")
-	case up.DefaultBranch != p.Base:
+	}
+	if up.DefaultBranch != p.Base {
 		return refuse("base-mismatch")
 	}
-	return map[string]any{"ok": true, "repository": up.FullName, "fork": fork.FullName,
+	facts := map[string]any{"ok": true, "repository": up.FullName, "fork": fork.FullName,
 		"default_branch": up.DefaultBranch, "agent_login": user.Login, "agent_id": user.ID}
+	if needed {
+		facts["fork"], facts["fork_needed"] = p.Fork, true
+	}
+	return facts
 }
 
 func mergePath(o forgeOperation) string {

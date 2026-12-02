@@ -79,10 +79,12 @@ Use OWNER or READ-ONLY to select the corresponding owner credential."
                'wrong-token-owner 'broker-unavailable))
        "The proposal gateway did not verify the configured agent and repository."
        "Check the isolated gateway's GitHub credential, repository policy and health."))
-    (list :ok t :message "Propose available" :repository (or (gethash "repository" data) repository)
-          :destination fork :default-branch base :account agent :account-id id
-          :author-name name :author-email email :committer-name agent
-          :committer-email (niwa-forge-committer-email niwa-forge-default-kind id agent))))
+    (append
+     (list :ok t :message "Propose available" :repository (or (gethash "repository" data) repository)
+           :destination fork :default-branch base :account agent :account-id id
+           :author-name name :author-email email :committer-name agent
+           :committer-email (niwa-forge-committer-email niwa-forge-default-kind id agent))
+     (when (eq t (gethash "fork_needed" data)) (list :fork-needed t)))))
 
 (defun niwa-propose-with-checked-account (repository function &optional allow-owner instance-name)
   "Check REPOSITORY and call host FUNCTION with the success plist and token.

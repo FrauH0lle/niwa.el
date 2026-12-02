@@ -266,8 +266,8 @@ OWNER permits the explicitly requested owner publication route."
                           "Remove higher or custom access, including inherited memberships, and restore the membership read.")
     (branch-protection "GitLab did not prove the default branch is protected against bot pushes."
                        "Protect the default branch and remove the bot and its groups from branch rules.")
-    (fork-missing "The bot's fork does not exist; the gateway does not create forks."
-                  "Create the fork in the bot's namespace, then check again.")
+    (fork-policy "GitLab did not confirm the bot can create the fork."
+                 "Enable forking and allow the bot to create a project within its namespace quota.")
     (fork-parent "The same-name GitLab project is not a verified fork of the upstream."
                  "Rename the conflicting project or provision the correct fork in the bot namespace.")
     (fork-evidence "GitLab did not verify the bot's destination."
@@ -288,6 +288,7 @@ facts the gateway's bot token reports."
          (account (funcall field "agent_login"))
          (path (funcall field "repository"))
          (fork (funcall field "fork"))
+         (fork-needed (eq t (funcall field "fork_needed")))
          (base (funcall field "default_branch"))
          (ci (funcall field "ci_config_path"))
          (committer (or (plist-get instance :agent-commit-email) (funcall field "commit_email"))))
@@ -308,7 +309,7 @@ facts the gateway's bot token reports."
                  (niwa-forge-login-p 'gitlab account) (niwa-forge-same-name-p 'gitlab login account)
                  (niwa-forge-gitlab--id-p (funcall field "repository_id"))
                  (niwa-forge-repository-p 'gitlab path) (niwa-forge-same-name-p 'gitlab path repository)
-                 (niwa-forge-gitlab--id-p (funcall field "fork_id"))
+                 (or fork-needed (niwa-forge-gitlab--id-p (funcall field "fork_id")))
                  (niwa-forge-same-name-p 'gitlab fork (concat account "/" (file-name-nondirectory path)))
                  (stringp base) (not (string-blank-p base)))
       (niwa-forge-refuse 'identity-evidence "The proposal gateway's bot does not match the configured GitLab account."
@@ -318,7 +319,7 @@ facts the gateway's bot token reports."
       (niwa-forge-gitlab--setup 'committer-email id "The bot has no safe GitLab commit email."
                                "In the bot's GitLab profile, select the private commit email (the ID-username noreply address), or set :agent-commit-email for this account in niwa-forge-instances."))
     (list :ok t :message "Propose available" :repository path :repository-id (funcall field "repository_id")
-          :destination fork :destination-id (funcall field "fork_id") :fork-needed nil
+          :destination fork :destination-id (unless fork-needed (funcall field "fork_id")) :fork-needed fork-needed
           :binding niwa-forge-binding :default-branch base :account account :account-id id
           :owner-p nil :author-name name :author-email email
           :committer-name account :committer-email committer :ci-path (and (stringp ci) ci))))

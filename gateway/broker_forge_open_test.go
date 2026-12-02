@@ -308,7 +308,6 @@ func TestForgeCheckRefusals(t *testing.T) {
 			setIf(p == "/repos/owner/project", v, "pull_request_creation_policy", "collaborators_only")
 		},
 		"fork-policy":      func(p string, v map[string]any) { delIf(p == "/repos/owner/project", v, "private") },
-		"fork-missing":     func(p string, v map[string]any) { setIf(p == "/repos/agent/project", v, "status", 404) },
 		"agent-fork":       func(p string, v map[string]any) { setIf(p == "/repos/agent/project", v, "fork", false) },
 		"fork-parent":      func(p string, v map[string]any) { setIf(p == "/repos/agent/project", v, "parent", nil) },
 		"fork-permissions": func(p string, v map[string]any) { setIf(p == "/repos/agent/project", v, "permissions", nil) },
@@ -319,6 +318,23 @@ func TestForgeCheckRefusals(t *testing.T) {
 		if want := `{"ok":false,"reason":"` + reason + `"}`; status != 200 || strings.TrimSpace(string(data)) != want {
 			t.Errorf("%s: HTTP %d %s", reason, status, data)
 		}
+	}
+}
+
+func TestForgeCheckReportsAMissingForkForCreation(t *testing.T) {
+	check := func(forking any) string {
+		forge := startReadBroker(t, func(p string, v map[string]any) {
+			setIf(p == "/repos/agent/project", v, "status", 404)
+			setIf(p == "/repos/owner/project", v, "allow_forking", forking)
+		})
+		_, data := forgeTestRequest(t, forge, forgeReadRoute, "", []byte(`{"schema":1,"kind":"check","repository":"owner/project"}`))
+		return strings.TrimSpace(string(data))
+	}
+	if got := check(true); got != `{"agent_id":123,"agent_login":"Agent","default_branch":"main","fork":"agent/project","fork_needed":true,"ok":true,"repository":"owner/project"}` {
+		t.Errorf("forkable upstream: %s", got)
+	}
+	if got := check(false); got != `{"ok":false,"reason":"fork-policy"}` {
+		t.Errorf("unforkable upstream: %s", got)
 	}
 }
 

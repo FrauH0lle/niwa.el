@@ -262,6 +262,28 @@
         (when (process-live-p broker) (delete-process broker))
         (kill-buffer (process-buffer broker))))))
 
+(ert-deftest niwa-propose-publisher-broker-creates-the-bot-fork-on-first-publish ()
+  (skip-unless (and (executable-find "go") (executable-find "curl")))
+  (niwa-propose-publisher-test--with-forge
+    (let ((broker (niwa-propose-publisher-test--start-broker root endpoint))
+          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+          (niwa-propose-broker-forges '("github.com")))
+      (unwind-protect
+          (progn
+            (niwa-propose-publisher-test--write state "{\"fork_missing\":true}")
+            (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+            (let* ((proposal (niwa-propose-build input))
+                   (result (niwa-propose-publisher-test--publish proposal)))
+              (should (plist-get (plist-get proposal :metadata) :fork-needed))
+              (should (eq 'published (plist-get result :status)))
+              (should (equal "agent/project" (plist-get result :fork)))
+              (should (equal (plist-get proposal :commit)
+                             (niwa-propose-publisher-test--git fork "rev-parse" "refs/heads/niwa/s/abc")))
+              (should (equal "POST /repos/owner/project/forks\nPOST /repos/owner/project/pulls\n"
+                             (niwa-propose-publisher-test--read (file-name-concat root "writes"))))))
+        (when (process-live-p broker) (delete-process broker))
+        (kill-buffer (process-buffer broker))))))
+
 (ert-deftest niwa-propose-publisher-broker-rechecks-anchors-after-sent ()
   (skip-unless (and (executable-find "go") (executable-find "curl")))
   (niwa-propose-publisher-test--with-forge

@@ -536,7 +536,9 @@ loopback HTTP origin. See [the cutover procedure](../docs/propose-checks.md#cut-
 
 `POST /v1/forge/read` takes `schema: 1`, `repository`, and a `kind` on the
 host-only socket. `check` returns bounded readiness facts (identity, public
-repository permissions, fork parent and access, and configured base). `ref`
+repository permissions, fork parent and access, and configured base). A
+missing fork on an upstream that allows forking is ready with
+`fork_needed: true`. `ref`
 takes a `side` (`upstream` or `fork`) and `branch`; `pull_request` takes a
 positive `number`; `branch_pull_request` takes a configured proposal `branch`.
 These are read-only and use static repository policy, not write grants.
@@ -551,6 +553,10 @@ both must match. Static repository keys are lowercase. Branch patterns use Go
 and base plus the approved title and body; it never grants maintainers write
 access to the fork. `pr_update` only PATCHes title and body on the open PR
 matching the configured agent, fork, base and reviewed head.
+`fork` names the configured fork and creates it in the bot's namespace from
+the upstream; any policy that permits `push` permits it. Its grant must name
+the approved branch and head, and it is `done` once the fork exists with the
+upstream as its parent.
 
 An [operation](testdata/contract/forge-operation-v1.json) has a retry-stable,
 repository-scoped ID bound to its content. Keep `forge-*.json` in `state_dir`
@@ -602,7 +608,8 @@ source; the broker takes the base URL and CA bundle from that source:
 The token is the bot's personal access token with `api` (no `sudo` or
 `admin_mode`). It must differ from the source's polling token and from
 every other broker credential. The fork is the bot's same-name project, and
-it must already exist: the broker does not create forks. The heartbeat lists
+the broker creates it on the first approved publication if it is missing,
+forking is enabled and the bot may create a project. The heartbeat lists
 instances that have a propose credential in `broker.routes.forge.instances`.
 
 Grants, operations, reads and receipts for a GitLab instance carry its name

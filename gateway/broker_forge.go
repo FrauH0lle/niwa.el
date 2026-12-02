@@ -91,6 +91,9 @@ type forgeProposer interface {
 	// openPR and updatePR report whether the write is known not to have landed.
 	openPR(ctx context.Context, o forgeOperation) bool
 	updatePR(ctx context.Context, o forgeOperation) bool
+	// createFork reports whether fork creation is known not to have landed; forkState observes it.
+	createFork(ctx context.Context, o forgeOperation) bool
+	forkState(ctx context.Context, repo string, p forgeRepository) string
 }
 
 // forgeAdapter adds the apply and operate writes to the propose operations.
@@ -348,6 +351,8 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		keys = append(keys, "fork", "base", "approved")
 	case forgePush:
 		keys, texts = append(keys, "fork", "lease"), nil
+	case forgeFork:
+		keys, texts = append(keys, "fork"), nil
 	case "merge":
 		keys, texts = append(keys, "pull_request", "base", "method", "author"), nil
 	case forgeDispatch:
@@ -409,6 +414,8 @@ func (o forgeOperation) valid() bool {
 		return o.validRepo(o.Fork) && validForgeBase(o.Base) && o.Approved.valid()
 	case forgePush:
 		return o.validRepo(o.Fork) && forgeHead.MatchString(o.Lease) && o.Head != gitZero && o.Head != o.Lease
+	case forgeFork:
+		return o.validRepo(o.Fork) && o.Head != gitZero
 	default:
 		return false
 	}
@@ -436,7 +443,7 @@ func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 	s, ok := f.grantScope(nonce)
 	// The grant names the destination Emacs verified; a reconfigured instance cannot take the write.
 	if !ok || s.Instance != o.Instance || s.Destination != f.destination(o.Instance) || (o.Kind == forgePush && s.Lease != o.Lease) ||
-		((o.Kind == forgePush || o.Kind == forgeOpen) && (s.Branch != o.Branch || s.Head != o.Head)) {
+		((o.Kind == forgePush || o.Kind == forgeOpen || o.Kind == forgeFork) && (s.Branch != o.Branch || s.Head != o.Head)) {
 		return false
 	}
 	if o.Kind == forgeDispatch {
@@ -450,7 +457,8 @@ func (f *forgeBroker) allows(nonce string, o forgeOperation) bool {
 func (f *forgeBroker) permits(o forgeOperation) bool {
 	_, p, ok := f.proposer(o.Instance, o.Repository)
 	return ok && (o.Kind == forgeKind || p.Fork == o.Fork) && (o.Kind != forgeOpen || p.Base == o.Base) &&
-		slices.Contains(p.Operations, o.Kind) && p.branchAllowed(o.Branch)
+		(slices.Contains(p.Operations, o.Kind) || (o.Kind == forgeFork && slices.Contains(p.Operations, forgePush))) &&
+		p.branchAllowed(o.Branch)
 }
 
 func (p forgeRepository) branchAllowed(branch string) bool {
@@ -485,7 +493,7 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var o forgeOperation
-	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || (o.Kind != forgeKind && o.Kind != forgeOpen) || !o.valid() {
+	if readBoundedJSON(r.Body, forgeLimit, &o) != nil || (o.Kind != forgeKind && o.Kind != forgeOpen && o.Kind != forgeFork) || !o.valid() {
 		modelError(w, 400, "invalid_request_error", "invalid forge operation")
 		return
 	}
@@ -512,6 +520,9 @@ func (f *forgeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send = a.updatePR
 		if o.Kind == forgeOpen {
 			send = a.openPR
+		}
+		if o.Kind == forgeFork {
+			send = a.createFork
 		}
 	}
 	receipt, refusal := f.perform(r.Context(), nonce, o, content, send)
@@ -590,6 +601,9 @@ func (f *forgeBroker) observe(ctx context.Context, o forgeOperation) string {
 	}
 	if o.Kind == forgeOpen {
 		return f.observeOpen(ctx, a, o)
+	}
+	if o.Kind == forgeFork {
+		return f.observeFork(ctx, a, o)
 	}
 	pr, status := a.readPR(ctx, o.Repository, o.PullRequest)
 	if status != 200 || !f.openAt(*pr, o) {

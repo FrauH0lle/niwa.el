@@ -806,13 +806,15 @@ Return nil after success, or a definite rejection message."
      (list :repository (plist-get metadata :repository)
            :thread (or (nth 3 key) (concat "session:" (plist-get proposal :branch)))
            :branch (plist-get proposal :branch) :head (plist-get proposal :commit))
-     (if (eq step 'push)
-         (list :fork (plist-get metadata :destination) :lease (or (plist-get proposal :expected-tip) (make-string 40 ?0)))
-       (append (list :approved (list :title (plist-get proposal :title) :body (plist-get proposal :body)))
+     (pcase step
+       ('fork (list :fork (plist-get metadata :destination)))
+       ('push (list :fork (plist-get metadata :destination)
+                    :lease (or (plist-get proposal :expected-tip) (make-string 40 ?0))))
+       (_ (append (list :approved (list :title (plist-get proposal :title) :body (plist-get proposal :body)))
                (if (eq step 'pr_open)
                    (list :fork (plist-get metadata :destination) :base (plist-get metadata :default-branch))
                  (list :pull_request (plist-get prior :number)
-                       :previous (list :title (plist-get prior :title) :body (plist-get prior :body)))))))))
+                       :previous (list :title (plist-get prior :title) :body (plist-get prior :body))))))))))
 
 (defun niwa-propose-publisher--broker-push (proposal socket nonce id)
   "Push PROPOSAL to SOCKET with NONCE and operation ID over Git HTTP."
@@ -830,12 +832,14 @@ Return nil after success, or a definite rejection message."
 (defun niwa-propose-publisher--broker-ready (proposal step)
   "Verify PROPOSAL's anchors and the intended starting state for STEP."
   (niwa-propose-publisher--fresh proposal)
-  (pcase-let ((`(,tip . ,pr) (niwa-propose-publisher--observe proposal)))
-    (unless (if (eq step 'push)
-                (and (equal tip (plist-get proposal :expected-tip)) (equal pr (plist-get proposal :expected-change-request)))
-              (and (equal tip (plist-get proposal :commit))
-                   (equal pr (niwa-propose-publisher--expected-pr proposal))))
-      (niwa-forge-stop 'foreign-effect "The fork branch or PR changed; nothing was overwritten."))))
+  ;; The gateway observes the fork itself before creating it.
+  (unless (eq step 'fork)
+    (pcase-let ((`(,tip . ,pr) (niwa-propose-publisher--observe proposal)))
+      (unless (if (eq step 'push)
+                  (and (equal tip (plist-get proposal :expected-tip)) (equal pr (plist-get proposal :expected-change-request)))
+                (and (equal tip (plist-get proposal :commit))
+                     (equal pr (niwa-propose-publisher--expected-pr proposal))))
+        (niwa-forge-stop 'foreign-effect "The fork branch or PR changed; nothing was overwritten.")))))
 
 (defun niwa-propose-publisher--broker-progress (proposal journal authorize retry)
   "Advance PROPOSAL in JOURNAL with AUTHORIZE and explicit RETRY after rejection."
@@ -887,11 +891,13 @@ Return nil after success, or a definite rejection message."
                                 (cons action (remove action (plist-get journal :outside-actions))))))
           (pcase outcome
             ("done"
-             (if (eq step 'push)
+             (if (memq step '(fork push))
                  (let ((pr (plist-get proposal :expected-change-request)))
                    (setq next (plist-put next :pending
-                                         (list :proposal proposal :backend 'broker :step (if pr 'pr_update 'pr_open)
-                                               :phase 'intent :observed-push (plist-get proposal :commit))))
+                                         (if (eq step 'fork)
+                                             (list :proposal proposal :backend 'broker :step 'push :phase 'intent)
+                                           (list :proposal proposal :backend 'broker :step (if pr 'pr_update 'pr_open)
+                                                 :phase 'intent :observed-push (plist-get proposal :commit)))))
                    (niwa-propose-publisher--broker-progress
                     proposal (niwa-propose-publisher--save key journal next) authorize retry))
                (pcase-let ((`(,tip . ,pr) (niwa-propose-publisher--observe proposal)))

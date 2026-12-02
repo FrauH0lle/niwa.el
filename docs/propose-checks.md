@@ -114,8 +114,9 @@ the proposal PAT; keep the Emacs publisher on that host.
 3. Configure `niwa-propose-broker-forges` to include `"github.com"` in host
    Emacs. Check readiness and verify a new test proposal via the broker.
    A cut-over forge never falls back to Emacs on failure. The broker needs
-   a configured `:agent-login` in the `github` entry and an existing verified fork.
-   It neither creates forks nor uses owner credentials.
+   a configured `:agent-login` in the `github` entry. Like Emacs, it creates
+   the bot's fork on the first approved publication. It never uses owner
+   credentials.
 4. Revoke the old agent PAT in GitHub and confirm it is rejected there.
    Provision the replacement only in the gateway's private volume, restart
    the gateway, verify readiness again, and delete the old auth-source
@@ -218,8 +219,9 @@ instance itself again.
 
 1. Quiesce Emacs publication to the instance. Resolve or hold its pending
    intents; never replay an Emacs intent through the broker.
-2. Create the bot's same-name fork if Niwa has not created it yet. The
-   broker does not create forks.
+2. Enable forking on the upstream and let the bot create projects. The
+   broker creates the bot's same-name fork on the first approved
+   publication; an existing project there must be the upstream's fork.
 3. Add the instance under the gateway's
    [`forge.instances`](../gateway/README.md#propose-on-a-gitlab-instance).
    Reference the existing GitLab source by name and put the current bot

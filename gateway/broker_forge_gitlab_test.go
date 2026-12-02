@@ -351,7 +351,7 @@ func TestForgeGitLabCheckFactsAndRefusals(t *testing.T) {
 		{"/projects/team%2Fproject", "upstream-evidence", func(v map[string]any) { v["archived"] = true }},
 		{"/projects/19/repository/branches/main", "branch-protection", func(v map[string]any) { v["can_push"] = true }},
 		{"/projects/bot%2Fproject", "fork-parent", func(v map[string]any) { v["forked_from_project"] = map[string]any{"id": 18} }},
-		{"/projects/bot%2Fproject", "fork-missing", func(v map[string]any) { v["_status"] = 404 }},
+		{"/projects/bot%2Fproject", "fork-policy", func(v map[string]any) { v["_status"] = 404 }},
 	} {
 		t.Run(tc.reason+tc.path, func(t *testing.T) {
 			lab.mutate = func(path string, v map[string]any) {
@@ -370,6 +370,21 @@ func TestForgeGitLabCheckFactsAndRefusals(t *testing.T) {
 		})
 	}
 	// The primary address is never published as the committer.
+	// A missing fork is reported for creation only when forking and project creation are allowed.
+	lab.mutate = func(path string, v map[string]any) {
+		switch path {
+		case "/projects/bot%2Fproject":
+			v["_status"] = 404
+		case "/projects/team%2Fproject":
+			v["forking_access_level"] = "enabled"
+		case "/user":
+			v["can_create_project"] = true
+		}
+	}
+	if _, facts := read(`{"schema":1,"kind":"check","instance":"lab","repository":"team/project"}`); facts["ok"] != true ||
+		facts["fork"] != labFork || facts["fork_needed"] != true || facts["fork_id"] != nil {
+		t.Fatalf("missing fork: %v", facts)
+	}
 	lab.mutate = func(path string, v map[string]any) {
 		if path == "/user" {
 			v["commit_email"] = "PRIMARY@example.test"
