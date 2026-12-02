@@ -126,6 +126,42 @@ Publication retry requires it; the fixture's placeholder never matches."
         (plist-put copy :deadline (+ now 302)))
       now))))
 
+(niwa-deftest niwa-session-transfer-decide/unreadable-successor ()
+  ,test
+  (test)
+  :doc "r8 #2 the owner cannot grant past a generation it cannot read"
+  (let* ((root (make-temp-file "niwa-transfer-decide-" t))
+         (session-dir (file-name-concat root "session"))
+         (workspace
+          (niwa-workspace--create
+           :type 'project :id root :root root :name "decide"))
+         (owner (niwa-session-create "main" workspace))
+         (requester (niwa-session-create "requester" workspace)))
+    (make-directory session-dir t)
+    (setf (niwa-session-save-path owner) session-dir
+          (niwa-session-session-id owner) "decide-session"
+          (niwa-session-save-path requester) session-dir
+          (niwa-session-session-id requester) "decide-session")
+    (unwind-protect
+        (let ((niwa-session-durability--client-id (make-string 64 ?a)))
+          (should (niwa-session-durability-lease-acquire
+                   session-dir "owner" owner))
+          (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+            (should (niwa-session-control-transfer-request requester)))
+          (should (eq 'requested
+                      (plist-get (niwa-session-transfer-poll owner) :state)))
+          (write-region "(:generation" nil
+                        (niwa-session-durability-record-generation-path
+                         (niwa-session-durability--lease-path session-dir)
+                         (1+ (plist-get (niwa-session-lease owner) :generation)))
+                        nil 'silent)
+          (should-error (niwa-session-transfer-decide owner 'grant))
+          (should-not (eq 'quiescing
+                          (plist-get (niwa-session-control-transfer owner) :state))))
+      (niwa-session-durability--cancel-renewal owner)
+      (niwa-session-durability--cancel-renewal requester)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-session-transfer-poll ()
   ,test
   (test)

@@ -349,6 +349,80 @@ filesystem.  Subsequent phases retain the ordinary carrier."
     (test-niwa-heartbeat--await session))
   (should (eq 'lost (plist-get (niwa-session-lease session) :state))))
 
+(defun test-niwa-heartbeat--stale-empty-newer (session root)
+  "Write an empty generation above SESSION's lease in ROOT, a day old.
+Return its path."
+  (let ((path (niwa-session-durability-record-generation-path
+               (niwa-session-durability--lease-path root)
+               (1+ (plist-get (niwa-session-lease session) :generation)))))
+    (write-region "" nil path nil 'silent)
+    (set-file-times path (time-subtract nil 86400))
+    path))
+
+(defmacro test-niwa-heartbeat--warnings (var &rest body)
+  "Run BODY collecting `niwa-diagnostic-warning' messages into VAR."
+  (declare (indent 1))
+  `(cl-letf (((symbol-function 'niwa-diagnostic-warning)
+              (lambda (_scope _type message &rest _) (push message ,var)))
+             ((symbol-function 'display-warning) #'ignore))
+     ,@body))
+
+(niwa-deftest niwa-session-durability--elect ()
+  ,test
+  (test)
+  :doc "r8 #1 an old unreadable generation is fenced by the next claim and deleted"
+  (test-niwa-heartbeat--with-session
+    (let ((path (test-niwa-heartbeat--stale-empty-newer session root))
+          (directory (niwa-session-durability--lease-path root))
+          warnings)
+      (clrhash niwa-session-durability--stale-warned)
+      (test-niwa-heartbeat--expire session)
+      (test-niwa-heartbeat--warnings warnings
+        ;; Two elections report it once.
+        (niwa-session-durability--strict-lease-head directory)
+        (should (niwa-session-durability-lease-acquire root "*heartbeat*" session)))
+      (should (niwa-session-durability-lease-owned-p session))
+      ;; A successor generation fenced it.
+      (should (> (plist-get (niwa-session-lease session) :generation)
+                 (niwa-session-durability--generation path)))
+      (should-not (file-exists-p path))
+      (should (= 1 (length warnings)))
+      (should (string-match-p (regexp-quote path) (car warnings)))
+      (should (niwa-session-durability-lease-renew session))
+      (should (niwa-session-durability-lease-release root session))))
+  :doc "r8 #1 an owned lease renews past an old unreadable generation"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--stale-empty-newer session root)
+    (niwa-session-durability--bind-lease
+     session (niwa-session-durability--strip-assumption (niwa-session-lease session))
+     'owned)
+    (let (warnings)
+      (test-niwa-heartbeat--warnings warnings
+        (should (niwa-session-durability-lease-renew session))))
+    (should (niwa-session-durability-lease-owned-p session)))
+  :doc "r8 #1 the heartbeat verifies past an old unreadable generation"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--stale-empty-newer session root)
+    (let (warnings)
+      (test-niwa-heartbeat--warnings warnings
+        (funcall tick session)
+        (test-niwa-heartbeat--await session)))
+    (should (eq 'owned (plist-get (niwa-session-lease session) :state))))
+  :doc "r8 #1 a just-unreadable generation still refuses, naming file, age and eligibility"
+  (test-niwa-heartbeat--with-session
+    (test-niwa-heartbeat--expire session)
+    (test-niwa-heartbeat--unreadable-newer session root)
+    (let* ((path (niwa-session-durability-record-generation-path
+                  (niwa-session-durability--lease-path root)
+                  (1+ (plist-get (niwa-session-lease session) :generation))))
+           (err (should-error (niwa-session-durability-lease-acquire
+                               root "*heartbeat*" session))))
+      (should (string-match-p (regexp-quote path) (error-message-string err)))
+      (should (string-match-p "s old; it counts as an expired claim from"
+                              (error-message-string err)))
+      (should (file-exists-p path))
+      (should-not (niwa-session-durability-lease-owned-p session)))))
+
 (niwa-deftest niwa-session-durability--strict-lease-head ()
   ,test
   (test)

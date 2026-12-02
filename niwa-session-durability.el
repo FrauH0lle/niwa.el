@@ -606,24 +606,118 @@ record can never hide an older live one.  STRICT rejects trailing bytes as
       (when (and record (not (eq 'aborted (plist-get record :status))))
         (throw 'head record)))))
 
-(defun niwa-session-durability--validated-head (paths records)
+(define-error 'niwa-session-durability-unreadable-generation
+  "Unreadable or invalid portable lease generation")
+
+(defun niwa-session-durability--valid-generation-p (path record)
+  "Return non-nil when RECORD is a valid lease record of generation PATH."
+  (and (niwa-session-durability-valid-lease-p record)
+       (= (niwa-session-durability--generation path)
+          (plist-get record :generation))))
+
+(defun niwa-session-durability--validated-head (paths records &optional stale)
   "Return the winner among RECORDS read at the observed PATHS, newest first.
 The winner is the first valid, non-aborted record.  An unreadable or invalid
-generation before it could be the holder, so it signals; one after it is
-superseded and does not matter."
+generation before it could be the holder, so it signals
+`niwa-session-durability-unreadable-generation' with its path; one after it
+is superseded and does not matter.  One among STALE paths is skipped as an
+expired claim that never activated, see `niwa-session-durability--elect'."
   (unless (= (length paths) (length records))
     (error "Incomplete portable lease generation reads"))
   (catch 'winner
     (cl-mapc
      (lambda (path record)
-       (unless (and (niwa-session-durability-valid-lease-p record)
-                    (= (niwa-session-durability--generation path)
-                       (plist-get record :generation)))
-         (error "Unreadable or invalid portable lease generation"))
-       (unless (eq 'aborted (plist-get record :status))
-         (throw 'winner record)))
+       (cond
+        ((niwa-session-durability--valid-generation-p path record)
+         (unless (eq 'aborted (plist-get record :status))
+           (throw 'winner record)))
+        ((not (member path stale))
+         (signal 'niwa-session-durability-unreadable-generation (list path)))))
      paths records)
     nil))
+
+(defun niwa-session-durability--stale-claim-seconds ()
+  "Age after which an unreadable lease generation has expired, whatever it held.
+A record written at target mtime M expires by M plus the longer lease
+period, plus a second of reused clock; twice that period leaves margin."
+  (* 2 (max niwa-session-lease-seconds niwa-session-publication-lease-seconds)))
+
+(defvar niwa-session-durability--stale-warned (make-hash-table :test #'equal)
+  "Stale lease generation paths already reported once.")
+
+(defun niwa-session-durability--generation-ages (paths stat now)
+  "Return (PATH . AGE) for those PATHS a `stat-tree' result STAT lists.
+AGE is in target seconds at target time NOW, from the file's mtime."
+  (let ((fields (and (eq 'ok (plist-get stat :status)) (plist-get stat :value)))
+        ages)
+    (when (and (numberp now) (zerop (% (length fields) 10)))
+      (while fields
+        (let* ((entry (cl-loop repeat 10 collect (pop fields)))
+               (path (and (equal "f" (car entry))
+                          (seq-find (lambda (path)
+                                      (equal (nth 1 entry)
+                                             (concat "./" (file-name-nondirectory path))))
+                                    paths))))
+          (when path
+            (push (cons path (- now (string-to-number (nth 5 entry)))) ages)))))
+    ages))
+
+(defun niwa-session-durability--elect-aged (paths records stat now)
+  "Return the winner among RECORDS read at PATHS, knowing their ages.
+STAT is a `stat-tree' result of their directory and NOW the target clock.
+An unreadable or invalid generation older than
+`niwa-session-durability--stale-claim-seconds' is an expired claim that never
+activated: an existing generation only changes through `verify' against
+valid expected bytes, so nobody renews through it, and whatever it held has
+expired.  It is skipped, the next claim fences it and that claim's
+activation deletes it; each such path is reported once.  A younger one
+refuses, naming the file, its age and when it becomes eligible."
+  (let* ((ages (niwa-session-durability--generation-ages paths stat now))
+         (limit (niwa-session-durability--stale-claim-seconds))
+         (stale (cl-loop for (path . age) in ages
+                         when (> age limit) collect path)))
+    (condition-case err
+        (prog1 (niwa-session-durability--validated-head paths records stale)
+          (cl-mapc
+           (lambda (path record)
+             (when (and (member path stale)
+                        (not (niwa-session-durability--valid-generation-p path record))
+                        (not (gethash path niwa-session-durability--stale-warned)))
+               (puthash path t niwa-session-durability--stale-warned)
+               (niwa-diagnostic-warning
+                'unavailable 'niwa
+                (format "Portable lease generation %s is unreadable and older than \
+any lease can last; it counts as an expired claim, which the next claim removes"
+                        path)
+                :warning)))
+           paths records))
+      (niwa-session-durability-unreadable-generation
+       (let* ((path (cadr err))
+              (age (cdr (assoc path ages))))
+         (if age
+             (error "Unreadable or invalid portable lease generation %s is %d s \
+old; it counts as an expired claim from %s, or delete it now if no other \
+client is writing"
+                    path (floor age)
+                    (format-time-string
+                     "%FT%T%z" (seconds-to-time (+ (float-time) (- limit age)))))
+           (error "Unreadable or invalid portable lease generation %s of unknown \
+age; delete it if no other client is writing" path)))))))
+
+(defun niwa-session-durability--elect (directory paths records)
+  "Return the winner among RECORDS read at PATHS in lease DIRECTORY.
+As `niwa-session-durability--validated-head'; only when that refuses, one
+program reads the target clock and the generations' mtimes, and
+`niwa-session-durability--elect-aged' decides."
+  (condition-case nil
+      (niwa-session-durability--validated-head paths records)
+    (niwa-session-durability-unreadable-generation
+     (let ((results (niwa-session-control-fs-run-program
+                     (list (list :op 'target-time :path directory)
+                           (list :op 'stat-tree :path directory :optional t)))))
+       (niwa-session-durability--elect-aged
+        paths records (cadr results)
+        (niwa-session-control-fs-program-value (car results)))))))
 
 (defun niwa-session-durability--resolve-lease-head (directory paths records)
   "Resolve DIRECTORY's head from RECORDS read at the observed PATHS.
@@ -658,17 +752,19 @@ NAMES is as for `niwa-session-durability-lease-head'.  Records are read
 strictly and the winner chosen by `niwa-session-durability--validated-head':
 an unreadable or invalid generation newer than it signals instead of being
 skipped, since it could be the holder.  A failure over a listing that has
-since changed is read once more: a successor may have pruned it."
+since changed is read once more: a successor may have pruned it.  An old
+unreadable generation is an expired claim, see
+`niwa-session-durability--elect'."
   (let ((paths (niwa-session-durability--generation-paths directory names)))
     (condition-case err
-        (niwa-session-durability--validated-head
-         paths (niwa-session-durability--read-records paths t))
+        (niwa-session-durability--elect
+         directory paths (niwa-session-durability--read-records paths t))
       (error
        (let ((fresh (niwa-session-durability--generation-paths directory)))
          (when (equal fresh paths)
            (signal (car err) (cdr err)))
-         (niwa-session-durability--validated-head
-          fresh (niwa-session-durability--read-records fresh t)))))))
+         (niwa-session-durability--elect
+          directory fresh (niwa-session-durability--read-records fresh t)))))))
 
 (defun niwa-session-durability--ensure-lease-directory (directory)
   "Ensure that lease generation DIRECTORY exists."
@@ -1217,8 +1313,9 @@ function's own."
           (niwa-session-control-fs-program-value created))
          ((equal expected
                  (condition-case failure
-                     (niwa-session-durability--validated-head
-                      older (niwa-session-durability--parse-records (cdr results) t))
+                     (niwa-session-durability--elect
+                      directory older
+                      (niwa-session-durability--parse-records (cdr results) t))
                    (error
                     (funcall abort)
                     (signal (car failure) (cdr failure)))))
@@ -2894,8 +2991,8 @@ the first read, so binding can tell whether something superseded them."
                          (error "Session has no save path"))))
          (now (niwa-session-durability-target-time directory))
          (paths (niwa-session-durability--generation-paths directory))
-         (head (niwa-session-durability--validated-head
-                paths (niwa-session-durability--read-records paths t))))
+         (head (niwa-session-durability--elect
+                directory paths (niwa-session-durability--read-records paths t))))
     (list :lease head
           :publication-head (plist-get head :publication-head)
           :now now
@@ -3174,22 +3271,26 @@ not a completed result: process failure itself invalidates that cache."
                    (plist-get observed :names)))
              (funcall settle (plist-get observed :record))
            ;; As admission: newest first to the winner, and an unreadable
-           ;; generation before it leaves authority unproved.
+           ;; generation before it leaves authority unproved unless its age
+           ;; makes it an expired claim.
            (unless (plist-get observed :listed)
              (error "Unreadable portable lease directory"))
            (let ((paths (niwa-session-durability--generation-paths
                          directory (niwa-session-durability--observed-names
                                     observed))))
              (niwa-session-durability--async-program
-              directory (niwa-session-durability--read-operations paths)
+              directory
+              (append (niwa-session-durability--read-operations paths)
+                      (list (list :op 'stat-tree :path directory :optional t)))
               job context
               (lambda (results error)
                 (if error
                     (funcall (car job) nil error)
                   (funcall settle
-                           (niwa-session-durability--validated-head
+                           (niwa-session-durability--elect-aged
                             paths (niwa-session-durability--parse-records
-                                   results t)))))))))))))
+                                   (butlast results) t)
+                            (car (last results)) (plist-get observed :now)))))))))))))
 
 (defun niwa-session-durability--heartbeat-reclaim (shadow callback)
   "Reclaim SHADOW's expired active or claiming lease for this client only.
@@ -3233,7 +3334,8 @@ abort follow `niwa-session-durability--claim-next', using real programs."
                directory
                (cons (list :op 'create :path path
                            :content (niwa-session-durability-record-bytes candidate))
-                     (niwa-session-durability--read-operations older))
+                     (append (niwa-session-durability--read-operations older)
+                             (list (list :op 'stat-tree :path directory :optional t))))
                job context
                (lambda (results error)
                  (when error (signal (car error) (cdr error)))
@@ -3244,9 +3346,11 @@ abort follow `niwa-session-durability--claim-next', using real programs."
                      (let* (validation-error
                             (same (condition-case failure
                                       (equal head
-                                             (niwa-session-durability--validated-head
+                                             (niwa-session-durability--elect-aged
                                               older (niwa-session-durability--parse-records
-                                                     (cdr results) t)))
+                                                     (butlast (cdr results)) t)
+                                              (car (last results))
+                                              (plist-get observed :now)))
                                     (error (setq validation-error failure) nil)))
                             (record (plist-put (copy-sequence candidate) :status
                                                (if same 'active 'aborted))))

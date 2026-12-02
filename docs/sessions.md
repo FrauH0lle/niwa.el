@@ -1321,9 +1321,16 @@ and clock before adoption. Its head is the newest valid, non-aborted
 generation, and an unreadable generation newer than that head leaves the lease
 unproved, as in admission. Acquisition, renewal, the unsettled-mutation latch,
 abandoned-lease recovery, transfer release and artifact leases select their
-head the same way, so no path re-owns a lease past such a generation; they
-refuse until it is repaired. Read-only status and publication discovery still
-skip it. Changed job identity, lease binding, save path or root
+head the same way, as does an owner's transfer decision, so no path re-owns a
+lease past such a generation. The refusal names the file, its age and when
+it becomes eligible for recovery. An existing generation only changes through
+a write that verifies valid expected bytes, so nothing renews through an
+unreadable one: once its target modification time is older than twice the
+longer of the lease and publication periods (two hours by default), it
+counts as an expired claim that never activated. Election skips it, the next
+claim fences it, that claim's activation deletes it, and a warning names it
+once. Read-only status and publication discovery still skip such a
+generation at any age. Changed job identity, lease binding, save path or root
 buffer, or cancelled renewal, fences later phases and prevents a stale callback
 from rebinding the live session or restarting its timer. An already-running
 program remains part of the mutation drain until its outcome arrives; ignoring a

@@ -675,7 +675,9 @@ attempting to rewrite an existing decision fails."
                    (niwa-session-durability--lease-path session-dir)))
              (current
               (and directory
-                   (niwa-session-durability-lease-head directory)))
+                   ;; The owner's authority to decide: never past a
+                   ;; generation it cannot read.
+                   (niwa-session-durability--strict-lease-head directory)))
              (now
               (and current
                    (niwa-session-durability-target-time directory)))
