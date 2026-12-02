@@ -140,7 +140,7 @@ the exact typed payload, uses its gateway-pinned key and sends the proof via
 - After a lobby listing on join or refresh, the host sends only validated
   owner peers an `owner-notices` snapshot of that workspace's unseen notices
   and retained proposals. Its `groups` are
-  `{workspace, notices: [{id, createdAt, causes: [{key, text, actions, prUrl}]}]}`.
+  `{workspace, notices: [{id, createdAt, causes: [{key, text, actions, changeRequestUrl}]}]}`.
   `createdAt` uses the snapshot's `timeZone` for display. Host-only notices
   appear only on the host link, use a null workspace, and have no actions.
   `open-in-emacs` is a viewer hint, not a remote action. A sealed `notice-action`
@@ -151,7 +151,8 @@ the exact typed payload, uses its gateway-pinned key and sends the proof via
   gptel choice offered on startable notices when the default engine is ACP.
   Proposal causes remain in the snapshot after being seen. `publish` opens
   owner review without granting approval; `discard` targets the exact cause
-  version. A published result can carry a canonical GitHub PR URL in `prUrl`.
+  version. A published result can carry a canonical forge URL in
+  `changeRequestUrl` (currently a GitHub pull request URL).
 - The host link uses a separate ordinary relay room, with no view or full
   admission. Owner `hello` and `host-refresh` receive `host-overview` with
   `host` and `projects: [{id, project, running}]`, followed by `owner-notices`

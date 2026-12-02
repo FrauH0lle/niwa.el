@@ -110,7 +110,7 @@ KEEP-INTENT permits updating only the notice of a matching pending write."
                  (plist-put section :proposal held))
            (when (or text replace)
              (let ((action (append (list :session-id session-id)
-                                   (cond (url (list :pr-url url))
+                                   (cond (url (list :change-request-url url))
                                          ((niwa-propose-assignment--publication-blocked-p held)
                                           (list :discard (not pending) :proposal-assignment assignment))
                                          ((plist-get held :review)

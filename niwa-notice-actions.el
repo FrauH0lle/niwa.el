@@ -87,9 +87,9 @@ to PRESENT and return its value.  Mark the notice seen after opening review."
                  (when (eq action 'publish)
                    (niwa-notice-store-mark-seen workspace id))))))))))
 
-(defun niwa-notice-cause-pr-url (cause)
-  "Return CAUSE's PR URL if it is a canonical GitHub pull request link."
-  (let ((url (plist-get (plist-get cause :action) :pr-url))
+(defun niwa-notice-cause-change-request-url (cause)
+  "Return CAUSE's change request URL if it is a canonical GitHub link."
+  (let ((url (plist-get (plist-get cause :action) :change-request-url))
         (case-fold-search nil))
     (when (and (stringp url)
                (string-match-p
@@ -169,9 +169,9 @@ Host-only suggestions group under nil, without publishing a state path."
           (insert "  " (plist-get cause :text) "\n")
           (dolist (action (niwa-notice-cause-actions cause notice))
             (niwa-notice--list-button action notice cause))
-          (when-let* ((url (niwa-notice-cause-pr-url cause)))
+          (when-let* ((url (niwa-notice-cause-change-request-url cause)))
             (insert "  ")
-            (insert-text-button "Open PR" 'follow-link t
+            (insert-text-button "Open change request" 'follow-link t
                                 'action (lambda (_button) (browse-url url))))
           (insert "\n")))
       (insert "\n"))

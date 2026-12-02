@@ -1906,15 +1906,16 @@ The list of stopped transports is bound to `stopped'."
             (should (eq t (plist-get (act 1 new "v2" "discard") :ok)))
             (should (equal "v2" discarded))
             (niwa-notice-store-add root 'notify "Published" "published" :replace "v2"
-                                   :action '(:pr-url "https://github.com/acme/project/pull/42"))
+                                   :action '(:change-request-url "https://github.com/acme/project/pull/42"))
             (setq replies nil)
             (send 1 '(:t "lobby-refresh"))
-            (should (equal "https://github.com/acme/project/pull/42" (plist-get (cause) :prUrl)))
+            (should (equal "https://github.com/acme/project/pull/42"
+                           (plist-get (cause) :changeRequestUrl)))
             (niwa-notice-store-add root 'notify "Unsafe URL" "unsafe" :replace "published"
-                                   :action '(:pr-url "https://github.com.evil/acme/project/pull/42"))
+                                   :action '(:change-request-url "https://github.com.evil/acme/project/pull/42"))
             (setq replies nil)
             (send 1 '(:t "lobby-refresh"))
-            (should-not (plist-get (cause) :prUrl))))))))
+            (should-not (plist-get (cause) :changeRequestUrl))))))))
 
 (niwa-deftest niwa-notices
   (:doc "the Emacs list opens and clears the same durable notices without a lobby")

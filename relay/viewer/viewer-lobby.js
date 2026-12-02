@@ -428,11 +428,11 @@
               });
               buttons.append(button);
             }
-            const url = cause.prUrl;
+            const url = cause.changeRequestUrl;
             if (typeof url === 'string'
                 && /^https:\/\/github\.com\/[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+\/pull\/[1-9][0-9]*$/.test(url)
                 && !/\/\.\.?\//.test(url)) {
-              const link = el('a', 'btn quiet', 'Open PR');
+              const link = el('a', 'btn quiet', 'Open change request');
               link.href = url;
               link.target = '_blank';
               link.rel = 'noopener noreferrer';

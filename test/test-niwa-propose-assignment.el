@@ -221,7 +221,8 @@
                           (niwa-pq-test--press card "RET")))))))))
         (niwa-test--await 5 "published PR never appeared on its notice"
           (seq-some (lambda (notice)
-                      (member url (mapcar #'niwa-notice-cause-pr-url (plist-get notice :causes))))
+                      (member url (mapcar #'niwa-notice-cause-change-request-url
+                                          (plist-get notice :causes))))
                     (niwa-notice-store-list checkout)))
         (should-not (niwa-propose-assignment-test--held))
         (should (equal (niwa-propose-publisher-test--read writes) "POST /repos/owner/project/pulls\n"))

@@ -731,7 +731,7 @@ and optional BUFFERS with live buffers by session ID."
                   for actions = (niwa-notice-cause-actions cause notice)
                   collect (list :key (and actions (plist-get cause :key))
                                 :text (plist-get cause :text)
-                                :prUrl (and actions (niwa-notice-cause-pr-url cause))
+                                :changeRequestUrl (and actions (niwa-notice-cause-change-request-url cause))
                                 :actions (vconcat
                                           (mapcar (lambda (action)
                                                     (if (and (eq action 'open) (not can-open))

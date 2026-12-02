@@ -101,10 +101,10 @@ function openButton(nodes, index) {
   const frame = {groups: [{workspace: '/here/', workspaceKey: 'here', notices: [{
     id: 'notice', createdAt: '2026-12-01T22:00:00Z', causes: [
       {key: 'pending', text: 'Ready to review', actions: ['publish', 'discard']},
-      {key: 'published', text: 'Published', actions: [], prUrl: valid},
+      {key: 'published', text: 'Published', actions: [], changeRequestUrl: valid},
       ...['javascript:alert(1)', 'https://github.com.evil/acme/project/pull/42',
-        'https://github.com/acme/../pull/42', `${valid}?query`, `${valid}\n`].map(prUrl => ({
-        text: 'Invalid link', actions: [], prUrl,
+        'https://github.com/acme/../pull/42', `${valid}?query`, `${valid}\n`].map(changeRequestUrl => ({
+        text: 'Invalid link', actions: [], changeRequestUrl,
       })),
     ],
   }]}]};
