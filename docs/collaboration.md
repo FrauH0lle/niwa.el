@@ -887,12 +887,13 @@ run the operation.
 
 In Emacs, select an active event assignment with a future expiry in
 **Standing Jobs** and use `a` (**Sign event ceiling**). Choose **apply**
-(merge) or **operate** (workflow dispatch) and one covered GitHub thread.
+(merge) or **operate** (workflow dispatch or pipeline creation) and one
+covered forge thread.
 By default, the gateway requires a separate signed approval for each action.
 You can opt in to acting without asking for eligible gateway events and set
 an optional daily cap (UTC). The card shows the signed event kinds and
-approved GitHub account IDs from the assignment, separately from any merge
-PR author restriction.
+approved account IDs from the assignment, separately from any merge author
+restriction. GitLab merge authors are numeric user IDs on that instance.
 The host overview shows the card on connected owner viewers. Only a tap on
 an enrolled device attaches the signed ceiling and narrows the assignment to
 that thread. Ordinary Emacs schedule approvals still stop at **propose**.
@@ -904,17 +905,19 @@ record for the deployed build and viewer origin. Losing support at launch
 pauses the assignment with a notice. Pause, resume, and deletion do not ask
 for a signature; a resume keeps the signed version but not outstanding approvals.
 
-An **operate** card lists the workflow files, their branch or tag refs and
-the fixed or allowed input values. An evolving ref may move; the card accepts a
+On GitHub an **operate** card lists the workflow files, their branch or tag
+refs and the fixed or allowed input values. An evolving ref may move; the card accepts a
 reviewed revision only on an immutable release tag. The workflow must declare
 and echo the broker's operation marker in `run-name` (see the
 [workflow setup](../gateway/README.md#dispatch-a-signed-workflow)). An assigned
 run or an owner session on the same thread can request `Dispatch`. Requests
 outside standing authorization lead to a separate one-call review of the
 exact workflow, ref and chosen inputs.
-**Workflow run created** is list-only and does not mean the workflow succeeded.
-An unknown outcome offers **Reconcile** or **Close without retry**. Neither
-action starts another run.
+On GitLab the **operate** card lists protected branch refs and string
+pipeline variables, not workflow files. A successful dispatch notice is
+list-only: it means GitHub created the workflow run or GitLab created the
+pipeline, not that it succeeded. An unknown outcome offers **Reconcile** or
+**Close without retry**. Neither action starts another run.
 
 In an owner lobby, **Projects** lists the host overviews and owner lobbies
 already held by this browser at the relay. The host label distinguishes
@@ -996,9 +999,10 @@ counts once per assignment: held takes precedence over running (including a
 run starting), then waiting. These are counts, not a record browser. The
 existing dispatcher poll updates them without refreshing the session list.
 Only owners see forge credential status. A known GitLab credential expiry
-within 14 days raises one host-overview notice per credential and date, even
-after a restart. Without a dispatcher inbox, host-reported expiry appears
-only in credential status.
+within 14 days raises one host-overview notice per instance, credential and
+date, even after a restart. Polling expiry comes from the gateway heartbeat;
+the host gets apply-token expiry from the broker's `apply_check` read. Without
+a dispatcher inbox, host-reported expiry appears only in credential status.
 
 **Event suggestions and assignment conflicts.** An uncovered change request
 or a comment mentioning a configured handle can leave one suggestion per

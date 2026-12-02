@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "c468b0fd30d0038737bf8e608062a00d667ebf591f56e6d265a6daa68d275813",
+  "source": "lab",
+  "repo": "group/nested/project",
+  "published_at": "2026-12-01T00:10:10Z",
+  "thread": "lab:group/nested/project/merge_requests/7",
+  "kinds": [
+    "comment"
+  ],
+  "url": "https://lab.example.test/gitlab/group/nested/project/-/merge_requests/7#note_901",
+  "author": {
+    "id": 33,
+    "login": "maintainer",
+    "type": "",
+    "association": "",
+    "edited": false
+  },
+  "mentions": [
+    "@group/sub"
+  ],
+  "mentions_truncated": false,
+  "snapshot": {
+    "comment_body": "Review @group/sub.",
+    "parent": "https://lab.example.test/gitlab/group/nested/project/-/merge_requests/7"
+  },
+  "context": {}
+}

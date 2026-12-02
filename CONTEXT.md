@@ -265,9 +265,11 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 See [event assignments](docs/tools.md#event-assignments) for operation and
 [ADR 0137](docs/adr/0137-owner-grants-event-report-authority.md) for authority.
 
-- **source** — An outside system the gateway reads; currently GitHub. Source content is evidence, not owner instruction.
+- **source** — An outside system the gateway reads. The inbox field `source` names the configured forge instance. Source content is evidence, not owner instruction.
+- **forge instance** — One configured forge installation, identified by its name, kind and canonical HTTPS base URL. `github` is reserved for github.com. GitLab projects, user IDs, threads and approvals are scoped to their instance, even when two installations use the same path or IDs.
+- **change request** — A GitHub pull request (`#12`) or GitLab merge request (`!12`). The shared wire names remain `pr_opened`, `pr_updated`, `pr_closed`, `pr_open`, `pr_update` and `pull_request`.
 - **event** — One reported change at a source, such as a PR update, a check failure or a conversation comment.
-- **thread** — The lasting source object that events belong to, such as a GitHub issue or PR. _Avoid_: session, agent conversation
+- **thread** — The lasting source object that events belong to, such as an issue or change request on a particular forge instance. _Avoid_: session, agent conversation
 - **gateway** — The separate process that reads configured repositories with its own credential and publishes bounded event snapshots. It does not decide which work may run. _Avoid_: relay
 - **inbox** — The durable handoff where the gateway publishes events and the host dispatcher claims them. _Avoid_: mailbox (a session's message store)
 - **dispatcher** — Host code that matches events to approved assignments, updates work records and admits eligible reports.

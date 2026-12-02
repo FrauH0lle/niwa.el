@@ -1865,10 +1865,10 @@ and string pipeline variables, with no workflow file.
 Each approval is tied to the instance name, kind and canonical HTTPS URL.
 A missing or changed binding, including a conflicting gateway heartbeat,
 pauses the assignment with a notice. Approve it again rather than resuming
-it against a new endpoint. Existing GitHub approvals bind to GitHub.com.
+it against a new endpoint. Legacy mandates, including device-signed ones,
+keep their signed bytes and authorize only `github` at `https://github.com`.
 
-On GitHub the ceiling
-is `report` or `propose`; see
+An ordinary assignment approval stops at `report` or `propose`; see
 [assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
 Without a verified bot account and a dedicated execution host, a new assignment
 defaults to `report`. An explicit but unsupported `propose` is refused; an
@@ -1906,8 +1906,8 @@ entries as `EVENT` mail.
 
 The dispatcher commits the run claim before saving a fresh restricted session,
 and commits `EVENT` mail before submitting the first request. The approved
-prompt gets a code-computed header: a PR behind its base with red CI on the
-merge-base commit says “stale: recheck after rebase”; unavailable CI and
+prompt gets a code-computed header: a change request behind its base with red
+CI on the merge-base commit says “stale: recheck after rebase”; unavailable CI and
 comparison facts remain unknown. For a comment, the header records the matched
 assignment handle, if any, and whether the gateway truncated its mention list.
 The separate mail carries source, thread, entry ID, author provenance and the

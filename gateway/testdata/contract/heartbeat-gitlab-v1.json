@@ -1,0 +1,29 @@
+{
+  "version": "0.1.0",
+  "supported_schemas": [
+    1
+  ],
+  "started_at": "2026-12-01T00:00:00Z",
+  "poll_interval": "1m0s",
+  "committed_through": "2026-12-01T00:00:00Z",
+  "sources": {
+    "lab": {
+      "kind": "gitlab",
+      "base_url": "https://lab.example.test/gitlab",
+      "version": "18.11.3-ee",
+      "version_status": "verified",
+      "credential": {
+        "status": "verified",
+        "id": 22,
+        "expires_at": "2027-01-15"
+      }
+    }
+  },
+  "repositories": {
+    "lab:group/nested/project": {
+      "last_success": "2026-12-01T00:00:00Z",
+      "last_error": "",
+      "rate_remaining": null
+    }
+  }
+}

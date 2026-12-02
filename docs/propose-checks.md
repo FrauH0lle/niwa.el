@@ -191,14 +191,16 @@ instance publishes through Emacs until you
 after GitHub has moved.
 
 For bot publishing, set `:agent-login`, numeric `:agent-id`, and
-`:auth-source-host` for a dedicated account's personal `api` token. Do not
-assign the bot more than Reporter upstream, a custom role, or a branch rule
-naming it or its groups. Protect the default branch and enable forking into
-the bot's namespace. The preflight requires positive evidence that custom
-roles are absent; currently the non-Enterprise `enterprise: false` response
-supplies that evidence. Where it is unavailable, use report-only or owner
-publishing instead. Select the bot's GitLab private commit email or configure
-`:agent-commit-email` explicitly; Niwa refuses a fallback to the primary email.
+`:auth-source-host` for a dedicated regular user or service account's personal
+`api` token (not a project or group access token). Give the bot no more than
+Reporter upstream and no custom role. Never name it or any of its groups in
+branch rules. Protect the default branch and enable forking into the bot's
+namespace. The preflight requires positive evidence that custom
+roles are absent; only a GitLab metadata response with `enterprise: false`
+passes. On Enterprise or when the edition is unknown, use report-only or
+explicit owner publishing instead. Select the bot's GitLab private commit
+email or configure `:agent-commit-email` explicitly; Niwa refuses a fallback
+to the primary email.
 
 Set `:owner-credential` for owner publishing if no bot is configured and a
 separate `:read-credential` with only `read_repository` for host fetches.

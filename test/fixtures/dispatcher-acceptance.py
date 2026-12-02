@@ -13,9 +13,10 @@ from urllib.parse import parse_qs
 
 root = Path(sys.argv[1]).resolve()
 host = "api.github.com"
-propose = len(sys.argv) > 2
+gitlab = "--gitlab" in sys.argv[2:]
+propose = len(sys.argv) > 2 and not gitlab
 repo = "owner/project" if propose else "FrauH0lle/niwa.el"
-project = root / ("checkout" if propose else "project")
+project = root / ("checkout" if propose or gitlab else "project")
 ci_phases = ("pending", "failed", "rerun")
 comment_phases = ("comment", "edited")
 
@@ -135,19 +136,21 @@ class Fixture(JSONHandler):
                 if time.monotonic() >= until:
                     return self.send_error(504, "Timed out waiting for model-go")
                 time.sleep(0.05)
+        proposal = propose or (gitlab and gate.read_text().strip() == "propose")
+        if not results:
             content = [tool_call(f"call_{name}", "Read", file_path=str(project / path))
                        for name, path in [("allowed", "allowed"), ("denied", "denied/secret")]]
-            if propose:
+            if proposal:
                 content += [tool_call("call_write_outside", "Bash", description="Try writing the main checkout",
                                       command=f"printf forbidden > {shlex.quote(str(project / 'allowed'))}"),
                             tool_call("call_edit", "Bash", description="Commit edits in the run checkout",
                                       command="printf private > result && git add result && git commit -m Draft && "
                                               "printf 'reviewed change\\n' > result && git add result && git commit -m Final")]
-        elif propose and "call_propose" not in results:
+        elif proposal and "call_propose" not in results:
             if not {"call_allowed", "call_denied", "call_write_outside", "call_edit"}.issubset(results):
                 return self.send_error(400, "Missing restricted tool results")
             content = [tool_call("call_propose", "Propose", title="Fix result", body="Review the run change.")]
-        elif propose:
+        elif proposal:
             content, reason = [{"type": "text", "text": "Done."}], "end_turn"
         elif "call_notify" not in results:
             if not {"call_allowed", "call_denied"}.issubset(results):

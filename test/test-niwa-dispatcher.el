@@ -1740,16 +1740,170 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
       (should (string-search "https://github.com/owner/project/pull/31" (gethash "body" pr)))
       (should (equal "POST /repos/owner/project/pulls\n" (niwa-propose-publisher-test--read writes))))))
 
-(defun niwa-dispatcher-test--acceptance (root &optional source-head)
-  "Run the chain under ROOT, proposing from SOURCE-HEAD if supplied."
+(defun niwa-dispatcher-test--gitlab-start (root log)
+  "Start both fake GitLab instances under ROOT, with diagnostics in LOG.
+Return the server and its gateway sources, and bind their Emacs settings."
+  (let* ((ca (file-name-concat root "ca.pem"))
+         (capture (generate-new-buffer " *GitLab chain fixture*"))
+         (server (make-process
+                  :name "gitlab-chain-http" :buffer capture :noquery t :sentinel #'ignore
+                  :command (list "python3" (file-name-concat niwa-test--worktree-root
+                                                            "test/fixtures/propose-gitlab.py")
+                                 root "127.0.0.1" "--chain")))
+         sources success)
+    (unwind-protect
+        (progn
+          (niwa-test--await 10 (with-current-buffer capture (buffer-string))
+            (with-current-buffer capture (goto-char (point-min)) (looking-at "[0-9]+\n")))
+          (let ((port (with-current-buffer capture (string-trim (buffer-string)))))
+            (with-file-modes #o600
+              (with-temp-file (car auth-sources)
+                (dolist (instance '("gitlab-a" "gitlab-b"))
+                  (let ((url (format "https://127.0.0.1:%s/%s" port instance))
+                        (token (file-name-concat root (concat instance "-poll-token")))
+                        (reader (concat instance "-read")))
+                    (write-region (concat "poll-" instance) nil token nil 'silent)
+                    (insert (format "machine %s login bot port https password fake-gitlab-bot-%s\n"
+                                    instance instance)
+                            (format "machine %s login owner port https password fake-gitlab-reader-%s\n"
+                                    reader instance))
+                    (push `(,instance :kind gitlab :base-url ,url :ca-bundle ,ca
+                                      :agent-id 42 :agent-login "bot" :auth-source-host ,instance
+                                      :read-credential (:host ,reader :user "owner"))
+                          niwa-forge-instances)
+                    (push `(:name ,instance :kind "gitlab" :base_url ,url :ca_bundle ,ca
+                                  :token_file ,token :repositories ["team/project"]
+                                  :change_request_authors ((team/project . [42])))
+                          sources))))))
+          (set-process-buffer server log)
+          (setq success t)
+          (cons server (nreverse sources)))
+      (unless success (delete-process server))
+      (kill-buffer capture))))
+
+(defun niwa-dispatcher-test--gitlab-chain (root poll model-go requests-file log)
+  "Run the GitLab chain under ROOT with POLL and the fake model's files.
+Release each run with MODEL-GO and inspect REQUESTS-FILE, using LOG for failures."
+  (let* ((a "gitlab-a:team/project/merge_requests/12")
+         (b "gitlab-b:team/project/merge_requests/12")
+         (project (file-name-as-directory (file-name-concat root "checkout")))
+         (entries (lambda ()
+                    (mapcar #'niwa-dispatcher-test--json
+                            (directory-files (file-name-concat niwa-dispatcher-inbox-directory "new")
+                                             t "\\.json\\'"))))
+         (request-index 0))
+    (cl-labels ((finish (entry title phase)
+                  (let ((thread (gethash "thread" entry)) run)
+                    (niwa-dispatcher-scan)
+                    (niwa-test--await 10
+                        (format "No GitLab model request for %s: %S; notices: %S; gateway: %s"
+                                phase (niwa-dispatcher-read-record thread)
+                                (niwa-notice-store-list project)
+                                (with-current-buffer log (buffer-string)))
+                      (nth request-index (niwa-dispatcher-test--requests requests-file)))
+                    (let ((request (json-serialize
+                                    (nth request-index (niwa-dispatcher-test--requests requests-file)))))
+                      (dolist (text (list thread (gethash "id" entry) title))
+                        (should (string-search text request)))
+                      (should-not (string-search (if (equal thread a) b a) request))
+                      (when (equal phase "note")
+                        (should (string-search "@team/agents" request))
+                        (should (string-search "note-author" request))))
+                    (setq run (plist-get (niwa-dispatcher-read-record thread) :run))
+                    (should (equal (list (gethash "id" entry)) (plist-get run :entries)))
+                    (write-region phase nil model-go nil 'silent)
+                    ;; Propose parks the work for the owner instead of asking the model again.
+                    (cl-incf request-index (if (equal phase "propose") 2 3))
+                    (niwa-test--await 10
+                        (format "GitLab %s did not settle: %S; model requests: %s"
+                                phase (niwa-dispatcher-read-record thread)
+                                (length (niwa-dispatcher-test--requests requests-file)))
+                      (and (= request-index (length (niwa-dispatcher-test--requests requests-file)))
+                           (not (plist-get (niwa-dispatcher-read-record thread) :run))))
+                    (unless (equal phase "propose")
+                      (niwa-dispatcher-lobby-test--assert-notice thread (concat "Report ready: " phase)
+                                                                 (equal phase "note")))
+                    ;; The next phase inspects new mail before the explicit scan.
+                    (cancel-function-timers #'niwa-dispatcher-scan)
+                    (delete-file model-go)
+                    (plist-get run :session-id))))
+      (funcall poll "report")
+      (let* ((initial (funcall entries))
+             (entry (seq-find (lambda (item) (equal a (gethash "thread" item))) initial))
+             (twin (seq-find (lambda (item) (equal b (gethash "thread" item))) initial)))
+        (should (= (length initial) 2))
+        (dolist (item (list entry twin))
+          (should (= 42 (gethash "id" (gethash "author" item)))))
+        (should-not (equal (gethash "id" entry) (gethash "id" twin)))
+        (let* ((swapped (copy-hash-table entry))
+               (mandates (mapcar (lambda (instance)
+                                   (cons instance (list :source instance :repositories ["team/project"]
+                                                        :forge-binding (niwa-forge-instance-binding instance)
+                                                        :senders ["42"] :kinds ["pr_opened"])))
+                                 '("gitlab-a" "gitlab-b"))))
+          (should (equal '("gitlab-a") (plist-get (niwa-dispatcher-match-entry entry mandates) :matches)))
+          (should (equal '("gitlab-b") (plist-get (niwa-dispatcher-match-entry twin mandates) :matches)))
+          (puthash "source" "gitlab-b" swapped)
+          (should-not (plist-get (niwa-dispatcher-match-entry swapped mandates) :matches)))
+        (should (niwa-dispatcher-prove-host-credentials))
+        (finish entry "Bump dependency" "report")
+        (should-not (plist-get (niwa-dispatcher-read-record b) :run)))
+      (funcall poll "note")
+      (let ((entry (or (car (funcall entries))
+                       (ert-fail (list "No published GitLab note" (niwa-dispatcher-read-record a))))))
+        (should (equal a (gethash "thread" entry)))
+        (should (equal ["comment"] (gethash "kinds" entry)))
+        (finish entry "Please check @team/agents" "note"))
+      (funcall poll "propose")
+      (let* ((entry (car (funcall entries)))
+             (workspace (niwa-workspace-schedule-workspace project))
+             (destination (file-name-concat root "gitlab-b"))
+             (published (file-name-concat destination "published.json"))
+             (url (concat (nth 2 (niwa-forge-instance-binding "gitlab-b")) "/team/project/-/merge_requests/1")))
+        (should (equal b (gethash "thread" entry)))
+        (should (equal ["pr_updated"] (gethash "kinds" entry)))
+        (let* ((session-id (finish entry "Updated dependency" "propose"))
+               (notice (should (seq-find (lambda (item) (equal b (plist-get item :thread)))
+                                        (niwa-notice-store-list project))))
+               (cause (should (seq-find (lambda (item) (eq (plist-get item :kind) 'proposal))
+                                        (plist-get notice :causes)))))
+          (with-current-buffer (niwa-collaboration-lobby-session-buffer workspace session-id)
+            (niwa-pq-test--with-view-here view
+              (niwa-notice-act 'publish project (plist-get notice :id) (plist-get cause :key) #'ignore #'identity)
+              (should-not (file-exists-p published))
+              (let ((card (niwa-pq-test--card view)))
+                (should (string-search "Fix result" (plist-get card :text)))
+                (should (string-search "+reviewed change" (plist-get card :text)))
+                (niwa-pq-test--press card "RET")))))
+        (niwa-test--await 10 "GitLab MR link did not reach owner notices"
+          (seq-some (lambda (notice)
+                      (member url (mapcar #'niwa-notice-cause-change-request-url (plist-get notice :causes))))
+                    (niwa-notice-store-list project)))
+        (let* ((mr (niwa-dispatcher-test--json published))
+               (fork (file-name-concat destination "bot/project.git"))
+               (branch (gethash "source_branch" mr)))
+          (should (equal "Fix result" (gethash "title" mr)))
+          (should (equal 43 (gethash "source_project_id" mr)))
+          (should (string-search (gethash "url" entry) (gethash "description" mr)))
+          (should (equal "reviewed change" (niwa-propose-publisher-test--git fork "show" (concat branch ":result"))))
+          (should-not (file-exists-p (file-name-concat root "gitlab-a" "requests")))
+          (should-not (file-exists-p (file-name-concat root "gitlab-a" "bot/project.git"))))))))
+
+(defun niwa-dispatcher-test--acceptance (root &optional source-head gitlab)
+  "Run the chain under ROOT, proposing from SOURCE-HEAD if supplied.
+GITLAB selects the two-instance GitLab fixture instead of GitHub."
   (let* ((project (file-name-as-directory (file-name-concat root (if source-head "checkout" "project"))))
-         (repository (if source-head "owner/project" "FrauH0lle/niwa.el"))
+         (repository (cond (gitlab "team/project") (source-head "owner/project") (t "FrauH0lle/niwa.el")))
          (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
          (niwa-dispatcher-unattended t)
          (niwa-dispatcher-backend "acceptance")
          (niwa-dispatcher-dedicated-execution-host (and source-head t))
          (niwa-propose-broker-forges nil)
+         (niwa-propose-author-name (if gitlab "Chain Owner" niwa-propose-author-name))
+         (niwa-propose-author-email (if gitlab "owner@example.test" niwa-propose-author-email))
+         (niwa-forge-instances (unless gitlab niwa-forge-instances))
+         (auth-sources (if gitlab (list (file-name-concat root "authinfo")) auth-sources))
          (niwa-dispatcher--leases nil)
          (niwa-dispatcher--instance nil)
          (niwa-dispatcher-proof--noticed nil)
@@ -1777,13 +1931,13 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
          (socket-dir (file-name-concat root "socket"))
          (niwa-read-restriction-gateway-config-files (list config model-config))
          (heartbeat (file-name-concat niwa-dispatcher-inbox-directory "gateway.json"))
-         (phase-file (file-name-concat root "github-phase"))
+         (phase-file (file-name-concat root (if gitlab "gitlab-phase" "github-phase")))
          (port-file (file-name-concat root "github-port"))
          (requests-file (file-name-concat root "model-requests.jsonl"))
          (model-go (file-name-concat root "model-go"))
          (log (generate-new-buffer " *report-chain log*"))
          (initial-buffers (buffer-list))
-         fixture gateway model-gateway workspace)
+         fixture gitlab-fixture gateway model-gateway workspace)
     (unwind-protect
         (progn
           (dolist (program '("go" "bwrap" "python3" "openssl" "curl"))
@@ -1802,22 +1956,27 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
                          :name "report-chain-http" :buffer log :noquery t :sentinel #'ignore
                          :command (append (list "python3" (file-name-concat niwa-test--worktree-root
                                                                            "test/fixtures/dispatcher-acceptance.py") root)
-                                          (when source-head (list source-head)))))
+                                          (cond (gitlab '("--gitlab")) (source-head (list source-head))))))
           (niwa-test--await 10 (with-current-buffer log (buffer-string)) (file-exists-p port-file))
           (let ((host (format "127.0.0.1:%s" (string-trim (with-temp-buffer
                                                             (insert-file-contents port-file)
                                                             (buffer-string))))))
-            (write-region (if source-head "propose" "pending") nil phase-file nil 'silent)
+            (write-region (cond (gitlab "report") (source-head "propose") (t "pending")) nil phase-file nil 'silent)
             (gptel-make-anthropic "acceptance" :key "niwa-broker-placeholder"
               :host "niwa-broker.invalid" :protocol "http" :stream nil
               :models '((acceptance-model :capabilities (tool))))
             (let* ((token (file-name-concat root "token"))
                    (key (file-name-concat root "model-key"))
-                   (settings `(:poll_interval "1h"
-                               :sources [(:name "github" :kind "github" :token_file ,token
-                                          :repositories [,repository])])))
-              (write-region "fixture-github-token" nil token nil 'silent)
-              (set-file-modes token #o600)
+                   (settings (list :poll_interval "1h" :sources
+                                   (if gitlab
+                                       (pcase-let ((`(,process . ,sources)
+                                                    (niwa-dispatcher-test--gitlab-start root log)))
+                                         (setq gitlab-fixture process)
+                                         (vconcat sources))
+                                     (write-region "fixture-github-token" nil token nil 'silent)
+                                     (set-file-modes token #o600)
+                                     `[(:name "github" :kind "github" :token_file ,token
+                                        :repositories [,repository])]))))
               (write-region "fixture-model-token" nil key nil 'silent)
               (set-file-modes key #o600)
               (make-directory socket-dir)
@@ -1842,15 +2001,25 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
               :description "Proposal acceptance" :tools ((:tool "Read") (:tool "Bash") (:tool "Propose")))
             (let ((policy '(:model-provider "acceptance:acceptance-model"
                             :reasoning-effort nil :permission-mode full-auto)))
-              (if source-head
+              (cond
+               (gitlab
+                (dolist (spec '(("gitlab-a" "s-111111" ["pr_opened" "comment"] "report" dispatcher-acceptance)
+                                ("gitlab-b" "s-222222" ["pr_updated"] "propose" dispatcher-proposal-acceptance)))
+                  (pcase-let ((`(,instance ,id ,kinds ,ceiling ,preset) spec))
+                    (niwa-dispatcher-test--assignment
+                     project id kinds ["42"] :preset preset :policy policy
+                     :event `(:source ,instance :repositories [,repository] :kinds ,kinds
+                              :senders ["42"] :ceiling ,ceiling :handle "@team/agents")))))
+               (source-head
                   (niwa-dispatcher-test--assignment
                    project "s-111111" ["pr_opened"] ["dependabot"]
                    :preset 'dispatcher-proposal-acceptance :policy policy
                    :event `(:source "github" :repositories [,repository] :kinds ["pr_opened"]
-                            :senders ["dependabot"] :ceiling "propose"))
+                            :senders ["dependabot"] :ceiling "propose")))
+               (t
                 (niwa-dispatcher-test--assignment
                  project "s-111111" ["check_failed" "comment"] ["dependabot" "42"]
-                 :preset 'dispatcher-acceptance :policy policy)))
+                 :preset 'dispatcher-acceptance :policy policy))))
             (setq workspace (niwa-workspace-schedule-workspace project))
             (cl-labels
                 ((poll (phase)
@@ -1858,19 +2027,20 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
                    (when (file-exists-p heartbeat) (delete-file heartbeat))
                    (write-region phase nil phase-file nil 'silent)
                    (let ((process-environment (copy-sequence process-environment)))
-                     (setenv "HTTPS_PROXY" (concat "http://" host))
-                     (setenv "NO_PROXY" nil)
-                     (setenv "no_proxy" nil)
+                     (setenv "HTTPS_PROXY" (unless gitlab (concat "http://" host)))
+                     (setenv "NO_PROXY" (when gitlab "127.0.0.1"))
+                     (setenv "no_proxy" (when gitlab "127.0.0.1"))
                      (setenv "SSL_CERT_FILE" (file-name-concat root "github-cert.pem"))
                      (setq gateway (make-process :name "report-chain-gateway" :buffer log :noquery t
                                                  :sentinel #'ignore :command (list binary "-config" config))))
                    (niwa-test--await 10 (with-current-buffer log (buffer-string))
                      (file-exists-p heartbeat))
                    (let* ((data (niwa-dispatcher-test--json heartbeat))
-                          (repos (gethash "repositories" data))
-                          (status (gethash (concat "github:" repository) repos)))
-                     (should (equal (gethash "last_error" status) ""))
-                     (should (stringp (gethash "last_success" status)))
+                          (repos (gethash "repositories" data)))
+                     (dolist (instance (if gitlab '("gitlab-a" "gitlab-b") '("github")))
+                       (let ((status (gethash (concat instance ":" repository) repos)))
+                         (should (equal (gethash "last_error" status) ""))
+                         (should (stringp (gethash "last_success" status)))))
                      ;; The model broker shares grants with intake but publishes its own heartbeat.
                      (puthash "broker" (gethash "broker" (niwa-dispatcher-test--json model-heartbeat)) data)
                      (niwa--write-file-atomically heartbeat (json-serialize data))))
@@ -1893,7 +2063,9 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
                      (not (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
                    (delete-file model-go)))
               (niwa-dispatcher-lobby-test--with-lobby (root workspace)
-                (poll (if source-head "propose" "pending"))
+                (if gitlab
+                    (niwa-dispatcher-test--gitlab-chain root #'poll model-go requests-file log)
+                  (poll (if source-head "propose" "pending"))
                 (let ((entry (niwa-dispatcher-test--check-publication nil)))
                   (should (equal ["pr_opened"] (gethash "kinds" entry)))
                   (should (niwa-dispatcher-prove-host-credentials))
@@ -1931,8 +2103,8 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
                   (finish "comment" 3)
                   (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: comment" t)
                   (niwa-dispatcher-scan)
-                  (should (= (length (requests)) 6)))))))
-      (dolist (process (list gateway model-gateway fixture))
+                  (should (= (length (requests)) 6))))))))
+      (dolist (process (list gateway model-gateway fixture gitlab-fixture))
         (when (process-live-p process) (delete-process process)))
       (dolist (buffer (seq-difference (buffer-list) initial-buffers))
         (when-let* ((session (buffer-local-value 'niwa--session buffer)))
@@ -1959,6 +2131,25 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
     (niwa-propose-publisher-test--git
      checkout "config" (concat "url." upstream ".insteadOf") "https://github.com/owner/project.git")
     (niwa-dispatcher-test--acceptance root (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD"))))
+
+(niwa-deftest niwa-dispatcher-scan/end-to-end-gitlab
+  (:doc "Report, note and approved MR publication stay on their GitLab instances" :quiet t)
+  (let* ((root (make-temp-file "niwa-gitlab-chain-" t))
+         (checkout (file-name-concat root "checkout")))
+    (unwind-protect
+        (progn
+          (make-directory checkout)
+          (niwa-propose-publisher-test--git checkout "init" "-b" "main")
+          (niwa-propose-publisher-test--commit checkout "Base" "README" "Base\n")
+          (dolist (instance '("gitlab-a" "gitlab-b"))
+            (let ((upstream (file-name-concat root instance "team/project.git")))
+              (make-directory (file-name-directory upstream) t)
+              (niwa-propose-publisher-test--git root "clone" "--bare" checkout upstream)
+              (niwa-propose-publisher-test--git
+               upstream "update-ref" "refs/merge-requests/12/head"
+               (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD"))))
+          (niwa-dispatcher-test--acceptance root (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD") t))
+      (delete-directory root t))))
 
 (ert-deftest niwa-dispatcher-gptel-broker ()
   (skip-unless (getenv "NIWA_TEST_GPTEL_BROKER"))
@@ -2113,28 +2304,34 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
   (let* ((niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example.test/gitlab")
                                   ("other" :kind gitlab :base-url "https://other.example.test/gitlab")))
          (entry (niwa-dispatcher-test--json (niwa-dispatcher-test--contract "entry-gitlab-v1.json")))
+         (closed (niwa-dispatcher-test--json (niwa-dispatcher-test--contract "entry-gitlab-closed-v1.json")))
+         (note (niwa-dispatcher-test--json (niwa-dispatcher-test--contract "note-gitlab-v1.json")))
+         (edited (niwa-dispatcher-test--json (niwa-dispatcher-test--contract "note-gitlab-edited-v1.json")))
          (mandate '(:source "lab" :forge-binding ("lab" "gitlab" "https://lab.example.test/gitlab")
-                    :repositories ["group/nested/project"] :senders ["42"]
-                    :kinds ["pr_opened" "comment"] :handle "@team/agents"))
+                    :repositories ["group/nested/project"] :senders ["42" "33"]
+                    :kinds ["pr_opened" "comment"] :handle "@group/sub"))
          (other '(:source "other" :forge-binding ("other" "gitlab" "https://other.example.test/gitlab")
                   :repositories ["group/nested/project"] :senders ["42"] :kinds ["pr_opened"]))
          (assignments (list (cons 'a mandate) (cons 'b other))))
     (should (equal '(a) (plist-get (niwa-dispatcher-match-entry entry assignments) :matches)))
-    (puthash "kinds" ["comment"] entry)
-    (puthash "mentions" ["@team" "@team/Agents"] entry)
-    (should-not (plist-get (niwa-dispatcher-match-entry entry assignments) :matches))
-    (puthash "mentions" ["@team/agents"] entry)
-    (should (equal '(a) (plist-get (niwa-dispatcher-match-entry entry assignments) :matches)))
+    (should-not (plist-get (niwa-dispatcher-match-entry closed assignments) :matches))
+    (should (equal '(a) (plist-get (niwa-dispatcher-match-entry note assignments) :matches)))
+    (should-not (plist-get (niwa-dispatcher-match-entry edited assignments) :matches))
+    (dolist (handle '("@group" "@group/Sub"))
+      (let ((changed (plist-put (copy-sequence mandate) :handle handle)))
+        (should-not (plist-get (niwa-dispatcher-match-entry note (list (cons 'a changed))) :matches))))
     (puthash "url" "https://lab.example.test/old/group/nested/project/-/merge_requests/7" entry)
     (should-not (plist-get (niwa-dispatcher-match-entry entry assignments) :matches))))
 
 (niwa-deftest niwa-dispatcher-scan/forge-binding
   (:doc "Pause even idle mandates on drift or missing binding, with one notice after replay" :quiet t)
   (let* ((inbox (expand-file-name "inbox"))
+         (heartbeat (file-name-concat inbox "gateway.json"))
+         (contract (niwa-dispatcher-test--contract "heartbeat-gitlab-v1.json"))
          (niwa-dispatcher-inbox-directory inbox)
          (niwa-dispatcher--started nil)
          (niwa-dispatcher-unattended nil)
-         (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example/gitlab")))
+         (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example.test/gitlab")))
          (root (expand-file-name "project"))
          (id "s-111111")
          (workspace (progn (make-directory (file-name-concat root ".git") t)
@@ -2143,8 +2340,7 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
                   :senders ["42"] :ceiling "report")))
     (make-directory (file-name-concat inbox "new") t)
     (niwa-dispatcher-test--assignment root id ["pr_opened"] ["42"] :event event)
-    (with-temp-file (file-name-concat inbox "gateway.json")
-      (insert "{\"supported_schemas\":[1],\"poll_interval\":\"30s\",\"sources\":{\"lab\":{\"kind\":\"gitlab\",\"base_url\":\"https://lab.example/gitlab\"}}}"))
+    (copy-file contract heartbeat)
     (niwa-dispatcher-scan)
     (should (eq 'active (plist-get (niwa-workspace-schedule-get workspace id) :status)))
     (let ((niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example/new"))))
@@ -2153,8 +2349,9 @@ Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
     (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace id) :status)))
     (should (= 1 (length (niwa-notice-store-list root))))
     (niwa-dispatcher-test--assignment root "s-222222" ["pr_opened"] ["42"] :event event)
-    (with-temp-file (file-name-concat inbox "gateway.json")
-      (insert "{\"supported_schemas\":[1],\"poll_interval\":\"30s\",\"sources\":{\"lab\":{\"kind\":\"gitlab\",\"base_url\":\"https://lab.example/old\"}}}"))
+    (let ((data (niwa-dispatcher-test--json contract)))
+      (puthash "base_url" "https://lab.example.test/old" (gethash "lab" (gethash "sources" data)))
+      (write-region (json-serialize data) nil heartbeat nil 'silent))
     (niwa-dispatcher-scan)
     (should (eq 'paused (plist-get (niwa-workspace-schedule-get workspace "s-222222") :status)))
     (should (= 2 (length (niwa-notice-store-list root))))

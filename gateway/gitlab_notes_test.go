@@ -88,8 +88,10 @@ func TestGitLabPublishesNotesDespiteThrottledParentTouch(t *testing.T) {
 		case "Issue @group":
 			path, fragment, login, id, mentions = "issues/7", "note_902", "reporter", 34, []string{"@group"}
 		case "Recheck @group/sub and @group.":
+			matchGitLabGolden(t, e, cfg, "note-gitlab-edited-v1.json")
 			edited, mentions = true, []string{"@group/sub", "@group"}
 		case "Review @group/sub.":
+			matchGitLabGolden(t, e, cfg, "note-gitlab-v1.json")
 		default:
 			t.Fatalf("unexpected note: %+v", e)
 		}

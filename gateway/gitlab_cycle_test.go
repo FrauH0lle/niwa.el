@@ -103,6 +103,10 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 		last := entries[len(entries)-1]
 		if step == 0 {
 			matchGitLabGolden(t, last, cfg, "entry-gitlab-v1.json")
+			source := status.Sources["lab"]
+			source.BaseURL = "https://lab.example.test/gitlab"
+			status.Sources["lab"] = source
+			matchGitLabContract(t, status, "heartbeat-gitlab-v1.json")
 			// Standing authorizations check the event's instance; github's evidence bytes keep no source field.
 			var evidence publishedEvent
 			if err := readBrokerJSON(g.statePath(publishedEventName(last.ID)), &evidence); err != nil ||
@@ -133,7 +137,13 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 func matchGitLabGolden(t *testing.T, e entry, cfg sourceConfig, fixture string) {
 	t.Helper()
 	e.URL = strings.Replace(e.URL, cfg.BaseURL, "https://lab.example.test/gitlab", 1)
-	data, err := json.MarshalIndent(e, "", "  ")
+	e.Snapshot.Parent = strings.Replace(e.Snapshot.Parent, cfg.BaseURL, "https://lab.example.test/gitlab", 1)
+	matchGitLabContract(t, e, fixture)
+}
+
+func matchGitLabContract(t *testing.T, value any, fixture string) {
+	t.Helper()
+	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}

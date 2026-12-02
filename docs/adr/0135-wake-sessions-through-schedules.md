@@ -115,8 +115,8 @@ starts a fresh session for each run.
   above the creating session's (or, for a change, the stored one). The
   approved mode is not capped by the creating session's mode. Deleting needs
   no card.
-- **Event assignments.** A workspace schedule may have a GitHub event
-  mandate instead of timing. The approval card shows the source, repositories,
+- **Event assignments.** A workspace schedule may have a forge event
+  mandate instead of timing. The approval card shows the forge instance, repositories,
   kinds, stable sender IDs or classes, mention handle, `report` or `propose`
   ceiling, and whether the active root run may use WebFetch and WebSearch through the
   public-address connection guard. Only the owner can approve that exception.

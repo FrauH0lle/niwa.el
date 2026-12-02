@@ -412,7 +412,8 @@ Prove WORKSPACE's SCHEDULE is still approved and reserve a host slot."
        (niwa-dispatcher-map-records
         (lambda (record) (when (plist-get record :run) (cl-incf active))))
        (when-let* (((< active (default-value 'niwa-dispatcher-run-limit)))
-                   (mandate (plist-get schedule :event))
+                   (mandate (and (plist-get schedule :event)
+                                 (niwa-workspace-schedule-event-mandate schedule)))
                    ((eq (plist-get schedule :status) 'active))
                    ((equal schedule (niwa-workspace-schedule-get workspace (cdr key)))))
          (niwa-dispatcher--commit-record

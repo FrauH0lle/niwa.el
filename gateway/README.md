@@ -811,13 +811,18 @@ broker fails closed until it can.
 Signed GitLab mandates and approvals carry `format: 2` and a `binding` of
 `{"name","kind":"gitlab","baseUrl"}`. The broker accepts them only when the
 binding names the thread's instance and that instance's configured base URL.
-Unbound (legacy) signatures stay GitHub-only. Merge authors are numeric GitLab
+Unbound (legacy) signatures retain their bytes and authorize only `github`
+at `https://github.com`. Merge authors are numeric GitLab
 user IDs, and the method is `merge` or `squash`. A merge sends
 `PUT /projects/:id/merge_requests/:iid/merge` with `sha` set to the signed
 head and never requests auto-merge. The broker reads the target branch,
 author, head and `diff_refs` before the write and again after it. A target
 other than the signed base, before or after, is an incident hold, because
-GitLab cannot pin the target. A `200` that did not merge at once stays
+GitLab cannot pin the target. A retarget between the pre-read and the merge
+can land on another branch before the broker detects it. A Developer token
+can reach unprotected branches or branches that allow Developer merges; a
+Maintainer token can also reach branches that allow Maintainer merges. A
+`200` that did not merge at once stays
 `outcome_unknown`.
 
 An operate scope names a protected branch `ref` (`refKind: "branch"`,

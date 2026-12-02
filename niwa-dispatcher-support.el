@@ -316,8 +316,7 @@ Stale, paused and expired schedules do not launch or create a notice."
                                    nil)
                           (user-error (error-message-string err)))))
           (progn (niwa-dispatcher--pause-unsupported workspace thread schedule reason) nil)
-        (and (equal (plist-get (plist-get schedule :event) :source) "github")
-             (or (not expiry) (< (niwa-schedule-now) expiry))
+        (and (or (not expiry) (< (niwa-schedule-now) expiry))
              (equal schedule (niwa-workspace-schedule-get workspace id)))))))
 
 (provide 'niwa-dispatcher-support)
