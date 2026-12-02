@@ -1038,6 +1038,13 @@ sharing. That command lists notices across workspaces, including retained seen
 notices. **Clear** removes a run notice cause, leaving other causes on the
 same thread intact. Open and clear persist across reconnects.
 
+A pending proposal stays in the owner notice list even after it has been
+seen. **Publish** opens the [owner review card](#remote-interactions); opening
+it does not publish. **Discard proposal** removes the pending change without
+writing to the forge. After approval and successful publication, the pending
+cause is removed and a run notice links to the change request. Guests cannot
+see or act on proposal notices.
+
 Live session rows on owner and full links show the most important state the
 host can establish, in this order:
 

@@ -1,8 +1,8 @@
 # Forge proposal setup and readiness
 
-Niwa publishes committed changes as change requests. GitHub is the supported
-forge. Preflight makes only authenticated reads and never creates a fork or
-changes repository settings.
+Niwa publishes committed changes as change requests (pull requests on
+GitHub). The setup below is for GitHub. Preflight makes only authenticated
+reads and never creates a fork or changes repository settings.
 
 ## Set up the optional bot account
 
@@ -77,14 +77,21 @@ from a suggestion still requires an owner-only card, which names any fork
 to be created. The change request body links to the source thread when there
 is one; Niwa does not post a thread comment.
 
-On the Emacs route, without a bot, set `niwa-propose-owner-account` to your forge login and keep
-the author and workspace settings above. Put an expiring fine-grained token
+On the Emacs route, without a bot, set `niwa-propose-owner-account` to your
+forge login and keep the author and workspace settings above. Put an expiring fine-grained token
 for that account in the matching host `auth-source` entry. Select the
 upstream repository and grant **Contents: Read and write** and **Pull requests:
 Read and write**; grant **Workflows: Read and write** if you publish workflow
 changes. Niwa will push just the session's `niwa/s/<session-id>` branch with
 an exact lease. You are both the author and committer. Without a bot account,
 source-text sessions cannot publish and assignments cannot select `propose`.
+
+For the separate niwa-host interactive Git cutover, switch project remotes to
+HTTPS and use a credential helper with an expiring, repository-scoped owner
+token. Keep the token and `git/HOST` on the restricted-run deny list. Verify
+an interactive HTTPS push and rerun `M-x niwa-dispatcher-prove-host-credentials`
+for the new credential paths before removing SSH keys, SSH configuration,
+and `sshCommand` from `git/HOST`. Do not move the SSH keys to the gateway.
 
 ## Cut over GitHub to the broker
 
@@ -151,3 +158,20 @@ offers fresh review, reports that the change is already included, or offers
 notice. Publish becomes available again only if Niwa verifies that retrying
 is safe. If an earlier forge write is unconfirmed, Niwa keeps the record
 rather than overwriting or repeating the write.
+
+## Extend your own auto-merge policy
+
+Niwa does not merge proposals, enable auto-merge, or change branch protection.
+If you already enable auto-merge for Dependabot, you can separately choose
+to admit your proposal bot in that owner-controlled policy. On GitHub, match
+the exact bot account and expected fork, not a title, body, or branch prefix
+alone. Match successful CI to the current head of the pull request and keep
+required branch checks and reviews enforced by GitHub.
+
+Niwa's [Dependabot workflow](../.github/workflows/dependabot-auto-merge.yml)
+is a metadata-only example, not a drop-in policy for fork pull requests. To
+adapt it, account for the verified fork in both the workflow-run repository
+filter and the head-repository/branch lookup, then validate the exact pull
+request and its head before enabling GitHub's native auto-merge. Do not
+checkout or execute code from the fork in the write-enabled workflow. This
+uses your workflow's authority; it does not grant upstream rights to the bot.

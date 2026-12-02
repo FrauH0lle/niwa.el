@@ -91,6 +91,14 @@ credential goes only to host HTTPS and into URL-scoped Git configuration in the
 Git child's environment, not into arguments, files, or a restricted launch.
 Restricted launches use a private `/proc`, so they cannot inspect that child.
 
+For `propose` runs, only the private run checkout is writable among project
+checkouts. The main checkout and its Git object store remain read-only. The
+run cannot push: it has neither a forge credential nor access to the
+publisher's network route. The host checks the agent account's lack of
+upstream write access and the target fork, and requires owner approval of
+the exact proposal for work that took in source text. Full Auto does not
+approve publication. See [proposal setup and review](propose-checks.md).
+
 A restricted child launch probes the guarded Bubblewrap launcher again and
 refuses to start if the probe fails. Neither Full Access nor the `off`
 preference turns off the restricted read boundary. Additive child grants

@@ -1,6 +1,7 @@
 """Loopback GitHub CONNECT and Anthropic Messages for dispatcher acceptance."""
 
 import json
+import shlex
 import ssl
 import subprocess
 import sys
@@ -12,12 +13,24 @@ from urllib.parse import parse_qs
 
 root = Path(sys.argv[1]).resolve()
 host = "api.github.com"
-repo = "FrauH0lle/niwa.el"
+propose = len(sys.argv) > 2
+repo = "owner/project" if propose else "FrauH0lle/niwa.el"
+project = root / ("checkout" if propose else "project")
 ci_phases = ("pending", "failed", "rerun")
 comment_phases = ("comment", "edited")
 
 
 def github_payload(path, query, phase):
+    if phase == "propose":
+        if path == "/issues/comments":
+            return []
+        if path == "/pulls" and query.get("state") == ["open"]:
+            return [{"number": 31, "state": "open", "title": "Bump", "body": "Update dependencies.",
+                     "user": {"id": 49699333, "login": "dependabot[bot]", "type": "Bot"},
+                     "author_association": "CONTRIBUTOR", "head": {"sha": sys.argv[2]},
+                     "base": {"ref": "main"}}]
+        if path == "/actions/runs":
+            return {"workflow_runs": []}
     ci = phase in ci_phases
     if path == "/pulls" and query.get("state") == ["open"]:
         if phase == "closed" or phase in comment_phases:
@@ -74,7 +87,7 @@ class JSONHandler(BaseHTTPRequestHandler):
 class GitHub(JSONHandler):
     def do_GET(self):
         phase = (root / "github-phase").read_text().strip()
-        if phase not in (*ci_phases, *comment_phases, "updated", "closed"):
+        if phase not in (*ci_phases, *comment_phases, "updated", "closed", "propose"):
             return self.send_error(503, "Unknown GitHub phase")
         path, _, query = self.path.partition("?")
         prefix = f"/repos/{repo}"
@@ -122,8 +135,20 @@ class Fixture(JSONHandler):
                 if time.monotonic() >= until:
                     return self.send_error(504, "Timed out waiting for model-go")
                 time.sleep(0.05)
-            content = [tool_call(f"call_{name}", "Read", file_path=str(root / "project" / path))
+            content = [tool_call(f"call_{name}", "Read", file_path=str(project / path))
                        for name, path in [("allowed", "allowed"), ("denied", "denied/secret")]]
+            if propose:
+                content += [tool_call("call_write_outside", "Bash", description="Try writing the main checkout",
+                                      command=f"printf forbidden > {shlex.quote(str(project / 'allowed'))}"),
+                            tool_call("call_edit", "Bash", description="Commit edits in the run checkout",
+                                      command="printf private > result && git add result && git commit -m Draft && "
+                                              "printf 'reviewed change\\n' > result && git add result && git commit -m Final")]
+        elif propose and "call_propose" not in results:
+            if not {"call_allowed", "call_denied", "call_write_outside", "call_edit"}.issubset(results):
+                return self.send_error(400, "Missing restricted tool results")
+            content = [tool_call("call_propose", "Propose", title="Fix result", body="Review the run change.")]
+        elif propose:
+            content, reason = [{"type": "text", "text": "Done."}], "end_turn"
         elif "call_notify" not in results:
             if not {"call_allowed", "call_denied"}.issubset(results):
                 return self.send_error(400, "Missing Read results")

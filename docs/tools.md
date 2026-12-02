@@ -1689,6 +1689,25 @@ notice identifying each lost monitor by execution ID and description. These
 notices and saved event mail are read on the next turn; neither starts a
 request after restart.
 
+## Propose
+
+`Propose(title, body)` prepares a change request from the checkout's committed
+`HEAD`. It does not commit staged, unstaged, or untracked changes. Use it
+after committing the changes you want reviewed. Hosted publication uses the
+repository from the approved assignment or an owner-controlled workspace
+setting, not a remote chosen by the model.
+
+| Where the tool runs | What happens next |
+|---|---|
+| Owner session without source text | The owner's request is approval; the tool returns a change request link. On the Emacs route, it uses the bot if configured, otherwise the owner's HTTPS credential. |
+| Session started from source text | The owner reviews the exact proposal on an owner-only card before publication. |
+| Event assignment with a `propose` mandate | The tool saves a pending proposal and releases the run slot. The owner opens the review card with **Publish** in [owner notices](collaboration.md#the-lobby). |
+
+The host builds one commit from the reviewed tree on the verified base. The
+run's intermediate commits do not go to the forge. The change request body
+links to the source thread, if any; Niwa does not post a separate comment.
+See [setup and readiness](propose-checks.md) for credentials and review.
+
 ## Schedule
 
 `Schedule` lets the root conversation wake itself later with a note for its
@@ -1833,6 +1852,11 @@ before forwarding each request.
 For a GitHub event assignment, supply `event` instead of `when`. Its ceiling
 is `report` or `propose`; see
 [assignment approval and proposal readiness](propose-checks.md#approve-a-proposing-assignment).
+Without a verified bot account and a dedicated execution host, a new assignment
+defaults to `report`. An explicit but unsupported `propose` is refused; an
+existing `report` assignment does not gain authority. A `propose` mandate
+allows edits and commits in a private checkout, not a forge write. A pending
+proposal keeps its work record and checkout, but no run slot.
 Event assignments have no next run time. When the host configures
 `niwa-dispatcher-inbox-directory`, the dispatcher matches gateway entries and
 stores one work record per thread. Pausing an assignment keeps its waiting

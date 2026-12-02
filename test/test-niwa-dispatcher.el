@@ -15,11 +15,13 @@
 (require 'gptel-openai-responses)
 (require 'niwa-agent-control)
 (require 'niwa-claude-code-backend)
+(require 'niwa-collaboration-lobby)
 (require 'niwa-dispatcher)
 (require 'niwa-dispatcher-proof)
 (require 'niwa-dispatcher-runs)
 (require 'niwa-dispatcher-support)
 (require 'niwa-gptel-broker)
+(require 'niwa-notice-actions)
 (require 'niwa-execution)
 (require 'niwa-model-grant)
 (require 'niwa-notice-actions)
@@ -41,6 +43,9 @@
 (require 'niwa-permission-queue-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-permission-queue-test-support"))
+(require 'niwa-propose-publisher-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-propose-publisher-test-support"))
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -1651,15 +1656,83 @@ Return the actual publication, whose observation time and ID can vary."
       (should (string-search "behind base: yes (by 1); base CI at build time: red; stale: recheck after rebase" turn))
       (should-not (string-search "mention matched:" turn)))))
 
-(niwa-deftest niwa-dispatcher-scan/end-to-end
-  (:doc "real GitHub intake delivers restricted EVENT reports to owner lobby and push"
-   :quiet t)
-  (let* ((root (make-temp-file "niwa-report-chain-" t))
-         (project (file-name-as-directory (file-name-concat root "project")))
+(defun niwa-dispatcher-test--approve-proposal (root project source-head model-go requests-file entry)
+  "Check ENTRY's restricted run and approve its exact proposal.
+PROJECT is the main checkout under ROOT; SOURCE-HEAD is its public tip.
+Release the stubbed model through MODEL-GO and read REQUESTS-FILE."
+  (let* ((thread (gethash "thread" entry))
+         (fork (file-name-concat root "fork"))
+         (writes (file-name-concat root "writes"))
+         (url "https://github.com/owner/project/pull/1")
+         (before (niwa-propose-publisher-test--git fork "show-ref"))
+         (run (plist-get (niwa-dispatcher-read-record thread) :run))
+         reviewed)
+    (should (equal (plist-get run :entries) (list (gethash "id" entry))))
+    (write-region "propose" nil model-go nil 'silent)
+    (niwa-test--await 10 "Restricted tool results did not reach the stub model"
+      (nth 1 (niwa-dispatcher-test--requests requests-file)))
+    (let ((results (make-hash-table :test #'equal)))
+      (seq-doseq (message (gethash "messages" (nth 1 (niwa-dispatcher-test--requests requests-file))))
+        (let ((content (gethash "content" message)))
+          (when (vectorp content)
+            (seq-doseq (block content)
+              (when (equal (gethash "type" block) "tool_result")
+                (puthash (gethash "tool_use_id" block) (json-serialize block) results))))))
+      (should (string-search "workspace-readable" (gethash "call_allowed" results)))
+      (should (string-search "Restricted read boundary" (gethash "call_denied" results)))
+      (should-not (string-search "must-not-reach-model" (gethash "call_denied" results)))
+      (should (string-match-p "Read-only file system\\|Permission denied" (gethash "call_write_outside" results)))
+      (should (string-search "Final" (gethash "call_edit" results))))
+    (should (equal "workspace-readable" (niwa-propose-publisher-test--read (file-name-concat project "allowed"))))
+    (niwa-test--await 10 "Proposal did not settle"
+      (not (plist-get (niwa-dispatcher-read-record thread) :run)))
+    (let* ((notice (should (seq-find (lambda (item) (equal (plist-get item :thread) thread))
+                                    (niwa-notice-store-list project))))
+           (cause (should (seq-find (lambda (item) (eq (plist-get item :kind) 'proposal))
+                                    (plist-get notice :causes)))))
+      (niwa-dispatcher-lobby-test--assert-notice thread (plist-get cause :text))
+      (with-current-buffer (niwa-collaboration-lobby-session-buffer
+                            (niwa-workspace-schedule-workspace project) (plist-get run :session-id))
+        (niwa-pq-test--with-view-here view
+          (should (eq (current-buffer)
+                      (niwa-notice-act 'publish project (plist-get notice :id) (plist-get cause :key)
+                                       #'ignore #'identity)))
+          (should (equal before (niwa-propose-publisher-test--git fork "show-ref")))
+          (should-not (file-exists-p writes))
+          (let* ((card (niwa-pq-test--card view)) (text (plist-get card :text)))
+            (dolist (part '("agent:niwa/" "Fix result" "Review the run change." "+reviewed change"))
+              (should (string-search part text)))
+            (should (string-match "Commit: \\([0-9a-f]+\\)" text))
+            (setq reviewed (match-string 1 text))
+            (niwa-pq-test--press card "RET")))))
+    (niwa-test--await 10 "Published change request did not reach owner notices"
+      (seq-some (lambda (notice)
+                  (member url (mapcar #'niwa-notice-cause-change-request-url (plist-get notice :causes))))
+                (niwa-notice-store-list project)))
+    (let* ((prs (gethash "prs" (niwa-dispatcher-test--json (file-name-concat root "forge.json"))))
+           (pr (progn (should (= (length prs) 1)) (aref prs 0)))
+           (head (gethash "head" pr))
+           (branch (gethash "ref" head)))
+      (should (equal branch (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*" "--format=%(refname:short)")))
+      (should (equal reviewed (gethash "sha" head)))
+      (should (equal reviewed (niwa-propose-publisher-test--git fork "rev-list" (concat source-head ".." branch))))
+      (should (equal source-head (niwa-propose-publisher-test--git fork "rev-parse" (concat branch "^"))))
+      (should (equal "reviewed change" (niwa-propose-publisher-test--git fork "show" (concat branch ":result"))))
+      (should (equal "main" (gethash "ref" (gethash "base" pr))))
+      (should (equal "Fix result" (gethash "title" pr)))
+      (should (string-search "https://github.com/owner/project/pull/31" (gethash "body" pr)))
+      (should (equal "POST /repos/owner/project/pulls\n" (niwa-propose-publisher-test--read writes))))))
+
+(defun niwa-dispatcher-test--acceptance (root &optional source-head)
+  "Run the chain under ROOT, proposing from SOURCE-HEAD if supplied."
+  (let* ((project (file-name-as-directory (file-name-concat root (if source-head "checkout" "project"))))
+         (repository (if source-head "owner/project" "FrauH0lle/niwa.el"))
          (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
          (niwa-dispatcher-unattended t)
          (niwa-dispatcher-backend "acceptance")
+         (niwa-dispatcher-dedicated-execution-host (and source-head t))
+         (niwa-propose-broker-forges nil)
          (niwa-dispatcher--leases nil)
          (niwa-dispatcher--instance nil)
          (niwa-dispatcher-proof--noticed nil)
@@ -1706,15 +1779,18 @@ Return the actual publication, whose observation time and ID can vary."
           (write-region "must-not-reach-model" nil denied nil 'silent)
           (let ((default-directory (file-name-as-directory
                                     (file-name-concat niwa-test--worktree-root "gateway"))))
-            (should (equal 0 (call-process "go" nil log nil "build" "-modcacherw" "-o" binary "."))))
+            (unless (eq 0 (call-process "go" nil log nil "build" "-modcacherw" "-o" binary "."))
+              (ert-fail (with-current-buffer log (buffer-string)))))
           (setq fixture (make-process
                          :name "report-chain-http" :buffer log :noquery t :sentinel #'ignore
-                         :command (list "python3" (file-name-concat niwa-test--worktree-root
-                                                                   "test/fixtures/dispatcher-acceptance.py") root)))
+                         :command (append (list "python3" (file-name-concat niwa-test--worktree-root
+                                                                           "test/fixtures/dispatcher-acceptance.py") root)
+                                          (when source-head (list source-head)))))
           (niwa-test--await 10 (with-current-buffer log (buffer-string)) (file-exists-p port-file))
           (let ((host (format "127.0.0.1:%s" (string-trim (with-temp-buffer
                                                             (insert-file-contents port-file)
                                                             (buffer-string))))))
+            (write-region (if source-head "propose" "pending") nil phase-file nil 'silent)
             (gptel-make-anthropic "acceptance" :key "niwa-broker-placeholder"
               :host "niwa-broker.invalid" :protocol "http" :stream nil
               :models '((acceptance-model :capabilities (tool))))
@@ -1722,7 +1798,7 @@ Return the actual publication, whose observation time and ID can vary."
                    (key (file-name-concat root "model-key"))
                    (settings `(:poll_interval "1h"
                                :sources [(:name "github" :kind "github" :token_file ,token
-                                          :repositories ["FrauH0lle/niwa.el"])])))
+                                          :repositories [,repository])])))
               (write-region "fixture-github-token" nil token nil 'silent)
               (set-file-modes token #o600)
               (write-region "fixture-model-token" nil key nil 'silent)
@@ -1745,11 +1821,19 @@ Return the actual publication, whose observation time and ID can vary."
             (niwa-tools-register)
             (niwa-define-preset dispatcher-acceptance
               :description "Intake acceptance" :tools ((:tool "Read") (:tool "Notify")))
-            (niwa-dispatcher-test--assignment
-             project "s-111111" ["check_failed" "comment"] ["dependabot" "42"]
-             :preset 'dispatcher-acceptance
-             :policy '(:model-provider "acceptance:acceptance-model"
-                       :reasoning-effort nil :permission-mode full-auto))
+            (niwa-define-preset dispatcher-proposal-acceptance
+              :description "Proposal acceptance" :tools ((:tool "Read") (:tool "Bash") (:tool "Propose")))
+            (let ((policy '(:model-provider "acceptance:acceptance-model"
+                            :reasoning-effort nil :permission-mode full-auto)))
+              (if source-head
+                  (niwa-dispatcher-test--assignment
+                   project "s-111111" ["pr_opened"] ["dependabot"]
+                   :preset 'dispatcher-proposal-acceptance :policy policy
+                   :event `(:source "github" :repositories [,repository] :kinds ["pr_opened"]
+                            :senders ["dependabot"] :ceiling "propose"))
+                (niwa-dispatcher-test--assignment
+                 project "s-111111" ["check_failed" "comment"] ["dependabot" "42"]
+                 :preset 'dispatcher-acceptance :policy policy)))
             (setq workspace (niwa-workspace-schedule-workspace project))
             (cl-labels
                 ((poll (phase)
@@ -1767,7 +1851,7 @@ Return the actual publication, whose observation time and ID can vary."
                      (file-exists-p heartbeat))
                    (let* ((data (niwa-dispatcher-test--json heartbeat))
                           (repos (gethash "repositories" data))
-                          (status (gethash "github:FrauH0lle/niwa.el" repos)))
+                          (status (gethash (concat "github:" repository) repos)))
                      (should (equal (gethash "last_error" status) ""))
                      (should (stringp (gethash "last_success" status)))
                      ;; The model broker shares grants with intake but publishes its own heartbeat.
@@ -1792,41 +1876,45 @@ Return the actual publication, whose observation time and ID can vary."
                      (not (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
                    (delete-file model-go)))
               (niwa-dispatcher-lobby-test--with-lobby (root workspace)
-                (poll "pending")
-                (should (equal ["pr_opened"] (gethash "kinds" (niwa-dispatcher-test--check-publication nil))))
-                (should (niwa-dispatcher-prove-host-credentials))
-                (niwa-dispatcher-scan)
-                (poll "failed")
-                (let ((entry (niwa-dispatcher-test--check-publication "dependabot-ci-failed-v1.json")))
+                (poll (if source-head "propose" "pending"))
+                (let ((entry (niwa-dispatcher-test--check-publication nil)))
+                  (should (equal ["pr_opened"] (gethash "kinds" entry)))
+                  (should (niwa-dispatcher-prove-host-credentials))
                   (niwa-dispatcher-scan)
-                  (first-request 0 entry)
-                  (let ((run (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
-                    (should (eq (plist-get run :state) 'running))
-                    (poll "failed")
-                    (should-not (directory-files (file-name-concat niwa-dispatcher-inbox-directory "new")
-                                                 nil "\\.json\\'"))
+                  (when source-head
+                    (niwa-dispatcher-test--approve-proposal root project source-head model-go requests-file entry)))
+                (unless source-head
+                  (poll "failed")
+                  (let ((entry (niwa-dispatcher-test--check-publication "dependabot-ci-failed-v1.json")))
                     (niwa-dispatcher-scan)
-                    (should (equal run (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
-                    (should (= (length (requests)) 1))))
-                (finish "pr" 0)
-                (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: pr")
-                (dolist (step '(("rerun" . "dependabot-ci-pending-v1.json")
-                                ("updated" . "dependabot-updated-v1.json")
-                                ("closed" . "dependabot-closed-v1.json")))
-                  (poll (car step))
-                  (niwa-dispatcher-test--check-publication (cdr step))
-                  (niwa-dispatcher-scan))
-                (poll "comment")
-                (let ((entry (niwa-dispatcher-test--check-publication "comment-v1.json")))
+                    (first-request 0 entry)
+                    (let ((run (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
+                      (should (eq (plist-get run :state) 'running))
+                      (poll "failed")
+                      (should-not (directory-files (file-name-concat niwa-dispatcher-inbox-directory "new")
+                                                   nil "\\.json\\'"))
+                      (niwa-dispatcher-scan)
+                      (should (equal run (plist-get (niwa-dispatcher-read-record niwa-dispatcher-test--thread) :run)))
+                      (should (= (length (requests)) 1))))
+                  (finish "pr" 0)
+                  (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: pr")
+                  (dolist (step '(("rerun" . "dependabot-ci-pending-v1.json")
+                                  ("updated" . "dependabot-updated-v1.json")
+                                  ("closed" . "dependabot-closed-v1.json")))
+                    (poll (car step))
+                    (niwa-dispatcher-test--check-publication (cdr step))
+                    (niwa-dispatcher-scan))
+                  (poll "comment")
+                  (let ((entry (niwa-dispatcher-test--check-publication "comment-v1.json")))
+                    (niwa-dispatcher-scan)
+                    (first-request 3 entry))
+                  (poll "edited")
+                  (niwa-dispatcher-test--check-publication "comment-edited-v1.json")
                   (niwa-dispatcher-scan)
-                  (first-request 3 entry))
-                (poll "edited")
-                (niwa-dispatcher-test--check-publication "comment-edited-v1.json")
-                (niwa-dispatcher-scan)
-                (finish "comment" 3)
-                (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: comment" t)
-                (niwa-dispatcher-scan)
-                (should (= (length (requests)) 6))))))
+                  (finish "comment" 3)
+                  (niwa-dispatcher-lobby-test--assert-notice niwa-dispatcher-test--thread "Report ready: comment" t)
+                  (niwa-dispatcher-scan)
+                  (should (= (length (requests)) 6)))))))
       (dolist (process (list gateway model-gateway fixture))
         (when (process-live-p process) (delete-process process)))
       (dolist (buffer (seq-difference (buffer-list) initial-buffers))
@@ -1836,8 +1924,24 @@ Return the actual publication, whose observation time and ID can vary."
       (dolist (timer (list niwa-schedule--timer niwa-schedule--horizon-timer))
         (when (timerp timer) (cancel-timer timer)))
       (niwa-dispatcher-test--close-leases)
-      (kill-buffer log)
+      (kill-buffer log))))
+
+(niwa-deftest niwa-dispatcher-scan/end-to-end
+  (:doc "real GitHub intake delivers restricted EVENT reports to owner lobby and push"
+   :quiet t)
+  (let ((root (make-temp-file "niwa-report-chain-" t)))
+    (unwind-protect (niwa-dispatcher-test--acceptance root)
       (delete-directory root t))))
+
+(niwa-deftest niwa-dispatcher-scan/end-to-end-propose
+  (:doc "a real gateway event yields one reviewed change request from a restricted run"
+   :quiet t)
+  (niwa-propose-publisher-test--with-forge
+    (niwa-propose-publisher-test--commit checkout "Dependency update" "dependency" "updated\n")
+    (niwa-propose-publisher-test--git checkout "push" upstream "HEAD:refs/pull/31/head")
+    (niwa-propose-publisher-test--git
+     checkout "config" (concat "url." upstream ".insteadOf") "https://github.com/owner/project.git")
+    (niwa-dispatcher-test--acceptance root (niwa-propose-publisher-test--git checkout "rev-parse" "HEAD"))))
 
 (ert-deftest niwa-dispatcher-gptel-broker ()
   (skip-unless (getenv "NIWA_TEST_GPTEL_BROKER"))
