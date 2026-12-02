@@ -412,7 +412,7 @@
          (unattended ,unattended)
          (process-environment (copy-sequence process-environment))
          (niwa-dispatcher-inbox-directory (file-name-concat parent "inbox"))
-         (thread "github:owner/repo:pull:13")
+         (thread ,thread)
          (niwa-permission-queue-timeout (and unattended 0.02))
          results)
     (unwind-protect
@@ -424,7 +424,8 @@
                 (niwa-session-permission-mode session) ,mode)
           (when unattended
             (setenv "XDG_STATE_HOME" (file-name-concat parent "host-state"))
-            (make-directory niwa-dispatcher-inbox-directory)
+            (make-directory niwa-dispatcher-inbox-directory))
+          (when thread
             (niwa-dispatcher-update-record
              thread (lambda (record)
                       (plist-put (or record (list :version 1 :thread thread :state 'open)) :run
@@ -472,7 +473,8 @@
               (should (= (length results) (1+ i)))
               (should-not (niwa-session-permission-queue session))
               (when unattended
-                (should-not (niwa-notice-store-list root))
+                (should-not (niwa-notice-store-list root)))
+              (when thread
                 (should (eq 'running (plist-get (plist-get (niwa-dispatcher-read-record thread)
                                                           :run) :state))))
               (should (niwa-session-source-text-p session)))))
@@ -481,15 +483,17 @@
       (when (buffer-live-p data) (kill-buffer data))
       (delete-directory parent t)
       (niwa-workspace-clear-registry)))
-  (mode unattended)
+  (mode unattended thread)
   :doc "Ask requires a fresh owner approval for each live Eval"
-  'ask nil
+  'ask nil nil
   :doc "Edits requires a fresh owner approval for each live Eval"
-  'edits nil
+  'edits nil nil
   :doc "Full Access requires a fresh owner approval for each live Eval"
-  'full-auto nil
+  'full-auto nil nil
   :doc "An unattended owner card waits without a deadline and stores one push notice"
-  'full-auto t)
+  'full-auto t "github:owner/repo:pull:13"
+  :doc "Distinct cards in a threadless timed run each store a push notice"
+  'full-auto t nil)
 
 (niwa-deftest niwa-permission-queue--restricted-child-execution
   (:quiet t)

@@ -75,13 +75,13 @@ func TestGitHubCommentPublishesBoundedProseMentionsAndUnknownAuthors(t *testing.
 	var phase atomic.Int32
 	var body strings.Builder
 	body.WriteString("FYI (@Agent), ping @another. Not mail@example.com or \\@escaped.\n" +
-		"> @quoted\n@still-quoted\n\n" +
+		"> @quoted\n@still-quoted\n####### @not-a-heading\n## @owner\n\n" +
 		"  ````go\n@fenced\n```\n@still-fenced\n````\n" +
 		"~~~\n@tilde\n~~~\n\n" +
 		"plain `@inline` and `` ` @multiline\n@still-inline `` with @Agent and @last.\n\n" +
 		"    @indented\n\n" +
 		"A lone ` is literal: @literal.\n")
-	want := []string{"@Agent", "@another", "@last", "@literal"}
+	want := []string{"@Agent", "@another", "@owner", "@last", "@literal"}
 	for i := 0; i <= 128; i++ {
 		handle := fmt.Sprintf("@member-%03d", i)
 		fmt.Fprintln(&body, handle)

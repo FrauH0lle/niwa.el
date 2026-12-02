@@ -382,7 +382,8 @@ Return non-nil when it was denied."
                     nil))))
         (when (memq entry (niwa-permission-queue--get session))
           (when (niwa-notice-store-add root 'permission "Permission card waiting" key
-                                       :thread thread :action (list :session-id session-id) :push t)
+                                      :thread thread :action (list :session-id session-id)
+                                      :push t :dedupe-text nil)
             ;; Cancellation can settle the entry while the durable write yields.
             (if (memq entry (niwa-permission-queue--get session))
                 (niwa-queue--entry-metadata-put entry :waiting-notice (cons root key))

@@ -22,6 +22,12 @@ func githubMentionHandle(text string) (int, bool) {
 	return end, next != '/' && next != '_' && !unicode.IsLetter(next) && !unicode.IsNumber(next)
 }
 
+func githubMentionHeading(trim string) bool {
+	rest := strings.TrimLeft(trim, "#")
+	level := len(trim) - len(rest)
+	return level >= 1 && level <= 6 && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
+}
+
 type githubMentionBlocks struct {
 	fence  string
 	quoted bool
@@ -48,7 +54,7 @@ func (b *githubMentionBlocks) skip(line string, proseOpen bool) bool {
 		b.quoted = strings.Trim(trim, "> \t\r\n") != ""
 	case blank:
 		b.quoted = false
-	case (!indented || proseOpen) && (!b.quoted || strings.HasPrefix(trim, "# ")):
+	case (!indented || proseOpen) && (!b.quoted || (!indented && githubMentionHeading(trim))):
 		b.quoted = false
 		return false
 	}
