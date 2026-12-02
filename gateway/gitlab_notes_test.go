@@ -14,6 +14,81 @@ import (
 
 const gitLabIssues = gitLabAPI + gitLabTestProject + "/issues"
 
+func TestGitLabBackfillsNotesWithinPollBudget(t *testing.T) {
+	const notePages = 1001
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var calls, lastPage atomic.Int32
+	var failNotes atomic.Bool
+	failNotes.Store(true)
+	cfg := fakeGitLab(t, "lab", []int64{22}, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		q := r.URL.Query()
+		w.Header().Set("Date", now.Format(http.TimeFormat))
+		switch r.URL.EscapedPath() {
+		case gitLabAPI + "/version":
+			fmt.Fprint(w, `{"version":"18.11.0"}`)
+		case gitLabAPI + "/personal_access_tokens/self":
+			fmt.Fprint(w, `{"id":22,"scopes":["read_api"]}`)
+		case gitLabMRs:
+			if q.Get("state") == "opened" {
+				fmt.Fprint(w, `[{"iid":1,"state":"opened","author":{"id":22}}]`)
+			} else {
+				fmt.Fprint(w, `[{"iid":1}]`)
+			}
+		case gitLabMRs + "/1":
+			fmt.Fprint(w, `{"iid":1,"title":"Bot MR","state":"opened","author":{"id":22,"username":"bot"}}`)
+		case gitLabMRs + "/1/notes":
+			if failNotes.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			page := 1
+			if raw := q.Get("page"); raw != "" {
+				page, _ = strconv.Atoi(raw)
+			}
+			if want := int(lastPage.Add(1)); page != want {
+				t.Errorf("note page = %d, want %d", page, want)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if page < notePages {
+				w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
+			}
+			fmt.Fprintf(w, `[{"id":%d,"body":"note %d","created_at":%q,"updated_at":%q}]`, page, page, now.Format(time.RFC3339), now.Format(time.RFC3339))
+		case gitLabIssues:
+			fmt.Fprint(w, `[]`)
+		default:
+			t.Errorf("unexpected route %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	g := gitLabTestGateway(t, func() time.Time { return now }, cfg)
+	status := gitLabCycle(t, g).Repositories["lab:"+gitLabTestRepo]
+	if got := gitLabEntries(t, g); len(got) != 1 || got[0].Snapshot.Title != "Bot MR" || status.LastError == "" {
+		t.Fatalf("failed notes scan: want bot MR and diagnostic, got %d entries and status %+v", len(got), status)
+	}
+	failNotes.Store(false)
+	calls.Store(0)
+	status = gitLabCycle(t, g).Repositories["lab:"+gitLabTestRepo]
+	if got, pages := calls.Load(), lastPage.Load(); got > 1000 || pages == 0 || pages >= notePages || status.LastError != "" {
+		t.Fatalf("partial backfill: %d calls, %d note pages, status %+v", got, pages, status)
+	}
+	if got := len(gitLabEntries(t, g)); got != int(lastPage.Load())+1 {
+		t.Fatalf("partial backfill published %d entries for %d note pages and one MR", got, lastPage.Load())
+	}
+	var err error
+	g, err = openGateway(filepath.Join(filepath.Dir(g.inbox), "config.json"), nil, g.now, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls.Store(0)
+	status = gitLabCycle(t, g).Repositories["lab:"+gitLabTestRepo]
+	if got := len(gitLabEntries(t, g)); got != notePages+1 || calls.Load() > 1000 || status.LastError != "" {
+		t.Fatalf("resumed backfill: %d entries, %d calls, status %+v", got, calls.Load(), status)
+	}
+	assertGitLabCommentCursor(t, g, now)
+}
+
 func TestGitLabPublishesNotesDespiteThrottledParentTouch(t *testing.T) {
 	var phase atomic.Int32
 	start := time.Date(2026, 12, 1, 0, 0, 10, 0, time.UTC)
@@ -23,13 +98,17 @@ func TestGitLabPublishesNotesDespiteThrottledParentTouch(t *testing.T) {
 		serverNow := start.Add(time.Duration(step) * 20 * time.Second)
 		w.Header().Set("Date", serverNow.Format(http.TimeFormat))
 		q := r.URL.Query()
+		order, sort := "updated_at", "desc"
+		if step == 0 {
+			order, sort = "created_at", "asc"
+		}
 		switch r.URL.EscapedPath() {
 		case gitLabAPI + "/version":
 			fmt.Fprint(w, `{"version":"18.11.0"}`)
 		case gitLabAPI + "/personal_access_tokens/self":
 			fmt.Fprint(w, `{"id":22,"scopes":["read_api"]}`)
 		case gitLabMRs, gitLabIssues:
-			if q.Get("scope") != "all" || q.Get("state") != "all" || q.Get("order_by") != "updated_at" || q.Get("sort") != "desc" {
+			if q.Get("scope") != "all" || q.Get("state") != "all" || q.Get("order_by") != order || q.Get("sort") != sort {
 				t.Errorf("wrong changed parent filters: %v", q)
 			}
 			wantAfter := ""
@@ -45,7 +124,7 @@ func TestGitLabPublishesNotesDespiteThrottledParentTouch(t *testing.T) {
 				fmt.Fprintf(w, `[{"id":502,"iid":7,"state":"closed","updated_at":%q}]`, parentUpdated.Format(time.RFC3339))
 			}
 		case gitLabMRs + "/7/notes", gitLabIssues + "/7/notes":
-			if q.Get("order_by") != "updated_at" || q.Get("sort") != "desc" {
+			if q.Get("order_by") != order || q.Get("sort") != sort {
 				t.Errorf("wrong note sort: %v", q)
 			}
 			if q.Get("page") != "" {
@@ -132,12 +211,12 @@ func TestGitLabChangedParentPageChurn(t *testing.T) {
 				case gitLabIssues:
 					fmt.Fprint(w, `[]`)
 				case gitLabMRs:
-					if q.Get("sort") != "desc" || q.Get("state") != "all" || q.Get("order_by") != "updated_at" {
-						t.Errorf("unexpected parent scan: %s", r.URL)
-					}
 					if step == 0 {
 						fmt.Fprint(w, `[]`)
 						return
+					}
+					if q.Get("sort") != "desc" || q.Get("state") != "all" || q.Get("order_by") != "updated_at" {
+						t.Errorf("unexpected parent scan: %s", r.URL)
 					}
 					page := 1
 					if raw := q.Get("page"); raw != "" {

@@ -32,6 +32,7 @@ type Batch struct {
 	Observations  []Observation
 	Checkpoint    string
 	RateRemaining *int
+	PartialError  error
 }
 
 type pollInstance struct {
@@ -242,12 +243,7 @@ func (g *gateway) scanInstance(ctx context.Context, l *ledger, checkpoints map[s
 		}
 		status.LastError = ""
 		if err != nil {
-			status.LastError = "repository poll failed"
-			if errors.Is(err, errPollNotFound) {
-				status.LastError = "repository unavailable: no access or gone"
-			} else if safe, ok := err.(pollStatus); ok {
-				status.LastError = safe.Error()
-			}
+			status.LastError = repositoryPollError(err)
 			g.heartbeat.Repositories[statusKey] = status
 			continue
 		}
@@ -275,11 +271,25 @@ func (g *gateway) scanInstance(ctx context.Context, l *ledger, checkpoints map[s
 			g.heartbeat.Repositories[statusKey] = status
 			return err
 		}
-		success := g.now().UTC()
-		status.LastSuccess = &success
+		if batch.PartialError != nil {
+			status.LastError = repositoryPollError(batch.PartialError)
+		} else {
+			success := g.now().UTC()
+			status.LastSuccess = &success
+		}
 		g.heartbeat.Repositories[statusKey] = status
 	}
 	return nil
+}
+
+func repositoryPollError(err error) string {
+	if errors.Is(err, errPollNotFound) {
+		return "repository unavailable: no access or gone"
+	}
+	if safe, ok := err.(pollStatus); ok {
+		return safe.Error()
+	}
+	return "repository poll failed"
 }
 
 func (g *gateway) statePath(name string) string {

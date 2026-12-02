@@ -9,7 +9,9 @@ it closed or merged.
 The gateway reads **conversation comments** on issues, GitHub pull requests,
 and GitLab merge requests, including closed ones. It does not publish inline
 review comments, review bodies, commit comments, or GitLab system notes.
-The first scan reads available history. Later GitHub scans overlap their last
+The first scan reads available history. GitLab backfills it in creation order,
+resuming at the saved page when a poll runs out of budget. Bot merge requests
+are still published if the notes scan fails. Later GitHub scans overlap their last
 cutoff by one minute; GitLab scans look for parents updated since two minutes
 before the last scan's server time, then read notes at or above the cutoff.
 The overlap covers GitLab throttling updates to the parent's timestamp. If a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -22,31 +23,65 @@ type gitlabNote struct {
 	}
 }
 
-func (s *gitlabSource) pollNotes(ctx context.Context, project, repo string, prior *time.Time) ([]Observation, *time.Time, error) {
-	var through time.Time
+var gitLabNoteKinds = [...]string{"merge_requests", "issues"}
+
+type gitlabNoteBackfill struct {
+	Through    time.Time `json:"through"`
+	Kind       int       `json:"kind"`
+	ParentPage int       `json:"parent_page"`
+	ParentIID  int64     `json:"parent_iid,omitempty"`
+	NotePage   int       `json:"note_page"`
+}
+
+func (b gitlabNoteBackfill) valid() bool {
+	return !b.Through.IsZero() && b.Kind >= 0 && b.Kind < len(gitLabNoteKinds) &&
+		b.ParentPage > 0 && b.NotePage > 0 && b.ParentIID >= 0 && (b.NotePage == 1 || b.ParentIID > 0)
+}
+
+func (s *gitlabSource) pollNotes(ctx context.Context, project, repo string, prior *time.Time, resume *gitlabNoteBackfill) ([]Observation, *time.Time, *gitlabNoteBackfill, error) {
+	cursor := gitlabNoteBackfill{ParentPage: 1, NotePage: 1}
+	if resume != nil {
+		cursor = *resume
+	}
+	order, sort := "updated_at", "desc"
+	if prior == nil {
+		// Edits and newly created objects should not reorder pages already read.
+		order, sort = "created_at", "asc"
+	}
 	var duplicate bool
 	var observations []Observation
 	seenNotes := make(map[int64]bool)
 	indices := make(map[int64]int)
-	for _, kind := range []string{"merge_requests", "issues"} {
+	for ; cursor.Kind < len(gitLabNoteKinds); cursor.Kind++ {
+		kind := gitLabNoteKinds[cursor.Kind]
 		endpoint := project + "/" + kind
-		query := url.Values{"state": {"all"}, "scope": {"all"}, "order_by": {"updated_at"}, "sort": {"desc"}}
+		query := url.Values{"state": {"all"}, "scope": {"all"}, "order_by": {order}, "sort": {sort}}
 		if prior != nil {
 			// GitLab may skip touching a parent updated less than a minute ago.
 			query.Set("updated_after", prior.Add(-gitLabParentOverlap).UTC().Format(time.RFC3339))
 		}
 		type parent struct{ IID int64 }
 		seenParents := make(map[int64]bool)
-		err := gitLabPages(ctx, s, endpoint, query, func(parents []parent, h http.Header) error {
-			if through.IsZero() {
+		err := gitLabPagesFrom(ctx, s, endpoint, query, cursor.ParentPage, func(parents []parent, h http.Header, page int) error {
+			if cursor.Through.IsZero() {
 				// Changes that move to a page already read belong to the next scan.
 				date, err := http.ParseTime(h.Get("Date"))
 				if err != nil || date.IsZero() {
 					return pollStatus("GitLab comment scan needs a valid server Date")
 				}
-				through = date.UTC()
-				if prior != nil && prior.After(through) {
-					through = *prior
+				cursor.Through = date.UTC()
+				if prior != nil && prior.After(cursor.Through) {
+					cursor.Through = *prior
+				}
+			}
+			if cursor.ParentIID != 0 {
+				i := slices.IndexFunc(parents, func(p parent) bool { return p.IID == cursor.ParentIID })
+				if i < 0 {
+					cursor.NotePage = 1
+				} else if cursor.NotePage > 1 {
+					parents = parents[i:]
+				} else {
+					parents = parents[i+1:]
 				}
 			}
 			for _, parent := range parents {
@@ -60,8 +95,8 @@ func (s *gitlabSource) pollNotes(ctx context.Context, project, repo string, prio
 				seenParents[parent.IID] = true
 				number := strconv.FormatInt(parent.IID, 10)
 				path := kind + "/" + number
-				query := url.Values{"order_by": {"updated_at"}, "sort": {"desc"}}
-				err := gitLabPages(ctx, s, endpoint+"/"+number+"/notes", query, func(notes []gitlabNote, _ http.Header) error {
+				query := url.Values{"order_by": {order}, "sort": {sort}}
+				err := gitLabPagesFrom(ctx, s, endpoint+"/"+number+"/notes", query, cursor.NotePage, func(notes []gitlabNote, _ http.Header, notePage int) error {
 					for _, note := range notes {
 						if note.ID <= 0 || note.Created.IsZero() || note.Updated.Before(note.Created) {
 							return errGitLabResponse
@@ -85,22 +120,29 @@ func (s *gitlabSource) pollNotes(ctx context.Context, project, repo string, prio
 						indices[note.ID] = len(observations)
 						observations = append(observations, s.noteObservation(repo, path, note))
 					}
+					cursor.ParentIID, cursor.NotePage = parent.IID, notePage+1
 					return nil
 				})
 				if err != nil {
 					return err
 				}
+				cursor.ParentIID, cursor.NotePage = parent.IID, 1
 			}
+			cursor.ParentPage, cursor.ParentIID = page+1, 0
 			return nil
 		})
-		if err != nil {
-			return nil, nil, err
+		if err == errGitLabLimit && prior == nil && cursor.valid() {
+			return observations, nil, &cursor, nil
 		}
+		if err != nil {
+			return nil, prior, resume, err
+		}
+		cursor.ParentPage, cursor.ParentIID, cursor.NotePage = 1, 0, 1
 	}
 	if duplicate {
-		return observations, prior, nil
+		return observations, prior, resume, nil
 	}
-	return observations, &through, nil
+	return observations, &cursor.Through, nil, nil
 }
 
 func (s *gitlabSource) noteObservation(repo, path string, note gitlabNote) Observation {

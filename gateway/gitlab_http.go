@@ -236,8 +236,17 @@ func (s *gitlabSource) get(ctx context.Context, endpoint string, query url.Value
 }
 
 func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, query url.Values, visit func([]T, http.Header) error) error {
+	return gitLabPagesFrom(ctx, s, endpoint, query, 1, func(items []T, h http.Header, _ int) error {
+		return visit(items, h)
+	})
+}
+
+func gitLabPagesFrom[T any](ctx context.Context, s *gitlabSource, endpoint string, query url.Values, start int, visit func([]T, http.Header, int) error) error {
 	query.Set("per_page", "100")
-	for page := 1; ; page++ {
+	for page := start; ; page++ {
+		if page > 1 {
+			query.Set("page", strconv.Itoa(page))
+		}
 		var items []T
 		h, err := s.get(ctx, endpoint, query, &items)
 		if err != nil {
@@ -249,7 +258,7 @@ func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, q
 		if items == nil {
 			return errGitLabResponse
 		}
-		if err := visit(items, h); err == stopGitLabPages {
+		if err := visit(items, h, page); err == stopGitLabPages {
 			return nil
 		} else if err != nil {
 			return err
@@ -258,7 +267,6 @@ func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, q
 		if err != nil || !next {
 			return err
 		}
-		query.Set("page", strconv.Itoa(page+1))
 	}
 }
 

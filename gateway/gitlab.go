@@ -57,6 +57,7 @@ type gitlabOpenMR struct {
 type gitlabCheckpoint struct {
 	Open     map[int64]gitlabOpenMR `json:"open_merge_requests"`
 	Comments *time.Time             `json:"comments,omitempty"`
+	Backfill *gitlabNoteBackfill    `json:"note_backfill,omitempty"`
 }
 
 func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
@@ -65,6 +66,9 @@ func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 	if checkpoint != "" {
 		if json.Unmarshal([]byte(checkpoint), &prior) != nil || prior.Open == nil || prior.Comments != nil && prior.Comments.IsZero() {
 			return Batch{}, pollStatus("invalid GitLab checkpoint")
+		}
+		if prior.Backfill != nil && (prior.Comments != nil || !prior.Backfill.valid()) {
+			return Batch{}, pollStatus("invalid GitLab notes checkpoint")
 		}
 		for iid, known := range prior.Open {
 			if iid <= 0 || known.Author <= 0 || !validDigest(known.PRHash) {
@@ -148,11 +152,11 @@ func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		}
 		batch.Observations = append(batch.Observations, ob)
 	}
-	comments, through, err := s.pollNotes(ctx, project, repo, prior.Comments)
+	comments, through, backfill, err := s.pollNotes(ctx, project, repo, prior.Comments, prior.Backfill)
 	if err != nil {
-		return Batch{}, err
+		batch.PartialError = err
 	}
-	next.Comments = through
+	next.Comments, next.Backfill = through, backfill
 	batch.Observations = append(batch.Observations, comments...)
 	data, _ := json.Marshal(next)
 	batch.Checkpoint = string(data)
