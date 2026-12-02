@@ -135,6 +135,28 @@
       (should (equal "POST /repos/owner/project/pulls\n"
                      (niwa-propose-publisher-test--read (file-name-concat root "writes")))))))
 
+(ert-deftest niwa-tool-propose-teardown-releases-the-review-pin ()
+  (niwa-propose-publisher-test--with-forge
+    (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
+           (private (plist-get input :checkout))
+           (workspace (niwa-workspace--create :root checkout))
+           (session (niwa-session-create "proposal" workspace private "abc"))
+           (store (niwa-propose-publisher--directory (plist-get input :key))))
+      (setf (niwa-session-source-text-p session) t)
+      (niwa-propose-publisher-test--commit private "Local work" "result" "reviewed\n")
+      (niwa-pq-test--with-session-view session view
+        (let (answer)
+          (funcall (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-ensure "Propose")))
+                   (lambda (value) (setq answer value)) "Fix result" "Review this.")
+          (should (niwa-pq-test--card view))
+          (should-not (equal "" (niwa-propose-publisher-test--git store "for-each-ref" "refs/niwa/pinned")))
+          ;; Session teardown aborts the open card, as `niwa-view' does when its data buffer goes away.
+          (niwa-permission-queue-abort-all session)
+          (niwa-test--await 5 "Teardown did not settle the card" answer)
+          (should (string-search "cancelled" answer))
+          (should (equal "" (niwa-propose-publisher-test--git store "for-each-ref" "refs/niwa/pinned")))
+          (should-not (file-exists-p (file-name-concat root "writes"))))))))
+
 (ert-deftest niwa-tool-propose-declines-stale-or-denied-owner-review ()
   (niwa-propose-publisher-test--with-forge
     (let* ((input (niwa-propose-publisher-test--private input "github:owner/project/issues/31" upstream))
