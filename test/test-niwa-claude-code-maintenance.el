@@ -6,6 +6,7 @@
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-maintenance)
 (require 'niwa-claude-code-self-test)
+(require 'niwa-dispatcher)
 (defconst niwa-maintenance-test--fixture
   (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "fixtures" "claude-status.py"))
 

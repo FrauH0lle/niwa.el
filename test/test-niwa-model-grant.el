@@ -8,13 +8,12 @@
 (require 'json)
 (require 'niwa-acp)
 (require 'niwa-claude-code)
+(require 'niwa-dispatcher)
 (require 'niwa-model-grant)
 (require 'niwa-structs)
 (require 'helpers
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
-
-(defvar niwa-dispatcher-inbox-directory)
 
 (defconst niwa-model-grant-test--fixtures
   (expand-file-name "../gateway/testdata/contract"
