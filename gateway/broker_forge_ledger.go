@@ -25,6 +25,8 @@ const (
 	forgeClosed   = "closed"
 	// forgeCollision: an unapproved edit collided with the write; the edit's text is in place.
 	forgeCollision = "collision"
+	// pushWorkflowScope is the forge refusing a workflow file change for lack of the workflow scope.
+	pushWorkflowScope = "workflow-scope"
 )
 
 type forgeEntry struct {
@@ -32,6 +34,7 @@ type forgeEntry struct {
 	Fingerprint string                 `json:"fingerprint"`
 	State       string                 `json:"state"`
 	Destination string                 `json:"destination,omitempty"`
+	Reason      string                 `json:"reason,omitempty"` // a bounded rejection code
 	ActualBase  string                 `json:"actual_base,omitempty"`
 	Evidence    string                 `json:"evidence,omitempty"`
 	Dispatch    *forgeDispatchEvidence `json:"dispatch,omitempty"`
@@ -53,6 +56,7 @@ type forgeReceipt struct {
 	Repository string  `json:"repository"`
 	Thread     string  `json:"thread"`
 	Outcome    string  `json:"outcome"`
+	Reason     string  `json:"reason,omitempty"`
 	ActualBase string  `json:"actual_base,omitempty"`
 	RunID      int64   `json:"run_id,omitempty"`
 	Candidates []int64 `json:"candidate_runs,omitempty"`
@@ -91,7 +95,7 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 	}
 	content, _ := json.Marshal(e.Operation)
 	if !e.Operation.valid() || e.Operation.ledgerName() != name || e.Fingerprint != forgeDigest(string(content)) ||
-		(e.Operation.Instance == "") != (e.Destination == "") ||
+		(e.Operation.Instance == "") != (e.Destination == "") || (e.Reason != "" && e.Reason != pushWorkflowScope) ||
 		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected &&
 			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
@@ -114,7 +118,7 @@ func (f *forgeBroker) save(e forgeEntry) error {
 func (f *forgeBroker) writeReceipt(e forgeEntry) (forgeReceipt, error) {
 	o := e.Operation
 	r := forgeReceipt{Schema: schema, ID: o.ID, Kind: o.Kind, Instance: o.Instance, Repository: o.Repository, Thread: o.Thread,
-		Outcome: e.State, ActualBase: e.ActualBase}
+		Outcome: e.State, Reason: e.Reason, ActualBase: e.ActualBase}
 	if e.Dispatch != nil {
 		r.RunID, r.Candidates = e.Dispatch.RunID, e.Dispatch.Candidates
 	}
@@ -241,9 +245,10 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		}
 		return forgeReceipt{}, "permission_error"
 	}
-	switch outcome := send(ctx, o); outcome {
+	outcome, reason, _ := strings.Cut(send(ctx, o), ":")
+	switch outcome {
 	case forgeRejected:
-		entry.State = forgeRejected
+		entry.State, entry.Reason = forgeRejected, reason
 		if f.save(entry) != nil {
 			return forgeReceipt{}, unavailable
 		}

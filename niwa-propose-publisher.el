@@ -854,7 +854,8 @@ Return nil after success, or a definite rejection message."
     (pcase phase
       ('unknown (niwa-forge-stop 'outcome-unknown "Publication outcome unknown; the broker will not repeat the write."))
       ('rejected
-       (unless retry (niwa-forge-stop 'forge-rejected "The broker verified that the write did not land."))
+       (unless retry (niwa-forge-stop 'forge-rejected (or (plist-get pending :message)
+                                                          "The broker verified that the write did not land.")))
        (when (eq retry 'review) (throw 'niwa-propose-stopped proposal))
        (setq pending (plist-put pending :attempt (1+ (or (plist-get pending :attempt) 0)))
              operation (niwa-propose-publisher--broker-operation proposal pending))))
@@ -913,10 +914,14 @@ Return nil after success, or a definite rejection message."
                                                          (list :proposal proposal :change-request pr :complete t)))
                  (niwa-propose-publisher--published proposal pr))))
             ("not_done"
-             (niwa-propose-publisher--save key journal
-                                          (plist-put next :pending (plist-put (copy-sequence pending) :phase 'rejected)))
-             (if (eq retry 'review) proposal
-               (niwa-forge-stop 'forge-rejected "The broker verified that the write did not land.")))
+             (let ((message (if (equal (gethash "reason" receipt) "workflow-scope")
+                                "The forge refused to let the bot token change workflow files; give it the workflow scope."
+                              "The broker verified that the write did not land.")))
+               (niwa-propose-publisher--save key journal
+                                            (plist-put next :pending (plist-put (plist-put (copy-sequence pending) :phase 'rejected)
+                                                                                :message message)))
+               (if (eq retry 'review) proposal
+                 (niwa-forge-stop 'forge-rejected message))))
             ("collision"
              ;; The owner decides: record the restored text as current and never resend the approved text.
              (pcase-let ((`(,_tip . ,pr) (niwa-propose-publisher--observe proposal)))

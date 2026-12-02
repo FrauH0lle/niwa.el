@@ -67,7 +67,7 @@ func (f *forgeBroker) servePush(w http.ResponseWriter, r *http.Request) bool {
 			modelError(w, 400, "invalid_request_error", "receive-pack must contain only the approved ref update")
 			return true
 		}
-		send = knownNotSent(func(ctx context.Context, o forgeOperation) bool { return push(ctx, adapter, o, body, size) })
+		send = func(ctx context.Context, o forgeOperation) string { return push(ctx, adapter, o, body, size) }
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -158,38 +158,54 @@ func pushBody(r io.Reader, size int64, o forgeOperation) (io.Reader, int64, bool
 	return io.MultiReader(strings.NewReader(prefix), r), size, false
 }
 
-func push(ctx context.Context, adapter forgeProposer, o forgeOperation, body io.Reader, size int64) bool {
+// push returns forgeRejected (with a bounded reason) when the push is known not to land, else "".
+func push(ctx context.Context, adapter forgeProposer, o forgeOperation, body io.Reader, size int64) string {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	r, err := adapter.receivePack(ctx, o.Fork, body)
 	if err != nil {
-		return true
+		return forgeRejected
 	}
 	r.Header.Set("Content-Type", gitReceiveMIME+"-request")
 	r.ContentLength = size
 	response, err := adapter.endpoint().client.Do(r)
+	if err != nil && !connected.Load() {
+		return forgeRejected
+	}
 	if err != nil {
-		return !connected.Load()
+		return ""
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return forgeHTTPRejection(response.StatusCode)
+	if response.StatusCode != http.StatusOK && forgeHTTPRejection(response.StatusCode) {
+		return forgeRejected
 	}
 	// Wait for the complete Git report before observing the ref, but never relay raw output.
-	if response.Header.Get("Content-Type") != gitReceiveMIME+"-result" {
-		return false
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != gitReceiveMIME+"-result" {
+		return ""
 	}
 	result := response.Body
 	unpack, flush, err := readGitPacket(result)
 	if err != nil || flush || !strings.HasPrefix(unpack, "unpack ") {
-		return false
+		return ""
 	}
 	status, flush, err := readGitPacket(result)
 	if err != nil || flush {
-		return false
+		return ""
 	}
 	if _, flush, err := readGitPacket(result); err != nil || !flush {
-		return false
+		return ""
 	}
-	return strings.HasPrefix(status, "ng "+o.gitRef()+" ")
+	return pushStatusOutcome(status, o.gitRef())
+}
+
+// pushStatusOutcome classifies a report-status line; the reason is a bounded code, never forge text.
+func pushStatusOutcome(status, ref string) string {
+	reason, rejected := strings.CutPrefix(status, "ng "+ref+" ")
+	switch {
+	case !rejected:
+		return ""
+	case strings.Contains(reason, "refusing to allow") && strings.Contains(reason, "workflow"):
+		return forgeRejected + ":" + pushWorkflowScope
+	}
+	return forgeRejected
 }

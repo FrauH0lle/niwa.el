@@ -236,7 +236,11 @@
               (should (equal (gethash "agent_id" facts) 99)))
             (should (plist-get (niwa-propose-check "owner/project") :ok))
             (niwa-propose-publisher-test--write-state root '(:prs [] :agent_can_push t))
-            (should (eq 'upstream-permissions (plist-get (niwa-propose-check "owner/project") :reason)))
+            (let ((refusal (niwa-propose-check "owner/project")))
+              (should (eq 'upstream-permissions (plist-get refusal :reason)))
+              ;; The owner sees the gateway's specific reason, not generic setup advice.
+              (should (string-search "agent has write access" (plist-get refusal :message)))
+              (should (string-search "only read access" (plist-get refusal :fix))))
             (niwa-propose-publisher-test--write-state root '(:prs [] :disconnect "POST"))
             (let* ((proposal (niwa-propose-build input))
                    (result (niwa-propose-publisher-test--publish proposal))
@@ -285,6 +289,25 @@
                              (niwa-propose-publisher-test--git fork "rev-parse" "refs/heads/niwa/s/abc")))
               (should (equal "POST /repos/owner/project/forks\nPOST /repos/owner/project/pulls\n"
                              (niwa-propose-publisher-test--read (file-name-concat root "writes"))))))
+        (when (process-live-p broker) (delete-process broker))
+        (kill-buffer (process-buffer broker))))))
+
+(ert-deftest niwa-propose-publisher-broker-names-a-workflow-scope-rejection ()
+  (skip-unless (and (executable-find "go") (executable-find "curl")))
+  (niwa-propose-publisher-test--with-forge
+    (let ((broker (niwa-propose-publisher-test--start-broker root endpoint))
+          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+          (niwa-propose-broker-forges '("github.com")))
+      (unwind-protect
+          (progn
+            (niwa-propose-publisher-test--write state "{\"reject_workflow_push\":true}")
+            (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+            (let ((result (niwa-propose-publisher-test--publish (niwa-propose-build input))))
+              (should (eq 'forge-rejected (plist-get result :reason)))
+              (should (string-search "workflow scope" (plist-get result :message)))
+              (should (string-search "workflow scope"
+                                     (plist-get (niwa-propose-reconcile (plist-get input :key) #'always) :message)))
+              (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))))
         (when (process-live-p broker) (delete-process broker))
         (kill-buffer (process-buffer broker))))))
 

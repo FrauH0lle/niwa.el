@@ -44,6 +44,19 @@ class Forge(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != expected:
             return self.respond(401, {})
         size = self.headers["Content-Length"]
+        if json.loads(state_file.read_text()).get("reject_workflow_push"):
+            # GitHub's report for a token without the workflow scope.
+            request = self.rfile.read(int(size))
+            ref = request[4:int(request[:4], 16)].split(b"\0")[0].split(b" ")[2].decode()
+            lines = ["unpack ok\n", f"ng {ref} refusing to allow a Personal Access Token to create or update "
+                     "workflow `.github/workflows/check.yml` without `workflow` scope\n"]
+            body = "".join(f"{len(line) + 4:04x}{line}" for line in lines).encode() + b"0000"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-git-receive-pack-result")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         env = dict(os.environ, GIT_PROJECT_ROOT=str(root), GIT_HTTP_EXPORT_ALL="1",
                    REQUEST_METHOD="POST", PATH_INFO="/fork/git-receive-pack", REMOTE_USER="agent",
                    CONTENT_TYPE=self.headers["Content-Type"], CONTENT_LENGTH=size)

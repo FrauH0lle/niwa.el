@@ -585,6 +585,8 @@ decides whether to approve it again.
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,
 where `digest` is lowercase SHA-256 of `lowercase(repository) + "\n" + operation_id`.
+A push the forge definitely refused for lack of the token's `workflow` scope
+adds `reason: "workflow-scope"`; the receipt never relays forge text.
 For a GitLab instance the repository part is `instance + ":" + lowercase(path)`.
 Give the host group read access to `forge-receipts/`; the gateway writes receipts
 as `0640` and prunes them after 30 days without a write. Receipt pruning does

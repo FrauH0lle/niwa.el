@@ -392,7 +392,24 @@ func TestForgePushDefiniteRejectionIsNotDone(t *testing.T) {
 	if status, receipt := f.receipt(t, "rejected"); status != 200 || receipt.Outcome != "not_done" || f.posts.Load() != 1 {
 		t.Fatalf("receipt status %d: %+v (writes %d)", status, receipt, f.posts.Load())
 	}
+	if _, receipt := f.receipt(t, "rejected"); receipt.Reason != "" {
+		t.Fatalf("a non-fast-forward rejection reported reason %q", receipt.Reason)
+	}
 	if pushTestGit(t, f.receive, "rev-parse", pushTestRef) != f.lease {
 		t.Fatal("rejected push changed the ref")
+	}
+}
+
+func TestForgePushStatusReasonIsBounded(t *testing.T) {
+	ref := "refs/heads/" + openBranch
+	for status, want := range map[string]string{
+		"ok " + ref: "",
+		"ng " + ref + " refusing to allow a Personal Access Token to create or update workflow `.github/workflows/a.yml` without `workflow` scope": forgeRejected + ":" + pushWorkflowScope,
+		"ng " + ref + " non-fast-forward":                forgeRejected,
+		"ng refs/heads/other refusing to allow workflow": "",
+	} {
+		if got := pushStatusOutcome(status, ref); got != want {
+			t.Errorf("%q: got %q, want %q", status, got, want)
+		}
 	}
 }

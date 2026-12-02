@@ -62,6 +62,32 @@ Use OWNER or READ-ONLY to select the corresponding owner credential."
             (and (niwa-forge-token-p kind token owner) token)))
       (error nil))))
 
+(defconst niwa-propose--broker-refusals
+  '((identity-unavailable "Could not verify the forge account." "Restore the gateway's authenticated access to GitHub.")
+    (token-rejected "GitHub rejected the gateway's bot token." "Replace the bot token in the gateway's credential volume.")
+    (wrong-token-owner "The gateway's token does not identify the configured bot or fork owner."
+                       "Use a token belonging to the configured bot account.")
+    (token-scope "The bot token must have public_repo and workflow only."
+                 "Install a classic token with public_repo and workflow in the gateway's credential volume.")
+    (upstream-unavailable "GitHub did not verify the named upstream."
+                          "Check the upstream name and the bot's read access on GitHub.")
+    (upstream-permissions "The agent has write access or GitHub did not prove otherwise."
+                          "Ensure the agent has only read access and GitHub reports its repository permissions.")
+    (pr-policy "The upstream does not allow pull requests from non-collaborators."
+               "Choose an upstream that accepts external fork pull requests.")
+    (private-scope "Private organization proposals need broader credentials than the current policy permits."
+                   "Use report-only until you explicitly choose a private-repository credential policy.")
+    (fork-policy "GitHub did not confirm a forkable public upstream."
+                 "Use a public repository that allows forks and accepts fork pull requests.")
+    (agent-fork "The agent's fork of this upstream could not be verified."
+                "Make the gateway policy's fork the bot's own fork and give the token access to it.")
+    (fork-parent "The fork's parent is not the named upstream." "Provision a fork directly from the configured upstream.")
+    (fork-permissions "GitHub did not report write access on the agent's fork."
+                      "Restore the gateway token's access to its fork.")
+    (base-mismatch "The upstream default branch differs from the gateway's repository policy."
+                   "Update the policy's base branch in the gateway configuration."))
+  "Refusals the broker's GitHub check reports, with message and fix.")
+
 (defun niwa-propose--verify-broker (repository login name email)
   "Verify REPOSITORY and LOGIN at the broker for author NAME and EMAIL."
   (let* ((data (niwa-propose-broker-read repository "check"))
@@ -73,12 +99,13 @@ Use OWNER or READ-ONLY to select the corresponding owner credential."
     (unless (and data (eq t (gethash "ok" data))
                  (niwa-forge-same-name-p niwa-forge-default-kind login agent) (integerp id) (> id 0)
                  (niwa-forge-repository-p niwa-forge-default-kind fork) (stringp base) (not (string-blank-p base)))
-      (niwa-forge-refuse
-       (or (and (stringp reason) (intern-soft reason))
-           (if (and agent (not (niwa-forge-same-name-p niwa-forge-default-kind login agent)))
-               'wrong-token-owner 'broker-unavailable))
-       "The proposal gateway did not verify the configured agent and repository."
-       "Check the isolated gateway's GitHub credential, repository policy and health."))
+      (let ((entry (assq (and (stringp reason) (intern-soft reason)) niwa-propose--broker-refusals)))
+        (cond (entry (niwa-forge-refuse (car entry) (nth 1 entry) (nth 2 entry)))
+              ((and agent (not (niwa-forge-same-name-p niwa-forge-default-kind login agent)))
+               (niwa-forge-refuse 'wrong-token-owner "The gateway's bot is not the configured :agent-login."
+                                  "Match :agent-login to the gateway's bot token and repository policy."))
+              (t (niwa-forge-refuse 'broker-unavailable "The proposal gateway did not verify the configured agent and repository."
+                                    "Check the isolated gateway's GitHub credential, repository policy and health.")))))
     (append
      (list :ok t :message "Propose available" :repository (or (gethash "repository" data) repository)
            :destination fork :default-branch base :account agent :account-id id
