@@ -208,7 +208,7 @@ shared `core.worktree` or `core.bare=true` setting to the primary checkout's
 `git config --worktree --unset core.hooksPath` (or restore your previous value).
 The hook requires Python 3, Emacs, installed Eask development dependencies and
 either `eask` on `PATH` or Node/npx, and runs `check -- --affected` (worker
-count from `NIWA_TEST_JOBS`). It checks the
+count from `NIWA_TEST_JOBS`). Most checks read the
 working tree, not a temporary copy of the index: when partially staging files,
 ensure the staged change passes independently too. CI runs the check even when
 the hook is not installed or is bypassed; required branch checks are a separate
@@ -293,7 +293,7 @@ CHECK_BASE=BASE npx @emacs-eask/cli run script check
 ```
 
 The default base is `master`, overridden by `CHECK_BASE` or `--base`. The script
-resolves `git merge-base BASE HEAD`; it checks the working tree, including
+resolves `git merge-base BASE HEAD`; most checks read the working tree, including
 committed changes, unstaged edits, and non-ignored new files, not just the index.
 An unavailable base fails with recovery-visible Git errors; fetch the base and
 enough history first. CI fetches full history and uses the PR base SHA, the
@@ -310,6 +310,9 @@ Enforced invariants:
   length remains advisory. The pending commit message is not available to the
   pre-commit check; the commit-msg hook checks it, and this rule rechecks it on
   the next run and in CI.
+- Every tracked file with Git mode `100755` must start with `#!`. The check
+  reads both mode and contents from the Git index, including staged additions
+  and mode-only changes.
 - First-line `lexical-binding: t` and a matching final `;;; FILENAME.el ends
   here` footer (optional final period) in root Lisp libraries and immediate
   `test/`, `benchmark/`, and `scripts/` Lisp files. Dotfiles, data, and nested

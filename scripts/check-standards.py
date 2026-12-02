@@ -34,6 +34,19 @@ def inventory(root):
                    if name and (root / name).is_file()})
 
 
+def executable_errors(root):
+    """Check executable modes and the corresponding contents in the Git index."""
+    errors = []
+    for entry in git(root, 'ls-files', '--stage', '-z').split(b'\0')[:-1]:
+        info, name = entry.split(b'\t', 1)
+        mode, object_id, stage = info.split()
+        if (mode == b'100755' and stage == b'0' and
+                not git(root, 'cat-file', 'blob', object_id.decode()).startswith(b'#!')):
+            errors.append(f'{os.fsdecode(name)}:1: executable file must start with #! '
+                          '(or remove its executable bit)')
+    return errors
+
+
 def lisp_boundaries(name, text):
     """Check library and primary test headers/footers, not script fixtures/data."""
     path = Path(name)
@@ -393,6 +406,7 @@ def run(root, base):
     base_names = set(git(root, 'ls-tree', '-r', '--name-only', revision).decode().splitlines())
     origins = changed_lisp(root, revision)
     errors = commit_errors(root, revision) + test_integrity_errors(root, names)
+    errors.extend(executable_errors(root))
     changed, before, after = [], [], []
     for name in names:
         if not name.endswith(('.el', '.md')):

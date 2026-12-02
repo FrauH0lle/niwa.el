@@ -53,6 +53,16 @@ class StandardsTests(unittest.TestCase):
         self.assertEqual(status, expected, errors.getvalue())
         return output.getvalue(), errors.getvalue()
 
+    def test_executable_files_require_shebangs(self):
+        script = 'scripts/valid script.sh'
+        self.write(script, '#!/bin/sh\nexit 0\n')
+        self.git('add', '--chmod=+x', '--', script)
+        self.write(script, 'echo Unstaged edit\n')
+        self.check(0)
+        self.git('update-index', '--chmod=+x', 'demo.el')
+        _, errors = self.check(1)
+        self.assertIn('demo.el:1: executable file must start with #!', errors)
+
     def test_boundaries(self):
         self.assertEqual(standards.lisp_boundaries('demo.el', library()), [])
         self.assertEqual(standards.lisp_boundaries('demo.el', library() + '\n'), [])
