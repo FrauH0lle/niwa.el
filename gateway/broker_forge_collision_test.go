@@ -65,77 +65,102 @@ func (g *fakeEditedGitHub) serve(t *testing.T) http.HandlerFunc {
 	}
 }
 
-func TestForgePRUpdateRestoresAnInterveningEdit(t *testing.T) {
-	for _, tc := range []struct {
-		name, editTitle, edit, want string
-		patches                     int
-	}{
-		{"no edit", "", "", forgeDone, 1},
-		{"title", "Maintainer title", "", forgeCollision, 2},
-		{"body", "", "Maintainer body\n", forgeCollision, 2},
-		{"both", "Maintainer title", "Maintainer body\n", forgeCollision, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body, op := forgeTestOperation(t)
-			g := &fakeEditedGitHub{text: op.Previous, editTitle: tc.editTitle, edit: tc.edit, head: op.Head, branchName: op.Branch}
-			// The PR's earlier history: niwa opened it, then a maintainer once edited the body.
-			g.apply("agent", op.Previous)
-			earlier := "An earlier maintainer body"
-			g.apply("maintainer", forgeText{Title: op.Previous.Title, Body: &earlier})
-			g.apply("agent", op.Previous)
-			c, inbox := forgeTestConfig(t, g.serve(t))
-			startTestBroker(t, c, inbox, forgeClock)
-			forge := brokerClient(t, c.Forge.Socket)
-			for range 2 {
-				status, data := forgeTestPost(t, forge, fakeNonce, body)
-				var receipt forgeReceipt
-				if status != 200 || json.Unmarshal(data, &receipt) != nil || receipt.Outcome != tc.want || g.patches != tc.patches {
-					t.Fatalf("HTTP %d %s; PATCHes %d", status, data, g.patches)
+func TestForgePRUpdateDetectsAnInterveningEdit(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, editTitle, edit, want string
+		}{
+			{"no edit", "", "", forgeDone},
+			{"title", "Maintainer title", "", forgeCollision},
+			{"body", "", "Maintainer body\n", forgeCollision},
+			{"both", "Maintainer title", "Maintainer body\n", forgeCollision},
+		} {
+			t.Run(fmt.Sprintf("%s restore=%v", tc.name, restore), func(t *testing.T) {
+				body, op := forgeTestOperation(t)
+				g := &fakeEditedGitHub{text: op.Previous, editTitle: tc.editTitle, edit: tc.edit, head: op.Head, branchName: op.Branch}
+				// The PR's earlier history: niwa opened it, then a maintainer once edited the body.
+				g.apply("agent", op.Previous)
+				earlier := "An earlier maintainer body"
+				g.apply("maintainer", forgeText{Title: op.Previous.Title, Body: &earlier})
+				g.apply("agent", op.Previous)
+				c, inbox := forgeTestConfig(t, g.serve(t))
+				c.Forge.RestoreGitHubCollisions = restore
+				startTestBroker(t, c, inbox, forgeClock)
+				forge := brokerClient(t, c.Forge.Socket)
+				restored := restore && tc.want == forgeCollision
+				patches, reason := 1, ""
+				if restored {
+					patches, reason = 2, collisionRestored
 				}
-			}
-			want := op.Approved
-			if tc.want == forgeCollision {
-				// The maintainer's version is back: their title and body, or the text they kept.
-				want = op.Previous
-				if tc.editTitle != "" {
-					want.Title = tc.editTitle
+				for range 2 {
+					status, data := forgeTestPost(t, forge, fakeNonce, body)
+					var receipt forgeReceipt
+					if status != 200 || json.Unmarshal(data, &receipt) != nil || receipt.Outcome != tc.want ||
+						receipt.Reason != reason || g.patches != patches {
+						t.Fatalf("HTTP %d %s; PATCHes %d", status, data, g.patches)
+					}
 				}
-				if tc.edit != "" {
-					want.Body = &tc.edit
+				// Without the restore setting the approved text stays and the owner restores the edit.
+				want := op.Approved
+				if restored {
+					want = op.Previous
+					if tc.editTitle != "" {
+						want.Title = tc.editTitle
+					}
+					if tc.edit != "" {
+						want.Body = &tc.edit
+					}
 				}
-			}
-			if !g.text.same(want) {
-				t.Fatalf("PR text %q %q, want %q %q", g.text.Title, *g.text.Body, want.Title, *want.Body)
-			}
-		})
+				if !g.text.same(want) {
+					t.Fatalf("PR text %q %q, want %q %q", g.text.Title, *g.text.Body, want.Title, *want.Body)
+				}
+			})
+		}
 	}
 }
 
-func TestForgeGitLabUpdateKeepsAnInterveningEdit(t *testing.T) {
-	lab := newFakeGitLabBroker(t, "lab")
-	lab.mrs = []map[string]any{{"iid": int64(1), "title": "Opened", "description": "Body of Opened", "state": "opened",
-		"source_project_id": 43, "target_project_id": 19, "source_branch": labBranch, "target_branch": "main",
-		"sha": labHead, "author": map[string]any{"id": 42}, "lock_version": 3}}
-	lab.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
-		if r.Method == http.MethodPut {
-			// The maintainer's edit lands after the broker read lock_version 3.
-			m := lab.mr(1)
-			m["title"], m["lock_version"] = "Maintainer title", 4
-		}
-		return false
-	}
-	c, inbox := gitlabBroker(t, lab)
-	startTestBroker(t, c, inbox, forgeClock)
-	forge := brokerClient(t, c.Forge.Socket)
-	gitlabGrant(t, inbox, fakeNonce, gitlabScope(lab, forgeKind))
-	op := gitlabOperation("lab", forgeKind, "f09-collision", "Approved")
-	for range 2 {
-		status, data := gitlabRequest(t, forge, http.MethodPost, forgeRoute, fakeNonce, op, lab)
-		if r := outcomeOf(t, data); status != 200 || r.Outcome != forgeCollision {
-			t.Fatalf("HTTP %d: %s", status, data)
-		}
-	}
-	if _, writes := lab.counts(); writes != 1 || lab.mr(1)["title"] != "Maintainer title" || lab.mr(1)["description"] != "Body of Opened" {
-		t.Fatalf("writes %d, MR %v", writes, lab.mr(1))
+func TestForgeGitLabUpdateDetectsAnInterveningEdit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		lock, edit   bool
+		want, reason string
+		title        string
+	}{
+		{"lock_version keeps the edit", true, true, forgeCollision, collisionKept, "Maintainer title"},
+		{"notes without lock_version", false, true, forgeCollision, "", "Approved"},
+		{"no edit without lock_version", false, false, forgeDone, "", "Approved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lab := newFakeGitLabBroker(t, "lab")
+			lab.mrs = []map[string]any{{"iid": int64(1), "title": "Opened", "description": "Body of Opened", "state": "opened",
+				"source_project_id": 43, "target_project_id": 19, "source_branch": labBranch, "target_branch": "main",
+				"sha": labHead, "author": map[string]any{"id": 42}, "lock_version": 3, "no_lock": !tc.lock}}
+			// Earlier history: the bot opened the MR, and a maintainer once retitled it and back.
+			lab.notes = []map[string]any{{"id": 1, "system": true, "body": "changed the description", "author": map[string]any{"id": 42}},
+				{"id": 2, "system": true, "body": "<p>changed title from x to y</p>", "author": map[string]any{"id": 7}},
+				{"id": 3, "system": false, "body": "changed title from a comment", "author": map[string]any{"id": 7}}}
+			lab.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+				if r.Method == http.MethodPut && tc.edit {
+					// The maintainer's edit lands after the broker's checks and before its update.
+					lab.editMR(7, "Maintainer title", lab.mr(1)["description"])
+					lab.mr(1)["lock_version"] = 4
+				}
+				return false
+			}
+			c, inbox := gitlabBroker(t, lab)
+			startTestBroker(t, c, inbox, forgeClock)
+			forge := brokerClient(t, c.Forge.Socket)
+			gitlabGrant(t, inbox, fakeNonce, gitlabScope(lab, forgeKind))
+			op := gitlabOperation("lab", forgeKind, "f09-collision", "Approved")
+			for range 2 {
+				status, data := gitlabRequest(t, forge, http.MethodPost, forgeRoute, fakeNonce, op, lab)
+				if r := outcomeOf(t, data); status != 200 || r.Outcome != tc.want || r.Reason != tc.reason {
+					t.Fatalf("HTTP %d: %s", status, data)
+				}
+			}
+			if _, writes := lab.counts(); writes != 1 || lab.mr(1)["title"] != tc.title {
+				t.Fatalf("writes %d, MR %v", writes, lab.mr(1))
+			}
+		})
 	}
 }

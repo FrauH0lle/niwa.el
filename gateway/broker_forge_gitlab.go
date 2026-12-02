@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -456,33 +457,93 @@ func (g *gitlabForge) openPR(ctx context.Context, o forgeOperation) bool {
 	return g.writeRejected(ctx, http.MethodPost, fmt.Sprintf("/projects/%d/merge_requests", fork.ID), payload)
 }
 
-// updatePR sends the approved text only at the lock_version it verified (GitLab 19.7 and later);
-// GitLab answers 409 if the title or description changed since, keeping that edit.
+// updatePR sends the approved text at the lock_version it verified where GitLab reports one
+// (19.7 and later); GitLab answers 409 if the title or description changed since, keeping that
+// edit. Older instances get the same detection as GitHub, from the title and description system
+// notes written around the update.
 func (g *gitlabForge) updatePR(ctx context.Context, o forgeOperation) string {
 	up, status := g.project(ctx, o.Repository)
 	if status != 200 {
 		return forgeRejected // nothing was sent
 	}
 	path := fmt.Sprintf("/projects/%d/merge_requests/%d", up.ID, o.PullRequest)
+	before, notesOK := g.textNotes(ctx, path)
 	var m struct {
 		gitlabChange
 		LockVersion *int64 `json:"lock_version"`
 	}
-	if status, _ := g.get(ctx, path, &m); status != 200 || m.LockVersion == nil || m.IID != o.PullRequest ||
+	if status, _ := g.get(ctx, path, &m); status != 200 || m.IID != o.PullRequest ||
 		!(forgeText{Title: m.Title, Body: m.Description}).same(o.Previous) {
 		return forgeRejected
 	}
-	payload, _ := json.Marshal(map[string]any{"title": o.Approved.Title, "description": *o.Approved.Body, "lock_version": *m.LockVersion})
+	fields := map[string]any{"title": o.Approved.Title, "description": *o.Approved.Body}
+	if m.LockVersion != nil {
+		fields["lock_version"] = *m.LockVersion
+	} else if !notesOK {
+		return forgeRejected
+	}
+	payload, _ := json.Marshal(fields)
 	response, err := g.request(context.WithoutCancel(ctx), http.MethodPut, path, payload)
 	if err != nil {
 		return ""
 	}
 	response.Body.Close()
 	switch {
-	case response.StatusCode == 409:
-		return forgeCollision
+	case response.StatusCode == 409 && m.LockVersion != nil:
+		return forgeCollision + ":" + collisionKept
 	case forgeHTTPRejection(response.StatusCode):
 		return forgeRejected
+	case m.LockVersion != nil:
+		return ""
+	}
+	after, ok := g.textNotes(context.WithoutCancel(ctx), path)
+	switch {
+	case !ok:
+		return forgeUnknown
+	case after.collided(before, g.repos[o.Repository].AgentID):
+		return forgeCollision // the owner restores the edit from the merge request's history
 	}
 	return ""
+}
+
+// gitlabNotes is a merge request's latest notes.
+type gitlabNotes []gitlabTextNote
+
+type gitlabTextNote struct {
+	ID     int64  `json:"id"`
+	System bool   `json:"system"`
+	Body   string `json:"body"`
+	Author struct {
+		ID int64 `json:"id"`
+	} `json:"author"`
+}
+
+func (g *gitlabForge) textNotes(ctx context.Context, mr string) (gitlabNotes, bool) {
+	var notes gitlabNotes
+	status, _ := g.get(ctx, mr+"/notes?sort=desc&order_by=created_at&per_page=50", &notes)
+	return notes, status == 200 && notes != nil
+}
+
+// collided reports a title or description change by someone other than agent that preceded the
+// agent's own change among the notes new since before. GitLab writes "changed title from ..."
+// and "changed the description" (app/services/system_notes/issuables_service.rb).
+func (after gitlabNotes) collided(before gitlabNotes, agent int64) bool {
+	seen := map[int64]bool{}
+	for _, n := range before {
+		seen[n.ID] = true
+	}
+	fresh := slices.Clone(after)
+	slices.SortFunc(fresh, func(a, b gitlabTextNote) int { return cmp.Compare(a.ID, b.ID) })
+	human := false
+	for _, n := range fresh {
+		if seen[n.ID] || !n.System || !(strings.Contains(n.Body, "changed title from") || strings.Contains(n.Body, "changed the description")) {
+			continue
+		}
+		if n.Author.ID != agent {
+			human = true
+		} else if human {
+			return true
+		}
+	}
+	return false
 }

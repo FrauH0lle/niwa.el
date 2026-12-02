@@ -42,6 +42,7 @@ type fakeGitLabBroker struct {
 	mutate      func(path string, v map[string]any)
 	intercept   func(w http.ResponseWriter, r *http.Request) bool
 	apply       *fakeGitLabApply // the project access token's API; nil when none is provisioned
+	notes       []map[string]any // MR 1's notes, oldest first
 }
 
 func newFakeGitLabBroker(t *testing.T, name string) *fakeGitLabBroker {
@@ -70,6 +71,21 @@ func (f *fakeGitLabBroker) mr(iid int64) map[string]any {
 		}
 	}
 	return nil
+}
+
+// editMR changes MR 1's text as author, writing GitLab's title and description system notes.
+func (f *fakeGitLabBroker) editMR(author int64, title, description any) {
+	m := f.mr(1)
+	for _, change := range []struct {
+		key, note string
+		value     any
+	}{{"title", "<p>changed title from <code>old</code> to <code>new</code></p>", title}, {"description", "changed the description", description}} {
+		if m[change.key] != change.value {
+			f.notes = append(f.notes, map[string]any{"id": 100 + len(f.notes), "system": true, "body": change.note,
+				"author": map[string]any{"id": author}})
+			m[change.key] = change.value
+		}
+	}
 }
 
 func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
@@ -152,13 +168,24 @@ func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
 		v = list
 	case "GET /projects/19/merge_requests/1":
 		if m := f.mr(1); m != nil {
-			v = clone(m)
+			c := clone(m)
 			if _, ok := m["lock_version"]; !ok {
-				v.(map[string]any)["lock_version"] = 0
+				c["lock_version"] = 0
 			}
+			if c["no_lock"] == true { // before GitLab 19.7
+				delete(c, "lock_version")
+			}
+			delete(c, "no_lock")
+			v = c
 		} else {
 			status, v = 404, map[string]any{}
 		}
+	case "GET /projects/19/merge_requests/1/notes":
+		latest := []map[string]any{}
+		for i := len(f.notes) - 1; i >= 0; i-- {
+			latest = append(latest, f.notes[i])
+		}
+		v = latest
 	case "POST /projects/43/merge_requests":
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -175,14 +202,14 @@ func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
 		m := f.mr(1)
 		version, _ := m["lock_version"].(int)
-		if body["lock_version"] != float64(version) {
+		if sent, ok := body["lock_version"]; ok && sent != float64(version) {
 			status, v = 409, map[string]any{"message": "409 Conflict"}
 			break
 		}
 		if m["title"] != body["title"] || m["description"] != body["description"] {
 			m["lock_version"] = version + 1
 		}
-		m["title"], m["description"] = body["title"], body["description"]
+		f.editMR(42, body["title"], body["description"])
 		v = m
 	default:
 		status, v = 404, map[string]any{}

@@ -27,6 +27,9 @@ const (
 	forgeCollision = "collision"
 	// pushWorkflowScope is the forge refusing a workflow file change for lack of the workflow scope.
 	pushWorkflowScope = "workflow-scope"
+	// collisionRestored and collisionKept say whose text a collision left in place.
+	collisionRestored = "restored"
+	collisionKept     = "kept"
 )
 
 type forgeEntry struct {
@@ -95,7 +98,8 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 	}
 	content, _ := json.Marshal(e.Operation)
 	if !e.Operation.valid() || e.Operation.ledgerName() != name || e.Fingerprint != forgeDigest(string(content)) ||
-		(e.Operation.Instance == "") != (e.Destination == "") || (e.Reason != "" && e.Reason != pushWorkflowScope) ||
+		(e.Operation.Instance == "") != (e.Destination == "") ||
+		(e.Reason != "" && e.Reason != pushWorkflowScope && e.Reason != collisionRestored && e.Reason != collisionKept) ||
 		(!e.final() && e.State != forgePrepared && e.State != forgeSent && e.State != forgeRejected &&
 			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
@@ -254,7 +258,7 @@ func (f *forgeBroker) perform(ctx context.Context, nonce string, o forgeOperatio
 		}
 	case forgeCollision, forgeUnknown:
 		// Never resent: the owner decides after a collision.
-		entry.State = outcome
+		entry.State, entry.Reason = outcome, reason
 		if f.save(entry) != nil {
 			return forgeReceipt{}, unavailable
 		}

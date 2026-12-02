@@ -574,13 +574,25 @@ is `outcome_unknown` and further writes on the thread are held (`409`,
 conditional PR PATCH, so the broker also reads the PR's body edit history
 (`userContentEdits`) and title renames through GraphQL just before and after
 it. If someone other than the bot edited either one after the pre-read and
-before the PATCH, the broker restores the title and body that were in place
-just before its PATCH and records `collision`. A GitLab update sends the
-`lock_version` it read (GitLab 19.7 or later; an older instance refuses the
-update), and GitLab's `409` is likewise `collision`, leaving the edit in place.
-A `collision` is final, does not hold the thread, and is never resent: Emacs
-keeps the approved text in its publication record and notifies the owner, who
-decides whether to approve it again.
+before the PATCH, the broker records `collision` and Emacs notifies the owner
+to restore their edit from the PR's edit history. With
+`forge.restore_github_collisions: true` the broker instead restores the title
+and body that were in place just before its PATCH and adds
+`reason: "restored"`. That restore takes the body from GraphQL's
+`UserContentEdit.diff`, which GitHub documents only as "a summary of the
+changes", so leave the setting off until the E10 live check confirms that
+`diff` is the full body.
+
+On GitLab 19.7 and later, whose merge request response includes
+`lock_version`, an update sends the `lock_version` it read; GitLab's `409`
+leaves the edit in place and is `collision` with `reason: "kept"`
+(`lib/api/merge_requests.rb`, gitlab-org/gitlab commit `8d900f2a`). An older
+instance gets the same detection as GitHub without a restore: the broker
+compares the merge request's "changed title" and "changed the description"
+system notes just before and after its update, and an edit by someone other
+than the bot before its own change is `collision`. A `collision` is final,
+does not hold the thread, and is never resent: Emacs keeps the approved text
+in its publication record and the owner decides whether to approve it again.
 
 The credential-free [receipt](testdata/contract/forge-receipt-v1.json) is both
 the `200` response and `forge-receipts/<digest>.json` next to `grants-status/`,

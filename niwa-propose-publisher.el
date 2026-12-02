@@ -923,18 +923,25 @@ Return nil after success, or a definite rejection message."
                (if (eq retry 'review) proposal
                  (niwa-forge-stop 'forge-rejected message))))
             ("collision"
-             ;; The owner decides: record the restored text as current and never resend the approved text.
-             (pcase-let ((`(,_tip . ,pr) (niwa-propose-publisher--observe proposal)))
+             ;; The owner decides: record the observed text as current and never resend the approved text.
+             (pcase-let* ((`(,_tip . ,pr) (niwa-propose-publisher--observe proposal))
+                          (record (if (eq (car key) 'assignment) "assignment" "session"))
+                          (reason (gethash "reason" receipt)))
                (niwa-notice-store-add
                 (nth 1 key) 'notify
-                (format "Your edit to %s collided with Niwa's approved update; your title and description were kept. Niwa's approved text remains in this %s's publication record; approve it again to apply it."
-                        (plist-get pr :url) (if (eq (car key) 'assignment) "assignment" "session"))
+                (if (member reason '("restored" "kept"))
+                    (format "Your edit to %s collided with Niwa's approved update; your title and description were %s. Niwa's approved text remains in this %s's publication record; approve it again to apply it."
+                            (plist-get pr :url) reason record)
+                  (format "Your edit to %s collided with Niwa's approved update; restore it from the change request's edit history at %s. Niwa's approved text is now on the change request and in this %s's publication record."
+                          (plist-get pr :url) (plist-get pr :url) record))
                 (concat "proposal-collision:" (plist-get operation :operation_id))
                 :thread (nth 3 key) :push t)
                (niwa-propose-publisher--save key journal
                                             (plist-put (plist-put next :pending nil) :last
-                                                       (list :proposal proposal :change-request pr))))
-             (niwa-forge-stop 'collision "An unapproved edit collided with the update; it was kept and the owner was notified."))
+                                                       (list :proposal proposal :change-request pr)))
+               (niwa-forge-stop 'collision (if (member reason '("restored" "kept"))
+                                               "An unapproved edit collided with the update; it is in place and the owner was notified."
+                                             "An unapproved edit collided with the update; the owner was notified to restore it."))))
             ("outcome_unknown"
              (niwa-propose-publisher--save key journal
                                           (plist-put next :pending (plist-put (copy-sequence pending) :phase 'unknown)))

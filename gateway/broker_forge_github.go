@@ -17,17 +17,19 @@ const githubGit = "https://github.com"
 // githubForge is the broker's GitHub adapter: REST requests with the propose PAT and GitHub App tokens.
 type githubForge struct {
 	*forgeEndpoint
-	pat   string
-	app   *forgeApp
-	repos map[string]forgeRepository
-	now   func() time.Time
+	pat     string
+	app     *forgeApp
+	repos   map[string]forgeRepository
+	now     func() time.Time
+	restore bool // restore_github_collisions
 }
 
 func newGitHubForge(b *broker, e *forgeEndpoint, pat string, hasApp bool, shared []string) (*githubForge, error) {
 	if e.api == "" {
 		e.api, e.git = githubAPI, githubGit
 	}
-	g := &githubForge{forgeEndpoint: e, pat: pat, repos: b.config.Forge.Repositories, now: b.now}
+	g := &githubForge{forgeEndpoint: e, pat: pat, repos: b.config.Forge.Repositories, now: b.now,
+		restore: b.config.Forge.RestoreGitHubCollisions}
 	if hasApp {
 		var err error
 		if g.app, err = loadForgeApp(b.config.Forge, b, shared); err != nil {
@@ -143,8 +145,9 @@ func (g *githubForge) openPR(ctx context.Context, o forgeOperation) bool {
 	return forgeHTTPRejection(response.StatusCode)
 }
 
-// updatePR PATCHes the approved text. GitHub has no conditional PATCH, so it compares the
-// title and body edit history around the write and restores an unapproved edit it overwrote.
+// updatePR PATCHes the approved text. GitHub has no conditional PATCH, so it compares the title
+// and body edit history around the write to detect an unapproved edit it overwrote. It restores
+// that edit only with restore_github_collisions, since the body comes from the undocumented `diff`.
 func (g *githubForge) updatePR(ctx context.Context, o forgeOperation) string {
 	ctx = context.WithoutCancel(ctx)
 	before, ok := g.textHistory(ctx, o)
@@ -167,10 +170,12 @@ func (g *githubForge) updatePR(ctx context.Context, o forgeOperation) string {
 	switch {
 	case !collided:
 		return ""
+	case !g.restore:
+		return forgeCollision // the owner restores the edit from GitHub's edit history
 	case !ok || g.patchPR(ctx, o, restore) != 200:
 		return forgeUnknown
 	}
-	return forgeCollision
+	return forgeCollision + ":" + collisionRestored
 }
 
 func (g *githubForge) patchPR(ctx context.Context, o forgeOperation, text forgeText) int {

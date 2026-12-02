@@ -39,6 +39,9 @@ type forgeConfig struct {
 	TestUpstream string                     `json:"test_upstream"`
 	Repositories map[string]forgeRepository `json:"repositories"`
 	Instances    map[string]forgeInstance   `json:"instances,omitempty"`
+	// RestoreGitHubCollisions restores an overwritten PR edit from GitHub's edit history.
+	// Enable it only after the E10 live check confirms UserContentEdit.diff is the full body.
+	RestoreGitHubCollisions bool `json:"restore_github_collisions,omitempty"`
 }
 
 // forgeInstance is a GitLab source's propose credential and policy, and its per-project merge and operate
