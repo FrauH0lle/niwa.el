@@ -19,6 +19,8 @@
 ;; `niwa-propose-checkout'
 (autoload 'niwa-propose-checkout-recorded-source "niwa-propose-checkout")
 (autoload 'niwa-propose-checkout-retire-owner "niwa-propose-checkout")
+;; `niwa-propose-assignment'
+(autoload 'niwa-propose-assignment-authorize "niwa-propose-assignment")
 ;; `niwa-session-artifacts'
 (autoload 'niwa-session-artifacts-sessions-dir "niwa-session-artifacts")
 
@@ -1191,8 +1193,10 @@ A saved `published' result can be reported again; consumers match :digest.")
      (dolist (pair (plist-get record :assignments))
        (let ((journal (plist-get (cdr pair) :publication)))
          (when (or (plist-get journal :pending) (plist-get (plist-get journal :last) :complete))
+           ;; Complete only while the held assignment proposal and its mandate still match.
            (niwa-propose-publisher--recover
-            (list 'assignment (caar pair) (cdar pair) (plist-get record :thread)) nil)))))))
+            (list 'assignment (caar pair) (cdar pair) (plist-get record :thread))
+            #'niwa-propose-assignment-authorize)))))))
 
 (provide 'niwa-propose-publisher)
 ;;; niwa-propose-publisher.el ends here
