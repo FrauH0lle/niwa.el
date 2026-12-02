@@ -114,11 +114,18 @@ func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 	next := gitlabCheckpoint{Open: make(map[int64]gitlabOpenMR)}
 	for _, iid := range iids {
 		number := strconv.FormatInt(iid, 10)
+		known := prior.Open[iid]
 		var mr gitlabMR
 		if _, err := s.get(ctx, endpoint+"/"+number, url.Values{"include_diverged_commits_count": {"true"}}, &mr); err != nil {
+			if err == errPollNotFound {
+				// GitLab's 404 proves neither closure nor deletion.
+				if known.Author != 0 {
+					next.Open[iid] = known
+				}
+				continue
+			}
 			return Batch{}, err
 		}
-		known := prior.Open[iid]
 		if mr.IID != iid || mr.Author.ID != open[iid] {
 			return Batch{}, errGitLabResponse
 		}

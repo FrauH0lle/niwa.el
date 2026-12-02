@@ -31,6 +31,10 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 			fmt.Fprint(w, `{"id":22,"scopes":["read_api","read_repository"],"active":true,"expires_at":"2027-01-15"}`)
 		case gitLabMRs:
 			if step >= 10 {
+				if step == 10 {
+					fmt.Fprint(w, `[{"iid":8,"state":"opened","author":{"id":42}}]`)
+					return
+				}
 				fmt.Fprint(w, `[]`)
 			} else if q.Get("page") == "" {
 				w.Header().Set("ETag", `"ignored"`)
@@ -60,6 +64,8 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 			}
 			statuses := []string{"failed", "manual", "scheduled", "canceling", "failed", "success", "pending", "canceled", "skipped", "skipped", "", "", "skipped"}
 			fmt.Fprintf(w, `{"iid":7,"state":%q,"title":"Bump dependency","description":"Changelog","diff_refs":{"head_sha":%q},"diverged_commits_count":%d,"target_branch":"release/1","author":{"id":42,"username":"dependency-bot"},"head_pipeline":{"project_id":90,"id":101,"status":%q}}`, state, gitLabHead, 1+step, statuses[step])
+		case gitLabMRs + "/8":
+			fmt.Fprint(w, `{"iid":8,"title":"Another bot MR","state":"opened","author":{"id":42,"username":"dependency-bot"}}`)
 		case gitLabAPI + "/projects/90/pipelines/101/jobs":
 			if !slices.Equal(q["scope[]"], []string{"failed"}) {
 				t.Errorf("wrong job scope: %v", q)
@@ -90,7 +96,7 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 		}
 	})
 	g := gitLabTestGateway(t, func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }, cfg)
-	wantCounts := []int{1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 5, 5, 6}
+	wantCounts := []int{1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 6, 6, 7}
 	var checkpoint []byte
 	for step, count := range wantCounts {
 		phase.Store(int32(step))
@@ -120,6 +126,11 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 		if step == 5 && (last.Snapshot.CIConclusion != "success" || !slices.Equal(last.Kinds, []string{"pr_updated"})) {
 			t.Fatalf("wrong recovery facts: %+v", last)
 		}
+		if step == 10 && (!slices.ContainsFunc(entries, func(e entry) bool {
+			return e.Thread == "lab:"+gitLabTestRepo+"/merge_requests/8" && slices.Equal(e.Kinds, []string{"pr_opened"})
+		}) || status.Repositories["lab:"+gitLabTestRepo].LastError != "") {
+			t.Fatalf("missing MR blocked unrelated intake: status %+v", status.Repositories)
+		}
 		if step == 12 {
 			matchGitLabGolden(t, last, cfg, "entry-gitlab-closed-v1.json")
 		}
@@ -127,7 +138,7 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (step == 10 || step == 11) && !bytes.Equal(checkpoint, data) {
+		if step == 11 && !bytes.Equal(checkpoint, data) {
 			t.Fatal("incomplete detail read advanced checkpoint")
 		}
 		checkpoint = data

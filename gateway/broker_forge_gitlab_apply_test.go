@@ -688,11 +688,13 @@ func TestForgeGitLabApplyBindingReplay(t *testing.T) {
 func TestForgeGitLabStandingNeedsTheInstancesEvent(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
+		moved        bool
 		want         int
 	}{
-		{"event from lab", "lab", 200},
-		{"same IDs from github", "", 403},
-		{"same IDs from another instance", "other", 403},
+		{"event from lab", "lab", false, 200},
+		{"same IDs from github", "", false, 403},
+		{"same IDs from another instance", "other", false, 403},
+		{"lab at a new URL", "lab", true, 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lab := newFakeGitLabBroker(t, "lab")
@@ -701,6 +703,14 @@ func TestForgeGitLabStandingNeedsTheInstancesEvent(t *testing.T) {
 			m.Standing = &ownerStanding{Kinds: []string{"pr_updated"}, Authors: []int64{555}}
 			if refusal := f.sign(t, m); refusal != "" {
 				t.Fatal(refusal)
+			}
+			if tc.moved {
+				moved := newFakeGitLabBroker(t, "lab")
+				moved.apply = newFakeGitLabApply(lab.apply.token)
+				f.b.close()
+				f.c.sources[0] = moved.source
+				f.b, _ = startTestBroker(t, f.c, f.inbox, forgeClock)
+				lab = moved
 			}
 			id := strings.Repeat("ab", 32)
 			if err := writeJSON(filepath.Join(f.inbox, ".gateway"), filepath.Join(f.inbox, ".gateway", publishedEventName(id)),
@@ -714,7 +724,7 @@ func TestForgeGitLabStandingNeedsTheInstancesEvent(t *testing.T) {
 			payload, _ := json.Marshal(a)
 			status, data := f.post(t, forgeMergeRoute, ownerForgeRequest{Schema: 1, ID: "f10-standing", Repository: labRepo, Thread: labMRThread,
 				Action: forgeStandingAction, Payload: string(payload)})
-			if status != tc.want && !(tc.want == 403 && errorType(data) == approvalRequired) {
+			if status != tc.want && !(tc.want == 403 && !tc.moved && errorType(data) == approvalRequired) {
 				t.Fatalf("HTTP %d: %s", status, data)
 			}
 			if (lab.apply.writes == 1) != (tc.want == 200) {
