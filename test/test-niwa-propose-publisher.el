@@ -262,6 +262,35 @@
         (when (process-live-p broker) (delete-process broker))
         (kill-buffer (process-buffer broker))))))
 
+(ert-deftest niwa-propose-publisher-broker-rechecks-anchors-after-sent ()
+  (skip-unless (and (executable-find "go") (executable-find "curl")))
+  (niwa-propose-publisher-test--with-forge
+    (let ((broker (niwa-propose-publisher-test--start-broker root endpoint))
+          (niwa-dispatcher-inbox-directory (file-name-concat root "inbox"))
+          (niwa-propose-broker-forges '("github.com"))
+          (save (symbol-function 'niwa-propose-publisher--save))
+          (writer (file-name-concat root "writer")))
+      (unwind-protect
+          (progn
+            (niwa-propose-publisher-test--commit checkout "Change" "result" "reviewed\n")
+            (niwa-propose-publisher-test--git root "clone" upstream writer)
+            (niwa-propose-publisher-test--commit writer "Upstream advances" "unrelated" "later\n")
+            (let ((proposal (niwa-propose-build input)))
+              (should (eq 'ready (plist-get proposal :status)))
+              (cl-letf (((symbol-function 'niwa-propose-publisher--save)
+                         (lambda (key previous journal &optional version)
+                           (prog1 (funcall save key previous journal version)
+                             (when (eq 'sent (plist-get (plist-get journal :pending) :phase))
+                               (niwa-propose-publisher-test--git writer "push" upstream "HEAD:refs/heads/main"))))))
+                (should (eq 'stale (plist-get (niwa-propose-publisher-test--publish proposal) :reason))))
+              (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
+              (should-not (directory-files (file-name-concat root "forge-receipts") nil "\\.json\\'"))
+              (should (eq 'intent (plist-get (plist-get (niwa-propose-publisher--journal (plist-get input :key))
+                                                        :pending)
+                                             :phase)))))
+        (when (process-live-p broker) (delete-process broker))
+        (kill-buffer (process-buffer broker))))))
+
 (niwa-deftest niwa-propose-build nil
   ,test
   (test)

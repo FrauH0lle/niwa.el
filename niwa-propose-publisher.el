@@ -856,11 +856,21 @@ Return nil after success, or a definite rejection message."
     (let ((write (memq phase '(intent rejected))))
       (when write
         (unless authorize (niwa-forge-stop 'authority "Publication authority is no longer current."))
-        (niwa-propose-publisher--broker-ready proposal step)
-        (unless (funcall authorize proposal)
-          (niwa-forge-stop 'authority "Publication authority is no longer current."))
-        (setq pending (plist-put pending :phase 'sent)
-              journal (niwa-propose-publisher--transition key journal pending)))
+        (let* ((before journal)
+               (sent (niwa-propose-publisher--transition key journal (plist-put pending :phase 'sent)))
+               ;; Recheck after persisting `sent', as the direct route does at its write.
+               (ready (condition-case nil
+                          (catch 'niwa-propose-stopped
+                            (niwa-propose-publisher--broker-ready proposal step)
+                            (unless (funcall authorize proposal)
+                              (niwa-forge-stop 'authority "Publication authority is no longer current."))
+                            t)
+                        (error (list :status 'stopped :reason 'publication-state
+                                     :message "Could not verify local or forge state; reconcile before retrying.")))))
+          (unless (eq ready t)
+            (niwa-propose-publisher--save key sent before)
+            (throw 'niwa-propose-stopped ready))
+          (setq journal sent)))
       (let* ((receipt (condition-case nil
                           (niwa-propose-broker-operation
                            operation write (lambda (socket nonce id)
