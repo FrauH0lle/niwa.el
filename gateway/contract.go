@@ -27,10 +27,14 @@ type Observation struct {
 	Snapshot             Snapshot `json:"snapshot"`
 	Context              Facts    `json:"context"`
 	commentUpdated       time.Time
+	commentRevision      string
 }
 
 func (ob Observation) changeHash() string {
 	if ob.ObjectKind == "comment" {
+		if ob.commentRevision != "" {
+			return ob.commentRevision
+		}
 		return digest([]any{ob.commentUpdated, ob.Snapshot.CommentBody})
 	}
 	return ob.Snapshot.changeHash()

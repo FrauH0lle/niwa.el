@@ -1,15 +1,19 @@
 # niwa event gateway
 
-The gateway publishes bounded, untrusted GitHub snapshots to niwa's host inbox.
+The gateway publishes bounded, untrusted GitHub and GitLab snapshots to niwa's host inbox.
 It runs separately from Emacs and reads only the configured repositories.
 It tracks Dependabot pull requests, including Actions and base-staleness facts.
 A pull request missing from the open list stays tracked until GitHub confirms
 it closed or merged.
 
-The gateway also reads issue and pull request **conversation comments**, not
-inline review comments, review bodies, or commit comments. The first scan reads
-available history; later scans overlap their previous cutoff by one minute. If a
-comment repeats across pages, the gateway keeps the cutoff for the next scan.
+The gateway reads **conversation comments** on issues, GitHub pull requests,
+and GitLab merge requests, including closed ones. It does not publish inline
+review comments, review bodies, commit comments, or GitLab system notes.
+The first scan reads available history. Later GitHub scans overlap their last
+cutoff by one minute; GitLab scans look for parents updated since two minutes
+before the last scan's server time, then read notes at or above the cutoff.
+The overlap covers GitLab throttling updates to the parent's timestamp. If a
+row repeats across pages, the gateway keeps the cutoff for the next scan.
 Polling cannot recover deleted comments, intermediate edits, or offset shifts
 that leave no evidence in the fetched pages.
 
@@ -56,7 +60,8 @@ in the GitLab source, keyed by the exact project path in `repositories`:
 ```
 
 Only those numeric user IDs qualify; an omitted or empty list publishes no
-MRs. Intake is not authorization. The gateway checks the full open list
+MR snapshots but still polls conversation notes. Intake is not authorization.
+The gateway checks the full open list
 each cycle and requires a detail read that says `closed` or `merged` before
 publishing `pr_closed`. It reports the head pipeline, failed jobs, behind
 count and merge-base pipeline; missing CI evidence is `unknown`. A pending
@@ -141,6 +146,8 @@ For `comment` entries, `url` points to the comment, `snapshot.parent` points
 to the parent conversation, and `thread` is the parent's stable thread key.
 `mentions` lists up to 128 distinct `@handle` spellings in prose, in order of
 appearance; `mentions_truncated` indicates additional handles were omitted.
+On GitLab a nested path such as `@group/sub` is one handle, distinct from
+`@group`, and fenced `>>>` quote blocks do not contribute mentions.
 These are source facts, not permission to act on a comment.
 
 After loading Niwa, set `niwa-dispatcher-inbox-directory` to the gateway's

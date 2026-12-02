@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 )
 
 type gitlabMR struct {
@@ -53,14 +55,15 @@ type gitlabOpenMR struct {
 }
 
 type gitlabCheckpoint struct {
-	Open map[int64]gitlabOpenMR `json:"open_merge_requests"`
+	Open     map[int64]gitlabOpenMR `json:"open_merge_requests"`
+	Comments *time.Time             `json:"comments,omitempty"`
 }
 
 func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch Batch, err error) {
 	defer func() { batch.RateRemaining = s.rateRemaining }()
 	var prior gitlabCheckpoint
 	if checkpoint != "" {
-		if json.Unmarshal([]byte(checkpoint), &prior) != nil || prior.Open == nil {
+		if json.Unmarshal([]byte(checkpoint), &prior) != nil || prior.Open == nil || prior.Comments != nil && prior.Comments.IsZero() {
 			return Batch{}, pollStatus("invalid GitLab checkpoint")
 		}
 		for iid, known := range prior.Open {
@@ -79,7 +82,7 @@ func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 	open := make(map[int64]int64)
 	for _, author := range authors {
 		query := url.Values{"state": {"opened"}, "scope": {"all"}, "author_id": {strconv.FormatInt(author, 10)}}
-		if err := gitLabPages(ctx, s, endpoint, query, func(page []gitlabMR) error {
+		if err := gitLabPages(ctx, s, endpoint, query, func(page []gitlabMR, _ http.Header) error {
 			for _, mr := range page {
 				if mr.Author.ID != author {
 					continue
@@ -145,6 +148,12 @@ func (s *gitlabSource) Poll(ctx context.Context, repo, checkpoint string) (batch
 		}
 		batch.Observations = append(batch.Observations, ob)
 	}
+	comments, through, err := s.pollNotes(ctx, project, repo, prior.Comments)
+	if err != nil {
+		return Batch{}, err
+	}
+	next.Comments = through
+	batch.Observations = append(batch.Observations, comments...)
 	data, _ := json.Marshal(next)
 	batch.Checkpoint = string(data)
 	return batch, nil
@@ -211,7 +220,7 @@ func (s *gitlabSource) failedJobs(ctx context.Context, pipeline gitlabPipeline) 
 	endpoint := "/projects/" + strconv.FormatInt(pipeline.ProjectID, 10) + "/pipelines/" + strconv.FormatInt(pipeline.ID, 10) + "/jobs"
 	type job struct{ Name, Status string }
 	var names []string
-	err := gitLabPages(ctx, s, endpoint, url.Values{"scope[]": {"failed"}}, func(page []job) error {
+	err := gitLabPages(ctx, s, endpoint, url.Values{"scope[]": {"failed"}}, func(page []job, _ http.Header) error {
 		for _, job := range page {
 			if job.Status == "failed" && job.Name != "" {
 				names = append(names, job.Name)

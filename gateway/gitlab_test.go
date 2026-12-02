@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,17 @@ import (
 
 const gitLabTestRepo = "group/nested/project"
 const gitLabTestProject = "/projects/group%2Fnested%2Fproject"
+
+func fakeGitLabWithNoNotes(t *testing.T, name string, authors []int64, handler http.HandlerFunc) sourceConfig {
+	t.Helper()
+	return fakeGitLab(t, name, authors, func(w http.ResponseWriter, r *http.Request) {
+		if path := r.URL.EscapedPath(); r.URL.Query().Get("state") == "all" && (path == gitLabMRs || path == gitLabIssues) {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		handler(w, r)
+	})
+}
 
 func fakeGitLab(t *testing.T, name string, authors []int64, handler http.HandlerFunc) sourceConfig {
 	t.Helper()
@@ -81,7 +93,7 @@ func gitLabEntries(t *testing.T, g *gateway) []entry {
 }
 
 func TestGitLabPollsConfiguredAuthorIDs(t *testing.T) {
-	cfg := fakeGitLab(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+	cfg := fakeGitLabWithNoNotes(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("PRIVATE-TOKEN") != "fake-read-token-lab" {
 			t.Error("missing read token")
 		}

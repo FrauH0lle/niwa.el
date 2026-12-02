@@ -21,7 +21,7 @@ const gitLabMRs = gitLabAPI + gitLabTestProject + "/merge_requests"
 
 func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 	var phase atomic.Int32
-	cfg := fakeGitLab(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+	cfg := fakeGitLabWithNoNotes(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
 		step := int(phase.Load())
 		q := r.URL.Query()
 		switch r.URL.EscapedPath() {
@@ -137,7 +137,7 @@ func matchGitLabGolden(t *testing.T, e entry, cfg sourceConfig, fixture string) 
 func TestGitLabCredentialIsolationAndReplacement(t *testing.T) {
 	var firstPhase atomic.Int32
 	var versionReads, scopeReads atomic.Int32
-	first := fakeGitLab(t, "lab-a", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+	first := fakeGitLabWithNoNotes(t, "lab-a", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
 		phase := firstPhase.Load()
 		switch r.URL.EscapedPath() {
 		case gitLabAPI + "/personal_access_tokens/self":
@@ -169,7 +169,7 @@ func TestGitLabCredentialIsolationAndReplacement(t *testing.T) {
 			w.WriteHeader(404)
 		}
 	})
-	second := fakeGitLab(t, "lab-b", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+	second := fakeGitLabWithNoNotes(t, "lab-b", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case gitLabAPI + "/personal_access_tokens/self":
 			fmt.Fprint(w, `{"id":22,"scopes":["read_api"],"expires_at":null}`)
@@ -185,7 +185,7 @@ func TestGitLabCredentialIsolationAndReplacement(t *testing.T) {
 		}
 	})
 	for _, name := range []string{"old", "empty"} {
-		cfg := fakeGitLab(t, name, nil, func(w http.ResponseWriter, r *http.Request) {
+		cfg := fakeGitLabWithNoNotes(t, name, nil, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.EscapedPath() {
 			case gitLabAPI + "/personal_access_tokens/self":
 				fmt.Fprint(w, `{"id":1,"scopes":["read_api"]}`)
@@ -248,7 +248,7 @@ func TestGitLabRatePacingAndAccessErrors(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	reset := fmt.Sprint(now.Add(2 * time.Minute).Unix())
 	var calls atomic.Int32
-	cfg := fakeGitLab(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
+	cfg := fakeGitLabWithNoNotes(t, "lab", []int64{42}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case gitLabAPI + "/version":
 			fmt.Fprint(w, `{"version":"18.11.0"}`)
@@ -282,7 +282,7 @@ func TestGitLabRatePacingAndAccessErrors(t *testing.T) {
 		{0, 1, "GitLab refused access to an API endpoint"},
 		{0, 2, "GitLab rate limit: polling paused"},
 		{29 * time.Second, 2, "GitLab rate limit: polling paused"},
-		{time.Second, 3, ""},
+		{time.Second, 3, "GitLab rate limit: polling paused"},
 		{time.Minute, 3, "GitLab rate limit: polling paused"},
 		{30 * time.Second, 4, ""},
 	} {

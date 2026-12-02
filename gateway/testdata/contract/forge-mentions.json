@@ -1,0 +1,38 @@
+[
+  {
+    "name": "whole namespace paths and sentence punctuation",
+    "body": "@group/sub @group @team/sub.group/_child-2. @user.name @bad//path @bad/ @group/sub",
+    "github": ["@group", "@user"],
+    "gitlab": ["@group/sub", "@group", "@team/sub.group/_child-2", "@user.name"]
+  },
+  {
+    "name": "multiline quotes and immediate prose after closing",
+    "body": "@before\n\n>>>\n@quoted\n\n@also-quoted\n>>>\n@after/group and @after",
+    "github": ["@before", "@quoted", "@also-quoted", "@after"],
+    "gitlab": ["@before", "@after/group", "@after"]
+  },
+  {
+    "name": "quoted prose, code, escaping and email",
+    "body": "> @quoted\n@lazy-quote\n\n    @indented\n\n```text\n>>>\n@fenced\n```\n\n~~~\n@tilde\n~~~\n\n`@inline` \\@escaped a@domain @prose",
+    "github": ["@prose"],
+    "gitlab": ["@prose"]
+  },
+  {
+    "name": "unclosed multiline quote",
+    "body": ">>>\n\n@quoted",
+    "github": ["@quoted"],
+    "gitlab": []
+  },
+  {
+    "name": "shorter delimiter does not close a multiline quote",
+    "body": ">>>>\n>>>\n@quoted\n>>>>\n@outside",
+    "github": ["@quoted", "@outside"],
+    "gitlab": ["@outside"]
+  },
+  {
+    "name": "nonbreaking space does not complete a quote delimiter",
+    "body": ">>>\n>>>\u00a0\n\n@quoted\n>>>\n@outside",
+    "github": ["@quoted", "@outside"],
+    "gitlab": ["@outside"]
+  }
+]

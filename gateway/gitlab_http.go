@@ -24,6 +24,7 @@ const (
 	errGitLabBroad      = pollStatus("GitLab credential must have read_api and at most read_repository")
 	errGitLabVersion    = pollStatus("version not verified")
 	errGitLabOld        = pollStatus("version too old")
+	stopGitLabPages     = pollStatus("GitLab scan reached its cutoff")
 )
 
 type gitlabSource struct {
@@ -234,7 +235,7 @@ func (s *gitlabSource) get(ctx context.Context, endpoint string, query url.Value
 	return h, nil
 }
 
-func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, query url.Values, visit func([]T) error) error {
+func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, query url.Values, visit func([]T, http.Header) error) error {
 	query.Set("per_page", "100")
 	for page := 1; ; page++ {
 		var items []T
@@ -248,7 +249,9 @@ func gitLabPages[T any](ctx context.Context, s *gitlabSource, endpoint string, q
 		if items == nil {
 			return errGitLabResponse
 		}
-		if err := visit(items); err != nil {
+		if err := visit(items, h); err == stopGitLabPages {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		next, err := s.nextPage(endpoint, h, page)
