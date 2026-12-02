@@ -123,7 +123,19 @@ List every nonstandard config to deny its credentials and broker sockets."
                                                   (cl-loop for field in '(pat_file app_key_file)
                                                            for value = (niwa-read-restriction--gateway-field forge field)
                                                            unless (member value '(:null ""))
-                                                           collect value)))))
+                                                           collect value)
+                                                  ;; GitLab bot and per-project apply tokens, keyed by instance and project.
+                                                  (let ((instances (niwa-read-restriction--gateway-field forge 'instances)))
+                                                    (cl-loop for (_ . instance) in (unless (eq instances :null) instances)
+                                                             for apply = (niwa-read-restriction--gateway-field
+                                                                          instance 'apply_token_files)
+                                                             append (cl-loop for value in
+                                                                             (cons (niwa-read-restriction--gateway-field
+                                                                                    instance 'token_file)
+                                                                                   (unless (eq apply :null)
+                                                                                     (mapcar #'cdr apply)))
+                                                                             unless (member value '(:null ""))
+                                                                             collect value)))))))
                             (error (error "Cannot determine the restricted gateway credential path or broker socket")))))))
 
 (defun niwa-read-restriction--host-denials ()
