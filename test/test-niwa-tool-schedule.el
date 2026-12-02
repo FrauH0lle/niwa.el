@@ -493,6 +493,22 @@ presets are registered.  `workspace' is the session's workspace."
           (dolist (text '("propose" "review-agent" "Publication waits for owner approval"))
             (should (string-search text card)))))))
 
+  :doc "a host with only an owner credential refuses unattended propose without reading that credential"
+  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+    (let ((niwa-dispatcher-dedicated-execution-host t)
+          (niwa-forge-instances '(("github" :owner-credential (:user "owner"))))
+          (niwa-propose-author-name "An Owner")
+          (niwa-propose-author-email "owner@example.org")
+          searched)
+      (cl-letf (((symbol-function 'auth-source-search)
+                 (lambda (&rest spec) (push spec searched) nil)))
+        (let ((explicit (niwa-tool-schedule-test--call
+                         "(Schedule :action \"create\" :target \"workspace\" :preset \"ws-report\" :name \"Triage\" :note \"Triage.\" :event '(:source \"github\" :repositories [\"octo/project\"] :kinds [\"pr_opened\"] :senders [\"dependabot\"] :ceiling \"propose\"))")))
+          (should (eq 'error (plist-get explicit :status)))
+          (should (string-search "Set :agent-login for github" (plist-get explicit :result)))
+          (should-not searched)
+          (should-not (niwa-workspace-schedule-list workspace))))))
+
   :doc "a private personal repository makes default report with the reason and explicit propose a refusal"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (let ((niwa-dispatcher-dedicated-execution-host t)
