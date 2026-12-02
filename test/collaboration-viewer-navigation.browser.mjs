@@ -75,6 +75,7 @@ const lobbyRoom = makeRoom('lobbylobbylobby1', 1);
 const sessionRoom = makeRoom('sessionsession01', 2);
 const forkRoom = makeRoom('forkforkforkfork', 3);
 const hostRoom = makeRoom('hosthosthosthost', 4);
+const twinLobbyRoom = makeRoom('twinlobbylobby01', 5);
 // Both color schemes and no background: the frame shows through its canvas.
 const PAGE_HTML = '<!doctype html><meta name="color-scheme" content="light dark"><h1 id="inside">Inside the artifact</h1>';
 const SECONDARY_TEXT = 'Secondary artifact, not the primary page.';
@@ -151,6 +152,13 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
     }
   }
   return {
+    [twinLobbyRoom.id]: (frame, reply) => {
+      if (frame.t === 'hello' || frame.t === 'lobby-refresh') {
+        reply({t: 'lobby', project: 'proj', workspace: 'twin-ws', omitted: 0,
+               ...(frame.ownerToken && {host: 'laptop'}),
+               sessions: [{id: 'twin-session', name: 'Laptop work', live: true}]});
+      }
+    },
     [lobbyRoom.id]: (frame, reply, guest) => {
       if (frame.t === 'hello' && frame.scheduleWorkspace === 'ws') {
         reply({t: 'workspace-schedules', workspace: 'ws', records: [
@@ -223,7 +231,7 @@ async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [],
   const page = await context.newPage();
   const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions);
   const keys = {};
-  for (const room of [lobbyRoom, sessionRoom, forkRoom, hostRoom]) {
+  for (const room of [lobbyRoom, sessionRoom, forkRoom, hostRoom, twinLobbyRoom]) {
     keys[room.id] = await crypto.subtle.importKey(
       'raw', room.secret.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
   }
@@ -2663,6 +2671,40 @@ test('the host overview fits 375 x 629, opens a lobby, and only owner lobbies sw
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('niwa-rooms'))
       .some(room => room.hostLink)), false);
     assert.equal(await visible(page, '#terminal-forget'), false);
+  } finally { await browser.close(); }
+});
+
+test('Projects opens same-named lobbies in both directions without changing Rooms', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser);
+    await page.goto(twinLobbyRoom.link);
+    await page.getByText('Laptop work', {exact: true}).waitFor();
+    await page.goto(lobbyRoom.link);
+    await page.getByText('Feature work', {exact: true}).waitFor();
+    await page.evaluate(({desktop, laptop}) => {
+      const saved = JSON.parse(localStorage.getItem('niwa-rooms'));
+      saved.push({room: 'desktop-room', name: 'Desktop room', workspace: 'ws', secret: desktop},
+                 {room: 'laptop-room', name: 'Laptop room', workspace: 'twin-ws', secret: laptop});
+      localStorage.setItem('niwa-rooms', JSON.stringify(saved));
+    }, {desktop: base64url(sessionRoom.secret), laptop: base64url(forkRoom.secret)});
+    await page.reload();
+    for (const [here, other, label, work] of [
+      ['Desktop room', 'Laptop room', 'laptop', 'Laptop work'],
+      ['Laptop room', 'Desktop room', 'desktop', 'Feature work'],
+    ]) {
+      await page.locator('#room-crumbs .crumb').click();
+      const menu = page.locator('.nav-menu:popover-open');
+      assert.equal(await menu.getByRole('menuitem', {name: here, exact: true}).count(), 1);
+      assert.equal(await menu.getByRole('menuitem', {name: other, exact: true}).count(), 0);
+      await menu.getByRole('menuitem', {name: `Lobby · proj · ${label}`, exact: true}).click();
+      await page.getByText(work, {exact: true}).waitFor();
+    }
+    assert.equal(page.joined.at(-1), lobbyRoom.id);
+    await page.locator('#room-crumbs .crumb').click();
+    const menu = page.locator('.nav-menu:popover-open');
+    assert.equal(await menu.getByRole('menuitem', {name: 'Desktop room', exact: true}).count(), 1);
+    assert.equal(await menu.getByRole('menuitem', {name: 'Laptop room', exact: true}).count(), 0);
   } finally { await browser.close(); }
 });
 

@@ -827,7 +827,8 @@ waiting session under **Needs you**.
 
 For source-text proposals, tap **Review** on the [Propose card](#remote-interactions)
 to see the full diff before choosing **Publish change request**. If the full
-diff does not fit, approval requires Emacs. After publication, open the link in the
+diff does not fit, deny or send feedback to split the proposal and try again.
+It cannot be approved in Emacs either. After publication, open the link in the
 transcript to review or merge on the forge. **Finished** means the turn ended,
 not that it succeeded.
 
@@ -851,6 +852,8 @@ requesting tab.
 `M-x niwa-collaboration-host-stop` disables it without revoking the link.
 `M-x niwa-collaboration-host-rotate` revokes the host link without changing
 workspace links. Rotating a workspace's links does not affect the host link.
+Set `niwa-collaboration-host-display-name` to distinguish hosts in the
+overview and owner lobby menus; the default is the system name.
 
 Set `niwa-collaboration-host-projects-root` to an existing local directory
 controlled by the host owner to enable **New project from Git URL** in the
@@ -1992,8 +1995,9 @@ and branch, upstream base, exact change request title and body, author and commi
 inherited-commit count, and complete diff with per-file stats. The review
 also names excluded checkout changes and flags workflow-file changes.
 **Publish change request** stays visible below the scrolling review. If the disclosure
-does not fit or cannot be rendered, the card says what is missing and that
-it needs full review in Emacs. Only **Deny** and **Feedback** are available.
+does not fit or cannot be rendered, the card says what is missing and asks
+you to split the proposal and try again. Only **Deny** and **Feedback** are
+available; changing to Emacs does not bypass the block.
 The host rechecks the answering peer's owner credential and verifies the
 reviewed proposal before publication. Open the **Propose: Change request
 published** transcript entry for the link; merging stays on the forge.

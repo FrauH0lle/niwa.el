@@ -46,7 +46,7 @@ Nil disables cloning.  Use a directory controlled by the Emacs host owner."
   (let ((roots (niwa-collaboration-lobby--intended)))
     (niwa-collaboration--transport-send
      (plist-get room :transport) peer
-     (list :t "host-overview" :host (system-name) :timeZone (niwa-host-time-zone)
+     (list :t "host-overview" :host (niwa-collaboration-host-display-label) :timeZone (niwa-host-time-zone)
            :cloneEnabled (if niwa-collaboration-host-projects-root t :json-false)
            :ownerDevices (if (niwa-collaboration-host--device-socket) t :json-false) :projects
            (vconcat

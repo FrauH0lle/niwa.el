@@ -381,6 +381,7 @@ opening an editable draft."
         :session session
         :selection selection
         :interaction-id (list :plan-mode (gensym "plan-"))
+        :lobby-wake-key (list nil)
         :renderer #'niwa-plan-mode--render-approval
         :callback
         (lambda (outcome)
@@ -834,6 +835,7 @@ Unlike the compact native card this discloses all implementation instructions."
                          :entry entry
                          :activate #'deliver)))
             (overlay-put overlay 'niwa-plan t)
+            (overlay-put overlay 'niwa-lobby-wake-key (plist-get entry :lobby-wake-key))
             (overlay-put overlay 'niwa-user-request t)
             (overlay-put overlay 'niwa--callback #'deliver)
             (overlay-put overlay 'keymap keymap)

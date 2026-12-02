@@ -19,6 +19,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'cl-lib)
+(require 'niwa-execution)
 (require 'niwa)
 (require 'niwa-chat)
 (require 'niwa-claude-code-backend)
@@ -1363,6 +1364,7 @@ The list of stopped transports is bound to `stopped'."
   (:doc "only admitted host owners can list or open recorded workspaces")
   (niwa-collaboration-lobby-test--with-relay
     (let ((niwa-collaboration-host--room nil)
+          (niwa-collaboration-host-display-name "Phone host")
           (workspace-callbacks callbacks)
           (workspace-link (plist-get lobby :link-owner))
           (process-environment (copy-sequence process-environment)))
@@ -1376,6 +1378,8 @@ The list of stopped transports is bound to `stopped'."
             (should (= #o600 (file-modes (file-name-concat niwa-user-dir "host-link"))))
             (setq callbacks workspace-callbacks)
             (hello 1 "workspace-owner" 'owner)
+            (should (equal "Phone host"
+                           (plist-get (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies) :host)))
             (setq replies nil)
             (send 1 '(:t "host-refresh"))
             (send 1 open)
@@ -1396,6 +1400,7 @@ The list of stopped transports is bound to `stopped'."
                                :ownerToken (niwa-collaboration--base64url (substring secret 48)))))
             (let* ((listing (seq-find (lambda (frame) (equal (plist-get frame :t) "host-overview")) replies))
                    (projects (plist-get listing :projects)))
+              (should (equal "Phone host" (plist-get listing :host)))
               (should (= (length projects) 1))
               (should (equal root (plist-get (aref projects 0) :id)))
               (should (eq :json-false (plist-get (aref projects 0) :running)))
@@ -2223,6 +2228,24 @@ The list of stopped transports is bound to `stopped'."
         (should-not (seq-find (lambda (frame) (equal (plist-get frame :t) "push"))
                               controls))))))
 
+(niwa-deftest niwa-collaboration-lobby/wake-reopened-plan
+  (:doc "reconstructing one pending plan overlay does not wake the owner again")
+  (niwa-collaboration-lobby-test--with-relay
+    (hello 1 "owner-phone" 'owner)
+    (send 1 '(:t "push-subscribe" :endpoint "https://push.test/owner"))
+    (with-temp-buffer
+      (setq-local niwa--session (niwa-session-create "Phone plan" workspace))
+      (let ((niwa-collaboration-remote-interactions t)
+            (plan (list nil)))
+        (setq controls nil)
+        (dotimes (_ 2)
+          (let ((overlay (make-overlay (point-min) (point-min))))
+            (overlay-put overlay 'niwa-lobby-wake-key plan)
+            (overlay-put overlay 'niwa--remote '(:options ((approve . "Accept plan"))))
+            (niwa--prompt-announce overlay)
+            (delete-overlay overlay)))
+        (should (equal controls '((:t "push" :guestIds ["owner-phone"]))))))))
+
 (niwa-deftest niwa-collaboration-lobby/push-waiting-cards-reconnect
   (:doc "delivers each known-unsent wake once, only while the card and its targets remain valid")
   (niwa-collaboration-lobby-test--with-relay
@@ -2890,6 +2913,20 @@ The list of stopped transports is bound to `stopped'."
                 (expect "needs-emacs" '(3))
                 (niwa--prompt--settle host-only 'deny)
                 (expect "working" '(3)))
+              (let ((patch (with-current-buffer buffer
+                             (niwa--prompt-user-with-overlay
+                              "Review" "Pending patch" "Apply?" nil #'ignore))))
+                (with-current-buffer view
+                  (overlay-put patch 'niwa--remote '(:options ((approve . "Apply"))))
+                  (niwa--prompt-announce patch))
+                (expect "needs-you")
+                (with-current-buffer view
+                  (overlay-put patch 'niwa--remote '(:body "ApplyPatch is being applied." :informational t))
+                  (niwa--prompt-announce patch))
+                (expect "working")
+                (niwa--prompt--settle patch 'applied)
+                (accept-process-output nil 0.1)
+                (should-not replies))
               (let ((permission (with-current-buffer buffer
                                   (niwa-permission--prompt-async-with-content
                                    "Permit an edit?" nil #'ignore))))
@@ -2911,6 +2948,28 @@ The list of stopped transports is bound to `stopped'."
                 (expect "working" '(3)))
               (with-current-buffer buffer (niwa-request-end))
               (expect "finished")
+              (let ((release (file-name-concat root "release-work"))
+                    (niwa-sandbox-mode 'off) outcome)
+                (unwind-protect
+                    (progn
+                      (with-current-buffer buffer
+                        (should-not niwa--current-request)
+                        (niwa-execution-start-bash
+                         (lambda (result) (setq outcome result))
+                         :session session :data-buffer buffer :workdir root
+                         :command '("sh" "-c" "while [ ! -e release-work ]; do sleep .02; done")
+                         :writable-roots (list root)
+                         :read-only-p t :timeout-ms 5000 :yield-time-ms 1))
+                      (with-timeout (5 (ert-fail "Managed work did not yield"))
+                        (while (not outcome) (accept-process-output nil 0.02)))
+                      (unless (niwa-execution-working-p session) (ert-fail outcome))
+                      (expect "working")
+                      (with-temp-file release)
+                      (with-timeout (5 (ert-fail "Managed work did not finish"))
+                        (while (niwa-execution-working-p session)
+                          (accept-process-output nil 0.02)))
+                      (expect "finished"))
+                  (with-temp-file release)))
               (with-current-buffer buffer
                 (let ((request (niwa-request-begin session)))
                   (setf (niwa-request-context request)

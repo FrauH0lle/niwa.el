@@ -125,6 +125,15 @@
 ;; `niwa-interaction-prompt'
 (declare-function niwa--prompt--data-buffer "niwa-interaction-prompt" (&optional buffer))
 (defvar niwa-interaction-prompt-first-announced-hook)
+
+(defcustom niwa-collaboration-host-display-name nil
+  "Display name in owner lobbies and the host overview, or nil for the system name."
+  :type '(choice (const nil) string)
+  :group 'niwa)
+
+(defun niwa-collaboration-host-display-label ()
+  "Return the display label without changing host or workspace identity."
+  (or (default-value 'niwa-collaboration-host-display-name) (system-name)))
 (defvar niwa-interaction-prompt-settled-hook)
 
 ;; `niwa-schedule'
@@ -398,6 +407,9 @@ reconnect, so the session room does not also wake the same devices."
                                      (equal endpoint (plist-get sub :endpoint)))
                            collect id))))
       (when (or (null ids) (niwa-collaboration--push-guests lobby ids))
+        (when (and (null ids) (overlayp card))
+          (when-let* ((key (overlay-get card 'niwa-lobby-wake-key)))
+            (setcar key nil)))
         (setf (plist-get lobby :card-wakes) (delq wake (plist-get lobby :card-wakes)))))))
 
 (defun niwa-collaboration-lobby--wake-prompt (overlay)
@@ -409,8 +421,17 @@ reconnect, so the session room does not also wake the same devices."
               (buffer (overlay-buffer overlay))
               (data (niwa--prompt--data-buffer buffer))
               (session (buffer-local-value 'niwa--session data)))
-    (overlay-put overlay 'niwa-lobby-woken
-                 (niwa-collaboration-lobby--push-card (niwa-session-workspace session) overlay))))
+    (let* ((workspace (niwa-session-workspace session))
+           (key (overlay-get overlay 'niwa-lobby-wake-key))
+           (previous (car key))
+           (ids (if previous (overlay-get previous 'niwa-lobby-woken)
+                  (niwa-collaboration-lobby--push-card workspace overlay))))
+      (when-let* ((previous)
+                  (lobby (niwa-collaboration-lobby--find workspace))
+                  (wake (assq previous (plist-get lobby :card-wakes))))
+        (setcar wake overlay))
+      (overlay-put overlay 'niwa-lobby-woken ids)
+      (when (and key ids) (setcar key overlay)))))
 
 (add-hook 'niwa-interaction-prompt-first-announced-hook
           #'niwa-collaboration-lobby--wake-prompt)
@@ -513,10 +534,11 @@ Dedicated artifact conversations are reached only through their artifact."
               (dolist (overlay (niwa-view-interaction-prompt-overlays
                                 (buffer-local-value 'niwa--view-buffer buf)))
                 (let ((remote (overlay-get overlay 'niwa--remote)))
-                  (if (and remote (niwa-collaboration--remote-answerable-p remote t))
-                      (setq owner t
-                            full (or full (niwa-collaboration--remote-answerable-p remote nil)))
-                    (setq host t)))))))
+                  (unless (plist-get remote :informational)
+                    (if (and remote (niwa-collaboration--remote-answerable-p remote t))
+                        (setq owner t
+                              full (or full (niwa-collaboration--remote-answerable-p remote nil)))
+                      (setq host t))))))))
         (cons (if full "needs-you" fallback)
               (cond (owner "needs-you") (host "needs-emacs") (t fallback)))))))
 
@@ -777,7 +799,7 @@ An owner also receives launch models and the host default permission mode."
      (plist-get lobby :transport) peer
      (append frame
              (when (plist-get guest :owner)
-               (append (list :host (system-name) :models (niwa-collaboration--model-labels)
+               (append (list :host (niwa-collaboration-host-display-label) :models (niwa-collaboration--model-labels)
                              :defaultMode
                              (symbol-name
                               (default-toplevel-value 'niwa-permission-mode)))

@@ -14,6 +14,7 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
 (require 'niwa-presets)
+(require 'niwa-propose-checkout)
 (require 'niwa-tool-registry)
 (require 'niwa-view-stream)
 (require 'helpers
@@ -80,9 +81,10 @@
                                   (args . ((title . "Fix result") (body . "Review the phone request.")))
                                   (id . "phone-proposal"))]]))))
 
-(defun niwa-phone-test--exercise (lobby sockets controls root fork release)
+(defun niwa-phone-test--exercise (lobby sockets controls root fork release &optional source)
   "Drive LOBBY using SOCKETS and observe CONTROLS.
-Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
+Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE.
+When SOURCE is the fixture upstream, exercise a recorded source checkout."
   (let* ((owner (niwa-phone-test--connect (plist-get lobby :link-owner) "owner-phone" sockets))
          (full (niwa-phone-test--connect (plist-get lobby :link-full) "full-phone" sockets))
          (request '(:t "new-session" :reqId 10 :name "Phone request"
@@ -106,16 +108,55 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
       (let ((room (car (hash-table-values niwa-collaboration--rooms))))
         (should (niwa-relay-test--pump
                  (lambda () (niwa-collaboration--transport-open-p (plist-get room :transport)))))
-        (let* ((session-id (niwa-session-session-id (plist-get room :session)))
+        (let* ((session (plist-get room :session))
+               (session-id (niwa-session-session-id session))
                (wait-row (lambda (frame) (equal (plist-get frame :id) session-id)))
-               (room-full (niwa-phone-test--connect (plist-get room :link-full) "full-phone" sockets)))
+               (room-full (niwa-phone-test--connect (plist-get room :link-full) "full-phone" sockets))
+               (published-record-p
+                (lambda (record)
+                  (let ((presentation (plist-get record :presentation)))
+                    (and (equal "Propose" (plist-get presentation :name))
+                         (equal "<https://github.com/owner/project/pull/1>"
+                                (plist-get presentation :body))))))
+               (branch (format "niwa/s/%s" session-id)))
+          (when source
+            (let* ((workspace (niwa-workspace-root (niwa-session-workspace session)))
+                   (input (niwa-propose-publisher-test--private
+                           (list :key (list 'session workspace session-id))
+                           "github:owner/project/issues/31" source))
+                   (private (plist-get input :checkout)))
+              (niwa-propose-publisher-test--commit private "Local work" "result" "reviewed\nsecond line\n")
+              (setf (niwa-session-source-text-p session) t
+                    (niwa-session-working-directory session) private)))
           (niwa-phone-test--send owner '(:t "lobby-refresh"))
           (niwa-phone-test--frame
            owner "lobby" (lambda (frame) (seq-some wait-row (plist-get frame :sessions))))
-          (let ((room-owner (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets)))
+          (let ((room-owner (unless source
+                              (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets))))
             (should-not (file-exists-p calls))
             (should (equal "" (niwa-propose-publisher-test--git fork "branch" "--list" "niwa/*")))
             (niwa-propose-publisher-test--write release "go\n")
+            (when source
+              (condition-case err
+                  (niwa-phone-test--frame
+                   owner "lobby-session-patch"
+                   (lambda (frame) (and (funcall wait-row frame) (equal "needs-you" (plist-get frame :state)))))
+                (ert-test-failed
+                 (ert-fail (list err (with-current-buffer (plist-get room :data-buffer)
+                                       (buffer-substring-no-properties (point-min) (point-max)))))))
+              (should-not (file-exists-p (file-name-concat root "writes")))
+              (let ((wakes (seq-filter (lambda (event) (equal "push" (plist-get (cdr event) :t)))
+                                       (car controls))))
+                (should (= 1 (length wakes)))
+                (should (equal '("owner-phone") (append (plist-get (cdar wakes) :guestIds) nil))))
+              (niwa-phone-test--send owner (list :t "open-session" :reqId 11 :id session-id))
+              (let ((opened (niwa-phone-test--frame owner "open-session")))
+                (should (eq t (plist-get opened :ok)))
+                (setq room-owner (niwa-phone-test--connect (plist-get opened :link) "owner-phone" sockets)))
+              (let ((card (niwa-phone-test--frame room-owner "ui-request")))
+                (should (eq t (plist-get card :proposal)))
+                (should (equal "diff" (plist-get card :bodyKind)))
+                (niwa-phone-test--send room-owner (list :t "ui-response" :reqId (plist-get card :reqId) :option 0))))
             (unless (niwa-relay-test--pump
                      (lambda () (file-exists-p (file-name-concat root "writes"))))
               (ert-fail (list "Phone publication did not reach the forge"
@@ -124,30 +165,32 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
             (niwa-phone-test--frame
              owner "lobby-session-patch"
              (lambda (frame) (and (funcall wait-row frame) (equal "finished" (plist-get frame :state)))))
-            (dolist (phone (list room-owner room-full))
+            (should-not (seq-find (lambda (frame) (equal "needs-you" (plist-get frame :state)))
+                                  (plist-get full :frames)))
+            (dolist (phone (if source (list room-full) (list room-owner room-full)))
               (should-not (seq-find (lambda (frame) (equal "ui-request" (plist-get frame :t)))
                                     (plist-get phone :frames))))
+            ;; The row and transcript publish on separate timers.
+            (when source
+              (niwa-phone-test--frame room-owner "record"
+                                      (lambda (frame) (funcall published-record-p (plist-get frame :record)))))
             (websocket-close (plist-get room-owner :ws)))
           (should (equal "reviewed\nsecond line"
                          (niwa-propose-publisher-test--git
-                          fork "show" (format "niwa/s/%s:result" session-id))))
+                          fork "show" (concat branch ":result"))))
           (should (equal "POST /repos/owner/project/pulls\n"
                          (niwa-propose-publisher-test--read (file-name-concat root "writes"))))
           (let ((resumed (niwa-phone-test--connect (plist-get reply :link) "owner-phone" sockets)))
             (niwa-phone-test--frame
              resumed "snapshot-chunk"
-             (lambda (frame)
-               (seq-some (lambda (record)
-                           (let ((presentation (plist-get record :presentation)))
-                             (and (equal "Propose" (plist-get presentation :name))
-                                  (equal "<https://github.com/owner/project/pull/1>"
-                                         (plist-get presentation :body)))))
-                         (plist-get frame :records))))))))))
+             (lambda (frame) (seq-some published-record-p (plist-get frame :records))))))))))
 
-(defun niwa-phone-test--chain (acp)
-  "Run the owner request chain through gptel, or Claude Code when ACP is non-nil."
+(defun niwa-phone-test--chain (acp &optional reviewed)
+  "Run the owner request chain through gptel, or Claude Code for ACP.
+With REVIEWED, require the retained phone approval for source-text runs."
   (niwa-propose-publisher-test--with-forge
-   (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\nsecond line\n")
+   (unless reviewed
+     (niwa-propose-publisher-test--commit checkout "Local work" "result" "reviewed\nsecond line\n"))
    (let* ((default-directory (file-name-as-directory checkout))
           (niwa-user-dir (file-name-as-directory (file-name-concat root "niwa")))
           (niwa-workspace--registry (make-hash-table :test #'equal))
@@ -195,7 +238,8 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
                   (should (niwa-relay-test--pump
                            (lambda () (niwa-collaboration--transport-open-p (plist-get lobby :transport)))))
                   (niwa-phone-test--exercise
-                   lobby sockets controls root fork (if acp (concat release "-release") release)))
+                   lobby sockets controls root fork (if acp (concat release "-release") release)
+                   (and reviewed upstream)))
               (dolist (socket (car sockets)) (websocket-close socket))
               (dolist (room (hash-table-values niwa-collaboration--rooms))
                 (when-let* ((buffer (plist-get room :data-buffer)) ((buffer-live-p buffer)))
@@ -209,6 +253,9 @@ Use the forge in ROOT with bare FORK.  Open the model gate at RELEASE."
 (ert-deftest niwa-phone-request-claude-code-acp ()
   (unless (executable-find "python3") (ert-skip "Python 3 is required for the ACP model peer"))
   (niwa-phone-test--chain t))
+
+(ert-deftest niwa-phone-request-source-text-review ()
+  (niwa-phone-test--chain nil t))
 
 (provide 'test-niwa-phone-request)
 ;;; test-niwa-phone-request.el ends here

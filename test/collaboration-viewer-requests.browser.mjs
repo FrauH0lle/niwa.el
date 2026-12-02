@@ -165,12 +165,12 @@ test('a blocked phone proposal explains what is missing and offers only Deny and
     await page.evaluate(() => {
       requestState.owner = true;
       requestView.render({t: 'ui-request', reqId: 7, proposal: true, optionsOwnerOnly: true,
-        bodyKind: 'diff', body: 'The proposal diff exceeds the remote review limit; full review in Emacs required.',
-        notice: 'The proposal diff exceeds the remote review limit; full review in Emacs required.',
+        bodyKind: 'diff', body: 'The complete proposal details and diff do not fit; split the proposal and try again.',
+        notice: 'The complete proposal details and diff do not fit; split the proposal and try again.',
         allowFeedback: true, options: [{id: 0, label: 'Deny', role: 'deny'}]});
     });
     const card = '[data-req-id="7"]';
-    assert.match(await page.locator(card).innerText(), /diff exceeds the remote review limit; full review in Emacs required/);
+    assert.match(await page.locator(card).innerText(), /split the proposal and try again/);
     assert.deepEqual(await visibleButtons(page, card), ['Deny']);
     await page.locator(`${card} summary`).filter({hasText: 'Feedback'}).click();
     await page.getByRole('textbox', {name: 'Feedback'}).fill('Split this change.');

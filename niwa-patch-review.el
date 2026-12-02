@@ -1362,7 +1362,7 @@ refuses it later, leaves the review open with the conflict shown."
                    (overlay (plist-get proposal :overlay)))
               (overlay-put overlay 'niwa--remote
                            '(:body "ApplyPatch is being applied."
-                             :body-kind "text"))
+                             :body-kind "text" :informational t))
               (niwa-patch-review--render proposal)
               (niwa--prompt-announce overlay)
               (when changes
