@@ -6,6 +6,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'niwa-forge-gitlab)
 (require 'niwa-propose-checks)
 (require 'url-http)
 (require 'niwa-notice-actions)
@@ -92,6 +93,45 @@
                 (should (equal (plist-get (niwa-propose-check "team/project" "lab") :committer-email)
                                "primary@example.test"))))))
       (delete-directory root t))))
+
+(ert-deftest niwa-forge-gitlab-reconnects-a-stranded-tls-connection ()
+  "Emacs can verify TLS yet never report the connection open, so nothing is sent."
+  (let* ((niwa-forge-instances '(("lab" :kind gitlab :base-url "https://example.test/gitlab"
+                                  :agent-id 42 :agent-login "bot" :auth-source-host "lab-test")))
+         (niwa-forge-binding (niwa-forge-instance-binding "lab"))
+         (stranded (make-pipe-process :name "niwa-stranded-tls" :noquery t))
+         (status (symbol-function 'process-status))
+         (start (float-time))
+         attempts)
+    (unwind-protect
+        (cl-letf (((symbol-function 'process-status)
+                   (lambda (process) (if (eq process stranded) 'connect (funcall status process))))
+                  ((symbol-function 'gnutls-peer-status)
+                   (lambda (process) (and (eq process stranded) '(:certificates (verified)))))
+                  ((symbol-function 'url-retrieve)
+                   (lambda (_url callback &rest _)
+                     (with-current-buffer (car (push (generate-new-buffer " *fake GitLab*") attempts))
+                       (if (cdr attempts)
+                           (let ((buffer (current-buffer)))
+                             (insert "{\"id\":42}")
+                             (setq-local url-http-response-status 200)
+                             (setq-local url-http-end-of-headers (point-min))
+                             ;; Like url-http, answer later, not inside `url-retrieve'.
+                             (run-at-time 0 nil (lambda ()
+                                                  (with-current-buffer buffer (funcall callback nil)))))
+                         (set-process-buffer stranded (current-buffer))
+                         ;; Like url-http, the abandoned attempt reports its deletion.
+                         (set-process-sentinel stranded (lambda (process _)
+                                                          (with-current-buffer (process-buffer process)
+                                                            (funcall callback nil)))))
+                       (current-buffer)))))
+          (should (equal 42 (gethash "id" (cadr (niwa-forge-gitlab--request "GET" "/user" "token")))))
+          (should (< (- (float-time) start) 5))
+          (should (= 2 (length attempts)))
+          (should-not (memq stranded (process-list)))
+          (should-not (seq-some #'buffer-live-p attempts)))
+      (delete-process stranded)
+      (mapc #'kill-buffer (seq-filter #'buffer-live-p attempts)))))
 
 (defun niwa-propose-gitlab-test--start (root capture address)
   "Start the fake forge in ROOT on ADDRESS, keeping output in CAPTURE."

@@ -36,6 +36,22 @@
         (error "Untrusted GitLab CA file"))
       file)))
 
+(defun niwa-forge-gitlab--discard (buffer)
+  "Delete BUFFER's live HTTP process, then kill BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (let ((process (or (bound-and-true-p url-http-process) (get-buffer-process buffer))))
+        (when (process-live-p process) (delete-process process))))
+    (kill-buffer buffer)))
+
+(defun niwa-forge-gitlab--stranded-p (process)
+  "Return non-nil if PROCESS finished verified TLS but never became open.
+Emacs records peer certificates only after a successful, verified handshake.
+When the first attempt inside `gnutls-boot' already succeeds, Emacs 31 never
+reports the process open, so url-http has sent nothing on it."
+  (and (processp process) (eq (process-status process) 'connect) (fboundp 'gnutls-peer-status)
+       (plist-get (gnutls-peer-status process) :certificates)))
+
 (defun niwa-forge-gitlab--request (method path token &optional payload)
   "Send METHOD to bound GitLab API PATH with TOKEN and optional PAYLOAD."
   (when (equal niwa-forge-binding (niwa-forge-instance-binding (car niwa-forge-binding)))
@@ -57,14 +73,22 @@
                 `(("PRIVATE-TOKEN" . ,token) ("Accept" . "application/json")
                   ("Content-Type" . "application/json") ("Cache-Control" . "no-cache")))
                (deadline (+ (float-time) 10)) response
-               (pending (url-retrieve (concat (nth 2 niwa-forge-binding) "/api/v4" path)
-                                      (lambda (&rest _) (setq response (current-buffer))) nil t t)))
+               (retrieve (lambda ()
+                           (url-retrieve (concat (nth 2 niwa-forge-binding) "/api/v4" path)
+                                         (lambda (&rest _) (setq response (current-buffer))) nil t t)))
+               (pending (funcall retrieve)))
           (unwind-protect
               (progn
                 (while (and (not response) (buffer-live-p pending) (< (float-time) deadline)
                             (let ((process (get-buffer-process pending)))
                               (or (not process) (process-live-p process))))
-                  (accept-process-output nil 0.05))
+                  (if (niwa-forge-gitlab--stranded-p (get-buffer-process pending))
+                      ;; Nothing was sent, so even a write can reconnect within the deadline.
+                      (progn (niwa-forge-gitlab--discard pending)
+                             ;; Deleting it can still report the abandoned attempt.
+                             (when (eq response pending) (setq response nil))
+                             (setq pending (funcall retrieve)))
+                    (accept-process-output nil 0.05)))
                 (when (buffer-live-p response)
                   (with-current-buffer response
                     (when url-http-end-of-headers
@@ -75,12 +99,7 @@
                               (narrow-to-region (point-min) url-http-end-of-headers)
                               (mail-fetch-field "X-Next-Page")))))))
             ;; Even a timed-out retrieval can have a live HTTP process.
-            (dolist (buffer (delete-dups (list pending response)))
-              (when (buffer-live-p buffer)
-                (with-current-buffer buffer
-                  (let ((process (or (bound-and-true-p url-http-process) (get-buffer-process buffer))))
-                    (when (process-live-p process) (delete-process process))))
-                (kill-buffer buffer)))))
+            (mapc #'niwa-forge-gitlab--discard (delete-dups (list pending response)))))
       (error nil))))
 
 (cl-defmethod niwa-forge-login-p ((_kind (eql gitlab)) login)
