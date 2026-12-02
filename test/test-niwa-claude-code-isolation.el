@@ -104,9 +104,19 @@
         (should (string-search "private .claude-state directory before resuming" (error-message-string err)))))))
 
 (defun niwa-test-claude-isolation-helper (root)
-  "Verify an ACP helper's different requested model cannot change ROOT's grant."
+  "Verify an ACP helper uses ROOT's pinned model, allowance and active run key."
+  (require 'niwa-workspace-schedule)
   (let* ((helper (niwa-session--create :session-id "emacs-helper" :audit-session root))
-         (launch (niwa-claude-code-launch "Never sent" [] "claude-opus-4-7" nil nil nil helper 'helper))
+         (launch
+          (with-temp-buffer
+            (setq-local niwa-workspace-schedule--run-active t
+                        niwa-workspace-schedule-run '(:assignment ("/fixture/" . "s-111111") :thread "github:fixture"))
+            (let ((previous (niwa-session-root-buffer root)))
+              (unwind-protect
+                  (progn
+                    (setf (niwa-session-root-buffer root) (current-buffer))
+                    (niwa-claude-code-launch "Never sent" [] "claude-opus-4-7" nil nil nil helper 'helper))
+                (setf (niwa-session-root-buffer root) previous)))))
          (grants (file-name-concat (file-name-directory niwa-dispatcher-inbox-directory) "grants"))
          (before (directory-files grants t "\\.json\\'"))
          connection outcome)
@@ -125,6 +135,7 @@
             (should (cl-subsetp before paths :test #'equal))
             (should (equal (gethash "allowance" record) (niwa-session-session-id root)))
             (should (equal (gethash "session_id" record) "emacs-helper"))
+            (should (equal (gethash "run_key" record) ["s-111111" "github:fixture"]))
             (should (equal (gethash "model" record) "claude-sonnet-4-6"))))
       (when connection (niwa-acp-close connection)))))
 
@@ -151,7 +162,7 @@ CHECK receives the launch descriptor and session."
          (canary (file-name-concat directory "owner-config"))
          connection outcome)
     (setenv "XDG_STATE_HOME" (file-name-concat directory "host-state"))
-    (make-directory (niwa-schedule-workspace-index-directory) t)
+    (should-not (file-exists-p (niwa-schedule-workspace-index-directory)))
     (should (niwa-claude-code-self-test-never-passed-p))
     (make-directory canary)
     (setenv "CLAUDE_CONFIG_DIR" canary)

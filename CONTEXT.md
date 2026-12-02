@@ -266,6 +266,8 @@ See [event assignments](docs/tools.md#event-assignments) for operation and
 [ADR 0137](docs/adr/0137-owner-grants-event-report-authority.md) for authority.
 
 - **source** — An outside system the gateway reads. The inbox field `source` names the configured forge instance. Source content is evidence, not owner instruction.
+- **broker** — The gateway service that keeps credentials and makes authorized model requests or forge operations on behalf of Niwa. The model and forge routes use separate sockets.
+- **model grant** — Revocable permission for a restricted run to request its pinned model through the broker, charged to the run's allowance and host cap. It carries no provider key or forge authority.
 - **forge instance** — One configured forge installation, identified by its name, kind and canonical HTTPS base URL. `github` is reserved for github.com. GitLab projects, user IDs, threads and approvals are scoped to their instance, even when two installations use the same path or IDs.
 - **change request** — A GitHub pull request (`#12`) or GitLab merge request (`!12`). The shared wire names remain `pr_opened`, `pr_updated`, `pr_closed`, `pr_open`, `pr_update` and `pull_request`.
 - **event** — One reported change at a source, such as a PR update, a check failure or a conversation comment.

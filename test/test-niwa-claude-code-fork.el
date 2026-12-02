@@ -7,6 +7,9 @@
 
 (require 'niwa-claude-code-fork)
 (require 'niwa-claude-code)
+(require 'niwa-claude-code-isolation)
+(require 'niwa-claude-code-self-test)
+(require 'niwa-claude-code-maintenance)
 (require 'niwa-acp)
 (require 'niwa-turn)
 (require 'helpers
@@ -14,7 +17,7 @@
 
 (ert-deftest niwa-claude-code-fork/coordinates-and-owned-cleanup ()
   (let* ((niwa-claude-code-fork--sessions nil)
-         (session (niwa-session--create))
+         (session (niwa-session--create :source-text-p t :acp-broker-model "claude-sonnet-4-6"))
          (record (list :engine 'claude-code :id "current" :host (system-name)
                        :directory (expand-file-name niwa-claude-code-directory)
                        :state 'uncertain :boundaries
@@ -23,13 +26,20 @@
                                 :message-id "answer-1"
                                 :input-boundary (1 . 20)))))
          callbacks calls result cleanup)
-    (cl-letf (((symbol-function 'niwa-claude-code-launch)
-               (lambda (_system _mcp _model _effort &optional _id _hook origin slot)
+    (cl-letf (((symbol-function 'niwa-claude-code-maintenance-check)
+               (lambda () (ert-fail "Restricted fork entered the ordinary launch route")))
+              ((symbol-function 'niwa-claude-code--runtime-commands) #'ignore)
+              ((symbol-function 'niwa-claude-code-require-tested-runtime) #'ignore)
+              ((symbol-function 'niwa-claude-code-isolation-prepare)
+               (lambda (root origin model _commands _mcp _hook slot &rest _)
+                 (should (eq root session))
                  (should (eq origin session))
+                 (should (equal model "claude-sonnet-4-6"))
                  (should slot)
-                 '(:meta ((claudeCode . ((options . nil)))))))
+                 (list :command 'fixture-box :model model)))
               ((symbol-function 'niwa-acp-session-operation)
                (lambda (launch operation id complete)
+                 (should (eq (plist-get launch :command) 'fixture-box))
                  (push (list launch operation id) calls)
                  (if (eq operation 'delete) (funcall complete '(:status success))
                    (push complete callbacks)))))

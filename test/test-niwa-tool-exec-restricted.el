@@ -103,6 +103,38 @@
 (ert-deftest niwa-tool-exec-restricted-sandbox-environment-and-reads ()
   (niwa-tool-exec-restricted-test--boundary "sandbox"))
 
+(ert-deftest niwa-tool-exec-restricted-skills-and-read-only-memory ()
+  (niwa-tool-exec-restricted-test--fixture
+   (lambda (root area _ordinary restricted)
+     (let* ((niwa--session restricted)
+            (niwa-user-dir (file-name-concat area "user"))
+            (niwa-memory-dirs (list (file-name-concat niwa-user-dir "memory")
+                                    (file-name-concat area ".agents/memory")
+                                    (file-name-concat area "custom/memory")))
+            (skill (file-name-concat root ".niwa/skills/example/SKILL.md"))
+            (memory (mapcar (lambda (dir) (file-name-concat dir "note.md"))
+                            (append (list (file-name-concat root ".niwa/memory")
+                                          (file-name-concat root ".agents/memory"))
+                                    niwa-memory-dirs))))
+       (dolist (path (cons skill memory))
+         (make-directory (file-name-directory path) t)
+         (write-region "visible" nil path nil 'silent))
+       (dolist (mode '("fresh" "sandbox"))
+         (should (string-search
+                  "Result:\n\"visible\""
+                  (niwa-tool-exec-restricted-test--eval
+                   mode `(with-temp-buffer (insert-file-contents ,skill) (buffer-string)))))
+         (should (string-search
+                  "Result:\n(\"visible\" \"visible\" \"visible\" \"visible\" \"visible\")"
+                  (niwa-tool-exec-restricted-test--eval
+                   mode `(mapcar (lambda (path)
+                                   (condition-case nil
+                                       (progn (write-region "changed" nil path nil 'silent)
+                                              :writable)
+                                     (file-error
+                                      (with-temp-buffer (insert-file-contents path) (buffer-string)))))
+                                 ',memory)))))))))
+
 (ert-deftest niwa-tool-exec-restricted-provider-key-is-host-only ()
   (niwa-tool-exec-restricted-test--fixture
    (lambda (root _area ordinary restricted)

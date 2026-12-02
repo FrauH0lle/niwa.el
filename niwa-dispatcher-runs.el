@@ -216,7 +216,7 @@ ENGINE is `acp' for explicit Claude Code or t for explicit gptel fallback."
                    :detail (concat "Allow this session to read host data normally available to Niwa, even though its history contains untrusted event text."
                                    (when (and (niwa-engine-external-p gptel-backend)
                                               (niwa-claude-code-isolation-session session))
-                                     " Only tool reads change. Claude Code stays isolated with its scoped API key and existing model budget."))
+                                     " Tools can now read outside the restricted roots. This session still uses the scoped API key and its remaining budget."))
                    :callback
                    (lambda (outcome)
                      (when (buffer-live-p buffer)

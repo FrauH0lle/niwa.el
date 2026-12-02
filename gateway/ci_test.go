@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-func TestCIRequiresRestrictedACPStreamToPass(t *testing.T) {
+func TestCIRequiresRestrictedACPDriverToPass(t *testing.T) {
 	workflow, err := os.ReadFile("../.github/workflows/test.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, step, found := strings.Cut(string(workflow), "    - name: Require real restricted ACP stream\n")
+	_, step, found := strings.Cut(string(workflow), "    - name: Require restricted model broker and no-egress acceptance\n")
 	if !found {
 		t.Fatal("CI does not run restricted ACP acceptance")
 	}
@@ -24,18 +24,18 @@ func TestCIRequiresRestrictedACPStreamToPass(t *testing.T) {
 	}
 	dir := t.TempDir()
 	const driver = `#!/bin/sh
-test "$*" = 'test/restricted-acp.broker.py RestrictedAcp.test_niwa_stream' || exit 2
-printf 'Ran 1 test in 0.1s\n\n' >&2
+test "$*" = 'test/restricted-acp.broker.py' || exit 2
 case "$DRIVER_RESULT" in
-  pass) printf 'OK\n' >&2 ;;
-  skip) printf 'OK (skipped=1)\n' >&2 ;;
-  fail) printf 'FAILED (failures=1)\n' >&2; exit 1 ;;
+  pass) printf 'Ran 10 tests in 0.1s\n\nOK\n' >&2 ;;
+  partial) printf 'Ran 1 test in 0.1s\n\nOK\n' >&2 ;;
+  skip) printf 'Ran 10 tests in 0.1s\n\nOK (skipped=1)\n' >&2 ;;
+  fail) printf 'Ran 10 tests in 0.1s\n\nFAILED (failures=1)\n' >&2; exit 1 ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte(driver), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, result := range []string{"pass", "skip", "fail"} {
+	for _, result := range []string{"pass", "partial", "skip", "fail"} {
 		t.Run(result, func(t *testing.T) {
 			cmd := exec.Command("bash", "-eo", "pipefail", "-c", script)
 			cmd.Dir = dir

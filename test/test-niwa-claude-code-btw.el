@@ -11,6 +11,9 @@
           "niwa-engine-test-support"))
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-btw)
+(require 'niwa-claude-code-isolation)
+(require 'niwa-claude-code-maintenance)
+(require 'niwa-claude-code-self-test)
 (require 'niwa-side-conversation)
 
 (defmacro niwa-test-btw--with-parent (&rest body)
@@ -57,10 +60,12 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
 (niwa-deftest niwa-claude-code-btw/integration (:quiet t)
   (niwa-engine-test--with-claude-session
     (niwa-request-end)
+    (setf (niwa-session-source-text-p session) t
+          (niwa-session-acp-broker-model session) "claude-sonnet-4-6")
     (let* ((process-environment (copy-sequence process-environment))
            (parent-file (file-name-concat root "fixture-session.json"))
            (fork-file (file-name-concat root "fixture-fork.json"))
-           side view parent-text launches)
+           side view parent-text launches isolated)
       (setenv "NIWA_ACP_TEST_HISTORY" root)
       (with-temp-file parent-file (insert "[\"native-only context\"]"))
       (setq-local gptel-system-prompt "Frozen system")
@@ -74,6 +79,17 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (&rest args) (push args launches) nil)))
+                ((symbol-function 'niwa-claude-code-maintenance-check)
+                 (lambda () (ert-fail "Restricted side question entered the ordinary launch route")))
+                ((symbol-function 'niwa-claude-code-require-tested-runtime) #'ignore)
+                ((symbol-function 'niwa-claude-code-isolation-prepare)
+                 (lambda (owner origin model _commands mcp hook slot &rest _)
+                   (should (eq owner session))
+                   (should (equal model "claude-sonnet-4-6"))
+                   (should (eq (car-safe slot) 'btw))
+                   (push origin isolated)
+                   (list :model model :mcp mcp :hook-command hook :cwd root
+                         :environment process-environment)))
                 ((symbol-function 'pop-to-buffer)
                  (lambda (value &rest _) (setq view value))))
         (unwind-protect
@@ -98,6 +114,7 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                 (not (niwa-turn-busy-p side)))
               (should (eq (nth 6 (car (last launches))) session))
               (should (eq (nth 6 (car launches)) (buffer-local-value 'niwa--session side)))
+              (should (equal isolated (mapcar (lambda (args) (nth 6 args)) launches)))
               (should (cl-every (lambda (args) (equal (nth 7 args) (cons 'btw side))) launches))
               (with-current-buffer view
                 (should (string-search "first" (buffer-string)))
