@@ -103,6 +103,15 @@ func TestGitLabReconcilesCIAndClosure(t *testing.T) {
 		last := entries[len(entries)-1]
 		if step == 0 {
 			matchGitLabGolden(t, last, cfg, "entry-gitlab-v1.json")
+			// Standing authorizations check the event's instance; github's evidence bytes keep no source field.
+			var evidence publishedEvent
+			if err := readBrokerJSON(g.statePath(publishedEventName(last.ID)), &evidence); err != nil ||
+				evidence.Source != "lab" || evidence.Author != last.Author.ID || evidence.Thread != last.Thread {
+				t.Fatalf("GitLab event evidence %+v: %v", evidence, err)
+			}
+			if data, _ := json.Marshal(publishedEvent{Repository: "o/r"}); bytes.Contains(data, []byte("source")) {
+				t.Fatalf("github evidence gained a source field: %s", data)
+			}
 		}
 		if step == 5 && (last.Snapshot.CIConclusion != "success" || !slices.Equal(last.Kinds, []string{"pr_updated"})) {
 			t.Fatalf("wrong recovery facts: %+v", last)

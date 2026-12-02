@@ -2,12 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 )
 
+var gitlabVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+
 type ownerWorkflowScope struct {
-	Workflow string          `json:"workflow"`
+	Workflow string          `json:"workflow,omitempty"` // absent on GitLab: a pipeline runs the project's CI configuration
 	Ref      string          `json:"ref"`
 	RefKind  string          `json:"refKind"`
 	RefMode  string          `json:"refMode"`
@@ -22,15 +25,15 @@ func (p ownerApproval) dispatchFieldsEmpty() bool {
 	return p.Workflow == "" && p.Ref == "" && p.RefKind == "" && p.RefMode == "" && p.Inputs == nil
 }
 
-func (p ownerApproval) validDispatch() bool {
+func (p ownerApproval) validDispatch(gitlab bool) bool {
 	if p.Kind == "approval" {
-		return len(p.Workflows) == 0 && p.dispatchScope().valid(false)
+		return len(p.Workflows) == 0 && p.dispatchScope().validFor(gitlab, false)
 	}
 	if !p.dispatchFieldsEmpty() || len(p.Workflows) == 0 || len(p.Workflows) > 8 {
 		return false
 	}
 	for i, scope := range p.Workflows {
-		if !scope.valid(true) || slices.ContainsFunc(p.Workflows[:i], scope.sameTarget) {
+		if !scope.validFor(gitlab, true) || slices.ContainsFunc(p.Workflows[:i], scope.sameTarget) {
 			return false
 		}
 	}
@@ -50,8 +53,29 @@ func ownerScalar(value any) (any, bool) {
 	return nil, false
 }
 
+// validFor checks a dispatch scope for the forge kind. A GitLab pipeline runs on a protected branch
+// (shortcut: no tags or reviewed refs; add them with a protected-tag guard) with string variables only.
+func (s ownerWorkflowScope) validFor(gitlab, choices bool) bool {
+	if !gitlab {
+		return ownerWorkflow.MatchString(s.Workflow) && s.valid(choices)
+	}
+	if s.Workflow != "" || s.RefKind != "branch" || s.RefMode != "evolving" || !s.valid(choices) {
+		return false
+	}
+	for key, value := range *s.Inputs {
+		values, ok := value.([]any)
+		if !ok {
+			values = []any{value}
+		}
+		if !gitlabVariable.MatchString(key) || slices.ContainsFunc(values, func(v any) bool { _, text := v.(string); return !text }) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s ownerWorkflowScope) valid(choices bool) bool {
-	if !ownerWorkflow.MatchString(s.Workflow) || !validOwnerRef(s.Ref) ||
+	if !validOwnerRef(s.Ref) ||
 		(s.RefKind != "branch" && s.RefKind != "tag") ||
 		(s.RefMode != "evolving" && !(s.RefMode == "reviewed" && s.RefKind == "tag")) || s.Inputs == nil || len(*s.Inputs) > 9 {
 		return false

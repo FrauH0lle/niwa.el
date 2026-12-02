@@ -19,15 +19,16 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 	var q ownerForgeRequest
 	err := readBoundedJSON(r.Body, 3*ownerPayloadLimit, &q)
 	writing := q.Action == forgeDispatch || q.Action == forgeStandingAction
+	instance := threadInstance(q.Thread)
 	if err != nil || q.Schema != schema || !allowanceName.MatchString(q.ID) ||
-		!ownerRepository.MatchString(q.Repository) || !validOwnerThread(q.Thread, q.Repository) ||
+		!validForgeThread(instance, q.Thread, strings.ToLower(q.Repository)) ||
 		(!writing && (q.Action != "reconcile" && q.Action != "close" || q.Payload != "" || q.Signer != "" || q.Proof != "")) {
 		modelError(w, 400, "invalid_request_error", "invalid dispatch request")
 		return
 	}
-	o := forgeOperation{Schema: q.Schema, ID: q.ID, Kind: forgeDispatch, Repository: strings.ToLower(q.Repository), Thread: q.Thread}
+	o := forgeOperation{Schema: q.Schema, ID: q.ID, Kind: forgeDispatch, Instance: instance, Repository: strings.ToLower(q.Repository), Thread: q.Thread}
 	nonce := r.Header.Get("X-Niwa-Run")
-	if _, ok := f.broker.config.Forge.Repositories[o.Repository]; !ok || len(r.Header.Values("X-Niwa-Run")) != 1 || !f.allows(nonce, o) {
+	if !f.applyConfigured(o.Instance, o.Repository) || len(r.Header.Values("X-Niwa-Run")) != 1 || !f.allows(nonce, o) {
 		writeForgeResult(w, forgeReceipt{}, "permission_error")
 		return
 	}
@@ -58,7 +59,8 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := parseOwnerApproval([]byte(q.Payload))
-	if !ok || p.Kind != "approval" || p.Operation != forgeDispatch || !strings.EqualFold(p.Repository, o.Repository) || p.Thread != o.Thread {
+	if !ok || p.Kind != "approval" || p.Operation != forgeDispatch || !strings.EqualFold(p.Repository, o.Repository) || p.Thread != o.Thread ||
+		!f.boundTo(p, o.Instance) {
 		writeForgeResult(w, forgeReceipt{}, "permission_error")
 		return
 	}
@@ -90,21 +92,22 @@ func (f *forgeBroker) serveDispatch(w http.ResponseWriter, r *http.Request) {
 		writeForgeResult(w, forgeReceipt{}, refusal)
 		return
 	}
-	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgeSent}
+	entry = forgeEntry{Operation: o, Fingerprint: fingerprint, State: forgeSent, Destination: f.destination(o.Instance)}
 	f.dispatchNew(w, r.WithContext(ctx), entry, q, p)
 }
 
 func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry forgeEntry, q ownerForgeRequest, p ownerApproval) {
 	ctx := r.Context()
 	o := entry.Operation
+	a := f.applier(o.Instance)
 	var refusal string
 	var committed bool
-	err := f.adapter.withWriteToken(ctx, o.Repository, forgeDispatch, func(token string) error {
-		actor := f.adapter.dispatchActor(ctx)
+	err := a.withWriteToken(ctx, o.Repository, forgeDispatch, func(token string) error {
+		actor := a.dispatchActor(ctx, token)
 		if actor == "" {
 			return appUnavailable
 		}
-		if err := f.adapter.checkWorkflow(ctx, token, o.Repository, *o.Dispatch); err != nil {
+		if err := a.checkWorkflow(ctx, token, o.Repository, *o.Dispatch); err != nil {
 			return err
 		}
 		if denied := f.ownerWrite(r, q, p, o, func(use *standingUse) {
@@ -115,12 +118,12 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 				return
 			}
 			committed = true
-			f.adapter.sendDispatch(context.WithoutCancel(ctx), token, &entry)
+			a.sendDispatch(context.WithoutCancel(ctx), token, &entry)
 		}); denied != "" {
 			refusal = denied
 		}
 		if committed && entry.State == forgeSent {
-			f.adapter.observeDispatch(context.WithoutCancel(ctx), token, &entry)
+			a.observeDispatch(context.WithoutCancel(ctx), token, &entry)
 		}
 		if committed && f.save(entry) != nil {
 			refusal = "forge_unavailable"
@@ -128,7 +131,7 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 		return nil
 	})
 	if err != nil && !committed && refusal == "" {
-		writeDispatchIssue(w, err)
+		writeForgeIssue(w, err)
 	} else if refusal != "" {
 		writeForgeResult(w, forgeReceipt{}, refusal)
 	} else {
@@ -137,17 +140,29 @@ func (f *forgeBroker) dispatchNew(w http.ResponseWriter, r *http.Request, entry 
 }
 
 func (o forgeOperation) dispatchMarker() string {
-	return "niwa-op-" + forgeDigest(o.Repository+"\n"+o.ID)
+	return "niwa-op-" + forgeDigest(o.scope()+"\n"+o.ID)
+}
+
+// validDispatchActor checks recorded dispatch evidence: GitHub's App bot, or a GitLab token's bot username.
+func validDispatchActor(instance, actor string) bool {
+	if instance == "" {
+		return ownerAuthor.MatchString(actor) && strings.HasSuffix(actor, "[bot]")
+	}
+	return gitlabUsername.MatchString(actor)
 }
 
 func (f *forgeBroker) dispatchRecovery(w http.ResponseWriter, ctx context.Context, action string, e forgeEntry) {
 	if e.State == forgeSent || e.State == forgeUnknown {
 		if action == "close" {
 			e.State = forgeClosed
+		} else if e.Destination != f.destination(e.Operation.Instance) {
+			// Never reconcile against a different server than the one the intent was bound to.
+			e.State = forgeUnknown
 		} else if action == "reconcile" || e.State == forgeSent {
 			e.State = forgeUnknown
-			_ = f.adapter.withWriteToken(ctx, e.Operation.Repository, forgeDispatch, func(token string) error {
-				f.adapter.observeDispatch(ctx, token, &e)
+			a := f.applier(e.Operation.Instance)
+			_ = a.withWriteToken(ctx, e.Operation.Repository, forgeDispatch, func(token string) error {
+				a.observeDispatch(ctx, token, &e)
 				return nil
 			})
 		}
@@ -194,7 +209,7 @@ func (f *forgeBroker) restoreDispatchReceipts() error {
 	return nil
 }
 
-func writeDispatchIssue(w http.ResponseWriter, err error) {
+func writeForgeIssue(w http.ResponseWriter, err error) {
 	var issue forgeAppIssue
 	if !errors.As(err, &issue) {
 		issue = appUnavailable
@@ -202,20 +217,36 @@ func writeDispatchIssue(w http.ResponseWriter, err error) {
 	modelError(w, issue.status, issue.code, issue.message)
 }
 
-func (d *ownerDevices) checkDispatchCard(p ownerApproval) *ownerDeviceError {
-	if d.forge == nil {
-		return &ownerDeviceError{appUnconfigured.status, appUnconfigured.code, appUnconfigured.message}
+// checkCard refuses signing or resuming a card whose write setup fails; GitHub merges are checked when minted.
+func (d *ownerDevices) checkCard(p ownerApproval) *ownerDeviceError {
+	instance, base, _ := p.forgeBinding()
+	if instance == "" && p.Operation != forgeDispatch {
+		return nil
+	}
+	unconfigured := appUnconfigured
+	if instance != "" {
+		unconfigured = gitlabApplyMissing
+	}
+	var a forgeAdapter
+	if d.forge != nil && d.forge.destination(instance) == base {
+		a = d.forge.applier(instance)
+	}
+	if a == nil {
+		return &ownerDeviceError{unconfigured.status, unconfigured.code, unconfigured.message}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	repo := strings.ToLower(p.Repository)
-	err := d.forge.adapter.withWriteToken(ctx, repo, "dispatch", func(token string) error {
+	err := a.withWriteToken(ctx, repo, p.Operation, func(token string) error {
+		if p.Operation == "merge" {
+			return a.checkMerge(ctx, token, forgeOperation{Kind: "merge", Instance: instance, Repository: repo, Base: p.Base})
+		}
 		scopes := p.Workflows
 		if p.Kind == "approval" {
 			scopes = []ownerWorkflowScope{p.dispatchScope()}
 		}
 		for _, scope := range scopes {
-			if err := d.forge.adapter.checkWorkflow(ctx, token, repo, scope); err != nil {
+			if err := a.checkWorkflow(ctx, token, repo, scope); err != nil {
 				return err
 			}
 		}

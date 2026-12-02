@@ -614,7 +614,7 @@ presets are registered.  `workspace' is the session's workspace."
       (should-not niwa-pq-test--driven)
       (should-not (niwa-workspace-schedule-list workspace))))
 
-  :doc "a GitLab card names the bot and accepts exact group mentions, but not GitHub-only authority"
+  :doc "a GitLab card names the bot and accepts exact group mentions, but not GitHub-only or device-only authority"
   (niwa-tool-schedule-test--with-workspace-card '(allow-once)
     (require 'niwa-dispatcher)
     (let* ((niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example/gitlab")))
@@ -625,8 +625,9 @@ presets are registered.  `workspace' is the session's workspace."
                             " :kinds [\"comment\"] :handle \"@team/agents\" :senders [%S] :ceiling %S))")))
       (puthash (cons binding "42") "renovate-bot" niwa-dispatcher--source-users)
       (dolist (case '(("dependabot" "report" "numeric user ID")
-                      ("42" "apply" "Apply/operate on GitLab arrives with ticket 10")
-                      ("42" "operate" "Apply/operate on GitLab arrives with ticket 10")))
+                      ;; Apply and operate exist on GitLab, but only an enrolled device signs them.
+                      ("42" "apply" "Emacs approval stops at propose")
+                      ("42" "operate" "Emacs approval stops at propose")))
         (let ((result (niwa-tool-schedule-test--call (format command (nth 0 case) (nth 1 case)))))
           (should (eq (plist-get result :status) 'error))
           (should (string-search (nth 2 case) (plist-get result :result)))))

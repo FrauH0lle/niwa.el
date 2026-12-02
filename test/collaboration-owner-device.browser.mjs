@@ -456,3 +456,97 @@ test('one tap signs exactly the merge or dispatch shown on a narrow owner viewer
     await writeFile(golden, JSON.stringify(vectors, null, 2) + '\n');
   }
 });
+
+test('a GitLab card shows and signs its instance and destination, and refuses unbound or GitHub forms', async t => {
+  const open = await fixture(t);
+  let signer;
+  const {page, requests, push} = await open((frame, reply) => {
+    if (frame.t === 'hello') return reply(overview);
+    if (frame.request?.action === 'state') {
+      return reply(response(frame, {host: hostId, devices: [], pending: [], bootstrap}));
+    }
+    if (frame.request?.action === 'bootstrap') signer = frame.request.key;
+    if (frame.request) return reply(response(frame, {}));
+  });
+  await deviceButton(page).tap();
+  await panel(page).getByRole('textbox', {name: 'Enrollment code'}).fill(code);
+  await panel(page).getByRole('button', {name: 'Enroll with server code'}).tap();
+  await panel(page).getByText(/activate it on the server shell/i).waitFor();
+  await panel(page).getByRole('button', {name: 'Close'}).tap();
+  const head = '0123456789abcdef0123456789abcdef01234567';
+  const build = 'e07-fixture';
+  const viewerOrigin = new URL(page.url()).origin;
+  const binding = {name: 'lab', kind: 'gitlab', baseUrl: 'https://lab.example.test/gitlab'};
+  const common = {host: hostId, challenge: bootstrap, build, viewerOrigin, mandateId: 'weekly', version: 1,
+    repository: 'team/nested/project', thread: 'lab:team/nested/project/merge_requests/7'};
+  // Field order is the broker's canonical (Go struct) order, as prepared payloads arrive.
+  const mandate = JSON.stringify({kind: 'mandate', format: 2, binding, ...common, operation: 'merge',
+    expiresAt: 1893456000, base: 'main', method: 'squash', authors: ['555', '556']});
+  const approval = JSON.stringify({kind: 'approval', format: 2, binding, ...common, operation: 'merge',
+    expiresAt: 1893456000, base: 'main', method: 'squash', author: '555', pr: 7, head});
+  const pipeline = JSON.stringify({kind: 'approval', format: 2, binding, ...common, operation: 'dispatch',
+    expiresAt: 1893456000, ref: 'main', refKind: 'branch', refMode: 'evolving', inputs: {TARGET: 'staging'}});
+  const review = page.getByRole('button', {name: 'Review owner approval'});
+  const unbound = approval.replace(`"format":2,"binding":${JSON.stringify(binding)},`, '');
+  for (const [invalid, label] of [
+    [unbound, 'Unbound GitLab approval'],
+    [approval.replace('"name":"lab"', '"name":"other"'), 'Thread of another instance'],
+    [approval.replaceAll('"lab', '"github.com'), 'GitHub name on GitLab'],
+    [approval.replace('"kind":"gitlab"', '"kind":"github"'), 'GitHub binding on an approval'],
+    [approval.replace('"author":"555"', '"author":"someone"'), 'Username author'],
+    [approval.replace('"squash"', '"rebase"'), 'GitLab rebase'],
+    [approval.replace('team/nested/project"', 'Team/Nested/Project"'), 'Uppercase GitLab path'],
+    [pipeline.replace('"ref":"main"', '"workflow":"ci.yml","ref":"main"'), 'Workflow on GitLab'],
+    [pipeline.replace('"branch"', '"tag"'), 'GitLab tag'],
+    [pipeline.replace('"staging"', 'true'), 'Non-string variable'],
+    [pipeline.replace('TARGET', 'NIWA_OP'), 'Reserved variable'],
+  ]) {
+    await push({t: 'owner-approval', payload: invalid});
+    await push({...overview, host: label});
+    await page.waitForFunction(label => document.title.includes(label), label);
+    assert.equal(await review.isVisible(), false, label);
+  }
+  const raw = Buffer.from(signer, 'base64url');
+  const publicKey = createPublicKey({format: 'jwk', key: {
+    kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'),
+    y: raw.subarray(33).toString('base64url'),
+  }});
+  const verifies = (bytes, proof) => verify('sha256', Buffer.from(`niwa-owner-approval-v1\n${bytes}`),
+    {key: publicKey, dsaEncoding: 'ieee-p1363'}, Buffer.from(proof, 'base64url'));
+  const signed = [];
+  for (const [payload, title, button] of [
+    [mandate, 'Sign merge mandate', 'Sign mandate'], [approval, 'Approve merge', 'Sign approval'],
+    [pipeline, 'Approve dispatch', 'Sign approval'],
+  ]) {
+    await push({t: 'owner-approval', payload});
+    await review.tap();
+    const sheet = page.getByRole('dialog', {name: title});
+    await sheet.getByText('lab (https://lab.example.test/gitlab)', {exact: true}).waitFor();
+    if (payload === approval) {
+      assert.equal(await sheet.getByRole('link', {name: 'team/nested/project !7'}).getAttribute('href'),
+        'https://lab.example.test/gitlab/team/nested/project/-/merge_requests/7');
+      await sheet.getByText('Author (GitLab user IDs)', {exact: true}).waitFor();
+    }
+    if (payload === pipeline) {
+      const scope = sheet.getByRole('group', {name: 'Pipeline on main'});
+      await scope.getByText('Variable: TARGET', {exact: true}).waitFor();
+      assert.equal(await sheet.getByRole('link', {name: /\.yml$/}).count(), 0);
+    }
+    await sheet.getByRole('button', {name: button}).tap();
+    await sheet.getByText(/signed\.$/).waitFor();
+    const request = requests.filter(({action}) => action === 'submit-sign').at(-1);
+    assert.equal(request.payload, payload);
+    assert.ok(verifies(payload, request.proof));
+    // Moving the signed destination breaks the signature.
+    assert.equal(verifies(payload.replace('lab.example.test', 'other.example.test'), request.proof), false);
+    signed.push(request);
+    await sheet.getByRole('button', {name: 'Close'}).tap();
+  }
+
+  if (process.env.NIWA_WRITE_APPROVAL_GOLDEN) {
+    const golden = new URL('../gateway/testdata/owner-approval-viewer.json', import.meta.url);
+    const vectors = JSON.parse(await readFile(golden, 'utf8'));
+    vectors[3] = signed[0];
+    await writeFile(golden, JSON.stringify(vectors, null, 2) + '\n');
+  }
+});

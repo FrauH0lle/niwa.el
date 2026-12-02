@@ -16,6 +16,7 @@
 (require 'niwa-dispatcher)
 (require 'niwa-forge-action)
 (require 'niwa-merge)
+(require 'niwa-model-grant)
 (require 'niwa-signed-assignment)
 (require 'niwa-workspace-schedule)
 
@@ -139,6 +140,77 @@
                                   (list (concat (getenv "NIWA_E09_SIGNER_URL") path))))))
     (goto-char (point-min))
     (json-parse-buffer :object-type 'plist)))
+
+(niwa-deftest niwa-merge-gitlab-requests
+  (:doc "GitLab merge and pipeline requests repeat the signed binding, and their grant names the instance"
+   :before-each (make-directory "project/.git" t))
+  (let* ((root (expand-file-name "project/"))
+         (workspace (niwa-workspace-schedule-workspace root))
+         (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example.test/gitlab")))
+         (thread "lab:team/project/merge_requests/7")
+         (binding '(:name "lab" :kind "gitlab" :baseUrl "https://lab.example.test/gitlab"))
+         (expiry (+ (niwa-schedule-now) 3600))
+         (mandate (lambda (operation ceiling &rest scope)
+                    (list :id "s-a6c012" :status 'active :expires-at expiry :event (list :ceiling ceiling)
+                          :signed-mandate
+                          (list :thread thread :selector '(:mandateId "s-a6c012" :version 1)
+                                :payload (json-serialize
+                                          (append (list :kind "mandate" :format 2 :binding binding :operation operation
+                                                        :repository "team/project" :thread thread :expiresAt expiry
+                                                        :mandateId "s-a6c012" :version 1)
+                                                  scope))))))
+         (schedules (list (funcall mandate "merge" "apply" :authors ["555"] :method "squash" :base "main")
+                          (funcall mandate "dispatch" "operate"
+                                   :workflows (vector (list :ref "main" :refKind "branch" :refMode "evolving"
+                                                            :inputs '(:TARGET ["staging" "production"]))))))
+         requested)
+    (cl-letf (((symbol-function 'niwa-workspace-schedule-list) (lambda (&rest _) schedules))
+              ((symbol-function 'niwa-signed-assignment-check) #'ignore)
+              ((symbol-function 'niwa-forge-action-request)
+               (lambda (kind _workspace _session payload &rest _) (push (cons kind payload) requested) nil)))
+      (with-temp-buffer
+        (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "s-111111"))
+        ;; GitLab authors are numeric user IDs; a username is not covered.
+        (should-error (niwa-merge-request thread niwa-test-merge--head "someone") :type 'user-error)
+        (niwa-merge-request thread niwa-test-merge--head "555")
+        (niwa-dispatch-request thread "" "main" "branch" [(:name "TARGET" :value "staging")])
+        (should-error (niwa-dispatch-request thread "ci.yml" "main" "branch" [(:name "TARGET" :value "staging")])
+                      :type 'user-error)))
+    (pcase-let ((`((dispatch . ,pipeline) (merge . ,merge)) requested))
+      (should (equal (plist-get merge :binding) binding))
+      (should (eql (plist-get merge :format) 2))
+      (should (eql (plist-get merge :pr) 7))
+      (should (equal (plist-get merge :author) "555"))
+      (let ((wire (json-parse-string (json-serialize pipeline))))
+        (should (equal (gethash "kind" (gethash "binding" wire)) "gitlab"))
+        (should (eql (gethash "format" wire) 2))
+        (should-not (gethash "workflow" wire))
+        (should (equal (gethash "TARGET" (gethash "inputs" wire)) "staging"))))
+    ;; The grant carries the instance and the destination this host approved; GitHub's stays unchanged.
+    (let ((grants (expand-file-name "grants" root)) written)
+      (make-directory grants)
+      (set-file-modes grants #o750)
+      (cl-letf (((symbol-function 'niwa-model-grant-require-fresh-heartbeat)
+                 (lambda () (let ((data (make-hash-table :test #'equal)))
+                              (puthash "broker" (make-hash-table :test #'equal) data)
+                              data)))
+                ((symbol-function 'niwa-model-grant--socket) (lambda (&rest _) "/run/forge.sock"))
+                ((symbol-function 'niwa-model-grant--inbox) (lambda () (expand-file-name "inbox" root)))
+                ((symbol-function 'niwa-model-grant--write)
+                 (lambda (_path data &rest _) (push (alist-get 'forge data) written) (error "Stop before the broker call"))))
+        (dolist (thread (list thread niwa-test-merge--thread))
+          (should-error (niwa-forge-action-call 'merge (list :schema 1 :operation_id "op" :repository "team/project"
+                                                             :thread thread :head niwa-test-merge--head)
+                                                #'ignore)))
+        (should-error (niwa-forge-action-call 'merge (list :schema 1 :operation_id "op" :repository "team/project"
+                                                           :thread "nowhere:team/project/merge_requests/7")
+                                              #'ignore)
+                      :type 'user-error))
+      (pcase-let ((`(,github ,lab) written))
+        (should (equal (plist-get lab :instance) "lab"))
+        (should (equal (plist-get lab :destination) "https://lab.example.test/gitlab"))
+        (should-not (plist-member github :instance))
+        (should-not (plist-member github :destination))))))
 
 (defun niwa-test-merge--await (predicate)
   "Wait for PREDICATE while Emacs processes broker replies."

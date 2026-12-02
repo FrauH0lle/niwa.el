@@ -95,6 +95,16 @@ selects the commit address for that account."
   (pcase (cadr (niwa-forge-instance-binding name))
     ("github" 'github) ("gitlab" 'gitlab)))
 
+(defun niwa-forge-thread-instance (thread)
+  "Return the GitLab instance name THREAD's key starts with, or nil.
+GitLab keys are INSTANCE:PATH/merge_requests/N or /issues/N; GitHub keys and
+GitHub's reserved names yield nil."
+  (let ((case-fold-search nil))
+    (when (and (stringp thread)
+               (string-match "\\`\\([a-z0-9][a-z0-9.-]*\\):.+/\\(?:merge_requests\\|issues\\)/[1-9][0-9]*\\'" thread)
+               (not (member (match-string 1 thread) '("github" "github.com"))))
+      (match-string 1 thread))))
+
 (cl-defmethod niwa-forge-repository-p ((_kind (eql gitlab)) name)
   "Return non-nil if NAME is a GitLab project path."
   (and (stringp name)

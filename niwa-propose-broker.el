@@ -30,10 +30,12 @@ INSTANCE defaults to the built-in GitHub instance."
   "Return the contract's instance field for INSTANCE; absence means GitHub."
   (unless (member instance '(nil "github")) (list :instance instance)))
 
-(defun niwa-propose-broker--socket (&optional instance)
+(defun niwa-propose-broker--socket (&optional instance field)
   "Return the healthy forge route for INSTANCE on the isolated gateway.
 For a GitLab instance the gateway must hold its credential and advertise the
-same kind and base URL as this host's binding.  Signal an error otherwise."
+same kind and base URL as this host's binding.  FIELD names the heartbeat
+list of instances holding that credential: \"instances\" (propose, the
+default) or \"apply_instances\" (merge and operate).  Signal an error otherwise."
   (let* ((data (niwa-model-grant-require-fresh-heartbeat))
          (broker (gethash "broker" data))
          (socket (and broker (gethash "forge_socket" broker)))
@@ -47,7 +49,7 @@ same kind and base URL as this host's binding.  Signal an error otherwise."
                    (and (equal (cadr binding) "gitlab") (hash-table-p source)
                         (equal (gethash "kind" source) "gitlab")
                         (equal (niwa-forge-canonical-base-url (gethash "base_url" source)) (nth 2 binding))
-                        (seq-contains-p (gethash "instances" forge) instance)))
+                        (seq-contains-p (gethash (or field "instances") forge) instance)))
                  (member (gethash "isolation" broker) '("container" "separate_user"))
                  (stringp socket) (file-name-absolute-p socket) (not (file-remote-p socket)))
       (error "The isolated gateway's proposal route is unavailable"))
@@ -90,6 +92,17 @@ The instance is the current `niwa-forge-binding'."
                         (list :repository repository) fields))
           (`(200 . ,(and data (pred hash-table-p))) data))
       (error nil))))
+
+(defun niwa-propose-broker-apply-check (instance repository)
+  "Read the gateway's GitLab merge and operate token facts for REPOSITORY.
+INSTANCE must be advertised with that token.  Return the facts, or nil when
+the gateway cannot answer."
+  (condition-case nil
+      (pcase (niwa-propose-broker--request
+              (niwa-propose-broker--socket instance "apply_instances") "POST" "/v1/forge/read"
+              (list :schema 1 :kind "apply_check" :instance instance :repository repository))
+        (`(200 . ,(and data (pred hash-table-p))) data))
+    (error nil)))
 
 (defun niwa-propose-broker-with-grant (operation function)
   "Call FUNCTION with the socket and a fresh forge-only grant for OPERATION."

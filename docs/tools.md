@@ -1854,8 +1854,13 @@ For a forge event assignment, supply `event` instead of `when`. The event's
 and the repositories and numeric sender IDs belong to that instance. GitLab
 uses full project paths and accepts group handles such as `@team/agents`.
 On GitLab add the bot's numeric ID rather than `dependabot`. GitLab events
-can be queued; the GitLab checkout and proposal path are not yet available,
-and GitLab does not offer apply or operate.
+can be queued, checked out and proposed like GitHub's (see
+[propose checks](propose-checks.md)).
+GitLab apply and operate, like GitHub's, need a device-signed card that names
+the instance and its base URL, and a project access token in the isolated
+gateway (see the gateway README's GitLab merge and operate section). A GitLab
+apply card lists numeric author IDs; an operate card lists protected branches
+and string pipeline variables, with no workflow file.
 
 Each approval is tied to the instance name, kind and canonical HTTPS URL.
 A missing or changed binding, including a conflicting gateway heartbeat,

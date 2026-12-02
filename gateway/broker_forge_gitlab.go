@@ -19,20 +19,38 @@ import (
 
 var commitAddress = regexp.MustCompile(`^[^<>@\s\x00-\x1f\x7f]+@[^<>@\s\x00-\x1f\x7f]+$`)
 
-// gitlabForge is the broker's GitLab adapter for one configured instance, using the bot's personal token.
+// gitlabForge is the broker's GitLab adapter for one configured instance. Propose uses the bot's personal
+// token; merge and operate use each repository's project access token, never for a push.
 type gitlabForge struct {
 	*forgeEndpoint
 	base, token string
 	repos       map[string]forgeRepository
+	apply       map[string]string // project path -> project access token
 	now         func() time.Time
 }
 
 func openGitLabForges(b *broker, instances map[string]forgeInstance, shared []string, pat string) (map[string]*gitlabForge, error) {
 	forges := make(map[string]*gitlabForge)
 	seen := map[string]bool{pat: pat != ""}
+	distinct := func(file, label string) (string, error) {
+		if !filepath.IsAbs(file) {
+			return "", errors.New("forge GitLab instances require absolute token file paths")
+		}
+		token, err := readForgeCredential(b, file, label, shared)
+		if err != nil {
+			return "", err
+		}
+		if seen[token] {
+			return "", errors.New("invalid or shared broker credential material")
+		}
+		seen[token] = true
+		return token, nil
+	}
 	for name, instance := range instances {
 		i := slices.IndexFunc(b.config.sources, func(s sourceConfig) bool { return s.Name == name })
-		if i < 0 || b.config.sources[i].Kind != "gitlab" || len(instance.Repositories) == 0 {
+		// github.com would collide with GitHub's name in Emacs's niwa-propose-broker-forges.
+		if i < 0 || b.config.sources[i].Kind != "gitlab" || !validGitLabInstance(name) ||
+			len(instance.Repositories) == 0 && len(instance.ApplyTokenFiles) == 0 {
 			return nil, errors.New("forge instances must name a configured GitLab source and a repository policy")
 		}
 		source := b.config.sources[i]
@@ -44,17 +62,23 @@ func openGitLabForges(b *broker, instances map[string]forgeInstance, shared []st
 				return nil, err
 			}
 		}
-		if !filepath.IsAbs(instance.TokenFile) {
-			return nil, errors.New("forge GitLab instances require an absolute token_file path")
+		var token string
+		if len(instance.Repositories) > 0 || instance.TokenFile != "" {
+			var err error
+			if token, err = distinct(instance.TokenFile, "forge GitLab token"); err != nil {
+				return nil, err
+			}
 		}
-		token, err := readForgeCredential(b, instance.TokenFile, "forge GitLab token", shared)
-		if err != nil {
-			return nil, err
+		apply := make(map[string]string)
+		for repo, file := range instance.ApplyTokenFiles {
+			if !validGitLabProject(repo) || repo != strings.ToLower(repo) {
+				return nil, errors.New("invalid forge apply token policy")
+			}
+			var err error
+			if apply[repo], err = distinct(file, "forge GitLab apply token"); err != nil {
+				return nil, err
+			}
 		}
-		if seen[token] {
-			return nil, errors.New("invalid or shared broker credential material")
-		}
-		seen[token] = true
 		// A separate client per instance: its CA trust only, never the poller's client.
 		client, err := sourceHTTPClient(source.CABundle)
 		if err != nil {
@@ -62,17 +86,21 @@ func openGitLabForges(b *broker, instances map[string]forgeInstance, shared []st
 		}
 		client.Timeout = 10 * time.Second
 		forges[name] = &gitlabForge{forgeEndpoint: &forgeEndpoint{client: *client, api: source.BaseURL + "/api/v4", git: source.BaseURL},
-			base: source.BaseURL, token: token, repos: instance.Repositories, now: b.now}
+			base: source.BaseURL, token: token, repos: instance.Repositories, apply: apply, now: b.now}
 	}
 	return forges, nil
 }
 
 func (g *gitlabForge) request(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	return g.requestAs(ctx, g.token, method, path, body)
+}
+
+func (g *gitlabForge) requestAs(ctx context.Context, token, method, path string, body []byte) (*http.Response, error) {
 	r, err := http.NewRequestWithContext(ctx, method, g.api+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	r.Header.Set("PRIVATE-TOKEN", g.token)
+	r.Header.Set("PRIVATE-TOKEN", token)
 	r.Header.Set("Accept", "application/json")
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
@@ -82,7 +110,11 @@ func (g *gitlabForge) request(ctx context.Context, method, path string, body []b
 
 // get decodes a bounded 200 response into out; it returns the status, or 0 when unverifiable.
 func (g *gitlabForge) get(ctx context.Context, path string, out any) (int, http.Header) {
-	r, err := g.request(ctx, http.MethodGet, path, nil)
+	return g.getAs(ctx, g.token, path, out)
+}
+
+func (g *gitlabForge) getAs(ctx context.Context, token, path string, out any) (int, http.Header) {
+	r, err := g.requestAs(ctx, token, http.MethodGet, path, nil)
 	if err != nil {
 		return 0, nil
 	}

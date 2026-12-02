@@ -81,10 +81,15 @@
                                        (equal choices actual)))))))
 
 (defun niwa-dispatch-request (thread workflow ref ref-kind inputs)
-  "Request WORKFLOW at REF of REF-KIND on THREAD with scalar INPUTS."
+  "Request WORKFLOW at REF of REF-KIND on THREAD with scalar INPUTS.
+On GitLab WORKFLOW is nil or empty: the pipeline runs the project's CI
+configuration."
   (let* ((assignment (niwa-dispatch--assignment thread))
          (mandate (json-parse-string (plist-get (plist-get assignment :signed-mandate) :payload)))
          (standing (gethash "standing" mandate))
+         (binding (let ((value (gethash "binding" mandate)))
+                    (and (hash-table-p value) (equal (gethash "kind" value) "gitlab") value)))
+         (workflow (and (not (equal workflow "")) workflow))
          (inputs (niwa-dispatch--inputs inputs))
          (scope (cl-find-if (lambda (item)
                               (and (equal workflow (gethash "workflow" item))
@@ -99,8 +104,11 @@
          'dispatch (niwa-workspace-root (niwa-session-workspace niwa--session))
          (niwa-session-session-id niwa--session)
          (append (plist-get (plist-get assignment :signed-mandate) :selector)
+                 (when binding (list :format 2 :binding binding))
                  (list :kind "approval" :operation "dispatch" :repository (gethash "repository" mandate)
-                       :thread thread :workflow workflow :ref ref :refKind ref-kind
+                       :thread thread)
+                 (when workflow (list :workflow workflow))
+                 (list :ref ref :refKind ref-kind
                        :refMode (gethash "refMode" scope) :inputs inputs
                        :expiresAt (gethash "expiresAt" mandate)))
          (when (hash-table-p standing) (list :kinds (gethash "kinds" standing) :authors (gethash "authors" standing)))
@@ -134,10 +142,11 @@
 (defun niwa-dispatch-receipt-text (receipt)
   "Describe RECEIPT without treating workflow creation as success."
   (let ((run (gethash "run_id" receipt))
-        (candidates (gethash "candidate_runs" receipt)))
+        (candidates (gethash "candidate_runs" receipt))
+        (noun (if (gethash "instance" receipt) "Pipeline" "Workflow run")))
     (pcase (gethash "outcome" receipt)
-      ("done" (if run (format "Workflow run created (run %s)" run) "Workflow run created"))
-      ("not_done" "Workflow run not created")
+      ("done" (if run (format "%s created (run %s)" noun run) (format "%s created" noun)))
+      ("not_done" (format "%s not created" noun))
       ("closed" "Outcome unknown; closed without retry")
       ("outcome_unknown" (if (seq-empty-p candidates) "Outcome unknown"
                            (format "Outcome unknown (candidate runs: %s)"
@@ -148,9 +157,9 @@
   "Register the typed Dispatch request for gptel and native engines."
   (niwa-define-tool
     :name "Dispatch"
-    :description "Request one workflow dispatch on an exact thread with an active signed operate assignment. Choose only the workflow, ref and input values allowed by that assignment. Uses standing authorization if available; otherwise asks the owner to sign."
-    :args ((thread string :required "Exact assigned GitHub thread, e.g. github:owner/repo/pull/42.")
-           (workflow string :required "Workflow filename, e.g. ci.yml.")
+    :description "Request one workflow dispatch (GitHub) or pipeline (GitLab) on an exact thread with an active signed operate assignment. Choose only the workflow, ref and input values allowed by that assignment. Uses standing authorization if available; otherwise asks the owner to sign."
+    :args ((thread string :required "Exact assigned thread, e.g. github:owner/repo/pull/42 or lab:group/project/merge_requests/42.")
+           (workflow string "GitHub workflow filename, e.g. ci.yml; omit on GitLab.")
            (ref string :required "Exact authorized branch or tag name.")
            (ref-kind string :required "Ref type." :enum ["branch" "tag"])
            (inputs array :required "All authorized inputs, each with a name and a scalar value; [] if no inputs."

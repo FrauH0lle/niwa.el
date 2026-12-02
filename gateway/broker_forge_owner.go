@@ -97,6 +97,7 @@ func (f *forgeBroker) ownerWriteScope(r *http.Request, o forgeOperation, writing
 	s, ok := f.grantScope(r.Header.Get("X-Niwa-Run"))
 	repoMatches := s.Repository == o.Repository || o.Kind == forgeDispatch && strings.EqualFold(s.Repository, o.Repository)
 	return s, len(r.Header.Values("X-Niwa-Run")) == 1 && ok && repoMatches && s.Thread == o.Thread &&
+		s.Instance == o.Instance && s.Destination == f.destination(o.Instance) &&
 		slices.Equal(s.Operations, []string{o.Kind}) && s.Branch == "" && s.Lease == "" &&
 		(!writing || s.Head == o.Head) && (writing || s.Head == "" || s.Head == o.Head)
 }

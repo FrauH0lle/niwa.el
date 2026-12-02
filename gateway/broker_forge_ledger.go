@@ -94,8 +94,8 @@ func (f *forgeBroker) readEntry(name string, e *forgeEntry) error {
 			!(e.Operation.Kind == "merge" && (e.State == mergeAccepted || e.State == mergeReview))) {
 		return errors.New("invalid forge ledger entry")
 	}
-	if e.Operation.Kind == forgeDispatch && (e.Dispatch == nil || e.Dispatch.Started.IsZero() || !ownerAuthor.MatchString(e.Dispatch.Actor) ||
-		!strings.HasSuffix(e.Dispatch.Actor, "[bot]") || (e.State == forgeDone) != (e.Dispatch.RunID > 0) || len(e.Dispatch.Candidates) > dispatchRunLimit) {
+	if e.Operation.Kind == forgeDispatch && (e.Dispatch == nil || e.Dispatch.Started.IsZero() || !validDispatchActor(e.Operation.Instance, e.Dispatch.Actor) ||
+		(e.State == forgeDone) != (e.Dispatch.RunID > 0) || len(e.Dispatch.Candidates) > dispatchRunLimit) {
 		return errors.New("invalid dispatch evidence")
 	}
 	if s := e.Standing; s != nil && (!validDigest(s.EntryID) || !ownerID.MatchString(s.MandateID) || s.At.IsZero() ||

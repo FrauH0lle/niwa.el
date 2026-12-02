@@ -29,6 +29,10 @@ func (f *forgeBroker) serveRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Repository = strings.ToLower(q.Repository)
+	if q.Kind == "apply_check" {
+		f.serveApplyCheck(w, r, q)
+		return
+	}
 	adapter, p, ok := f.proposer(q.Instance, q.Repository)
 	if !ok || p.Fork == "" || (q.Instance == "" && f.pat == "") {
 		modelError(w, 403, "permission_error", "forge read not authorized")
@@ -78,4 +82,31 @@ func (f *forgeBroker) serveRead(w http.ResponseWriter, r *http.Request) {
 	default:
 		modelError(w, 503, "forge_unavailable", "cannot verify current forge state")
 	}
+}
+
+// serveApplyCheck reports a GitLab apply token's validity and expiry for Emacs's credential notice.
+// The full target checks run when a card is signed or resumed and before every write.
+func (f *forgeBroker) serveApplyCheck(w http.ResponseWriter, r *http.Request, q forgeRead) {
+	g := f.gitlab[q.Instance]
+	if q.Side != "" || q.Branch != "" || q.Number != 0 {
+		modelError(w, 400, "invalid_request_error", "invalid forge read")
+		return
+	}
+	if g == nil || g.apply[q.Repository] == "" {
+		modelError(w, 403, "permission_error", "forge read not authorized")
+		return
+	}
+	facts, err := g.selfToken(r.Context(), g.apply[q.Repository])
+	result := map[string]any{"ok": err == nil, "credential_rejected": facts.Rejected}
+	if facts.ID > 0 {
+		result["token_id"] = facts.ID
+	}
+	if facts.Expires != "" {
+		result["token_expires_at"] = facts.Expires
+	}
+	if issue, ok := err.(forgeAppIssue); ok {
+		result["reason"], result["fix"] = issue.code, issue.message
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
 }

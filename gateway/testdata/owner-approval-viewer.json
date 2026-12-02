@@ -16,5 +16,11 @@
     "payload": "{\"kind\":\"mandate\",\"format\":2,\"binding\":{\"name\":\"github\",\"kind\":\"github\",\"baseUrl\":\"https://github.com\"},\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:45997\",\"mandateId\":\"weekly\",\"version\":2,\"repository\":\"octo/project\",\"thread\":\"deps\",\"operation\":\"dispatch\",\"expiresAt\":1893456000,\"workflows\":[{\"workflow\":\"run.yml\",\"ref\":\"main\",\"refKind\":\"branch\",\"refMode\":\"evolving\",\"inputs\":{\"dryRun\":true,\"target\":[\"1\",1,false]}},{\"workflow\":\"Deploy.yml\",\"ref\":\"v2\",\"refKind\":\"tag\",\"refMode\":\"reviewed\",\"inputs\":{\"label\":\"\\u003cb\\u003eplain  text\\u003c/b\\u003e\"}}]}",
     "signer": "BAYOY_VoUVZBRD_gz0LxREyUceEFpCshWFnAQHQUc09ezoYVKeeEBQew587uDStoeC-aENnmrwmwgG39TUmBCbw",
     "proof": "57CHNlIMwxdnDBDrlt_sqOpYZLC4i6WVdLa_kfHFmugP_x6_JRZCNYNkO0tFhrh2rM98TY3gOx7wwvuKXpbuOA"
+  },
+  {
+    "action": "submit-sign",
+    "payload": "{\"kind\":\"mandate\",\"format\":2,\"binding\":{\"name\":\"lab\",\"kind\":\"gitlab\",\"baseUrl\":\"https://lab.example.test/gitlab\"},\"host\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"challenge\":\"FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"build\":\"e07-fixture\",\"viewerOrigin\":\"http://127.0.0.1:45461\",\"mandateId\":\"weekly\",\"version\":1,\"repository\":\"team/nested/project\",\"thread\":\"lab:team/nested/project/merge_requests/7\",\"operation\":\"merge\",\"expiresAt\":1893456000,\"base\":\"main\",\"method\":\"squash\",\"authors\":[\"555\",\"556\"]}",
+    "signer": "BPky9m7IRyAxRXuGbkf8MPmTy-Xd-LqMKHMMiJUUqPL3ZhAwiJoMkIrT3nXtpoIwpa7d876Ki6P9xkP4JA7ZrDs",
+    "proof": "0Oubk5mxzuAv4DI-qezl90LDKMdm3pJ27MtwHVmZrK41xZsyI8up81QGjxYZvnTrgXRmo41O1ApwohPYCIpWVQ"
   }
 ]

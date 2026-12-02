@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -50,10 +49,11 @@ type brokerConfig struct {
 }
 
 type brokerRouteStatus struct {
-	Up            bool     `json:"up"`
-	KeyConfigured bool     `json:"key_configured"`
-	AppConfigured *bool    `json:"app_configured,omitempty"`
-	Instances     []string `json:"instances,omitempty"` // GitLab instances with a propose credential
+	Up             bool     `json:"up"`
+	KeyConfigured  bool     `json:"key_configured"`
+	AppConfigured  *bool    `json:"app_configured,omitempty"`
+	Instances      []string `json:"instances,omitempty"`       // GitLab instances with a propose credential
+	ApplyInstances []string `json:"apply_instances,omitempty"` // GitLab instances with a merge and operate credential
 }
 
 type brokerHeartbeat struct {
@@ -281,8 +281,19 @@ func (b *broker) heartbeat() *brokerHeartbeat {
 	if b.forge != nil {
 		status.ForgeSocket = b.config.Forge.Socket
 		appConfigured := b.forge.adapter.writeConfigured()
+		var propose, apply []string
+		for name, g := range b.forge.gitlab {
+			if g.token != "" {
+				propose = append(propose, name)
+			}
+			if g.writeConfigured() {
+				apply = append(apply, name)
+			}
+		}
+		slices.Sort(propose)
+		slices.Sort(apply)
 		status.Routes["forge"] = brokerRouteStatus{Up: true, KeyConfigured: b.forge.pat != "", AppConfigured: &appConfigured,
-			Instances: slices.Sorted(maps.Keys(b.forge.gitlab))}
+			Instances: propose, ApplyInstances: apply}
 	}
 	return status
 }

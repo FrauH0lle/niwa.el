@@ -591,7 +591,8 @@ name, or a grant for another instance is refused before any GitLab request.
 A GitLab grant also names, in `forge.destination`, the base URL that the host
 checked against the heartbeat. The broker refuses each write whose grant
 names a different URL from the configured source.
-Merge and dispatch take no `instance`. Each ledger entry records the
+Merge and dispatch requests take their instance from the thread key
+(`<instance>:<project>/merge_requests/<iid>`). Each ledger entry records the
 instance's base URL. If the configured URL changes, a pending entry is held,
 and the broker does not reconcile it against the new server.
 
@@ -725,7 +726,9 @@ The ledger distinguishes confirmed, observed, not done, waiting for review,
 unknown and incident outcomes. For an unknown outcome, send the same ID,
 repository and thread with `action: "reconcile"` or `action: "close"`, a fresh
 forge grant, and no signature fields. Reconciliation only reads GitHub;
-closing does not retry the merge or erase an incident hold.
+closing does not retry the merge or erase an incident hold. Closing first
+reads the pull request once: if it now targets another base, the entry
+becomes an incident hold instead of closed (on GitLab too).
 
 ### Dispatch a signed workflow
 
@@ -755,3 +758,86 @@ reconcile with later evidence or close without retry. A restart restores
 recent missing receipts from the ledger, projecting an interrupted request
 as unknown, never resending it. A `done` receipt means **workflow run
 created**, not workflow succeeded. Keep secrets out of input values.
+
+### Merge and operate on a GitLab instance
+
+GitLab merges and pipeline runs use one standing project access token per
+project, in the gateway-only credential volume. It is not minted per
+operation, unlike the GitHub App token. List it under the instance; a
+`token_file` and `repositories` are needed only for propose:
+
+```json
+"instances": {
+  "lab": {
+    "apply_token_files": {"team/project": "/run/niwa-credentials/lab-team-project-apply"}
+  }
+}
+```
+
+Create the token in the project under **Settings > Access tokens** with only
+the `api` scope (GitLab has no narrower scope that can merge or create a
+pipeline) and an expiry date. Give it the Developer role when the target's
+merge rule allows Developers, and Maintainer only otherwise. One token serves
+merge and operate. It must differ from every other broker credential. Install
+the file as mode `0600`, readable only by the gateway user. Instances named
+`github` or `github.com` are refused. The heartbeat lists instances with such
+tokens in `broker.routes.forge.apply_instances`.
+
+Rotate by hand: create the replacement at the same role and scope, swap the
+file, restart the gateway, then revoke the old token. A forge read
+`{"schema":1,"kind":"apply_check","instance":"lab","repository":"team/project"}`
+returns `ok`, `token_id`, `token_expires_at` and `credential_rejected` (and a
+`reason` and `fix` on refusal), which the host shows in its credential expiry
+notice.
+
+When a card is signed or resumed, and before every write, the broker reads
+the following with the token and refuses with one fix per case:
+
+| Refusal | Cause |
+| --- | --- |
+| `target_unprotected` | The target branch is unprotected, or no protected branch rule matches it. |
+| `target_pushable` | The token's role, or the branch read for the token, may push (and so force-push) to the target. |
+| `bot_in_branch_rule` | The token's bot user is named in a push, merge or unprotect rule. |
+| `merge_not_allowed` | The token's role cannot merge into the target. |
+| `apply_role_too_high` | The token is Maintainer although Developers may merge. |
+| `apply_role_invalid`, `apply_token_invalid`, `apply_token_rejected` | Not a Developer or Maintainer project bot, a scope other than exactly `api`, revoked, expired, unknown expiry, or rejected. |
+| `pipeline_variables_role` | Operate only: the project's minimum role for pipeline variables is above the token's role. The gateway never changes it. |
+| `rules_unreadable` | Any of the above could not be read with the token, including more than 100 protected branch rules. |
+
+Whether GitLab lets a Developer token read protected branch rules and the
+pipeline-variables setting is not yet verified on a live instance; the
+broker fails closed until it can.
+
+Signed GitLab mandates and approvals carry `format: 2` and a `binding` of
+`{"name","kind":"gitlab","baseUrl"}`. The broker accepts them only when the
+binding names the thread's instance and that instance's configured base URL.
+Unbound (legacy) signatures stay GitHub-only. Merge authors are numeric GitLab
+user IDs, and the method is `merge` or `squash`. A merge sends
+`PUT /projects/:id/merge_requests/:iid/merge` with `sha` set to the signed
+head and never requests auto-merge. The broker reads the target branch,
+author, head and `diff_refs` before the write and again after it. A target
+other than the signed base, before or after, is an incident hold, because
+GitLab cannot pin the target. A `200` that did not merge at once stays
+`outcome_unknown`.
+
+An operate scope names a protected branch `ref` (`refKind: "branch"`,
+`refMode: "evolving"`, no `workflow`) and string `inputs`, which become
+pipeline variables. The broker creates one pipeline on that ref with those
+variables plus `NIWA_OP`, and records the returned pipeline ID as `run_id`. A
+lost response is reconciled only by exactly one API pipeline of the token's
+bot on that ref, created since the intent, whose `NIWA_OP` variable equals
+the operation's marker. Otherwise the outcome is unknown, and the pipeline
+is never created again. Standing authorizations require gateway event
+evidence from the same instance (`source` in the evidence record).
+
+The apply token is never used for Git: pushes use only the propose bot's
+token, and an instance without one has no push route.
+
+The checks prove only that the token cannot push to the signed target and
+that its bot is named in no protected branch rule. The `api` scope still lets
+the token push to unprotected branches (including merge request source
+branches), run pipelines on unprotected refs, and edit issues and merge
+requests; a Maintainer token can also change branch rules and CI settings,
+undoing what was checked. The broker makes none of these calls, so this is the
+reach of a compromised gateway credential: keep the token in the
+gateway-only volume and prefer the Developer role.

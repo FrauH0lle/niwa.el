@@ -69,6 +69,7 @@ type publication struct {
 }
 
 type publishedEvent struct {
+	Source     string   `json:"source,omitempty"` // the GitLab instance; absent for github, whose evidence predates it
 	Repository string   `json:"repo"`
 	Thread     string   `json:"thread"`
 	Head       string   `json:"head,omitempty"`
@@ -399,15 +400,17 @@ func (g *gateway) finishBatch(l *ledger, checkpoints map[string]*string, pending
 		}
 		l.CommittedThrough = at
 	}
-	// Other source instances cannot authenticate accounts on github.com.
-	if pending.instance() == defaultSourceName {
-		for _, change := range pending.Changes {
-			e := change.Entry
-			if e.Author != nil && e.Author.ID > 0 {
-				facts := publishedEvent{e.Repo, e.Thread, e.Snapshot.HeadSHA, e.Kinds, e.Author.ID}
-				if err := writeJSON(g.statePath(""), g.statePath(publishedEventName(e.ID)), facts); err != nil {
-					return errors.New("cannot commit inbox event evidence")
-				}
+	// Evidence names its instance: account IDs on one forge instance never authenticate another's.
+	source := pending.instance()
+	if source == defaultSourceName {
+		source = ""
+	}
+	for _, change := range pending.Changes {
+		e := change.Entry
+		if e.Author != nil && e.Author.ID > 0 {
+			facts := publishedEvent{source, e.Repo, e.Thread, e.Snapshot.HeadSHA, e.Kinds, e.Author.ID}
+			if err := writeJSON(g.statePath(""), g.statePath(publishedEventName(e.ID)), facts); err != nil {
+				return errors.New("cannot commit inbox event evidence")
 			}
 		}
 	}

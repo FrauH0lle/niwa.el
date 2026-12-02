@@ -27,16 +27,28 @@
     const text = (value, re) => typeof value === 'string' && re.test(value);
     const positive = n => Number.isSafeInteger(n) && n > 0;
     const ref = value => text(value, /^[A-Za-z0-9_-][A-Za-z0-9_./-]{0,127}$/);
-    const author = value => text(value, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/);
-    const thread = (value, repository) => typeof value === 'string' && value.length <= 128 &&
-      (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(value) ||
-       /^github:([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)(?:\/(?:pull|issues)\/|:)[1-9][0-9]*$/.exec(value)?.[1].toLowerCase() ===
-         repository.toLowerCase());
     const hasFields = (object, names) => Object.keys(object).length === names.length &&
       names.every(name => Object.hasOwn(object, name));
+    // Unbound (legacy) payloads are GitHub's. A GitLab binding is shown and signed, and names its thread's instance.
+    const gitlab = p.format === 2 && p.binding && typeof p.binding === 'object' &&
+      hasFields(p.binding, ['name', 'kind', 'baseUrl']) && p.binding.kind === 'gitlab' &&
+      text(p.binding.name, /^[a-z0-9][a-z0-9.-]*$/) && !['github', 'github.com'].includes(p.binding.name) &&
+      text(p.binding.baseUrl, /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~-]+)*$/);
+    const author = value => gitlab ? text(value, /^[1-9][0-9]{0,15}$/) : text(value, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/);
+    const repositoryOk = gitlab
+      ? text(p.repository, /^[a-z0-9_][a-z0-9_.-]*(\/[a-z0-9_][a-z0-9_.-]*)+$/)
+      : text(p.repository, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/);
+    const thread = (value, repository) => typeof value === 'string' && (gitlab
+      ? value.length <= 512 && value.startsWith(`${p.binding.name}:`) &&
+        /^[a-z0-9][a-z0-9.-]*:(.+)\/(?:merge_requests|issues)\/[1-9][0-9]*$/.exec(value)?.[1].toLowerCase() === repository
+      : value.length <= 128 && (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(value) ||
+        /^github:([A-Za-z0-9-]+\/[A-Za-z0-9_.-]+)(?:\/(?:pull|issues)\/|:)[1-9][0-9]*$/.exec(value)?.[1].toLowerCase() ===
+          repository.toLowerCase()));
     const fields = ['kind', 'host', 'challenge', 'build', 'viewerOrigin', 'mandateId', 'version',
       'repository', 'thread', 'operation', 'expiresAt'];
-    if (p.kind === 'mandate') {
+    if (gitlab) {
+      fields.push('format', 'binding');
+    } else if (p.kind === 'mandate') {
       if (p.format !== 2 || !p.binding || !hasFields(p.binding, ['name', 'kind', 'baseUrl']) ||
           p.binding.name !== 'github' || p.binding.kind !== 'github' || p.binding.baseUrl !== 'https://github.com') return;
       fields.push('format', 'binding');
@@ -45,12 +57,11 @@
         !text(p.build, /^[A-Za-z0-9._:+-]{1,128}$/) ||
         p.viewerOrigin !== window.location.origin || p.viewerOrigin === 'null' ||
         !text(p.mandateId, /^[A-Za-z0-9_-]{1,128}$/) || !positive(p.version) ||
-        !text(p.repository, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/) ||
-        !thread(p.thread, p.repository) ||
+        !repositoryOk || !thread(p.thread, p.repository) ||
         !positive(p.expiresAt) || p.expiresAt > 253402300799 || p.expiresAt <= Date.now() / 1000) return;
     if (p.operation === 'merge') {
       fields.push('base', 'method');
-      if (!ref(p.base) || !['merge', 'squash', 'rebase'].includes(p.method)) return;
+      if (!ref(p.base) || !(gitlab ? ['merge', 'squash'] : ['merge', 'squash', 'rebase']).includes(p.method)) return;
       if (p.kind === 'mandate') {
         fields.push('authors');
         if (!Array.isArray(p.authors) || !p.authors.length || p.authors.length > 16 || !p.authors.every(author)) return;
@@ -60,17 +71,19 @@
       }
     } else if (p.operation === 'dispatch') {
       const mandate = p.kind === 'mandate';
-      const scopeFields = ['workflow', 'ref', 'refKind', 'refMode', 'inputs'];
+      // A GitLab pipeline runs the project's CI configuration on a protected branch, with string variables.
+      const scopeFields = gitlab ? ['ref', 'refKind', 'refMode', 'inputs'] : ['workflow', 'ref', 'refKind', 'refMode', 'inputs'];
       fields.push(...(mandate ? ['workflows'] : scopeFields));
       const scopes = mandate ? p.workflows : [p];
       if (!Array.isArray(scopes) || scopes.length < 1 || scopes.length > 8) return;
-      const scalar = value => typeof value === 'boolean' || Number.isSafeInteger(value) || text(value, /^[ -~]{0,256}$/);
+      const scalar = value => (!gitlab && (typeof value === 'boolean' || Number.isSafeInteger(value))) || text(value, /^[ -~]{0,256}$/);
       const seen = new Set();
       for (const scope of scopes) {
         if (!scope || (mandate && !hasFields(scope, scopeFields))) return;
         const {workflow, ref: name, refKind, refMode, inputs} = scope;
-        if (!text(workflow, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$/) || !ref(name) ||
-            !['branch', 'tag'].includes(refKind) || !(refMode === 'evolving' || (refMode === 'reviewed' && refKind === 'tag')) ||
+        if ((gitlab ? workflow !== undefined || refKind !== 'branch' || refMode !== 'evolving'
+          : !text(workflow, /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$/) || !['branch', 'tag'].includes(refKind) ||
+            !(refMode === 'evolving' || (refMode === 'reviewed' && refKind === 'tag'))) || !ref(name) ||
             !inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return;
         const tuple = JSON.stringify([workflow, name, refKind]);
         if (seen.has(tuple)) return;
@@ -78,7 +91,7 @@
         const entries = Object.entries(inputs);
         const inputNames = new Set(entries.map(([key]) => key.toLowerCase()));
         if (entries.length > 9 || inputNames.size !== entries.length || inputNames.has('niwa_op') ||
-            !entries.every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key) &&
+            !entries.every(([key, value]) => (gitlab ? /^[A-Za-z_][A-Za-z0-9_]{0,63}$/ : /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/).test(key) &&
             (scalar(value) || (mandate && Array.isArray(value) && value.length >= 1 &&
               value.length <= 16 && value.every(scalar) && new Set(value).size === value.length)))) return;
       }
@@ -237,9 +250,11 @@
       if (!key || key.host !== p.host) throw new Error('Use an enrolled device for this gateway.');
       const mandate = p.kind === 'mandate';
       const merge = p.operation === 'merge';
+      const gitlab = p.binding?.kind === 'gitlab';
+      const base = gitlab ? `${p.binding.baseUrl}/${p.repository}` : `https://github.com/${p.repository}`;
       function link(label, path = '') {
         const node = el('a', '', label);
-        node.href = `https://github.com/${p.repository}${path}`;
+        node.href = `${base}${path}`;
         node.target = '_blank';
         node.rel = 'noopener noreferrer';
         return node;
@@ -250,14 +265,16 @@
         cell.append(value);
         list.append(el('dt', '', label), cell);
       }
-      field('Destination', p.pr ? link(`${p.repository} #${p.pr}`, `/pull/${p.pr}/commits/${p.head}`) : link(p.repository));
+      field('Destination', !p.pr ? link(p.repository)
+        : gitlab ? link(`${p.repository} !${p.pr}`, `/-/merge_requests/${p.pr}`)
+          : link(`${p.repository} #${p.pr}`, `/pull/${p.pr}/commits/${p.head}`));
       field('Assignment / version', `${p.mandateId} / ${p.version}`);
-      if (mandate) field('Forge instance', `${p.binding.name} (${p.binding.baseUrl})`);
+      if (mandate || gitlab) field('Forge instance', `${p.binding.name} (${p.binding.baseUrl})`);
       field('Thread', p.thread);
       if (merge) {
         field('Base', p.base);
         field('Merge method', p.method);
-        field(mandate ? 'Allowed authors' : 'Author', mandate ? p.authors.join(', ') : p.author);
+        field(`${mandate ? 'Allowed authors' : 'Author'}${gitlab ? ' (GitLab user IDs)' : ''}`, mandate ? p.authors.join(', ') : p.author);
         if (!mandate) {
           const head = el('details', '');
           head.append(el('summary', '', p.head.slice(0, 7)), el('code', '', p.head));
@@ -267,15 +284,16 @@
       const workflows = (merge ? [] : mandate ? p.workflows : [p]).map(({workflow, ref, refKind, refMode, inputs}) => {
         const group = el('div', '');
         group.setAttribute('role', 'group');
-        group.setAttribute('aria-label', `Workflow ${workflow}`);
+        group.setAttribute('aria-label', gitlab ? `Pipeline on ${ref}` : `Workflow ${workflow}`);
         const list = el('dl', 'owner-approval-fields');
-        field('Workflow', link(workflow, `/actions/workflows/${workflow}`), list);
+        if (gitlab) field('Pipeline', 'Project CI configuration', list);
+        else field('Workflow', link(workflow, `/actions/workflows/${workflow}`), list);
         field('Ref', `${ref} (${refKind})`, list);
         field('Ref mode', refMode, list);
         const entries = Object.entries(inputs);
-        if (!entries.length) field('Inputs', 'None', list);
+        if (!entries.length) field(gitlab ? 'Variables' : 'Inputs', 'None', list);
         for (const [name, value] of entries) {
-          const label = `Input: ${name}${Array.isArray(value) ? ' (allowed choices)' : ''}`;
+          const label = `${gitlab ? 'Variable' : 'Input'}: ${name}${Array.isArray(value) ? ' (allowed choices)' : ''}`;
           field(label, el('code', 'owner-approval-input', JSON.stringify(value)), list);
         }
         group.append(list);
@@ -283,7 +301,7 @@
       });
       if (p.standing) {
         field('Event kinds', p.standing.kinds.join(', '));
-        field('Event senders (GitHub account IDs)', p.standing.authors.join(', '));
+        field(`Event senders (${gitlab ? 'GitLab user' : 'GitHub account'} IDs)`, p.standing.authors.join(', '));
         field('Daily cap (UTC)', String(p.standing.dailyCap ?? 'No cap'));
       }
       field('Expires (UTC)', new Date(p.expiresAt * 1000).toISOString());
@@ -307,8 +325,8 @@
       });
       status.textContent = '';
       if (mandate) content.append(el('p', '', p.standing
-        ? `Allow ${merge ? 'merge' : 'workflow dispatch'} without asking for matching gateway events within these limits. Other requests still need approval.`
-        : `Each ${merge ? 'merge' : 'workflow dispatch'} requires a separate signed approval.`));
+        ? `Allow ${merge ? 'merge' : gitlab ? 'pipeline runs' : 'workflow dispatch'} without asking for matching gateway events within these limits. Other requests still need approval.`
+        : `Each ${merge ? 'merge' : gitlab ? 'pipeline run' : 'workflow dispatch'} requires a separate signed approval.`));
       content.append(fields, ...workflows, details, approve);
     }
 

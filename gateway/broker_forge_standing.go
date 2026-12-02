@@ -61,7 +61,9 @@ func (f *forgeBroker) authorizeStanding(d *ownerDevices, p ownerApproval, scope 
 	if err != nil {
 		return nil, "forge_unavailable"
 	}
-	if !strings.EqualFold(trigger.Repository, m.Repository) || trigger.Thread != m.Thread ||
+	// Account IDs are per instance: a GitHub event never vouches for a GitLab author, nor one instance for another.
+	instance, _, _ := m.forgeBinding()
+	if trigger.Source != instance || !strings.EqualFold(trigger.Repository, m.Repository) || trigger.Thread != m.Thread ||
 		!slices.Contains(m.Standing.Authors, trigger.Author) ||
 		!slices.ContainsFunc(trigger.Kinds, func(k string) bool { return slices.Contains(m.Standing.Kinds, k) }) ||
 		(p.Operation == "merge" && trigger.Head != p.Head) {

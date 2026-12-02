@@ -31,9 +31,15 @@ Only an active unattended RUN can use standing authorization."
                       (user-error "This thread is not covered by an active signed apply assignment")))
          (repo (plist-get mandate :repository))
          (standing (plist-get mandate :standing))
+         ;; A GitLab approval repeats its mandate's signed binding; GitHub approvals stay unbound.
+         (binding (let ((value (plist-get mandate :binding)))
+                    (and (equal (plist-get value :kind) "gitlab") value)))
          (case-fold-search nil))
-    (unless (string-match (concat "\\`github:" (regexp-quote repo) "/pull/\\([1-9][0-9]*\\)\\'") thread)
-      (user-error "The signed thread does not identify a GitHub pull request"))
+    (unless (string-match (concat "\\`" (regexp-quote (if binding (concat (plist-get binding :name) ":" repo "/merge_requests/")
+                                                        (concat "github:" repo "/pull/")))
+                                  "\\([1-9][0-9]*\\)\\'")
+                          thread)
+      (user-error "The signed thread does not identify a pull or merge request"))
     (let ((pr (string-to-number (match-string 1 thread))))
       (unless (and (stringp head) (string-match-p "\\`[0-9a-f]\\{40\\}\\'" head))
         (user-error "Provide the exact 40-character pull request head SHA"))
@@ -52,10 +58,11 @@ Only an active unattended RUN can use standing authorization."
         (niwa-session-artifacts-assert-mutation-authority niwa--session (current-buffer)))
       (if (niwa-forge-action-request
            'merge (niwa-workspace-schedule--root workspace) session-id
-           (list :kind "approval" :operation "merge" :repository repo :thread thread
-                 :mandateId (plist-get mandate :mandateId) :version (plist-get mandate :version)
-                 :expiresAt (plist-get mandate :expiresAt) :pr pr :head head :author author
-                 :base (plist-get mandate :base) :method (plist-get mandate :method))
+           (append (when binding (list :format 2 :binding binding))
+                   (list :kind "approval" :operation "merge" :repository repo :thread thread
+                         :mandateId (plist-get mandate :mandateId) :version (plist-get mandate :version)
+                         :expiresAt (plist-get mandate :expiresAt) :pr pr :head head :author author
+                         :base (plist-get mandate :base) :method (plist-get mandate :method)))
            standing run)
           "Merge requested under standing authorization; see owner notices for the result."
         "Merge requested. An enrolled owner device must approve the exact head."))))
@@ -63,7 +70,7 @@ Only an active unattended RUN can use standing authorization."
 ;;;###autoload
 (defun niwa-merge-request (thread head author)
   "Request a merge for THREAD at HEAD by AUTHOR in the active owner session."
-  (interactive "sGitHub pull request thread (github:owner/repo/pull/N): \nsPull request head SHA: \nsPull request author: ")
+  (interactive "sThread (github:owner/repo/pull/N or INSTANCE:path/merge_requests/N): \nsHead SHA: \nsAuthor (GitHub login or GitLab user ID): ")
   (let* ((session (or niwa--session
                       (and (buffer-live-p niwa--data-buffer)
                            (buffer-local-value 'niwa--session niwa--data-buffer))
@@ -99,8 +106,8 @@ Only an active unattended RUN can use standing authorization."
   "Register the signed merge request tool for both engines."
   (niwa-define-tool
     :name "Merge"
-    :description "Request a merge of this run's pull request at the exact head, using standing authorization if available or asking the owner."
-    :args ((head string "Exact pull request head SHA.") (author string "Pull request author login."))
+    :description "Request a merge of this run's pull or merge request at the exact head, using standing authorization if available or asking the owner."
+    :args ((head string "Exact head SHA.") (author string "Author: GitHub login, or numeric GitLab user ID."))
     :handler #'niwa-merge--handle
     :read-only-p t))
 

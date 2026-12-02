@@ -11,6 +11,7 @@
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-cockpit)
+(require 'niwa-collaboration-host)
 (require 'niwa-collaboration-transport)
 (require 'niwa-dispatch)
 (require 'niwa-dispatcher)
@@ -18,8 +19,10 @@
 (require 'niwa-models)
 (require 'niwa-notice-actions)
 (require 'niwa-notice-store)
+(require 'niwa-propose-broker)
 (require 'niwa-schedules-list)
 (require 'niwa-signed-assignment)
+(require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
 
 (defconst niwa-signed-assignment-test--gateway
@@ -300,5 +303,89 @@
                  (process-send-string process "writes\n")
                  (should (= 2 (niwa-signed-assignment-test--read process))))))
          (delete-directory root t))))))
+
+(niwa-deftest niwa-signed-assignment-gitlab-card
+  (:doc "a GitLab card signs its instance binding after the gateway checks the apply token"
+   :before-each (make-directory "project/.git" t))
+  (let* ((root (expand-file-name "project/"))
+         (workspace (niwa-workspace-schedule-workspace root))
+         (niwa-forge-instances '(("lab" :kind gitlab :base-url "https://lab.example.test/gitlab")))
+         (binding '("lab" "gitlab" "https://lab.example.test/gitlab"))
+         (thread "lab:team/project/merge_requests/7")
+         (schedule (list :id "s-111111" :status 'active :expires-at (+ (niwa-schedule-now) 3600)
+                         :event (list :source "lab" :repositories ["team/project"] :kinds ["pr_opened"]
+                                      :senders ["555"] :ceiling "report")))
+         (scope (list :repository "team/project" :thread thread :operation "merge" :base "main"
+                      :method "squash" :authors ["555"]))
+         (check (let ((data (make-hash-table :test #'equal)))
+                  (puthash "ok" t data) (puthash "token_id" 91 data) (puthash "token_expires_at" "2027-01-01" data)
+                  data))
+         offered reports read)
+    (cl-letf (((symbol-function 'niwa-workspace-schedule-get) (lambda (&rest _) schedule))
+              ((symbol-function 'niwa-workspace-schedule-event-binding) (lambda (_) binding))
+              ((symbol-function 'niwa-dispatcher-forge-binding-problem) #'ignore)
+              ((symbol-function 'niwa-signed-assignment--check-advertisement) #'ignore)
+              ((symbol-function 'niwa-collaboration-host-mandate-call) #'ignore)
+              ((symbol-function 'niwa-dispatcher-require-assignment-support) #'ignore)
+              ((symbol-function 'niwa-propose-broker-apply-check)
+               (lambda (instance repository) (push (list instance repository) read) check))
+              ((symbol-function 'niwa-dispatcher-report-forge-expiry)
+               (lambda (&rest args) (push args reports)))
+              ((symbol-function 'niwa-collaboration-host-offer-mandate)
+               (lambda (payload _signed) (push payload offered) t)))
+      ;; A GitHub thread on a GitLab assignment is refused before any gateway read.
+      (should-error (niwa-signed-assignment-offer workspace schedule
+                                                  (plist-put (copy-sequence scope) :thread "github:team/project/pull/7"))
+                    :type 'user-error)
+      (should-not read)
+      (niwa-signed-assignment-offer workspace schedule scope)
+      (should (equal (car read) '("lab" "team/project")))
+      (should (equal (car reports) (list binding "apply" "91" "2027-01-01" nil)))
+      (let ((payload (car offered)))
+        (should (eql (plist-get payload :format) 2))
+        (should (equal (plist-get payload :binding)
+                       '(:name "lab" :kind "gitlab" :baseUrl "https://lab.example.test/gitlab")))
+        (should (equal (niwa-signed-assignment-binding (json-serialize (plist-put (copy-sequence payload) :kind "mandate")))
+                       binding)))
+      ;; The gateway's refusal and its one fix reach the owner; nothing is offered.
+      (puthash "ok" :false check)
+      (puthash "fix" "Protect the target branch in the project's repository settings." check)
+      (setq offered nil)
+      (should (string-search "Protect the target branch"
+                             (cadr (should-error (niwa-signed-assignment-offer workspace schedule scope)
+                                                 :type 'user-error))))
+      (should-not offered)
+      ;; The card asks GitLab's questions and builds the instance's thread key.
+      (let ((choices (list "apply" "team/project" "squash")) (inputs (list "main" "555")) card)
+        (cl-letf (((symbol-function 'niwa-cockpit-surface-selected) (lambda () schedule))
+                  ((symbol-function 'niwa-cockpit-context-workspace) (lambda () workspace))
+                  ((symbol-function 'completing-read)
+                   (lambda (prompt collection &rest _)
+                     (when (string-prefix-p "Merge method" prompt) (should (equal collection '("merge" "squash"))))
+                     (pop choices)))
+                  ((symbol-function 'read-string) (lambda (&rest _) (pop inputs)))
+                  ((symbol-function 'read-number) (lambda (prompt &rest _) (should (string-search "Merge request" prompt)) 7))
+                  ((symbol-function 'yes-or-no-p) #'ignore)
+                  ((symbol-function 'niwa-signed-assignment-offer) (lambda (_workspace _job scope &rest _) (setq card scope))))
+          (call-interactively #'niwa-schedules-list-sign-mandate))
+        (should (equal (plist-get card :thread) thread))
+        (should (equal (plist-get card :authors) ["555"]))))
+    ;; The broker read targets the instance's apply credential, not its propose credential.
+    (let (sent)
+      (cl-letf (((symbol-function 'niwa-propose-broker--socket)
+                 (lambda (instance field) (should (equal (list instance field) '("lab" "apply_instances"))) "/run/forge.sock"))
+                ((symbol-function 'niwa-propose-broker--request)
+                 (lambda (_socket _method path payload) (setq sent (cons path payload)) '(200 . :not-a-table))))
+        (should-not (niwa-propose-broker-apply-check "lab" "team/project")))
+      (should (equal sent '("/v1/forge/read" :schema 1 :kind "apply_check" :instance "lab" :repository "team/project"))))
+    ;; Bindings are checked against their thread's instance; legacy mandates stay GitHub's.
+    (dolist (payload (list (concat "{\"kind\":\"mandate\",\"format\":2,\"binding\":{\"name\":\"lab\",\"kind\":\"gitlab\","
+                                   "\"baseUrl\":\"https://lab.example.test/gitlab\"},\"thread\":\"other:team/project/merge_requests/7\"}")
+                           (concat "{\"kind\":\"mandate\",\"format\":2,\"binding\":{\"name\":\"github.com\",\"kind\":\"gitlab\","
+                                   "\"baseUrl\":\"https://lab.example.test/gitlab\"},\"thread\":\"github.com:team/project/merge_requests/7\"}")
+                           "{\"kind\":\"mandate\",\"thread\":\"lab:team/project/merge_requests/7\"}"))
+      (should-error (niwa-signed-assignment-binding payload) :type 'user-error))
+    (should (equal (niwa-signed-assignment-binding "{\"kind\":\"mandate\",\"thread\":\"github:o/p/pull/1\"}")
+                   niwa-forge-github-binding))))
 
 ;;; test-niwa-signed-assignment.el ends here

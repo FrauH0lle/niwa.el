@@ -121,10 +121,8 @@ func (d *ownerDevices) mandateAction(req ownerDeviceRequest, now time.Time) (any
 		if !d.activeMandate(m, saved, now) || req.Action == "mandate-status" && saved.State != "" {
 			return nil, ownerApprovalRefused
 		}
-		if m.Operation == forgeDispatch {
-			if failure := d.checkDispatchCard(m); failure != nil {
-				return nil, failure
-			}
+		if failure := d.checkCard(m); failure != nil {
+			return nil, failure
 		}
 		if req.Action == "mandate-status" {
 			return map[string]string{"payload": saved.Payload}, nil

@@ -41,6 +41,7 @@ type fakeGitLabBroker struct {
 	mrs         []map[string]any
 	mutate      func(path string, v map[string]any)
 	intercept   func(w http.ResponseWriter, r *http.Request) bool
+	apply       *fakeGitLabApply // the project access token's API; nil when none is provisioned
 }
 
 func newFakeGitLabBroker(t *testing.T, name string) *fakeGitLabBroker {
@@ -95,6 +96,10 @@ func (f *fakeGitLabBroker) serve(w http.ResponseWriter, r *http.Request) {
 		if err := cmd.Run(); err != nil {
 			f.t.Errorf("receive-pack: %v", err)
 		}
+		return
+	}
+	if f.apply != nil && r.Header.Get("PRIVATE-TOKEN") == f.apply.token {
+		f.apply.serve(f.t, w, r, strings.TrimPrefix(path, "/api/v4"))
 		return
 	}
 	api, ok := strings.CutPrefix(path, "/api/v4")

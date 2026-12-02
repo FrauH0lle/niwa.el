@@ -290,6 +290,7 @@ func TestViewerOwnerApprovalGolden(t *testing.T) {
 	}
 	for i, want := range []struct{ name, kind, format string }{
 		{"approval", "approval", ""}, {"legacy mandate", "mandate", ""}, {"bound mandate", "mandate", "2"},
+		{"GitLab mandate", "mandate", "2"},
 	} {
 		t.Run(want.name, func(t *testing.T) {
 			if i >= len(vectors) {
@@ -305,6 +306,9 @@ func TestViewerOwnerApprovalGolden(t *testing.T) {
 			altered := strings.Replace(vector.Payload, "octo/project", "octo/other", 1)
 			if want.format == "2" {
 				altered = strings.Replace(vector.Payload, "https://github.com", "https://other.example", 1)
+			}
+			if instance, _, _ := p.forgeBinding(); instance != "" {
+				altered = strings.Replace(vector.Payload, "lab.example.test", "other.example.test", 1)
 			}
 			if verifyOwnerApproval(vector.Signer, altered, vector.Proof) {
 				t.Fatal("signature verified over altered bytes")

@@ -328,8 +328,6 @@ When STORED, keep schedules readable even if their instance was removed."
     (when (or handle (seq-contains-p kinds "comment"))
       (unless (niwa-forge-handle-p kind handle)
         (user-error "Event handle must be a valid @mention; required for conversation comments")))
-    (when (and (eq kind 'gitlab) (member (plist-get event :ceiling) '("apply" "operate")))
-      (user-error "Apply/operate on GitLab arrives with ticket 10"))
     (unless (member (plist-get event :ceiling) '("report" "propose" "apply" "operate"))
       (user-error "Unsupported event ceiling %S; use report or propose" (plist-get event :ceiling))))
   event)

@@ -13,6 +13,7 @@
 (require 'niwa-dispatcher-support)
 (require 'niwa-forge)
 (require 'niwa-model-grant)
+(require 'niwa-propose-broker)
 (require 'niwa-workspace-schedule)
 (require 'seq)
 
@@ -40,37 +41,62 @@
 
 (defun niwa-signed-assignment-binding (payload)
   "Read the instance binding from signed PAYLOAD without changing its bytes.
-Only the gateway verifies the signature; this validates the scope locally."
+Only the gateway verifies the signature; this validates the scope locally.
+Legacy unbound mandates are GitHub's; a GitLab binding must name its
+thread's instance."
   (let* ((data (json-parse-string payload :object-type 'alist))
          (binding (alist-get 'binding data))
-         (thread (alist-get 'thread data)))
+         (thread (alist-get 'thread data))
+         (values (and (proper-list-p binding) (mapcar (lambda (key) (alist-get key binding)) '(name kind baseUrl))))
+         (gitlab (and (equal (nth 1 values) "gitlab") (stringp (car values)) (stringp (nth 2 values))
+                      (equal (car values) (niwa-forge-thread-instance thread)))))
     (unless (and (equal (alist-get 'kind data) "mandate")
                  (stringp thread)
-                 (or (string-prefix-p "github:" thread)
-                     (not (string-search ":" thread)))
                  (if (or (assq 'format data) (assq 'binding data))
                      (and (eq (alist-get 'format data) 2)
                           (proper-list-p binding) (= (length binding) 3)
-                          (equal (mapcar (lambda (key) (alist-get key binding))
-                                         '(name kind baseUrl))
-                                 niwa-forge-github-binding))
-                   (not (assq 'instance data))))
-      (user-error "The signed mandate has an invalid GitHub instance binding"))
-    niwa-forge-github-binding))
+                          (or gitlab
+                              (and (equal values niwa-forge-github-binding)
+                                   (or (string-prefix-p "github:" thread) (not (string-search ":" thread))))))
+                   (and (not (assq 'instance data))
+                        (or (string-prefix-p "github:" thread) (not (string-search ":" thread))))))
+      (user-error "The signed mandate has an invalid forge instance binding"))
+    (if gitlab values niwa-forge-github-binding)))
+
+(defun niwa-signed-assignment-apply-check (binding repository)
+  "Check the gateway's GitLab merge and operate token for REPOSITORY on BINDING.
+Report its expiry to the credential notice, and refuse with the gateway's fix.
+The full target checks run when the device signs or the gateway resumes
+the card."
+  (let ((data (niwa-propose-broker-apply-check (car binding) repository)))
+    (unless data
+      (user-error "The isolated gateway holds no GitLab merge and operate token for %s on %s"
+                  repository (car binding)))
+    (let ((id (gethash "token_id" data)))
+      (niwa-dispatcher-report-forge-expiry
+       binding "apply" (and (natnump id) (number-to-string id)) (gethash "token_expires_at" data)
+       (and (eq t (gethash "credential_rejected" data)) "credential rejected")))
+    (unless (eq t (gethash "ok" data))
+      (user-error "%s" (let ((fix (gethash "fix" data)))
+                         (if (stringp fix) fix "The gateway did not verify the GitLab merge and operate token"))))))
 
 (defun niwa-signed-assignment-check (schedule)
   "Require live support and the exact active broker mandate for SCHEDULE."
   (niwa-signed-assignment--check-advertisement)
   (let* ((body (niwa-signed-assignment-control schedule "mandate-status"))
-         (raw (gethash "payload" body)))
+         (raw (gethash "payload" body))
+         (source (plist-get (plist-get schedule :event) :source)))
     (unless (and (stringp raw) (equal raw (plist-get (plist-get schedule :signed-mandate) :payload)))
       (user-error "The gateway's signed mandate does not match this assignment"))
-    (unless (equal (car (niwa-signed-assignment-binding raw))
-                   (plist-get (plist-get schedule :event) :source))
+    (unless (equal (car (niwa-signed-assignment-binding raw)) source)
       (user-error "The signed mandate belongs to a different forge instance"))
     (when-let* ((reason (niwa-dispatcher-forge-binding-problem
-                         "github" (niwa-workspace-schedule-event-binding schedule))))
-      (user-error "%s" reason))))
+                         source (niwa-workspace-schedule-event-binding schedule))))
+      (user-error "%s" reason))
+    (let ((binding (niwa-signed-assignment-binding raw)))
+      (when (equal (cadr binding) "gitlab")
+        (niwa-signed-assignment-apply-check
+         binding (gethash "repository" (json-parse-string raw)))))))
 
 (defun niwa-signed-assignment--install (workspace schedule selector ceiling raw)
   "Attach RAW signed SELECTOR and CEILING to unchanged SCHEDULE in WORKSPACE."
@@ -98,17 +124,19 @@ Only the gateway verifies the signature; this validates the scope locally."
 
 (defun niwa-signed-assignment--standing-scope (event standing)
   "Derive the signed standing scope for EVENT and opt-in STANDING."
-  (let ((authors
+  (let* ((source (plist-get event :source))
+         (authors
          (seq-map
           (lambda (sender)
             (let* ((id (pcase sender
                          ("dependabot" niwa-dispatcher--github-dependabot-id)
-                         ("owner" (cdr (assoc "github" (default-value 'niwa-workspace-schedule-owner-author-ids))))
+                         ("owner" (cdr (assoc source (default-value 'niwa-workspace-schedule-owner-author-ids))))
                          (_ sender)))
                    (number (and (niwa-workspace-schedule--event-id-p id)
                                 (string-to-number id))))
-              (unless (and number (<= number 9007199254740991))
-                (user-error "Set a valid GitHub account ID for sender %s or use per-action approval" sender))
+              (unless (and number (<= number 9007199254740991)
+                           (not (and (equal sender "dependabot") (not (equal source "github")))))
+                (user-error "Set a valid %s account ID for sender %s or use per-action approval" source sender))
               number))
           (plist-get event :senders))))
     (append (list :kinds (vconcat (seq-uniq (plist-get event :kinds)))
@@ -125,15 +153,15 @@ STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
          (thread (plist-get scope :thread))
          (expiry (plist-get schedule :expires-at))
          (ceiling (pcase (plist-get scope :operation) ("merge" "apply") ("dispatch" "operate")))
-         (root (niwa-workspace-schedule--root workspace)))
+         (root (niwa-workspace-schedule--root workspace))
+         (source (plist-get event :source))
+         (binding (niwa-workspace-schedule-event-binding schedule))
+         (gitlab (equal (cadr binding) "gitlab")))
     (unless (and event (eq 'active (plist-get schedule :status))
                  (not (plist-get schedule :signed-mandate))
                  (equal schedule (niwa-workspace-schedule-get workspace id)))
       (user-error "Select a current active event assignment that has not been signed"))
-    (unless (equal (plist-get event :source) (car niwa-forge-github-binding))
-      (user-error "Apply/operate on GitLab arrives with ticket 10"))
-    (when-let* ((reason (niwa-dispatcher-forge-binding-problem
-                         "github" (niwa-workspace-schedule-event-binding schedule))))
+    (when-let* ((reason (niwa-dispatcher-forge-binding-problem source binding)))
       (user-error "%s" reason))
     (unless (and expiry (> expiry (niwa-schedule-now)))
       (user-error "Set a future expiry on this assignment before asking an owner device to sign"))
@@ -141,18 +169,24 @@ STANDING is nil to ask per action, t for no daily cap, or a positive daily cap."
                  (stringp thread)
                  (let ((case-fold-search nil))
                    (string-match-p
-                    (concat "\\`github:" (regexp-quote repo)
-                            (if (equal ceiling "apply") "/pull/" "/\\(?:pull\\|issues\\)/")
+                    (concat "\\`" (regexp-quote (concat (if gitlab source "github") ":" repo))
+                            (pcase (list gitlab ceiling)
+                              ('(nil "apply") "/pull/")
+                              ('(nil "operate") "/\\(?:pull\\|issues\\)/")
+                              ('(t "apply") "/merge_requests/")
+                              (_ "/\\(?:merge_requests\\|issues\\)/"))
                             "[1-9][0-9]*\\'") thread)))
-      (user-error "Select an exact GitHub thread in a repository covered by the assignment"))
+      (user-error "Select an exact thread in a repository covered by the assignment"))
     (niwa-signed-assignment--check-advertisement)
     (niwa-collaboration-host-mandate-call "mandate-support")
     (niwa-dispatcher-require-assignment-support root schedule)
+    (when gitlab
+      (niwa-signed-assignment-apply-check binding repo))
     (let ((selector (list :mandateId (concat id "-" (secure-hash 'sha256 root))
                           :version (car (time-convert nil 1000000))))
           (opt-in (when standing (list :standing (niwa-signed-assignment--standing-scope event standing)))))
       (niwa-collaboration-host-offer-mandate
-       (pcase-let ((`(,name ,kind ,url) niwa-forge-github-binding))
+       (pcase-let ((`(,name ,kind ,url) binding))
          (append (list :kind "mandate" :expiresAt expiry :format 2
                        :binding (list :name name :kind kind :baseUrl url))
                  selector scope opt-in))

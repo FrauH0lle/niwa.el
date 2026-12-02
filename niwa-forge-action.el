@@ -20,6 +20,19 @@
 (declare-function niwa-dispatcher-read-record "niwa-dispatcher" (thread))
 (autoload 'niwa-dispatcher-read-record "niwa-dispatcher")
 
+(declare-function niwa-forge-instance-binding "niwa-forge" (name))
+(autoload 'niwa-forge-instance-binding "niwa-forge")
+(declare-function niwa-forge-thread-instance "niwa-forge" (thread))
+(autoload 'niwa-forge-thread-instance "niwa-forge")
+
+(defun niwa-forge-action-thread-binding (thread)
+  "Return the configured GitLab binding THREAD names, or nil for GitHub."
+  (when-let* ((instance (niwa-forge-thread-instance thread)))
+    (let ((binding (niwa-forge-instance-binding instance)))
+      (unless (equal (cadr binding) "gitlab")
+        (user-error "Forge instance %s is not a configured GitLab instance" instance))
+      binding)))
+
 (defun niwa-forge-action-call (kind request reply)
   "Send KIND and REQUEST to the host broker, then call REPLY with status and body.
 Put grant-only fields from REQUEST in the grant, not the JSON request.
@@ -35,7 +48,10 @@ A lost response has nil status.  The grant expires even if this process crashes.
          (id (plist-get request :operation_id))
          (standing (equal (plist-get request :action) "standing"))
          (grant-fields '(:head :inbox_entry_id :mandate_id :mandate_version))
-         (scope (append (list :repository (plist-get request :repository) :thread (plist-get request :thread)
+         (binding (niwa-forge-action-thread-binding (plist-get request :thread)))
+         ;; The broker refuses a grant whose destination differs from the gateway's configured instance.
+         (scope (append (when binding (list :instance (car binding) :destination (nth 2 binding)))
+                        (list :repository (plist-get request :repository) :thread (plist-get request :thread)
                               :operations (vector (symbol-name kind)))
                         (cl-loop for key in grant-fields for value = (plist-get request key)
                                  when (and value (or standing (eq key :head))) append (list key value))))

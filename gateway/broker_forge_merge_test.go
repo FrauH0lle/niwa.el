@@ -144,6 +144,56 @@ func (f mergeFixture) prepare(t *testing.T, p any) string {
 	return result.Payload
 }
 
+// Closing an unknown merge reads once: a merge that landed on a retargeted base becomes an incident hold.
+func TestForgeMergeCloseKeepsRetargetIncident(t *testing.T) {
+	for _, tc := range []struct{ after, want string }{{"observed_retarget", "incident"}, {"unknown", "closed"}} {
+		t.Run(tc.after, func(t *testing.T) {
+			fake := &mergeFake{}
+			fake.scenario.Store("unknown")
+			fixture := startMergeFixture(t, fake, forgeClock)
+			client := brokerClient(t, fixture.forgeSocket)
+			grant := strings.NewReplacer(`"pr_update"`, `"merge"`, "/issue/12", "/pull/42", `"niwa/a/assignment/issue-12"`, `""`).Replace(string(forgeGolden(t, "forge-grant")))
+			post := func(request ownerForgeRequest) forgeReceipt {
+				t.Helper()
+				data, _ := json.Marshal(request)
+				r, _ := http.NewRequest(http.MethodPost, "http://forge/v1/forge/merge", strings.NewReader(string(data)))
+				r.Header.Set("X-Niwa-Run", fakeNonce)
+				res, err := client.Do(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer res.Body.Close()
+				var receipt forgeReceipt
+				if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&receipt) != nil {
+					t.Fatalf("merge status = %d", res.StatusCode)
+				}
+				return receipt
+			}
+			if err := os.WriteFile(grantPath(fixture.inbox, fakeNonce), []byte(grant), 0640); err != nil {
+				t.Fatal(err)
+			}
+			approval := ownerApproval{Kind: "approval", MandateID: "weekly", Version: 1, Repository: mergeFixtureRepo, Thread: mergeFixtureThread,
+				Operation: "merge", ExpiresAt: forgeClock().Add(time.Minute).Unix(), Base: "main", Method: "squash", Author: "octocat", PR: 42, Head: mergeFixtureHead}
+			req := ownerForgeRequest{Schema: 1, ID: "fixture-close", Repository: mergeFixtureRepo, Thread: mergeFixtureThread}
+			req.Payload = fixture.prepare(t, approval)
+			req.Signer, req.Proof = fixture.signer, approvalProof(t, fixture.key, req.Payload)
+			if got := post(req); got.Outcome != "outcome_unknown" {
+				t.Fatalf("first outcome %+v", got)
+			}
+			fake.scenario.Store(tc.after)
+			if err := os.WriteFile(grantPath(fixture.inbox, fakeNonce), []byte(strings.ReplaceAll(grant, mergeFixtureHead, "")), 0640); err != nil {
+				t.Fatal(err)
+			}
+			if got := post(ownerForgeRequest{Schema: 1, ID: req.ID, Repository: req.Repository, Thread: req.Thread, Action: "close"}); got.Outcome != tc.want {
+				t.Fatalf("close = %+v, want %s", got, tc.want)
+			}
+			if got := fake.writes.Load(); got != 1 {
+				t.Fatalf("merge writes = %d, want 1", got)
+			}
+		})
+	}
+}
+
 func TestForgeMergeRejectsMalformedRequests(t *testing.T) {
 	c, inbox := forgeTestConfig(t, func(http.ResponseWriter, *http.Request) {
 		t.Error("malformed request reached GitHub")

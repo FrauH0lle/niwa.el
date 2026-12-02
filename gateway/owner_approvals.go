@@ -27,6 +27,8 @@ var (
 	ownerAuthor          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$`)
 	ownerThread          = regexp.MustCompile(`^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`)
 	ownerGitHubThread    = regexp.MustCompile(`^github:([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)(:|/pull/|/issues/)[1-9][0-9]*$`)
+	ownerGitLabThread    = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*):(.+)/(merge_requests|issues)/[1-9][0-9]*$`)
+	ownerGitLabUser      = regexp.MustCompile(`^[1-9][0-9]{0,15}$`)
 	ownerRef             = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$`)
 	ownerWorkflow        = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,123}\.ya?ml$`)
 	ownerInput           = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,63}$`)
@@ -81,16 +83,58 @@ func validOwnerThread(thread, repository string) bool {
 	return ownerThread.MatchString(thread) || m != nil && strings.EqualFold(m[1], repository)
 }
 
-// V1 has no format or binding fields: its only possible destination was GitHub.com.
-// V2 names that destination explicitly. Neither form can authorize GitLab writes.
-func (p ownerApproval) validForgeBinding() bool {
+// validGitLabInstance reports whether name can be a GitLab instance; github's names stay reserved.
+func validGitLabInstance(name string) bool {
+	return sourceName.MatchString(name) && name != defaultSourceName && name != "github.com"
+}
+
+// threadInstance returns the GitLab instance a thread key names, or "" for github's and plain threads.
+func threadInstance(thread string) string {
+	if m := ownerGitLabThread.FindStringSubmatch(thread); m != nil && validGitLabInstance(m[1]) {
+		return m[1]
+	}
+	return ""
+}
+
+// validForgeThread checks a repository and its thread key for instance; "" is github.
+func validForgeThread(instance, thread, repository string) bool {
+	if instance == "" {
+		return ownerRepository.MatchString(repository) && validOwnerThread(thread, repository)
+	}
+	m := ownerGitLabThread.FindStringSubmatch(thread)
+	return len(thread) <= 512 && validGitLabInstance(instance) && validGitLabProject(repository) &&
+		repository == strings.ToLower(repository) && m != nil && m[1] == instance && strings.EqualFold(m[2], repository)
+}
+
+func validMergeAuthor(instance, author string) bool {
+	if instance == "" {
+		return ownerAuthor.MatchString(author)
+	}
+	return ownerGitLabUser.MatchString(author) // GitLab matches numeric user IDs, never renameable usernames
+}
+
+func validMergeMethod(instance, method string) bool {
+	// GitLab's rebase is a separate write that moves the signed head.
+	return method == "merge" || method == "squash" || method == "rebase" && instance == ""
+}
+
+// forgeBinding returns the GitLab instance and base URL p is bound to; both are empty for github.
+// V1 has no format or binding fields: its only possible destination was GitHub.com, so a legacy
+// signature never authorizes GitLab. V2 names the destination; approvals inherit github from their mandate.
+func (p ownerApproval) forgeBinding() (instance, base string, ok bool) {
 	if len(p.Format) == 0 && len(p.Binding) == 0 {
-		return true
+		return "", "", true
 	}
 	var binding brokerObject
-	return p.Kind == "mandate" && bytes.Equal(p.Format, []byte("2")) &&
-		json.Unmarshal(p.Binding, &binding) == nil && len(binding) == 3 &&
-		binding.text("name") == defaultSourceName && binding.text("kind") == "github" && binding.text("baseUrl") == "https://github.com"
+	if !bytes.Equal(p.Format, []byte("2")) || json.Unmarshal(p.Binding, &binding) != nil || len(binding) != 3 {
+		return "", "", false
+	}
+	name, kind, url := binding.text("name"), binding.text("kind"), binding.text("baseUrl")
+	if kind == "github" {
+		return "", "", p.Kind == "mandate" && name == defaultSourceName && url == "https://github.com"
+	}
+	canonical, err := canonicalSourceURL(url)
+	return name, url, kind == "gitlab" && validGitLabInstance(name) && err == nil && canonical == url
 }
 
 // Match the JSON tags exactly: encoding/json otherwise accepts case-folded names.
@@ -129,34 +173,37 @@ func parseOwnerApproval(data []byte) (ownerApproval, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	decoder.UseNumber()
-	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil || !validOwnerApprovalFields(data, p) ||
-		(p.Kind != "mandate" && p.Kind != "approval") || !p.validForgeBinding() || !ownerID.MatchString(p.MandateID) ||
-		p.Version < 1 || p.Version > ownerSafeInteger || !ownerRepository.MatchString(p.Repository) ||
-		!validOwnerThread(p.Thread, p.Repository) || p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 ||
+	if len(data) > ownerPayloadLimit || decoder.Decode(&p) != nil || !validOwnerApprovalFields(data, p) {
+		return p, false
+	}
+	instance, _, bound := p.forgeBinding()
+	if (p.Kind != "mandate" && p.Kind != "approval") || !bound || !ownerID.MatchString(p.MandateID) ||
+		p.Version < 1 || p.Version > ownerSafeInteger || !validForgeThread(instance, p.Thread, p.Repository) ||
+		p.ExpiresAt < 1 || p.ExpiresAt > 253402300799 ||
 		(p.Standing != nil && (p.Kind != "mandate" || !p.Standing.valid())) {
 		return p, false
 	}
 	switch p.Operation {
 	case "merge":
-		if !p.dispatchFieldsEmpty() || len(p.Workflows) != 0 || !validOwnerRef(p.Base) ||
-			(p.Method != "merge" && p.Method != "squash" && p.Method != "rebase") {
+		if !p.dispatchFieldsEmpty() || len(p.Workflows) != 0 || !validOwnerRef(p.Base) || !validMergeMethod(instance, p.Method) {
 			return p, false
 		}
 		if p.Kind == "approval" {
-			return p, len(p.Authors) == 0 && ownerAuthor.MatchString(p.Author) &&
+			return p, len(p.Authors) == 0 && validMergeAuthor(instance, p.Author) &&
 				p.PR > 0 && p.PR <= ownerSafeInteger && forgeHead.MatchString(p.Head)
 		}
 		if p.Author != "" || p.PR != 0 || p.Head != "" || len(p.Authors) == 0 || len(p.Authors) > 16 {
 			return p, false
 		}
 		for _, author := range p.Authors {
-			if !ownerAuthor.MatchString(author) {
+			if !validMergeAuthor(instance, author) {
 				return p, false
 			}
 		}
 		return p, true
 	case "dispatch":
-		return p, p.Base == "" && p.Method == "" && len(p.Authors) == 0 && p.Author == "" && p.PR == 0 && p.Head == "" && p.validDispatch()
+		return p, p.Base == "" && p.Method == "" && len(p.Authors) == 0 && p.Author == "" && p.PR == 0 && p.Head == "" &&
+			p.validDispatch(instance != "")
 	}
 	return p, false
 }
@@ -188,7 +235,10 @@ func (d *ownerDevices) checkApproval(p ownerApproval, now time.Time) *ownerDevic
 }
 
 func (m ownerApproval) coversApproval(p ownerApproval) bool {
-	if p.Version != m.Version || p.ExpiresAt > m.ExpiresAt || p.Repository != m.Repository || p.Thread != m.Thread || p.Operation != m.Operation {
+	approved, approvedBase, _ := m.forgeBinding()
+	instance, base, _ := p.forgeBinding()
+	if p.Version != m.Version || p.ExpiresAt > m.ExpiresAt || p.Repository != m.Repository || p.Thread != m.Thread || p.Operation != m.Operation ||
+		instance != approved || base != approvedBase {
 		return false
 	}
 	if p.Operation == "merge" {
@@ -213,10 +263,8 @@ func (d *ownerDevices) prepareApproval(data []byte, now time.Time) (any, *ownerD
 	if failure := d.checkApproval(p, now); failure != nil {
 		return nil, failure
 	}
-	if p.Operation == "dispatch" {
-		if failure := d.checkDispatchCard(p); failure != nil {
-			return nil, failure
-		}
+	if failure := d.checkCard(p); failure != nil {
+		return nil, failure
 	}
 	for nonce, c := range d.approvals {
 		if !c.expires.After(now) {

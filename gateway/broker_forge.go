@@ -41,10 +41,12 @@ type forgeConfig struct {
 	Instances    map[string]forgeInstance   `json:"instances,omitempty"`
 }
 
-// forgeInstance is a GitLab source's propose credential and policy; its URL and CA come from the source.
+// forgeInstance is a GitLab source's propose credential and policy, and its per-project merge and operate
+// credentials; its URL and CA come from the source.
 type forgeInstance struct {
-	TokenFile    string                     `json:"token_file"`
-	Repositories map[string]forgeRepository `json:"repositories"`
+	TokenFile       string                     `json:"token_file,omitempty"`
+	Repositories    map[string]forgeRepository `json:"repositories,omitempty"`
+	ApplyTokenFiles map[string]string          `json:"apply_token_files,omitempty"`
 }
 
 type forgeRepository struct {
@@ -91,15 +93,18 @@ type forgeProposer interface {
 	updatePR(ctx context.Context, o forgeOperation) bool
 }
 
-// forgeAdapter adds GitHub's apply and operate writes to the propose operations.
+// forgeAdapter adds the apply and operate writes to the propose operations.
 type forgeAdapter interface {
 	forgeProposer
 	// Apply and operate use a write credential scoped to one repository and operation kind.
 	writeConfigured() bool
 	withWriteToken(ctx context.Context, repo, kind string, use func(token string) error) error
+	// checkMerge refuses a merge target the credential could also push to; GitHub checks at token minting.
+	checkMerge(ctx context.Context, token string, o forgeOperation) error
 	readMerge(ctx context.Context, token string, o forgeOperation) (mergePull, bool)
 	merge(ctx context.Context, token string, o forgeOperation) string
-	dispatchActor(ctx context.Context) string
+	// dispatchActor is the account the forge records as the dispatch's creator, or "" when unverifiable.
+	dispatchActor(ctx context.Context, token string) string
 	checkWorkflow(ctx context.Context, token, repo string, scope ownerWorkflowScope) error
 	sendDispatch(ctx context.Context, token string, e *forgeEntry)
 	observeDispatch(ctx context.Context, token string, e *forgeEntry)
@@ -217,7 +222,12 @@ func (f *forgeBroker) tokens() []string {
 		tokens = append(tokens, f.pat)
 	}
 	for _, g := range f.gitlab {
-		tokens = append(tokens, g.token)
+		if g.token != "" {
+			tokens = append(tokens, g.token)
+		}
+		for _, token := range g.apply {
+			tokens = append(tokens, token)
+		}
 	}
 	return tokens
 }
@@ -234,6 +244,33 @@ func (f *forgeBroker) proposer(instance, repo string) (forgeProposer, forgeRepos
 	}
 	p, ok := g.repos[repo]
 	return g, p, ok
+}
+
+// applier resolves an instance to the adapter holding its merge and operate credentials; absence means github.
+func (f *forgeBroker) applier(instance string) forgeAdapter {
+	if instance == "" {
+		return f.adapter
+	}
+	if g := f.gitlab[instance]; g != nil {
+		return g
+	}
+	return nil
+}
+
+// applyConfigured reports whether repo has a merge and operate policy on instance.
+func (f *forgeBroker) applyConfigured(instance, repo string) bool {
+	if instance == "" {
+		_, ok := f.broker.config.Forge.Repositories[repo]
+		return ok
+	}
+	g := f.gitlab[instance]
+	return g != nil && g.apply[repo] != ""
+}
+
+// boundTo reports whether signed p names instance and the base URL the gateway resolves it to.
+func (f *forgeBroker) boundTo(p ownerApproval, instance string) bool {
+	signed, base, ok := p.forgeBinding()
+	return ok && signed == instance && base == f.destination(instance)
 }
 
 // destination is the resolved base URL a ledger entry is bound to; empty for github's unchanged entries.
@@ -325,9 +362,8 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if len(fields) != len(keys) {
-		// Only propose kinds take an instance; its absence means github.
-		propose := slices.Contains([]string{forgeKind, forgeOpen, forgePush}, fields.text("kind"))
-		if !propose || fields["instance"] == nil || fields.text("instance") == "" || len(fields) != len(keys)+1 {
+		// An instance's absence means github.
+		if fields["instance"] == nil || fields.text("instance") == "" || len(fields) != len(keys)+1 {
 			return invalid
 		}
 	}
@@ -341,7 +377,7 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.DisallowUnknownFields()
 		dec.UseNumber()
-		if dec.Decode((*operation)(o)) != nil || o.Dispatch == nil || !o.Dispatch.valid(false) {
+		if dec.Decode((*operation)(o)) != nil || o.Dispatch == nil || !o.Dispatch.validFor(o.Instance != "", false) {
 			return invalid
 		}
 		return nil
@@ -351,17 +387,17 @@ func (o *forgeOperation) UnmarshalJSON(data []byte) error {
 
 func (o forgeOperation) valid() bool {
 	if o.Kind == "merge" {
-		return o.Schema == schema && o.Instance == "" && allowanceName.MatchString(o.ID) && validRepository(o.Repository) &&
-			mergeThread(o.Repository, o.PullRequest) == o.Thread && forgeHead.MatchString(o.Head) &&
-			o.Branch == "" && o.PullRequest > 0 && validOwnerRef(o.Base) && ownerAuthor.MatchString(o.Author) &&
-			(o.Method == "merge" || o.Method == "squash" || o.Method == "rebase")
+		return o.Schema == schema && allowanceName.MatchString(o.ID) && o.validRepo(o.Repository) &&
+			mergeThread(o.Instance, o.Repository, o.PullRequest) == o.Thread && forgeHead.MatchString(o.Head) &&
+			o.Branch == "" && o.PullRequest > 0 && validOwnerRef(o.Base) && validMergeAuthor(o.Instance, o.Author) &&
+			validMergeMethod(o.Instance, o.Method)
 	}
 	if o.Schema != schema || !allowanceName.MatchString(o.ID) || !o.validRepo(o.Repository) ||
 		o.Thread == "" || len(o.Thread) > 512 || strings.ContainsAny(o.Thread, "\r\n\x00") {
 		return false
 	}
 	if o.Kind == forgeDispatch {
-		return o.Instance == "" && o.Dispatch != nil && o.Branch == "" && o.Head == "" && validOwnerThread(o.Thread, o.Repository)
+		return o.Dispatch != nil && o.Branch == "" && o.Head == "" && validForgeThread(o.Instance, o.Thread, o.Repository)
 	}
 	if len(o.Branch) > 512 || !forgeBranchName.MatchString(o.Branch) || !forgeHead.MatchString(o.Head) {
 		return false

@@ -107,7 +107,10 @@ func (o forgeOperation) workflowPath() string {
 	return "/repos/" + o.Repository + "/actions/workflows/" + o.Dispatch.Workflow
 }
 
-func (g *githubForge) dispatchActor(ctx context.Context) string {
+// checkMerge is a no-op: the App's repository policy check runs when its token is minted.
+func (g *githubForge) checkMerge(context.Context, string, forgeOperation) error { return nil }
+
+func (g *githubForge) dispatchActor(ctx context.Context, _ string) string {
 	jwt, err := g.app.jwt(g.now())
 	if err != nil {
 		return ""

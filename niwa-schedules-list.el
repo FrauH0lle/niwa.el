@@ -14,6 +14,9 @@
 (require 'niwa-workspace)
 (require 'subr-x)
 
+(declare-function niwa-forge-instance-kind "niwa-forge" (name))
+(autoload 'niwa-forge-instance-kind "niwa-forge")
+
 (autoload 'niwa-schedule-job-run-time "niwa-schedule")
 (autoload 'niwa-schedule-timing-label "niwa-schedule")
 (autoload 'niwa-schedule-pending-sessions "niwa-schedule")
@@ -199,25 +202,35 @@
     (let* ((ceiling (completing-read "Device-signed ceiling: "
                                      '("apply" "operate") nil t))
            (merge (equal ceiling "apply"))
+           (source (plist-get event :source))
+           (gitlab (eq (niwa-forge-instance-kind source) 'gitlab))
            (repo (completing-read "Repository: " (append (plist-get event :repositories) nil) nil t))
-           (kind (if merge "pull" (completing-read "Thread type: " '("pull" "issues") nil t)))
-           (number (read-number (if (equal kind "pull") "Pull request number: " "Issue number: ")))
+           (change (if gitlab "merge_requests" "pull"))
+           (kind (if merge change (completing-read "Thread type: " (list change "issues") nil t)))
+           (number (read-number (cond ((equal kind "issues") "Issue number: ")
+                                      (gitlab "Merge request IID: ")
+                                      (t "Pull request number: "))))
            (scope (list :operation (if merge "merge" "dispatch") :repository repo
-                        :thread (format "github:%s/%s/%s" repo kind number))))
+                        :thread (format "%s:%s/%s/%s" (if gitlab source "github") repo kind number))))
       (niwa-signed-assignment-offer
        (niwa-cockpit-context-workspace) job
        (append scope
                (if merge
                    (list :base (read-string "Base branch: ")
-                         :method (completing-read "Merge method: " '("merge" "squash" "rebase") nil t)
-                         :authors (vconcat (split-string (read-string "Allowed GitHub logins (comma separated): ")
+                         :method (completing-read "Merge method: "
+                                                  (if gitlab '("merge" "squash") '("merge" "squash" "rebase")) nil t)
+                         :authors (vconcat (split-string (read-string (if gitlab "Allowed GitLab author user IDs (comma separated): "
+                                                                        "Allowed GitHub logins (comma separated): "))
                                                          "[,[:space:]]+" t)))
                  (let ((workflows
                         (json-parse-string
-                         (read-string (concat "Workflows (JSON array: workflow, ref, refKind, "
-                                              "refMode, inputs with fixed values or choices): ")))))
+                         (read-string (if gitlab
+                                          (concat "Pipelines (JSON array: ref (protected branch), refKind \"branch\", "
+                                                  "refMode \"evolving\", inputs as string variables with fixed values or choices): ")
+                                        (concat "Workflows (JSON array: workflow, ref, refKind, "
+                                                "refMode, inputs with fixed values or choices): "))))))
                    (unless (and (vectorp workflows) (<= 1 (length workflows) 8))
-                     (user-error "Give one to eight workflows as a JSON array"))
+                     (user-error "Give one to eight scopes as a JSON array"))
                    (list :workflows workflows))))
        (niwa-schedules-list--read-standing-approval)))))
 
