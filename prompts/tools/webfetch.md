@@ -14,7 +14,10 @@ description and transcript.
 ### How to use `WebFetch`
 
 - Pass a complete http or https URL. HTML becomes readable text rather
-  than raw markup, with links as markdown `[text](url)` you can fetch in turn;
+  than raw markup, with links as markdown `[text](url)` you can fetch in turn.
+  Embedded images appear where they occur as `![alt](url)`: only that
+  reference was retrieved, not the image. Judge from the caption, the nearby
+  text and the URL which images matter, and WebFetch just those;
   markdown, JSON and other text come back verbatim. An image is
   attached when the model accepts it, and a PDF becomes its extracted text,
   usually with a saved copy Read can open.

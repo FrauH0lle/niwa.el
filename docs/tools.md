@@ -646,7 +646,15 @@ resets `shr-base` itself). Link text loses its line wrapping and escapes
 brackets, and parentheses in targets are percent-encoded, so the view's link
 renderer and the model read the same link. Non-http(s) links, links without
 text and anchors into the fetched page stay plain text; a link whose text is
-its URL becomes the bare URL. Other text (`text/*`, JSON, XML and their `+json`/`+xml`
+its URL becomes the bare URL.
+Images in a page become `![alt](url)` references, each on its own line unless inside a link, with
+` (WxH)` when the page states both sizes, so the model sees a figure's place,
+caption and address and fetches only the images it needs; a fetch then
+attaches the image as below. `shr-inhibit-images` is bound, so rendering a page
+never contacts an image host. Decorative images (empty `alt` without a `title`,
+`aria-hidden`, `role="presentation"` or `"none"`), 1-pixel images, `data:` URLs and non-http(s) sources
+are dropped. An image inside a link renders as `[![alt](img)](href)`.
+Other text (`text/*`, JSON, XML and their `+json`/`+xml`
 variants, JavaScript) is decoded the same way and returned verbatim. PNG, JPEG,
 GIF and WebP images are attached as media, with a one-line text summary, when
 the current model accepts that type, the bytes carry the type's signature and

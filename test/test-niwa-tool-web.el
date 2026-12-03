@@ -974,7 +974,63 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
   :doc "renders readable text without a base"
   (should (equal "Plain text.\n"
                  (test-niwa-tool-web--page-text
-                  "<html><body><p>Plain text.</p></body></html>" nil))))
+                  "<html><body><p>Plain text.</p></body></html>" nil)))
+  :doc "keeps images as absolute references with the caption beside them"
+  (let ((text (test-niwa-tool-web--page-text
+               (concat "<html><body><figure><img src=\"d.png\" alt=\"Data [flow]\""
+                       " width=\"640\" height=\"480\">"
+                       "<figcaption>Figure 1</figcaption></figure>"
+                       "<p><img srcset=\"s.png 1x, big.png 2x\" title=\"T\"></p>"
+                       "<p><img src=\"/n.png\"></p></body></html>")
+               "https://example.com/guide/index.html")))
+    (should (string-match-p
+             (regexp-quote "![Data \\[flow\\]](https://example.com/guide/d.png) (640x480)")
+             text))
+    (should (string-match-p "(640x480)\\s-*\nFigure 1" text))
+    (should (string-match-p (regexp-quote "![T](https://example.com/guide/s.png)") text))
+    (should (string-match-p (regexp-quote "![](https://example.com/n.png)") text)))
+  :doc "resolves image sources against a base element"
+  (should (string-match-p
+           (regexp-quote "![a](https://cdn.x.org/img/a.png)")
+           (test-niwa-tool-web--page-text
+            (concat "<html><head><base href=\"https://cdn.x.org/img/\"></head>"
+                    "<body><p>Hi <img src=\"a.png\" alt=\"a\"></p></body></html>")
+            "https://x.org/page.html")))
+  :doc "keeps an empty-alt image that has a title, and drops other schemes"
+  (let ((text (test-niwa-tool-web--page-text
+               (concat "<html><body><p>Hi <img src=\"/t.png\" alt=\"\" title=\"Titled\">"
+                       "<img src=\"ftp://x.org/f.png\" alt=\"f\"></p></body></html>")
+               "https://x.org/")))
+    (should (string-match-p (regexp-quote "![Titled](https://x.org/t.png)") text))
+    (should-not (string-match-p "ftp:" text)))
+  :doc "keeps an image inside a link as a linked reference"
+  (should (string-match-p
+           (regexp-quote "[![t](https://x.org/t.png)](https://x.org/big.png)")
+           (test-niwa-tool-web--page-text
+            (concat "<html><body><p>Look <a href=\"/big.png\">"
+                    "<img src=\"/t.png\" alt=\"t\"></a></p></body></html>")
+            "https://x.org/")))
+  :doc "drops decorative images, trackers and data URLs"
+  (let ((text (test-niwa-tool-web--page-text
+               (concat "<html><body><p>Hi <img src=\"/a.png\" alt=\"\">"
+                       "<img src=\"/b.png\" alt=\"b\" width=\"1\" height=\"1\">"
+                       "<img src=\"/c.png\" alt=\"c\" aria-hidden=\"true\">"
+                       "<img src=\"/d.png\" alt=\"d\" role=\"presentation\">"
+                       "<img src=\"data:image/png;base64,AAAA\" alt=\"e\"> there.</p>"
+                       "</body></html>")
+               "https://x.org/")))
+    (should-not (string-match-p "!\\[" text))
+    (should (string-match-p "Hi" text)))
+  :doc "never contacts an image host"
+  (let (calls)
+    (cl-letf (((symbol-function 'url-queue-retrieve)
+               (lambda (&rest args) (push args calls)))
+              ((symbol-function 'url-retrieve)
+               (lambda (&rest args) (push args calls))))
+      (test-niwa-tool-web--page-text
+       "<html><body><p>Hi <img src=\"https://cdn.example/a.png\" alt=\"a\"></p></body></html>"
+       "https://x.org/"))
+    (should-not calls)))
 
 (niwa-deftest niwa-tool-web--markdown-link ()
   ,test

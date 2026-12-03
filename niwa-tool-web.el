@@ -230,14 +230,46 @@ Unknown or missing charsets decode as UTF-8."
       (insert html)
       (libxml-parse-html-region (point-min) (point-max)))))
 
+(defun niwa-tool-web--image-reference (dom)
+  "Insert DOM, an img element, as a markdown image reference.
+Only the reference is inserted, never the image.  Decorative images,
+trackers, `data:' URLs and non-http(s) sources are dropped."
+  (let* ((attr (lambda (name) (dom-attr dom name)))
+         (src (or (ignore-errors (shr--preferred-image dom)) (funcall attr 'src)))
+         (url (and (stringp src) (shr-expand-url src)))
+         (alt (funcall attr 'alt))
+         (label (string-trim
+                 (replace-regexp-in-string
+                  "[ \t\n\r]+" " " (if (> (length alt) 0) alt (or (funcall attr 'title) "")))))
+         (width (funcall attr 'width))
+         (height (funcall attr 'height)))
+    (unless (or (not (and url (string-match-p "\\`https?://" url)))
+                (member width '("0" "1")) (member height '("0" "1"))
+                (and alt (string-empty-p label)) (equal (funcall attr 'aria-hidden) "true")
+                (member (funcall attr 'role) '("presentation" "none")))
+      (shr-ensure-newline)
+      (insert (format "![%s](%s)%s"
+                      (replace-regexp-in-string "[][]" "\\\\\\&" label)
+                      (replace-regexp-in-string
+                       "[()]" (lambda (p) (if (equal p "(") "%28" "%29")) url t t)
+                      (if (and width height
+                               (string-match-p "\\`[0-9]+\\'" width)
+                               (string-match-p "\\`[0-9]+\\'" height))
+                          (format " (%sx%s)" width height)
+                        "")))
+      (insert "\n"))))
+
 (defun niwa-tool-web--page-text (&optional base)
   "Return readable text from the HTML response body at point.
 Links become markdown links whose relative targets resolve against
-BASE, the page's URL."
+BASE, the page's URL.  Images become `![alt](url)' references; no
+image is ever downloaded."
   (let* ((dom (niwa-tool-web--html-dom))
          (readable (or (eww-readable-dom dom) dom)))
     (with-temp-buffer
-      (let ((shr-use-fonts nil) (shr-width 80))
+      (let ((shr-use-fonts nil) (shr-width 80) (shr-inhibit-images t)
+            (shr-external-rendering-functions
+             '((img . niwa-tool-web--image-reference))))
         ;; `shr-insert-document' resets `shr-base'; a base element sets it.
         (shr-insert-document (if base (eww-document-base base readable) readable)))
       (niwa-tool-web--markdown-links base)
@@ -252,7 +284,8 @@ BASE, the page's URL."
 Only http(s) links with text are kept; a link to PAGE, the fetched
 page's URL without fragment, is a same-page anchor.  The text keeps
 its surrounding whitespace and loses its line wrapping."
-  (let ((label (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " text))))
+  (let* ((label (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " text)))
+         (image (string-match-p "\\`!\\[.*\\](.*)\\(?: ([0-9]+x[0-9]+)\\)?\\'" label)))
     (when (and (stringp url)
                (string-match-p "\\`https?://" url)
                (not (string-empty-p label))
@@ -264,7 +297,8 @@ its surrounding whitespace and loses its line wrapping."
                 (if (equal label url)
                     target
                   (format "[%s](%s)"
-                          (replace-regexp-in-string "[][]" "\\\\\\&" label)
+                          (if image label
+                            (replace-regexp-in-string "[][]" "\\\\\\&" label))
                           target))
                 (and (string-match "[ \t\n\r]+\\'" text) (match-string 0 text)))))))
 
