@@ -361,8 +361,12 @@
         (niwa-test--await 5 "Refreshed roster did not settle"
           (not (niwa-turn-busy-p buffer))))
       (should (eq 'success (niwa-session-last-outcome session)))
-      (should (equal (mapcar #'gptel-tool-name previous)
-                     (mapcar #'gptel-tool-name offered)))
+      (let ((names (mapcar #'gptel-tool-name previous)))
+        (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
+        (should (cl-every #'niwa-tool-for-gptel gptel-tools))
+        ;; An ordinary root refreshes Delegate with the preset but cannot offer it.
+        (should (member "Delegate" names))
+        (should (equal (remove "Delegate" names) (mapcar #'gptel-tool-name offered))))
       (should (cl-every #'niwa-tool-for-gptel offered))
       (let ((agent (cl-find "Agent" gptel-tools :key #'gptel-tool-name :test #'equal)))
         (should agent)
