@@ -1,0 +1,99 @@
+;;; niwa-tool-delegate.el --- Delegate tool -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; One root-only model tool hands an assignment to a new independent root
+;; session, reports the task's result back to its requester, and lists the
+;; requests.  The launch menu (`niwa-launch-policy') and the session route
+;; (`niwa-coordination') decide who may do what: a model names a preset,
+;; workload, model and effort, never a recipient, sender or session id.
+
+;;; Code:
+
+(require 'niwa-coordination)
+(require 'niwa-tool-registry)
+
+(declare-function niwa-current-origin "niwa-tools" ())
+
+(defun niwa-tool-delegate--request-json (request)
+  "Return REQUEST's model-facing route and status."
+  (list :request_id (plist-get request :id)
+        :task_session (plist-get request :recipient-id)
+        :requester_session (plist-get request :requester-id)
+        :status (symbol-name (plist-get request :status))
+        :provider (plist-get (plist-get request :launch) :provider)))
+
+(defun niwa-tool-delegate--handle (callback args)
+  "Start, report or list delegated requests as ARGS ask; answer CALLBACK."
+  (unless (equal (niwa-current-origin) "/root")
+    (error "Delegate is available only to /root"))
+  (when-let* ((session (bound-and-true-p niwa--session))
+              (reason (niwa-coordination-delegate-denial session)))
+    (user-error "Delegate is unavailable: %s" reason))
+  (when (and (not (equal (plist-get args :action) "status"))
+             (niwa-plan-read-only-p))
+    (error "Plan mode is read-only: Delegate cannot start or report work"))
+  (let* ((session (or (bound-and-true-p niwa--session)
+                      (error "Delegate needs a niwa session")))
+         (name (lambda (key) (when-let* ((value (plist-get args key))
+                                         ((not (equal value ""))))
+                               value)))
+         (result
+          (pcase (plist-get args :action)
+            ("start"
+             (niwa-tool-delegate--request-json
+              (niwa-coordination-delegate
+               session (or (funcall name :assignment)
+                           (user-error "Delegate start needs an assignment"))
+               (list :preset (when-let* ((preset (funcall name :preset)))
+                               (intern preset))
+                     :workload (when-let* ((workload (funcall name :workload)))
+                                 (intern workload))
+                     :model (funcall name :model)
+                     :effort (funcall name :effort))
+               (funcall name :task_session))))
+            ("report"
+             (niwa-tool-delegate--request-json
+              (niwa-coordination-report session (plist-get args :text))))
+            ("status"
+             (list :requests
+                   (vconcat
+                    (mapcar #'niwa-tool-delegate--request-json
+                            (cl-remove-if-not
+                             (lambda (r)
+                               (member (niwa-session-session-id session)
+                                       (list (plist-get r :requester-id)
+                                             (plist-get r :recipient-id))))
+                             (niwa-coordination-requests
+                              (niwa-session-workspace session)))))))
+            (action (user-error "Unknown Delegate action: %S" action)))))
+    (funcall callback (list :result (json-serialize result :null-object nil)))
+    nil))
+
+(defun niwa-tool-delegate--register ()
+  "Register the Delegate tool."
+  (niwa-define-tool
+   :name "Delegate"
+   :description "Hand work to a new independent session and get one report back, or report your own assigned work."
+   :prompt-file "prompts/tools/delegate.md"
+   :handler #'niwa-tool-delegate--handle
+   :async-p t
+   :args ((action string :required "What to do."
+                  :enum ["start" "report" "status"])
+          (assignment string :optional
+                      "For start: everything the new session needs; it sees nothing else of this conversation.")
+          (preset string :optional
+                  "For start: the destination preset. Omit for the owner's default.")
+          (workload string :optional
+                    "For start: a workload such as verifier, to take its model tier from the preset.")
+          (model string :optional
+                 "For start: BACKEND:MODEL, only when the owner's launch menu allows it.")
+          (effort string :optional "For start: reasoning effort.")
+          (task_session string :optional
+                        "For start: a task session you launched earlier, to send it a follow-up. It keeps its own setup.")
+          (text string :optional
+                "For report: what was done, the evidence and where any change is."))
+   :groups (util)))
+
+(provide 'niwa-tool-delegate)
+;;; niwa-tool-delegate.el ends here

@@ -1,0 +1,180 @@
+;;; test-niwa-coordination-acp.el --- Workspace tasks on an ACP engine -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; The tracer path with the task on Claude Code (ACP): the assignment reaches the
+;; task's engine through its own mailbox, and the task's report reaches the
+;; gptel owner chat once.  The peer is the fixture adapter, so this proves the
+;; seam and the payload, not a live Claude run.
+
+;;; Code:
+
+(require 'niwa-engine-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-engine-test-support"))
+(require 'niwa-claude-code)
+(require 'niwa-coordination-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-coordination-test-support"))
+
+;; The fixture peer appends every JSON-RPC message it receives to the file named
+;; by NIWA_ACP_TEST_TRACE: this is what the ACP engine was actually sent.
+(defun niwa-coordination-acp-test--trace (file)
+  "Return the JSON-RPC messages the fixture peer logged in FILE."
+  (when (file-exists-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let (messages)
+        (dolist (line (split-string (buffer-string) "\n" t))
+          (push (json-parse-string line :object-type 'alist) messages))
+        (nreverse messages)))))
+
+(defun niwa-coordination-acp-test--sent (trace method)
+  "Return TRACE's params for METHOD, as printed JSON."
+  (cl-loop for message in trace
+           when (equal (alist-get 'method message) method)
+           collect (json-serialize (alist-get 'params message))))
+
+(niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
+  (niwa-coordination-test--with-workspace
+    (let* ((trace (file-name-concat root "acp-trace.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace)
+                                      process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0))
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _) '(:meta ((responseText . "Task acknowledged")))))))
+        (niwa-claude-code-register)
+        (setq niwa-launch-menu '((niwa-implement "Claude Code:sonnet"
+                                                 "Claude Code:opus")))
+        (let* ((chat (niwa-coordination-chat workspace))
+               (view (buffer-local-value 'niwa--view-buffer chat))
+               (chat-session (buffer-local-value 'niwa--session chat)))
+          ;; Control: the sentinel is in the sender engine's own payload first.
+          (with-current-buffer view
+            (niwa-view-composer-insert "PRIVATE-SENTINEL-7f3a owner only.")
+            (niwa-view-send))
+          (niwa-test--await 5 "The chat turn never reached its engine"
+            (cl-some (lambda (p) (string-match-p "PRIVATE-SENTINEL" p)) payloads))
+          (let* ((sonnet (niwa-coordination-test--delegate
+                          chat-session "Investigate #42 and report."
+                          '(:model "Claude Code:sonnet")))
+                 (opus (niwa-coordination-test--delegate
+                        chat-session "Check the other helper." '(:model "Claude Code:opus")))
+                 (task (niwa-coordination--live-buffer (plist-get sonnet :recipient-id))))
+            (should (equal "Claude Code:sonnet" (niwa-model-current-provider-label task)))
+            (niwa-test--await 10 "The assignments never reached the ACP engines"
+              (let ((prompts (niwa-coordination-acp-test--sent
+                              (niwa-coordination-acp-test--trace trace) "session/prompt")))
+                (and (cl-some (lambda (p) (string-match-p "Investigate #42" p)) prompts)
+                     (cl-some (lambda (p) (string-match-p "Check the other helper" p))
+                              prompts))))
+            (let* ((messages (niwa-coordination-acp-test--trace trace))
+                   (news (niwa-coordination-acp-test--sent messages "session/new")))
+              ;; Both model choices are effective on the engine; the roster is the
+              ;; MCP server alone, never a native tool.
+              (should (cl-some (lambda (p) (string-match-p "\"model\":\"sonnet\"" p)) news))
+              (should (cl-some (lambda (p) (string-match-p "\"model\":\"opus\"" p)) news))
+              (dolist (p news) (should (string-match-p "\"tools\":\\[\\]" p)))
+              ;; Neither engine ever received the sender's private text or key.
+              (dolist (m messages)
+                (should-not (string-match-p "PRIVATE-SENTINEL\\|CREDENTIAL-SENTINEL"
+                                            (json-serialize m)))))
+            ;; A direct steer from the owner reaches the same engine session.
+            (niwa-test--await 10 "The ACP task never settled"
+              (null (buffer-local-value 'niwa--current-request task)))
+            (with-current-buffer (buffer-local-value 'niwa--view-buffer task)
+              (niwa-view-composer-insert "Also check the flaky test.")
+              (niwa-view-send))
+            (niwa-test--await 10 "The steer never reached the ACP engine"
+              (cl-some (lambda (p) (string-match-p "flaky test" p))
+                       (niwa-coordination-acp-test--sent
+                        (niwa-coordination-acp-test--trace trace) "session/prompt")))
+            ;; The chat's own sentinel turn never gets an answer in this fixture;
+            ;; end it so the chat is idle when the report arrives.
+            (niwa-abort chat)
+            ;; The task's report reaches the gptel chat exactly once.
+            (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                      "Tested SHA abc123: passed.")
+            (niwa-test--await 5 "The owner chat never read the report"
+              (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
+                                payloads)))))))))
+
+;; An ACP owner chat is the requester here: its report arrives as the prompt the
+;; engine is actually sent, for a gptel task and for an ACP task alike.
+(niwa-deftest niwa-coordination-report/acp-chat-receives-it-for-either-task-engine ()
+  (niwa-coordination-test--with-workspace
+    (let* ((trace (file-name-concat root "acp-trace.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace)
+                                      process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (n 0))
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _) '(:meta ((responseText . "Noted")))))))
+        (niwa-claude-code-register)
+        (setq niwa-launch-menu '((niwa-implement "Claude Code:sonnet"
+                                                 "co-test:co-main")))
+        (dolist (task-model '("co-test:co-main" "Claude Code:sonnet"))
+          (let* ((text (format "Tested SHA abc%d: passed." (cl-incf n)))
+                 (chat (niwa-coordination-chat workspace))
+                 (session (buffer-local-value 'niwa--session chat)))
+            (unless (equal "Claude Code:sonnet" (niwa-model-current-provider-label chat))
+              (with-current-buffer chat
+                (niwa-model-set-session-provider
+                 session (niwa-model-resolve-provider "Claude Code:sonnet") chat)
+                (niwa-session-artifacts-save session chat nil t)))
+            (let* ((request (niwa-coordination-test--delegate
+                             session (format "Run check %d." n)
+                             (list :model task-model)))
+                   (id (plist-get request :id))
+                   (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+              (should (equal task-model (niwa-model-current-provider-label task)))
+              (niwa-test--await 10 "The assignment never reached the task engine"
+                (if (equal task-model "co-test:co-main")
+                    (cl-some (lambda (p) (string-match-p (format "Run check %d" n) p))
+                             payloads)
+                  (cl-some (lambda (p) (string-match-p (format "Run check %d" n) p))
+                           (niwa-coordination-acp-test--sent
+                            (niwa-coordination-acp-test--trace trace) "session/prompt"))))
+              ;; The ACP requester closes before the report; it is committed to its
+              ;; saved mailbox without a turn.
+              (let (kill-buffer-query-functions)
+                (kill-buffer (buffer-local-value 'niwa--view-buffer chat))
+                (kill-buffer chat))
+              (niwa-coordination-report (buffer-local-value 'niwa--session task) text)
+              (niwa-test--await 5 "The report was never committed"
+                (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+              (cl-flet ((uptakes ()
+                          (cl-count-if (lambda (p) (string-match-p (regexp-quote text) p))
+                                       (niwa-coordination-acp-test--sent
+                                        (niwa-coordination-acp-test--trace trace)
+                                        "session/prompt"))))
+                (should (= 0 (uptakes)))
+                ;; Reopening runs the real replay and the ACP engine reads it once.
+                (let ((reopened (niwa-coordination-chat workspace)))
+                  (should (equal (niwa-session-session-id session)
+                                 (niwa-session-session-id
+                                  (buffer-local-value 'niwa--session reopened))))
+                  (niwa-test--await 10 "The ACP chat engine never received the report"
+                    (= 1 (uptakes)))
+                  (niwa-test--await 10 "The ACP chat never settled"
+                    (null (buffer-local-value 'niwa--current-request reopened)))
+                  ;; The acknowledgement is lost after that uptake: replay finds the
+                  ;; receipt and neither resends nor loses it, across another reopen.
+                  (niwa-coordination--set-status workspace id 'delivering)
+                  (niwa-coordination-replay (buffer-local-value 'niwa--session reopened))
+                  (should (eq 'delivered (plist-get (niwa-coordination--get workspace id)
+                                                    :status)))
+                  (let (kill-buffer-query-functions)
+                    (kill-buffer (buffer-local-value 'niwa--view-buffer reopened))
+                    (kill-buffer reopened))
+                  (niwa-coordination-chat workspace)
+                  (sleep-for 0.5)
+                  (should (= 1 (uptakes))))))))))))
+
+(provide 'test-niwa-coordination-acp)
+;;; test-niwa-coordination-acp.el ends here

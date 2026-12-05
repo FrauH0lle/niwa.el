@@ -70,6 +70,8 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; loaded, also from a source checkout without generated autoloads.  Mode-local
 ;; and transient suffix commands load with the owner that binds them.
 (autoload 'niwa-abort "niwa-chat" nil t)
+(autoload 'niwa-coordination-status "niwa-coordination" nil t)
+(autoload 'niwa-coordination-workspace-chat "niwa-coordination" nil t)
 (autoload 'niwa-artifacts "niwa-artifacts-list" nil t)
 (autoload 'niwa-artifacts-new-shared-item "niwa-artifacts-list" nil t)
 (autoload 'niwa-buddy-abort "niwa-buddy" nil t)

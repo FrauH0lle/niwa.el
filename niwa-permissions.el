@@ -427,7 +427,8 @@ session-owned work descendants; workspace-owned shared files are excluded."
                    (or (and (equal tool-name "ApplyPatch")
                             (not patch-session-only-p))
                        (and (not (equal tool-name "ApplyPatch"))
-                            (or native-edit-p (equal tool-name "Eval")))))
+                            (or native-edit-p
+                                (member tool-name '("Eval" "Delegate"))))))
               (niwa-permission--decision 'deny 'plan-mode)))))
       (list :tool-name tool-name
             :tool tool-struct

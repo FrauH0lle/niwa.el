@@ -255,6 +255,8 @@ Prompt / presets / agents
   niwa-agent-runtime.el    retained agent provider turns: start, transcript, end, interruption
   niwa-goal.el             phase-free Goal continuation controller
   niwa-schedule.el         session wake-ups: timing, store, one-timer scheduler, mailbox firing
+  niwa-coordination.el     workspace chat, delegated tasks, request/report routes and replay
+  niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
   niwa-schedules-list.el   standing jobs cockpit and linked run history
@@ -307,6 +309,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-task.el        TaskWrite/TaskList + overlay
   niwa-tool-goal.el        CreateGoal/GetGoal/UpdateGoal tools and root-request authority checks
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and approval-carded workspace schedules
+  niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views
   niwa-tool-skills.el      Skill and ListSkills tool schemas
   niwa-tool-introspect.el  EmacsDescribe/EmacsFind/EmacsManual introspection

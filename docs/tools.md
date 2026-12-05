@@ -1887,6 +1887,86 @@ The third consecutive failure pauses an active recurring job and says so in
 that same notice. A successful run resets the count; skipped runs do not
 change it. Resuming clears the count and the pause reason.
 
+## Delegate
+
+`Delegate` hands work from the owner's stable workspace chat to an independent
+root session and brings back one addressed report.  Open the chat with
+`M-x niwa-coordination-workspace-chat` (it is created once and keeps its
+address); `M-x niwa-coordination-status` lists requests with buttons that open
+the same live chat and task roots.
+
+**Who has it.**  Only the workspace chat and the tasks delegated to are offered
+the tool, and the handler refuses every other root, including a forged call
+from an ordinary session.  It is also unavailable while a view or full guest is
+admitted to the session (the guest is then driving it; an owner link alone does
+not remove it), under Plan mode (visibility, the permission decision and the
+handler each refuse `start` and `report`), to child agents, and when the
+coordination record is unreadable.  It is not read-only: Ask and Edits show an
+approval card, full-auto allows it.  A new task always starts in the narrowest
+mode, never inheriting full-auto, and a follow-up to a task is refused when the
+task's permission mode is wider than the requester's current one.
+
+**start** resolves the launch through `niwa-launch-resolve`
+(`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the
+`BACKEND:MODEL` labels the owner allows; an unset menu fails closed.  The real
+preset is applied in a fresh temporary buffer, an unavailable provider is
+rejected rather than replaced by a fallback, and the requester's buffer never
+influences the result.  Rejection creates no session and sends nothing.  With
+`task_session`, the assignment goes to a task this chat launched earlier, which
+keeps its own setup and must owe no report.  **report** goes only to the
+requester recorded on the calling task's open request; the arguments carry no
+route.  **status** lists the caller's own requests.
+
+**Storage and delivery.**  Requests and reports are mail records
+(`request:ID`, `report:ID`) in the recipient's durable root mailbox, so they
+survive closing and reopening and are read once.
+`.niwa/state/coordination.eld` keeps only the route, status and, between the
+task's `report` and the requester's receipt, the report body.  It lies under
+the protected-path policy, so agents can read it but not edit it.  A request is
+`launching`, `awaiting`, `reported`, `delivering`, `delivered`, `failed` or
+`unknown`.  A commit error signalled before the mail was committed leaves the
+request `reported` with its exact body.  After a crash, replay settles
+`launching` and `delivering` only on positive evidence (the mail still unread,
+or a receipt in the transcript); otherwise the request becomes `unknown`, keeps
+its exact body, and is never resent.  The body is dropped only with a confirmed
+receipt.  `unknown` has no owner dismiss action: it stays open, blocks `/clear`
+and needs inspection of the task session.  A task whose launch model
+disappeared is restored on the host fallback model; a follow-up to it fails
+rather than send the assignment there.
+
+**`/clear`** in the workspace chat refuses while any request is `launching`,
+`awaiting`, `reported`, `delivering` or `unknown`.  The refusal lists the tasks
+in `*niwa tasks*` beside the chat with buttons that open them, without touching
+the draft, point or window of the chat.  After a confirmed receipt `/clear`
+works and the chat keeps its address.  Session start runs the named hook
+`niwa-coordination--on-session-start`, which does nothing in a workspace that
+never delegated.
+
+**Lobby.**  The owner chat and delegated tasks are listed and opened only on an
+owner link.  View and full links neither list them nor open a guessed id, and an
+unreadable record hides every session from them.
+
+**Guest turns.**  A momentary roster is not provenance.  A turn a guest wrote
+(`niwa-view--turn-guest-attribution` of type `guest-prompt`, set where the prompt
+is inserted) is guest-driven even after the guest disconnects, so `start` and
+`report` stay refused and the tool is hidden for that turn.  An owner prompt
+starts a turn without that attribution.  The only guest queue path found is
+`niwa-view-enqueue-external-follow-up`; no guest mid-turn steering path exists.
+
+**Limits.**  The owner chat's and tasks' saved transcripts are ordinary
+workspace files, and the wire carries only the assignment.  A fixture
+(`niwa-coordination/saved-transcript-readable-by-task-tools-fixture`) saves a
+private marker in a chat turn and confirms that a task's tools can reach it:
+`.niwa/input-history.eld` and `.niwa/sessions/ID/session.meta.eld` hold it as
+text and are returned by the real Read tool and listed by Grep on the workspace
+root; the `.publications/generation-*/*.data` files hold it as binary, which Read
+refuses.  None of these paths is protected or outside the workspace boundary, so
+no permission check intervenes.  Bash was not exercised.  Separation is that of
+the wire, not of the disk; isolating a task's disk reads needs an explicit owner
+choice (a task-scoped read deny or sandbox profile, versus accepting the ambient
+reads), not a repo-wide protected path.  Tests drive the engines with fixtures,
+not live models.
+
 ## Eval execution scope
 
 Use Eval for Emacs state inspection and Lisp computation, not as an alternative

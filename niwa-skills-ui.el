@@ -148,6 +148,11 @@
                   "niwa-mentions" (text &optional session))
 (autoload 'niwa-mentions-prepare-user-input "niwa-mentions")
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-clear-blocker "niwa-coordination" (session))
+(autoload 'niwa-coordination-clear-blocker "niwa-coordination")
+(declare-function niwa-coordination-show-status "niwa-coordination" (workspace))
+(autoload 'niwa-coordination-show-status "niwa-coordination")
 ;; `niwa-menu'
 (declare-function niwa-menu-open "niwa-menu" (area))
 
@@ -443,6 +448,10 @@ Routes through the lifecycle-aware permission transition path."
 
 (defun niwa-cmd--clear (_args)
   "Start a new, empty chat segment."
+  (when-let* ((reason (and (bound-and-true-p niwa--session)
+                           (niwa-coordination-clear-blocker niwa--session))))
+    (niwa-coordination-show-status (niwa-session-workspace niwa--session))
+    (user-error "%s" reason))
   (when (and (bound-and-true-p niwa--session)
              (niwa-session-pending-input-p niwa--session))
     (user-error

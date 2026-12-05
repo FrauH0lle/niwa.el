@@ -32,6 +32,7 @@
 (require 'niwa-tool-patch-registration)
 (require 'niwa-tool-ptc)
 (require 'niwa-tool-schedule)
+(require 'niwa-tool-delegate)
 (require 'niwa-goal)
 (require 'niwa-prompt-submission)
 (require 'niwa-transcript-audit)
@@ -119,6 +120,7 @@
   (niwa-tool-exec--register)
   (niwa-tool-goal--register)
   (niwa-tool-schedule--register)
+  (niwa-tool-delegate--register)
   (niwa-tool-ui--register)
   (niwa-tool-skills--register)
   (niwa-tool-task--register)
@@ -199,7 +201,9 @@ Without OWNER, use the current conversation, including before admission."
                    (and invocation
                         (niwa-agent-invocation-plan-read-only invocation))))))
     (lambda (name)
-      (and (not (and invocation (member name '("Monitor" "Notify" "Schedule"))))
+      (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate"))))
+           (or (not (equal name "Delegate"))
+               (and session (not (niwa-coordination-delegate-denial session))))
            (or (not (equal name "Notify"))
                (and session (not (niwa-goal--context-summary-request-p info))
                     (or (null request)
@@ -211,7 +215,7 @@ Without OWNER, use the current conversation, including before admission."
                      (when-let* ((registered (or (niwa-tool-for-call name)
                                                 (niwa-tool-get name))))
                        (and (not (equal name "ApplyPatch"))
-                            (or (equal name "Eval")
+                            (or (member name '("Eval" "Delegate"))
                                 (memq 'edit (niwa-tool-groups registered)))))))))))
 
 (defun niwa-tools-native-roster (owner)
@@ -619,7 +623,8 @@ META is a plist of structural facts; nil values are omitted."
      (:output-path . "output_path") (:output-bytes . "output_bytes")
      (:omitted-output-bytes . "omitted_output_bytes")
      (:schedule-id . "schedule_id") (:scheduled-at . "scheduled_at")
-     (:fired-at . "fired_at") (:overdue-by . "overdue_by"))
+     (:fired-at . "fired_at") (:overdue-by . "overdue_by")
+     (:request-id . "request_id") (:task-session . "task_session"))
    ""))
 
 (defun niwa-tools--message-delivery-block (msg)
@@ -632,7 +637,7 @@ META is a plist of structural facts; nil values are omitted."
              (plist-get msg :outcome)
              (niwa-tools--mailbox-body-escape
               (or (plist-get msg :payload) ""))))
-    ((or 'EXECUTION 'MAIL 'WAKE_UP)
+    ((or 'EXECUTION 'MAIL 'REPORT 'REQUEST 'WAKE_UP)
      (format "<agent-message type=\"%s\" sender=\"%s\" recipient=\"%s\"%s>\n%s\n</agent-message>"
              (plist-get msg :type)
              (plist-get msg :sender)
@@ -665,7 +670,7 @@ their normal user-visible communication blocks."
           (mapconcat #'niwa--format-hook-audit-record
                      (plist-get message :hook-audits) "")
           (when (memq (plist-get message :type)
-                      '(EXECUTION MAIL MONITOR MONITOR_TERMINAL RESULT USER WAKE_UP))
+                      '(EXECUTION MAIL MONITOR MONITOR_TERMINAL REPORT REQUEST RESULT USER WAKE_UP))
             (niwa-agent-control-message-receipt message))))
 
 (defun niwa-tools--mailbox-new-messages (context buffer)

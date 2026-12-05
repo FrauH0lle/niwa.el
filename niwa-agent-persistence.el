@@ -75,7 +75,7 @@ fields such as a record's wake mark are not part of the canonical form."
      for timestamp = (and type (plist-get entry :timestamp))
      when
      (and (stringp id) (not (string-empty-p id))
-          (memq type '(EXECUTION MAIL MONITOR MONITOR_TERMINAL RESULT USER WAKE_UP))
+          (memq type '(EXECUTION MAIL MONITOR MONITOR_TERMINAL REPORT REQUEST RESULT USER WAKE_UP))
           (equal target recipient)
           (stringp payload)
           (timestamp-p timestamp)
@@ -94,6 +94,8 @@ fields such as a record's wake mark are not part of the canonical form."
                        (concat "\\`" (regexp-quote recipient) "/[^/]+\\'")
                        sender))))
             ('MAIL (niwa-agent-path-p sender))
+            ;; The sender is another root's session id, not a retained path.
+            ((or 'REPORT 'REQUEST) (and (equal recipient "/root") (stringp sender)))
             ('RESULT
              (and (niwa-agent-path-p sender)
                   (memq (plist-get entry :outcome)

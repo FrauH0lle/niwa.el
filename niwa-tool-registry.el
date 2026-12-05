@@ -143,6 +143,7 @@ created as a side effect of registration and handles serialization."
     ("ToolCall" niwa-tool-ptc niwa-tool-ptc--register)
     ("CreateGoal" "GetGoal" "UpdateGoal" niwa-tool-goal niwa-tool-goal--register)
     ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
+    ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
     ("Imenu" "Treesitter" "XrefDefinitions" "XrefReferences"
      niwa-tool-code niwa-tool-code--register)
     ("ListSkills" "Skill" niwa-tool-skills niwa-tool-skills--register)

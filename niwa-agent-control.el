@@ -812,7 +812,7 @@ Recovery repairs neither mark records nor release waits."
     (let ((notify
            (lambda ()
              (let ((waking
-                    (and (memq (plist-get record :type) '(MAIL RESULT))
+                    (and (memq (plist-get record :type) '(MAIL REPORT REQUEST RESULT))
                          (not (equal (plist-get record :sender) recipient))
                          (memq record (niwa-agent-control--mailbox-queue session recipient)))))
                (when waking (plist-put record :wake t))
@@ -1154,6 +1154,20 @@ record commits together with the session changes staged by PREPARE (see
    (list (list :type 'WAKE_UP :sender "/root" :recipient "/root"
                :payload note :timestamp (current-time) :meta meta :wake t))
    nil acknowledge prepare))
+
+(defun niwa-agent-control-enqueue-session-mail (session record acknowledge)
+  "Queue RECORD, a `REQUEST' or `REPORT' from another root, for SESSION's root.
+RECORD's `:id' is its stable key and wakes an idle root.  ACKNOWLEDGE receives
+\(SUCCESS ERROR) after the commit or its rollback."
+  (niwa-agent-control--enqueue-records session "/root" (list record) 'session-mail
+                                       acknowledge))
+
+(defun niwa-agent-control-mail-known-p (session id)
+  "Return non-nil when SESSION's root mailbox or checkpoint still holds ID."
+  (and (or (cl-find id (niwa-agent-control--mailbox-queue session "/root")
+                    :key (lambda (message) (plist-get message :id)) :test #'equal)
+           (niwa-session-checkpoint-pending-message-p session "/root" id))
+       t))
 
 (defun niwa-agent-control-restore-lost-monitors (session monitors)
   "Add non-waking terminal mail for lost MONITORS to restored SESSION.

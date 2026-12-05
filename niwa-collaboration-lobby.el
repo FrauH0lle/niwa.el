@@ -114,6 +114,10 @@
 (declare-function niwa-schedule-now "niwa-schedule" ())
 (declare-function niwa-schedule-overview-late-delivery "niwa-schedule" (receipt))
 (declare-function niwa-schedule-pending-snapshot "niwa-schedule" (workspace &optional session-id))
+(declare-function niwa-coordination-reserved-p "niwa-coordination" (workspace session-id))
+(autoload (quote niwa-coordination-reserved-p) "niwa-coordination")
+(declare-function niwa-coordination-reserved-ids "niwa-coordination" (workspace))
+(autoload (quote niwa-coordination-reserved-ids) "niwa-coordination")
 (declare-function niwa-schedule-timing-label "niwa-schedule" (timing))
 (defvar niwa-schedule-late-delivery-hook)
 (defvar niwa-schedule-pending-changed-functions)
@@ -395,6 +399,18 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                                (niwa-collaboration-lobby--preview
                                 summary))))))
 
+(defun niwa-collaboration-lobby--split-coordination (workspace rows)
+  "Return (VISIBLE . RESERVED) from ROWS for WORKSPACE with one store read.
+RESERVED holds the owner chat and delegated task sessions: only an owner link
+lists or opens them.  An unreadable store reserves every row."
+  (let ((ids (niwa-coordination-reserved-ids workspace)))
+    (if (eq ids :unknown)
+        (cons nil rows)
+      (let (visible reserved)
+        (dolist (row rows)
+          (if (member (plist-get row :id) ids) (push row reserved) (push row visible)))
+        (cons (nreverse visible) (nreverse reserved))))))
+
 (defun niwa-collaboration-lobby--frame (lobby rows)
   "Return LOBBY's session listing frame from ROWS."
   (list :t "lobby"
@@ -417,8 +433,15 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
   "Return LOBBY's (VIEW . WRITABLE) listings from one store snapshot."
   (let* ((workspace (plist-get lobby :workspace))
          (late-deliveries (make-hash-table :test #'equal))
-         (frame (niwa-collaboration-lobby--frame
-                 lobby (niwa-collaboration-lobby--rows workspace late-deliveries)))
+         (split (niwa-collaboration-lobby--split-coordination
+                 workspace (niwa-collaboration-lobby--rows workspace late-deliveries)))
+         (frame (niwa-collaboration-lobby--frame lobby (car split)))
+         (reserved-rows
+          (cl-loop for row in (cdr split)
+                   for id = (plist-get row :id)
+                   for wake-up = (niwa-collaboration-lobby--wake-up workspace id)
+                   collect (append row (when wake-up (list :wakeUp wake-up))
+                                   (list :lateDelivery nil))))
          (writable-frame
           (plist-put (copy-sequence frame) :sessions
                      (vconcat
@@ -432,6 +455,8 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
          view writable)
     ;; A row patch needs the last receipt, not another scan of saved sessions.
     (plist-put lobby :late-deliveries late-deliveries)
+    ;; Only an owner link is shown the owner chat and its tasks.
+    (plist-put lobby :reserved-rows reserved-rows)
     (condition-case err
         (progn
           (dolist (job (niwa-workspace-schedule-list workspace))
@@ -518,7 +543,12 @@ An owner also receives the models it may create a session on."
   (let* ((guest (niwa-collaboration--guest lobby peer))
          (listings (or listings (niwa-collaboration-lobby--listings lobby)))
          (writable (plist-get guest :writable))
-         (frame (if writable (cdr listings) (car listings))))
+         (frame (if writable (cdr listings) (car listings)))
+         (frame (if (and (plist-get guest :owner) (plist-get lobby :reserved-rows))
+                    (plist-put (copy-sequence frame) :sessions
+                               (vconcat (plist-get lobby :reserved-rows)
+                                        (plist-get frame :sessions)))
+                  frame)))
     (when writable
       (puthash peer (plist-put guest :lobby-session-ids
                               (mapcar (lambda (row) (plist-get row :id)) (plist-get frame :sessions)))
@@ -610,6 +640,10 @@ already; PEER receives the room at its own tier."
         (setq failure "A view link cannot open sessions"))
        ((not (and (stringp id) (not (string-empty-p id))))
         (setq failure "No session named"))
+       ((and (niwa-coordination-reserved-p
+              (plist-get lobby :workspace) id)
+             (not (plist-get guest :owner)))
+        (setq failure "Session could not be opened"))
        (t
         (condition-case err
             (let* ((buffer (niwa-collaboration-lobby--session-buffer

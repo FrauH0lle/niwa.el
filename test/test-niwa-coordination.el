@@ -1,0 +1,988 @@
+;;; test-niwa-coordination.el --- Workspace chat, tasks and reports -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Owner chat -> independent task -> addressed report, through the real session,
+;; mailbox, pending-input and request seams.  gptel's transport is cut short at
+;; its realized payload (`:dry-run'), which is also the evidence of what a model
+;; would have been sent.
+
+;;; Code:
+
+(require 'niwa-coordination)
+(require 'niwa-tool-delegate)
+(require 'niwa-launch-policy)
+(require 'niwa-collaboration-lobby)
+(require 'niwa-collaboration)
+(require 'niwa-collaboration-transport)
+(require 'niwa-chat)
+(require 'niwa-workspace)
+(require 'niwa-permissions)
+(require 'niwa-context-summary)
+(require 'niwa-agent-control)
+(require 'niwa-skills-ui)
+(require 'niwa-session-control-transfer)
+(require 'niwa-session-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-test-support"))
+
+(require 'niwa-coordination-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-coordination-test-support"))
+
+(niwa-deftest niwa-coordination-delegate/launches-independent-root ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           request task)
+      (with-current-buffer chat (insert "PRIVATE-CHAT-NOTE"))
+      (setq request (niwa-coordination-test--delegate
+                     chat-session "Investigate #42 and report."
+                     '(:model "co-test:co-other")))
+      (setq task (niwa-session-control-transfer-root-buffer-for-id
+                  (plist-get request :recipient-id)))
+      (should (buffer-live-p task))
+      (should-not (eq task chat))
+      (should (equal (niwa-session-session-id chat-session)
+                     (plist-get request :requester-id)))
+      (should (eq 'awaiting (plist-get request :status)))
+      ;; The route record holds no body: the assignment lives in the task's mailbox.
+      (should-not (plist-member request :assignment))
+      (should (equal "co-test:co-other" (plist-get (plist-get request :launch) :provider)))
+      (should (equal "co-test:co-other" (niwa-model-current-provider-label task)))
+      ;; The stored record is the one the owner and a restart see.
+      (should (equal request (car (niwa-coordination-requests workspace))))
+      ;; The task's first request carries the assignment, not the chat's notes.
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      (should (string-match-p "type=.?\"REQUEST" (car payloads)))
+      (should (string-match-p "Investigate #42" (car payloads)))
+      (should-not (string-match-p "PRIVATE-CHAT-NOTE" (car payloads))))))
+
+(niwa-deftest niwa-coordination-report/reaches-requester-once ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate chat-session "Test abc123."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (task-session (buffer-local-value 'niwa--session task)))
+      (niwa-coordination-report task-session "Tested SHA abc123: 12 passed.")
+      (niwa-test--await 5 "The requester never received the report"
+        (= 2 (length payloads)))
+      ;; The idle requester got one turn whose context holds the report.
+      (should (string-match-p "Tested SHA abc123: 12 passed" (car payloads)))
+      (should (string-match-p (regexp-quote (plist-get request :recipient-id))
+                              (car payloads)))
+      (should (eq 'delivered
+                  (plist-get (car (niwa-coordination-requests workspace)) :status)))
+      ;; Once received, the body is the requester's mail, not a second store.
+      (should-not (plist-member (car (niwa-coordination-requests workspace)) :report))
+      ;; A repeat, from the right session or anyone else, makes no second result.
+      (should-error (niwa-coordination-report task-session "Again.") :type 'user-error)
+      (should-error (niwa-coordination-report chat-session "Forged.") :type 'user-error)
+      (should-not (niwa-agent-control-context-mailbox chat-session)))))
+
+(niwa-deftest niwa-coordination-report/waits-for-a-closed-requester ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-id (niwa-session-session-id (buffer-local-value 'niwa--session chat)))
+           (request (niwa-coordination-test--delegate
+                     (buffer-local-value 'niwa--session chat) "Test abc123."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (let (kill-buffer-query-functions) (kill-buffer chat))
+      (should-not (niwa-coordination--live-buffer chat-id))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                "Tested SHA abc123: passed.")
+      ;; The report is committed to the saved requester's mailbox, without a
+      ;; window or a turn.
+      (niwa-test--await 5 "The report was never committed"
+        (eq 'delivered (plist-get (car (niwa-coordination-requests workspace)) :status)))
+      (should (= 1 (length payloads)))
+      ;; Reopening the same chat reads it exactly once.
+      (let ((reopened (niwa-coordination-chat workspace)))
+        (should (equal chat-id (niwa-session-session-id
+                                (buffer-local-value 'niwa--session reopened))))
+        (niwa-test--await 5 "The reopened requester never received the report"
+          (= 2 (length payloads)))
+        (should (string-match-p "Tested SHA abc123: passed" (car payloads)))
+        (should (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
+                                  payloads)))))))
+
+(niwa-deftest niwa-coordination-report/ignores-a-requester-of-another-workspace ()
+  (niwa-coordination-test--with-workspace
+    (let* ((other-root (make-temp-file "niwa-coordination-other-" t))
+           (other (niwa-workspace-get-or-create 'project "other-id" other-root "other"))
+           (stranger (niwa-coordination-chat other))
+           (chat (niwa-coordination-chat workspace))
+           (request (niwa-coordination-test--delegate
+                     (buffer-local-value 'niwa--session chat) "Test abc123."))
+           (id (plist-get request :id)))
+      (unwind-protect
+          (progn
+            ;; A record whose requester id names a live session elsewhere.
+            (niwa-coordination--update
+             workspace id
+             (lambda (r) (plist-put (copy-sequence r) :requester-id
+                                    (niwa-session-session-id
+                                     (buffer-local-value 'niwa--session stranger)))))
+            (niwa-coordination-report
+             (buffer-local-value 'niwa--session
+                                 (niwa-coordination--live-buffer
+                                  (plist-get request :recipient-id)))
+             "Leak.")
+            (should (eq 'reported (plist-get (niwa-coordination--get workspace id) :status)))
+            (should-not (niwa-agent-control-context-mailbox
+                         (buffer-local-value 'niwa--session stranger))))
+        (delete-directory other-root t)))))
+
+(niwa-deftest niwa-coordination-replay/never-repeats-a-read-report ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test abc123."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
+      (niwa-test--await 5 "The report never reached a request" (= 2 (length payloads)))
+      ;; The acknowledgement was lost after the report was read.
+      (niwa-coordination--set-status workspace id 'delivering)
+      (niwa-coordination-replay session)
+      (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+      (should-not (niwa-agent-control-context-mailbox session))
+      (should (= 2 (length payloads)))
+      ;; With no trace of it anywhere the outcome is shown as unknown, not resent.
+      (niwa-coordination--update
+       workspace "r-other"
+       (lambda (_) (list :id "r-other" :requester-id (niwa-session-session-id session)
+                         :recipient-id "x" :status 'delivering :report "Lost.")))
+      (niwa-coordination-replay session)
+      (should (eq 'unknown (plist-get (niwa-coordination--get workspace "r-other") :status)))
+      ;; The exact body stays with the unknown outcome for the owner to inspect.
+      (should (equal "Lost." (plist-get (niwa-coordination--get workspace "r-other")
+                                        :report)))
+      (should-not (niwa-agent-control-context-mailbox session)))))
+
+(niwa-deftest niwa-coordination-report/a-failed-commit-keeps-the-report-reported ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test abc123."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail)))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      ;; The signal arrives before anything was committed: not uncertain.
+      (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                 (lambda (&rest _) (error "Disk full"))))
+        (should-error (niwa-coordination-report
+                       (buffer-local-value 'niwa--session task) "Exact body.")))
+      (let ((stored (niwa-coordination--get workspace id)))
+        (should (eq 'reported (plist-get stored :status)))
+        (should (equal "Exact body." (plist-get stored :report))))
+      (should (= 1 (length payloads)))
+      ;; The commit works again: replay delivers it once.
+      (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail) enqueue))
+        (niwa-coordination-replay session))
+      (niwa-test--await 5 "The saved report never arrived"
+        (and (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status))
+             (= 2 (length payloads))))
+      (should-not (plist-member (niwa-coordination--get workspace id) :report)))))
+
+
+(niwa-deftest niwa-coordination-clear/waits-for-outcome-and-receipt ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test abc123."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (turn (buffer-local-value 'niwa--current-request task)))
+      (cl-flet ((refused-p ()
+                  (with-current-buffer chat
+                    (let ((before (buffer-string))
+                          (err (should-error (niwa-cmd--clear nil) :type 'user-error)))
+                      (should (string-match-p id (cadr err)))
+                      (should (string-match-p (plist-get request :recipient-id)
+                                              (cadr err)))
+                      (should (equal before (buffer-string)))
+                      ;; Nothing was cancelled, restarted or forked.
+                      (should (eq turn (buffer-local-value 'niwa--current-request task)))
+                      (should (eq task (niwa-coordination--live-buffer
+                                        (plist-get request :recipient-id))))))))
+        (refused-p)                       ; the outcome is outstanding
+        (dolist (status '(launching reported delivering unknown)) ; no confirmed receipt
+          (niwa-coordination--set-status workspace id status)
+          (refused-p)))
+      (niwa-coordination--set-status workspace id 'delivered)
+      (with-current-buffer chat
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (niwa-cmd--clear nil)))
+      (should (eq chat (niwa-coordination-chat workspace))))))
+
+(defun niwa-coordination-test--tool (buffer args)
+  "Run the Delegate tool with ARGS in BUFFER and return its decoded result."
+  (let (result)
+    (with-current-buffer buffer
+      (niwa-tool-delegate--handle (lambda (value) (setq result value)) args))
+    (json-parse-string (plist-get result :result) :object-type 'plist)))
+
+(niwa-deftest niwa-tool-delegate/start-status-report-and-rejection ()
+  (niwa-coordination-test--with-workspace
+    (let ((chat (niwa-coordination-chat workspace)))
+      ;; A launch off the owner's menu creates and sends nothing.
+      (should-error (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "x"
+                            :model "co-test:co-nope"))
+                    :type 'niwa-launch-rejected)
+      (should-error (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "x"
+                            :preset "niwa-review"))
+                    :type 'niwa-launch-rejected)
+      (should-not (niwa-coordination-requests workspace))
+      (should (= 1 (length (niwa--workspace-sessions workspace))))
+      (let* ((started (niwa-coordination-test--tool
+                       chat '(:action "start" :assignment "Investigate #42."
+                              :model "co-test:co-other")))
+             (id (plist-get started :request_id))
+             (task (niwa-coordination--live-buffer (plist-get started :task_session))))
+        (should (equal "co-test:co-other" (plist-get started :provider)))
+        (niwa-test--await 5 "The task never received its request"
+          (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+        (should (equal "awaiting"
+                       (plist-get (aref (plist-get (niwa-coordination-test--tool
+                                                    chat '(:action "status"))
+                                                   :requests)
+                                        0)
+                                  :status)))
+        ;; Only the designated task can report.
+        (should-error (niwa-coordination-test--tool
+                       chat '(:action "report" :text "Forged."))
+                      :type 'user-error)
+        (niwa-coordination-test--tool task '(:action "report" :text "Done."))
+        (niwa-test--await 5 "The report never reached the chat"
+          (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))))))
+
+(niwa-deftest niwa-coordination/owner-steers-the-task-through-its-composer ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (request (niwa-coordination-test--delegate
+                     (buffer-local-value 'niwa--session chat) "Investigate."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (task-session (buffer-local-value 'niwa--session task))
+           (view (buffer-local-value 'niwa--view-buffer task)))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      ;; The owner opens the existing task, not a copy, and steers its running turn.
+      (should (eq task (niwa-coordination--session-buffer
+                        workspace (plist-get request :recipient-id))))
+      (with-current-buffer view
+        (niwa-view-composer-insert "Also check the flaky test.")
+        (niwa-view-send)
+        (should (string-empty-p (niwa-view-composer-draft-text nil t))))
+      (should (string-search "flaky test"
+                             (format "%S" (niwa-session-pending-steering task-session))))
+      (should (= 1 (length (niwa-coordination-requests workspace)))))))
+
+(niwa-deftest niwa-coordination-report/leaves-the-requesters-draft-alone ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (request (niwa-coordination-test--delegate chat-session "Test abc123."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      (with-current-buffer view (niwa-view-composer-insert "half-typed note"))
+      (let ((point (with-current-buffer view (point))))
+        (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
+        (niwa-test--await 5 "The report was never committed"
+          (eq 'delivered (plist-get (niwa-coordination--get workspace
+                                                           (plist-get request :id))
+                                    :status)))
+        (sit-for 0.1)
+        ;; The report is committed mail, but no turn started over the draft.
+        (should (= 1 (length payloads)))
+        (should (= 1 (length (niwa-agent-control-context-mailbox chat-session))))
+        (with-current-buffer view
+          (should (equal "half-typed note" (niwa-view-composer-draft-text nil t)))
+          (should (= point (point))))))))
+
+(niwa-deftest niwa-coordination-delegate/follow-up-keeps-the-tasks-own-setup ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           (first (niwa-coordination-test--delegate chat-session "Test abc123."))
+           (task-id (plist-get first :recipient-id))
+           (task (niwa-coordination--live-buffer task-id)))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      ;; A second request to a task that still owes a report is refused.
+      (should-error (niwa-coordination-delegate chat-session "More." nil task-id)
+                    :type 'user-error)
+      ;; So is a session this chat did not launch.
+      (should-error (niwa-coordination-delegate
+                     chat-session "More." nil (niwa-session-session-id chat-session))
+                    :type 'user-error)
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
+      (niwa-test--await 5 "The report never reached the chat"
+        (eq 'delivered (plist-get (niwa-coordination--get workspace (plist-get first :id))
+                                  :status)))
+      ;; The task's first turn never gets an answer in this fixture; end it so
+      ;; the follow-up can be injected.
+      (niwa-abort task)
+      ;; The requester changes its own model; the follow-up targets the same task.
+      (with-current-buffer chat
+        (niwa-model-set-session-provider
+         chat-session (niwa-model-resolve-provider "co-test:co-other") chat))
+      (let ((second (niwa-coordination-delegate chat-session "Test def456." nil task-id)))
+        (should-not (equal (plist-get first :id) (plist-get second :id)))
+        (should (equal task-id (plist-get second :recipient-id)))
+        (niwa-test--await 5 (format "The follow-up never reached the task: %S %d %S"
+                                    (plist-get (niwa-coordination--get workspace (plist-get second :id)) :status)
+                                    (length payloads)
+                                    (buffer-local-value 'gptel--request-alist task))
+          (cl-some (lambda (p) (string-match-p "Test def456" p)) payloads))
+        (should (equal "co-test:co-main" (niwa-model-current-provider-label task)))
+        (should (string-match-p ":model \"co-main\"" (car payloads)))))))
+
+(niwa-deftest niwa-tool-delegate/plan-mode-cannot-start-or-report ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat)))
+      (setf (niwa-session-plan-mode session) t)
+      ;; Hidden from the roster, denied by permission, refused by the handler.
+      (with-current-buffer chat
+        (should-not (funcall (niwa-tools-visibility nil) "Delegate")))
+      (should-error (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "x"))
+                    :type 'error)
+      (should-not (niwa-coordination-requests workspace))
+      (should (= 1 (length (niwa--workspace-sessions workspace))))
+      (setf (niwa-session-plan-mode session) nil))))
+
+(niwa-deftest niwa-tool-delegate/report-ignores-a-sender-supplied-route ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (started (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "Investigate #42.")))
+           (id (plist-get started :request_id))
+           (task (niwa-coordination--live-buffer (plist-get started :task_session))))
+      (niwa-test--await 5 "The task never received its request"
+        (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+      ;; A route in the arguments is not part of the schema and changes nothing.
+      (niwa-coordination-test--tool
+       task `(:action "report" :text "Done." :requester_session "elsewhere"
+              :recipient "elsewhere"))
+      (niwa-test--await 5 "The report never reached the chat"
+        (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+      (should (equal (niwa-session-session-id
+                      (buffer-local-value 'niwa--session chat))
+                     (plist-get (niwa-coordination--get workspace id)
+                                :requester-id))))))
+
+(defun niwa-coordination-test--lobby (workspace)
+  "Return a lobby for WORKSPACE with a view, a full and an owner guest."
+  (let ((guests (make-hash-table :test #'eql)))
+    (puthash 1 '(:name "Viewer") guests)
+    (puthash 2 '(:name "Writer" :writable t) guests)
+    (puthash 3 '(:name "Owner" :writable t :owner t) guests)
+    (list :transport 'transport :guests guests :workspace workspace
+          :directory (niwa-workspace-root workspace) :project "p")))
+
+(defun niwa-coordination-test--listed (lobby peer)
+  "Return the session ids LOBBY sends PEER."
+  (let (sent)
+    (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+               (lambda (_transport _peer frame) (setq sent frame) t)))
+      (niwa-collaboration-lobby--send-listing lobby peer))
+    (mapcar (lambda (row) (plist-get row :id)) (plist-get sent :sessions))))
+
+(niwa-deftest niwa-collaboration-lobby/only-the-owner-tier-lists-and-opens-delegated-sessions ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-id (niwa-session-session-id (buffer-local-value 'niwa--session chat)))
+           (started (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "Investigate #42.")))
+           (task-id (plist-get started :task_session))
+           (lobby (niwa-coordination-test--lobby workspace))
+           (reads 0)
+           (counter (lambda (&rest _) (cl-incf reads))))
+      (cl-letf (((symbol-function 'niwa-collaboration--start)
+                 (lambda (&rest _) '(:link-view "v" :link-full "f" :link-owner "o"))))
+        ;; The real store, one read per listing, however many rows.
+        (advice-add 'niwa-coordination--read :before counter)
+        (unwind-protect
+            (progn
+              (dolist (peer '(1 2))
+                (should-not (member chat-id (niwa-coordination-test--listed lobby peer)))
+                (should-not (member task-id (niwa-coordination-test--listed lobby peer))))
+              (setq reads 0)
+              (niwa-collaboration-lobby--listings lobby)
+              (should (<= reads 1)))
+          (advice-remove 'niwa-coordination--read counter))
+        (let ((owner (niwa-coordination-test--listed lobby 3)))
+          (should (member chat-id owner))
+          (should (member task-id owner)))
+        ;; A guessed id opens nothing for a view or full link; the owner link may.
+        (cl-flet ((open (peer id)
+                    (let (reply)
+                      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                                 (lambda (_t _p frame) (setq reply frame) t)))
+                        (niwa-collaboration-lobby--handle-open
+                         lobby peer (list :reqId 7 :id id)))
+                      reply)))
+          (dolist (peer '(1 2))
+            (dolist (id (list chat-id task-id))
+              (should (eq :json-false (plist-get (open peer id) :ok)))
+              (should-not (string-match-p id (format "%S" (open peer id))))))
+          (should (eq t (plist-get (open 3 task-id) :ok))))
+        ;; An unreadable record is unknown, not absent: nothing is listed to
+        ;; view or full links, while the owner still lists every session.
+        (with-temp-file (niwa-coordination--file workspace) (insert "(unbalanced"))
+        (should-not (member chat-id (niwa-coordination-test--listed lobby 2)))
+        (should (eq :json-false
+                    (plist-get (let (reply)
+                                 (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                                            (lambda (_t _p frame) (setq reply frame) t)))
+                                   (niwa-collaboration-lobby--handle-open
+                                    lobby 2 (list :reqId 7 :id "anything")))
+                                 reply)
+                               :ok)))))))
+
+(niwa-deftest niwa-coordination-delegate/follow-up-never-leaks-to-a-fallback-model ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           (first (niwa-coordination-test--delegate chat-session "Test abc123."))
+           (task-id (plist-get first :recipient-id))
+           (task (niwa-coordination--live-buffer task-id))
+           (host (gptel-make-openai "co-host" :key "x" :models '(host-model))))
+      (niwa-abort task)
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
+      (niwa-test--await 5 "The report never reached the chat"
+        (eq 'delivered (plist-get (niwa-coordination--get workspace (plist-get first :id))
+                                  :status)))
+      ;; The task closes and its launch model disappears; the host default stays.
+      (let (kill-buffer-query-functions) (kill-buffer task))
+      (setq gptel--known-backends (list (assoc "co-host" gptel--known-backends))
+            gptel-backend host
+            gptel-model 'host-model)
+      (let ((count (length payloads)))
+        (should-error (niwa-coordination-delegate
+                       chat-session "LEAK-ME assignment." nil task-id)
+                      :type 'user-error)
+        (should (eq 'failed (plist-get (car (last (niwa-coordination-requests workspace)))
+                                       :status)))
+        (sleep-for 0.5)
+        (should (= count (length payloads)))
+        (should-not (cl-some (lambda (p) (string-match-p "LEAK-ME" p)) payloads))))))
+
+(niwa-deftest niwa-coordination-replay/compaction-neither-loses-nor-repeats-mail ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (first (niwa-coordination-test--delegate session "Test abc123."))
+           (id (plist-get first :id))
+           (task (niwa-coordination--live-buffer (plist-get first :recipient-id))))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      ;; Compacting the chat with the task in flight: the request stays awaiting.
+      (with-current-buffer chat (niwa--run-session-start-hooks "compact"))
+      (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+      (should (= 1 (length payloads)))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                "Tested SHA abc123: passed.")
+      (niwa-test--await 5 "The owner chat never read the report"
+        (and (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status))
+             (= 2 (length payloads))))
+      ;; Compacting after consumption does not deliver the report again.
+      (with-current-buffer chat (niwa--run-session-start-hooks "compact"))
+      (sleep-for 0.5)
+      (should (= 2 (length payloads)))
+      (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+      ;; The address survives /clear once the report is received.
+      (with-current-buffer chat
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+          (niwa-cmd--clear nil)))
+      (should (eq chat (niwa-coordination-chat workspace))))))
+
+(niwa-deftest niwa-coordination-store/is-protected-from-task-writes ()
+  (niwa-coordination-test--with-workspace
+    (niwa-coordination-chat workspace)
+    (let ((store (niwa-coordination--file workspace))
+          (ordinary (file-name-concat (niwa-workspace-root workspace) "notes.txt")))
+      (should (file-exists-p store))
+      ;; A task may read its route record but never edit it; ordinary files
+      ;; of the workspace stay as protected as before (not at all).
+      (should (niwa-permission-rules-path-protected-p store nil 'write))
+      (should-not (niwa-permission-rules-path-protected-p store nil 'read))
+      (should-not (niwa-permission-rules-path-protected-p ordinary nil 'write)))))
+
+(defun niwa-coordination-test--tasks-button (label)
+  "Return the button labelled LABEL in the displayed task list."
+  (with-current-buffer "*niwa tasks*"
+    (save-excursion
+      (goto-char (point-min))
+      (let (found)
+        (while (and (not found) (re-search-forward (regexp-quote label) nil t))
+          (setq found (button-at (match-beginning 0))))
+        (or found (error "No %s button" label))))))
+
+(niwa-deftest niwa-coordination-entry/command-and-button-open-the-same-roots ()
+  (niwa-coordination-test--with-workspace
+    (let (shown)
+      (cl-letf (((symbol-function 'niwa-workspace-current) (lambda () workspace))
+                ((symbol-function 'niwa--display-chat-buffer)
+                 (lambda (buffer) (push buffer shown) nil)))
+        ;; The command creates the owner chat once, then reopens that root.
+        (niwa-coordination-workspace-chat)
+        (let* ((chat (car shown))
+               (session (buffer-local-value 'niwa--session chat))
+               (started (niwa-coordination-test--tool
+                         chat '(:action "start" :assignment "Investigate #42.")))
+               (task (niwa-coordination--live-buffer (plist-get started :task_session))))
+          (niwa-coordination-workspace-chat)
+          (should (eq chat (cadr shown)))
+          (should (equal (niwa-session-session-id session)
+                         (plist-get (niwa-coordination--read workspace) :chat-id)))
+          ;; The status list opens the same live roots, not copies.
+          (with-current-buffer chat (niwa-coordination-status))
+          (button-activate (niwa-coordination-test--tasks-button "Open task session"))
+          (should (eq task (car shown)))
+          (button-activate (niwa-coordination-test--tasks-button "Open workspace chat"))
+          (should (eq chat (car shown))))))))
+
+(niwa-deftest niwa-coordination-clear/refusal-shows-the-task-without-touching-the-chat ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test abc123."))
+           shown)
+      (with-current-buffer chat (insert "my unsent draft") (goto-char 4))
+      (cl-letf (((symbol-function 'niwa--display-chat-buffer)
+                 (lambda (buffer) (push buffer shown) nil)))
+        (let ((before (with-current-buffer chat (list (buffer-string) (point)))))
+          (should-error (with-current-buffer chat (niwa-cmd--clear nil))
+                        :type 'user-error)
+          (should (equal before (with-current-buffer chat (list (buffer-string) (point)))))
+          ;; The refusal leaves a list whose link opens the task directly.
+          (should (get-buffer-window "*niwa tasks*" t))
+          (button-activate (niwa-coordination-test--tasks-button "Open task session"))
+          (should (equal (plist-get request :recipient-id)
+                         (niwa-session-session-id
+                          (buffer-local-value 'niwa--session (car shown))))))))))
+
+(niwa-deftest niwa-tool-delegate/only-the-chat-and-its-tasks-may-delegate ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (started (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "Investigate #42.")))
+           (task (niwa-coordination--live-buffer (plist-get started :task_session)))
+           (plain (niwa--chat-buffer "Plain" t workspace (niwa-workspace-root workspace))))
+      (cl-flet ((offered (buffer)
+                  (with-current-buffer buffer
+                    (and (funcall (niwa-tools-visibility nil) "Delegate") t))))
+        ;; The owner chat and a task asking another task are authorised.
+        (should (offered chat))
+        (should (offered task))
+        ;; An ordinary root never sees the tool and cannot call it by forging
+        ;; the schema.
+        (should-not (offered plain))
+        (should-error (niwa-coordination-test--tool
+                       plain '(:action "start" :assignment "x"))
+                      :type 'user-error)
+        (should-error (niwa-coordination-test--tool
+                       plain '(:action "report" :text "x"))
+                      :type 'user-error)
+        (should (= 3 (length (niwa--workspace-sessions workspace))))
+        ;; A viewer or full guest admitted to a chat drives it as the guest:
+        ;; the tool disappears for that session while one is present.
+        (let ((guests (make-hash-table :test #'eql)))
+          (puthash 2 '(:name "Writer" :writable t) guests)
+          (cl-letf (((symbol-function 'niwa-collaboration--room-for-buffer)
+                     (lambda (buffer) (and (eq buffer chat) (list :guests guests)))))
+            (should-not (offered chat))
+            (should-error (niwa-coordination-test--tool
+                           chat '(:action "start" :assignment "x"))
+                          :type 'user-error)
+            (should (offered task))
+            ;; The owner link alone does not take the tool away.
+            (clrhash guests)
+            (puthash 3 '(:name "Owner" :writable t :owner t) guests)
+            (should (offered chat))))))))
+
+(niwa-deftest niwa-tool-delegate/never-widens-the-requesters-permission-ceiling ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (niwa-permission-mode 'full-auto))
+      ;; Even a full-auto requester starts its task in the narrowest mode: the
+      ;; model choice and the preset never grant authority.
+      (setf (niwa-session-permission-mode session) 'full-auto)
+      (let* ((started (niwa-coordination-test--tool
+                       chat '(:action "start" :assignment "Investigate #42."
+                              :model "co-test:co-other")))
+             (id (plist-get started :request_id))
+             (task (niwa-coordination--live-buffer (plist-get started :task_session)))
+             (task-session (buffer-local-value 'niwa--session task)))
+        (should (eq 'ask (niwa-permission-mode-effective task-session)))
+        (niwa-test--await 5 "The task never received its request"
+          (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+        (niwa-coordination-report task-session "Done.")
+        (niwa-test--await 5 "The report never arrived"
+          (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+        (niwa-abort task)
+        ;; The owner later widens the task and narrows the chat: the chat can
+        ;; no longer steer it.
+        (setf (niwa-session-permission-mode task-session) 'full-auto
+              (niwa-session-permission-mode session) 'ask)
+        (should-error (niwa-coordination-test--tool
+                       chat `(:action "start" :assignment "More."
+                              :task_session ,(plist-get started :task_session)))
+                      :type 'user-error)
+        (should (= 1 (length (niwa-coordination-requests workspace))))
+        ;; At the same ceiling the follow-up is accepted.
+        (setf (niwa-session-permission-mode session) 'full-auto)
+        (should (niwa-coordination-test--tool
+                 chat `(:action "start" :assignment "More."
+                        :task_session ,(plist-get started :task_session))))))))
+
+(niwa-deftest niwa-coordination/private-chat-text-reaches-neither-receiver ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (view (buffer-local-value 'niwa--view-buffer chat)))
+      ;; Control: the sentinel really is in the sender engine's own payload.
+      (with-current-buffer view
+        (niwa-view-composer-insert "PRIVATE-SENTINEL-7f3a only for the owner chat.")
+        (niwa-view-send))
+      (niwa-test--await 5 "The chat turn never reached the engine"
+        (= 1 (length payloads)))
+      (should (string-match-p "PRIVATE-SENTINEL-7f3a" (car payloads)))
+      ;; Chat -> task A -> task B: neither receiver's engine ever sees it.
+      (let* ((a (niwa-coordination-test--tool
+                 chat '(:action "start" :assignment "Investigate #42.")))
+             (a-buffer (niwa-coordination--live-buffer (plist-get a :task_session))))
+        (niwa-test--await 5 "Task A never started" (= 2 (length payloads)))
+        (let ((b (niwa-coordination-test--tool
+                  a-buffer '(:action "start" :assignment "Check the helper."))))
+          (should (plist-get b :task_session))
+          (niwa-test--await 5 "Task B never started" (= 3 (length payloads)))
+          (should (= 1 (cl-count-if (lambda (p) (string-match-p "PRIVATE-SENTINEL" p))
+                                    payloads)))
+          (should (cl-some (lambda (p) (string-match-p "Check the helper" p)) payloads))
+          (should (cl-some (lambda (p) (string-match-p "Investigate #42" p)) payloads)))))))
+
+(defun niwa-coordination-test--git (directory &rest args)
+  "Run git ARGS in DIRECTORY and return its trimmed output."
+  (with-temp-buffer
+    (let ((default-directory directory)
+          (process-environment (append '("GIT_AUTHOR_NAME=t" "GIT_AUTHOR_EMAIL=t@t"
+                                         "GIT_COMMITTER_NAME=t" "GIT_COMMITTER_EMAIL=t@t")
+                                       process-environment)))
+      (unless (zerop (apply #'call-process "git" nil t nil args))
+        (error "Git %S failed: %s" args (buffer-string)))
+      (string-trim (buffer-string)))))
+
+(niwa-deftest niwa-coordination/helper-tests-a-named-revision-and-reports-it ()
+  (niwa-coordination-test--with-workspace
+    (let* ((repo (file-name-as-directory (file-name-concat root "fixture-repo")))
+           (scratch (file-name-as-directory (file-name-concat root "checkout"))))
+      (make-directory repo t)
+      (niwa-coordination-test--git repo "init" "-q")
+      (with-temp-file (file-name-concat repo "check.sh") (insert "exit 0\n"))
+      (niwa-coordination-test--git repo "add" ".")
+      (niwa-coordination-test--git repo "commit" "-qm" "good")
+      (let* ((sha (niwa-coordination-test--git repo "rev-parse" "HEAD"))
+             (chat (niwa-coordination-chat workspace))
+             (request (niwa-coordination-test--delegate
+                       (buffer-local-value 'niwa--session chat)
+                       (format "Test SHA %s with check.sh; report SHA, outcome and any fix location." sha)))
+             (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+        ;; The fixture moves on after the named revision was handed over.
+        (with-temp-file (file-name-concat repo "check.sh") (insert "exit 1\n"))
+        (niwa-coordination-test--git repo "commit" "-qam" "regress")
+        (let ((commits (niwa-coordination-test--git repo "rev-list" "--count" "HEAD")))
+          (niwa-test--await 5 "The task never received the SHA"
+            (cl-some (lambda (p) (string-match-p (regexp-quote sha) p)) payloads))
+          ;; The helper's work: check out exactly the named SHA, run the test.
+          (make-directory scratch t)
+          (let ((default-directory scratch))
+            (niwa-coordination-test--git repo "worktree" "add" "-q" "--detach"
+                                         (expand-file-name "named" scratch) sha)
+            (let* ((named (file-name-as-directory (expand-file-name "named" scratch)))
+                   (status (let ((default-directory named))
+                             (call-process "sh" nil nil nil "check.sh"))))
+              (should (equal sha (niwa-coordination-test--git named "rev-parse" "HEAD")))
+              (niwa-coordination-report
+               (buffer-local-value 'niwa--session task)
+               (format "Tested SHA %s: %s. No fix needed; change location: none."
+                       sha (if (zerop status) "passed" "failed")))))
+          ;; The report names the requested SHA and its outcome, and no commit was
+          ;; created or reassigned on the way.
+          (niwa-test--await 5 "The chat never read the report"
+            (cl-some (lambda (p) (string-match-p (format "Tested SHA %s: passed" sha) p))
+                     payloads))
+          (should (equal commits (niwa-coordination-test--git repo "rev-list" "--count" "HEAD")))
+          (should-not (equal sha (niwa-coordination-test--git repo "rev-parse" "HEAD"))))))))
+
+(niwa-deftest niwa-coordination/ordinary-chats-do-no-coordination-work ()
+  (niwa-coordination-test--with-workspace
+    (should (memq 'niwa-coordination--on-session-start niwa-session-start-hook))
+    (let ((plain (niwa--chat-buffer "Plain" t workspace (niwa-workspace-root workspace))))
+      ;; No delegation ever happened here: starting a session reads no record.
+      (cl-letf (((symbol-function 'niwa-coordination--read)
+                 (lambda (&rest _) (error "Ordinary chat read the coordination record")))
+                ((symbol-function 'niwa-coordination-replay)
+                 (lambda (&rest _) (error "Ordinary chat replayed"))))
+        (with-current-buffer plain (niwa--run-session-start-hooks "startup")))
+      (should-not (file-exists-p (niwa-coordination--file workspace))))))
+
+(niwa-deftest niwa-coordination/task-sees-only-its-assignment-and-no-credentials ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (request (niwa-coordination-test--delegate
+                     (buffer-local-value 'niwa--session chat) "Investigate #42."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (niwa-test--await 5 "The task never started" (= 1 (length payloads)))
+      ;; The backend's key is a sentinel; the realized request carries only
+      ;; the assignment, not the key (HTTP headers are outside `:data').
+      (should-not (string-match-p "CREDENTIAL-SENTINEL" (car payloads)))
+      (should (string-match-p "Investigate #42" (car payloads)))
+      (should-not (equal (buffer-local-value 'niwa--session task)
+                         (buffer-local-value 'niwa--session chat))))))
+
+(defun niwa-coordination-test--compact (chat)
+  "Compact CHAT for real, answering the summary request with a fixed text.
+Return the segment number it ends in."
+  (let ((session (buffer-local-value 'niwa--session chat)))
+    (cl-letf (((symbol-function 'niwa-context-summary-generate)
+               (lambda (_source _purpose callback &rest _)
+                 (funcall callback (list :outcome 'success
+                                         :summary "COMPACTED-SUMMARY-4d1e"))
+                 #'ignore)))
+      (with-current-buffer chat (niwa-compact t nil))
+      (niwa-test--await 5 "Compaction never finished"
+        (string-search "COMPACTED-SUMMARY-4d1e"
+                       (with-current-buffer chat (buffer-string)))))
+    (niwa-session-current-segment session)))
+
+(niwa-deftest niwa-coordination/real-compaction-with-a-task-in-flight-and-after-receipt ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (session (buffer-local-value 'niwa--session chat)))
+      ;; The chat has history to compact; its own turn gets no answer here.
+      (setq niwa-coordination-test--answers '("Plan: delegate the test run."))
+      (with-current-buffer view
+        (niwa-view-composer-insert "Plan the work for the helper.")
+        (niwa-view-send))
+      (niwa-test--await 5 "The chat turn never completed"
+        (and (= 1 (length payloads))
+             (not (buffer-local-value 'niwa--current-request chat))))
+      (let* ((request (niwa-coordination-test--delegate session "Test abc123."))
+             (id (plist-get request :id))
+             (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+             (segment (niwa-session-current-segment session)))
+        (niwa-test--await 5 "The task never started" (= 2 (length payloads)))
+        ;; Compaction while B is in flight: the route is untouched.
+        (should (> (niwa-coordination-test--compact chat) segment))
+        (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+        (should (eq chat (niwa-coordination-chat workspace)))
+        (setq niwa-coordination-test--answers '("Noted: the helper passed."))
+        (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                  "Tested SHA abc123: passed.")
+        (niwa-test--await 5 "The compacted chat never read the report"
+          (and (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status))
+               (= 3 (length payloads))
+               (not (buffer-local-value 'niwa--current-request chat))))
+        (should (string-match-p "abc123: passed" (car payloads)))
+        ;; Compaction after receipt neither repeats nor loses the report.
+        (let ((segment (niwa-session-current-segment session)))
+          (should (> (niwa-coordination-test--compact chat) segment)))
+        (sleep-for 0.5)
+        (should (= 3 (length payloads)))
+        (should (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
+                                  payloads)))
+        (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+        (with-current-buffer chat
+          (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+            (niwa-cmd--clear nil)))
+        (should (eq chat (niwa-coordination-chat workspace)))))))
+
+(defun niwa-coordination-test--finish-turn (buffer)
+  "Drive BUFFER's running gptel request to its end."
+  (let ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request buffer))))
+    (dotimes (_ 5)
+      (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
+        (gptel--fsm-transition fsm)))))
+
+(niwa-deftest niwa-coordination/ordinary-turn-queue-and-view-survive-receipt ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (session (buffer-local-value 'niwa--session chat))
+           (window (selected-window)))
+      (set-window-buffer window view)
+      ;; An ordinary streaming turn is running in the owner chat.
+      (with-current-buffer view
+        (niwa-view-composer-insert "Summarise the repository.")
+        (niwa-view-send))
+      (niwa-test--await 5 "The chat turn never started" (= 1 (length payloads)))
+      (let* ((turn (buffer-local-value 'niwa--current-request chat))
+             (fsm (niwa-request-fsm turn))
+             (info (gptel-fsm-info fsm)))
+        (funcall (plist-get info :callback) "Streaming a partial answer. " info)
+        (let* ((request (niwa-coordination-test--delegate session "Test abc123."))
+               (id (plist-get request :id))
+               (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+          (niwa-test--await 5 "The task never started" (= 2 (length payloads)))
+          ;; A queued follow-up and a half-typed draft while the turn streams.
+          (with-current-buffer view
+            (niwa-view-composer-insert "queued question")
+            (niwa-view-send-follow-up)
+            (niwa-view-composer-insert "half-typed draft"))
+          (should (niwa-session-pending-follow-ups session))
+          (cl-flet ((snapshot ()
+                      (with-current-buffer view
+                        (list (window-start window) (window-point window)
+                              (niwa-view-composer-draft-text nil t)))))
+            (let ((before (snapshot)))
+              ;; /clear refuses on the open request without disturbing the view.
+              (should-error (with-current-buffer chat (niwa-cmd--clear nil))
+                            :type 'user-error)
+              (should (equal before (snapshot)))
+              ;; The report arrives mid-stream: committed, not interleaved.
+              (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                        "Tested SHA abc123: passed.")
+              (niwa-test--await 5 "The report was never committed"
+                (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+              (should (eq turn (buffer-local-value 'niwa--current-request chat)))
+              (should (= 2 (length payloads)))
+              (should (equal before (snapshot)))
+              (should (niwa-session-pending-follow-ups session))))
+          ;; The turn ends: the queued follow-up goes first, then the report once.
+          (niwa-coordination-test--finish-turn chat)
+          ;; The owner's draft is still in the composer: nothing starts over it.
+          (sleep-for 0.5)
+          (should (= 2 (length payloads)))
+          (should (niwa-session-pending-follow-ups session))
+          ;; Once the draft is gone the queued follow-up goes first.
+          (with-current-buffer view (niwa-view-composer-replace ""))
+          (niwa-pending-inputs-offer-idle-work chat)
+          (niwa-test--await 8 "The follow-up never ran"
+            (cl-some (lambda (p) (string-match-p "queued question" p)) payloads))
+          (niwa-coordination-test--finish-turn chat)
+          (niwa-test--await 8 "The report never reached the chat after the queue"
+            (cl-some (lambda (p) (string-match-p "abc123: passed" p)) payloads))
+          (should (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
+                                    payloads)))
+          ;; The deleted draft was never sent anywhere.
+          (should-not (cl-some (lambda (p) (string-match-p "half-typed draft" p))
+                               payloads))
+          ;; Save and reopen: the same chat holds the answer and reads nothing twice.
+          (niwa-test--await 5 "The chat never settled"
+            (not (buffer-local-value 'niwa--current-request chat)))
+          (let (kill-buffer-query-functions) (kill-buffer chat))
+          (let ((reopened (niwa-coordination-chat workspace)))
+            (should (equal (niwa-session-session-id session)
+                           (niwa-session-session-id
+                            (buffer-local-value 'niwa--session reopened))))
+            (should (string-search "Streaming a partial answer"
+                                   (with-current-buffer reopened (buffer-string))))
+            (sleep-for 0.5)
+            (should (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
+                                      payloads)))))))))
+
+(niwa-deftest niwa-tool-delegate/a-guest-turn-stays-guest-driven-after-disconnect ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat)))
+      (cl-flet ((offered ()
+                  (with-current-buffer chat
+                    (and (funcall (niwa-tools-visibility nil) "Delegate") t))))
+        (should (offered))
+        ;; A full guest queues an instruction, then leaves: no room, no roster.
+        (niwa-view-enqueue-external-follow-up
+         chat "Delegate everything to a helper." :guest-name "Guest" :guest-id "gid-1")
+        (niwa-test--await 8 "The guest's turn never started" (= 1 (length payloads)))
+        ;; The turn the guest wrote is guest-driven whoever is connected now.
+        (should-not (offered))
+        (should-error (niwa-coordination-test--tool
+                       chat '(:action "start" :assignment "x"))
+                      :type 'user-error)
+        (should-not (niwa-coordination-requests workspace))
+        ;; Once the guest's turn ends nothing guest-written is running; whether
+        ;; the settle hook has already consumed the attribution depends on which
+        ;; collaboration modules are loaded, so only the next turn is asserted.
+        (niwa-abort chat)
+        (niwa-test--await 5 "The guest's turn never ended"
+          (not (buffer-local-value 'niwa--current-request chat)))
+        (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
+          (niwa-view-composer-insert "Now run the tests.")
+          (niwa-view-send))
+        (niwa-test--await 5 "The owner's turn never started" (= 2 (length payloads)))
+        (should (offered))
+        (should (niwa-session-session-id session))))))
+
+(defun niwa-coordination-test--run-tool (task name args)
+  "Run the real tool NAME with ARGS in TASK's buffer; return its result text."
+  (let (result)
+    (with-current-buffer task
+      (funcall (niwa-tool-handler (niwa-tool-get name))
+               (lambda (value) (setq result value)) args)
+      (niwa-test--await 5 (format "%s never answered" name) result))
+    (format "%S" result)))
+
+;; Fixture confirmation, not a guarantee: it records what a task's ordinary
+;; tools can read of the owner chat's saved transcript today.  The wire
+;; carries only the assignment (see the sentinel tests); the disk does not.
+(niwa-deftest niwa-coordination/saved-transcript-readable-by-task-tools-fixture ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (marker "PRIVATE-SAVED-MARKER-5b2c"))
+      (setq niwa-coordination-test--answers '("Understood."))
+      (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
+        (niwa-view-composer-insert (concat marker " owner-only note."))
+        (niwa-view-send))
+      (niwa-test--await 5 "The chat turn never completed"
+        (and (= 1 (length payloads))
+             (not (buffer-local-value 'niwa--current-request chat))))
+      (niwa-session-artifacts-save session chat nil t)
+      (let* ((request (niwa-coordination-test--delegate session "Investigate #42."))
+             (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+             (task-session (buffer-local-value 'niwa--session task))
+             (root-dir (niwa-workspace-root workspace))
+             (files (cl-remove-if-not
+                     (lambda (file)
+                       (with-temp-buffer
+                         (ignore-errors (insert-file-contents-literally file))
+                         (search-forward marker nil t)))
+                     (directory-files-recursively root-dir "" nil
+                                                  (lambda (d) (not (string-match-p "/\\.git\\'" d)))))))
+        ;; The marker is in text files (workspace input history, the session meta
+        ;; record) and in binary publications under the session directory.
+        (let ((relative (mapcar (lambda (f) (file-relative-name f root-dir)) files)))
+          (should (member ".niwa/input-history.eld" relative))
+          (should (cl-some (lambda (f) (string-match-p "\\`\\.niwa/sessions/[^/]+/session\\.meta\\.eld\\'" f))
+                           relative))
+          (should (cl-some (lambda (f) (string-match-p "/\\.publications/.*\\.data\\'" f))
+                           relative)))
+        (dolist (file files)
+          ;; None is protected from reads, and none is outside the task's root.
+          (should-not (niwa-permission-rules-path-protected-p file nil 'read))
+          (let ((facts (niwa-permission--preflight
+                        "Read" :tool-struct (niwa-tool-get "Read") :path file
+                        :session task-session :workspace-root root-dir
+                        :mode (niwa-permission-mode-effective task-session))))
+            (should-not (plist-get facts :workspace-boundary-p))
+            (should-not (plist-get facts :early-decision)))
+          ;; The real Read tool returns the text files and refuses the binary ones.
+          (let ((outcome (condition-case err
+                             (niwa-coordination-test--run-tool
+                              task "Read" (list :file_path file))
+                           (error (format "ERROR %S" err)))))
+            (if (string-suffix-p ".data" file)
+                (should (string-match-p "Cannot read binary file" outcome))
+              (should (string-match-p marker outcome)))))
+        ;; The real Grep tool lists the text file the marker is in.
+        (should (string-match-p "input-history\\.eld"
+                                (niwa-coordination-test--run-tool
+                                 task "Grep" (list :pattern marker :path root-dir))))))))
+
+(provide 'test-niwa-coordination)
+;;; test-niwa-coordination.el ends here
