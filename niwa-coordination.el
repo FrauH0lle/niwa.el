@@ -497,11 +497,13 @@ the record cannot be read: unknown is not absent."
     (condition-case nil
         (let* ((file (niwa-coordination--file workspace))
                (identity (file-attributes file 'integer))
-               ;; The record's own identity (file, inode, size, change time),
-               ;; checked on every call: a rewrite is never missed.
+               ;; The record's own identity (file, inode, size and
+               ;; modification time), checked on every call: a rewrite is never
+               ;; missed.  Access and status-change times are left out: merely
+               ;; reading the file can move them.
                (key (and identity
                          (list file (nth 10 identity) (nth 7 identity)
-                               (nth 5 identity) (nth 4 identity))))
+                               (nth 5 identity))))
                (hit (and key (car niwa-coordination--ids-memo)
                          (equal key (car niwa-coordination--ids-memo))
                          (cdr niwa-coordination--ids-memo))))

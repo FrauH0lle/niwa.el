@@ -726,9 +726,17 @@
                  (lambda (&rest args) (cl-incf reads) (apply read args))))
         (let ((ids (niwa-coordination-reserved-ids workspace)))
           (should (member (plist-get request :recipient-id) ids))
-          (dotimes (_ 20) (niwa-coordination-reserved-ids workspace))
-          ;; An unchanged record is identified by its file, not read again.
-          (should (= 1 reads))
+          ;; Count only this listing's own reads: other code (mail callbacks)
+          ;; may read the record meanwhile.  Reading the file, which moves its
+          ;; access time, must not look like a change.
+          (setq reads 0)
+          (let ((file (niwa-coordination--file workspace)))
+            (dotimes (i 20)
+              ;; Move the access time for certain, whatever the mount policy.
+              (call-process "touch" nil nil nil "-a" "-d"
+                            (format "@%d" (+ 1000000000 i)) file)
+              (niwa-coordination-reserved-ids workspace)))
+          (should (= 0 reads))
           ;; Any rewrite, even to the same size, is noticed.
           (let* ((file (niwa-coordination--file workspace))
                  (text (with-temp-buffer (insert-file-contents file) (buffer-string))))
