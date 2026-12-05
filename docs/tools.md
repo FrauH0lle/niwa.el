@@ -1895,6 +1895,18 @@ root session and brings back one addressed report.  Open the chat with
 address); `M-x niwa-coordination-status` lists requests with buttons that open
 the same live chat and task roots.
 
+The slice-1 acceptance contract is:
+
+> Only the owner can open or steer workspace chat. Niwa sends a worker the
+> assignment and deliberately shared context, not a copy of that chat. However,
+> the worker’s existing tools may let it read saved workspace history. Anything
+> it can read may influence its answers.
+
+The owner-only rule is enforced in the lobby, but not for direct shares:
+`M-x niwa-collaboration-view` can still create a full-control link from workspace
+chat. A recipient of that link can open and steer the chat. The owner-only rule
+is not met on that path.
+
 **Who has it.**  Only the workspace chat and the tasks delegated to are offered
 the tool, and the handler refuses every other root, including a forged call
 from an ordinary session.  It is also unavailable while a view or full guest is
@@ -1962,21 +1974,16 @@ is inserted) is guest-driven even after the guest disconnects, so `start` and
 starts a turn without that attribution.  The only guest queue path found is
 `niwa-view-enqueue-external-follow-up`; no guest mid-turn steering path exists.
 A guest turn's indirect continuations (a wake or follow-up that turn queued)
-are not tested separately and rest on the same attribution.
+are not verified by the direct queued-prompt test.
 
-**Limits.**  The owner chat's and tasks' saved transcripts are ordinary
-workspace files, and the wire carries only the assignment.  A fixture
-(`niwa-coordination/saved-transcript-readable-by-task-tools-fixture`) saves a
-private marker in a chat turn and confirms that a task's tools can reach it:
-`.niwa/input-history.eld` and `.niwa/sessions/ID/session.meta.eld` hold it as
-text and are returned by the real Read tool and listed by Grep on the workspace
-root; the `.publications/generation-*/*.data` files hold it as binary, which Read
-refuses.  None of these paths is protected or outside the workspace boundary, so
-no permission check intervenes.  Bash was not exercised.  Separation is that of
-the wire, not of the disk; isolating a task's disk reads needs an explicit owner
-choice (a task-scoped read deny or sandbox profile, versus accepting the ambient
-reads), not a repo-wide protected path.  Tests drive the engines with fixtures,
-not live models.
+**Handoff and access.**  The workspace is not a confidentiality boundary
+between the owner and a worker.  Delegation grants no new read access, guest
+authority, credentials or permission to post.  Controlled gptel and ACP
+fixtures show that Niwa does not automatically include the owner's private
+marker in the handoff.  A separate synthetic fixture shows that ordinary
+workspace reads can recover a marker from saved input history and session
+metadata.  That is an accepted limitation, not an isolation test.  Delegate
+does not publish replies.
 
 ## Eval execution scope
 
