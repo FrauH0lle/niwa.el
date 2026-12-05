@@ -92,26 +92,69 @@ ROOM-ID defaults to \"room-A\"."
                    :type)))
   chat)
 
-(niwa-deftest niwa-coordination-sharing/a-collaborator-launches-from-the-menu-with-persisted-origin ()
+(defun niwa-coordination-sharing-test--hello (room peer name token)
+  "Admit PEER as NAME to ROOM through the real bearer matcher with TOKEN.
+TOKEN is the room's write token; return the guest it admits."
+  (niwa-collaboration--admit-hello
+   room peer (list :t "hello" :proto niwa-collaboration--protocol-version
+                   :name name :guestId (format "g-%s" peer)
+                   :writeToken (niwa-collaboration--base64url token))))
+
+(niwa-deftest niwa-coordination-sharing/a-collaborator-queues-disconnects-and-launches-with-persisted-origin ()
   (niwa-coordination-sharing-test--with-room
-    (niwa-coordination-sharing-test--guest-turn room chat 1)
-    ;; Disconnect: the guest leaves the room; the grant is the turn's, not the roster's.
-    (clrhash (plist-get room :guests))
-    (let* ((started (niwa-coordination-sharing-test--tool
-                     chat '(:action "start" :assignment "Test revision abc123."
-                            :model "co-test:co-other")))
-           (request (niwa-coordination--get workspace (plist-get started :request_id))))
-      (should (eq 'collaborator (plist-get (plist-get request :origin) :kind)))
-      (should (equal "Writer" (plist-get (plist-get request :origin) :name)))
-      (should (equal "room-A" (plist-get (plist-get request :origin) :room)))
-      ;; Persisted: the record on disk, read fresh, still names the collaborator.
-      (setq niwa-coordination--ids-memo nil)
-      (should (equal "Writer"
-                     (plist-get (plist-get (car (niwa-coordination-requests workspace))
-                                           :origin)
-                                :name)))
-      ;; The task it launched is on the owner's menu only.
-      (should (equal "co-test:co-other" (plist-get started :provider))))))
+    (let* ((token (make-string 16 ?w))
+           (session (buffer-local-value 'niwa--session chat))
+           (transport (symbol-function 'niwa-coordination-test--transport))
+           held)
+      (setq room (plist-put room :write-token token))
+      ;; The owner's turn is running: the transport holds its answer back.
+      (cl-letf (((symbol-function 'niwa-coordination-test--transport)
+                 (lambda (fsm)
+                   (if held
+                       (funcall transport fsm)
+                     (setq held fsm)
+                     (push (format "%S" (plist-get (gptel-fsm-info fsm) :data))
+                           niwa-coordination-test--payloads)
+                     nil))))
+      (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Owner is busy."))
+      (niwa-test--await 8 "The owner's turn never started" (= 1 (length payloads)))
+      ;; A full-link holder admitted by the real matcher queues behind it ...
+      (let ((guest (niwa-coordination-sharing-test--hello room 7 "Reviewer" token)))
+        (should (plist-get guest :writable))
+        (should-not (plist-get guest :owner)))
+      (niwa-collaboration--handle-prompt
+       room 7 (list :t "prompt" :text "Test this revision and report back."))
+      (niwa-test--await 5 "The prompt was never queued"
+        (niwa-session-pending-follow-ups session))
+      (should (= 1 (length payloads)))
+      ;; ... and disconnects through the relay's peer-left event.
+      (niwa-collaboration--on-control chat 'peer-left 7)
+      (should-not (gethash 7 (plist-get room :guests)))
+      ;; The owner's turn settles; the queued prompt then runs as the collaborator.
+      (push "Owner done." niwa-coordination-test--answers)
+      (funcall transport held)
+      (niwa-test--await 8 "The queued prompt never ran"
+        (cl-some (lambda (p) (string-match-p "Test this revision and report back" p))
+                 payloads))
+      (niwa-test--await 5 "The queued turn never became current"
+        (eq 'guest-prompt
+            (plist-get (niwa-coordination-sharing-test--turn-attribution chat) :type)))
+      (should (eq 'collaborator (niwa-coordination-turn-kind session)))
+      (should (eq 'ask (niwa-permission-mode-effective session chat)))
+      (let* ((started (niwa-coordination-sharing-test--tool
+                       chat '(:action "start" :assignment "Test revision abc123."
+                              :model "co-test:co-other")))
+             (request (niwa-coordination--get workspace (plist-get started :request_id))))
+        (should (eq 'collaborator (plist-get (plist-get request :origin) :kind)))
+        (should (equal "Reviewer" (plist-get (plist-get request :origin) :name)))
+        (should (equal "room-A" (plist-get (plist-get request :origin) :room)))
+        ;; Persisted: the record on disk, read fresh, still names the collaborator.
+        (setq niwa-coordination--ids-memo nil)
+        (should (equal "Reviewer"
+                       (plist-get (plist-get (car (niwa-coordination-requests workspace))
+                                             :origin)
+                                  :name)))
+        (should (equal "co-test:co-other" (plist-get started :provider))))))))
 
 (niwa-deftest niwa-coordination-sharing/a-collaborator-turn-runs-capped-with-a-full-auto-baseline ()
   (niwa-coordination-sharing-test--with-room
@@ -329,6 +372,31 @@ ROOM-ID defaults to \"room-A\"."
     (should (niwa-coordination-delegate-denial (buffer-local-value 'niwa--session chat)))
     (niwa-coordination-sharing-test--share chat "room-restarted")
     (should (niwa-coordination-delegate-denial (buffer-local-value 'niwa--session chat)))))
+
+(niwa-deftest niwa-coordination-sharing/a-view-guest-receives-the-earlier-chat-through-the-snapshot ()
+  (niwa-coordination-sharing-test--with-room
+    (push "Earlier answer." niwa-coordination-test--answers)
+    (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Earlier question."))
+    (niwa-test--await 8 "The earlier turn never settled"
+      (and (cl-some (lambda (p) (string-match-p "Earlier question" p)) payloads)
+           (not (buffer-local-value 'niwa--current-request chat))))
+    (setq room (plist-put room :write-token (make-string 16 ?w)))
+    (let ((guest (niwa-collaboration--admit-hello
+                  room 8 (list :t "hello" :proto niwa-collaboration--protocol-version
+                               :name "Watcher" :guestId "g-watch"))))
+      (should-not (plist-get guest :writable)))
+    (let (frames)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame) (push (cons peer frame) frames) t)))
+        (niwa-collaboration--send-snapshot room 8))
+      (let ((text (format "%S" frames)))
+        (should (string-match-p "Earlier question" text))
+        (should (string-match-p "Earlier answer" text))))
+    ;; Only the transcript is projected; a view peer's prompt starts nothing.
+    (let ((before (length payloads)))
+      (niwa-collaboration--handle-prompt room 8 (list :t "prompt" :text "Steer."))
+      (sleep-for 0.3)
+      (should (= before (length payloads))))))
 
 (provide 'test-niwa-coordination-sharing)
 ;;; test-niwa-coordination-sharing.el ends here
