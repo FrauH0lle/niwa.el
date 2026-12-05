@@ -15,6 +15,8 @@
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-transport)
 (require 'niwa-goal)
+(require 'niwa-tool-permission)
+(require 'niwa-agents)
 (require 'niwa-chat)
 (require 'niwa-permissions)
 (require 'niwa-permission-mode)
@@ -397,6 +399,135 @@ TOKEN is the room's write token; return the guest it admits."
       (niwa-collaboration--handle-prompt room 8 (list :t "prompt" :text "Steer."))
       (sleep-for 0.3)
       (should (= before (length payloads))))))
+
+(defun niwa-coordination-sharing-test--decide (chat args)
+  "Return the real permission pipeline's decision for Delegate ARGS in CHAT."
+  (niwa-tool-permission-decide-now "Delegate" args chat))
+
+(defmacro niwa-coordination-sharing-test--counting-cards (&rest body)
+  "Run BODY and return how many cards it raised."
+  (declare (indent 0) (debug t))
+  `(let ((cards 0))
+     (cl-letf (((symbol-function 'niwa--prompt-user-with-overlay)
+                (lambda (&rest _) (cl-incf cards) nil)))
+       ,@body)
+     cards))
+
+(niwa-deftest niwa-coordination-sharing/a-valid-full-link-launches-without-an-owner-card ()
+  (niwa-coordination-sharing-test--with-room
+    (let ((session (buffer-local-value 'niwa--session chat))
+          (args '(:action "start" :assignment "Test revision abc123."
+                  :model "co-test:co-other")))
+      ;; The owner's own call is exactly as before: Ask asks.
+      (should (eq 'ask (niwa-coordination-sharing-test--decide chat args)))
+      (niwa-coordination-sharing-test--guest-turn room chat 1)
+      (should (eq 'ask (niwa-permission-mode-effective session chat)))
+      (should (= 0 (niwa-coordination-sharing-test--counting-cards
+                     (should (eq 'allow (niwa-coordination-sharing-test--decide
+                                         chat args))))))
+      ;; Disconnect alone keeps the grant; the real handler then launches once.
+      (clrhash (plist-get room :guests))
+      (should (eq 'allow (niwa-coordination-sharing-test--decide chat args)))
+      (let ((started (niwa-coordination-sharing-test--tool chat args)))
+        (should (equal "co-test:co-other" (plist-get started :provider)))
+        (should (= 1 (length (niwa-coordination-requests workspace))))
+        (should (equal "Writer"
+                       (plist-get (plist-get (car (niwa-coordination-requests workspace))
+                                             :origin)
+                                  :name))))
+      ;; Everything else is unchanged: other Delegate calls, other tools, rules.
+      (should-not (eq 'allow (niwa-coordination-sharing-test--decide
+                              chat '(:action "start" :assignment "x" :task_session "t-1"))))
+      (should (eq 'deny (niwa-tool-permission-decide-now
+                         "Bash" '(:command "ls") chat)))
+      (let ((rules (niwa-session-permission-rules session)))
+        (setf (niwa-session-permission-rules session)
+              (cons '("Delegate" :action deny) rules))
+        (should (eq 'deny (niwa-coordination-sharing-test--decide chat args)))
+        (setf (niwa-session-permission-rules session) rules)))))
+
+(niwa-deftest niwa-coordination-sharing/preapproval-needs-the-menu-the-room-and-the-turn ()
+  (niwa-coordination-sharing-test--with-room
+    (let ((args '(:action "start" :assignment "Test." :model "co-test:co-other")))
+      (niwa-coordination-sharing-test--guest-turn room chat 1)
+      ;; Out of the owner's menu: refused, no card.
+      (should (eq 'deny (niwa-coordination-sharing-test--decide
+                         chat '(:action "start" :assignment "x"
+                                :model "co-test:co-secret"))))
+      ;; Plan mode keeps its refusal.
+      (let ((session (buffer-local-value 'niwa--session chat)))
+        (cl-letf (((symbol-function 'niwa-plan-read-only-p) (lambda (&rest _) t)))
+          (should-not (eq 'allow (niwa-coordination-sharing-test--decide chat args))))
+        ;; Revoked before dispatch: the permission decision stood, the handler refuses.
+        (should (eq 'allow (niwa-coordination-sharing-test--decide chat args)))
+        (niwa-collaboration-stop-session chat)
+        (should-not (eq 'allow (niwa-coordination-sharing-test--decide chat args)))
+        (should-error (niwa-coordination-sharing-test--tool chat args)
+                      :type 'user-error)
+        (should-not (niwa-coordination-requests workspace))
+        (should session)))))
+
+(niwa-deftest niwa-coordination-sharing/an-explicit-ask-rule-still-asks ()
+  (niwa-coordination-sharing-test--with-room
+    (let* ((session (buffer-local-value 'niwa--session chat))
+           (rules (niwa-session-permission-rules session))
+           (args '(:action "start" :assignment "Test." :model "co-test:co-other")))
+      (niwa-coordination-sharing-test--guest-turn room chat 1)
+      (should (eq 'allow (niwa-coordination-sharing-test--decide chat args)))
+      (setf (niwa-session-permission-rules session)
+            (cons '("Delegate" :action ask) rules))
+      (should (eq 'ask (niwa-coordination-sharing-test--decide chat args)))
+      (setf (niwa-session-permission-rules session) rules))))
+
+(defun niwa-coordination-sharing-test--decide-async (chat args)
+  "Return the async permission pipeline's decision for Delegate ARGS in CHAT."
+  (let (outcome)
+    (with-current-buffer chat
+      (let* ((session niwa--session)
+             (context (niwa-permission--invocation-context
+                       :tool-name "Delegate" :args args :session session
+                       :workspace (niwa-session-workspace session)
+                       :request (bound-and-true-p niwa--current-request)
+                       :invocation niwa--agent-invocation :buffer chat)))
+        (apply #'niwa-check-permission-async-with-metadata
+               "Delegate" (lambda (decision) (setq outcome decision))
+               (niwa-permission--checker-args context))))
+    (niwa-test--await 5 "The permission chain never answered" outcome)
+    (niwa-permission-decision-raw-outcome outcome)))
+
+(niwa-deftest niwa-coordination-sharing/a-bearer-launch-runs-the-whole-pipeline-without-a-card ()
+  (niwa-coordination-sharing-test--with-room
+    (let* ((token (make-string 16 ?w))
+           (session (buffer-local-value 'niwa--session chat))
+           (args '(:action "start" :assignment "Test revision abc123."
+                   :model "co-test:co-other"))
+           outcome started)
+      (setq room (plist-put room :write-token token))
+      (niwa-coordination-sharing-test--hello room 7 "Reviewer" token)
+      (niwa-collaboration--handle-prompt
+       room 7 (list :t "prompt" :text "Test this revision and report back."))
+      (niwa-test--await 8 "The collaborator's turn never ran"
+        (and (cl-some (lambda (p) (string-match-p "Test this revision" p)) payloads)
+             (eq 'guest-prompt
+                 (plist-get (niwa-coordination-sharing-test--turn-attribution chat)
+                            :type))))
+      (should (= 0 (hash-table-count (plist-get room :ui-requests))))
+      (should (= 0 (niwa-coordination-sharing-test--counting-cards
+                     (setq outcome (niwa-coordination-sharing-test--decide-async chat args))
+                     (when (eq outcome 'allow)
+                       (setq started (niwa-coordination-sharing-test--tool chat args))))))
+      (should (eq 'allow outcome))
+      (should (= 0 (hash-table-count (plist-get room :ui-requests))))
+      (should (= 1 (length (niwa-coordination-requests workspace))))
+      (should (equal "Reviewer"
+                     (plist-get (plist-get (car (niwa-coordination-requests workspace))
+                                           :origin)
+                                :name)))
+      ;; The worker received the one resolved assignment.
+      (niwa-test--await 8 "The worker never received the assignment"
+        (cl-some (lambda (p) (string-match-p "Test revision abc123" p)) payloads))
+      (should (eq 'ask (niwa-permission-mode-effective session chat)))
+      (should (plist-get started :task_session)))))
 
 (provide 'test-niwa-coordination-sharing)
 ;;; test-niwa-coordination-sharing.el ends here

@@ -82,6 +82,8 @@ own copying the passed structures."
             props)))
 
 (defvar niwa-coordination-capped-tools)
+(declare-function niwa-tool-delegate-collaborator-decision "niwa-tool-delegate"
+                  (args))
 (declare-function niwa-coordination-turn-capped-p "niwa-coordination" (session))
 
 (defun niwa-permission-decision-raw-outcome (decision)
@@ -716,13 +718,20 @@ mode, and native-resource tail."
      (t (let ((mode-result (niwa-permission-mode-decision
                             mode read-only-p native-edit-p
                             reviewed-edit-p)))
-          (if (and (eq mode-result 'allow)
-                   resource-decision
-                   (eq (niwa-permission-decision-raw-outcome
-                        resource-decision)
-                       'allow))
-              resource-decision
-            (niwa-permission--decision mode-result 'mode)))))))
+          (cond
+           ((and (eq mode-result 'allow)
+                 resource-decision
+                 (eq (niwa-permission-decision-raw-outcome
+                      resource-decision)
+                     'allow))
+            resource-decision)
+           ;; A collaborator's valid launch, where only the mode asks.
+           ((and (eq mode-result 'ask)
+                 (equal tool-name "Delegate")
+                 (fboundp 'niwa-tool-delegate-collaborator-decision)
+                 (niwa-tool-delegate-collaborator-decision
+                  (plist-get context :content))))
+           (t (niwa-permission--decision mode-result 'mode))))))))
 
 
 (defun niwa-permission-add-session-resource-grant

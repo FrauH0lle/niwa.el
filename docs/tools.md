@@ -1917,7 +1917,8 @@ a continuation of a collaborator's work; a guest merely being connected neither
 grants nor removes it.  It is also unavailable under Plan mode (visibility, the permission decision and the
 handler each refuse `start` and `report`), to child agents, and when the
 coordination record is unreadable.  It is not read-only: Ask and Edits show an
-approval card, full-auto allows it.  A new task always starts in the narrowest
+approval card, full-auto allows it, and a valid collaborator's `start` is the
+one call preapproved (see Collaborator turns).  A new task always starts in the narrowest
 mode, never inheriting full-auto, and a follow-up to a task is refused when the
 task's permission mode is wider than the requester's current one.  The task's
 `ask` mode is set on its session before any dispatch and saved, whatever the
@@ -1981,9 +1982,19 @@ tool is then refused for that turn, though the attribution stays.  Guest names
 are self-chosen labels, not identities.
 
 The turn runs capped: the request-scoped mode override narrows it to `ask`
-whatever the baseline (full-auto included) and never widens it, Ask and Edits
-still show the owner's approval card, and cards raised by such a turn are
-owner-only (a guest cannot approve its own launch or permission change).  The
+whatever the baseline (full-auto included) and never widens it.  A valid full
+link needs no owner card for `start`: where only the mode would ask, the shared
+permission chain (`niwa-check-permission--tail-decision`) asks
+`niwa-tool-delegate-collaborator-decision`, which allows a new task only while
+the turn is a live collaborator's (the admitting room still holds; a disconnect
+alone does not matter), no task is being steered, Plan mode is off and the launch
+resolves from the owner's menu; an out-of-menu launch is denied.  Explicit deny,
+ask and allow rules, Plan and one-shot policy decide first, so an owner's
+`Delegate` ask rule still asks, and the handler checks the grant again at
+dispatch, so a share stopped in between refuses the launch.  Any other call, the
+owner's own included, takes the ordinary path: Ask and Edits show the owner's
+approval card, and so do all other approvals, which only an owner link answers
+(a guest cannot approve any other launch or permission change).  The
 gate is the room's, not the producer's: in the workspace chat's room
 (`niwa-collaboration--audience-peer-p`) every permission, plan, patch and Ask
 card is shown to and answerable by an owner link only, whoever's turn raised it.
