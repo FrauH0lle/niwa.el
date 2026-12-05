@@ -151,14 +151,24 @@ absent, so the caller keeps its record."
   (when (assoc name (niwa--workspace-sessions workspace))
     (user-error "A session named %s already exists; rename it first" name)))
 
+(defun niwa-coordination-release-held (buffer)
+  "Let the owner chat or task BUFFER read mail held for it, and offer its turn.
+Called wherever the owner really opens a delegation root; a report sent while
+nobody had it open is only read from here on."
+  (let ((session (buffer-local-value 'niwa--session buffer)))
+    (when (niwa-agent-control-release-held-mail session)
+      (niwa-pending-inputs-offer-root-event session buffer))
+    buffer))
+
 (defun niwa-coordination-chat (workspace)
   "Return the data buffer of WORKSPACE's owner chat, creating it once.
 The chat is an ordinary saved root; a stored id that cannot be resumed is an
 error, never a reason to create another chat under the same address."
   (let ((id (plist-get (niwa-coordination--read workspace) :chat-id)))
     (if id
-        (or (niwa-coordination--session-buffer workspace id)
-            (user-error "Workspace chat session %s is unavailable" id))
+        (niwa-coordination-release-held
+         (or (niwa-coordination--session-buffer workspace id)
+             (user-error "Workspace chat session %s is unavailable" id)))
       (niwa-coordination--ensure-name-free workspace "Workspace chat")
       (let ((buffer (niwa--chat-buffer "Workspace chat" t workspace
                                        (niwa-workspace-root workspace))))
@@ -203,16 +213,21 @@ An unreadable record denies."
 (defconst niwa-coordination--mode-rank '(ask edits full-auto)
   "Permission modes, narrowest first.")
 
-(defun niwa-coordination--within-ceiling-p (requester-session target-session)
-  "Return non-nil when TARGET-SESSION is no more permissive than REQUESTER-SESSION.
-The requester's effective mode includes any narrower scope of the running
-request; the target's is its own session mode, never a silent full-auto."
+(defun niwa-coordination--requester-scope (session)
+  "Return SESSION's effective mode now, from its own data buffer.
+This includes the narrower scope of the turn running in that buffer, whichever
+buffer is current when the caller asks."
+  (niwa-permission-mode-effective session (niwa-session-root-buffer session)))
+
+(defun niwa-coordination--within-ceiling-p (requester-mode target-session)
+  "Return non-nil when TARGET-SESSION is no more permissive than REQUESTER-MODE.
+REQUESTER-MODE is the snapshot from `niwa-coordination--requester-scope', taken
+before any task buffer is entered; the target's is its own session mode, never
+a silent full-auto."
   (<= (or (cl-position (niwa-permission-mode-effective target-session)
                        niwa-coordination--mode-rank)
           0)
-      (or (cl-position (niwa-permission-mode-effective requester-session)
-                       niwa-coordination--mode-rank)
-          0)))
+      (or (cl-position requester-mode niwa-coordination--mode-rank) 0)))
 
 (defun niwa-coordination--request-id ()
   "Return a new request id."
@@ -240,19 +255,23 @@ model.  The owner's launch menu never listed that model, so an assignment
   "Commit TYPE mail TEXT from SENDER to session TARGET-ID's mailbox for request ID.
 DONE receives non-nil on a committed receipt, nil on a failed commit.  Return
 nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
-  (when-let* ((buffer (let ((niwa-coordination--sending
-                             (cons id niwa-coordination--sending)))
-                        (niwa-coordination--session-buffer workspace target-id)))
-              ((niwa-coordination--runs-as-launched-p type buffer)))
-    (niwa-agent-control-enqueue-session-mail
-     (buffer-local-value 'niwa--session buffer)
-     (list :type type :id (format "%s:%s" (downcase (symbol-name type)) id)
-           :sender sender :recipient "/root" :payload text
-           :timestamp (current-time)
-           :meta (list :request-id id
-                       :task-session (if (eq type 'REPORT) sender target-id)))
-     (lambda (success _error) (funcall done success)))
-    t))
+  (let* ((was-live (and (niwa-coordination--live-buffer target-id) t))
+         (buffer (let ((niwa-coordination--sending
+                        (cons id niwa-coordination--sending)))
+                   (niwa-coordination--session-buffer workspace target-id))))
+    (when (and buffer (niwa-coordination--runs-as-launched-p type buffer))
+      (niwa-agent-control-enqueue-session-mail
+       (buffer-local-value 'niwa--session buffer)
+       (list :type type :id (format "%s:%s" (downcase (symbol-name type)) id)
+             :sender sender :recipient "/root" :payload text
+             :timestamp (current-time)
+             ;; A report to a requester nobody has open waits, unread, until
+             ;; the owner opens the chat; it never starts an unattended turn.
+             :held (and (eq type 'REPORT) (not was-live))
+             :meta (list :request-id id
+                         :task-session (if (eq type 'REPORT) sender target-id)))
+       (lambda (success _error) (funcall done success)))
+      t)))
 
 (defun niwa-coordination--request (workspace session id task-id assignment launch)
   "Record request ID of WORKSPACE from SESSION to TASK-ID; commit its REQUEST mail.
@@ -303,11 +322,12 @@ same session, which keeps its own preset, model and permissions.  The
 assignment reaches the root as mail in its own mailbox.  Return the stored
 request record."
   (let* ((workspace (niwa-session-workspace session))
-         (id (niwa-coordination--request-id)))
+         (id (niwa-coordination--request-id))
+         (scope (niwa-coordination--requester-scope session)))
     (if task-id
         (let ((own (niwa-coordination--follow-up-target session task-id)))
           (unless (niwa-coordination--within-ceiling-p
-                   session (buffer-local-value 'niwa--session
+                   scope (buffer-local-value 'niwa--session
                                                (or (niwa-coordination--session-buffer
                                                     workspace task-id)
                                                    (user-error "Task %s is unavailable"
@@ -324,7 +344,10 @@ request record."
                                         workspace (niwa-workspace-root workspace)))
              (task-id (with-current-buffer buffer
                         (niwa-preset-apply (plist-get launch :preset) buffer)
-                        (unless (niwa-coordination--within-ceiling-p session niwa--session)
+                        ;; Narrowest mode, set and saved before any dispatch: the
+                        ;; global default or the requester never lifts it.
+                        (niwa-permission-mode-set-raw 'ask)
+                        (unless (niwa-coordination--within-ceiling-p scope niwa--session)
                           (let (kill-buffer-query-functions)
                             (when-let* ((view niwa--view-buffer)) (kill-buffer view))
                             (kill-buffer buffer))
@@ -360,10 +383,25 @@ leaves the report saved."
                    (if success
                        (niwa-coordination--set-status workspace id 'delivered
                                                       :drop '(:report))
-                     (niwa-coordination--set-status workspace id 'reported))))
+                     (niwa-coordination--set-status workspace id 'reported)
+                     (niwa-coordination--surface-unsent workspace id
+                                                        "the commit failed"))))
               (error (niwa-coordination--set-status workspace id 'reported)
-                     (signal (car err) (cdr err))))
-      (niwa-coordination--set-status workspace id 'reported))))
+                     (niwa-coordination--surface-unsent
+                      workspace id (error-message-string err))
+                     t))
+      (niwa-coordination--set-status workspace id 'reported)
+      (niwa-coordination--surface-unsent workspace id "the requester is unavailable"))))
+
+(defun niwa-coordination--surface-unsent (workspace id reason)
+  "Tell the owner of WORKSPACE that request ID's report is unsent: REASON.
+The report is saved, not delivered.
+Nothing retries on its own; reopening the requester or its replay does."
+  (niwa-diagnostic-warning
+   (niwa-diagnostic-scope workspace) 'niwa
+   (format "Report for request %s is saved, not delivered (%s); it is sent when the requester reopens"
+           id reason)
+   :warning))
 
 (defun niwa-coordination-report (session text)
   "Record SESSION's report TEXT for the request addressed to it, then deliver it.
@@ -446,6 +484,9 @@ address.  Only a delivered or failed request lets go: `unknown' stays open."
                                  (plist-get r :recipient-id)))
                        open "; "))))
 
+(defvar niwa-coordination--ids-memo nil
+  "The last record's identity and reserved ids: (KEY IDS), or nil.")
+
 (defun niwa-coordination-reserved-ids (workspace)
   "Return the session ids only an owner may list or open in WORKSPACE.
 That is the owner chat and the tasks it or another task delegated to; an
@@ -454,10 +495,24 @@ the record cannot be read: unknown is not absent."
   (if (not (niwa-workspace-p workspace))
       nil
     (condition-case nil
-        (let ((store (niwa-coordination--read workspace)))
-          (delq nil (cons (plist-get store :chat-id)
-                          (mapcar (lambda (r) (plist-get r :recipient-id))
-                                  (plist-get store :requests)))))
+        (let* ((file (niwa-coordination--file workspace))
+               (identity (file-attributes file 'integer))
+               ;; The record's own identity (file, inode, size, change time),
+               ;; checked on every call: a rewrite is never missed.
+               (key (and identity
+                         (list file (nth 10 identity) (nth 7 identity)
+                               (nth 5 identity) (nth 4 identity))))
+               (hit (and key (car niwa-coordination--ids-memo)
+                         (equal key (car niwa-coordination--ids-memo))
+                         (cdr niwa-coordination--ids-memo))))
+          (if hit
+              (car hit)
+            (let* ((store (niwa-coordination--read workspace))
+                   (ids (delq nil (cons (plist-get store :chat-id)
+                                        (mapcar (lambda (r) (plist-get r :recipient-id))
+                                                (plist-get store :requests))))))
+              (setq niwa-coordination--ids-memo (and key (cons key (list ids))))
+              ids)))
       (error :unknown))))
 
 (defun niwa-coordination-reserved-p (workspace session-id)
@@ -472,7 +527,9 @@ Return its data buffer."
   (unless (niwa-coordination-reserved-p workspace session-id)
     (user-error "Session %s is not part of a delegation" session-id))
   (if-let* ((buffer (niwa-coordination--session-buffer workspace session-id)))
-      (progn (niwa--display-chat-buffer buffer) buffer)
+      (progn (niwa-coordination-release-held buffer)
+             (niwa--display-chat-buffer buffer)
+             buffer)
     (user-error "Session %s is unavailable" session-id)))
 
 ;;;###autoload

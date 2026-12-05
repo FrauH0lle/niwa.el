@@ -1904,7 +1904,10 @@ handler each refuse `start` and `report`), to child agents, and when the
 coordination record is unreadable.  It is not read-only: Ask and Edits show an
 approval card, full-auto allows it.  A new task always starts in the narrowest
 mode, never inheriting full-auto, and a follow-up to a task is refused when the
-task's permission mode is wider than the requester's current one.
+task's permission mode is wider than the requester's current one.  The task's
+`ask` mode is set on its session before any dispatch and saved, whatever the
+global default is, and the requester's mode is the one in force in its own data
+buffer when it asks, including the narrower scope of the running turn.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the
@@ -1929,7 +1932,13 @@ request `reported` with its exact body.  After a crash, replay settles
 `launching` and `delivering` only on positive evidence (the mail still unread,
 or a receipt in the transcript); otherwise the request becomes `unknown`, keeps
 its exact body, and is never resent.  The body is dropped only with a confirmed
-receipt.  `unknown` has no owner dismiss action: it stays open, blocks `/clear`
+receipt.  A report to a requester nobody has open is queued without waking it,
+so no unattended model turn starts; opening the chat (`niwa-coordination-chat`,
+the status buttons or an owner lobby link) offers the turn, and the report is
+read once.  Resuming the chat by another route leaves the report unread until
+the next prompt.  If the commit fails, `report` answers with status `reported`
+(saved, not delivered), the owner gets one warning, and nothing retries by
+itself.  `unknown` has no owner dismiss action: it stays open, blocks `/clear`
 and needs inspection of the task session.  A task whose launch model
 disappeared is restored on the host fallback model; a follow-up to it fails
 rather than send the assignment there.
@@ -1952,6 +1961,8 @@ is inserted) is guest-driven even after the guest disconnects, so `start` and
 `report` stay refused and the tool is hidden for that turn.  An owner prompt
 starts a turn without that attribution.  The only guest queue path found is
 `niwa-view-enqueue-external-follow-up`; no guest mid-turn steering path exists.
+A guest turn's indirect continuations (a wake or follow-up that turn queued)
+are not tested separately and rest on the same attribution.
 
 **Limits.**  The owner chat's and tasks' saved transcripts are ordinary
 workspace files, and the wire carries only the assignment.  A fixture

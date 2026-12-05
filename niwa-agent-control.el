@@ -814,6 +814,7 @@ Recovery repairs neither mark records nor release waits."
              (let ((waking
                     (and (memq (plist-get record :type) '(MAIL REPORT REQUEST RESULT))
                          (not (equal (plist-get record :sender) recipient))
+                         (not (plist-get record :held))
                          (memq record (niwa-agent-control--mailbox-queue session recipient)))))
                (when waking (plist-put record :wake t))
                (niwa-agent-control--wake session recipient (or wake-reason 'mailbox))
@@ -1161,6 +1162,20 @@ RECORD's `:id' is its stable key and wakes an idle root.  ACKNOWLEDGE receives
 \(SUCCESS ERROR) after the commit or its rollback."
   (niwa-agent-control--enqueue-records session "/root" (list record) 'session-mail
                                        acknowledge))
+
+(defun niwa-agent-control-release-held-mail (session)
+  "Let SESSION's root read unread REPORT mail that nothing has woken it for.
+A producer queues such mail `:held' for a root nobody had open; a saved
+mailbox keeps only the unread record, so any REPORT without a wake counts.
+Mark them waking and return non-nil when any was released."
+  (let (released)
+    (dolist (record (niwa-agent-control--mailbox-queue session "/root"))
+      (when (and (eq (plist-get record :type) 'REPORT)
+                 (not (plist-get record :wake)))
+        (plist-put record :held nil)
+        (plist-put record :wake t)
+        (setq released t)))
+    released))
 
 (defun niwa-agent-control-mail-known-p (session id)
   "Return non-nil when SESSION's root mailbox or checkpoint still holds ID."

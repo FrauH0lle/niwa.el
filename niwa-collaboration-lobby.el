@@ -116,6 +116,8 @@
 (declare-function niwa-schedule-pending-snapshot "niwa-schedule" (workspace &optional session-id))
 (declare-function niwa-coordination-reserved-p "niwa-coordination" (workspace session-id))
 (autoload (quote niwa-coordination-reserved-p) "niwa-coordination")
+(declare-function niwa-coordination-release-held "niwa-coordination" (buffer))
+(autoload (quote niwa-coordination-release-held) "niwa-coordination")
 (declare-function niwa-coordination-reserved-ids "niwa-coordination" (workspace))
 (autoload (quote niwa-coordination-reserved-ids) "niwa-coordination")
 (declare-function niwa-schedule-timing-label "niwa-schedule" (timing))
@@ -648,6 +650,10 @@ already; PEER receives the room at its own tier."
         (condition-case err
             (let* ((buffer (niwa-collaboration-lobby--session-buffer
                             lobby id))
+                   (_ (when (and (plist-get guest :owner)
+                                 (niwa-coordination-reserved-p
+                                  (plist-get lobby :workspace) id))
+                        (niwa-coordination-release-held buffer)))
                    (room (niwa-collaboration--start
                           (buffer-local-value 'niwa--session buffer)
                           buffer)))
