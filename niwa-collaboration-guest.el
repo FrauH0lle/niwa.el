@@ -524,27 +524,36 @@ output to the answering guest.")
              (plist-get room :guests))
     (nreverse peers)))
 
+(declare-function niwa-coordination-room-owner-only-p "niwa-coordination"
+                  (room))
+
+(defun niwa-collaboration--effective-audience (room audience)
+  "Return the AUDIENCE ROOM enforces: `owner' in a delegation root's room."
+  (or audience
+      (and (fboundp 'niwa-coordination-room-owner-only-p)
+           (niwa-coordination-room-owner-only-p room)
+           'owner)))
+
 (defun niwa-collaboration--audience-peer-p (room peer audience)
   "Return non-nil when PEER in ROOM belongs to AUDIENCE.
 
 AUDIENCE narrows an interaction below the writable default.  `owner'
 restricts it to owner-link guests.  A nil AUDIENCE is every writable
-guest, the ordinary case."
-  (let ((guest (niwa-collaboration--guest room peer)))
-    (and guest
-         (pcase audience
-           ('nil t)
-           ('owner (plist-get guest :owner))
-           (_ nil)))))
+guest, the ordinary case, except in a delegation root's room: there every
+card is the owner link's alone, whichever producer raised it."
+  (pcase (niwa-collaboration--effective-audience room audience)
+    ('nil t)
+    ('owner (plist-get (niwa-collaboration--guest room peer) :owner))
+    (_ nil)))
 
 (defun niwa-collaboration--audience-peers-for (room audience)
   "Return ROOM's writable peers that belong to AUDIENCE."
-  (if (null audience)
-      (niwa-collaboration--writable-peers room)
-    (seq-filter (lambda (peer)
-                  (niwa-collaboration--audience-peer-p
-                   room peer audience))
-                (niwa-collaboration--writable-peers room))))
+  (let ((audience (niwa-collaboration--effective-audience room audience)))
+    (if (null audience)
+        (niwa-collaboration--writable-peers room)
+      (seq-filter (lambda (peer)
+                    (niwa-collaboration--audience-peer-p room peer audience))
+                  (niwa-collaboration--writable-peers room)))))
 
 (defun niwa-collaboration--audience-peers (room overlay)
   "Return ROOM's peers that may see OVERLAY's interaction."
@@ -677,9 +686,7 @@ must not collect a decision it may not see by reconnecting."
       (let* ((overlay (gethash request-id requests))
              (audience (plist-get (overlay-get overlay 'niwa--remote)
                                   :audience)))
-        (when (or (null audience)
-                  (niwa-collaboration--audience-peer-p
-                   room peer audience))
+        (when (niwa-collaboration--audience-peer-p room peer audience)
           (niwa-collaboration--send-guarded
            room peer
            (niwa-collaboration--ui-request-frame request-id overlay)))))))

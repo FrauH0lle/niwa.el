@@ -63,6 +63,7 @@
                   (session id))
 ;; `niwa-pending-inputs'
 (defvar niwa-view--turn-guest-attribution)
+(defvar niwa-view--pending-guest-attribution)
 ;; `niwa-permission-mode'
 (declare-function niwa-permission-mode-effective "niwa-permission-mode"
                   (&optional session data-buffer surface-buffer request invocation))
@@ -217,7 +218,10 @@ mail that woke them says otherwise.  A roster is never consulted."
   (let ((buffer (niwa-session-root-buffer session)))
     (niwa-coordination--attribution-kind
      buffer (and (buffer-live-p buffer)
-                 (buffer-local-value 'niwa-view--turn-guest-attribution buffer)))))
+                 (or (buffer-local-value 'niwa-view--pending-guest-attribution
+                                         buffer)
+                     (buffer-local-value 'niwa-view--turn-guest-attribution
+                                         buffer))))))
 
 (defun niwa-coordination-turn-capped-p (session)
   "Return non-nil when SESSION's running turn is a delegation root's capped one.
@@ -226,6 +230,32 @@ are never capped here."
   (and (niwa-coordination-reserved-p (niwa-session-workspace session)
                                      (niwa-session-session-id session))
        (not (eq 'owner (niwa-coordination-turn-kind session)))))
+
+(defvar niwa-turn-settled-functions)
+(declare-function niwa-current-turn "niwa-turn" (session))
+
+(defvar-local niwa-coordination--capped-settled-turn nil
+  "Reserved turn number of the last capped turn that settled in this buffer.")
+
+(defun niwa-coordination--note-settled-turn (_outcome)
+  "Remember the settling turn when it was capped.
+Runs from `niwa-turn-settled-functions' ahead of the hooks that consume the
+turn's attribution."
+  (when-let* ((session (bound-and-true-p niwa--session))
+              ((niwa-coordination-turn-capped-p session)))
+    (setq niwa-coordination--capped-settled-turn
+          (niwa-current-turn session))))
+
+(defun niwa-coordination-goal-continuation-blocked-p (session)
+  "Return non-nil when SESSION's Goal may not continue on its own now.
+The last turn to settle was a collaborator's: its text is in context, so
+only a later turn of the owner's resumes the Goal.  No state outlives that
+next turn."
+  (when-let* ((buffer (niwa-session-root-buffer session))
+              ((buffer-live-p buffer))
+              (turn (buffer-local-value 'niwa-coordination--capped-settled-turn
+                                        buffer)))
+    (<= (or (niwa-session-turn-count session) 0) turn)))
 
 (defun niwa-coordination--origin (session)
   "Return the origin record for a request SESSION makes now."
@@ -319,8 +349,26 @@ Capped when collaborator mail waits."
                                        (buffer-local-value 'niwa--session data)))))))
     (and (niwa-coordination-turn-capped-p session) 'owner)))
 
-(defconst niwa-coordination-capped-tools '("Schedule" "CreateGoal" "Monitor" "Agent")
-  "Tools a capped turn may not use: each would start unattended re-entry.")
+(defconst niwa-coordination-capped-tools
+  '("Schedule" "CreateGoal" "Monitor" "Agent" "Bash" "Eval" "WriteStdin")
+  "Tools a capped turn may not use.
+Each can start unattended re-entry: a schedule, a goal, a monitor, a background
+agent, or a yielded execution whose completion wakes the chat as the owner.")
+
+(defun niwa-coordination-room-owner-only-p (room)
+  "Return non-nil when every card in ROOM is the owner link's alone.
+The workspace chat and its tasks are reserved: a full guest there answers no
+permission, plan or patch card, whoever's turn raised it."
+  (when-let* ((session (plist-get room :session)))
+    (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                  (niwa-session-session-id session))))
+
+(defun niwa-coordination-goal-denial (session)
+  "Return why SESSION's running turn may not change a Goal, or nil."
+  (when (and (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                           (niwa-session-session-id session))
+             (not (eq 'owner (niwa-coordination-turn-kind session))))
+    "A collaborator's turn cannot change a Goal"))
 
 (defun niwa-coordination--requester-scope (session)
   "Return SESSION's effective mode now, from its own data buffer.
@@ -702,6 +750,7 @@ file-existence check."
     (niwa-coordination-replay niwa--session)))
 
 (add-hook 'niwa-session-start-hook #'niwa-coordination--on-session-start)
+(add-hook 'niwa-turn-settled-functions #'niwa-coordination--note-settled-turn -90)
 
 (provide 'niwa-coordination)
 ;;; niwa-coordination.el ends here

@@ -1983,12 +1983,24 @@ are self-chosen labels, not identities.
 The turn runs capped: the request-scoped mode override narrows it to `ask`
 whatever the baseline (full-auto included) and never widens it, Ask and Edits
 still show the owner's approval card, and cards raised by such a turn are
-owner-only (a guest cannot approve its own launch or permission change).
-`Schedule`, `CreateGoal`, `Monitor` and `Agent` are denied for the capped turn so
-it creates no unattended re-entry.  A wake carrying a collaborator's report mail
-is capped the same way and may not launch or steer.  Known limit: a goal
-continuation already running after a collaborator turn re-enters as an owner
-turn without a persisted taint; none is kept, by design.
+owner-only (a guest cannot approve its own launch or permission change).  The
+gate is the room's, not the producer's: in the workspace chat's room
+(`niwa-collaboration--audience-peer-p`) every permission, plan, patch and Ask
+card is shown to and answerable by an owner link only, whoever's turn raised it.
+`Schedule`, `CreateGoal`, `Monitor`, `Agent`, `Bash`, `Eval` and `WriteStdin` are
+denied for the capped turn so it creates no unattended re-entry (a yielded
+execution's completion would wake the chat as the owner); a collaborator's turn
+also cannot start or change a Goal, including by `/goal`.  The chat coordinates;
+a launched task does the running.  A wake carrying a collaborator's report mail
+is capped the same way and may not launch or steer.  An active Goal does not
+continue by itself after a capped turn settles (`niwa-goal-continue-if-idle`
+answers `collaborator`): its next automatic turn would run as the owner on the
+collaborator's text.  The Goal stays active, and the owner's next turn resumes it;
+no state outlives that turn.
+
+Rooms do not survive a restart and each start draws a new room id, so after a
+restart (or a stop and restart of sharing) a persisted collaborator turn finds no
+matching room and holds no grant; the attribution stays in the transcript.
 
 **Handoff and access.**  The workspace is not a confidentiality boundary
 between the owner and a worker.  Delegation grants no new read access, guest

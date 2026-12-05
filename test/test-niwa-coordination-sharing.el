@@ -12,6 +12,9 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-share)
+(require 'niwa-collaboration-lobby)
+(require 'niwa-collaboration-transport)
+(require 'niwa-goal)
 (require 'niwa-chat)
 (require 'niwa-permissions)
 (require 'niwa-permission-mode)
@@ -30,7 +33,8 @@ ROOM-ID defaults to \"room-A\"."
   (let ((guests (make-hash-table :test #'eql))
         (room (list :room-id (or room-id "room-A") :data-buffer chat
                     :session (buffer-local-value 'niwa--session chat)
-                    :transport 'transport)))
+                    :transport 'transport
+                    :ui-requests (make-hash-table :test #'eql))))
     (puthash 1 (list :name "Viewer" :ready t :guest-id "g-view") guests)
     (puthash 2 (list :name "Writer" :writable t :ready t :guest-id "g-full") guests)
     (puthash 3 (list :name "Owner" :writable t :owner t :ready t :guest-id "g-owner")
@@ -219,6 +223,112 @@ ROOM-ID defaults to \"room-A\"."
       (dolist (which '(view full))
         (should (string-match-p "as a collaborator"
                                 (niwa-collaboration--share-content room which)))))))
+
+(niwa-deftest niwa-coordination-sharing/a-capped-turn-does-not-continue-the-goal ()
+  (niwa-coordination-sharing-test--with-room
+    (let ((session (buffer-local-value 'niwa--session chat)))
+      (setf (niwa-session-goal session) (niwa-goal--create :id "g" :status 'active))
+      (push "Done." niwa-coordination-test--answers)
+      (niwa-coordination-sharing-test--guest-turn room chat 1)
+      (niwa-test--await 8 "The guest's turn never settled"
+        (not (buffer-local-value 'niwa--current-request chat)))
+      (let ((before (length payloads)))
+        ;; The owner's goal would otherwise run as the owner on the guest's text.
+        (should (eq 'collaborator (niwa-goal-continue-if-idle session chat)))
+        (sleep-for 0.3)
+        (should (= before (length payloads)))
+        (should (eq 'active (niwa-goal-status (niwa-session-goal session)))))
+      ;; The owner's next turn resumes the goal: nothing persists past it.
+      (push "Ok." niwa-coordination-test--answers)
+      (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Carry on."))
+      (niwa-test--await 8 "The owner's turn never settled"
+        (and (not (buffer-local-value 'niwa--current-request chat))
+             (cl-some (lambda (p) (string-match-p "Carry on" p)) payloads)))
+      (should-not (niwa-coordination-goal-continuation-blocked-p session))
+      (should-not (niwa-coordination-card-audience chat)))))
+
+(niwa-deftest niwa-coordination-sharing/an-ordinary-goal-continues-as-before ()
+  (niwa-coordination-test--with-workspace
+    (let* ((buffer (niwa--chat-buffer "Ordinary" t workspace
+                                      (niwa-workspace-root workspace)))
+           (session (buffer-local-value 'niwa--session buffer)))
+      (should-not (niwa-coordination-goal-continuation-blocked-p session))
+      (should-not (eq 'collaborator
+                      (niwa-goal-continue-if-idle session buffer))))))
+
+(niwa-deftest niwa-coordination-sharing/a-chat-link-cannot-open-a-worker ()
+  (niwa-coordination-sharing-test--with-room
+    (let* ((session (buffer-local-value 'niwa--session chat))
+           (earlier (niwa-coordination-test--delegate session "Owner's task."))
+           (task-id (plist-get earlier :recipient-id))
+           (lobby (list :transport 'transport :guests (plist-get room :guests)
+                        :workspace workspace))
+           sent started)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame) (push (cons peer frame) sent) t))
+                ((symbol-function 'niwa-collaboration--start)
+                 (lambda (&rest args) (setq started args) room)))
+        ;; A full guest guessing the task's or the chat's id gets nothing.
+        (dolist (id (list task-id (niwa-session-session-id session)))
+          (setq sent nil)
+          (niwa-collaboration-lobby--handle-open lobby 2 (list :reqId 5 :id id))
+          (should (equal "Session could not be opened"
+                         (plist-get (cdar sent) :message)))
+          (should-not started))
+        ;; An open frame sent inside the chat's own room is no navigation.
+        (setq sent nil)
+        (niwa-collaboration--dispatch-frame
+         room 2 (list :t "open-session" :reqId 6 :id task-id))
+        (should-not started)
+        (should-not (plist-get (cdar sent) :link))))))
+
+(niwa-deftest niwa-coordination-sharing/a-full-guest-answers-no-card-in-the-reserved-chat ()
+  (niwa-coordination-sharing-test--with-room
+    ;; A producer that names no audience, like the real permission, plan and patch
+    ;; cards: the room's policy, not the producer, keeps it the owner's.
+    (let* ((settled nil) sent
+           (overlay (with-current-buffer chat
+                      (let ((o (make-overlay (point-min) (point-min))))
+                        (overlay-put o 'niwa--remote
+                                     (list :body "Allow Bash?"
+                                           :options (list (cons (lambda () (setq settled 'approved))
+                                                                "Allow"))))
+                        o))))
+      (puthash 41 overlay (plist-get room :ui-requests))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame) (push (cons peer frame) sent) t))
+                ((symbol-function 'niwa-collaboration--send-guarded)
+                 (lambda (_room peer frame) (push (cons peer frame) sent) t)))
+        (niwa-collaboration--send-ui-requests room 2)
+        (should-not (cl-some (lambda (e) (equal "ui-request" (plist-get (cdr e) :t))) sent))
+        (niwa-collaboration--handle-ui-response room 2 (list :reqId 41 :option 0))
+        (should-not settled)
+        (niwa-collaboration--send-ui-requests room 3)
+        (should (cl-some (lambda (e) (equal "ui-request" (plist-get (cdr e) :t))) sent))
+        (niwa-collaboration--handle-ui-response room 3 (list :reqId 41 :option 0))
+        (should (eq 'approved settled))))))
+
+(niwa-deftest niwa-coordination-sharing/a-collaborator-turn-cannot-change-a-goal-or-run-yielding-tools ()
+  (niwa-coordination-sharing-test--with-room
+    (let ((session (buffer-local-value 'niwa--session chat)))
+      (niwa-coordination-sharing-test--guest-turn room chat 1)
+      (should (member "Bash" niwa-coordination-capped-tools))
+      (with-current-buffer chat
+        (should-error (niwa-goal-start "Ship it") :type 'user-error))
+      (should-not (niwa-session-goal session))
+      (should (niwa-coordination-goal-denial session)))))
+
+(niwa-deftest niwa-coordination-sharing/stopping-the-share-revokes-through-the-real-handler ()
+  (niwa-coordination-sharing-test--with-room
+    (niwa-coordination-sharing-test--guest-turn room chat 1)
+    (should-not (niwa-coordination-delegate-denial
+                 (buffer-local-value 'niwa--session chat)))
+    (niwa-collaboration-stop-session chat)
+    (should-not (niwa-collaboration--room-for-buffer chat))
+    ;; No room at all (stopped, or after a restart): the persisted attribution holds no grant.
+    (should (niwa-coordination-delegate-denial (buffer-local-value 'niwa--session chat)))
+    (niwa-coordination-sharing-test--share chat "room-restarted")
+    (should (niwa-coordination-delegate-denial (buffer-local-value 'niwa--session chat)))))
 
 (provide 'test-niwa-coordination-sharing)
 ;;; test-niwa-coordination-sharing.el ends here
