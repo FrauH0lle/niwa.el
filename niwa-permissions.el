@@ -81,6 +81,9 @@ own copying the passed structures."
                   :via via)
             props)))
 
+(defvar niwa-coordination-capped-tools)
+(declare-function niwa-coordination-turn-capped-p "niwa-coordination" (session))
+
 (defun niwa-permission-decision-raw-outcome (decision)
   "Return the pipeline outcome represented by DECISION."
   (if (and (consp decision) (keywordp (car decision))
@@ -423,6 +426,11 @@ session-owned work descendants; workspace-owned shared files are excluded."
              (deny-bucket
               (niwa-permission--decision
                'deny 'deny-rule :bucket deny-bucket))
+             ((and session
+                   (fboundp 'niwa-coordination-turn-capped-p)
+                   (member tool-name niwa-coordination-capped-tools)
+                   (niwa-coordination-turn-capped-p session))
+              (niwa-permission--decision 'deny 'collaborator-turn))
              ((and (niwa-plan-read-only-p session)
                    (or (and (equal tool-name "ApplyPatch")
                             (not patch-session-only-p))

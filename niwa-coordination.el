@@ -66,6 +66,9 @@
 ;; `niwa-permission-mode'
 (declare-function niwa-permission-mode-effective "niwa-permission-mode"
                   (&optional session data-buffer surface-buffer request invocation))
+(defconst niwa-coordination--mode-rank '(ask edits full-auto)
+  "Permission modes, narrowest first.")
+
 (declare-function niwa-collaboration--room-for-buffer "niwa-collaboration"
                   (data-buffer))
 ;; `niwa-transcript'
@@ -181,37 +184,143 @@ error, never a reason to create another chat under the same address."
                       (niwa-session-session-id niwa--session))))
         buffer))))
 
+(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration"
+                  (data-buffer))
+
+(defun niwa-coordination--attribution-kind (buffer attribution)
+  "Return who ATTRIBUTION says wrote a turn of BUFFER's session.
+The result is `owner', `collaborator' (a full link's prompt, while the room that
+admitted it is still live), `invalid' (a guest prompt whose link or room no
+longer holds, or that carries no verified tier) or `continuation' (a wake that
+carries a collaborator's request or report).  Absence of a guest is not proof of
+an owner, but generated turns carry no guest; they are the owner's unless the
+mail that woke them says otherwise.  A roster is never consulted."
+  (pcase (plist-get attribution :type)
+    ('guest-prompt
+     (pcase (plist-get attribution :role)
+       ('owner 'owner)
+       ('full
+        (let ((room (and (buffer-live-p buffer)
+                         (fboundp 'niwa-collaboration--room-for-buffer)
+                         (niwa-collaboration--room-for-buffer buffer))))
+          (if (and room (stringp (plist-get attribution :room))
+                   (equal (plist-get attribution :room) (plist-get room :room-id)))
+              'collaborator
+            'invalid)))
+       (_ 'invalid)))
+    ('nil 'owner)
+    ('background-event (if (plist-get attribution :capped) 'continuation 'owner))
+    (_ 'invalid)))
+
+(defun niwa-coordination-turn-kind (session)
+  "Return `niwa-coordination--attribution-kind' for SESSION's running turn."
+  (let ((buffer (niwa-session-root-buffer session)))
+    (niwa-coordination--attribution-kind
+     buffer (and (buffer-live-p buffer)
+                 (buffer-local-value 'niwa-view--turn-guest-attribution buffer)))))
+
+(defun niwa-coordination-turn-capped-p (session)
+  "Return non-nil when SESSION's running turn is a delegation root's capped one.
+Only the workspace chat and its tasks are reserved; an ordinary session's turns
+are never capped here."
+  (and (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                     (niwa-session-session-id session))
+       (not (eq 'owner (niwa-coordination-turn-kind session)))))
+
+(defun niwa-coordination--origin (session)
+  "Return the origin record for a request SESSION makes now."
+  (let ((kind (niwa-coordination-turn-kind session))
+        (attribution (when-let* ((buffer (niwa-session-root-buffer session))
+                                 ((buffer-live-p buffer)))
+                       (buffer-local-value 'niwa-view--turn-guest-attribution
+                                           buffer))))
+    (cond
+     ((eq kind 'collaborator)
+      (list :kind 'collaborator :name (plist-get attribution :name)
+            :room (plist-get attribution :room)))
+     ;; A task launched for a collaborator passes that origin on.
+     ((cl-some (lambda (r)
+                 (and (equal (niwa-session-session-id session) (plist-get r :recipient-id))
+                      (eq 'collaborator (plist-get (plist-get r :origin) :kind))
+                      (plist-get r :origin)))
+               (niwa-coordination-requests (niwa-session-workspace session))))
+     (t (list :kind 'owner)))))
+
 (defun niwa-coordination-delegate-denial (session)
   "Return why SESSION may not delegate, or nil when it may.
 Only the workspace chat and the tasks it delegated to are authorised; an
-ordinary root never is.  A session that a viewer or full guest is admitted to
-is driven by that guest, not the owner, so it is denied while one is present.
+ordinary root never is.  The running turn's own provenance decides, never who
+happens to be connected: a full guest's prompt may launch as a collaborator
+\(`niwa-coordination--origin'), a revoked one or a continuation of one may not.
 An unreadable record denies."
-  (let ((ids (niwa-coordination-reserved-ids (niwa-session-workspace session)))
-        (buffer (niwa-session-root-buffer session)))
+  (let ((ids (niwa-coordination-reserved-ids (niwa-session-workspace session))))
     (cond
      ((eq ids :unknown) "The workspace coordination record is unreadable")
      ((not (member (niwa-session-session-id session) ids))
       "Delegate is only for the workspace chat and its tasks")
-     ;; The running turn's own provenance, set where its prompt was inserted and
-     ;; cleared when it settles: a guest who queued the instruction and left
-     ;; still wrote this turn.
-     ((and (buffer-live-p buffer)
-           (eq 'guest-prompt
-               (plist-get (buffer-local-value 'niwa-view--turn-guest-attribution
-                                              buffer)
-                          :type)))
-      "This turn was written by a guest")
-     ((and (buffer-live-p buffer)
-           (fboundp 'niwa-collaboration--room-for-buffer)
-           (when-let* ((room (niwa-collaboration--room-for-buffer buffer))
-                       (guests (plist-get room :guests)))
-             (cl-loop for guest being the hash-values of guests
-                      thereis (not (plist-get guest :owner)))))
-      "A guest is driving this session"))))
+     ((eq 'invalid (niwa-coordination-turn-kind session))
+      "This turn was written through a link that no longer holds")
+     ((eq 'continuation (niwa-coordination-turn-kind session))
+      "This turn continues a collaborator's work"))))
 
-(defconst niwa-coordination--mode-rank '(ask edits full-auto)
-  "Permission modes, narrowest first.")
+(defun niwa-coordination-share-warning (target)
+  "Return the forwarding warning for sharing TARGET, or nil.
+TARGET is a data buffer or a session.
+Only the workspace chat has one: its links also carry the delegation
+menu.  Ordinary sessions share exactly as before."
+  (when-let* ((session (if (bufferp target)
+                           (and (buffer-live-p target)
+                                (buffer-local-value 'niwa--session target))
+                         target))
+              (workspace (niwa-session-workspace session))
+              (store (ignore-errors (niwa-coordination--read workspace)))
+              ((equal (plist-get store :chat-id)
+                      (niwa-session-session-id session))))
+    (concat "This is the workspace chat.  Anyone holding its link sees its "
+            "earlier discussion and future task reports.  A full link can "
+            "also queue prompts and start tasks from the approved menu as a "
+            "collaborator, within a narrowed permission mode and without "
+            "changing policy.  Forwarding a link gives its holder the same "
+            "access until you stop or restart sharing.")))
+
+(defun niwa-coordination-cap-turn (data-buffer attribution)
+  "Narrow DATA-BUFFER's next request unless ATTRIBUTION is an owner's.
+A collaborator's prompt, or a wake carrying a collaborator's mail, runs in the
+narrowest mode (`ask') whatever the session's baseline: the existing request
+override, so it never widens anything."
+  (when-let* (((buffer-live-p data-buffer))
+              (session (buffer-local-value 'niwa--session data-buffer))
+              ((niwa-coordination-reserved-p (niwa-session-workspace session)
+                                             (niwa-session-session-id session)))
+              ((not (eq 'owner (niwa-coordination--attribution-kind
+                                data-buffer attribution))))
+              ((> (or (cl-position (niwa-permission-mode-effective session data-buffer)
+                                   niwa-coordination--mode-rank)
+                      0)
+                  0)))
+    (with-current-buffer data-buffer
+      (setq niwa--pending-permission-mode 'ask))))
+
+(defun niwa-coordination-event-attribution (session)
+  "Return attribution keys for a wake of SESSION.
+Capped when collaborator mail waits."
+  (when (cl-some (lambda (record)
+                   (eq 'collaborator
+                       (plist-get (plist-get (plist-get record :meta) :origin) :kind)))
+                 (niwa-agent-control-context-mailbox session))
+    (list :capped t)))
+
+(defun niwa-coordination-card-audience (buffer)
+  "Return `owner' for a card raised in BUFFER by a non-owner turn, else nil."
+  (when-let* ((session (and (buffer-live-p buffer)
+                            (or (buffer-local-value 'niwa--session buffer)
+                                (when-let* ((data (buffer-local-value 'niwa--data-buffer buffer)))
+                                  (and (buffer-live-p data)
+                                       (buffer-local-value 'niwa--session data)))))))
+    (and (niwa-coordination-turn-capped-p session) 'owner)))
+
+(defconst niwa-coordination-capped-tools '("Schedule" "CreateGoal" "Monitor" "Agent")
+  "Tools a capped turn may not use: each would start unattended re-entry.")
 
 (defun niwa-coordination--requester-scope (session)
   "Return SESSION's effective mode now, from its own data buffer.
@@ -269,18 +378,21 @@ nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
              ;; the owner opens the chat; it never starts an unattended turn.
              :held (and (eq type 'REPORT) (not was-live))
              :meta (list :request-id id
+                         :origin (plist-get (niwa-coordination--get workspace id) :origin)
                          :task-session (if (eq type 'REPORT) sender target-id)))
        (lambda (success _error) (funcall done success)))
       t)))
 
-(defun niwa-coordination--request (workspace session id task-id assignment launch)
+(defun niwa-coordination--request (workspace session id task-id assignment launch
+                                             &optional origin)
   "Record request ID of WORKSPACE from SESSION to TASK-ID; commit its REQUEST mail.
 ASSIGNMENT is the mail body and LAUNCH the resolved launch kept for display.
 The commit acknowledges later; until then the request is `launching'."
   (niwa-coordination--update
    workspace id
    (lambda (_) (list :id id :requester-id (niwa-session-session-id session)
-                     :recipient-id task-id :launch launch :status 'launching)))
+                     :recipient-id task-id :launch launch :status 'launching
+                     :origin (or origin (list :kind 'owner)))))
   (unless (niwa-coordination--send
            workspace id 'REQUEST (niwa-session-session-id session) task-id
            (concat assignment
@@ -323,9 +435,13 @@ assignment reaches the root as mail in its own mailbox.  Return the stored
 request record."
   (let* ((workspace (niwa-session-workspace session))
          (id (niwa-coordination--request-id))
-         (scope (niwa-coordination--requester-scope session)))
+         (scope (niwa-coordination--requester-scope session))
+         (origin (niwa-coordination--origin session)))
     (if task-id
-        (let ((own (niwa-coordination--follow-up-target session task-id)))
+        (let ((own (progn
+                     (when (eq 'collaborator (plist-get origin :kind))
+                       (user-error "A collaborator can start new tasks, not steer existing ones"))
+                     (niwa-coordination--follow-up-target session task-id))))
           (unless (niwa-coordination--within-ceiling-p
                    scope (buffer-local-value 'niwa--session
                                                (or (niwa-coordination--session-buffer
@@ -338,7 +454,7 @@ request record."
                                              by #'cddr collect value))
             (user-error "A follow-up keeps the task's own setup"))
           (niwa-coordination--request workspace session id task-id assignment
-                                      (plist-get own :launch)))
+                                      (plist-get own :launch) origin))
       (let* ((launch (niwa-launch-resolve launch-request))
              (buffer (niwa--chat-buffer (format "Task %s" (substring id 2 8)) t
                                         workspace (niwa-workspace-root workspace)))
@@ -361,7 +477,7 @@ request record."
                         (niwa-session-artifacts-save niwa--session buffer nil t)
                         (niwa-session-session-id niwa--session))))
         (niwa-coordination--request workspace session id task-id assignment
-                                    launch)))))
+                                    launch origin)))))
 
 (defun niwa-coordination--deliver (workspace id)
   "Commit request ID's saved report in WORKSPACE to its requester's mailbox.

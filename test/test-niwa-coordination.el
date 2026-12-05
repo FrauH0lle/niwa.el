@@ -602,18 +602,14 @@
                        plain '(:action "report" :text "x"))
                       :type 'user-error)
         (should (= 3 (length (niwa--workspace-sessions workspace))))
-        ;; A viewer or full guest admitted to a chat drives it as the guest:
-        ;; the tool disappears for that session while one is present.
+        ;; A roster is never provenance, either way: a guest admitted to the room
+        ;; neither grants nor takes away the tool from the owner's turn.
         (let ((guests (make-hash-table :test #'eql)))
           (puthash 2 '(:name "Writer" :writable t) guests)
           (cl-letf (((symbol-function 'niwa-collaboration--room-for-buffer)
                      (lambda (buffer) (and (eq buffer chat) (list :guests guests)))))
-            (should-not (offered chat))
-            (should-error (niwa-coordination-test--tool
-                           chat '(:action "start" :assignment "x"))
-                          :type 'user-error)
+            (should (offered chat))
             (should (offered task))
-            ;; The owner link alone does not take the tool away.
             (clrhash guests)
             (puthash 3 '(:name "Owner" :writable t :owner t) guests)
             (should (offered chat))))))))

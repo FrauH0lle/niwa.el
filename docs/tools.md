@@ -1902,16 +1902,19 @@ The slice-1 acceptance contract is:
 > the worker’s existing tools may let it read saved workspace history. Anything
 > it can read may influence its answers.
 
-The owner-only rule is enforced in the lobby, but not for direct shares:
-`M-x niwa-collaboration-view` can still create a full-control link from workspace
-chat. A recipient of that link can open and steer the chat. The owner-only rule
-is not met on that path.
+Direct bearer shares are the exception to "only the owner", by design.  A view
+link shows the chat's earlier discussion and future reports and can neither steer
+nor launch.  A full link queues prompts and launches tasks from the owner's
+approved menu *as a collaborator*; it cannot change policy, widen permissions,
+steer an existing task or reach a task room.  An owner link is the owner only
+when it authenticated as one.  `/collab` and the share panel warn that forwarding
+a link gives its holder the same access.
 
 **Who has it.**  Only the workspace chat and the tasks delegated to are offered
 the tool, and the handler refuses every other root, including a forged call
-from an ordinary session.  It is also unavailable while a view or full guest is
-admitted to the session (the guest is then driving it; an owner link alone does
-not remove it), under Plan mode (visibility, the permission decision and the
+from an ordinary session.  It is hidden from a turn written through a link that no longer holds, and from
+a continuation of a collaborator's work; a guest merely being connected neither
+grants nor removes it.  It is also unavailable under Plan mode (visibility, the permission decision and the
 handler each refuse `start` and `report`), to child agents, and when the
 coordination record is unreadable.  It is not read-only: Ask and Edits show an
 approval card, full-auto allows it.  A new task always starts in the narrowest
@@ -1967,14 +1970,25 @@ never delegated.
 owner link.  View and full links neither list them nor open a guessed id, and an
 unreadable record hides every session from them.
 
-**Guest turns.**  A momentary roster is not provenance.  A turn a guest wrote
-(`niwa-view--turn-guest-attribution` of type `guest-prompt`, set where the prompt
-is inserted) is guest-driven even after the guest disconnects, so `start` and
-`report` stay refused and the tool is hidden for that turn.  An owner prompt
-starts a turn without that attribution.  The only guest queue path found is
-`niwa-view-enqueue-external-follow-up`; no guest mid-turn steering path exists.
-A guest turn's indirect continuations (a wake or follow-up that turn queued)
-are not verified by the direct queued-prompt test.
+**Collaborator turns.**  A momentary roster is not provenance.  The turn's own
+attribution (`niwa-view--turn-guest-attribution`, a `guest-prompt` carrying the
+guest's role and the admitting room id, set where the prompt is inserted and
+persisted in the transcript) decides.  A full guest's turn may `start` a new task
+even after the guest disconnects; the request record keeps an `:origin`
+(collaborator, name, room) that also rides on the report mail.  Stopping,
+rotating or restarting sharing changes the room id and revokes the grant: the
+tool is then refused for that turn, though the attribution stays.  Guest names
+are self-chosen labels, not identities.
+
+The turn runs capped: the request-scoped mode override narrows it to `ask`
+whatever the baseline (full-auto included) and never widens it, Ask and Edits
+still show the owner's approval card, and cards raised by such a turn are
+owner-only (a guest cannot approve its own launch or permission change).
+`Schedule`, `CreateGoal`, `Monitor` and `Agent` are denied for the capped turn so
+it creates no unattended re-entry.  A wake carrying a collaborator's report mail
+is capped the same way and may not launch or steer.  Known limit: a goal
+continuation already running after a collaborator turn re-enters as an owner
+turn without a persisted taint; none is kept, by design.
 
 **Handoff and access.**  The workspace is not a confidentiality boundary
 between the owner and a worker.  Delegation grants no new read access, guest

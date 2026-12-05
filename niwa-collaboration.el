@@ -1271,6 +1271,10 @@ view's interaction zone; prompts are adopted in the order they opened."
   "Ask to share OWNER's session; signal `user-error' if declined."
   (unless (yes-or-no-p
            (concat
+            (and (fboundp 'niwa-coordination-share-warning)
+                 (when-let* ((warning (niwa-coordination-share-warning
+                                       (or owner (current-buffer)))))
+                   (concat warning "\n\n")))
             "Share visible prompts, responses, paths, and tool results, which "
             "may contain credentials or secrets, through the relay? Frames are "
             "sealed end to end; the links are bearer credentials. "))

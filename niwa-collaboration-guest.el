@@ -1178,7 +1178,8 @@ with literal text, mutually exclusive with `:invoke'."
                            :paths paths
                            :invoke invoke
                            :skills skills
-                           :guest-role role))
+                           :guest-role role
+                           :guest-room (plist-get room :room-id)))
                     (when queued
                       (niwa-collaboration--transport-send
                        (plist-get room :transport) peer
