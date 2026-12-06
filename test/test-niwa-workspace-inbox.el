@@ -1411,12 +1411,13 @@ written anywhere in this test.")
             (should (eq t acked))
             (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-kill"))
                    (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
-              ;; Real curl dispatch for this one request only, restored
-              ;; inside the fixture's own transport stub: a genuine OS
-              ;; subprocess connects to our real local server, exactly as
-              ;; the task's own turn would do against a real plugin host.
+              ;; gptel kills its current prompt buffer before entering WAIT.
+              ;; Start the real curl from the request buffer, not the fallback
+              ;; buffer, which can still point at an earlier test's temp root.
               (cl-letf (((symbol-function 'gptel-curl-get-response)
-                        niwa-inbox-test--real-gptel-curl-get-response))
+                        (lambda (fsm)
+                          (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
+                            (funcall niwa-inbox-test--real-gptel-curl-get-response fsm)))))
                 (with-current-buffer buffer
                   (let ((gptel-backend backend) (gptel-model 'co-main)
                         (gptel-use-curl t)
