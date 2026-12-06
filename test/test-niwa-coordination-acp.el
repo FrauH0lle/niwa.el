@@ -11,6 +11,7 @@
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
+(require 'niwa-agent-control)
 (require 'niwa-claude-code)
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
@@ -175,6 +176,74 @@
                   (niwa-coordination-chat workspace)
                   (sleep-for 0.5)
                   (should (= 1 (uptakes))))))))))))
+
+(niwa-deftest niwa-coordination-clear/acp-compaction-with-outstanding-work
+  (:doc "native compaction preserves a task and clear waits for durable report receipt"
+   :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((trace (file-name-concat root "acp-trace.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace)
+                                      process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (events [((sessionUpdate . "compaction_update") (compactionId . "workspace-compact")
+                      (status . "completed")
+                      (summary . [((type . "text") (text . "WORKSPACE NATIVE SUMMARY"))]))]))
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _) (list :meta `((compactionEvents . ,events)))))))
+        (niwa-claude-code-register)
+        (let* ((chat (niwa-coordination-chat workspace))
+               (view (buffer-local-value 'niwa--view-buffer chat))
+               (owner (buffer-local-value 'niwa--session chat))
+               (address (niwa-session-session-id owner))
+               (request (niwa-coordination-test--delegate owner "Check fixture revision."))
+               (id (plist-get request :id))
+               (task-id (plist-get request :recipient-id))
+               (task (niwa-coordination--live-buffer task-id))
+               (segment (niwa-session-current-segment owner))
+               (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+               (report "ACPCHECK-6a93: passed.")
+               held turn)
+          (niwa-test--await 5 "Task never started" (= 1 (length payloads)))
+          (setq turn (buffer-local-value 'niwa--current-request task))
+          (should turn)
+          (with-current-buffer chat
+            (niwa-model-set-session-provider
+             owner (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+          (niwa-coordination-test--assert-clear-blocked chat request task turn)
+          (with-current-buffer view
+            (niwa-view-composer-insert "Continue work as the context compacts.")
+            (niwa-view-send))
+          (niwa-test--await 10 "Native compaction did not finish"
+            (and (> (niwa-session-current-segment owner) segment)
+                 (not (buffer-local-value 'niwa--current-request chat))))
+          (should (with-current-buffer chat
+                    (string-search "WORKSPACE NATIVE SUMMARY" (buffer-string))))
+          (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+          ;; Delay the real mailbox handoff, not the state that /clear reads.
+          (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                     (lambda (&rest args) (setq held args))))
+            (niwa-coordination-report (buffer-local-value 'niwa--session task) report)
+            (should held)
+            (niwa-coordination-test--assert-clear-blocked chat request task turn))
+          (apply enqueue held)
+          (niwa-test--await 10 "ACP chat did not take up the report"
+            (and (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status))
+                 (cl-some (lambda (p) (string-search report p))
+                          (niwa-coordination-acp-test--sent
+                           (niwa-coordination-acp-test--trace trace) "session/prompt"))
+                 (not (buffer-local-value 'niwa--current-request chat))))
+          (with-current-buffer chat
+            (cl-letf (((symbol-function 'yes-or-no-p) #'always)) (niwa-cmd--clear nil))
+            (should-not (string-search "WORKSPACE NATIVE SUMMARY" (buffer-string))))
+          (should (equal address (niwa-session-session-id
+                                  (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))))
+          (should (= 1 (cl-count-if
+                        (lambda (p) (string-search report p))
+                        (niwa-coordination-acp-test--sent
+                         (niwa-coordination-acp-test--trace trace) "session/prompt")))))))))
 
 (provide 'test-niwa-coordination-acp)
 ;;; test-niwa-coordination-acp.el ends here

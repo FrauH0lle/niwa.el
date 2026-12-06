@@ -44,6 +44,8 @@
 (require 'niwa-tool-ui)
 (require 'niwa-tool-usage)
 (require 'niwa-tool-web-registration)
+
+(require 'niwa-tool-stage-reply)
 (require 'xml)
 
 ;; `cl-extra'
@@ -129,7 +131,8 @@
   (niwa-tool-editing--register)
   (niwa-tool-ptc--register)
   (niwa-tool-introspect--register)
-  (niwa-tool-usage--register))
+  (niwa-tool-usage--register)
+  (niwa-tool-stage-reply--register))
 
 (defun niwa-tools-active-count (&optional buffer)
   "Return the number of active gptel tools in BUFFER."
@@ -673,10 +676,31 @@ their normal user-visible communication blocks."
                       '(EXECUTION MAIL MONITOR MONITOR_TERMINAL REPORT REQUEST RESULT USER WAKE_UP))
             (niwa-agent-control-message-receipt message))))
 
-(defun niwa-tools--mailbox-new-messages (context buffer)
+(defvar niwa-tools-mailbox-claim-function nil
+  "Function to durably gate a mailbox message's first dispatch, or nil.
+Called by `niwa-tools--mailbox-new-messages' as (FUNCTION CONTEXT MESSAGE)
+for each message neither CONTEXT's buffer already shows delivered.  A
+return of non-nil excludes MESSAGE from this round's dispatch entirely --
+the function is expected to have already resolved it on its own terms (for
+example, by durably recording the attempt and, on a repeat for a message it
+judges still unsettled, retiring the original and enqueueing a visibly
+marked replacement through the ordinary mailbox).  A nil return, including
+when this variable is nil, changes nothing: MESSAGE dispatches exactly as
+before.  Exactly one caller (currently `niwa-workspace-inbox.el') installs
+this, scoped to its own message ids; every other message, and every
+ordinary chat with no such plugin loaded, is unaffected.")
+
+(defun niwa-tools--mailbox-claim (context message)
+  "Return non-nil when the claim function excludes MESSAGE from CONTEXT's dispatch."
+  (and niwa-tools-mailbox-claim-function
+       (funcall niwa-tools-mailbox-claim-function context message)))
+
+(defun niwa-tools--mailbox-new-messages (context buffer &optional unclaimed)
   "Return CONTEXT's FIFO mail not already represented in BUFFER.
 Restored durable mail can overlap a receiving transcript that committed before
-its mailbox projection.  Consume that overlap by identity, not payload text."
+its mailbox projection.  Consume that overlap by identity, not payload text.
+With UNCLAIMED, skip the claim function; the caller claims what it emits with
+`niwa-tools--mailbox-claim'."
   (let ((messages (niwa-agent-control-context-mailbox context)))
     (if (not (and messages (buffer-live-p buffer)))
         messages
@@ -686,9 +710,20 @@ its mailbox projection.  Consume that overlap by identity, not payload text."
             (when-let* ((id (plist-get (plist-get span :record) :id)))
               (puthash id t delivered))))
         (dolist (message messages)
-          (if (gethash (plist-get message :id) delivered)
-              (push message repeated)
-            (push message fresh)))
+          (cond
+           ((gethash (plist-get message :id) delivered) (push message repeated))
+           ;; A buffer's own rendered receipt span is the only "already
+           ;; delivered" evidence this function otherwise has, and it is not
+           ;; durable: the span lands in the live buffer as the prompt is
+           ;; built, before any provider request is sent and before any
+           ;; save.  A crash before the next save loses it, so a fresh
+           ;; resume's reloaded buffer cannot tell "never dispatched" from
+           ;; "dispatched, then interrupted before its own render was
+           ;; saved" -- both look identically absent here.  A claim
+           ;; function, when one plugin installs it, gets a chance to
+           ;; settle that ambiguity from its OWN durable state instead.
+           ((and (not unclaimed) (niwa-tools--mailbox-claim context message)))
+           (t (push message fresh))))
         (when repeated
           (niwa-agent-control-acknowledge-mail context repeated))
         (nreverse fresh)))))

@@ -375,22 +375,25 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                 (or steering
                                     (not (niwa-claude-code-context-hook-fits-p body)))))
                  (messages (and context (niwa-tools--mailbox-new-messages
-                                         context (plist-get info :buffer))))
+                                         context (plist-get info :buffer) t)))
                  selected)
-            (while (and messages
-                        (let ((block (concat (niwa-tools--message-delivery-block (car messages)) "\n")))
-                          (when (or prompt-p overflow
-                                    (niwa-claude-code-context-hook-fits-p (concat body block))
-                                    ;; A whole message beyond the hook limit takes
-                                    ;; the continuation prompt, never a preview.
-                                    (unless selected (setq overflow t)))
-                            (setq body (concat body block)
-                                  transcript
-                                  (concat transcript
-                                          (niwa-tools--message-transcript-block
-                                           (car messages) block)))
-                            t)))
-              (push (pop messages) selected))
+            ;; Claim only what this batch emits: mail left for a later round
+            ;; must stay unclaimed, and an excluded claim takes no capacity.
+            (cl-loop for message in messages
+                     for block = (concat (niwa-tools--message-delivery-block message) "\n")
+                     for was-overflow = overflow
+                     while (or prompt-p overflow
+                               (niwa-claude-code-context-hook-fits-p (concat body block))
+                               ;; A whole message beyond the hook limit takes
+                               ;; the continuation prompt, never a preview.
+                               (unless selected (setq overflow t)))
+                     if (niwa-tools--mailbox-claim context message)
+                     do (setq overflow was-overflow)
+                     else do (setq body (concat body block)
+                                   transcript (concat transcript
+                                                      (niwa-tools--message-transcript-block
+                                                       message block)))
+                     (push message selected))
             (when (or entries steering selected (plist-get reminders :commits))
               (setf (niwa-engine-info owner)
                     (plist-put info :niwa-claude-context-pending

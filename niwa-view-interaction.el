@@ -491,6 +491,17 @@ The first pair renders farthest from the composer; see
     (niwa-view--interaction-apply-overlay-properties overlay descriptor)
     overlay))
 
+(defun niwa-view-interaction-remote-body (id view-buffer owner)
+  "Return the rendered `:body' of interaction ID's overlay in VIEW-BUFFER.
+Return nil unless the overlay is live and belongs to the exact OWNER."
+  (and (buffer-live-p view-buffer)
+       (with-current-buffer view-buffer
+         (when-let* (((hash-table-p niwa-view--interaction-overlays))
+                     (overlay (gethash id niwa-view--interaction-overlays))
+                     ((eq view-buffer (overlay-buffer overlay)))
+                     ((eq owner (overlay-get overlay 'niwa-view-interaction-entry))))
+           (plist-get (overlay-get overlay 'niwa--remote) :body)))))
+
 (defun niwa-view--show-pending-plan (&optional event)
   "Show and focus the current session's pending Plan approval from EVENT."
   (interactive (list last-nonmenu-event))

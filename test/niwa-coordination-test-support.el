@@ -10,6 +10,7 @@
 (require 'niwa-tool-delegate)
 (require 'niwa-launch-policy)
 (require 'niwa-agent-control)
+(require 'niwa-skills-ui)
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -46,6 +47,16 @@ It answers only while `niwa-coordination-test--answers' holds a text."
                                 workspace (plist-get request :id))
                                :status)))
     (niwa-coordination--get workspace (plist-get request :id))))
+
+(defun niwa-coordination-test--assert-clear-blocked (chat request task turn)
+  "Check that clearing CHAT preserves REQUEST's TASK and its active TURN."
+  (with-current-buffer chat
+    (let* ((before (buffer-string))
+           (err (should-error (niwa-cmd--clear nil) :type 'user-error)))
+      (should (string-search (plist-get request :id) (cadr err)))
+      (should (string-search (plist-get request :recipient-id) (cadr err)))
+      (should (equal before (buffer-string)))))
+  (should (and turn (eq turn (buffer-local-value 'niwa--current-request task)))))
 
 (defmacro niwa-coordination-test--with-workspace (&rest body)
   "Run BODY with `workspace', an owner launch menu and recorded gptel payloads.

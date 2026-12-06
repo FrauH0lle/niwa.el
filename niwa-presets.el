@@ -556,6 +556,16 @@ Has no effect when no extras are registered for PRESET-NAME."
               (setq existing (append existing (list entry)))))
           (setf (niwa-session-tool-catalog session) existing))))))
 
+(defun niwa-preset-add-session-tool (name)
+  "Add tool NAME to this session buffer, without changing its preset or policy."
+  (when-let* ((preset (and niwa--session (niwa-session-preset-name niwa--session)))
+              (spec (list :tool name))
+              (extras (cons spec (alist-get preset niwa-preset-extra-tool-specs)))
+              ((not (member spec (cdr extras)))))
+    (setq-local niwa-preset-extra-tool-specs
+                (cons (cons preset extras) niwa-preset-extra-tool-specs))
+    (niwa-preset--setup-extras preset)))
+
 
 ;;
 ;;; FSM handler chain builder

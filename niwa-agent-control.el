@@ -1177,10 +1177,29 @@ Mark them waking and return non-nil when any was released."
         (setq released t)))
     released))
 
-(defun niwa-agent-control-mail-known-p (session id)
-  "Return non-nil when SESSION's root mailbox or checkpoint still holds ID."
-  (and (or (cl-find id (niwa-agent-control--mailbox-queue session "/root")
-                    :key (lambda (message) (plist-get message :id)) :test #'equal)
+(defun niwa-agent-control-session-mail-record (session id)
+  "Find committed, unread root mail ID in SESSION, or return nil."
+  (cl-find id (niwa-agent-control--mailbox session "/root")
+           :key (lambda (record) (plist-get record :id)) :test #'equal))
+
+(defun niwa-agent-control-mark-wake (session mail-id)
+  "Mark MAIL-ID's unread root record in SESSION to wake, if not already.
+A crash between a commit's acknowledgement and the own wake-marking step
+inside `niwa-agent-control--deliver-mail' can leave durable, unread mail
+with no `:wake' flag, so nothing offers it a turn on resume.  A caller with
+independent positive evidence the commit happened (mailbox or transcript,
+never bare presence of an id) calls this before offering an idle-work
+turn.  Return non-nil when MAIL-ID was found and newly marked; a repeat
+call is always safe."
+  (when-let* ((record (niwa-agent-control-session-mail-record session mail-id))
+              ((not (plist-get record :wake))))
+    (plist-put record :wake t)
+    t))
+
+(defun niwa-agent-control-mail-committed-p (session id)
+  "Return non-nil when SESSION's root mail ID was durably committed.
+A tentative mailbox record is not evidence; a checkpointed consumption is."
+  (and (or (niwa-agent-control-session-mail-record session id)
            (niwa-session-checkpoint-pending-message-p session "/root" id))
        t))
 

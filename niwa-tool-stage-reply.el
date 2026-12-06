@@ -1,0 +1,143 @@
+;;; niwa-tool-stage-reply.el --- StageReply tool for the responsible session -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; Provides the `StageReply' model tool.  Only the responsible session for an
+;; event's thread may call it; workspace delivery derives permission from durable
+;; settings at stage and delivery time, never from a model-supplied value.
+;;
+;; The tool takes two required arguments:
+;;   :event_ref  -- the source event-id the reply addresses
+;;   :text       -- the exact reply text
+;;
+;; The handler refuses when:
+;;   - called outside a session
+;;   - no inbox record exists for the event-ref in this workspace
+;;   - the current session is not the responsible session for that thread
+;;   - a later release/rebind has superseded the event's own admission
+;;     generation (an old or missing generation never borrows the thread's
+;;     current rule/authority)
+;;   - the text is empty
+;;
+;; The workspace adapter for delivery is looked up via
+;; `niwa-workspace-outbox-adapter', scoped to the event's own connection so
+;; one connection's pending StageReply call can never reach a different
+;; connection's adapter.  When no adapter is registered for that connection,
+;; only staging (no delivery) occurs.
+
+;;; Code:
+
+(require 'subr-x)
+(require 'niwa-structs)
+(require 'niwa-tool-registry)
+(require 'niwa-workspace)
+
+;; `niwa-hooks'
+(defvar niwa-session-start-hook)
+
+;; `niwa-structs'
+(defvar niwa--session)
+
+;; `niwa-workspace-inbox'
+(declare-function niwa-workspace-inbox-restore-session-tools "niwa-workspace-inbox" (session))
+(declare-function niwa-workspace-inbox-find-receipt-for-recipient "niwa-workspace-inbox"
+                  (workspace event-id recipient-id))
+(declare-function niwa-workspace-inbox-route "niwa-workspace-inbox" (workspace connection thread-id))
+(declare-function niwa-workspace-inbox-binding-generation "niwa-workspace-inbox"
+                  (workspace connection thread-id))
+
+;; `niwa-workspace-outbox'
+(declare-function niwa-workspace-outbox-stage "niwa-workspace-outbox"
+                  (workspace connection event-ref text session-id thread-id))
+(declare-function niwa-workspace-outbox-adapter "niwa-workspace-outbox" (workspace connection))
+(declare-function niwa-workspace-outbox-deliver "niwa-workspace-outbox" (workspace send-id adapter))
+(declare-function niwa-workspace-outbox-find-send "niwa-workspace-outbox" (workspace send-id))
+
+(defun niwa-tool-stage-reply--on-session-start ()
+  "Restore Inbox tools only in workspaces with saved routing state."
+  (when (and (bound-and-true-p niwa--session)
+             (file-exists-p (file-name-concat
+                             (niwa-workspace-state-dir (niwa-session-workspace niwa--session))
+                             "state" "inbox.eld")))
+    (require 'niwa-workspace-inbox)
+    (niwa-workspace-inbox-restore-session-tools niwa--session)))
+
+(add-hook 'niwa-session-start-hook #'niwa-tool-stage-reply--on-session-start)
+
+;;; Tool handler
+
+(defun niwa-tool-stage-reply--handle (callback args)
+  "Handle a StageReply tool call with ARGS; call CALLBACK with result."
+  (require 'niwa-workspace-outbox)
+  (let* ((session (or (bound-and-true-p niwa--session)
+                      (user-error "StageReply requires an active session")))
+         (workspace (niwa-session-workspace session))
+         (session-id (niwa-session-session-id session))
+         (event-ref (let ((v (plist-get args :event_ref)))
+                      (if (and (stringp v) (not (string-empty-p v))) v
+                        (user-error "StageReply: event_ref is required"))))
+         (text (let ((v (plist-get args :text)))
+                 (if (and (stringp v) (string-match-p "\\S-" v)) v
+                   (user-error "StageReply: text must not be empty"))))
+         ;; Look up the event scoped to this session: the same event-id
+         ;; string from a different connection must never be selected.
+         (receipt (niwa-workspace-inbox-find-receipt-for-recipient
+                   workspace event-ref session-id)))
+    (unless receipt
+      (user-error "StageReply: no inbox event %s in this workspace" event-ref))
+    (let* ((connection (plist-get receipt :connection))
+           (thread-id (or (plist-get receipt :thread-id)
+                          (user-error "StageReply: event %s has no reply destination" event-ref)))
+           (responsible-id (niwa-workspace-inbox-route workspace connection thread-id)))
+      ;; Only the responsible session may stage a reply.
+      (unless (equal responsible-id session-id)
+        (user-error "StageReply: session %s is not responsible for thread %s"
+                    session-id thread-id))
+      ;; A reused root must not let old events borrow the new rule's grant.
+      (unless (and (plist-get receipt :generation)
+                   (equal (plist-get receipt :generation)
+                          (niwa-workspace-inbox-binding-generation workspace connection thread-id)))
+        (user-error "StageReply: event %s's admission has been superseded by a later binding"
+                    event-ref))
+      ;; Stage the send: permission derived from durable settings at stage time.
+      (let* ((record (niwa-workspace-outbox-stage
+                      workspace connection event-ref text session-id thread-id))
+             (send-id (plist-get record :id))
+             (status (plist-get record :status))
+             ;; Attempt immediate delivery for :staged records if this exact
+             ;; connection has a registered adapter -- never another
+             ;; connection's, even within the same workspace.
+             (adapter (niwa-workspace-outbox-adapter workspace connection)))
+        (when (and (eq status 'staged) adapter)
+          (niwa-workspace-outbox-deliver workspace send-id adapter))
+        ;; Return the final status after any delivery attempt.
+        (let ((final-record (niwa-workspace-outbox-find-send workspace send-id)))
+          (funcall callback
+                   (list :result
+                         (json-serialize
+                          (list :staged t
+                                :status (symbol-name (plist-get final-record :status))
+                                :send_id send-id)
+                          :null-object nil))))))
+    nil))
+
+(defun niwa-tool-stage-reply--register ()
+  "Register the StageReply tool."
+  (niwa-define-tool
+   :name "StageReply"
+   :description "Stage an exact reply to a plugin inbox event.  Workspace checks posting authority before delivery.  A staged reply is not automatically sent until authority is confirmed."
+   :handler #'niwa-tool-stage-reply--handle
+   :async-p t
+   :args ((event_ref string :required "The source event-id this reply addresses.")
+          (text string :required "Exact reply text to stage."))
+   ;; No group membership: an ordinary chat's baseline preset sweeps whole
+   ;; groups like `util' into its ToolSearch catalog, which would advertise
+   ;; this tool even where it can never succeed.  It is reachable only by
+   ;; exact name, through the per-buffer grant
+   ;; `niwa-workspace-inbox--grant-stage-reply' adds for a dispatched task --
+   ;; `niwa-tool-registry.el''s `(:tool NAME)' resolution does not consult
+   ;; `:groups' at all, so this does not affect that grant.
+   :groups ()))
+
+(provide 'niwa-tool-stage-reply)
+;;; niwa-tool-stage-reply.el ends here

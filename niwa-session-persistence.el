@@ -1389,6 +1389,31 @@ sidecar commit marker.  REPAIR-CHECKPOINT was frozen with the root repair."
     (when (file-directory-p session-dir)
       (niwa-session-persistence-restore session-dir nil nil workspace))))
 
+(defun niwa-session-persistence-published-unread-mail-ids (workspace session-id)
+  "Return the committed unread root mail IDs published for SESSION-ID.
+Reads WORKSPACE's session through its verified publication and sidecar
+only: no restore, lease, callback or write.  Return nil when nothing is
+published, so nil is no evidence of absence for an unreadable session.  A
+present publication whose sidecar is not current signals, as do access and
+validation errors, for the caller to handle."
+  (unless (and (stringp session-id) (not (string-empty-p session-id))
+               (equal session-id (file-name-nondirectory session-id))
+               (not (member session-id '("." ".."))))
+    (error "Invalid session id: %S" session-id))
+  (let ((directory (file-name-concat
+                    (niwa-session-artifacts-sessions-dir workspace) session-id)))
+    (when-let* (((file-directory-p directory))
+                (publication (niwa-session-publication-read directory))
+                (classified (niwa-session-persistence--classify-sidecar
+                             (plist-get publication :sidecar))))
+      (unless (eq 'current (plist-get classified :status))
+        (error "%s" (plist-get classified :diagnostic)))
+      (cl-loop for record across (vconcat (plist-get (plist-get classified :sidecar)
+                                                      :messages))
+               when (and (stringp (plist-get record :id))
+                         (not (plist-get record :uncommitted)))
+               collect (plist-get record :id)))))
+
 (defun niwa-session-persistence--cold-workspace (session-dir sidecar)
   "Return the workspace SIDECAR names, as reachable from SESSION-DIR.
 
