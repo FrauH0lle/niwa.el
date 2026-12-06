@@ -74,6 +74,29 @@ root session and that key's thread as UUIDs."
                             (lambda (_) '(("Authorization" . "Bearer t"))) nil))))
         (mapc #'kill-buffer bufs)))))
 
+(ert-deftest niwa-engine-responses-system-prompt-leads-input ()
+  "Responses requests carry the system prompt as their first developer message.
+Top-level instructions sit outside the cacheable prefix on GPT-6.2 and later."
+  (let ((gptel--known-backends nil))
+    (dolist (backend (list (gptel-make-openai-responses "Prompt Responses" :key "x")
+                           (gptel-make-openai-oauth "Prompt Codex")))
+      (cl-flet ((data (system)
+                  (with-temp-buffer
+                    (setq-local gptel-backend backend gptel-model 'gpt-5.5
+                                gptel-use-tools nil)
+                    (plist-get (gptel-fsm-info
+                                (gptel-request "hi" :system system :dry-run t :stream nil))
+                               :data))))
+        (let* ((with (data "Be brief."))
+               (input (plist-get with :input)))
+          (should-not (plist-member with :instructions))
+          (should (equal '(:role "developer" :content "Be brief.") (aref input 0)))
+          (should (equal "user" (plist-get (aref input 1) :role)))
+          (should (= 2 (length input))))
+        (let ((without (data nil)))
+          (should-not (plist-member without :instructions))
+          (should (equal "user" (plist-get (aref (plist-get without :input) 0) :role))))))))
+
 (niwa-deftest niwa-engine-steerable-p ()
   ,test
   (test)

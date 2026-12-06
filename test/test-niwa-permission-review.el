@@ -506,22 +506,27 @@
         (unwind-protect
             (progn
               (setq cancel (niwa-permission-review--model '(:operation "probe") #'ignore))
-              (let ((data (plist-get (gptel-fsm-info captured) :data)))
+              (let* ((data (plist-get (gptel-fsm-info captured) :data))
+                     (lead (aref (plist-get data :input) 0))
+                     (system (plist-get lead :content)))
                 (should (equal "gpt-4.1" (plist-get data :model)))
+                ;; The policy leads the input, inside the cacheable prefix.
+                (should-not (plist-member data :instructions))
+                (should (equal "developer" (plist-get lead :role)))
                 (should (equal (niwa-system-build-prompt 'permission-review)
-                               (plist-get data :instructions)))
+                               system))
                 (should (string-match-p "task-relevant observational inspection"
-                                        (plist-get data :instructions)))
+                                        system))
                 (should (string-match-p "Lack of confinement alone is not a reason to ask"
-                                        (plist-get data :instructions)))
+                                        system))
                 (dolist (text '("observational reads of ordinary project files and logs"
                                 "Unseen file contents read as data are not unseen code"
                                 "read-only does not authorize unrelated private data"
                                 "different expression alone is not a reason to ask"))
                   (should (string-match-p (regexp-quote text)
-                                          (plist-get data :instructions))))
+                                          system)))
                 (should (string-match-p "effects depend on unknown functions or unseen code"
-                                        (plist-get data :instructions)))
+                                        system))
                 (should-not (plist-get data :tools))))
           (when cancel (funcall cancel))))))
   :doc "streaming providers receive a streamed request and one complete reply"

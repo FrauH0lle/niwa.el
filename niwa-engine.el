@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'gptel-openai-responses)
 (require 'gptel-request)
 (require 'niwa-structs)
 
@@ -78,6 +79,21 @@ FSM's info for `niwa-engine--codex-session-headers'."
 (defun niwa-engine--codex-session-headers (header-function info)
   "Return HEADER-FUNCTION's headers for INFO plus its Codex session routing."
   (append (funcall header-function info) (plist-get info :niwa-codex-routing)))
+
+(cl-defmethod gptel--request-data :around ((_backend gptel-openai-responses) _prompts)
+  "Send the system prompt as the first developer message of the input.
+Models from GPT-6.2 on append top-level instructions after the input,
+bill them as uncached input on every request and cut each request's
+reusable prefix short of the previous one.  gptel still sends the
+system prompt as instructions; once it leads the input itself, no
+instructions remain and this does nothing."
+  (let ((data (cl-call-next-method)))
+    (when-let* ((instructions (plist-get data :instructions)))
+      (cl-remf data :instructions)
+      (setq data (plist-put data :input
+                            (vconcat (list (list :role "developer" :content instructions))
+                                     (plist-get data :input)))))
+    data))
 
 (advice-add 'gptel--realize-query :before #'niwa-engine--codex-cache-key)
 (advice-add 'gptel--openai-oauth-header :around #'niwa-engine--codex-session-headers)
