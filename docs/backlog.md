@@ -38,6 +38,27 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
+- **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
+  fails with `(wrong-type-argument integer-or-marker-p nil)` in the
+  partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,
+  worker 4, failed twice in a row). It passes when its file runs alone, so a
+  test that runs earlier in the same worker probably leaves state behind. Find
+  the leaking test and make the case independent of order.
+
+## Network domain allowlist
+
+Confined network access is all or nothing per invocation. Autonomous tasks
+often need only a package registry or a documentation site, and enabling the
+whole network for them gives up the isolation. Build one domain-allowlist proxy
+that every confinement backend shares, current and future. The confined
+network namespace reaches only the proxy, direct egress stays blocked, and the
+proxy admits only allowed hosts, checked by HTTP `CONNECT` target or TLS server
+name. Make allowed domains part of the execution permission profile, so that a
+remembered rule can grant `pypi.org` without granting the whole network. Show
+denied hosts to the user and the model as ordinary failures with a way to
+request them. Prior art: Anthropic's open-source sandbox runtime for Claude
+Code routes confined traffic through HTTP and SOCKS proxies on the host.
+
 ## Hook extensions
 
 ### Task transition events
