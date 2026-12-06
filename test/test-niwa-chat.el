@@ -1453,12 +1453,12 @@
 (niwa-deftest niwa--send-request ()
   ,test
   (test)
-  :doc "sends the session id as the Codex prompt_cache_key in the realized payload"
+  :doc "sends the session id as the Codex prompt_cache_key and session headers"
   (let* ((gptel--known-backends nil)
          (backend (gptel-make-openai-oauth "Chat Codex"))
          (gptel--openai-oauth-token-file (make-temp-file "mev-token-"))
          (orig (symbol-function 'gptel-request))
-         key)
+         key headers)
     ;; A current token, so the real readiness guard passes.
     (with-temp-file gptel--openai-oauth-token-file
       (prin1 (list :access_token "current" :expires_at (+ (float-time) 3600))
@@ -1471,12 +1471,20 @@
           ;; Real send path; :dry-run stops gptel after it realizes the payload.
           (cl-letf (((symbol-function 'gptel-request)
                      (lambda (_prompt &rest args)
-                       (let ((fsm (apply orig "hi" :dry-run t args)))
-                         (setq key (plist-get (plist-get (gptel-fsm-info fsm) :data)
-                                              :prompt_cache_key))
+                       (let* ((fsm (apply orig "hi" :dry-run t args))
+                              (info (gptel-fsm-info fsm))
+                              (gptel-backend (plist-get info :backend)))
+                         (setq key (plist-get (plist-get info :data) :prompt_cache_key)
+                               ;; The backend's own header function, as transport calls it.
+                               headers (gptel--maybe-funcall
+                                        (gptel-backend-header gptel-backend) info))
                          fsm))))
             (niwa--send-request "derived prompt"))
-          (should (equal "root-id" key)))
+          (should (equal "root-id" key))
+          (let ((id (niwa-engine--codex-routing-uuid "root-id")))
+            (should (equal "Bearer current" (cdr (assoc "Authorization" headers))))
+            (should (equal id (cdr (assoc "session-id" headers))))
+            (should (equal id (cdr (assoc "thread-id" headers))))))
       (delete-file gptel--openai-oauth-token-file)))
 
   :doc "returns the FSM for a standard transformed streaming request"

@@ -15,7 +15,9 @@
 (require 'niwa-agents)
 
 (ert-deftest niwa-engine-codex-sends-session-cache-key ()
-  "The realized payload carries the root id, or the agent's own stable key."
+  "The realized request carries the cache key and the Codex session routing.
+The key is the root id or the agent's own stable key; the routing names the
+root session and that key's thread as UUIDs."
   (let* ((gptel--known-backends nil)
          (codex (gptel-make-openai-oauth "Cache Codex"))
          (plain (gptel-make-openai "Cache Plain" :key "x" :models '(gpt-4o)))
@@ -31,13 +33,18 @@
                      (setq-local niwa--agent-invocation
                                  (niwa-agent-invocation--create :agent-id agent-id)))
                    (current-buffer)))
-               (key (buf backend model)
+               (info (buf backend model)
                  (with-current-buffer buf
                    (setq-local gptel-backend backend gptel-model model
                                gptel-use-tools nil)
-                   (let ((fsm (gptel-request "hi" :buffer buf :dry-run t :stream nil)))
-                     (plist-get (plist-get (gptel-fsm-info fsm) :data)
-                                :prompt_cache_key)))))
+                   (gptel-fsm-info
+                    (gptel-request "hi" :buffer buf :dry-run t :stream nil))))
+               (key (buf backend model)
+                 (plist-get (plist-get (info buf backend model) :data)
+                            :prompt_cache_key))
+               (routing (buf backend model)
+                 (plist-get (info buf backend model) :niwa-codex-routing))
+               (uuid (name) (niwa-engine--codex-routing-uuid name)))
       (unwind-protect
           (let ((root (buffer nil)) (agent (buffer "a--11111111"))
                 (nested (buffer "a--22222222")))
@@ -46,7 +53,25 @@
             (should (equal (key agent codex 'gpt-5.5) (key agent codex 'gpt-5.5)))
             (should (equal "root-id:a--22222222" (key nested codex 'gpt-5.5)))
             (should-not (key root plain 'gpt-4o))
-            (should-not (key agent plain 'gpt-4o)))
+            (should-not (key agent plain 'gpt-4o))
+            (should (equal `(("session-id" . ,(uuid "root-id"))
+                             ("thread-id" . ,(uuid "root-id")))
+                           (routing root codex 'gpt-5.5)))
+            (should (equal `(("session-id" . ,(uuid "root-id"))
+                             ("thread-id" . ,(uuid "root-id:a--11111111")))
+                           (routing agent codex 'gpt-5.5)))
+            (should-not (routing root plain 'gpt-4o))
+            (should (string-match-p
+                     "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-5[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}\\'"
+                     (uuid "root-id")))
+            (should-not (equal (uuid "root-id") (uuid "root-id:a--11111111")))
+            (should (equal '(("Authorization" . "Bearer t") ("thread-id" . "u"))
+                           (niwa-engine--codex-session-headers
+                            (lambda (_) '(("Authorization" . "Bearer t")))
+                            '(:niwa-codex-routing (("thread-id" . "u"))))))
+            (should (equal '(("Authorization" . "Bearer t"))
+                           (niwa-engine--codex-session-headers
+                            (lambda (_) '(("Authorization" . "Bearer t"))) nil))))
         (mapc #'kill-buffer bufs)))))
 
 (niwa-deftest niwa-engine-steerable-p ()
