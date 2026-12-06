@@ -13,6 +13,7 @@
 (require 'niwa-session-artifacts)
 (require 'niwa-claude-code-context)
 (require 'niwa-agent-control)
+(require 'niwa-pending-inputs)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -1490,41 +1491,31 @@ disk.")
 
 (defun niwa-inbox-test--hook-request (workspace connection sizes &rest event-ids)
   "Return (SESSION REQUEST . RECORDS) for Inbox mail on one thread.
-WORKSPACE and CONNECTION name the Inbox.  EVENT-IDS name the events and SIZES the body length of each.  The first event
-is admitted through real intake; later ones are cloned from it with their own
-receipt, so no fixture turn consumes the mail.  Payloads come from the
-production renderer, within its cap.  REQUEST is an ACP-style owner of the
-recipient root; the hook batch selection under test is real."
-  (niwa-workspace-inbox-submit
-   workspace connection
-   `(:event-id ,(car event-ids) :thread-id "th-hook" :facts (:author "alice"))
-   #'ignore)
-  (niwa-inbox-test--await-receipt workspace connection (car event-ids) 'committed)
-  (let* ((receipt (niwa-workspace-inbox-find-receipt
-                   workspace connection (car event-ids)))
-         (session (niwa-workspace-inbox--resolve-session
-                   workspace (plist-get receipt :recipient-id)))
-         (template (niwa-inbox-test--mailbox-record
-                    session (niwa-workspace-inbox--mail-id connection (car event-ids))))
+WORKSPACE and CONNECTION name the Inbox.  SIZES are the body lengths of
+EVENT-IDS, which must be unread when the ACP hook first sees them."
+  ;; The gptel transport stub records the payload only after mail is claimed.
+  ;; Hold the automatic wake, not intake, while preparing the ACP request.
+  (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+    (cl-mapc (lambda (id size)
+               (niwa-workspace-inbox-submit
+                workspace connection
+                `(:event-id ,id :thread-id "th-hook"
+                  :facts (:author "alice" :body ,(make-string size ?x)))
+                #'ignore)
+               (niwa-inbox-test--await-receipt workspace connection id 'committed))
+             event-ids sizes))
+  (should-not niwa-coordination-test--payloads)
+  (let* ((session (niwa-workspace-inbox--resolve-session
+                   workspace (niwa-workspace-inbox-route workspace connection "th-hook")))
+         (buffer (niwa-session-root-buffer session))
          (request (niwa-request-begin session))
-         records)
+         (records (niwa-tools--mailbox-new-messages session buffer t)))
+    (should (equal event-ids (mapcar (lambda (record) (plist-get (plist-get record :meta) :event-id))
+                                    records)))
     (dolist (id event-ids)
-      (let ((record (if (equal id (car event-ids))
-                        template
-                      (copy-tree template))))
-        (unless (eq record template)
-          (plist-put record :id (niwa-workspace-inbox--mail-id connection id))
-          (plist-put (plist-get record :meta) :event-id id)
-          (niwa-workspace-inbox--write-receipt
-           workspace (plist-put (copy-sequence receipt) :event-id id))
-          (niwa-agent-control--enqueue session "/root" record))
-        (plist-put record :payload
-                   (niwa-workspace-inbox--render-payload
-                    id (list :author "alice" :body (make-string (pop sizes) ?x))))
-        (push record records)))
-    (setf (niwa-engine-info request)
-          (list :buffer (niwa-session-root-buffer session)))
-    (cons session (cons request (nreverse records)))))
+      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :attempted)))
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (cons session (cons request records))))
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/hook-leftover-is-claimed-only-when-selected
   (:doc "ACP's hook batch emits only what fits; mail it leaves behind must not
@@ -1562,22 +1553,22 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/hook-claim-failure-fails-closed ()
   (niwa-inbox-test--with-workspace
-    (pcase-let ((`(,_session ,request ,record)
-                 (niwa-inbox-test--hook-request
-                  workspace connection '(100) "ev-hook-fail")))
+    (pcase-let* ((`(,session ,request ,record)
+                  (niwa-inbox-test--hook-request
+                   workspace connection '(100) "ev-hook-fail"))
+                 (writes nil))
       (cl-letf (((symbol-function 'niwa-workspace-inbox--write-receipt)
-                 (lambda (&rest _) (error "Receipt write failed"))))
-        (should-error (niwa-claude-code-context-prepare request)))
+                 (lambda (_workspace receipt)
+                   (push (list (plist-get receipt :event-id) (plist-get receipt :attempted)) writes)
+                   (error "Receipt write failed"))))
+        (should-error (niwa-claude-code-context-prepare request) :type 'error))
+      (should (equal '(("ev-hook-fail" t)) writes))
+      (should-not payloads)
       (should-not (plist-get (niwa-engine-info request) :niwa-claude-context-pending))
       (should-not (plist-get (niwa-workspace-inbox-find-receipt
                               workspace connection "ev-hook-fail")
                              :attempted))
-      (should (equal (list record)
-                     (niwa-agent-control-context-mailbox
-                      (niwa-workspace-inbox--resolve-session
-                       workspace (plist-get (niwa-workspace-inbox-find-receipt
-                                             workspace connection "ev-hook-fail")
-                                            :recipient-id))))))))
+      (should (equal (list record) (niwa-agent-control-context-mailbox session))))))
 
 (defun niwa-inbox-test--lose-wake (workspace connection event-id)
   "Submit EVENT-ID on CONNECTION in WORKSPACE; return its recipient session.
