@@ -37,6 +37,15 @@
 ;; there must never re-contact the adapter just to learn that again.  `:gone'
 ;; is terminal: replay never retries it, and it is never derived merely from
 ;; missing evidence (that stays `:unknown').
+;;
+;; Reviewed replies: under the explicit `reviewed' policy the owner approves
+;; one exact draft with `niwa-workspace-outbox-approve' (interactively,
+;; `niwa-workspace-outbox-review', which shows the destination, the exact
+;; text and the disclosure caveat first).  Approval covers that send id only,
+;; needs a registered sender, and is rechecked at delivery like any grant.
+;; Any narrowing of the connection's settings after staging or approval
+;; permanently blocks the send, even if the same permission is granted again
+;; (`niwa-workspace-inbox-grant-epoch' never goes back).
 
 ;;; Code:
 
@@ -180,7 +189,8 @@ that name, never from this record."
          (perm (niwa-workspace-inbox-effective-permission workspace connection thread-id))
          (record (list :id send-id :connection connection :event-ref event-ref
                       :thread-id thread-id :session-id session-id :generation generation
-                      :rule rule :text text :status (if (eq perm 'allow) 'staged 'draft-only)))
+                      :rule rule :text text :status (if (eq perm 'allow) 'staged 'draft-only)
+                      :epoch (niwa-workspace-inbox-grant-epoch workspace connection)))
          (store (or (niwa-workspace-outbox--read workspace) '(:sends nil))))
     (niwa-workspace-outbox--write
      workspace (plist-put (copy-sequence store) :sends (cons record (plist-get store :sends))))
@@ -190,10 +200,125 @@ that name, never from this record."
   "Revoke send SEND-ID in WORKSPACE; only a not-yet-in-flight send may be."
   (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
                     (error "Unknown send: %s" send-id))))
-    (unless (memq (plist-get record :status) '(staged draft-only))
+    (unless (memq (plist-get record :status) '(staged draft-only approved))
       (error "Cannot revoke send %s: already %S" send-id (plist-get record :status)))
     (niwa-workspace-outbox--update workspace send-id
                                    (lambda (s) (plist-put s :status 'revoked)))))
+
+;;; Owner notices: one durable, deduplicated message to the workspace owner
+
+(defun niwa-workspace-outbox--notices-file (workspace)
+  "Return WORKSPACE's owner-notice file path."
+  (file-name-concat (niwa-workspace-state-dir workspace) "state" "owner-notices.eld"))
+
+(defun niwa-workspace-outbox-notices (workspace)
+  "Return WORKSPACE's owner notices, newest first, as (:key :text :time) plists.
+Signal an error when the saved notices cannot be read: unknown is not none."
+  (let ((file (niwa-workspace-outbox--notices-file workspace)))
+    (when (file-exists-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (read (current-buffer))))))
+
+(defun niwa-workspace-outbox-notify-owner (workspace key text)
+  "Tell WORKSPACE's owner TEXT once per KEY; return non-nil when it was new.
+The notice is saved before it is shown, so a restart never repeats it, and
+stays listable with `niwa-workspace-outbox-show-notices'.  It wakes no
+session and is copied to no chat."
+  (let ((all (niwa-workspace-outbox-notices workspace)))
+    (unless (cl-find key all :key (lambda (n) (plist-get n :key)) :test #'equal)
+      (niwa--write-private-data-file
+       (niwa-workspace-outbox--notices-file workspace)
+       (cons (list :key key :text text :time (float-time)) all))
+      (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa text :warning)
+      t)))
+
+;;;###autoload
+(defun niwa-workspace-outbox-show-notices ()
+  "List this workspace's owner notices."
+  (interactive)
+  (let ((notices (niwa-workspace-outbox-notices (niwa-workspace-current))))
+    (with-help-window "*niwa owner notices*"
+      (dolist (n notices) (princ (format "%s\n" (plist-get n :text))))
+      (unless notices (princ "No notices.\n")))))
+
+;;; Review: one exact approval under the `reviewed' policy
+
+(defun niwa-workspace-outbox-approve (workspace send-id)
+  "Approve draft SEND-ID in WORKSPACE for exactly one delivery of its own text.
+Refuse unless the draft is still a draft, the connection's current effective
+permission is `reviewed' or `allow', and a sender is registered for it."
+  (let* ((record (or (niwa-workspace-outbox-find-send workspace send-id)
+                     (error "Unknown send: %s" send-id)))
+         (connection (plist-get record :connection)))
+    (unless (eq 'draft-only (plist-get record :status))
+      (error "Only a draft can be approved; send %s is %S" send-id (plist-get record :status)))
+    (unless (niwa-workspace-inbox-permits-p
+             (niwa-workspace-inbox-effective-permission
+              workspace connection (plist-get record :thread-id))
+             'reviewed)
+      (error "Current policy for %s does not allow reviewed replies" connection))
+    (unless (niwa-workspace-outbox-adapter workspace connection)
+      (error "No sender is registered for %s; this draft can only be read" connection))
+    (niwa-workspace-outbox--update
+     workspace send-id
+     (lambda (s) (plist-put (plist-put s :status 'approved)
+                            :epoch (niwa-workspace-inbox-grant-epoch workspace connection))))))
+
+(defun niwa-workspace-outbox-describe (workspace send-id)
+  "Return the disclosure caveat, then SEND-ID's destination and text in WORKSPACE.
+The caveat leads so that a long reply cannot push it out of view."
+  (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
+                    (error "Unknown send: %s" send-id))))
+    (format "%s\n\nReply on %s (connection %s), %S:\n\n%s"
+            niwa-workspace-inbox-disclosure
+            (plist-get record :thread-id) (plist-get record :connection)
+            (plist-get record :status) (plist-get record :text))))
+
+;;;###autoload
+(defun niwa-workspace-outbox-review (workspace send-id)
+  "Read draft SEND-ID in WORKSPACE in a buffer; approving is an explicit button.
+Interactively, choose among this workspace's drafts.  The caveat and the
+destination come first, then the whole text, then the approve button, so
+nothing needs a modal prompt to be read.  A draft without a registered sender
+shows no button.  The text cannot be edited here."
+  (interactive
+   (let* ((workspace (niwa-workspace-current))
+          (drafts (cl-remove-if-not (lambda (s) (eq 'draft-only (plist-get s :status)))
+                                    (niwa-workspace-outbox-sends workspace))))
+     (unless drafts (user-error "No drafts to review in this workspace"))
+     (list workspace
+           (completing-read "Review draft: "
+                            (mapcar (lambda (s) (plist-get s :id)) drafts) nil t))))
+  (let* ((record (niwa-workspace-outbox-find-send workspace send-id))
+         (hash (secure-hash 'sha256 (plist-get record :text))))
+    (with-current-buffer (get-buffer-create "*niwa reply review*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (special-mode)
+        (insert (niwa-workspace-outbox-describe workspace send-id) "\n\n")
+        (if (niwa-workspace-outbox-adapter workspace (plist-get record :connection))
+            (insert-text-button
+             "[Approve and post exactly this reply publicly]"
+             'action (lambda (_) (niwa-workspace-outbox--review-approve workspace send-id hash))
+             'follow-link t)
+          (insert "No sender is registered for this draft; it can only be read.")))
+      (goto-char (point-min))
+      (pop-to-buffer (current-buffer)))))
+
+(defun niwa-workspace-outbox--review-approve (workspace send-id hash)
+  "Approve and deliver SEND-ID in WORKSPACE if its text still matches HASH.
+Approval and delivery recheck the draft, the current policy and the binding."
+  (unless (equal hash (secure-hash 'sha256 (plist-get (niwa-workspace-outbox-find-send
+                                                       workspace send-id)
+                                                      :text)))
+    (user-error "Draft %s changed since it was shown" send-id))
+  (when (yes-or-no-p "Post exactly this reply publicly? ")
+    (niwa-workspace-outbox-approve workspace send-id)
+    (niwa-workspace-outbox-deliver
+     workspace send-id
+     (niwa-workspace-outbox-adapter
+      workspace (plist-get (niwa-workspace-outbox-find-send workspace send-id) :connection)))))
 
 ;;; Deliver
 
@@ -212,7 +337,7 @@ mark `:sending' and call the adapter, which MUST write acceptance evidence
 before its callback runs, or gone-evidence before calling back with `gone'."
   (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
                     (error "Unknown send: %s" send-id))))
-    (unless (eq 'staged (plist-get record :status))
+    (unless (memq (plist-get record :status) '(staged approved))
       (error "Cannot deliver send %s: status %S" send-id (plist-get record :status)))
     (let* ((connection (plist-get record :connection))
            (thread-id (plist-get record :thread-id))
@@ -222,7 +347,10 @@ before its callback runs, or gone-evidence before calling back with `gone'."
        ((niwa-workspace-outbox-gone-p workspace connection thread-id)
         (niwa-workspace-outbox--update
          workspace send-id (lambda (s) (plist-put s :status 'gone))))
-       ((not (eq perm 'allow))
+       ((or (> (niwa-workspace-inbox-grant-epoch workspace connection)
+               (or (plist-get record :epoch) 0))
+            (not (niwa-workspace-inbox-permits-p
+                  perm (if (eq 'approved (plist-get record :status)) 'reviewed 'allow))))
         (niwa-workspace-outbox--update
          workspace send-id (lambda (s) (plist-put s :status 'draft-only-narrowed))))
        ((not (and (equal (plist-get current-binding :session-id) (plist-get record :session-id))
@@ -241,6 +369,13 @@ before its callback runs, or gone-evidence before calling back with `gone'."
                 (lambda (s) (plist-put s :status (cond ((eq success 'gone) 'gone)
                                                        (success 'sent)
                                                        (t 'unknown)))))))
+          (niwa-workspace-outbox-refused
+           (niwa-workspace-outbox--update workspace send-id
+                                          (lambda (s) (plist-put s :status 'refused)))
+           ;; The adapter's reason is a fixed safe sentence: no body, no secret.
+           (niwa-diagnostic-warning
+            (niwa-diagnostic-scope workspace) 'niwa
+            (format "Send %s was refused: %s" send-id (cadr err)) :warning))
           (error
            (niwa-workspace-outbox--update workspace send-id
                                           (lambda (s) (plist-put s :status 'unknown)))
@@ -281,9 +416,20 @@ pending work."
                                    workspace send-connection thread-id))
                          'gone)
                         (t 'unknown))))))
-         ((eq status 'staged) (niwa-workspace-outbox-deliver workspace id adapter)))))))
+         ((memq status '(staged approved))
+          ;; One failing send must not stop the others being recovered.
+          (condition-case err
+              (niwa-workspace-outbox-deliver workspace id adapter)
+            (error (niwa-diagnostic-warning
+                    (niwa-diagnostic-scope workspace) 'niwa
+                    (format "Send %s is unknown after an error: %s" id
+                            (error-message-string err))
+                    :warning)))))))))
 
 ;;; Adapter protocol (implemented by plugins; the recording adapter for now)
+
+(define-error 'niwa-workspace-outbox-refused
+  "Adapter refused a send before contacting its receiver")
 
 (cl-defgeneric niwa-workspace-adapter-send (adapter send-record callback)
   "Send SEND-RECORD via ADAPTER; call CALLBACK with one outcome.

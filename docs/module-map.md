@@ -258,8 +258,10 @@ Prompt / presets / agents
   niwa-schedule.el         session wake-ups: timing, store, one-timer scheduler, mailbox firing
   niwa-coordination.el     workspace chat, delegated tasks, request/report routes and replay
   niwa-workspace-inbox.el   connection event receipts, thread routes and addressed intake
-  niwa-workspace-outbox.el  exact reply drafts, delivery checks and send reconciliation
+  niwa-workspace-outbox.el  exact reply drafts, review/approval, owner notices, delivery checks and send reconciliation
   niwa-recording-adapter.el local receipt and delivery recording without a service
+  niwa-github-adapter.el    one pinned GitHub issue: comment intake, exact reply post, one-off PR merge notice
+  niwa-mail-adapter.el      maildir intake with an ingress-verified sender; drafts only, no sender
   niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume

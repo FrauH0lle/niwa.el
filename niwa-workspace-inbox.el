@@ -274,7 +274,11 @@ revisions) resolve a permission through."
          (cond
           ((null rule) 'draft-only)
           ((or (null rule-perm) (eq rule-perm 'inherit)) ceiling)
-          (t rule-perm)))))))
+          ;; A rule narrows its connection ceiling and never widens it.
+          ((< (or (niwa-workspace-inbox--permission-rank rule-perm) 0)
+              (or (niwa-workspace-inbox--permission-rank ceiling) 0))
+           rule-perm)
+          (t ceiling)))))))
 
 (defun niwa-workspace-inbox--latest-route (routing connection thread-id)
   "Return CONNECTION + THREAD-ID's highest-generation record in ROUTING.
@@ -408,8 +412,14 @@ See `niwa-workspace-inbox--write' for why this goes through
   entries)
 
 (defun niwa-workspace-inbox--permission-rank (permission)
-  "Return PERMISSION's widening rank: wider is larger."
-  (cl-position permission '(draft-only allow)))
+  "Return PERMISSION's widening rank: wider is larger.
+`draft-only' never sends; `reviewed' lets the owner approve one exact draft;
+`allow' sends a staged reply without a second approval."
+  (cl-position permission '(draft-only reviewed allow)))
+
+(defconst niwa-workspace-inbox-disclosure
+  "A session that can post publicly can also read this workspace's project memory and files; anything it can read may appear in its reply.  Read-only access protects them from edits, not from disclosure."
+  "Caveat shown before the owner authorizes public replies.")
 
 (defun niwa-workspace-inbox-connection-settings (workspace connection)
   "Return the active settings for CONNECTION in WORKSPACE, or nil.
@@ -462,6 +472,84 @@ nothing active yet to widen away from."
                    0)))
           names))))
 
+(defun niwa-workspace-inbox-grant-epoch (workspace connection)
+  "Return how many times CONNECTION's settings in WORKSPACE narrowed a permission.
+Monotonic, so a send staged or approved before a narrowing stays blocked
+when the owner later grants the same permission again."
+  (or (plist-get
+       (cl-find connection (niwa-workspace-inbox--settings-read-all workspace)
+                :key (lambda (e) (plist-get e :connection)) :test #'equal)
+       :epoch)
+      0))
+
+(defun niwa-workspace-inbox-disclosure-accepted-p (workspace connection)
+  "Return non-nil when CONNECTION's disclosure was accepted in WORKSPACE.
+Only `niwa-workspace-inbox-accept-pending-settings' or
+`niwa-workspace-inbox-accept-disclosure' sets this; writing settings never does."
+  (plist-get (cl-find connection (niwa-workspace-inbox--settings-read-all workspace)
+                      :key (lambda (e) (plist-get e :connection)) :test #'equal)
+             :accepted))
+
+;;;###autoload
+(defun niwa-workspace-inbox-accept-disclosure (workspace connection)
+  "Record that the owner accepted the disclosure for CONNECTION in WORKSPACE.
+For settings the owner wrote directly rather than through a pending update.
+Interactively, show the caveat and ask for confirmation."
+  (interactive
+   (let* ((workspace (niwa-workspace-current))
+          (connection (completing-read
+                       "Accept the disclosure for connection: "
+                       (mapcar (lambda (e) (plist-get e :connection))
+                               (niwa-workspace-inbox--settings-read-all workspace))
+                       nil t)))
+     (unless (y-or-n-p (format "%s Accept for %s? " niwa-workspace-inbox-disclosure connection))
+       (user-error "Disclosure not accepted"))
+     (list workspace connection)))
+  (let* ((all (niwa-workspace-inbox--settings-read-all workspace))
+         (entry (or (cl-find connection all :key (lambda (e) (plist-get e :connection))
+                             :test #'equal)
+                    (error "Connection %s has no settings to accept" connection))))
+    (niwa-workspace-inbox--settings-write-all
+     workspace (cons (plist-put (copy-sequence entry) :accepted t)
+                     (remq entry all)))))
+
+(defun niwa-workspace-inbox--settings-narrowing-p (current settings)
+  "Return non-nil when SETTINGS lowers an effective permission CURRENT grants.
+Rules in either revision are compared by name, a rule SETTINGS drops included."
+  (and current
+       (cl-some
+        (lambda (name)
+          (< (or (niwa-workspace-inbox--permission-rank
+                  (niwa-workspace-inbox--settings-effective-permission settings name))
+                 0)
+             (or (niwa-workspace-inbox--permission-rank
+                  (niwa-workspace-inbox--settings-effective-permission current name))
+                 0)))
+        (delete-dups
+         (cons nil (mapcar (lambda (r) (plist-get r :name))
+                           (append (plist-get (plist-get current :inbox) :start_rules)
+                                   (plist-get (plist-get settings :inbox) :start_rules))))))))
+
+(defun niwa-workspace-inbox-permits-p (permission needed)
+  "Return non-nil when PERMISSION is at least as wide as NEEDED."
+  (>= (or (niwa-workspace-inbox--permission-rank permission) 0)
+      (or (niwa-workspace-inbox--permission-rank needed) 0)))
+
+(defun niwa-workspace-inbox--settings-entry (connection existing active pending
+                                                        overrides accepted)
+  "Return CONNECTION's settings entry; EXISTING is the entry it replaces.
+ACTIVE is what governs now, PENDING an update awaiting acceptance, OVERRIDES
+the retained owner overrides and ACCEPTED whether the owner accepted the
+disclosure.  The epoch advances when ACTIVE narrows what EXISTING granted."
+  (append (list :connection connection :settings active)
+          (and pending (list :pending pending))
+          (and overrides (list :overrides overrides))
+          (list :epoch (+ (or (plist-get existing :epoch) 0)
+                          (if (niwa-workspace-inbox--settings-narrowing-p
+                               (plist-get existing :settings) active)
+                              1 0))
+                :accepted accepted)))
+
 (defun niwa-workspace-inbox-write-settings (workspace connection settings &rest keys)
   "Durably store SETTINGS for CONNECTION in WORKSPACE.
 An update that would widen ANY effective reply permission SETTINGS grants
@@ -496,10 +584,9 @@ intentionally excludes (see
          (overrides (if (plist-member keys :overrides)
                         (plist-get keys :overrides)
                       (plist-get existing :overrides)))
-         (base (if widening
-                   (list :connection connection :settings current :pending settings)
-                 (list :connection connection :settings settings)))
-         (entry (if overrides (plist-put base :overrides overrides) base)))
+         (entry (niwa-workspace-inbox--settings-entry
+                 connection existing (if widening current settings)
+                 (and widening settings) overrides (plist-get existing :accepted))))
     (niwa-workspace-inbox--settings-write-all
      workspace
      (cons entry
@@ -508,8 +595,8 @@ intentionally excludes (see
       (niwa-diagnostic-warning
        (niwa-diagnostic-scope workspace) 'niwa
        (or (plist-get keys :reason)
-          (format "Connection %s: reply permission would widen; to accept, run M-x niwa-workspace-inbox-accept-pending-settings"
-                  connection))
+          (format "Connection %s: reply permission would widen. %s To accept, run M-x niwa-workspace-inbox-accept-pending-settings"
+                  connection niwa-workspace-inbox-disclosure))
        :warning))
     entry))
 
@@ -527,7 +614,8 @@ Acceptance preserves explicit overrides and never promotes old drafts."
      (let* ((connection (completing-read "Accept Inbox settings for connection: " names nil t))
             (pending (niwa-workspace-inbox-pending-settings workspace connection)))
        (unless pending (user-error "Connection %s no longer has pending settings" connection))
-       (unless (yes-or-no-p (format "Accept wider reply permissions for %s? " connection))
+       (unless (yes-or-no-p (format "%s\n\nAccept wider reply permissions for %s? "
+                                    niwa-workspace-inbox-disclosure connection))
          (user-error "Inbox settings not accepted"))
        (unless (equal pending (niwa-workspace-inbox-pending-settings workspace connection))
          (user-error "Pending Inbox settings changed; run the command again"))
@@ -540,9 +628,8 @@ Acceptance preserves explicit overrides and never promotes old drafts."
     (when pending
       (niwa-workspace-inbox--settings-write-all
        workspace
-       (cons (if overrides
-                 (list :connection connection :settings pending :overrides overrides)
-               (list :connection connection :settings pending))
+       (cons (niwa-workspace-inbox--settings-entry
+              connection existing pending nil overrides t)
              (cl-remove-if (lambda (e) (equal (plist-get e :connection) connection)) all))))
     pending))
 
@@ -667,13 +754,16 @@ sample description refresh in a test fixture."
 
 (defun niwa-workspace-inbox-eval-rule (rule facts)
   "Return non-nil when RULE's `:when' matcher accepts FACTS.
-Only literal equality is tested; an empty matcher matches everything, and an
-expected value of t matches any truthy actual value."
+Only literal equality is tested; an empty matcher matches everything, an
+expected value of t matches any truthy actual value, and `(:any A B ...)'
+matches any one of the listed values."
   (let ((conditions (plist-get rule :when)) (matched t))
     (while (and matched conditions)
       (let* ((key (pop conditions)) (expected (pop conditions))
              (actual (plist-get facts key)))
-        (setq matched (if (eq expected t) actual (equal expected actual)))))
+        (setq matched (cond ((eq expected t) actual)
+                            ((eq (car-safe expected) :any) (member actual (cdr expected)))
+                            (t (equal expected actual))))))
     matched))
 
 (defun niwa-workspace-inbox--first-matching-rule (settings facts)
@@ -960,6 +1050,13 @@ already admitted mail on this thread untouched."
     (niwa-workspace-inbox--write
      workspace (plist-put (plist-put (copy-sequence store) :routing routes) :receipts receipts))))
 
+(defun niwa-workspace-inbox--follow-up-p (settings facts)
+  "Return non-nil when FACTS may follow a bound thread under SETTINGS.
+SETTINGS' optional `:inbox' `:follow_up_when' is a matcher like a start rule's
+`:when'.  Absent, every event on a bound thread follows."
+  (let ((matcher (plist-get (plist-get settings :inbox) :follow_up_when)))
+    (or (null matcher) (niwa-workspace-inbox-eval-rule (list :when matcher) facts))))
+
 (defun niwa-workspace-inbox--admit (workspace connection event-id thread-id facts settings
                                     acknowledge)
   "Admit EVENT-ID and FACTS for CONNECTION in WORKSPACE, then ACKNOWLEDGE.
@@ -978,13 +1075,22 @@ fresh generation; an inaccessible root leaves the event retryable."
         (niwa-workspace-inbox-release workspace connection thread-id)))
     (if-let* ((bound (niwa-workspace-inbox-route workspace connection thread-id)))
         (when (memq (car (niwa-workspace-inbox-session-status workspace bound)) '(:live :resumed))
-          (niwa-workspace-inbox--touch-route workspace connection thread-id)
-          (let ((generation (niwa-workspace-inbox-binding-generation workspace connection thread-id)))
-            (niwa-workspace-inbox--write-receipt
-             workspace (list :connection connection :event-id event-id :thread-id thread-id
-                             :recipient-id bound :status 'committing :generation generation))
-            (niwa-workspace-inbox--commit-mail workspace connection event-id thread-id bound
-                                               generation facts acknowledge)))
+          (if (not (niwa-workspace-inbox--follow-up-p settings facts))
+              ;; Rejected under a real current binding: a durable no-match, so
+              ;; neither a replay nor a later release can start work from it.
+              (progn
+                (niwa-workspace-inbox--write-receipt
+                 workspace (list :connection connection :event-id event-id :thread-id thread-id
+                                 :recipient-id nil :status 'no-match))
+                (funcall acknowledge t))
+            (niwa-workspace-inbox--touch-route workspace connection thread-id)
+            (let ((generation (niwa-workspace-inbox-binding-generation workspace connection
+                                                                       thread-id)))
+              (niwa-workspace-inbox--write-receipt
+               workspace (list :connection connection :event-id event-id :thread-id thread-id
+                               :recipient-id bound :status 'committing :generation generation))
+              (niwa-workspace-inbox--commit-mail workspace connection event-id thread-id bound
+                                                 generation facts acknowledge))))
       (if-let* ((rule (and settings (niwa-workspace-inbox--first-matching-rule settings facts))))
           (let* ((released (and thread-id (niwa-workspace-inbox--thread-record
                                            workspace connection thread-id)))

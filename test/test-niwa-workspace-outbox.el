@@ -429,5 +429,156 @@ writer that bound neither.")
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
 
+;;; Reviewed replies: one exact approval under an explicit policy
+
+(defun niwa-outbox-test--reviewed (workspace connection adapter &optional register)
+  "Make CONNECTION reviewed-only in WORKSPACE, optionally REGISTER ADAPTER."
+  (when register (niwa-workspace-outbox-register-adapter workspace connection adapter))
+  (niwa-workspace-inbox-write-settings
+   workspace connection (niwa-recording-adapter-settings connection 'reviewed)))
+
+(defun niwa-outbox-test--status (workspace send)
+  "Return SEND's current status in WORKSPACE."
+  (plist-get (niwa-workspace-outbox-find-send workspace (plist-get send :id)) :status))
+
+(niwa-deftest niwa-workspace-outbox-approve/delivers-only-the-approved-draft ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter t)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-rv" "sess-rv")
+    (let ((a (niwa-outbox-test--stage workspace connection "ev-a" "text a" "sess-rv" "th-rv"))
+          (b (niwa-outbox-test--stage workspace connection "ev-b" "text b" "sess-rv" "th-rv")))
+      (should (eq 'draft-only (plist-get a :status)))
+      (niwa-workspace-outbox-approve workspace (plist-get a :id))
+      (niwa-workspace-outbox-deliver workspace (plist-get a :id) adapter)
+      (should (eq 'sent (niwa-outbox-test--status workspace a)))
+      (should (equal '("text a") (mapcar (lambda (r) (plist-get r :text))
+                                         (niwa-recording-adapter-sent adapter))))
+      ;; The other draft was never approved and still cannot be delivered.
+      (should-error (niwa-workspace-outbox-deliver workspace (plist-get b :id) adapter))
+      (should (eq 'draft-only (niwa-outbox-test--status workspace b))))))
+
+(niwa-deftest niwa-workspace-outbox-approve/needs-explicit-policy-and-a-sender ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-np" "sess-np")
+    ;; draft-only never approves, even with a sender registered.
+    (niwa-workspace-outbox-register-adapter workspace connection adapter)
+    (niwa-workspace-inbox-write-settings
+     workspace connection (niwa-recording-adapter-settings connection 'draft-only))
+    (let ((draft (niwa-outbox-test--stage workspace connection "ev-np" "t" "sess-np" "th-np")))
+      (should-error (niwa-workspace-outbox-approve workspace (plist-get draft :id)))
+      ;; Reviewed policy but no sender for this connection (a mail-like one).
+      (clrhash niwa-workspace-outbox--adapter-registry)
+      (niwa-outbox-test--reviewed workspace connection adapter)
+      (should-error (niwa-workspace-outbox-approve workspace (plist-get draft :id)))
+      (should (eq 'draft-only (niwa-outbox-test--status workspace draft)))
+      (should-not (niwa-recording-adapter-sent adapter)))))
+
+(niwa-deftest niwa-workspace-outbox-approve/narrowing-blocks-and-regrant-does-not-revive (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter t)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-nr" "sess-nr")
+    (let ((draft (niwa-outbox-test--stage workspace connection "ev-nr" "t" "sess-nr" "th-nr")))
+      (niwa-workspace-outbox-approve workspace (plist-get draft :id))
+      (niwa-workspace-inbox-write-settings
+       workspace connection (niwa-recording-adapter-settings connection 'draft-only))
+      (niwa-workspace-inbox-write-settings
+       workspace connection (niwa-recording-adapter-settings connection 'reviewed))
+      (niwa-workspace-inbox-accept-pending-settings workspace connection)
+      (niwa-workspace-outbox-replay workspace adapter connection)
+      (should (eq 'draft-only-narrowed (niwa-outbox-test--status workspace draft)))
+      (should-not (niwa-recording-adapter-sent adapter)))))
+
+(niwa-deftest niwa-workspace-outbox-approve/released-binding-blocks ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter t)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-rb" "sess-rb")
+    (let ((draft (niwa-outbox-test--stage workspace connection "ev-rb" "t" "sess-rb" "th-rb")))
+      (niwa-workspace-outbox-approve workspace (plist-get draft :id))
+      (niwa-workspace-inbox-release workspace connection "th-rb")
+      (niwa-workspace-outbox-deliver workspace (plist-get draft :id) adapter)
+      (should-not (eq 'sent (niwa-outbox-test--status workspace draft)))
+      (should-not (niwa-recording-adapter-sent adapter)))))
+
+(niwa-deftest niwa-workspace-inbox-effective-permission/rule-cannot-widen-reviewed ()
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-write-settings
+     workspace connection
+     (niwa-recording-adapter-settings
+      connection 'reviewed
+      (list (list :name "wide" :when '(:author "alice") :reply_permission 'allow))))
+    (niwa-workspace-inbox--bind workspace connection "th-rw" "sess-rw" "wide")
+    (should (eq 'reviewed (niwa-workspace-inbox-effective-permission
+                           workspace connection "th-rw")))))
+
+(niwa-deftest niwa-workspace-inbox-write-settings/draft-only-to-reviewed-waits (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-write-settings
+     workspace connection (niwa-recording-adapter-settings connection 'draft-only))
+    (niwa-workspace-inbox-write-settings
+     workspace connection (niwa-recording-adapter-settings connection 'reviewed))
+    (should (niwa-workspace-inbox-pending-settings workspace connection))
+    (should (eq 'draft-only (niwa-workspace-inbox-effective-permission
+                             workspace connection "th-none")))))
+
+(niwa-deftest niwa-workspace-outbox-describe/shows-destination-text-and-caveat ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-ds" "sess-ds")
+    (let* ((draft (niwa-outbox-test--stage workspace connection "ev-ds" "Exact words." "sess-ds" "th-ds"))
+           (text (niwa-workspace-outbox-describe workspace (plist-get draft :id))))
+      (should (string-match-p "th-ds" text))
+      (should (string-match-p "Exact words\\." text))
+      ;; The caveat comes first, so a long reply cannot push it out of view.
+      (should (< (string-search niwa-workspace-inbox-disclosure text)
+                 (string-search "Exact words." text))))))
+
+(niwa-deftest niwa-workspace-outbox-replay/one-failing-send-does-not-stop-the-rest (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-rf" "sess-rf")
+    (let* ((bad (niwa-outbox-test--stage workspace connection "ev-bad" "bad" "sess-rf" "th-rf"))
+           (good (niwa-outbox-test--stage workspace connection "ev-good" "good" "sess-rf" "th-rf"))
+           (failing (niwa-recording-adapter-make
+                     workspace
+                     (lambda (adapter ws record callback)
+                       (if (equal (plist-get record :id) (plist-get bad :id))
+                           (signal 'niwa-workspace-outbox-refused '("not this destination"))
+                         (niwa-workspace-outbox-write-ack ws (plist-get record :id) record)
+                         (funcall callback t))))))
+      (niwa-workspace-outbox-replay workspace failing connection)
+      (should (eq 'refused (niwa-outbox-test--status workspace bad)))
+      (should (eq 'sent (niwa-outbox-test--status workspace good))))))
+
+(niwa-deftest niwa-workspace-outbox-review/button-follows-the-whole-text-and-posts-only-on-click ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter t)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-bt" "sess-bt")
+    (let* ((long (make-string 5000 ?x))
+           (draft (niwa-outbox-test--stage workspace connection "ev-bt" long "sess-bt" "th-bt")))
+      (niwa-workspace-outbox-review workspace (plist-get draft :id))
+      (with-current-buffer "*niwa reply review*"
+        (should buffer-read-only)
+        (goto-char (point-min))
+        (let ((button (save-excursion (forward-button 1) (button-at (point)))))
+          (should button)
+          ;; The caveat and destination precede the text; the button follows all of it.
+          (should (< (string-search niwa-workspace-inbox-disclosure (buffer-string))
+                     (string-search "th-bt" (buffer-string))
+                     (string-search long (buffer-string))
+                     (button-start button)))
+          (should-not (niwa-recording-adapter-sent adapter))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+            (push-button (button-start button)))))
+      (should (eq 'sent (niwa-outbox-test--status workspace draft))))))
+
+(niwa-deftest niwa-workspace-outbox-review/senderless-draft-has-no-button ()
+  (niwa-inbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-nb" "sess-nb")
+    (let ((draft (niwa-outbox-test--stage workspace connection "ev-nb" "read me" "sess-nb" "th-nb")))
+      (niwa-workspace-outbox-review workspace (plist-get draft :id))
+      (with-current-buffer "*niwa reply review*"
+        (goto-char (point-min))
+        (should-not (ignore-errors (forward-button 1) t))
+        (should (string-match-p "can only be read" (buffer-string)))))))
+
 (provide 'test-niwa-workspace-outbox)
 ;;; test-niwa-workspace-outbox.el ends here

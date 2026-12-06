@@ -113,13 +113,16 @@ Run one recovery pass for this connection, acknowledging before any wake."
 ;;; Settings helpers
 
 (defun niwa-recording-adapter-settings (connection &optional reply-permission
-                                                   start-rules)
+                                                   start-rules follow-up-when)
   "Return a settings plist for a recording CONNECTION.
 REPLY-PERMISSION defaults to `allow'.  START-RULES is a list of rule plists.
+FOLLOW-UP-WHEN, if given, is the matcher a later event on a bound thread
+must satisfy.
 The plist is suitable for `niwa-workspace-inbox-write-settings'."
   (list :connection connection
         :outbox (list :reply_permission (or reply-permission 'allow))
-        :inbox (list :start_rules (or start-rules nil))))
+        :inbox (append (list :start_rules (or start-rules nil))
+                       (and follow-up-when (list :follow_up_when follow-up-when)))))
 
 (provide 'niwa-recording-adapter)
 ;;; niwa-recording-adapter.el ends here

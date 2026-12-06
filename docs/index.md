@@ -64,6 +64,8 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`permissions.md`](permissions.md) — permission decision chain,
   bucket precedence, Bash/Eval specifics,
   sub-agent permission propagation, example config
+- [`workspace-providers.md`](workspace-providers.md) — configuring the GitHub issue
+  and mail connections, polling, reviewed replies, the public-posting caveat
 - [`guardian-prompts.md`](guardian-prompts.md) — trusted guardian
   prompts, untrusted evidence boundaries, response contracts, examples
 - [`agents.md`](agents.md) — worker/explorer/verifier/reviewer,
