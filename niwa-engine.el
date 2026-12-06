@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'gptel-openai-responses)
 (require 'gptel-request)
 (require 'niwa-structs)
 
@@ -33,11 +34,26 @@
 (declare-function niwa-transcript--skip-leading-summary-block "niwa-transcript" (pos))
 (autoload 'niwa-transcript--skip-leading-summary-block "niwa-transcript")
 
+(defun niwa-engine--codex-routing-uuid (name)
+  "Return a stable name-based UUID string for NAME.
+The Codex backend takes UUIDs in its session headers; niwa ids are not
+UUIDs, so each id maps to the same UUID on every request."
+  (let ((hash (secure-hash 'sha1 name)))
+    (format "%s-%s-5%s-%x%s-%s"
+            (substring hash 0 8) (substring hash 8 12) (substring hash 13 16)
+            (logior 8 (logand 3 (string-to-number (substring hash 16 17) 16)))
+            (substring hash 17 20) (substring hash 20 32))))
+
 (defun niwa-engine--codex-cache-key (fsm)
-  "Set the Codex cache key in FSM's prompt buffer before serialization.
+  "Set FSM's Codex prompt cache key and session routing before serialization.
 Normal sends and compaction reach this boundary after applying their
 effective backend and request parameters.  Use the source session id,
-with a separate key for each agent's distinct conversation prefix."
+with a separate key for each agent's distinct conversation prefix.
+
+The key alone does not keep a session on one backend machine, so its
+prompt cache rarely hits.  Like the Codex CLI, also name the root
+session and the conversation thread in request headers, recorded in
+FSM's info for `niwa-engine--codex-session-headers'."
   (let* ((info (gptel-fsm-info fsm))
          (source (plist-get info :buffer))
          (prompt (plist-get info :data)))
@@ -48,15 +64,39 @@ with a separate key for each agent's distinct conversation prefix."
           (when-let* ((session (buffer-local-value 'niwa--session source))
                       (id (niwa-session-session-id session))
                       ((stringp id)))
-            (let ((inv (buffer-local-value 'niwa--agent-invocation source)))
+            (let* ((inv (buffer-local-value 'niwa--agent-invocation source))
+                   (key (if (and inv (niwa-agent-invocation-p inv))
+                            (format "%s:%s" id (niwa-agent-invocation-agent-id inv))
+                          id)))
               (setq-local gptel--request-params
                           (plist-put (copy-sequence gptel--request-params)
-                                     :prompt_cache_key
-                                     (if (and inv (niwa-agent-invocation-p inv))
-                                         (format "%s:%s" id (niwa-agent-invocation-agent-id inv))
-                                       id))))))))))
+                                     :prompt_cache_key key))
+              (setf (gptel-fsm-info fsm)
+                    (plist-put info :niwa-codex-routing
+                               `(("session-id" . ,(niwa-engine--codex-routing-uuid id))
+                                 ("thread-id" . ,(niwa-engine--codex-routing-uuid key))))))))))))
+
+(defun niwa-engine--codex-session-headers (header-function info)
+  "Return HEADER-FUNCTION's headers for INFO plus its Codex session routing."
+  (append (funcall header-function info) (plist-get info :niwa-codex-routing)))
+
+(cl-defmethod gptel--request-data :around ((_backend gptel-openai-responses) _prompts)
+  "Send the system prompt as the first developer message of the input.
+Models from GPT-6.2 on append top-level instructions after the input,
+bill them as uncached input on every request and cut each request's
+reusable prefix short of the previous one.  gptel still sends the
+system prompt as instructions; once it leads the input itself, no
+instructions remain and this does nothing."
+  (let ((data (cl-call-next-method)))
+    (when-let* ((instructions (plist-get data :instructions)))
+      (cl-remf data :instructions)
+      (setq data (plist-put data :input
+                            (vconcat (list (list :role "developer" :content instructions))
+                                     (plist-get data :input)))))
+    data))
 
 (advice-add 'gptel--realize-query :before #'niwa-engine--codex-cache-key)
+(advice-add 'gptel--openai-oauth-header :around #'niwa-engine--codex-session-headers)
 
 (cl-defgeneric niwa-engine-info (owner)
   "Return the workflow context plist for turn OWNER.
