@@ -10,6 +10,32 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- **Always-on niwa**: event sources and a gateway, a durable inbox, a
+  dispatcher for event-triggered standing assignments, mandates with ceilings,
+  and an unattended toggle. Goals and settled decisions are in
+  `.scratch/always-on/map.md`, a wayfinder map whose open tickets are in
+  `.scratch/always-on/issues/`.
+- **Stranded agents: detect, recover and prevent.** In one session tree
+  with about 20 retained agents (2026-12-01), turns repeatedly stopped
+  without anyone noticing: a fail-closed PreToolUse hook timed out under
+  event-loop lag and stopped the turn; a pending session publication blocked
+  every tool tree-wide; mail sent to a running agent was not acted on; agents
+  exhausted their context mid-task. `ListAgents` still showed them as
+  `running`, so stalls surfaced only after 40-90 minutes, by checking for
+  live processes and recent file changes in their worktrees. Consider: an
+  agent-level liveness signal (last tool call or model output time) shown in
+  the roster; a built-in watchdog that reports stalled turns to the parent;
+  a resumable "turn stopped by hook" state instead of a silent stop; and
+  backpressure that limits concurrent agents by Emacs event-loop lag rather
+  than by a fixed `agent-turn-capacity`.
+  A nested grandchild reviewer (`/root/fix-3de/review3e-dispatch`) stayed
+  `running` for about 11 hours after its parent had finished, keeping the
+  sleep inhibitor active and blocking standby. It had no worktree, so a
+  worktree-based watchdog never saw it. Consider ending or flagging a child's
+  descendants when the child's own turn completes.
+  It recurred the next day with `/root/fidelity-a/gateway` (3 hours, after its
+  parent had already reported); interrupting it woke the finished parent again.
+
 ## Defects
 
 ## Hook extensions

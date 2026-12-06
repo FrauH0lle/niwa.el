@@ -7,7 +7,7 @@
 - [Completion-time reminders cannot enforce a finished turn](completion-time-hook-reminders.md) - Place guidance where it can affect the intended turn; do not mistake a context-only completion hook for enforcement
 - [Preserve the requested editing surface](preserve-requested-editing-surface.md) - A whiteboard redesign request means editing that whiteboard, not substituting a separate preview.
 - [Investigate history before recommending removal of a boundary](investigate-history-before-removing-boundaries.md) - Read the commits and ADRs that introduced a boundary before proposing to remove it
-- [Verify the real consumer boundary, not intermediate success](rendered-state-verification-feedback.md) - Check what the real caller can use, either by exercising that path or by independently tracing artifacts to an execution that did.
+- [Verify the real consumer boundary, not intermediate success](rendered-state-verification-feedback.md) - Check what the actual caller can open or read, including saved history, and test delivery replay after consumption.
 - [Background-work UI: visible, unified, and composer-stable](execution-ui-presentation-preference.md) - Make scheduled work discoverable without crowding the composer; keep running work unified and completed entries inspectable.
 - [Keep live inspection non-perturbing and diagnostics representative](bounded-live-inspection-probes.md) - Bound probe overhead, keep instrumentation and raw function printing out of live Emacs, and preserve intermittent evidence.
 - [Judge inline image previews by displayed size](inline-image-size-feedback.md) - Compact previews are a visual requirement, not a preference for pixel or fractional settings
@@ -15,7 +15,7 @@
 - [Do not attribute guesses or unchecked behavior to reference systems](reference-system-values-feedback.md) - Check authoritative documentation, source, or observed behavior before using another product to justify a design
 - [Reduce permission prompts' visual weight](permission-prompt-visual-weight.md) - User finds sandbox and permission prompts imposing and prefers collapsing parts of them
 - [View changes must preserve rendering and CPU gains](view-render-performance-constraint.md) - Treat rendering and CPU cost as hard constraints; check allocation and GC when diagnosing intermittent graphical lag.
-- [Correctness and simplicity without losing features or performance](development-priorities-user-preference.md) - Reduce implementation and UX complexity without optimizing concept counts or imposing unevidenced restrictions.
+- [Correctness and simplicity without losing features or performance](development-priorities-user-preference.md) - Reduce complexity and desktop friction; weigh temporary safeguards against the fix already planned in the same body of work.
 - [Keep named-agent guidance uniform](uniform-agent-role-guidance-feedback.md) - Make general-purpose delegation discoverable without singling out verifier for special contrasting guidance
 - [Show recurring advisories only once](one-time-recurring-advisories.md) - Repeated informational warnings become tedious; avoid repeatedly showing the same advisory
 - [Review observational Eval by its visible effects](observational-eval-review-feedback.md) - Unconfined execution alone is not a reason to defer task-relevant observational Eval; preserve safety boundaries and bounded explanations
@@ -47,3 +47,8 @@
 - [Ask before moving master](linear-master-history-preference.md) - Read the maintained linear-landing procedure and ask before moving master itself.
 - [Surface missing information rather than adding a routine handoff footer](surface-missing-information-in-handoffs.md) - Flag missing information that would make the answer depend on guesses; keep traffic-light handoffs opt-in.
 - [Aim for feature parity across Niwa engines](engine-feature-parity-preference.md) - Consider both gptel and Claude Code/ACP when scoping shared features, even if the motivating report came from only one engine.
+- [Keep plugin examples out of architecture diagram labels](architecture-diagram-plugin-examples.md) - Label components by role and put optional plugin examples in a companion chart so they do not look required.
+- [Reuse scoped authorization without asking again](scoped-autonomy-without-repeat-approval.md) - Check existing authorization at delivery, and ask only when the proposed change would expand it.
+- [Keep delegated launch, approval, and reply authority separate](delegated-work-authority-preference.md) - Let collaborators start approved workers without promoting them to owner, and keep later approvals and replies within their own scope.
+- [Hold exclusive delivery when the old executor may still act](exclusive-delivery-ambiguous-holder-feedback.md) - Require complete claimant identity and distinguish ambiguous holder identity from confirmed executor death.
+- [Keep private request settlement within the original audience](private-request-lifecycle-audience-feedback.md) - Test that excluded collaborators receive neither an owner-only card nor its settlement event.
