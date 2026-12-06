@@ -3005,6 +3005,16 @@ async function main() {
                  allowFeedback: true});
   document.hidden = false;
   const card = nodes.requests.children[0];
+  // A mirrored worker card names its source in the head; others show none.
+  assert.equal(card.children.find(c => c.className === 'rhead')
+    .children.find(c => c.className === 'rhead-source'), undefined);
+  await deliver({t: 'ui-request', reqId: 45, body: 'Run ls?', bodyKind: 'text',
+                 options: [{id: 0, label: 'Allow once'}], allowFeedback: false,
+                 source: {id: 's-1', name: 'Fix the build'}});
+  const mirrored = nodes.requests.children.find(c => c.dataset.reqId === '45');
+  assert.equal(mirrored.children.find(c => c.className === 'rhead')
+    .children.find(c => c.className === 'rhead-source').textContent, 'Fix the build');
+  await deliver({t: 'ui-request-end', reqId: 45});
   assert.match(textOf(card), /Run rm -rf \/tmp\/x\?/);
   const controls = card.children.find(c => c.className === 'request-controls');
   const sentBefore = first.sent.length;

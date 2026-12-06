@@ -144,6 +144,19 @@
                   "niwa-collaboration-transport" (transport peer frame))
 (defvar niwa-collaboration--max-frame-json-bytes)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-room-owner-only-p "niwa-coordination" (room))
+(declare-function niwa-coordination-chat-room-p "niwa-coordination" (room))
+
+;; `niwa-permission-queue'
+(declare-function niwa-permission-queue-redraw "niwa-permission-queue" (session))
+
+;; `niwa-side-conversation'
+(declare-function niwa-side-conversation-mutation-warning-pending-p
+                  "niwa-side-conversation" (record))
+(autoload 'niwa-side-conversation-mutation-warning-pending-p
+  "niwa-side-conversation")
+
 ;; `niwa-interaction-prompt'
 (declare-function niwa--prompt--settle
                   "niwa-interaction-prompt" (overlay outcome))
@@ -524,9 +537,6 @@ output to the answering guest.")
              (plist-get room :guests))
     (nreverse peers)))
 
-(declare-function niwa-coordination-room-owner-only-p "niwa-coordination"
-                  (room))
-
 (defun niwa-collaboration--effective-audience (room audience)
   "Return the AUDIENCE ROOM enforces: `owner' in a delegation root's room."
   (or audience
@@ -574,10 +584,52 @@ shows the option among the rest rather than guessing by position."
         ((or 'allow-session 'allow-always) "allow-wider")
         ((or 'deny-once 'deny-session 'deny) "deny"))))
 
-(defun niwa-collaboration--ui-request-frame (request-id overlay)
-  "Return the ui-request frame for OVERLAY under REQUEST-ID."
+(defun niwa-collaboration--chat-room-for-session (session)
+  "Return the live workspace-chat room of SESSION's workspace, or nil."
+  (when-let* ((workspace (and session (niwa-session-workspace session))))
+    (seq-find (lambda (room)
+                (and (fboundp 'niwa-coordination-chat-room-p)
+                     (niwa-coordination-chat-room-p room)
+                     (let ((other (niwa-session-workspace
+                                   (plist-get room :session))))
+                       (and (eq (niwa-workspace-type other)
+                                (niwa-workspace-type workspace))
+                            (equal (niwa-workspace-id other)
+                                   (niwa-workspace-id workspace))))))
+              (niwa-collaboration--room-list))))
+
+(defun niwa-collaboration--presenting-rooms (overlay)
+  "Return the rooms that present OVERLAY: its own and the workspace chat's.
+A permission card is also mirrored into its workspace's chat room, whose
+owner-only audience decides who sees and answers it; a session already shared
+keeps its own room and audience."
+  (let ((own (niwa-collaboration--room-for-overlay overlay)))
+    (delq nil
+          (list own
+                (when-let* (((overlay-get overlay 'niwa-permission-prompt))
+                            (chat (niwa-collaboration--chat-room-for-session
+                                   (plist-get (overlay-get
+                                               overlay
+                                               'niwa-view-interaction-entry)
+                                              :session)))
+                            ((not (eq chat own))))
+                  chat)))))
+
+(defun niwa-collaboration--ui-request-frame (request-id overlay &optional room)
+  "Return the ui-request frame for OVERLAY under REQUEST-ID.
+A card raised by another session than ROOM's carries that session as `source'."
   (let* ((remote (overlay-get overlay 'niwa--remote))
-         (roles (plist-get remote :option-roles)))
+         (roles (plist-get remote :option-roles))
+         (source (when-let* ((session
+                              (plist-get (overlay-get
+                                          overlay 'niwa-view-interaction-entry)
+                                         :session))
+                             ((not (eq session (plist-get room :session)))))
+                   (list :source
+                         `(("id" . ,(niwa-session-session-id session))
+                           ("name" . ,(truncate-string-to-width
+                                       (or (niwa-session-name session) "")
+                                       80 nil nil "…")))))))
     (append
      (list :t "ui-request"
            :reqId request-id
@@ -593,6 +645,7 @@ shows the option among the rest rather than guessing by position."
                                ,@(when role `(("role" . ,role))))))
            :allowFeedback
            (if (plist-get remote :feedback) t :json-false))
+     source
      (when-let* ((notice (plist-get remote :notice)))
        (list :notice notice))
      (when (plist-get remote :options-owner-only)
@@ -609,13 +662,17 @@ shows the option among the rest rather than guessing by position."
        (list :questions (vconcat (funcall questions)))))))
 
 (defun niwa-collaboration--on-prompt-created (overlay)
-  "Present prompt OVERLAY to the active room's writable guests.
+  "Present prompt OVERLAY to its rooms' writable guests.
 
 A re-render of the same interaction -- the permission queue redraws its
 head on every selection change -- reuses the existing request id, so a
 guest sees one card updated in place instead of an accumulating pile."
-  (when-let* ((room (niwa-collaboration--room-for-overlay overlay))
-              (remote (overlay-get overlay 'niwa--remote)))
+  (dolist (room (niwa-collaboration--presenting-rooms overlay))
+    (niwa-collaboration--present-prompt room overlay)))
+
+(defun niwa-collaboration--present-prompt (room overlay)
+  "Present prompt OVERLAY to ROOM's audience."
+  (when-let* ((remote (overlay-get overlay 'niwa--remote)))
     (when niwa-collaboration-remote-interactions
       (let* ((requests (plist-get room :ui-requests))
              (interaction-id
@@ -639,14 +696,16 @@ guest sees one card updated in place instead of an accumulating pile."
              (peers (niwa-collaboration--audience-peers room overlay)))
         (puthash request-id overlay requests)
         (let ((frame (niwa-collaboration--ui-request-frame
-                      request-id overlay)))
+                      request-id overlay room)))
           (dolist (peer peers)
             (niwa-collaboration--transport-send
              (plist-get room :transport) peer frame)))
         (unless existing-id
           ;; Waking a guest for a decision it is not shown is noise, so
           ;; the push follows the same audience the frame did.
-          (if (plist-get remote :audience)
+          ;; The chat room's owner-only audience narrows the wake too.
+          (if (niwa-collaboration--effective-audience
+               room (plist-get remote :audience))
               (niwa-collaboration--push-guests
                room (delq nil
                           (mapcar (lambda (peer)
@@ -667,8 +726,9 @@ knows where it lived."
       (maphash
        (lambda (request-id tracked)
          (when (eq tracked overlay)
+           ;; Only the peers shown the card learn its id or when it ended.
            (remhash request-id requests)
-           (dolist (peer (niwa-collaboration--writable-peers room))
+           (dolist (peer (niwa-collaboration--audience-peers room overlay))
              (niwa-collaboration--transport-send
               (plist-get room :transport) peer
               (list :t "ui-request-end" :reqId request-id)))))
@@ -689,7 +749,7 @@ must not collect a decision it may not see by reconnecting."
         (when (niwa-collaboration--audience-peer-p room peer audience)
           (niwa-collaboration--send-guarded
            room peer
-           (niwa-collaboration--ui-request-frame request-id overlay)))))))
+           (niwa-collaboration--ui-request-frame request-id overlay room)))))))
 
 (defun niwa-collaboration-retire-permission-requests (session entries)
   "Retire SESSION's expired permission ENTRIES from guest surfaces.
@@ -698,7 +758,8 @@ callback.  Each affected guest receives one nonterminal batch notice."
   ;; Expiring a local queue must not load the optional sharing subsystem.
   (when (featurep 'niwa-collaboration)
     (dolist (room (niwa-collaboration--room-list))
-      (when (eq session (plist-get room :session))
+      (when (or (eq session (plist-get room :session))
+                (eq room (niwa-collaboration--chat-room-for-session session)))
         (let ((requests (plist-get room :ui-requests))
               retired audience)
           (maphash
@@ -749,6 +810,14 @@ input; the questionnaire handler validates the shape for each question."
                          answers)))
             (when (<= bytes niwa-collaboration--max-prompt-bytes)
               normalized)))))))
+
+(defun niwa-collaboration--parent-warning-owed-p (overlay outcome)
+  "Return non-nil when OUTCOME would approve OVERLAY's mutation unwarned.
+The parent became active after the card was shown, so its warning is still owed."
+  (and (eq outcome 'allow-once)
+       (let ((entry (overlay-get overlay 'niwa-view-interaction-entry)))
+         (and (plist-get entry :mutation-p)
+              (niwa-side-conversation-mutation-warning-pending-p entry)))))
 
 (defun niwa-collaboration--handle-ui-response (room peer frame)
   "Settle the ui-request answered by writable guest PEER through FRAME.
@@ -815,7 +884,18 @@ answer can execute the same path the host key binding would."
                             (user-error "Option input must be bounded text"))
                           (lambda () (funcall handler (string-trim value))))
                       handler))))))
-          (when outcome
+          (cond
+           ((null outcome))
+           ((niwa-collaboration--parent-warning-owed-p overlay outcome)
+            ;; Like the native key: show the warning, settle nothing.
+            (niwa-permission-queue-redraw
+             (plist-get (overlay-get overlay 'niwa-view-interaction-entry)
+                        :session))
+            (niwa-collaboration--transport-send
+             (plist-get room :transport) peer
+             (list :t "notice" :message
+                   "Parent activity changed; inspect the updated request before approving.")))
+           (t
             (message "niwa: interaction answered by guest %s"
                      (plist-get guest :name))
             (with-current-buffer (overlay-buffer overlay)
@@ -825,7 +905,7 @@ answer can execute the same path the host key binding would."
                 ;; with owner-only diagnostics, like every other guest action.
                 (if (functionp outcome)
                     (funcall outcome)
-                  (niwa--prompt--settle overlay outcome))))))))))
+                  (niwa--prompt--settle overlay outcome)))))))))))
 
 
 ;;

@@ -60,3 +60,23 @@ no-match.
 the `X-Niwa-Verified-From` header, which your mail ingress must set; the `From`
 header is never trusted. Each accepted message gives one owner notice and a
 readable draft. Nothing is sent: no mail sender is registered.
+
+## One delivering Emacs per workspace
+
+Several Emacs processes may share a workspace's `.niwa/` store, but only one
+writes its Outbox ([`niwa-workspace-writer.el`](../niwa-workspace-writer.el)).
+The first to stage or send claims it; the claim lasts as long as that Emacs
+lives, and passes to another only when the first is proven gone. A second
+Emacs leaves its sends `staged`, warns that another host owns delivery, and
+sends nothing. It never takes over from a host that is merely paused, and no
+deadline or confirmation prompt overrides that. A send the dead host had
+started stays `unknown`; it is never resent.
+
+Supported: every host runs on one Linux kernel and PID namespace, as the same
+user, with a local `.niwa/` store. Not supported: a store on a network or
+TRAMP file system, or hosts on different machines. They stay held rather than
+deliver. The cost is availability: while an Emacs is alive, paused or not, no
+other Emacs delivers. After a reboot, or when a claim names another boot, PID
+namespace or user, or cannot be read, every host stays held and its
+sends stay `staged`. Niwa offers no override or recovery step; only independent
+proof that the old sender cannot act could justify clearing the claim.

@@ -375,6 +375,21 @@ permission, plan or patch card, whoever's turn raised it."
     (niwa-coordination-reserved-p (niwa-session-workspace session)
                                   (niwa-session-session-id session))))
 
+(defun niwa-coordination-chat-room-p (room)
+  "Return non-nil when ROOM shares its workspace's owner chat, not a task.
+A readable answer is kept in ROOM: a chat id is written once, before the chat
+can be shared, so a room started cold asks the record once and never again."
+  (if-let* ((memo (plist-member room :chat-room-p)))
+      (cadr memo)
+    (when-let* ((session (plist-get room :session))
+                (workspace (niwa-session-workspace session))
+                (store (ignore-errors (niwa-coordination--read workspace))))
+      (let ((chat (and (equal (plist-get store :chat-id)
+                              (niwa-session-session-id session))
+                       t)))
+        (plist-put room :chat-room-p chat)
+        chat))))
+
 (defun niwa-coordination-goal-denial (session)
   "Return why SESSION's running turn may not change a Goal, or nil."
   (when (and (niwa-coordination-reserved-p (niwa-session-workspace session)

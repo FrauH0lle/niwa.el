@@ -1762,6 +1762,20 @@ changes remain host operations. The owner-only `fork` frame above creates
 Conversation Forks only. Owner acceptance of a Worktree plan is the typed,
 host-validated exception, not a general browser Worktree Fork command.
 
+A workspace chat's room also presents the permission card of any workspace
+session, such as a task or Inbox-started session, without sharing that session.
+A session that already has its own room keeps showing the card there, to that
+room's own audience, and the chat room mirrors it as well. Only owner links
+receive the chat room's copy, because that room is owner-only; full and view
+links get no frame, end notice or wake from it, and their answers are ignored.
+The frame is the card's own `ui-request`, plus a `source` object with the
+session `id` and a bounded `name` that the viewer shows in the card head.
+Starting the room adopts waiting cards, reconnecting resends them under the
+same id, and an answer from Emacs or expiry retires them. Cards with no rendered
+overlay stay Emacs-only. An Allow once for a mutation whose parent-activity
+warning is still owed settles nothing: the host redraws the card with the
+warning and sends a notice, as the native key does.
+
 Each option in a `ui-request` frame carries its response `id` and `label`,
 and optionally a `role`. `allow` marks the narrowest acceptance (allow once,
 approve, accept or apply), `allow-wider` a broader-scope acceptance, and `deny`

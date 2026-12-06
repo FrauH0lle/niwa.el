@@ -427,7 +427,7 @@
     function render(frame) {
       const key = JSON.stringify([frame.body, frame.bodyKind, frame.notice, frame.options,
         frame.questions, frame.allowFeedback, frame.allowCancel,
-        frame.optionsOwnerOnly, frame.optionInput, state.owner]);
+        frame.optionsOwnerOnly, frame.optionInput, frame.source?.name, state.owner]);
       const existing = [...requests.children].find(c => c.dataset.reqId === String(frame.reqId));
       if (existing && existing.frameKey === key) return;
       const scrolled = existing && existing.bodyEl ? existing.bodyEl.scrollTop : 0;
@@ -441,7 +441,12 @@
       card.dataset.reqId = String(frame.reqId);
       const head = el('span', 'rhead');
       card.pager = pager(card);
-      head.append(el('span', 'rhead-label', 'Needs your decision'), card.pager);
+      head.append(el('span', 'rhead-label', 'Needs your decision'));
+      // A card mirrored from another session names where it came from.
+      if (typeof frame.source?.name === 'string' && frame.source.name) {
+        head.append(el('span', 'rhead-source', frame.source.name));
+      }
+      head.append(card.pager);
       card.append(head);
       if (typeof frame.notice === 'string' && frame.notice) {
         card.noticeEl = el('div', 'request-body request-notice', frame.notice);

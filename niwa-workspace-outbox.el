@@ -53,6 +53,7 @@
 (require 'subr-x)
 (require 'niwa-workspace)
 (require 'niwa-workspace-inbox)
+(require 'niwa-workspace-writer)
 (require 'niwa-utilities)
 
 ;;; Adapter registry (workspace + connection scoped)
@@ -97,6 +98,9 @@ either must never silently truncate a send record on disk."
 
 (defun niwa-workspace-outbox--update (workspace send-id fn)
   "Apply FN to send SEND-ID's record in WORKSPACE and persist the result."
+  ;; Claim before the read: a stale read-modify-write from a second host
+  ;; could otherwise put a `:sending' record back to `:staged'.
+  (niwa-workspace-writer-require workspace)
   (let* ((store (or (niwa-workspace-outbox--read workspace) '(:sends nil)))
          (sends (mapcar (lambda (s) (if (equal (plist-get s :id) send-id)
                                         (funcall fn (copy-sequence s))
@@ -183,6 +187,7 @@ otherwise `draft-only' (fail closed without CONNECTION's settings, or
 without that rule in current settings).  Records the rule's name for
 provenance; delivery re-derives the permission from current settings by
 that name, never from this record."
+  (niwa-workspace-writer-require workspace)
   (let* ((send-id (format "send:%s:%s" event-ref (format-time-string "%s%N")))
          (generation (niwa-workspace-inbox-binding-generation workspace connection thread-id))
          (rule (niwa-workspace-inbox-thread-rule workspace connection thread-id))
@@ -198,6 +203,7 @@ that name, never from this record."
 
 (defun niwa-workspace-outbox-revoke (workspace send-id)
   "Revoke send SEND-ID in WORKSPACE; only a not-yet-in-flight send may be."
+  (niwa-workspace-writer-require workspace)
   (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
                     (error "Unknown send: %s" send-id))))
     (unless (memq (plist-get record :status) '(staged draft-only approved))
@@ -248,6 +254,7 @@ session and is copied to no chat."
   "Approve draft SEND-ID in WORKSPACE for exactly one delivery of its own text.
 Refuse unless the draft is still a draft, the connection's current effective
 permission is `reviewed' or `allow', and a sender is registered for it."
+  (niwa-workspace-writer-require workspace)
   (let* ((record (or (niwa-workspace-outbox-find-send workspace send-id)
                      (error "Unknown send: %s" send-id)))
          (connection (plist-get record :connection)))
@@ -322,7 +329,27 @@ Approval and delivery recheck the draft, the current policy and the binding."
 
 ;;; Deliver
 
+(defun niwa-workspace-outbox--owner-p (workspace)
+  "Return non-nil when this Emacs may write WORKSPACE's Outbox.
+Otherwise warn why and return nil: the sends stay `staged'.  Claims before
+any durable state is read."
+  (condition-case err (progn (niwa-workspace-writer-require workspace) t)
+    (niwa-workspace-writer-held
+     (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa
+                              (concat (error-message-string err) "  Staged sends stay staged.")
+                              :warning)
+     nil)))
+
 (defun niwa-workspace-outbox-deliver (workspace send-id adapter)
+  "Attempt delivery of SEND-ID in WORKSPACE via ADAPTER, or return `held'.
+Held means no attempt was made: another live host owns this workspace's
+sends, and the send stays `staged'.  Otherwise see
+`niwa-workspace-outbox--deliver'."
+  (if (niwa-workspace-outbox--owner-p workspace)
+      (niwa-workspace-outbox--deliver workspace send-id adapter)
+    'held))
+
+(defun niwa-workspace-outbox--deliver (workspace send-id adapter)
   "Attempt delivery of send SEND-ID via ADAPTER in WORKSPACE.
 Rechecks, immediately before sending, in order: the record is `:staged'; the
 connection's own destination is not already confirmed gone (else `:gone',
@@ -400,7 +427,8 @@ current-binding and gone check itself.  CONNECTION, when given, scopes
 this to that connection's own sends only: a connection's own
 startup/recovery must never settle or resend another connection's
 pending work."
-  (dolist (send (plist-get (niwa-workspace-outbox--read workspace) :sends))
+  (dolist (send (and (niwa-workspace-outbox--owner-p workspace)
+                     (plist-get (niwa-workspace-outbox--read workspace) :sends)))
     (when (or (null connection) (equal connection (plist-get send :connection)))
       (let ((status (plist-get send :status)) (id (plist-get send :id))
             (send-connection (plist-get send :connection)) (thread-id (plist-get send :thread-id)))

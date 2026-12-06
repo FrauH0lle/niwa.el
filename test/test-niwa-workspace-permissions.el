@@ -23,6 +23,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-permission-queue-test-support"))
 (require 'niwa-collaboration)
+(require 'niwa-coordination)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
 (require 'niwa-workspace-inbox)
@@ -32,6 +33,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-workspace-inbox-test-support"))
 (require 'niwa-workspace-permissions)
+(require 'niwa-side-conversation)
 
 (defun niwa-wsp-test--request (data entry callback)
   "Request permission for ENTRY in DATA, with outcome CALLBACK."
@@ -285,6 +287,195 @@
               (should (eq status (selected-window)))
               (should (= position (point))))))
         (niwa-permission-queue-abort-all inbox-session)))))
+
+(defun niwa-wsp-test--chat-room (chat &optional offset)
+  "Return a live-shaped room for CHAT with a full guest 2 and owner guest 3.
+OFFSET shifts both peer ids, for a second room."
+  (let* ((token (make-string 16 ?w))
+         (owner-token (make-string 16 ?o))
+         (room (list :room-id "mirror-fixture" :data-buffer chat
+                     :session (buffer-local-value 'niwa--session chat)
+                     :transport 'transport
+                     :guests (make-hash-table) :ui-requests (make-hash-table)
+                     :push-guests (make-hash-table)
+                     :write-token token :owner-token owner-token))
+         (offset (or offset 0))
+         (hello (lambda (guest-id &rest more)
+                  (append (list :t "hello"
+                                :proto niwa-collaboration--protocol-version
+                                :name "Fixture" :guestId guest-id
+                                :writeToken (niwa-collaboration--base64url token))
+                          more))))
+    (puthash chat room niwa-collaboration--rooms)
+    (niwa-collaboration--admit-hello room (+ 2 offset)
+                                     (funcall hello "g-full-fixture"))
+    (niwa-collaboration--admit-hello
+     room (+ 3 offset)
+     (funcall hello "g-owner-fixture"
+              :ownerToken (niwa-collaboration--base64url owner-token)))
+    room))
+
+(defun niwa-wsp-test--frames (sent peer type)
+  "Return the TYPE frames SENT to PEER, oldest first."
+  (nreverse (cl-loop for (to . frame) in sent
+                     when (and (eql to peer) (equal type (plist-get frame :t)))
+                     collect frame)))
+
+(defmacro niwa-wsp-test--with-mirror (&rest body)
+  "Run BODY with `chat', `room', `worker' and a `sent' log of room frames.
+The worker is an ordinary task with no room of its own."
+  (declare (indent 0))
+  `(niwa-coordination-test--with-workspace
+     (let* ((chat (niwa-coordination-chat workspace))
+            (owner (buffer-local-value 'niwa--session chat))
+            (worker (niwa-wsp-test--worker owner "Mirror fixture task."))
+            (niwa-collaboration-remote-interactions t)
+            (niwa-interaction-prompt-created-hook
+             '(niwa-collaboration--on-prompt-created))
+            (niwa-interaction-prompt-settled-hook
+             '(niwa-collaboration--on-prompt-settled))
+            (niwa-collaboration--rooms (make-hash-table :test #'eq))
+            room sent pushed)
+       (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                  (lambda (_transport peer frame) (push (cons peer frame) sent) t))
+                 ((symbol-function 'niwa-collaboration--push-guests)
+                  (lambda (_room ids) (push ids pushed)))
+                 ((symbol-function 'niwa-collaboration--push-writable-guests)
+                  (lambda (&rest _) (push :everyone pushed))))
+         ,@body))))
+
+(niwa-deftest niwa-workspace-permissions/mirrored-worker-card
+  (:doc "an unshared worker's real card reaches only the chat room's owner and settles once"
+   :quiet t)
+  (niwa-wsp-test--with-mirror
+    (let ((session (buffer-local-value 'niwa--session worker))
+          result)
+      (setq room (niwa-wsp-test--chat-room chat))
+      (niwa-wsp-test--request worker '(:kind bash :command "printf 'mirrored'")
+                              (lambda (o) (setq result o)))
+      (should-not (niwa-wsp-test--frames sent 2 "ui-request"))
+      (let* ((frame (car (niwa-wsp-test--frames sent 3 "ui-request")))
+             (id (plist-get frame :reqId)))
+        (should (string-search "printf 'mirrored'" (plist-get frame :body)))
+        (should (equal (niwa-session-session-id session)
+                       (cdr (assoc "id" (plist-get frame :source)))))
+        (should (equal (niwa-session-name session)
+                       (cdr (assoc "name" (plist-get frame :source)))))
+        ;; A full link may neither see nor answer it, even by reconnecting.
+        (niwa-collaboration--send-ui-requests room 2)
+        (niwa-collaboration--dispatch-frame
+         room 2 (list :t "ui-response" :reqId id :option 0))
+        (should-not (niwa-wsp-test--frames sent 2 "ui-request"))
+        (should-not result)
+        ;; The owner's reconnect resends the same card.
+        (niwa-collaboration--send-ui-requests room 3)
+        (should (equal id (plist-get (car (last (niwa-wsp-test--frames
+                                                 sent 3 "ui-request")))
+                                     :reqId)))
+        (niwa-collaboration--dispatch-frame
+         room 3 (list :t "ui-response" :reqId id :option 0))
+        (should (eq result 'allow-once))
+        (should (equal (list id) (mapcar (lambda (f) (plist-get f :reqId))
+                                         (niwa-wsp-test--frames
+                                          sent 3 "ui-request-end"))))
+        ;; The full link learns nothing, not even the id or that it ended,
+        ;; and only the owner is woken.
+        (should-not (cl-find 2 sent :key #'car))
+        (should (equal '(("g-owner-fixture")) pushed))
+        (should (zerop (hash-table-count (plist-get room :ui-requests))))))))
+
+(niwa-deftest niwa-workspace-permissions/mirror-shared-worker
+  (:doc "a worker already shared keeps its own card and also reaches the chat owner"
+   :quiet t)
+  (niwa-wsp-test--with-mirror
+    (let ((own (niwa-wsp-test--chat-room worker 10))
+          (session (buffer-local-value 'niwa--session worker))
+          result)
+      (setq room (niwa-wsp-test--chat-room chat))
+      (niwa-wsp-test--request worker '(:kind bash :command "printf 'both'")
+                              (lambda (o) (setq result o)))
+      (let ((mine (car (niwa-wsp-test--frames sent 13 "ui-request")))
+            (chat-card (car (niwa-wsp-test--frames sent 3 "ui-request"))))
+        (should mine)
+        (should-not (plist-get mine :source))
+        (should (equal (niwa-session-session-id session)
+                       (cdr (assoc "id" (plist-get chat-card :source)))))
+        (should-not (cl-find-if (lambda (to) (memq to '(2 12))) sent :key #'car))
+        (niwa-collaboration--dispatch-frame
+         room 3 (list :t "ui-response" :reqId (plist-get chat-card :reqId)
+                      :option 0))
+        (should (eq result 'allow-once))
+        (should (= 1 (length (niwa-wsp-test--frames sent 13 "ui-request-end"))))
+        (should (= 1 (length (niwa-wsp-test--frames sent 3 "ui-request-end"))))
+        (should (zerop (hash-table-count (plist-get own :ui-requests))))
+        (should (zerop (hash-table-count (plist-get room :ui-requests))))))))
+
+(niwa-deftest niwa-workspace-permissions/chat-room-identity-is-remembered
+  (:doc "the coordination record is read once per room, not per card" :quiet t)
+  (niwa-wsp-test--with-mirror
+    (let ((room (niwa-wsp-test--chat-room chat))
+          (reads 0))
+      (cl-letf* ((orig (symbol-function 'niwa-coordination--read))
+                 ((symbol-function 'niwa-coordination--read)
+                  (lambda (&rest args) (cl-incf reads) (apply orig args))))
+        (should (niwa-coordination-chat-room-p room))
+        (should (niwa-coordination-chat-room-p room))
+        (should (= 1 reads))))))
+
+(niwa-deftest niwa-workspace-permissions/mirror-adopt-and-expire
+  (:doc "a room started after the request adopts it, and expiry retires it"
+   :quiet t)
+  (niwa-wsp-test--with-mirror
+    (let ((session (buffer-local-value 'niwa--session worker)))
+      (niwa-wsp-test--request worker '(:kind bash :command "printf 'early'")
+                              #'ignore)
+      (should-not sent)
+      (setq room (niwa-wsp-test--chat-room chat))
+      (niwa-collaboration--adopt-prompts room)
+      (should (= 1 (length (niwa-wsp-test--frames sent 3 "ui-request"))))
+      (should-not (niwa-wsp-test--frames sent 2 "ui-request"))
+      (niwa-collaboration-retire-permission-requests
+       session (list (niwa-permission-queue-current-head session)))
+      (should (= 1 (length (niwa-wsp-test--frames sent 3 "ui-request-end"))))
+      (should (zerop (hash-table-count (plist-get room :ui-requests)))))))
+
+(niwa-deftest niwa-workspace-permissions/mirror-parent-warning
+  (:doc "an approval cannot skip a parent-activity warning that is still owed"
+   :quiet t)
+  (niwa-wsp-test--with-mirror
+    (let ((parent (generate-new-buffer " *niwa-wsp-parent*"))
+          result)
+      (unwind-protect
+          (progn
+            (setq room (niwa-wsp-test--chat-room chat))
+            (with-current-buffer worker
+              (setq-local niwa-side-conversation--parent-buffer parent))
+            (niwa-wsp-test--request
+             worker (list :kind 'bash :command "printf 'mutate'" :mutation-p t
+                          :data-buffer worker)
+             (lambda (o) (setq result o)))
+            (let ((id (plist-get (car (niwa-wsp-test--frames sent 3 "ui-request"))
+                                 :reqId)))
+              ;; The parent became active after the card was shown.
+              (with-current-buffer parent
+                (setq-local niwa--current-request 'active))
+              (niwa-collaboration--dispatch-frame
+               room 3 (list :t "ui-response" :reqId id :option 0))
+              (should-not result)
+              (should (string-search
+                       "Parent activity changed"
+                       (plist-get (car (last (niwa-wsp-test--frames
+                                              sent 3 "notice")))
+                                  :message)))
+              (let ((update (car (last (niwa-wsp-test--frames
+                                        sent 3 "ui-request")))))
+                (should (equal id (plist-get update :reqId)))
+                (should (string-search "parent request is still active"
+                                       (plist-get update :body))))
+              (niwa-collaboration--dispatch-frame
+               room 3 (list :t "ui-response" :reqId id :option 0))
+              (should (eq result 'allow-once))))
+        (kill-buffer parent)))))
 
 (provide 'test-niwa-workspace-permissions)
 ;;; test-niwa-workspace-permissions.el ends here
