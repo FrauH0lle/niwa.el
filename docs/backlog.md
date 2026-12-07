@@ -58,6 +58,131 @@ remembered rule can grant `pypi.org` without granting the whole network. Show
 denied hosts to the user and the model as ordinary failures with a way to
 request them. Prior art: Anthropic's open-source sandbox runtime for Claude
 Code routes confined traffic through HTTP and SOCKS proxies on the host.
+## Harness guidance and work-mode tool sets
+
+Follow-ups from the Freehand paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442),
+Dec 2026). Freehand gives the model a descriptive prompt of about 200 words,
+one `bash` tool with model-set timeouts, an editable transcript, and a
+per-turn meter of context, tokens, cost and time. With frontier models
+(GPT-6-astra, Claude Opus 5.5, Gemini 4 Carbon at high effort) it beat the
+first-party harnesses by 5.1 points at 49% lower cost. With lower-tier models
+(GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the first-party harnesses
+won by 5.1-6.7 points. In its ablations, restoring Codex's prompt and tools
+raised cost by 53-68%. Replacing self-management with threshold compaction left
+accuracy unchanged and raised cost by 7-19%. This matches the
+[deep harness](../CODING_STANDARDS.md#deep-harness) rule: cut guidance that
+depends on model capability, and keep the mechanics (permissions, execution
+lifecycle, persistence, review). The paper's claim that safety boundaries
+belong in the execution environment rather than in prompts is not tested by
+any of its experiments.
+
+### Harness benchmark
+
+Compare Codex CLI, niwa presets (default, Bash only, Bash with Eval, minimal
+prompt with Bash) and Freehand on Terminal-Bench through Harbor, with the same
+model, effort and tasks. The paper reports no per-task Terminal-Bench results,
+so every baseline must be rerun. Start with `html-js-filter`, where the paper
+reports Claude Code 0/5 and Freehand 5/5. Use `gpt-6.2-sol` as the main model
+and `gpt-6-astra` at high effort to anchor to the paper. On the vals.ai
+Terminal-Bench 4.0 leaderboard, where every model runs under one harness,
+GPT-6.2 Sol scores 60.6% at $1.13 per task and GPT-6 Astra 59.6% at $9.58.
+The paper's tier labels do not track that score: Claude Sonnet 5.5 scores
+64.1% there, yet the paper counts it as lower tier and Claude Code beat Freehand
+with it. Measure the crossover per model and harness instead of inferring it
+from tier names. Record tokens (including cached), turns, elapsed time and
+reminder deliveries per trial. These results are the evidence for the items
+below.
+
+### Context meter
+
+After each root turn, show the model its context size against the window, its
+cumulative tokens (with the cached share), its cost and the elapsed time, as one
+compact line. niwa already counts tokens for compaction and telemetry, but does
+not give these numbers to the model. The paper never measures the meter apart
+from self-editing, so judge it with the harness benchmark.
+
+### Guidance audit
+
+Measure the reminders delivered per task and the extra turns that follow
+them, then apply the deletion test to base prompt components and recurring
+reminders. Evidence from the paper: Claude Code injects 38-199 reminders per
+task, roughly doubling model turns. Codex's system prompt alone caused false
+refusals of a benign task in 10 of 10 runs. Codex averages 11.6 terminal polls
+per task, against 0 for Freehand. Also count WriteStdin polls per task, to
+confirm that wake-on-completion keeps models from polling.
+
+### Model-directed context pruning
+
+For the gptel engine, give the model a tool that removes or shortens
+transcript spans by id. The harness keeps tool calls paired with their results
+and keeps the full history on disk. The model would curate its own working
+context instead of relying only on threshold compaction. This changes the
+retention rule of
+[ADR 0115](adr/0115-retain-delivered-conversation-fragments.md) and needs a new
+ADR. The Claude Code engine keeps its own history and is out of scope. Expect
+cost savings rather than accuracy gains, concentrated in work that produces a
+lot of output such as screenshots and simulator logs. In the paper, models
+edited their transcript 23-25 times per task on OSWorld but left history
+untouched on 99.8% of AutomationBench tasks.
+
+### Large documents in Read
+
+Read can deliver a whole PDF as a document, and that document is then resent
+with every later request. In the paper, OpenCode's PDF read cost 9.09M input
+tokens, while text extraction plus grep cost 1.16M for the same score. Check
+whether Read's guidance should point large documents to text extraction and
+targeted search.
+
+### Work-mode tool sets
+
+Choose the tool selection by work mode instead of offering one catalog
+everywhere. niwa supports both the human in charge with the model assisting,
+and the reverse. ApplyPatch and patch review exist so that a human can review
+each change. When nobody reviews individual changes, a preset with Bash (and
+possibly Read) may serve better. Task sessions launched by `Delegate` from the
+workspace chat (branch `workspace-super-agent/integration`) are the clearest
+candidates. They need to finish their assignment, and the human may join but
+does not have to. Offer minimal presets in the launch menu. Tension to resolve:
+Delegate starts every task in `ask`, so a Bash-only task would stop for
+approvals. Edits already provides that boundary. Bash and fresh Eval run
+without approval inside the required Bubblewrap confinement, which keeps the
+host read-only, the workspace and configured roots writable, and the network
+off. Only additional authority goes to the reviewer. Consider letting a
+launch-menu entry start its task in Edits, but never in Full Access. The
+paper's claim that environment boundaries can replace prompt rules is untested,
+so check that the confinement holds for such sessions before relying on it.
+Keep the default interactive presets unchanged until the harness benchmark
+shows a gain.
+
+### Container confinement backend
+
+Add an optional container backend for autonomous and Delegate sessions, beside
+Bubblewrap. Run one long-lived rootless container per session, with the
+workspace and writable roots bind-mounted at their host paths. Run each Bash,
+Eval and helper child through the container engine's API with `exec`, while
+Emacs keeps editing files on the host. Compared with Bubblewrap, it confines
+reads, can limit CPU, memory and processes on cgroups v2, and gives each task a
+reproducible, disposable environment. The tools inside come from the image, not
+from the host, and the container needs the [shared domain allowlist](#network-domain-allowlist)
+for network access. Measured on WSL2 with rootless Podman 4.9 and crun
+(2026-12-06): Bubblewrap starts in 5-10 ms, `exec` through the API socket takes
+100-200 ms, `exec` through the `podman` command line 400-600 ms, and a new
+container 0.4 s through the API. Prototype it behind the existing confinement
+selection (`niwa-sandbox.el`, launched by `niwa-execution`), then compare a
+real session with Bubblewrap on latency and on the Grep and Glob helpers, which
+also launch confined children. TRAMP `docker:` workspaces stay the option for
+fully remote environments; they route every file operation through the
+container and are too slow for everyday editing.
+
+### macOS confinement backend
+
+niwa confines children only on Linux. On macOS, Seatbelt (`sandbox-exec`
+profiles) is the closest equivalent to Bubblewrap: host tools, writable path
+lists, network denial and near-instant startup. Codex CLI and Claude Code's
+sandbox runtime use it on macOS. Containers do not fit ordinary confinement on
+macOS: Podman runs a Linux VM, so commands would not see the user's own macOS
+tools, and the shared folders are slower than native ones. Windows users can run
+Emacs inside WSL, where Bubblewrap works.
 
 ## Hook extensions
 
