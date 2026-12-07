@@ -14,7 +14,13 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   dispatcher for event-triggered standing assignments, mandates with ceilings,
   and an unattended toggle. Goals and settled decisions are in
   `.scratch/always-on/map.md`, a wayfinder map whose open tickets are in
-  `.scratch/always-on/issues/`.
+  `.scratch/always-on/issues/`. Design references:
+  [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
+  and [Exploring super agent design](https://ghost.p2lab.com/exploring-super-agent-design/).
+  The workspace super agent is implemented on branch
+  `workspace-super-agent/integration` but not yet tested. Its autonomous
+  sessions are the first candidates for lean guidance and tools; see
+  [Work-mode tool sets](#work-mode-tool-sets).
 - **Stranded agents: detect, recover and prevent.** In one session tree
   with about 20 retained agents (2026-12-01), turns repeatedly stopped
   without anyone noticing: a fail-closed PreToolUse hook timed out under
@@ -93,6 +99,25 @@ from tier names. Record tokens (including cached), turns, elapsed time and
 reminder deliveries per trial. These results are the evidence for the items
 below.
 
+First results (2026-12-06/07, `html-js-filter`, effort high, one run per cell
+unless noted). Every harness passed with GPT-6.2 Sol and failed with GPT-6.2
+Astra, and each model wrote the same kind of filter in every harness, so this
+task separates models, not harnesses. With Codex session routing
+(`niwa-engine--codex-cache-key`), niwa reached 94% cached input, against 92-93%
+for Codex, and became the cheapest harness at list prices: $2.21 on Sol against
+$3.11 for Codex and $3.25 for Freehand, which sends no cache key and got no
+cache hits. niwa's first request carries 13.2k tokens against Freehand's 0.8k:
+59% tool definitions, 21% context reminders and 18% system prompt. Two slimmed
+presets each passed twice on Sol. Bash, ApplyPatch and Read with niwa's role,
+task-policy and tone prompts (first request 3.7k tokens) cost $1.84-1.87 and
+took 588-597 s. Bash with a five-sentence prompt (1.2k tokens) cost $1.14-1.97
+and took 382-588 s. Default niwa took 521-622 s. With caching, output makes up
+57-71% of each niwa run's cost and stays near 25k tokens in five of six runs,
+so trimming saves cached input and context window more than time. Requests per
+run varied from 8 to 22 within one setup; separating presets needs more tasks
+and runs. Next: Bash only with niwa's prompt against the short prompt, and
+effort high against medium.
+
 ### Context meter
 
 After each root turn, show the model its context size against the window, its
@@ -153,6 +178,18 @@ paper's claim that environment boundaries can replace prompt rules is untested,
 so check that the confinement holds for such sessions before relying on it.
 Keep the default interactive presets unchanged until the harness benchmark
 shows a gain.
+
+Guidance should follow the work mode too. niwa's main prompt is written for
+interactive collaboration: updates before tool work, a final report, nested
+`AGENTS.md` lookups, permission-denial handling, Emacs citation links and
+design-review checks. In the [harness benchmark](#harness-benchmark), the
+five-sentence Bash preset used fewer requests than the three-tool preset with
+niwa's prompts in both pairs (8 and 14 against 12 and 17), but tools and prompt
+changed together and two runs are too few. Autonomous sessions of the
+always-on super agent, such as Delegate tasks and standing assignments, are the
+place for a short prompt profile with a small tool set; interactive sessions
+keep the full collaborator guidance. `niwa-define-prompt-profile` and presets
+already allow this without engine changes.
 
 ### Container confinement backend
 
