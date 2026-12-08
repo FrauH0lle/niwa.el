@@ -111,24 +111,13 @@ First request 13,198 tokens, against FreeHand 797:
   by 5.1-6.7 points. Model-Harness Interactions (arXiv 2610.00917): TB4
   GPT-6 Astra Pi 60.3 vs Codex 55.6.
 
-## Permissions: open discussion
+## Permissions
 
-- Pi and FreeHand have no approvals and no sandbox; the user draws the
-  boundary. User's view: the workflow has shifted from single edit + review to
-  "state the task and let it run"; Claude Code (niwa's model) now defaults to
-  auto mode.
-- niwa today: default mode `ask`, reviewer `user`. `edits` already means
-  automatic edits within roots plus Bash/fresh Eval in required Bubblewrap
-  confinement, with escalations to the reviewer (`auto` = guardian review
-  first, else the user). docs/permissions.md is 1,662 lines.
-- Candidate direction: sandbox-first default (Edits + automatic review of
-  escalations), Ask as opt-in step review, keep hard denies, protected paths,
-  credential masks and confinement; shrink what the model sees about
-  permissions. Needs a walkthrough of how it works today before deciding.
-- Possible evidence: count prompts and approvals per session from
-  permission-log.eld in the user's own sessions.
-- Next step agreed: walk through how permissions work today before deciding
-  what to remove.
+Superseded by the greenfield discussion of 2026-12-07/08 in
+[permissions/README.md](permissions/README.md): positions, the three-zone
+model and why it shrank, reviews by GPT-6.2 Astra and Fable, a walkthrough of
+laptop and server in parallel, how Pi isolates tools, and an audit of paths
+that bypass the sandbox ([permissions/sandbox-bypass-audit.md](permissions/sandbox-bypass-audit.md)).
 
 ## Containers for autonomous sessions (user idea, 2026-12-07)
 

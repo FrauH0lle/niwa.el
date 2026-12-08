@@ -51,6 +51,21 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   test that runs earlier in the same worker probably leaves state behind. Find
   the leaking test and make the case independent of order.
 
+- **Sandbox bypass paths open without a prompt.** An audit (2026-12-08) found
+  model-reachable paths around the Bubblewrap boundary that need no approval
+  in any mode: EmacsManual accepts an absolute file as `manual` and reads any
+  file through Info, including masked credential paths; WebFetch runs in
+  Emacs and reaches any http(s) host, including localhost, the LAN and cloud
+  metadata addresses; confined children inherit Emacs's whole environment
+  (API keys, tokens; only `SSH_AUTH_SOCK` is removed); and the default
+  credential mask misses `.authinfo`, `.netrc`, gh, git-credentials,
+  `~/.codex` and `~/.claude`. Restrict EmacsManual to installed manuals,
+  confine WebFetch or block private ranges, scrub the child environment and
+  widen the mask. Further, less direct paths (file visits running mode hooks,
+  symlinks into prompt assembly and snapshots, unconfined MCP servers) are
+  listed in the audit on branch `lean-harness/design`
+  (`handoffs/lean-harness/permissions/sandbox-bypass-audit.md`).
+
 ## Network domain allowlist
 
 Confined network access is all or nothing per invocation. Autonomous tasks
