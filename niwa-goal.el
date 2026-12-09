@@ -169,9 +169,14 @@ Their sum outlasts a short network outage such as a dropped Wi-Fi link.")
 Each entry is (GOAL . TOUCHED).  Touching GOAL revokes its claim even if
 its durable contents later return to their original values.")
 
+(declare-function niwa-coordination-goal-denial "niwa-coordination" (session))
+
 (defun niwa-goal--assert-mutation-authority (session &optional buffer)
   "Require SESSION mutation authority before changing Goal state.
 BUFFER defaults to the current buffer."
+  (when-let* (((fboundp 'niwa-coordination-goal-denial))
+              (denial (niwa-coordination-goal-denial session)))
+    (user-error "%s" denial))
   (niwa-session-artifacts-assert-mutation-authority
    session (or buffer (current-buffer))))
 
@@ -404,6 +409,9 @@ never discloses session storage paths."
     (or (niwa-goal-tokens-incomplete-p goal)
         (>= (niwa-goal-tokens-used goal) budget))))
 
+(declare-function niwa-coordination-goal-continuation-blocked-p "niwa-coordination"
+                  (session))
+
 (defun niwa-goal-continue-if-idle
     (&optional session buffer prompt-submission)
   "Start SESSION's next Goal turn from BUFFER when all gates admit it.
@@ -418,6 +426,10 @@ Return `dispatched' on dispatch or the deterministic blocking gate symbol."
      ((not goal) 'no-goal)
      ((not (eq (niwa-goal-status goal) 'active)) 'inactive)
      ((buffer-local-value 'niwa--current-request buffer) 'request)
+     ;; A collaborator's turn never continues itself as the owner's.
+     ((and (fboundp 'niwa-coordination-goal-continuation-blocked-p)
+           (niwa-coordination-goal-continuation-blocked-p session))
+      'collaborator)
      ((niwa-permission-absence-held-p session) 'absence)
      ((or (niwa-session-pending-steering session)
           (niwa-session-pending-input-paused session))

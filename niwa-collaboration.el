@@ -44,6 +44,10 @@
                   "niwa-collaboration-agent" (room))
 (autoload 'niwa-collaboration--publish-agents "niwa-collaboration-agent")
 
+;; `niwa-collaboration-guest'
+(declare-function niwa-collaboration--presenting-rooms
+                  "niwa-collaboration-guest" (overlay))
+
 ;; `niwa-collaboration-artifact'
 (declare-function niwa-collaboration-item-link
                   "niwa-collaboration-artifact" (link id &optional route))
@@ -1247,8 +1251,8 @@ view's interaction zone; prompts are adopted in the order they opened."
                (when (and (overlay-buffer overlay)
                           (not (overlay-get overlay 'niwa-settled))
                           (overlay-get overlay 'niwa--remote)
-                          (eq room (niwa-collaboration--room-for-overlay
-                                    overlay)))
+                          (memq room (niwa-collaboration--presenting-rooms
+                                      overlay)))
                  (let ((opened (and (hash-table-p lifecycle)
                                     (gethash id lifecycle))))
                    ;; Arrival orders one view's prompts even within one
@@ -1271,6 +1275,10 @@ view's interaction zone; prompts are adopted in the order they opened."
   "Ask to share OWNER's session; signal `user-error' if declined."
   (unless (yes-or-no-p
            (concat
+            (and (fboundp 'niwa-coordination-share-warning)
+                 (when-let* ((warning (niwa-coordination-share-warning
+                                       (or owner (current-buffer)))))
+                   (concat warning "\n\n")))
             "Share visible prompts, responses, paths, and tool results, which "
             "may contain credentials or secrets, through the relay? Frames are "
             "sealed end to end; the links are bearer credentials. "))

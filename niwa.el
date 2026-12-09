@@ -70,6 +70,24 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; loaded, also from a source checkout without generated autoloads.  Mode-local
 ;; and transient suffix commands load with the owner that binds them.
 (autoload 'niwa-abort "niwa-chat" nil t)
+(autoload 'niwa-coordination-status "niwa-coordination" nil t)
+(autoload 'niwa-coordination-workspace-chat "niwa-coordination" nil t)
+
+(autoload 'niwa-github-start "niwa-github-adapter" nil t)
+(autoload 'niwa-github-poll-now "niwa-github-adapter" nil t)
+(autoload 'niwa-github-watch-pr-now "niwa-github-adapter" nil t)
+(autoload 'niwa-mail-start "niwa-mail-adapter" nil t)
+(autoload 'niwa-mail-poll-now "niwa-mail-adapter" nil t)
+(autoload 'niwa-workspace-inbox-submit "niwa-workspace-inbox" nil nil)
+(autoload 'niwa-workspace-inbox-replay "niwa-workspace-inbox" nil nil)
+(autoload 'niwa-workspace-inbox-write-settings "niwa-workspace-inbox" nil nil)
+(autoload 'niwa-workspace-inbox-accept-disclosure "niwa-workspace-inbox" nil t)
+(autoload 'niwa-workspace-inbox-accept-pending-settings "niwa-workspace-inbox" nil t)
+(autoload 'niwa-workspace-inbox-release "niwa-workspace-inbox" nil nil)
+(autoload 'niwa-workspace-outbox-replay "niwa-workspace-outbox" nil nil)
+(autoload 'niwa-workspace-outbox-sends "niwa-workspace-outbox" nil nil)
+(autoload 'niwa-workspace-outbox-review "niwa-workspace-outbox" nil t)
+(autoload 'niwa-workspace-outbox-show-notices "niwa-workspace-outbox" nil t)
 (autoload 'niwa-artifacts "niwa-artifacts-list" nil t)
 (autoload 'niwa-artifacts-new-shared-item "niwa-artifacts-list" nil t)
 (autoload 'niwa-buddy-abort "niwa-buddy" nil t)
@@ -193,6 +211,8 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view-yank-dwim "niwa-view-input-files" nil t)
 (autoload 'niwa-view-zone-next "niwa-view-zone" nil t)
 (autoload 'niwa-view-zone-previous "niwa-view-zone" nil t)
+
+(autoload 'niwa-workspace-permissions-open "niwa-workspace-permissions" nil t)
 
 ;; A host asks this before restarting its Emacs.
 (autoload 'niwa-restart-unsafe-p "niwa-turn")

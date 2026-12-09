@@ -239,11 +239,12 @@ The caller releases the lease, removes DIRECTORY and clears the workspace regist
   (plist-get (niwa-session-publication session) :head))
 
 (defun test-niwa-session-persistence--make-remote-restore-fixture
-    (host local-root transcript)
-  "Create a mock-TRAMP session for HOST at LOCAL-ROOT with TRANSCRIPT."
+    (host local-root transcript &optional remote-prefix)
+  "Create a mock-TRAMP session for HOST at LOCAL-ROOT with TRANSCRIPT.
+REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
   (let* ((remote-root
-          (format "/niwamock:%s:%s"
-                  host (file-name-as-directory local-root)))
+          (concat (or remote-prefix (format "/niwamock:%s:" host))
+                  (file-name-as-directory local-root)))
          (workspace
           (niwa-workspace-get-or-create
            'project remote-root remote-root "remote-restore"))

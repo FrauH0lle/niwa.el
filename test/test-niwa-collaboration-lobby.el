@@ -21,6 +21,7 @@
 (require 'cl-lib)
 (require 'niwa-session-catalog)
 (require 'niwa-collaboration)
+(require 'niwa-coordination)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-projection)
@@ -618,6 +619,17 @@ MESSAGE, when non-nil, is the refusal the guest must receive."
                        "could not be opened: No such session"
                        (plist-get (funcall open 3 "gone") :message)))
               (should (eq :json-false (plist-get (funcall open 3 "") :ok)))
+              ;; A delegated session is the owner's to open: a writable guest
+              ;; that guesses its id learns nothing and starts nothing.
+              (cl-letf (((symbol-function 'niwa-coordination-reserved-p)
+                         (lambda (workspace id)
+                           (and (eq workspace 'ws) (equal id "s1")))))
+                (setq started nil)
+                (should (equal '(:t "open-session" :reqId 7 :ok :json-false
+                                 :message "Session could not be opened")
+                               (funcall open 2 "s1")))
+                (should-not started)
+                (should (equal "o" (plist-get (funcall open 3 "s1") :link))))
               ;; Neither an unknown peer nor a malformed request id is
               ;; answered.
               (should-not (funcall open 9 "s1"))

@@ -469,7 +469,7 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
             (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
             (:tool "Eval")
             (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
-            (:tool "Schedule")
+            (:tool "Schedule") (:tool "Delegate")
             (:tool "ToolSearch") (:tool "ToolCall")
             (:discoverable util)
             (:discoverable (:tool "ListExecutions"))
@@ -555,6 +555,16 @@ Has no effect when no extras are registered for PRESET-NAME."
             (unless (cl-find (car entry) existing :key #'car :test #'equal)
               (setq existing (append existing (list entry)))))
           (setf (niwa-session-tool-catalog session) existing))))))
+
+(defun niwa-preset-add-session-tool (name)
+  "Add tool NAME to this session buffer, without changing its preset or policy."
+  (when-let* ((preset (and niwa--session (niwa-session-preset-name niwa--session)))
+              (spec (list :tool name))
+              (extras (cons spec (alist-get preset niwa-preset-extra-tool-specs)))
+              ((not (member spec (cdr extras)))))
+    (setq-local niwa-preset-extra-tool-specs
+                (cons (cons preset extras) niwa-preset-extra-tool-specs))
+    (niwa-preset--setup-extras preset)))
 
 
 ;;

@@ -31,7 +31,7 @@
 
 ;; `niwa-collaboration-guest'
 (declare-function niwa-collaboration-retire-permission-requests
-                  "niwa-collaboration-guest" (session entries))
+                  "niwa-collaboration-guest" (session entries &optional decided))
 (autoload 'niwa-collaboration-retire-permission-requests
   "niwa-collaboration-guest")
 
@@ -110,7 +110,10 @@
 ;; `niwa-view-interaction'
 (declare-function niwa-view--interaction-rebuild
                   "niwa-view-interaction" ())
+(declare-function niwa-view-interaction-remote-body
+                  "niwa-view-interaction" (id view-buffer owner))
 (autoload 'niwa-view--interaction-rebuild "niwa-view-interaction")
+(autoload 'niwa-view-interaction-remote-body "niwa-view-interaction")
 
 (defun niwa-permission-queue--set-timeout (symbol value)
   "Set SYMBOL to VALUE; turning the timeout off drops all absence state."
@@ -166,6 +169,17 @@ session's armed absence deadline; an established hold stays."
     (setf (niwa-session-permission-queue sess) queue)
     (unless queue
       (niwa-permission-queue--disarm sess))))
+
+(defun niwa-permission-queue-current-head (session)
+  "Return SESSION's current permission queue head if its root is live."
+  (when (and session (buffer-live-p (niwa-session-root-buffer session)))
+    (car (niwa-permission-queue--get session))))
+
+(defun niwa-permission-queue-head-text (entry)
+  "Return ENTRY's existing card text, or nil without a rendered card."
+  (when-let* ((id (niwa-queue--entry-metadata-get entry :interaction-id))
+              (view (niwa-queue--entry-interaction-buffer entry)))
+    (niwa-view-interaction-remote-body id view entry)))
 
 
 ;;
@@ -790,6 +804,19 @@ rather than reading the ambient `niwa--session', so settlement
 runs correctly regardless of which buffer fired the keypress."
   (niwa-permission-queue--pop
    entry outcome (if (eq outcome 'aborted) 'cancelled 'pop)))
+
+(defun niwa-permission-queue-decide-head (entry outcome)
+  "Settle the current ENTRY once with OUTCOME `allow-once' or `deny-once'."
+  (unless (memq outcome '(allow-once deny-once))
+    (error "Not a one-shot permission decision: %S" outcome))
+  (let ((session (plist-get entry :session)))
+    (unless (and entry (eq entry (niwa-permission-queue-current-head session)))
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
+                                   "Permission request is no longer pending"))
+    (niwa-permission-queue--on-head-outcome entry outcome)
+    ;; No card button ran, so the settled hook did not end guests' copies.
+    (when (featurep 'niwa-collaboration)
+      (niwa-collaboration-retire-permission-requests session (list entry) t))))
 
 (defun niwa-permission-queue--translate-coalesce-outcome (kind resolved)
   "Translate RESOLVED (`'allow' / `'deny') into the vocabulary KIND expects.

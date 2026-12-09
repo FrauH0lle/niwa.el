@@ -81,6 +81,11 @@ own copying the passed structures."
                   :via via)
             props)))
 
+(defvar niwa-coordination-capped-tools)
+(declare-function niwa-tool-delegate-collaborator-decision "niwa-tool-delegate"
+                  (args))
+(declare-function niwa-coordination-turn-capped-p "niwa-coordination" (session))
+
 (defun niwa-permission-decision-raw-outcome (decision)
   "Return the pipeline outcome represented by DECISION."
   (if (and (consp decision) (keywordp (car decision))
@@ -423,11 +428,17 @@ session-owned work descendants; workspace-owned shared files are excluded."
              (deny-bucket
               (niwa-permission--decision
                'deny 'deny-rule :bucket deny-bucket))
+             ((and session
+                   (fboundp 'niwa-coordination-turn-capped-p)
+                   (member tool-name niwa-coordination-capped-tools)
+                   (niwa-coordination-turn-capped-p session))
+              (niwa-permission--decision 'deny 'collaborator-turn))
              ((and (niwa-plan-read-only-p session)
                    (or (and (equal tool-name "ApplyPatch")
                             (not patch-session-only-p))
                        (and (not (equal tool-name "ApplyPatch"))
-                            (or native-edit-p (equal tool-name "Eval")))))
+                            (or native-edit-p
+                                (member tool-name '("Eval" "Delegate"))))))
               (niwa-permission--decision 'deny 'plan-mode)))))
       (list :tool-name tool-name
             :tool tool-struct
@@ -707,13 +718,20 @@ mode, and native-resource tail."
      (t (let ((mode-result (niwa-permission-mode-decision
                             mode read-only-p native-edit-p
                             reviewed-edit-p)))
-          (if (and (eq mode-result 'allow)
-                   resource-decision
-                   (eq (niwa-permission-decision-raw-outcome
-                        resource-decision)
-                       'allow))
-              resource-decision
-            (niwa-permission--decision mode-result 'mode)))))))
+          (cond
+           ((and (eq mode-result 'allow)
+                 resource-decision
+                 (eq (niwa-permission-decision-raw-outcome
+                      resource-decision)
+                     'allow))
+            resource-decision)
+           ;; A collaborator's valid launch, where only the mode asks.
+           ((and (eq mode-result 'ask)
+                 (equal tool-name "Delegate")
+                 (fboundp 'niwa-tool-delegate-collaborator-decision)
+                 (niwa-tool-delegate-collaborator-decision
+                  (plist-get context :content))))
+           (t (niwa-permission--decision mode-result 'mode))))))))
 
 
 (defun niwa-permission-add-session-resource-grant

@@ -556,6 +556,7 @@ fields: the answering session and queue state."
                    :guest-name (plist-get guest :name)
                    :guest-id (plist-get guest :guest-id)
                    :guest-role (niwa-collaboration--guest-role guest)
+                   :guest-room (plist-get room :room-id)
                    :paths paths
                    :shared-question shared)))
           ;; Files of a message that was not queued leave with it.

@@ -197,6 +197,7 @@ Chat / view
   niwa-background-list.el  background-work cockpit: agents and all live executions, user controls
   niwa-artifacts-list.el   artifacts cockpit: list, create, open, attach, versions, duplicate, delete
   niwa-permissions-list.el remembered authority cockpit and per-row revoke
+  niwa-workspace-permissions.el pending permission cards and decisions across workspace sessions
   niwa-worktree.el         Git worktrees, status/list surfaces, fork plumbing
   niwa-instruction-registry.el workspace instruction buckets, IDs, links
   niwa-overlays.el         instruction geometry, tags, context, prompts
@@ -255,6 +256,14 @@ Prompt / presets / agents
   niwa-agent-runtime.el    retained agent provider turns: start, transcript, end, interruption
   niwa-goal.el             phase-free Goal continuation controller
   niwa-schedule.el         session wake-ups: timing, store, one-timer scheduler, mailbox firing
+  niwa-coordination.el     workspace chat, delegated tasks, request/report routes and replay
+  niwa-workspace-inbox.el   connection event receipts, thread routes and addressed intake
+  niwa-workspace-outbox.el  exact reply drafts, review/approval, owner notices, delivery checks and send reconciliation
+  niwa-workspace-writer.el  the claim that lets exactly one live Emacs write the Outbox
+  niwa-recording-adapter.el local receipt and delivery recording without a service
+  niwa-github-adapter.el    one pinned GitHub issue: comment intake, exact reply post, one-off PR merge notice
+  niwa-mail-adapter.el      maildir intake with an ingress-verified sender; drafts only, no sender
+  niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
   niwa-schedules-list.el   standing jobs cockpit and linked run history
@@ -307,6 +316,8 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-task.el        TaskWrite/TaskList + overlay
   niwa-tool-goal.el        CreateGoal/GetGoal/UpdateGoal tools and root-request authority checks
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and approval-carded workspace schedules
+  niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
+  niwa-tool-stage-reply.el StageReply tool for the responsible Inbox session
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views
   niwa-tool-skills.el      Skill and ListSkills tool schemas
   niwa-tool-introspect.el  EmacsDescribe/EmacsFind/EmacsManual introspection

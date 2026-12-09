@@ -272,6 +272,8 @@ its label dimmed, entries separated by a middle dot."
              (delq nil (copy-sequence hints))
              (propertize " · " 'font-lock-face 'niwa-view-dim)))
 
+(declare-function niwa-coordination-card-audience "niwa-coordination" (buffer))
+
 (defun niwa--prompt-attribution-line (origin)
   "Return a standard attribution line for canonical ORIGIN."
   (if (or (null origin) (equal origin "/root"))
@@ -300,6 +302,10 @@ writable default.  Nil reaches every writable guest; `owner' reaches
 only owner-link guests."
   (unless (memq audience '(nil owner))
     (error "Unknown collaboration audience: %S" audience))
+  ;; A delegation root's capped turn raises cards only an owner may answer.
+  (setq audience (or audience
+                     (and (fboundp 'niwa-coordination-card-audience)
+                          (niwa-coordination-card-audience (current-buffer)))))
   (let* ((source-buffer (current-buffer))
          (origin (niwa-current-origin))
          (target-buffer

@@ -67,6 +67,12 @@
 (declare-function niwa-collaboration--guest-skills-admitted-p
                   "niwa-collaboration-guest" (names role session))
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-cap-turn
+                  "niwa-coordination" (data-buffer attribution))
+(declare-function niwa-coordination-event-attribution
+                  "niwa-coordination" (session))
+
 ;; `niwa-compact-run'
 (defvar niwa-compact-run-in-flight)
 
@@ -507,7 +513,7 @@ because the detail body already shows it."
 
 (cl-defun niwa-view-enqueue-external-follow-up
     (data-buffer text &key guest-name guest-id paths invoke
-                 guest-role shared-question skills)
+                 guest-role guest-room shared-question skills)
   "Queue TEXT as a follow-up that originated outside this Emacs.
 
 DATA-BUFFER owns the session.  GUEST-NAME attributes the entry to a
@@ -549,6 +555,7 @@ explicitly selected skills applied together, with the same admission recheck."
                             :guest-invoke invoke
                             :guest-skills skills
                             :guest-role guest-role
+                            :guest-room guest-room
                             :shared-question shared-question
                             ;; An invocation is dispatched by name at
                             ;; delivery; its arguments stay inert text.
@@ -1182,9 +1189,16 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                    (with-current-buffer data-buffer
                      (setq niwa-view--pending-guest-attribution
                            (when-let* ((name (plist-get entry :guest-name)))
-                             (append (list :type 'guest-prompt :name name)
+                             (append (list :type 'guest-prompt :name name
+                                           :role (plist-get entry :guest-role)
+                                           :room (plist-get entry :guest-room))
                                      (when-let* ((shared (plist-get entry :shared-question)))
-                                       (list :shared shared))))))
+                                       (list :shared shared)))))
+                     ;; A delegation root caps what a collaborator's turn may do.
+                     (when (and niwa-view--pending-guest-attribution
+                                (fboundp 'niwa-coordination-cap-turn))
+                       (niwa-coordination-cap-turn
+                        data-buffer niwa-view--pending-guest-attribution)))
                    ;; Delivery is asynchronous and the entry stays queued
                    ;; until the transcript commit; the flag keeps a guest
                    ;; retraction from deleting attachment files an
@@ -1446,7 +1460,11 @@ runs under the session's current permission settings."
          (when-let* ((context (niwa-schedule-wake-request-context session)))
            (setq-local niwa-skills--pending-request-context context))
          (setq niwa-view--pending-guest-attribution
-               (list :type 'background-event))
+               (append (list :type 'background-event)
+                       (and (fboundp 'niwa-coordination-event-attribution)
+                            (niwa-coordination-event-attribution session))))
+         (when (fboundp 'niwa-coordination-cap-turn)
+           (niwa-coordination-cap-turn data-buffer niwa-view--pending-guest-attribution))
          (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type)))
                                            (niwa-agent-control-context-mailbox session)))
                 (trigger (if records (list :turn-trigger 'scheduled-wake :wake-runs records)

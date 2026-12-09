@@ -6565,5 +6565,53 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                                        sidecar)
                                       :chats))))))
 
+(niwa-deftest niwa-session-persistence-published-unread-mail-ids ()
+  (let* ((tempdir (file-name-as-directory (make-temp-file "niwa-cold-mail-" t)))
+         (workspace (test-niwa-session-persistence--make-workspace tempdir))
+         (session (niwa-session-create "main" workspace))
+         (root (generate-new-buffer " *cold-mail-root*"))
+         (id (niwa-session-session-id session))
+         (resumed (lambda () (niwa-session-control-transfer-root-buffer-for-id "other"))))
+    (unwind-protect
+        (progn
+          ;; Nothing published yet: no positive evidence.
+          (should-not (niwa-session-persistence-published-unread-mail-ids workspace id))
+          (with-current-buffer root
+            (org-mode)
+            (setq-local niwa--session session)
+            (insert "Durable prompt\n")
+            (niwa-session-artifacts-save session root))
+          (niwa-session-control-transfer-register-root-buffer session root)
+          (should-not (niwa-session-persistence-published-unread-mail-ids workspace id))
+          (with-current-buffer root
+            (niwa-agent-control-send-message session "/root" "Unread"))
+          (let ((mail-id (plist-get (car (niwa-session-messages session)) :id)))
+            (should (stringp mail-id))
+            ;; Unread mail in the published sidecar is reported without a restore.
+            (cl-letf (((symbol-function 'niwa-session-persistence-restore)
+                       (lambda (&rest _) (error "Must not restore"))))
+              (should (equal (list mail-id)
+                             (niwa-session-persistence-published-unread-mail-ids
+                              workspace id))))
+            ;; Consumed and checkpointed: historical, no longer reported.
+            (with-current-buffer root
+              (niwa-tools--handle-message-inject
+               (gptel-make-fsm
+                :info (list :buffer root :backend nil :data (list :messages (vector)))))
+              (should (niwa-session-artifacts-save session root)))
+            (should-not (niwa-session-persistence-published-unread-mail-ids
+                         workspace id)))
+          (should-not (niwa-session-persistence-published-unread-mail-ids
+                       workspace "missing-session"))
+          ;; A present publication whose sidecar is not current is an error,
+          ;; never a quiet "no mail".
+          (cl-letf (((symbol-function 'niwa-session-persistence--classify-sidecar)
+                     (lambda (_path) '(:status obsolete :diagnostic "Obsolete sidecar"))))
+            (should-error (niwa-session-persistence-published-unread-mail-ids
+                           workspace id)))
+          (should-not (funcall resumed)))
+      (test-niwa-session-persistence--release-and-kill root session)
+      (delete-directory tempdir t))))
+
 (provide 'test-niwa-session-persistence)
 ;;; test-niwa-session-persistence.el ends here

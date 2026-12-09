@@ -117,6 +117,7 @@
 
 ;; `niwa-pending-inputs'
 (defvar niwa-view--pending-guest-attribution)
+(defvar niwa-view--turn-guest-attribution)
 
 ;; `niwa-permission-persistence'
 (declare-function niwa-permission-validate-persistent-stores
@@ -1186,6 +1187,8 @@ as a background event's, is recorded with the turn and consumed."
     (when attribution
       (insert (niwa--format-hook-audit-record attribution))
       (setq niwa-view--pending-guest-attribution nil))
+    ;; The running turn's own provenance, as a guest's prompt records it.
+    (setq niwa-view--turn-guest-attribution attribution)
     (niwa-collaboration--safe-accepted-prompt (current-buffer))
     (let ((data-turn-start (copy-marker (point) nil)))
       (when-let* ((view niwa--view-buffer)

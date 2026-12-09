@@ -77,9 +77,18 @@ and walks away with write authority."
          'face 'error))
        ('full
         (propertize
-         "FULL CONTROL link — grants prompting, interrupting, answering\n"
+         (concat "FULL CONTROL link — grants prompting, interrupting, answering\n"
+                 (when-let* ((buffer (plist-get room :data-buffer))
+                             ((fboundp 'niwa-coordination-share-warning))
+                             (warning (niwa-coordination-share-warning buffer)))
+                   (concat "\n" warning "\n")))
          'face 'error))
-       (_ (propertize "View link — read-only\n" 'face 'success)))
+       (_ (concat
+           (propertize "View link — read-only\n" 'face 'success)
+           (when-let* ((buffer (plist-get room :data-buffer))
+                       ((fboundp 'niwa-coordination-share-warning))
+                       (warning (niwa-coordination-share-warning buffer)))
+             (concat "\n" warning "\n")))))
      "\n"
      ;; Scaled so a phone camera resolves the half-block modules from a
      ;; normal viewing distance.
