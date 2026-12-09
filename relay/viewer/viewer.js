@@ -1445,9 +1445,10 @@
   }
 
   function placeholderForFilter() {
-    return itemScope(state.filter)
-      ? `Message ${scopeLabel(state.filter)}…`
-      : 'Queue a follow-up for the session…';
+    if (itemScope(state.filter)) return `Message ${scopeLabel(state.filter)}…`;
+    if (state.owner && state.roomKind === 'workspace') return 'Ask or delegate…';
+    if (state.owner && state.roomKind === 'task') return 'Steer this task…';
+    return 'Queue a follow-up for the session…';
   }
 
   // One line under the composer saying what the next send will do: run
@@ -1673,6 +1674,51 @@
   // Request ids already notified about, so a re-sent card stays silent.
   const notifiedRequests = new Set();
 
+  // Navigation reloads the document. Save the text and caret in the tab,
+  // not in the host or alongside the browser's saved room links.
+  let draftKey = null;
+  function restoreDraft() {
+    if (draftKey || !composerInput || !state.owner || state.readOnly || !state.roomKind) return;
+    draftKey = `niwa-owner-draft:${nav.entry().room}`;
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey));
+      if (typeof draft?.text !== 'string') return;
+      composerInput.value = draft.text;
+      composerInput.setSelectionRange(draft.start, draft.end, draft.direction);
+    } catch (_error) { /* storage unavailable */ }
+  }
+
+  function saveDraft(forget = false) {
+    if (!draftKey) return;
+    try {
+      if (!forget && composerInput.value) {
+        sessionStorage.setItem(draftKey, JSON.stringify({
+          text: composerInput.value, start: composerInput.selectionStart,
+          end: composerInput.selectionEnd, direction: composerInput.selectionDirection,
+        }));
+      } else sessionStorage.removeItem(draftKey);
+    } catch (_error) { /* storage unavailable */ }
+  }
+
+  window.addEventListener('pagehide', () => saveDraft());
+
+  function showRoomName() {
+    const name = state.sessionName;
+    const label = state.roomKind === 'workspace' ? `Workspace · ${state.project || 'project'}`
+      : name && state.roomKind === 'task' ? `Task · ${name}` : name;
+    if (!label || label === state.roomLabel) return;
+    state.roomLabel = label;
+    if (sessionLabel) sessionLabel.textContent = label;
+    if (!state.editorTitle) {
+      const marker = document.title.startsWith('● ') ? '● ' : '';
+      document.title = `${marker}${label} · niwa`;
+    }
+    // Owner navigation links belong to the lobby/tab, not the browser-wide
+    // Rooms list, whose links can be presented at a lower tier in other tabs.
+    if (!state.owner || !state.roomKind) sessions.rememberCurrent(name);
+    nav.render();
+  }
+
   function showTerminal(connectionText, noticeText, {label, href, keepShare = false} = {}) {
     followingLive = false;
     pendingWakeUpChunks = [];
@@ -1682,6 +1728,8 @@
     state.connected = false;
     showLateDelivery('');
     if (!keepShare) {
+      saveDraft(true);
+      draftKey = null;
       notifications.forget();
       try { sessionStorage.removeItem('niwa-tab-share'); }
       catch (_error) { /* storage unavailable */ }
@@ -1798,7 +1846,12 @@
       sessions.setWorkspace(frame.workspace);
       roomWorkspace = frame.nonce && typeof frame.workspace === 'string' ? frame.workspace : null;
       if (typeof frame.project === 'string' && frame.project) state.project = frame.project;
+      state.roomKind = frame.roomKind === 'task' || (state.owner && frame.roomKind === 'workspace')
+        ? frame.roomKind : null;
+      state.workspaceLink = state.owner && state.roomKind === 'task' ? frame.workspaceLink : null;
       showLobbyState(frame.lobby);
+      showRoomName();
+      restoreDraft();
       // Active ui-requests are re-sent after the snapshot on every hello.
       clearRequests();
       // The host sends `queue' only when it changes, so a reconnect
@@ -1911,14 +1964,7 @@
       if (typeof frame.name === 'string' && frame.name
           && frame.name !== state.sessionName) {
         state.sessionName = frame.name;
-        if (sessionLabel) sessionLabel.textContent = frame.name;
-        if (!state.editorTitle) {
-          // Keep the unseen-activity marker the notifications set.
-          const marker = document.title.startsWith('● ') ? '● ' : '';
-          document.title = `${marker}${frame.name} · niwa`;
-        }
-        sessions.rememberCurrent(frame.name);
-        nav.render();
+        showRoomName();
       }
       renderModeline();
       editing.conversation();

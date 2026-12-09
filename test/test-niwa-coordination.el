@@ -12,6 +12,7 @@
 (require 'niwa-tool-delegate)
 (require 'niwa-launch-policy)
 (require 'niwa-collaboration-lobby)
+(require 'niwa-collaboration-guest)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-transport)
 (require 'niwa-chat)
@@ -398,12 +399,12 @@
           :directory (niwa-workspace-root workspace) :project "p")))
 
 (defun niwa-coordination-test--listed (lobby peer)
-  "Return the session ids LOBBY sends PEER."
+  "Return the session rows LOBBY sends PEER."
   (let (sent)
     (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
                (lambda (_transport _peer frame) (setq sent frame) t)))
       (niwa-collaboration-lobby--send-listing lobby peer))
-    (mapcar (lambda (row) (plist-get row :id)) (plist-get sent :sessions))))
+    (append (plist-get sent :sessions) nil)))
 
 (niwa-deftest niwa-collaboration-lobby/only-the-owner-tier-lists-and-opens-delegated-sessions ()
   (niwa-coordination-test--with-workspace
@@ -422,15 +423,20 @@
         (unwind-protect
             (progn
               (dolist (peer '(1 2))
-                (should-not (member chat-id (niwa-coordination-test--listed lobby peer)))
-                (should-not (member task-id (niwa-coordination-test--listed lobby peer))))
+                (let ((rows (niwa-coordination-test--listed lobby peer)))
+                  (should-not (seq-some (lambda (row) (or (plist-get row :kind)
+                                                         (member (plist-get row :id)
+                                                                 (list chat-id task-id))))
+                                        rows))))
               (setq reads 0)
               (niwa-collaboration-lobby--listings lobby)
               (should (<= reads 1)))
           (advice-remove 'niwa-coordination--read counter))
         (let ((owner (niwa-coordination-test--listed lobby 3)))
-          (should (member chat-id owner))
-          (should (member task-id owner)))
+          (dolist (kind-and-id (list (cons "workspace" chat-id) (cons "task" task-id)))
+            (let ((rows (seq-filter (lambda (row) (equal (cdr kind-and-id) (plist-get row :id))) owner)))
+              (should (= (length rows) 1))
+              (should (equal (plist-get (car rows) :kind) (car kind-and-id))))))
         ;; A guessed id opens nothing for a view or full link; the owner link may.
         (cl-flet ((open (peer id)
                     (let (reply)
@@ -447,7 +453,9 @@
         ;; An unreadable record is unknown, not absent: nothing is listed to
         ;; view or full links, while the owner still lists every session.
         (with-temp-file (niwa-coordination--file workspace) (insert "(unbalanced"))
-        (should-not (member chat-id (niwa-coordination-test--listed lobby 2)))
+        (should-not (niwa-coordination-test--listed lobby 2))
+        (should (seq-find (lambda (row) (equal (plist-get row :id) chat-id))
+                          (niwa-coordination-test--listed lobby 3)))
         (should (eq :json-false
                     (plist-get (let (reply)
                                  (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
@@ -456,6 +464,31 @@
                                     lobby 2 (list :reqId 7 :id "anything")))
                                  reply)
                                :ok)))))))
+
+(niwa-deftest niwa-collaboration-room/owner-navigation-does-not-follow-direct-guest-links ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (started (niwa-coordination-test--tool
+                     chat '(:action "start" :assignment "Investigate #42.")))
+           (task (niwa-coordination--live-buffer (plist-get started :task_session)))
+           (chat-room (list :session (buffer-local-value 'niwa--session chat)
+                            :link-owner "synthetic-owner-link"))
+           (task-room (list :session (buffer-local-value 'niwa--session task)))
+           (owner '(:writable t :owner t))
+           (writer '(:writable t)))
+      (cl-letf (((symbol-function 'niwa-collaboration--room-list)
+                 (lambda () (list chat-room task-room))))
+        (should (equal (niwa-collaboration--coordination-destination chat-room owner)
+                       '(:roomKind "workspace")))
+        (should (equal (niwa-collaboration--coordination-destination task-room owner)
+                       '(:roomKind "task" :workspaceLink "synthetic-owner-link")))
+        (dolist (guest (list nil writer))
+          (should-not (niwa-collaboration--coordination-destination chat-room guest))
+          (should (equal (niwa-collaboration--coordination-destination task-room guest)
+                         '(:roomKind "task")))))
+      (cl-letf (((symbol-function 'niwa-collaboration--room-list) (lambda () (list task-room))))
+        (should (equal (niwa-collaboration--coordination-destination task-room owner)
+                       '(:roomKind "task")))))))
 
 (niwa-deftest niwa-coordination-delegate/follow-up-never-leaks-to-a-fallback-model ()
   (niwa-coordination-test--with-workspace
@@ -554,9 +587,12 @@
                          (plist-get (niwa-coordination--read workspace) :chat-id)))
           ;; The status list opens the same live roots, not copies.
           (with-current-buffer chat (niwa-coordination-status))
-          (button-activate (niwa-coordination-test--tasks-button "Open task session"))
+          (button-activate (niwa-coordination-test--tasks-button
+                            (niwa-session-name (buffer-local-value 'niwa--session task))))
           (should (eq task (car shown)))
-          (button-activate (niwa-coordination-test--tasks-button "Open workspace chat"))
+          (should (eq 'task (buffer-local-value 'niwa-coordination-room-kind task)))
+          (button-activate (niwa-coordination-test--tasks-button "Workspace · "))
+          (should (eq 'workspace (buffer-local-value 'niwa-coordination-room-kind chat)))
           (should (eq chat (car shown))))))))
 
 (niwa-deftest niwa-coordination-clear/refusal-shows-the-task-without-touching-the-chat ()
@@ -564,6 +600,7 @@
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
            (request (niwa-coordination-test--delegate session "Test abc123."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
            shown)
       (with-current-buffer chat (insert "my unsent draft") (goto-char 4))
       (cl-letf (((symbol-function 'niwa--display-chat-buffer)
@@ -574,7 +611,8 @@
           (should (equal before (with-current-buffer chat (list (buffer-string) (point)))))
           ;; The refusal leaves a list whose link opens the task directly.
           (should (get-buffer-window "*niwa tasks*" t))
-          (button-activate (niwa-coordination-test--tasks-button "Open task session"))
+          (button-activate (niwa-coordination-test--tasks-button
+                            (niwa-session-name (buffer-local-value 'niwa--session task))))
           (should (equal (plist-get request :recipient-id)
                          (niwa-session-session-id
                           (buffer-local-value 'niwa--session (car shown))))))))))

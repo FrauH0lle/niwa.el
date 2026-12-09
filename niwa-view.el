@@ -601,6 +601,9 @@ preview overlays render against this marker.")
 (defvar-local niwa-view--status-strip-cache-value nil
   "Cached header-line status strip for the current view buffer.")
 
+(defvar niwa-coordination-room-kind)
+(declare-function niwa-coordination-workspace-chat "niwa-coordination" (&optional workspace))
+
 (defvar-local niwa-view--continuation-prompt-cache nil
   "Cached (SESSION SEGMENT SUMMARY-P PROMPT) for the live segment.")
 
@@ -1118,6 +1121,14 @@ not cancelled.  Native providers manage their own automatic compaction."
                 'local-map map
                 'niwa-view-cockpit-area area)))
 
+(defun niwa-view--workspace-back (workspace)
+  "Return a status strip link to WORKSPACE's ordinary chat view."
+  (let ((map (make-sparse-keymap)))
+    (define-key map [tab-line mouse-1]
+      (lambda () (interactive) (niwa-coordination-workspace-chat workspace)))
+    (propertize "Workspace" 'local-map map 'mouse-face 'highlight
+                'face 'niwa-view-header-link 'help-echo "Back to workspace chat")))
+
 (defvar-local niwa-view--status-strip-root nil
   "(DIRECTORY . ABBREVIATED) for the status strip's last root.")
 
@@ -1530,8 +1541,11 @@ when one of them changes."
                  t))
            (lease-state (and session workspace
                              (plist-get (niwa-session-lease session) :state)))
-           (session-name (or (and session (niwa-session-name session))
-                             "unknown"))
+           (kind (and (not niwa-view--side-conversation-p)
+                      (boundp 'niwa-coordination-room-kind)
+                      (buffer-local-value 'niwa-coordination-room-kind data-buffer)))
+           (name (or (and session (niwa-session-name session)) "unknown"))
+           (project (and kind workspace (niwa-workspace-name workspace)))
            (directory (or (and target
                                (niwa-execution-target-native-root target))
                           (and workspace (niwa-workspace-root workspace))
@@ -1563,7 +1577,7 @@ when one of them changes."
            (tool-count (niwa-tools-active-count data-buffer))
            (width (niwa-view--status-strip-width))
            (cache-key
-            (vector data-buffer session-name directory
+            (vector data-buffer name kind project directory
                     (and target (niwa-execution-target-identity target))
                     pending-publication lease-state permission-mode plan-mode
                     state model (and goal t) goal-status goal-turns
@@ -1571,7 +1585,11 @@ when one of them changes."
                     (display-graphic-p) (selected-window))))
       (if (equal cache-key niwa-view--status-strip-cache-key)
           niwa-view--status-strip-cache-value
-        (let* ((target-label
+        (let* ((session-name (pcase kind
+                               ('workspace (format "Workspace · %s" (or project "project")))
+                               ('task (concat "Task · " name))
+                               (_ name)))
+               (target-label
                 (and target (niwa-execution-target-label target)))
                (root (niwa-view--status-strip-abbreviated directory))
                (permission-label
@@ -1588,6 +1606,7 @@ when one of them changes."
                  #'identity
                  (delq nil
                        (list
+                        (and (eq kind 'task) (niwa-view--workspace-back workspace))
                         (and target-label
                              (niwa-view--status-strip-button
                               target-label 'top "Open session cockpit"))

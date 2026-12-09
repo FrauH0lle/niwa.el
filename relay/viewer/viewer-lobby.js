@@ -149,9 +149,17 @@
     }
 
     function renderRow(row) {
+      if (row.heading) {
+        const divider = el('li', '', '');
+        divider.append(el('h3', 'lobby-empty', row.heading));
+        return divider;
+      }
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
-      main.append(el('span', 'lobby-name', row.name || 'Untitled'));
+      const name = row.name || 'Untitled';
+      const label = state.owner && row.kind === 'workspace' ? `Workspace · ${state.project || 'project'}`
+        : state.owner && row.kind === 'task' ? `Task · ${name}` : name;
+      main.append(el('span', 'lobby-name', label));
       const meta = [age(row.updated)];
       if (row.shared === true) meta.push('shared');
       else if (row.live === true) meta.push('open in Emacs');
@@ -174,7 +182,7 @@
         // On a phone this button covers the row: a tap on the row opens it.
         const button = el('button', 'btn quiet lobby-open', 'Open');
         button.type = 'button';
-        button.setAttribute('aria-label', `Open ${row.name || 'session'}`);
+        button.setAttribute('aria-label', `Open ${label}`);
         button.addEventListener('click', () => open(row, button));
         restorePending(opening, row.id, button);
         item.append(button);
@@ -284,7 +292,7 @@
       const reopen = menuRow?.parentElement === target ? menuRow.dataset.id : null;
       target.replaceChildren(...rows.map(data => {
         const item = render(data);
-        item.dataset.id = data.id;
+        if (data.id) item.dataset.id = data.id;
         return item;
       }));
       const replacing = id => Array.from(target.children).find(item => item.dataset.id === id);
@@ -312,7 +320,14 @@
       retitle();
       const rows = Array.isArray(frame.sessions) ? frame.sessions : [];
       shown = rows;
-      showRows(list, rows, renderRow);
+      if (state.owner && rows.some(row => row.kind === 'workspace' || row.kind === 'task')) {
+        const workspaces = rows.filter(row => row.kind === 'workspace');
+        const tasks = rows.filter(row => row.kind === 'task');
+        const sessions = rows.filter(row => row.kind !== 'workspace' && row.kind !== 'task');
+        shown = [...workspaces, ...(tasks.length ? [{heading: 'Tasks'}, ...tasks] : []),
+                 ...(sessions.length ? [{heading: 'Sessions'}, ...sessions] : [])];
+      }
+      showRows(list, shown, renderRow);
       empty.hidden = rows.length > 0;
       const more = typeof frame.omitted === 'number' ? frame.omitted : 0;
       omitted.hidden = more === 0;

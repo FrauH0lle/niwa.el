@@ -47,6 +47,9 @@
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
                   (workspace session-id))
+(declare-function niwa-session-persistence-list-sessions "niwa-session-catalog"
+                  (workspace &optional cached observe-sidecar))
+(autoload 'niwa-session-persistence-list-sessions "niwa-session-catalog")
 ;; `niwa-session-control-transfer'
 (declare-function niwa-session-control-transfer-root-buffer-for-id
                   "niwa-session-control-transfer" (session-id))
@@ -112,6 +115,9 @@ An unreadable record signals: unknown is not absent."
 (defun niwa-coordination-requests (workspace)
   "Return WORKSPACE's request records, oldest first."
   (plist-get (niwa-coordination--read workspace) :requests))
+
+(defvar-local niwa-coordination-room-kind nil
+  "Navigation kind of this data buffer: `workspace', `task', or nil.")
 
 (defun niwa-coordination--update (workspace id function)
   "Replace request ID of WORKSPACE with FUNCTION's result for it.
@@ -536,6 +542,7 @@ Workspace Inbox start rule) passes nil and skips that check.  Return
     (let ((store (niwa-coordination--read workspace)))
       (niwa-coordination--write
        workspace (plist-put store :tasks (cons task-id (plist-get store :tasks)))))
+    (with-current-buffer buffer (setq niwa-coordination-room-kind 'task))
     (cons launch task-id)))
 
 (defun niwa-coordination-delegate (session assignment &optional launch-request task-id)
@@ -699,14 +706,12 @@ address.  Only a delivered or failed request lets go: `unknown' stays open."
                        open "; "))))
 
 (defvar niwa-coordination--ids-memo nil
-  "The last record's identity and reserved ids: (KEY IDS), or nil.")
+  "The last record's identity and navigation: (KEY . NAVIGATION), or nil.")
 
-(defun niwa-coordination-reserved-ids (workspace)
-  "Return the session ids only an owner may list or open in WORKSPACE.
-That is the owner chat and every task `niwa-coordination-launch-task' started
-or a request was sent to, including Inbox tasks; an ordinary session that
-merely asked is not reserved.  Return `:unknown' when the record cannot be
-read: unknown is not absent."
+(defun niwa-coordination-navigation (workspace)
+  "Return (CHAT-ID . TASK-IDS) from WORKSPACE's coordination record.
+TASK-IDS covers launched tasks and request recipients, not requesters.
+Return `:unknown' when the record cannot be read."
   (if (not (niwa-workspace-p workspace))
       nil
     (condition-case nil
@@ -719,19 +724,32 @@ read: unknown is not absent."
                (key (and identity
                          (list file (nth 10 identity) (nth 7 identity)
                                (nth 5 identity))))
-               (hit (and key (car niwa-coordination--ids-memo)
-                         (equal key (car niwa-coordination--ids-memo))
-                         (cdr niwa-coordination--ids-memo))))
+               (hit (and key (equal key (car niwa-coordination--ids-memo)))))
           (if hit
-              (car hit)
+              (cdr niwa-coordination--ids-memo)
             (let* ((store (niwa-coordination--read workspace))
-                   (ids (delq nil (cons (plist-get store :chat-id)
-                                        (append (plist-get store :tasks)
-                                                (mapcar (lambda (r) (plist-get r :recipient-id))
-                                                        (plist-get store :requests)))))))
-              (setq niwa-coordination--ids-memo (and key (cons key (list ids))))
-              ids)))
+                   (navigation
+                    (cons (plist-get store :chat-id)
+                          (delq nil (append (plist-get store :tasks)
+                                            (mapcar (lambda (r) (plist-get r :recipient-id))
+                                                    (plist-get store :requests)))))))
+              (setq niwa-coordination--ids-memo (and key (cons key navigation)))
+              navigation)))
       (error :unknown))))
+
+(defun niwa-coordination-reserved-ids (workspace)
+  "Return the session ids only an owner may list or open in WORKSPACE's lobby.
+Return `:unknown' when the coordination record cannot be read."
+  (let ((navigation (niwa-coordination-navigation workspace)))
+    (if (and (consp navigation) (null (car navigation)))
+        (cdr navigation)
+      navigation)))
+
+(defun niwa-coordination-navigation-kind (navigation id)
+  "Return the kind of ID in NAVIGATION, or nil if unknown or ordinary."
+  (cond ((null id) nil)
+        ((equal id (car-safe navigation)) 'workspace)
+        ((member id (cdr-safe navigation)) 'task)))
 
 (defun niwa-coordination-reserved-p (workspace session-id)
   "Return non-nil when SESSION-ID is reserved to WORKSPACE's owner.
@@ -745,16 +763,22 @@ Return its data buffer."
   (unless (niwa-coordination-reserved-p workspace session-id)
     (user-error "Session %s is not part of a delegation" session-id))
   (if-let* ((buffer (niwa-coordination--session-buffer workspace session-id)))
-      (progn (niwa-coordination-release-held buffer)
+      (progn (with-current-buffer buffer
+               (setq niwa-coordination-room-kind
+                     (niwa-coordination-navigation-kind
+                      (niwa-coordination-navigation workspace) session-id)))
+             (niwa-coordination-release-held buffer)
              (niwa--display-chat-buffer buffer)
              buffer)
     (user-error "Session %s is unavailable" session-id)))
 
 ;;;###autoload
-(defun niwa-coordination-workspace-chat ()
-  "Open this workspace's owner chat, creating it the first time."
+(defun niwa-coordination-workspace-chat (&optional workspace)
+  "Open WORKSPACE's owner chat, creating it the first time.
+Interactively use the current workspace."
   (interactive)
-  (let ((buffer (niwa-coordination-chat (niwa-workspace-current))))
+  (let ((buffer (niwa-coordination-chat (or workspace (niwa-workspace-current)))))
+    (with-current-buffer buffer (setq niwa-coordination-room-kind 'workspace))
     (niwa--display-chat-buffer buffer)
     buffer))
 
@@ -769,8 +793,8 @@ uses; computing its count opens or selects nothing on its own."
     (let ((inhibit-read-only t))
       (erase-buffer)
       (insert-text-button
-       "Open workspace chat"
-       'action (lambda (_) (niwa-coordination-workspace-chat))
+       (format "Workspace · %s" (niwa-workspace-name workspace))
+       'action (lambda (_) (niwa-coordination-workspace-chat workspace))
        'follow-link t)
       (insert "\n")
       (let ((count (niwa-workspace-permissions-pending-count workspace)))
@@ -782,15 +806,31 @@ uses; computing its count opens or selects nothing on its own."
                       (niwa-cockpit-workspace-context workspace)))
            'follow-link t)
           (insert "\n")))
-      (dolist (r (niwa-coordination-requests workspace))
-        (insert (format "%s  %-10s  %s  " (plist-get r :id) (plist-get r :status)
-                        (plist-get (plist-get r :launch) :provider)))
-        (insert-text-button
-         "Open task session"
-         'action (let ((task (plist-get r :recipient-id)))
-                   (lambda (_) (niwa-coordination-open workspace task)))
-         'follow-link t)
-        (insert "\n")))
+      (insert "\n" (propertize "Tasks" 'face 'bold) "\n")
+      (let* ((navigation (niwa-coordination-navigation workspace))
+             (ids (cdr-safe navigation)))
+        (cond
+         ((eq navigation :unknown) (insert "  Could not read tasks.\n"))
+         ((null ids) (insert "  No tasks yet.\n"))
+         (t
+          (let ((saved (niwa-session-persistence-list-sessions workspace))
+                (requests (reverse (niwa-coordination-requests workspace))))
+            (dolist (id (delete-dups (copy-sequence ids)))
+              (let* ((live (niwa-coordination--live-buffer id))
+                     (summary (seq-some
+                               (lambda (entry)
+                                 (let ((summary (plist-get entry :summary)))
+                                   (and (equal id (plist-get summary :session-id)) summary)))
+                               saved))
+                     (name (or (and live (niwa-session-name
+                                          (buffer-local-value 'niwa--session live)))
+                               (plist-get summary :session-name) id))
+                     (request (seq-find (lambda (r) (equal id (plist-get r :recipient-id))) requests)))
+                (insert "  ")
+                (insert-text-button name 'follow-link t
+                                    'action (lambda (_) (niwa-coordination-open workspace id)))
+                (when request (insert (format "  %s" (plist-get request :status))))
+                (insert "\n"))))))))
     (special-mode)
     (display-buffer (current-buffer)
                     '(display-buffer-pop-up-window (inhibit-same-window . t)))))
@@ -811,6 +851,10 @@ file-existence check."
   (when (and (bound-and-true-p niwa--session)
              (file-exists-p (niwa-coordination--file
                              (niwa-session-workspace niwa--session))))
+    (setq niwa-coordination-room-kind
+          (niwa-coordination-navigation-kind
+           (niwa-coordination-navigation (niwa-session-workspace niwa--session))
+           (niwa-session-session-id niwa--session)))
     (niwa-coordination-replay niwa--session)))
 
 (add-hook 'niwa-session-start-hook #'niwa-coordination--on-session-start)

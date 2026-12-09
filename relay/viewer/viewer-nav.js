@@ -204,6 +204,10 @@
       return sessions.lobbyLink();
     }
 
+    function workspaceLink() {
+      return state.owner && typeof state.workspaceLink === 'string' ? state.workspaceLink : null;
+    }
+
     const menu = el('div', 'store-menu nav-menu');
     menu.popover = 'auto';
     menu.setAttribute('role', 'menu');
@@ -285,7 +289,7 @@
     // Where the open panel's Back leads.
     function parentName() {
       if (lobby.active()) return 'the lobby';
-      return state.sessionName || 'the room';
+      return state.roomLabel || state.sessionName || 'the room';
     }
 
     function render() {
@@ -306,17 +310,18 @@
         back.setAttribute('aria-label', back.title);
       }
       if (roomBack) {
-        const target = lobbyLink();
+        const workspace = workspaceLink();
+        const target = workspace || lobbyLink();
         roomBack.hidden = !target;
         roomBack.href = target || '';
-        roomBack.title = 'Back to the project lobby';
+        roomBack.title = workspace ? `Back to Workspace · ${project}` : 'Back to the project lobby';
         roomBack.setAttribute('aria-label', roomBack.title);
       }
     }
 
     if (roomBack) {
       link(roomBack, '', () => {
-        const target = lobbyLink();
+        const target = workspaceLink() || lobbyLink();
         if (target) navigate(target);
       });
     }

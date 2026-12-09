@@ -147,6 +147,9 @@
 ;; `niwa-coordination'
 (declare-function niwa-coordination-room-owner-only-p "niwa-coordination" (room))
 (declare-function niwa-coordination-chat-room-p "niwa-coordination" (room))
+(declare-function niwa-coordination-navigation "niwa-coordination" (workspace))
+(autoload 'niwa-coordination-navigation "niwa-coordination")
+(declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
 
 ;; `niwa-permission-queue'
 (declare-function niwa-permission-queue-redraw "niwa-permission-queue" (session))
@@ -471,6 +474,22 @@ One guest's failed send does not keep the others from hearing it."
 
 (add-hook 'niwa-schedule-late-delivery-hook #'niwa-collaboration--on-late-delivery)
 
+(defun niwa-collaboration--coordination-destination (room guest)
+  "Return ROOM's navigation fields visible to admitted GUEST.
+Mark a directly shared task without identifying its workspace chat.
+Do not open or share a room just to compute a back link."
+  (when-let* ((session (plist-get room :session))
+              (kind (niwa-coordination-navigation-kind
+                     (niwa-coordination-navigation (niwa-session-workspace session))
+                     (niwa-session-session-id session)))
+              ((or (eq kind 'task) (plist-get guest :owner))))
+    (append (list :roomKind (symbol-name kind))
+            (when-let* (((eq kind 'task))
+                        ((plist-get guest :owner))
+                        (chat (niwa-collaboration--chat-room-for-session session))
+                        (link (plist-get chat :link-owner)))
+              (list :workspaceLink link)))))
+
 (defun niwa-collaboration--send-snapshot (room peer)
   "Send ROOM's welcome and chunked snapshot to guest PEER."
   (let* ((transport (plist-get room :transport))
@@ -499,6 +518,7 @@ One guest's failed send does not keep the others from hearing it."
             :recordCount (apply #'+ (mapcar #'length chunks)))
       (when workspace
         (list :project (niwa-collaboration--project-name workspace)))
+      (niwa-collaboration--coordination-destination room guest)
       (when-let* ((text (niwa-collaboration--late-delivery-text (plist-get room :session))))
         (list :lateDelivery text))
       ;; The host-curated roster is the guest's whole discovery

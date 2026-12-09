@@ -118,8 +118,9 @@
 (autoload (quote niwa-coordination-reserved-p) "niwa-coordination")
 (declare-function niwa-coordination-release-held "niwa-coordination" (buffer))
 (autoload (quote niwa-coordination-release-held) "niwa-coordination")
-(declare-function niwa-coordination-reserved-ids "niwa-coordination" (workspace))
-(autoload (quote niwa-coordination-reserved-ids) "niwa-coordination")
+(declare-function niwa-coordination-navigation "niwa-coordination" (workspace))
+(autoload 'niwa-coordination-navigation "niwa-coordination")
+(declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
 (declare-function niwa-schedule-timing-label "niwa-schedule" (timing))
 (defvar niwa-schedule-late-delivery-hook)
 (defvar niwa-schedule-pending-changed-functions)
@@ -403,14 +404,16 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
 
 (defun niwa-collaboration-lobby--split-coordination (workspace rows)
   "Return (VISIBLE . RESERVED) from ROWS for WORKSPACE with one store read.
-RESERVED holds the owner chat and delegated task sessions: only an owner link
-lists or opens them.  An unreadable store reserves every row."
-  (let ((ids (niwa-coordination-reserved-ids workspace)))
-    (if (eq ids :unknown)
+Only owner listings use RESERVED, with kind annotations where known.
+An unreadable store reserves every row without asserting its kind."
+  (let ((navigation (niwa-coordination-navigation workspace)))
+    (if (eq navigation :unknown)
         (cons nil rows)
       (let (visible reserved)
         (dolist (row rows)
-          (if (member (plist-get row :id) ids) (push row reserved) (push row visible)))
+          (if-let* ((kind (niwa-coordination-navigation-kind navigation (plist-get row :id))))
+              (push (append row (list :kind (symbol-name kind))) reserved)
+            (push row visible)))
         (cons (nreverse visible) (nreverse reserved))))))
 
 (defun niwa-collaboration-lobby--frame (lobby rows)

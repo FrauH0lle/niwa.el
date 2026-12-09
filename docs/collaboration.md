@@ -353,6 +353,13 @@ returns to the lobby; over a panel it closes the panel. Its label names
 where it leads, such as "Back to the project lobby". An editor tab's back
 button shows the session in that tab.
 
+An owner task room's Back leads to **Workspace · project** when that chat is
+already shared. If it is not, Back leads to the lobby as usual, where the owner
+can open the saved workspace chat. Navigation never starts a share to provide
+a back link. Owner workspace and task rooms keep their unsent composer text and
+caret separately in the current browser tab. Returning restores the draft
+without focusing the composer.
+
 Moves are browser history. Opening a room from the lobby, a menu or the
 back button pushes an entry, and so does opening an artifact or transcript
 panel; browser Back closes the panel, then returns to the page before, and
@@ -818,6 +825,13 @@ the [guest-requested session](#guest-requested-sessions) path with the
 lobby's workspace and root; a non-owner request is refused, because a lobby
 has no session in which to ask the host. For the same reason only an owner's
 listing carries the models it may create a session on.
+
+When a workspace chat has been created, the owner lobby lists it first as
+**Workspace · project**, above **Tasks** and ordinary **Sessions**. Each task
+appears once. In Emacs, `M-x niwa-coordination-status` opens the same saved
+roots with the normal transcript and composer. Only an owner lobby lists or
+opens those reserved rooms. A separately granted direct room link still works
+at its own tier; it does not confer workspace chat navigation or owner controls.
 
 Every lobby link lists this workspace's schedules. A view link identifies each
 schedule by its generated ID; full and owner links also see the name chosen in
