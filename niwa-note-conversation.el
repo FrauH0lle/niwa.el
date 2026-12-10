@@ -32,6 +32,11 @@
 (autoload 'niwa-note-revert-change "niwa-note-change" nil t)
 (autoload 'niwa-note-merge-change "niwa-note-merge" nil t)
 
+(declare-function niwa-execution-session-live-p "niwa-execution" (session))
+(declare-function niwa-agent-control-active-turn-p "niwa-agent-control" (session))
+(autoload 'niwa-execution-session-live-p "niwa-execution")
+(autoload 'niwa-agent-control-active-turn-p "niwa-agent-control")
+
 ;; `niwa-note-settings'
 (declare-function niwa-note-settings-apply "niwa-note-settings" (settings data))
 
@@ -45,6 +50,7 @@
   "C-c C-b" #'niwa-note-revert-change
   "C-c C-g" #'niwa-note-merge-change
   "C-c C-v" #'niwa-note-show-sent
+  "C-c C-d" #'niwa-note-discard-draft
   "C-c C-z" #'niwa-note-conversation-close)
 
 (define-key niwa-note-conversation-mode-map
@@ -71,6 +77,8 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
     (if (not session)
         (apply command args)
       (let* ((root (niwa-note-draft-session-root session))
+             (setup compilation-process-setup-function)
+             run
              (prior-directory (default-value 'compilation-directory))
              (default-directory root)
              (compilation-directory root)
@@ -81,15 +89,63 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
              (compilation-save-buffers-predicate
               (lambda ()
                 (and buffer-file-name (file-in-directory-p buffer-file-name root))))
+             (compilation-process-setup-function
+              (lambda ()
+                (when setup (funcall setup))
+                (setq run (niwa-note-draft-start-run
+                           session (car compilation-arguments) default-directory 'compile))))
              (compilation-start-hook
-              (cons (lambda (_process)
-                      (setq-local niwa-note-conversation--compile-session session))
+              (cons (lambda (process)
+                      (setq-local niwa-note-conversation--compile-session session)
+                      (when run
+                        (add-hook 'compilation-finish-functions
+                                  (lambda (_buffer _status)
+                                    (niwa-note-draft-finish-run
+                                     session run (and (eq (process-status process) 'exit)
+                                                      (zerop (process-exit-status process)))))
+                                  nil t)))
                     compilation-start-hook)))
         (unwind-protect (apply command args)
           (setq-default compilation-directory prior-directory))))))
 
 (advice-add 'compile :around #'niwa-note-conversation--compile)
 (advice-add 'recompile :around #'niwa-note-conversation--compile)
+
+(defun niwa-note-conversation-rerun (session run)
+  "Rerun the recorded RUN in SESSION's draft using ordinary compilation."
+  (let* ((root (niwa-note-draft-session-root session))
+         (directory (plist-get run :directory))
+         (command (plist-get run :command))
+         (niwa-note-conversation--compile-session session))
+    (niwa-note-draft-assert-path root (file-truename directory))
+    (compile (if (eq (plist-get run :kind) 'bash)
+                 (format "cd -- %s && bash --noprofile --norc -p -c %s"
+                         (shell-quote-argument directory) (shell-quote-argument command))
+               command))))
+
+(defun niwa-note-discard-draft ()
+  "Discard this Note's private draft without undoing any external actions."
+  (interactive)
+  (let* ((view (or niwa-composer--view (current-buffer)))
+         (data (buffer-local-value 'niwa--data-buffer view))
+         (_ (unless (buffer-live-p data)
+              (user-error "Open the Note conversation to discard its draft")))
+         (session (buffer-local-value 'niwa--session data)))
+    (unless (and session (niwa-session-note-conversation session))
+      (user-error "This is not a Note conversation"))
+    (when (yes-or-no-p "Discard the Note draft without undoing changes outside it? ")
+      (niwa-session-artifacts-assert-mutation-authority session data)
+      (when (or (buffer-local-value 'niwa--current-request data)
+                (niwa-session-pending-input-p session)
+                (niwa-execution-session-live-p session)
+                (niwa-agent-control-active-turn-p session)
+                (seq-some (lambda (buffer)
+                            (and (eq session (buffer-local-value
+                                              'niwa-note-conversation--compile-session buffer))
+                                 (get-buffer-process buffer))) (buffer-list)))
+        (user-error "Stop active work and resolve pending input before discarding the draft"))
+      (niwa-note-draft-discard-published session)
+      (message "niwa: Note draft discarded. Changes outside it were not reverted."))))
 
 (defun niwa-note-conversation-attention-state (properties)
   "Project cached conversation work for PROPERTIES, a plist or live overlay."

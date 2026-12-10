@@ -128,7 +128,9 @@
 (defun niwa-note-change-test--frozen (data root names pairs &optional draft-id)
   "Publish checkout-addressed PAIRS for explicit NAMES in DATA's ROOT."
   (niwa-note-prepare-frozen-change
-   (list :root root :draft-id (or draft-id "private-checkpoint")
+   (list :root root :draft-id (or draft-id
+                                 (plist-get (niwa-session-draft (buffer-local-value 'niwa--session data)) :draft)
+                                 "private-checkpoint")
          :operations (mapcar (lambda (name) (list :kind 'update :rel-path name)) names))
    pairs data))
 
@@ -186,7 +188,7 @@
       (should-not (overlay-get (niwa-note-resolve (overlay-get note 'niwa-uuid) workspace)
                                'niwa-note-prepared-change))))
   :doc "durable frozen review uses exact images, preparing turn and actual checked checkout receipts"
-  (niwa-note-change-test--with-note
+  (niwa-note-change-test--with-draft
     (let* ((base (niwa-change-snapshot file))
            (draft (file-name-concat root "private.txt"))
            (pair (niwa-note-change-test--draft-pair base draft "before\nnew\nafter\n"))
@@ -223,7 +225,7 @@
         (should (equal "before\nnew\nafter\ncheckout only\n"
                        (niwa-session-artifacts-read-backup session (plist-get entry :backup-name)))))))
   :doc "accepting a full frozen review records the final private bytes as proposed"
-  (niwa-note-change-test--with-note
+  (niwa-note-change-test--with-draft
     (let* ((draft (file-name-concat root "private.txt"))
            (base (niwa-change-snapshot file))
            (names '("source.txt"))
@@ -233,11 +235,6 @@
       (let* ((record (niwa-note-change-test--frozen
                       data-buf root names (list (niwa-note-change-test--draft-pair base draft final))))
              (logical (niwa-note-change--intent-name record)))
-        (should-error (niwa-note-send note) :type 'user-error)
-        (should (eq 'error (plist-get
-                            (niwa-note-change-test--patch
-                             data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+wrong\n*** End Patch")
-                            :status)))
         (niwa-note-apply-change note t)
         (with-current-buffer view-buf
           (goto-char (point-min))
@@ -248,6 +245,14 @@
                                  (decode-coding-string
                                   (niwa-session-artifacts-read-artifact session logical t) 'utf-8-unix)))
                            :as-proposed)))))
+  :doc "a legacy Note with no draft never sends or patches the checkout"
+  (niwa-note-change-test--with-note
+    (should-error (niwa-note-send note) :type 'user-error)
+    (should (eq 'error (plist-get
+                        (niwa-note-change-test--patch
+                         data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+wrong\n*** End Patch")
+                        :status)))
+    (should (equal "before\nold\nafter\n" (niwa-test--read-file file))))
   :doc "unrelated waiting changes and unresolved Apply evidence cannot be replaced"
   (niwa-note-change-test--with-note
     (let* ((draft (file-name-concat root "private.txt"))

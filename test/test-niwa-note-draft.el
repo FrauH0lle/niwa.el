@@ -41,6 +41,22 @@
     (niwa-note-draft--git origin "add" "-f" "--" ".scratch/private")
     (list origin parent)))
 
+(niwa-deftest niwa-note-draft-create/relocation-warning
+  (:quiet t :doc "absolute build paths and history-dependent versions are disclosed before launch")
+  (let ((root (make-temp-file "niwa-draft-test-" t)) prompt)
+    (unwind-protect
+        (pcase-let ((`(,origin ,parent) (niwa-note-draft-test--fixture root)))
+          (write-region (concat "CMAKE_HOME_DIRECTORY:INTERNAL=" (directory-file-name origin) "\n")
+                        nil (file-name-concat origin "CMakeCache.txt") nil 'silent)
+          (write-region "VERSION := $(shell git describe --tags)\n"
+                        nil (file-name-concat origin "Makefile") nil 'silent)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (text) (setq prompt text) nil)))
+            (should-error (niwa-note-draft-create origin parent nil #'always) :type 'user-error))
+          (dolist (part '("Absolute checkout paths" "CMakeCache.txt" "Git history" "Makefile"))
+            (should (string-search part prompt)))
+          (should-not (directory-files parent nil directory-files-no-dot-files-regexp)))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-note-draft-create ()
   ,test
   (test)

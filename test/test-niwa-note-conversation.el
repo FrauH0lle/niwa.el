@@ -51,6 +51,9 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-instruction-test-support"))
 
+(defvar niwa-note-conversation-test--linked nil
+  "Whether to use a linked worktree in the Note acceptance fixture.")
+
 (defmacro niwa-note-conversation-test--with-source (&rest body)
   "Run BODY in a real source file with canned transport and attended frames."
   (declare (indent 0))
@@ -85,12 +88,20 @@
           source workspace sent sent-payloads)
      (unwind-protect
          (save-window-excursion
+           (when niwa-note-conversation-test--linked
+             (let ((primary (file-name-as-directory (file-name-concat fixture "primary"))))
+               (make-directory primary)
+               (niwa-note-draft--git primary "init" "--quiet" "--template=")
+               (niwa-note-draft--git primary "-c" "user.name=Test" "-c" "user.email=test@localhost"
+                                     "commit" "--quiet" "--allow-empty" "-m" "Initial")
+               (niwa-note-draft--git primary "worktree" "add" "--quiet" "--detach" root)))
            (make-directory (file-name-concat root ".niwa") t)
            (write-region "outside-before\nselected code\noutside-after\n" nil file nil 'silent)
            (write-region "Project-only instruction" nil
                          (file-name-concat root "AGENTS.md") nil 'silent)
-           (let ((default-directory (file-name-as-directory root)))
-             (should (zerop (call-process "git" nil nil nil "init" "-q" "--template="))))
+           (unless niwa-note-conversation-test--linked
+             (let ((default-directory (file-name-as-directory root)))
+               (should (zerop (call-process "git" nil nil nil "init" "-q" "--template=")))))
            (setq workspace (niwa-workspace-get-or-create 'file root root "notes")
                  source (find-file-noselect file))
            (niwa-install)
@@ -160,6 +171,112 @@
     (gptel--fsm-transition fsm)
     (niwa-test--await 5 "Note answer did not settle"
       (not (niwa-turn-busy-p (plist-get info :buffer))))))
+
+(defun niwa-note-conversation-test--build-journey (engine)
+  "Run Note Send, draft build, reopen and Apply through fixture ENGINE."
+  (let ((niwa-note-conversation-test--linked t))
+    (niwa-note-conversation-test--with-source
+      (let* ((patch "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+proposed code\n*** End Patch\n")
+             (effect (file-name-concat fixture "outside"))
+             (command (format "make --no-print-directory && printf effect > %s"
+                              (shell-quote-argument effect)))
+             (tools `((:name "ApplyPatch" :args (:patch ,patch) :id "patch")
+                      (:name "Bash" :args (:command ,command :description "Build note fixture") :id "build")))
+             (acp--shutdown-grace-period 0)
+             (niwa-claude-code-directory (file-name-concat fixture "claude"))
+             view data session draft id uuid)
+        (write-region "required.env\nbuild.ok\n" nil (file-name-concat root ".gitignore") nil 'silent)
+        (write-region "enabled\n" nil (file-name-concat root "required.env") nil 'silent)
+        (write-region (concat "all:\n\ttest \"$$(cat required.env)\" = enabled\n"
+                              "\tgrep -Fxq 'proposed code' source.el\n\tprintf passed > build.ok\n")
+                      nil (file-name-concat root "Makefile") nil 'silent)
+        (cl-letf (((symbol-function 'niwa-note-draft-select-ignored)
+                   (lambda (choices) (should (member "required.env" choices)) '("required.env")))
+                  ((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (&rest _)
+                      `(:meta ((responseText . "Built the draft")
+                               (toolBatches . [[((name . "ApplyPatch") (id . "patch")
+                                                 (args . ((patch . ,patch))))]
+                                               [((name . "Bash") (id . "build")
+                                                 (args . ((command . ,command)
+                                                          (description . "Build note fixture"))))]])))))))
+          (when (eq engine 'acp)
+            (setq gptel-backend (niwa-claude-code-register) gptel-model 'sonnet))
+          (let ((note (niwa-note-create "Build the proposed change")))
+            (setq uuid (overlay-get note 'niwa-uuid)
+                  view (niwa-note-send note :no-display t)
+                  data (buffer-local-value 'niwa--data-buffer view)
+                  session (buffer-local-value 'niwa--session data)
+                  draft (niwa-session-working-directory session)
+                  id (niwa-session-session-id session)))
+          (when (eq engine 'gptel)
+            (dolist (tool tools)
+              (let* ((prior (length sent))
+                     (fsm (car sent))
+                     (info (gptel-fsm-info fsm)))
+                (plist-put info :tool-use (list tool))
+                (gptel--fsm-transition fsm 'TOOL)
+                (niwa-test--await 5 "Fixture tool did not deliver a result" (> (length sent) prior))))
+            (niwa-note-conversation-test--answer (car sent) "Built the draft"))
+          (niwa-test--await 10 "Note build did not settle" (not (niwa-turn-busy-p data)))
+          (should (string-search "selected code" (niwa-test--read-file file)))
+          (should (equal "passed" (niwa-test--read-file (file-name-concat draft "build.ok"))))
+          (should-not (file-exists-p (file-name-concat root "build.ok")))
+          (should (equal "effect" (niwa-test--read-file effect)))
+          (let* ((binding (niwa-session-draft session))
+                 (run (niwa-note-draft-last-run binding)))
+            (should (eq 'passed (plist-get run :result)))
+            (should (equal (niwa-note-draft-revision binding draft) (plist-get run :revision))))
+          (when (eq engine 'gptel)
+            (let* ((note (niwa-note-resolve uuid workspace))
+                   (record (overlay-get note 'niwa-note-prepared-change))
+                   (before (niwa-change-snapshot file))
+                   (output (file-name-concat draft "build.ok")))
+              (delete-file output)
+              (cl-letf (((symbol-function 'read-char-choice)
+                         (lambda (prompt _choices &rest _)
+                           (should (string-search "differ" prompt)) ?r)))
+                (let ((noninteractive nil))
+                  (should-error (niwa-note-change--test-evidence session record (list (cons before before)))
+                                :type 'user-error)))
+              (niwa-test--await 5 "One-key rerun did not finish"
+                (eq 'passed (plist-get (niwa-note-draft-last-run (niwa-session-draft session)) :result)))
+              (should (equal "passed" (niwa-test--read-file output)))
+              (should (string-search "selected code" (niwa-test--read-file file)))))
+          (niwa-chat-discard-buffers data t)
+          (should-not (buffer-live-p data))
+          (let* ((note (niwa-note-resolve uuid workspace))
+                 (record (overlay-get note 'niwa-note-prepared-change))
+                 (reopened (niwa-note-send note :no-display t))
+                 (data (buffer-local-value 'niwa--data-buffer reopened))
+                 (session (buffer-local-value 'niwa--session data))
+                 (save-path (niwa-session-save-path session)))
+            (should (equal id (niwa-session-session-id session)))
+            (niwa-note-apply-change note)
+            (should (string-search "proposed code" (niwa-test--read-file file)))
+            (let* ((logical (niwa-note-change--intent-name record))
+                   (intent (car (read-from-string
+                                 (niwa-session-artifacts-read-artifact session logical t))))
+                   (evidence (plist-get intent :test-evidence)))
+              (should (eq 'passed (plist-get evidence :draft-result)))
+              (should (equal (plist-get evidence :accepted-revision) (plist-get evidence :tested-revision))))
+            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
+              (with-current-buffer reopened (niwa-note-discard-draft)))
+            (should-not (file-exists-p draft))
+            (should (file-directory-p save-path))
+            (should (equal "effect" (niwa-test--read-file effect)))
+            (should (string-search "proposed code" (niwa-test--read-file file)))))))))
+
+(niwa-deftest niwa-note-draft-build-journey
+  (:quiet t)
+  ,test
+  (test)
+  :doc "gptel builds and applies the proposed bytes using a copied ignored input"
+  (niwa-note-conversation-test--build-journey 'gptel)
+  :doc "ACP builds and applies the proposed bytes using a copied ignored input"
+  (niwa-note-conversation-test--build-journey 'acp))
 
 (niwa-deftest niwa-note-send/streaming-frame
   (:quiet t)

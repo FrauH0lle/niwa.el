@@ -43,6 +43,11 @@
                   "niwa-resource" (path session))
 (autoload 'niwa-resource-artifact-address "niwa-resource")
 
+(declare-function niwa-note-draft-start-run "niwa-note-draft" (session command directory kind))
+(declare-function niwa-note-draft-finish-run "niwa-note-draft" (session run success))
+(autoload 'niwa-note-draft-start-run "niwa-note-draft")
+(autoload 'niwa-note-draft-finish-run "niwa-note-draft")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-assert-mutation-authority
                   "niwa-session-artifacts" (session &optional buffer))
@@ -166,6 +171,7 @@ row redraws a second.")
   delivery-pending-p
   delivery-state
   description
+  draft-run
   error-data
   execution-id
   exit-code
@@ -1569,6 +1575,11 @@ returning: their callers expect the outcome settled."
         (niwa-execution--monitor-line record t))
       (setf (niwa-execution--record-finished-p record) t
             (niwa-execution--record-delivery-pending-p record) t)
+      (when-let* ((run (niwa-execution--record-draft-run record)))
+        (niwa-note-draft-finish-run
+         (niwa-execution--origin-session (niwa-execution--record-origin record)) run
+         (and (eq (niwa-execution--termination record) 'exited)
+              (eql (niwa-execution--record-exit-code record) 0))))
       (when-let* ((function (niwa-execution--record-result-function record)))
         (unwind-protect
             (progn
@@ -1804,6 +1815,15 @@ process-filter appends use the published path."
    :queue-duration-ms
    (round (* 1000.0 (- (float-time) (niwa-execution--record-started-at record)))))
   (niwa-execution--arm-mutation record)
+  (when-let* (((eq (niwa-execution--record-kind record) 'bash))
+              ((niwa-execution--record-mutating-p record))
+              (session (niwa-execution--origin-session (niwa-execution--record-origin record)))
+              ((niwa-session-draft session))
+              (args (niwa-execution--origin-tool-args (niwa-execution--record-origin record)))
+              (command-text (plist-get args :command)))
+    (setf (niwa-execution--record-draft-run record)
+          (niwa-note-draft-start-run session command-text
+                                     (niwa-execution--record-workdir record) 'bash)))
   (niwa-execution--launch-managed record command)
   (unless (niwa-execution--record-finished-p record)
     (niwa-execution--arm-managed-timers record)))

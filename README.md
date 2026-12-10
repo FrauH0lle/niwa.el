@@ -308,8 +308,12 @@ arbitrary shell commands or live Elisp.
 
 A missing or replaced draft blocks the Note rather than running in the
 checkout. TRAMP Notes and older conversations without a binding cannot run in
-this workflow. Drafts are retained after closing, cancellation and Apply; a
-failure before publishing the session removes the incomplete draft.
+this workflow. Drafts are retained after closing, cancellation and Apply. To
+discard a published draft explicitly, use `C-c C-d` in the Note conversation.
+This removes the draft, not the saved conversation or changes outside the
+draft. A discarded draft cannot be reopened for work. A failure before
+publishing removes the incomplete draft. Niwa warns when common build files
+refer to the original checkout or appear to depend on its Git history.
 
 Source-file ApplyPatch updates to existing checkpointed files write the draft
 and wait as **change ready** without writing source or keeping the AI's turn open.
@@ -319,6 +323,14 @@ review; confirming a partial selection drops the unselected rest. A newer
 proposal replaces the waiting one, while earlier proposals remain in the
 conversation. Applying closes every note included in that conversation as done;
 notes excluded because they have their own conversation stay open.
+
+Note Apply reports whether the accepted result matches the last recorded
+draft run. Niwa compares saved project inputs (including selected ignored
+inputs) at command start and finish, not Git history, other ignored files,
+or the outside environment. When the result does not match, `r` reruns the
+last command in the current draft and leaves the checkout untouched by Apply;
+review selections and concurrent checkout edits can still differ after that
+run. Rerunning can repeat any outside effects of the command.
 
 Apply never saves unsaved typing in a selected file. Save that file yourself,
 or leave it out in detailed review. If a selected file changed on disk while
