@@ -406,6 +406,19 @@ REASON and MESSAGE describe an early pipeline failure."
           :hook-additional-context (plist-get context :hook-additional-context)
           :hook-audit-records (plist-get context :hook-audit-records))))
 
+(defun niwa-pipeline--cancelled-outcome (context message)
+  "Settle cancellation for CONTEXT with MESSAGE and any ToolCall audit."
+  (let ((message (or message "Request cancelled")))
+    (when-let* ((id (plist-get context :ptc-checkpoint-id)))
+      (unless (ignore-errors
+                (niwa-ptc-checkpoint-update
+                 (plist-get context :session) (plist-get context :buffer) id
+                 (list :state 'settled :result (niwa-pipeline--format-failure message)
+                       :render-data (niwa-pipeline--approval-render-data context))))
+        (setq message (concat message
+                              "\nThe cancellation audit could not be saved to its checkpoint."))))
+    (niwa-pipeline--settlement context 'cancelled message)))
+
 (defun niwa-pipeline--format-outcome-failure (outcome &optional scope)
   "Return OUTCOME's provider-facing early-failure text, reporting in SCOPE."
   (let ((failure (plist-get outcome :result)))
@@ -434,7 +447,8 @@ REASON and MESSAGE describe an early pipeline failure."
           (let ((text (niwa-pipeline-append-hook-side-channel
                        (niwa-pipeline--format-outcome-failure outcome scope) outcome))
                 (data (plist-get outcome :render-data)))
-            (if (plist-get data :permission-approvals)
+            (if (and data (or (eq (plist-get outcome :reason) 'cancelled)
+                              (plist-get data :permission-approvals)))
                 (concat text (niwa-tool-render-data-format
                               (plist-put (copy-sequence data) :status 'error)
                               (plist-get outcome :tool-use-id)))
@@ -627,7 +641,7 @@ ignoring duplicate outcome"
                                 (or updated-context context)
                                 (or kind 'pipeline-error) reason)))))))
               (cancel-cont
-               (lambda ()
+               (lambda (&optional updated-context message)
                  (when (funcall try-settle 'cancel)
                    (funcall clear-cancel)
                    (funcall finish-telemetry 'cancelled 'request-cancelled)
@@ -635,8 +649,8 @@ ignoring duplicate outcome"
                     context
                     (lambda ()
                       (funcall callback
-                               (niwa-pipeline--settlement
-                                context 'cancelled "Request cancelled")))))))
+                               (niwa-pipeline--cancelled-outcome
+                                (or updated-context context) message)))))))
               (signal-failure
                (lambda (error-class reason message)
                  (funcall clear-cancel)
@@ -1181,8 +1195,10 @@ explicit `:status' must be `success' or `error'."
 
 For async tools (async-p is non-nil), the handler receives a callback as
 its first argument followed by the args plist.  It may return (:cancel FN)
-to release pending work when this call is cancelled.  For sync tools, the
-handler receives just the args plist and returns the result directly.
+to release pending work when this call is cancelled.  ToolCall cleanup can
+return its terminal audit receipt instead of calling the result callback.
+For sync tools, the handler receives just the args plist and returns the
+result directly.
 
 A handler must return a plist of the form
 `(:result VALUE :status STATUS :render-data DATA :media ITEMS)'.  `:result'
@@ -1202,6 +1218,7 @@ buffer."
          (args (plist-get context :args))
          (repair-entry (plist-get context :repair-entry))
          (completed nil)
+         (cancelling nil)
          (store (lambda (raw)
                   (let ((result
                          (niwa-pipeline--normalize-tool-string
@@ -1239,19 +1256,20 @@ buffer."
                     (plist-put updated :media (plist-get raw :media)))))
          (finish
           (lambda (raw)
-            (setq completed t)
-            (funcall
-             next
-             (funcall
-              store
-              (if (niwa-pipeline--handler-return-p raw)
-                  raw
-                (list
-                 :result
-                 (format
-                  "Error: Tool %s handler returned invalid value; expected a plist containing :result"
-                  (niwa-tool-name tool))
-                 :status 'error))))))
+            (unless cancelling
+              (setq completed t)
+              (funcall
+               next
+               (funcall
+                store
+                (if (niwa-pipeline--handler-return-p raw)
+                    raw
+                  (list
+                   :result
+                   (format
+                    "Error: Tool %s handler returned invalid value; expected a plist containing :result"
+                    (niwa-tool-name tool))
+                   :status 'error)))))))
          (invoke
           (lambda ()
             (let* ((cell (plist-get context :cancel-cell))
@@ -1304,9 +1322,18 @@ buffer."
                                 (setq active
                                       (lambda ()
                                         (when (eq active (car cell))
-                                          (setcar cell cancel-step)
-                                          (unwind-protect (funcall cleanup)
-                                            (funcall cancel-step)))))
+                                          ;; Cleanup can reenter cancellation or delivery.
+                                          (setq cancelling t)
+                                          (setcar cell nil)
+                                          (let (receipt)
+                                            (unwind-protect
+                                                (setq receipt (funcall cleanup))
+                                              (if (and (plistp receipt)
+                                                       (eq 'ptc (plist-get (plist-get receipt :render-data)
+                                                                           :kind)))
+                                                  (funcall cancel-step (funcall store receipt)
+                                                           (plist-get receipt :message))
+                                                (funcall cancel-step)))))))
                                 (setcar cell active))
                             ;; Cancellation can arrive while the handler starts.
                             ;; A synchronous result, however, already owns cleanup.

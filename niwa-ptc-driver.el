@@ -453,18 +453,19 @@ ERROR-KIND is the interpreter's typed failure category when available."
                       (ignore-errors
                         (niwa-ptc-driver--finish-telemetry
                          telemetry-span outcome (length audit) error-kind))
-                      (funcall callback
-                               (append
-                                (list :result result :status status
-                                      :ptc-checkpoint-id
-                                      (and checkpoint-session envelope-id)
-                                      :render-data render-data
-                                      :media (plist-get direct-outcome :media)
-                                      :hook-additional-context forwarded-context
-                                      :hook-audit-records forwarded-audits
-                                      :input-repairs forwarded-repairs)
-                                (when direct
-                                  (list :result-limit direct-result-limit))))))))
+                      (let ((outcome
+                             (append
+                              (list :result result :status status
+                                    :ptc-checkpoint-id (and checkpoint-session envelope-id)
+                                    :render-data render-data
+                                    :media (plist-get direct-outcome :media)
+                                    :hook-additional-context forwarded-context
+                                    :hook-audit-records forwarded-audits
+                                    :input-repairs forwarded-repairs)
+                              (when direct
+                                (list :result-limit direct-result-limit)))))
+                        (funcall callback outcome)
+                        outcome)))))
                ;; In-memory only: per-child sidecar writes dominated script
                ;; runtime, serialized parallel batches, and cost one remote
                ;; round-trip each on TRAMP targets.  Durable writes are the
@@ -530,7 +531,7 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                          (plist-get b :order)))))))
                (settle-children
                 (lambda (status message)
-                  (setq interrupting t pending nil active nil)
+                  (setq interrupting t pending nil)
                   (dolist (call (copy-sequence audit))
                     (when (memq (plist-get call :status) '(queued running))
                       (funcall record call status message)))
@@ -548,8 +549,9 @@ ERROR-KIND is the interpreter's typed failure category when available."
                ;; stack unwound.
                (resume
                 (lambda (value)
-                  (setq pending (list value))
-                  (unless active (funcall schedule))))
+                  (unless interrupting
+                    (setq pending (list value))
+                    (unless active (funcall schedule)))))
                (guard
                 (lambda (function)
                   (condition-case err
@@ -577,6 +579,7 @@ ERROR-KIND is the interpreter's typed failure category when available."
                (tick
                 (lambda ()
                   (cond
+                   ((or interrupting settled) nil)
                    ;; Fired inside a nested wait; come back once it unwinds.
                    (active (funcall schedule))
                    (pending
@@ -677,7 +680,7 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                     :source 'ptc
                                     :progress
                                     (lambda (event)
-                                      (unless settled
+                                      (unless (or settled interrupting)
                                         (cond
                                          ((eq event 'permission-wait)
                                           (push (cons child-id name) permission-waits))
@@ -692,7 +695,10 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                                                (copy-tree
                                                                 (plist-get event :permission-approvals)))))))
                                         (funcall progress 'progress name known-total)))))))
-                          (push (plist-get task :cancel) child-cancellers))
+                          (let ((cancel (plist-get task :cancel)))
+                            (if interrupting
+                                (funcall cancel)
+                              (push cancel child-cancellers))))
                       (error
                        ;; Malformed child calls are guest values, so a script
                        ;; can branch and retain already completed work.
@@ -725,20 +731,21 @@ ERROR-KIND is the interpreter's typed failure category when available."
                          (funcall record task status result outcome)
                          (funcall checkpoint)
                          (funcall progress 'progress nil)
-                         (if (eq status 'denied)
+                         (cond
+                          (interrupting nil)
+                          ((eq status 'denied)
                              (funcall
                               finish
                               (concat
                                (format "Error: script aborted because nested %s was denied: %s"
                                        name result)
                                (niwa-ptc-driver--partial-summary audit))
-                              'error 'denied)
-                           (if (equal direct name)
-                               (progn
-                                 (setq direct-outcome outcome)
-                                 (funcall finish result status
-                                          (if (eq status 'error) 'tool-error 'completed)))
-                             (funcall resume guest-value)))))))))
+                              'error 'denied))
+                          ((equal direct name)
+                           (setq direct-outcome outcome)
+                           (funcall finish result status
+                                    (if (eq status 'error) 'tool-error 'completed)))
+                          (t (funcall resume guest-value)))))))))
                (dispatch-batch
                 (lambda (calls)
                   (let* ((total (length calls))
@@ -817,7 +824,7 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                             'cancelled))
                                    (funcall record task 'cancelled result outcome)
                                    (funcall checkpoint))
-                                  ((not (or joined aborted settled))
+                                  ((not (or joined aborted interrupting settled))
                                    (if (eq status 'denied)
                                        (progn
                                          (funcall record task status result outcome)
@@ -839,13 +846,14 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                               guest-value outcome)))))))))
                          (batch-tick
                           (lambda ()
-                            (unless (or joined aborted settled)
+                            (unless (or joined aborted interrupting settled)
                               (let ((slots (- (max 1 niwa-ptc-parallelism)
                                               active)))
-                                (while (and queue (> slots 0) (not aborted))
+                                (while (and queue (> slots 0)
+                                            (not (or aborted interrupting settled)))
                                   (setq slots (1- slots))
                                   (funcall start-one (pop queue))))
-                              (unless (or joined aborted settled)
+                              (unless (or joined aborted interrupting settled)
                                 (if (= done total)
                                     (progn
                                       (setq joined t)
@@ -861,27 +869,18 @@ ERROR-KIND is the interpreter's typed failure category when available."
                                            total)))))))
                       (funcall progress 'progress nil total)
                       (funcall schedule-batch))))))
-            (let ((interrupt
-                   (lambda ()
-                     (unless settled
-                       (funcall
-                        guard
-                        (lambda ()
-                          (funcall settle-children
-                                   'cancelled "Cancelled by request")
-                          (funcall
-                           finish
-                           (concat "Error: script interrupted"
-                                   (niwa-ptc-driver--partial-summary audit))
-                           'error 'interrupted)))))))
-              (when (bound-and-true-p niwa--current-request)
-                (niwa-request-push-canceller niwa--current-request interrupt))
-              (funcall resume nil)
-              ;; A cancelled call (MCP cancellation or disconnect) is settled by
-              ;; the pipeline, so only children and audit settle here.
-              (list :cancel (lambda ()
-                              (setq callback #'ignore)
-                              (funcall interrupt))))))
+            (funcall resume nil)
+            (list :cancel
+                  (lambda ()
+                    (unless settled
+                      (setq callback #'ignore)
+                      (funcall settle-children 'cancelled "Cancelled by request")
+                      (let ((message
+                             (concat "ToolCall interrupted; earlier effects may have completed. "
+                                     "Do not replay."
+                                     (niwa-ptc-driver--partial-summary audit))))
+                        (plist-put (funcall finish nil 'error 'interrupted)
+                                   :message message)))))))
       (error
        (let* ((typed-p (eq (car err) 'niwa-ptc-error))
               (kind (if typed-p (nth 1 err) 'script))

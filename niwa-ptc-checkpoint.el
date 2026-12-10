@@ -34,11 +34,20 @@
 ;; `niwa-tool-render-data'
 (declare-function niwa-tool-render-data-format
                   "niwa-tool-render-data" (render-data &optional tool-use-id))
+(declare-function niwa-tool-render-data-for-tool
+                  "niwa-tool-render-data" (buffer tool-use-id))
 (declare-function niwa-tool-render-data-segment-bounds
                   "niwa-tool-render-data" (tool-use-id))
+(declare-function niwa-tool-render-data-strip
+                  "niwa-tool-render-data" (string &optional expected-tool-use-id))
+(declare-function niwa-tool-render-data-update
+                  "niwa-tool-render-data" (buffer tool-use-id updates))
 (autoload 'niwa-tool-render-data-format "niwa-tool-render-data")
+(autoload 'niwa-tool-render-data-for-tool "niwa-tool-render-data")
 (autoload 'niwa-tool-render-data-segment-bounds
   "niwa-tool-render-data")
+(autoload 'niwa-tool-render-data-strip "niwa-tool-render-data")
+(autoload 'niwa-tool-render-data-update "niwa-tool-render-data")
 
 ;; `org-src'
 (declare-function org-escape-code-in-string "org-src" (string))
@@ -146,6 +155,23 @@ Return non-nil when the checkpoint is durable or SESSION is nil."
          (setf (niwa-session-ptc-checkpoints session) before)
          (signal (car err) (cdr err)))))))
 
+(defun niwa-ptc-checkpoint--receipt-present-p (checkpoint buffer)
+  "Return non-nil if BUFFER already carries CHECKPOINT's terminal audit."
+  (let* ((data (niwa-tool-render-data-for-tool buffer (plist-get checkpoint :id)))
+         (outcome (plist-get data :outcome))
+         (expected (plist-get checkpoint :render-data))
+         (calls (plist-get data :calls))
+         (expected-calls (plist-get expected :calls)))
+    (and (eq 'ptc (plist-get data :kind)) outcome (not (eq outcome 'running))
+         (or (not (eq 'interrupted (plist-get expected :outcome)))
+             ;; A generic same-ID cancellation row must not retire an audit.
+             (and (eq outcome 'interrupted)
+                  (= (length calls) (length expected-calls))
+                  (cl-every (lambda (actual saved)
+                              (and (equal (plist-get actual :id) (plist-get saved :id))
+                                   (eq (plist-get actual :status) (plist-get saved :status))))
+                            calls expected-calls))))))
+
 (defun niwa-ptc-checkpoint-clear-settled (session &optional conversation buffer)
   "Defer settled SESSION ToolCalls owned by CONVERSATION, defaulting to root.
 BUFFER defaults to the current transcript.  Only rows already present in
@@ -161,8 +187,10 @@ the committed checkpoint owner until that transcript actually commits."
                             (equal conversation (plist-get item :conversation))
                             (buffer-live-p buffer)
                             (with-current-buffer buffer
-                              (niwa-tool-render-data-segment-bounds
-                               (plist-get item :id)))))
+                              (and (niwa-tool-render-data-segment-bounds (plist-get item :id))
+                                   (or (not (eq 'interrupted
+                                                (plist-get (plist-get item :render-data) :outcome)))
+                                       (niwa-ptc-checkpoint--receipt-present-p item buffer))))))
                      (niwa-session-ptc-checkpoints session))))
       (niwa-session-checkpoint-defer-ptc session conversation settled)
       (setf (niwa-session-ptc-checkpoints session)
@@ -193,7 +221,8 @@ the committed checkpoint owner until that transcript actually commits."
          (settled-p (eq (plist-get checkpoint :state) 'settled))
          (result (if settled-p
                      (or (plist-get checkpoint :result) "")
-                   "Error: script interrupted by Emacs restart"))
+                   (concat "Error: script interrupted by Emacs restart; "
+                           "earlier effects may have completed. Do not replay.")))
          (render-data
           (if settled-p
               (plist-get checkpoint :render-data)
@@ -215,6 +244,21 @@ the committed checkpoint owner until that transcript actually commits."
     (insert "#+end_tool\n")
     (put-text-property body-start body-end 'gptel (cons 'tool id))))
 
+(defun niwa-ptc-checkpoint--legacy-cancellation-p (bounds id)
+  "Return non-nil if BOUNDS hold the former generic cancellation for ToolCall ID."
+  (save-excursion
+    (save-restriction
+      (narrow-to-region (car bounds) (cdr bounds))
+      (goto-char (point-min))
+      (condition-case nil
+          (let ((read-circle nil))
+            (and (equal "ToolCall" (plist-get (read (current-buffer)) :name))
+                 (equal "Error: Request cancelled"
+                        (string-trim
+                         (niwa-tool-render-data-strip
+                          (buffer-substring (point) (point-max)) id)))))
+        (error nil)))))
+
 (defun niwa-ptc-checkpoint-reconcile (session &optional conversation)
   "Settle SESSION ToolCalls belonging to the current CONVERSATION transcript.
 CONVERSATION defaults to the current buffer's retained agent path or root.
@@ -227,10 +271,24 @@ Return (INSERTED . CONSUMED), counting transcript rows and checkpoints."
            (niwa-session-ptc-checkpoints session)))
          (inserted 0))
     (dolist (checkpoint (reverse checkpoints))
-      (unless (niwa-tool-render-data-segment-bounds
-               (plist-get checkpoint :id))
-        (niwa-ptc-checkpoint--insert checkpoint)
-        (cl-incf inserted)))
+      (let* ((id (plist-get checkpoint :id))
+             (bounds (niwa-tool-render-data-segment-bounds id))
+             (running (eq 'running (plist-get checkpoint :state)))
+             (data (plist-get checkpoint :render-data)))
+        (cond
+         ((not bounds)
+          (niwa-ptc-checkpoint--insert checkpoint)
+          (cl-incf inserted))
+         ;; A saved result is normally authoritative, including feedback a
+         ;; post-tool hook deliberately replaced.  Repair only the known gap.
+         ((and (or running (eq 'interrupted (plist-get data :outcome)))
+               (niwa-ptc-checkpoint--legacy-cancellation-p bounds id)
+               (not (niwa-ptc-checkpoint--receipt-present-p checkpoint (current-buffer))))
+          (save-excursion
+            (unless (niwa-tool-render-data-update
+                     (current-buffer) id
+                     (if running (niwa-ptc-checkpoint--interrupted-render-data checkpoint) data))
+              (error "Could not restore ToolCall receipt %s" id)))))))
     (niwa-session-checkpoint-defer-ptc session conversation checkpoints)
     (setf (niwa-session-ptc-checkpoints session)
           (seq-remove (lambda (item) (memq item checkpoints))

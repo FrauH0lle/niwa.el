@@ -9,6 +9,7 @@
 (require 'niwa-ptc-driver)
 (require 'niwa-tool-ptc)
 (require 'niwa-ptc-checkpoint)
+(require 'niwa-agent-control)
 (require 'niwa-tool-fs)
 (require 'niwa-execution-target)
 (require 'cl-lib)
@@ -1179,9 +1180,12 @@ With RAW-P, retain the full pipeline result including hidden render data."
   :doc "call cancellation without a request reaches a standalone child's cleanup"
   (let ((cleanups 0) (deliveries 0) started cancel outcome)
     (test-niwa-ptc-driver--register-probe
-     (lambda (_callback _args)
+     (lambda (callback _args)
        (setq started t)
-       (list :cancel (lambda () (cl-incf cleanups))))
+       (list :cancel (lambda ()
+                       (cl-incf cleanups)
+                       (funcall cancel)
+                       (funcall callback '(:result "must not win cancellation")))))
      t)
     (test-niwa-ptc-driver--select-probe buffer)
     (with-current-buffer buffer
@@ -1198,7 +1202,25 @@ With RAW-P, retain the full pipeline result including hidden render data."
     (accept-process-output nil 0.05)
     (should (= 1 cleanups))
     (should (= 1 deliveries))
-    (should (eq 'cancelled (plist-get outcome :reason))))
+    (should (eq 'cancelled (plist-get outcome :reason)))
+    (should (eq 'interrupted (plist-get (plist-get outcome :render-data) :outcome))))
+
+  :doc "standalone WaitAgent drops its real waiter and preserves typed cancellation"
+  (let (cancel outcome)
+    (with-current-buffer buffer
+      (setq-local gptel-tools (test-niwa-ptc-driver--gptel-tools "WaitAgent"))
+      (setq cancel (niwa-pipeline-run-tool-outcome
+                    (niwa-tool-ensure "ToolCall")
+                    (lambda (value) (setq outcome value))
+                    '(:expression "(WaitAgent :timeout_ms 60000)"))))
+    (unwind-protect
+        (progn
+          (niwa-test--await 2 "WaitAgent did not suspend" (niwa-agent-control-root-waiting-p session))
+          (funcall cancel)
+          (should-not (niwa-agent-control-root-waiting-p session))
+          (should (eq 'cancelled (plist-get outcome :reason)))
+          (should (equal "WaitAgent" (plist-get (plist-get outcome :render-data) :direct-tool))))
+      (niwa-agent-control-cancel-wait session "/root")))
 
   :doc "ignores its request canceller after successful settlement"
   (let* ((durable-session

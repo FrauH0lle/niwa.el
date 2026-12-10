@@ -289,7 +289,41 @@
         (niwa-session-checkpoint-install session candidate)
         (should (equal (list root-row)
                        (plist-get (niwa-session-checkpoint-project session raw)
-                                  :ptc-checkpoints)))))))
+                                  :ptc-checkpoints))))))
+  :doc "a same-ID cancellation row neither consumes the receipt early nor duplicates the row on restore"
+  (let* ((receipt '(:id "p" :conversation "/root" :args (:expression "1")
+                    :state settled :result "Error: ToolCall interrupted"
+                    :render-data (:kind ptc :outcome interrupted
+                                  :calls ((:id "p/1" :status success)
+                                          (:id "p/2" :status cancelled)))))
+         (session (test-niwa-ptc-checkpoint--session (list receipt))))
+    (with-temp-buffer
+      (niwa-ptc-checkpoint--insert
+       '(:id "p" :state settled :args (:expression "1") :result "Error: Request cancelled"))
+      (niwa-ptc-checkpoint-clear-settled session)
+      (should (equal (list receipt) (niwa-session-ptc-checkpoints session)))
+      (should (equal '(0 . 1) (niwa-ptc-checkpoint-reconcile session)))
+      (should (equal '(0 . 0) (niwa-ptc-checkpoint-reconcile session)))
+      (should (= 1 (how-many "^#\\+begin_tool" (point-min) (point-max))))
+      (should (string-search "Error: Request cancelled" (buffer-string)))
+      (should (niwa-ptc-checkpoint--receipt-present-p receipt (current-buffer)))
+      (let* ((raw (list :ptc-checkpoints nil))
+             (candidate (niwa-session-checkpoint-capture session "/root")))
+        (should (equal (list receipt)
+                       (plist-get (niwa-session-checkpoint-project session raw) :ptc-checkpoints)))
+        (niwa-session-checkpoint-install session candidate)
+        (should-not (plist-get (niwa-session-checkpoint-project session raw) :ptc-checkpoints)))))
+  :doc "restoring a cancelled receipt does not reattach data that a replacement omitted"
+  (let ((session (test-niwa-ptc-checkpoint--session
+                  '((:id "p" :conversation "/root" :state settled
+                     :render-data (:kind ptc :outcome interrupted
+                                   :calls ((:id "p/1" :status success :result "private fixture"))))))))
+    (with-temp-buffer
+      (niwa-ptc-checkpoint--insert
+       '(:id "p" :state settled :result "Replacement feedback"))
+      (let ((original (buffer-string)))
+        (should (equal '(0 . 1) (niwa-ptc-checkpoint-reconcile session)))
+        (should (equal original (buffer-string)))))))
 
 (provide 'test-niwa-ptc-checkpoint)
 
