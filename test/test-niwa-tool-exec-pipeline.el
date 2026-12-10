@@ -39,8 +39,6 @@
   :doc "registered Bash preserves raw exit and control flow while exposing pipeline failure"
   (let* ((root (make-temp-file "niwa-bash-pipeline-" t))
          (session (niwa-skills-test--make-session "pipelines" root)))
-    (setf (niwa-session-permission-mode session) 'full-auto
-          (niwa-session-sandbox-mode session) 'off)
     (unwind-protect
         (with-temp-buffer
           (setq default-directory (file-name-as-directory root))

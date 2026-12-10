@@ -43,7 +43,7 @@
 (require 'niwa-session-artifacts)
 (require 'niwa-session-publication)
 (require 'niwa-session-recovery)
-(require 'niwa-permission-queue)
+
 
 (defvar org-mode-hook)
 (declare-function gptel-menu "ext:gptel-transient" ())
@@ -729,7 +729,7 @@
                                    (niwa-view--sticky-prompt-line)))
             (should-not (string-search "First question"
                                        (niwa-view--status-strip)))
-            (should (string-search "ask · idle"
+            (should (string-search "idle"
                                    (niwa-view--status-strip)))
             (set-window-start
              nil (save-excursion (goto-char second)
@@ -1113,7 +1113,7 @@
         (cl-letf (((symbol-function 'niwa-view--status-strip-width)
                    (lambda () 1)))
           (let ((header (niwa-view--status-strip)))
-            (should (string-match-p "ask · idle" header))
+            (should (string-match-p "idle" header))
             (should-not (string-match-p "Very long prompt" header))
             (should (string-search "Very long prompt"
                                    (niwa-view--sticky-prompt-line))))))))
@@ -1336,15 +1336,15 @@
         (goto-char (point-min))
         (search-forward "answer")
         (set-window-start nil (line-beginning-position) t)
-        (dolist (width '(48 63 93))
+        (dolist (width '(43 63 93))
           (cl-letf (((symbol-function 'niwa-view--status-strip-width)
                      (lambda () width)))
             (let ((line (niwa-view--status-strip)))
               (should (<= (string-width line) width))
               (should (string-match-p
-                       (regexp-quote "ask · idle · model none · 0 tools")
+                       (regexp-quote "idle · model none · 0 tools")
                        line))
-              (if (= width 48)
+              (if (= width 43)
                   (should-not (string-search "S" line))
                 (should (string-match-p "\\`S+…" line))
                 (should (text-property-any
@@ -1364,7 +1364,6 @@
          (workspace (niwa-workspace-get-or-create
                      'project (format "status-%s" root) root "niwa"))
          (session (niwa-session-create "main" workspace)))
-    (setf (niwa-session-permission-mode session) 'ask)
     (unwind-protect
         (niwa-view-test--with-buffers
           (with-current-buffer data-buf
@@ -1384,7 +1383,7 @@
                          (directory-file-name root)))
                        line))
               (should (string-match-p
-                        (regexp-quote "ask · idle · gpt-5.5 · 2 tools")
+                        (regexp-quote "idle · gpt-5.5 · 2 tools")
                        line))
               (should-not (string-match-p "niwa:" line))
               (should-not (string-match-p "\\[gpt-5\\.5\\]" line))
@@ -1402,7 +1401,7 @@
     (with-current-buffer view-buf
       (let ((line (niwa-view--status-strip)))
         (should (string-match-p
-                 (regexp-quote "ask · idle · model none · 0 tools")
+                 (regexp-quote "idle · model none · 0 tools")
                  line)))))
 
   :doc "status strip identifies the session execution target"
@@ -1417,7 +1416,7 @@
             (niwa-session--create
              :name "remote" :workspace remote-workspace
              :working-directory "/ssh:user@host:/srv/project/"
-             :execution-target target :permission-mode 'ask)))
+             :execution-target target)))
       (with-current-buffer data-buf
         (setq-local niwa--session remote-session))
       (with-current-buffer view-buf
@@ -1439,8 +1438,7 @@
            (session (niwa-session--create
                      :name "remote-status" :workspace workspace
                      :working-directory "/ssh:user@host:/srv/project/"
-                     :execution-target target
-                     :permission-mode 'ask))
+                     :execution-target target))
            (draft "> quoted\nsecond line")
            (point-offset 4))
       (unwind-protect
@@ -1458,9 +1456,7 @@
                   (niwa-session-pending-publication session)
                   '(:reason "remote write failed")
                   (niwa-execution-target-readiness target)
-                  '(:status ready
-                    :sandbox-mode best-effort
-                    :sandbox-status bubblewrap))
+                  '(:status ready))
             (niwa-session-recovery-refresh-session-buffers session)
             (with-current-buffer view-buf
               (force-mode-line-update t)
@@ -1473,7 +1469,6 @@
                 ;; lost lease and pending publication earn its alert line.
                 (should (string-match-p "lease lost" header))
                 (should (string-match-p "publication pending" header))
-                (should-not (string-match-p "sandbox bubblewrap" header))
                 (should (string= draft (niwa-view-composer-draft-text)))
                 (should (= point-offset (niwa-view-test--composer-point-offset))))))
         (setf (niwa-session-pending-publication session) nil)
@@ -1500,8 +1495,7 @@
                        :type 'project :id "strip-inputs"
                        :root "/tmp/strip-inputs/" :name "strip-inputs"))
            (session (niwa-session--create
-                     :name "main" :workspace workspace
-                     :permission-mode 'ask))
+                     :name "main" :workspace workspace))
            (goal (niwa-goal--create :status 'active :turns-run 1))
            (width 120))
       (with-current-buffer data-buf
@@ -1531,7 +1525,6 @@
                          (setq session
                                (niwa-session--create
                                 :name "renamed" :workspace workspace
-                                :permission-mode 'ask
                                 :execution-target
                                 (niwa-execution-target-create
                                  "/ssh:user@host:/srv/project/")))
@@ -1544,11 +1537,6 @@
               (changes "lease lost"
                        (lambda ()
                          (setf (niwa-session-lease session) '(:state lost))))
-              (changes "edits ·"
-                       (lambda ()
-                         (setf (niwa-session-permission-mode session) 'edits)))
-              (changes "Plan/edits"
-                       (lambda () (setf (niwa-session-plan-mode session) t)))
               (changes "· running ·"
                        (lambda ()
                          (with-current-buffer data-buf
@@ -1582,17 +1570,6 @@
                 (setq-local niwa--turn-settlements-pending nil))))))
       (with-current-buffer data-buf
         (setq-local niwa--session nil))))
-
-  :doc "status strip shows Plan together with its permission policy"
-  (niwa-view-test--with-buffers
-    (let ((session (niwa-session--create
-                    :name "main" :permission-mode 'full-auto :plan-mode t)))
-      (with-current-buffer data-buf
-        (setq-local niwa--session session))
-      (with-current-buffer view-buf
-        (should (string-match-p
-                 (regexp-quote "Plan/full-auto · idle")
-                 (niwa-view--status-strip))))))
 
   :doc "status strip shows phase-free Goal status and turn accounting"
   (niwa-view-test--with-buffers
@@ -1629,7 +1606,7 @@
             called)
         (cl-letf (((symbol-function 'niwa-menu-open)
                    (lambda (area) (setq called area))))
-          (dolist (area '(top mode model tools))
+          (dolist (area '(top model tools))
             (let* ((pos (text-property-any
                          0 (length line)
                          'niwa-view-cockpit-area area line))
@@ -1953,7 +1930,7 @@
   ,test
   (test)
 
-  :doc "killing the view aborts both queues and kills the data buffer"
+  :doc "killing the view aborts plan approval and kills the data buffer"
   (let ((data-buf (generate-new-buffer " *test-data-kill-view*"))
         (view-buf (generate-new-buffer " *test-view-kill-view*"))
         (session (niwa-session-create
@@ -1968,13 +1945,6 @@
             (org-mode)
             (setq-local niwa--session session))
           (niwa-view--setup view-buf data-buf)
-          (setf (niwa-session-permission-queue session)
-                (list (list :kind 'generic
-                            :tool-name "Read"
-                            :session session
-                            :callback
-                            (lambda (outcome)
-                              (push (cons 'permission outcome) outcomes)))))
           (setf (niwa-session-pending-plan-approval session)
                 (list :body "# Plan"
                             :chat-buffer data-buf
@@ -1985,10 +1955,8 @@
           (kill-buffer view-buf)
           (should-not (buffer-live-p view-buf))
           (should-not (buffer-live-p data-buf))
-          (should (null (niwa-session-permission-queue session)))
           (should (null (niwa-session-pending-plan-approval session)))
-          (should (equal '((plan . aborted) (permission . aborted))
-                         outcomes)))
+          (should (equal '((plan . aborted)) outcomes)))
       (when (buffer-live-p view-buf) (kill-buffer view-buf))
       (when (buffer-live-p data-buf) (kill-buffer data-buf))))
 
@@ -2096,7 +2064,7 @@
       (when (buffer-live-p agent-buffer)
         (kill-buffer agent-buffer))))
 
-  :doc "killing the data buffer aborts queued and direct interactions"
+  :doc "killing the data buffer aborts plan approval and direct interactions"
   (let ((data-buf (generate-new-buffer " *test-data-kill-data*"))
         (view-buf (generate-new-buffer " *test-view-kill-data*"))
         (session (niwa-session-create
@@ -2117,13 +2085,6 @@
              "Confirm" "Direct request" "Proceed?" nil
              (lambda (outcome)
                (push (cons 'direct outcome) outcomes))))
-          (setf (niwa-session-permission-queue session)
-                (list (list :kind 'generic
-                            :tool-name "Read"
-                            :session session
-                            :callback
-                            (lambda (outcome)
-                              (push (cons 'permission outcome) outcomes)))))
           (setf (niwa-session-pending-plan-approval session)
                 (list :body "# Plan"
                             :chat-buffer data-buf
@@ -2134,11 +2095,9 @@
           (kill-buffer data-buf)
           (should-not (buffer-live-p data-buf))
           (should-not (buffer-live-p view-buf))
-          (should (null (niwa-session-permission-queue session)))
           (should (null (niwa-session-pending-plan-approval session)))
           (should (equal '((direct . aborted)
-                           (plan . aborted)
-                           (permission . aborted))
+                           (plan . aborted))
                          outcomes)))
       (when (buffer-live-p view-buf) (kill-buffer view-buf))
       (when (buffer-live-p data-buf) (kill-buffer data-buf)))))

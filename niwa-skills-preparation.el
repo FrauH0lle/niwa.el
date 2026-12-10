@@ -287,31 +287,6 @@ When AUTHOR-ONLY-P is non-nil, skip matches that overlap non-author text."
   '("${CLAUDE_SKILL_DIR}" "${NIWA_SKILL_DIR}")
   "Variables naming a skill's directory in its text and its `allowed-tools'.")
 
-(defun niwa-skills-preparation-substitute-rules (rules skill session)
-  "Return RULES with SKILL's directory expanded in their string values.
-Expand `${CLAUDE_SKILL_DIR}' and its `${NIWA_SKILL_DIR}' alias, as Claude Code
-does in `allowed-tools', to the directory the skill text receives for
-SESSION, so a rule and the command the skill prints name the same path.
-No other variable expands: Claude Code leaves them literal in rules.  A skill
-with no directory leaves RULES unchanged rather than granting an empty path.
-RULES itself is not modified."
-  (if-let* ((dir (niwa-skills-preparation--target-native-source-dir skill session))
-            ((not (string-empty-p dir))))
-      ;; shortcut: the directory goes in as plain text, as in Claude Code, so a
-      ;; skill path containing glob characters would act as a pattern; escape
-      ;; it here if a real skill path ever needs that.
-      (mapcar (lambda (rule)
-                (mapcar (lambda (item)
-                          (if (stringp item)
-                              (seq-reduce
-                               (lambda (value variable)
-                                 (string-replace variable dir value))
-                               niwa-skills-preparation--skill-dir-variables item)
-                            item))
-                        rule))
-              rules)
-    rules))
-
 (defun niwa-skills-preparation-substitute (text arguments session skill)
   "Return TEXT with skill placeholders expanded.
 
@@ -463,13 +438,13 @@ prompt, which only a tool result has stripped for it."
              (error-message-string err)))))))))
 
 (defun niwa-skills-preparation--run-shell-command-async
-    (command marker callback &optional rules hooks)
+    (command marker callback &optional hooks)
   "Run COMMAND through the Bash tool pipeline, then call CALLBACK.
 
 CALLBACK receives either \\=(:status ok :output STRING) or
 \\=(:status error :reason SYMBOL :message STRING).  MARKER is the
-original shell-injection marker used in diagnostics.  RULES are the
-skill's allow rules and HOOKS its hooks, for this call only."
+original shell-injection marker used in diagnostics.  HOOKS are the
+skill's hooks for this call only."
   (let ((tool (niwa-tool-ensure "Bash")))
     (when tool
       (setq tool (copy-niwa-tool tool))
@@ -477,8 +452,8 @@ skill's allow rules and HOOKS its hooks, for this call only."
             (append (niwa-tool-args tool)
                     '((trust-literal-p boolean :optional
                                        "Internal trusted skill input.")
-                      (suppress-sandbox-disclosure-p boolean :optional
-                                                     "Keep execution metadata out of substituted output.")
+                      (output-only-p boolean :optional
+                                     "Keep execution metadata out of substituted output.")
                       (wait-for-completion-p boolean :optional
                                              "Wait for terminal settlement instead of yielding.")))))
     (cond
@@ -498,12 +473,11 @@ skill's allow rules and HOOKS its hooks, for this call only."
                 result marker "Shell" 'shell-failure callback))
              (list :command command
                    :description "Prepare skill shell injection"
-                   :suppress-sandbox-disclosure-p t
-                   :wait-for-completion-p t
+                   :output-only-p t :wait-for-completion-p t
                    :trust-literal-p
                    (niwa-skills-syntax--author-ranges-p
                     command 0 (length command)))
-             (list :skill-permission-rules rules :skill-hook-rules hooks)))
+             (list :skill-hook-rules hooks)))
         (error
          (funcall callback
                   `(:status error :reason shell-failure
@@ -512,13 +486,13 @@ skill's allow rules and HOOKS its hooks, for this call only."
                                               (error-message-string err))))))))))
 
 (defun niwa-skills-preparation--run-elisp-expression-async
-    (expression marker callback &optional rules hooks)
+    (expression marker callback &optional hooks)
   "Run EXPRESSION through the Eval tool pipeline, then call CALLBACK.
 
 CALLBACK receives either \\=(:status ok :output STRING) or
 \\=(:status error :reason SYMBOL :message STRING).  MARKER is the
-original elisp-injection marker used in diagnostics.  RULES are the
-skill's allow rules and HOOKS its hooks, for this call only."
+original elisp-injection marker used in diagnostics.  HOOKS are the
+skill's hooks for this call only."
   (let ((tool (niwa-tool-ensure "Eval")))
     (when tool
       (setq tool (copy-niwa-tool tool))
@@ -549,7 +523,7 @@ skill's allow rules and HOOKS its hooks, for this call only."
                    (niwa-skills-syntax--author-ranges-p
                     expression 0 (length expression))
                    :result-format "injection")
-             (list :skill-permission-rules rules :skill-hook-rules hooks)))
+             (list :skill-hook-rules hooks)))
         (error
          (funcall callback
                   `(:status error :reason elisp-failure
@@ -656,7 +630,7 @@ The return value is a plist with :start, :end, :command, and
                       (plist-get b :start))))))))
 
 (defun niwa-skills-preparation-expand-body
-    (text callback &optional skill session live-p rules hooks)
+    (text callback &optional skill session live-p hooks)
   "Replace skill body injection markers in TEXT, then call CALLBACK.
 
 CALLBACK receives either \\=(:status ok :body STRING) or
@@ -674,7 +648,7 @@ oversized-result persistence stay aligned with normal tool
 execution.  SKILL and SESSION identify the invoking skill and target.
 LIVE-P, when non-nil, must still return non-nil before each command
 starts; preparation lent to a turn stops once that turn has ended.
-RULES, the skill's `allowed-tools' rules, and HOOKS, its hooks, apply to
+HOOKS, the skill's hooks, apply to
 these commands only."
   (if-let* ((match (niwa-skills-preparation--injection-match text)))
       (let ((start (plist-get match :start))
@@ -716,10 +690,10 @@ these commands only."
                               (plist-get outcome :output))
                              suffix
                              (substring text end))
-                     callback skill session live-p rules hooks))
+                     callback skill session live-p hooks))
                    (_
                     (funcall callback outcome))))))
-           rules hooks)))
+           hooks)))
     (funcall callback `(:status ok :body ,(substring-no-properties text)))))
 
 

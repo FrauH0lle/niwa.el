@@ -35,7 +35,7 @@
               (niwa-skills-check-for-modifications nil)
               (niwa-journal-enabled nil)
               (policy '(:model-provider "Balanced:balanced-model"
-                        :reasoning-effort nil :permission-mode edits))
+                        :reasoning-effort nil))
               (input "$alpha inspect")
               (prepare (symbol-function 'niwa-skills-plan-prepare))
               (dispatch (symbol-function 'niwa-view--dispatch-prepared-outcome))
@@ -46,7 +46,7 @@
                (niwa-model-set-session-provider
                 session (niwa-model-resolve-provider "Fast:fast-model") buffer)
                (niwa-model-set-session-effort session 'high buffer)
-               (niwa-permission-mode-set-raw 'ask)
+
                (setq-local niwa-goal-token-budget 4321 niwa-model-workloads nil)
                (setq goal (niwa-goal-create
                            "Original accepted Goal" :session session
@@ -84,7 +84,6 @@
                  (niwa-test--with-captured-diagnostics nil ,@body))
                (should (equal "Fast:fast-model" (niwa-session-model-provider session)))
                (should (eq 'high (niwa-session-reasoning-effort session)))
-               (should (eq 'ask (niwa-session-permission-mode session)))
                (should (eq 'fast-model gptel-model))
                (should (eq 'high gptel-reasoning-effort))
                (should (= 4321 niwa-goal-token-budget)))

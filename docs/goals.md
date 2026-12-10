@@ -105,29 +105,25 @@ joins the already-running Goal turn at its next model interaction boundary and
 does not create or charge another turn.
 
 An accepted-plan Goal's implementation policy selects the root turn's backend,
-model, reasoning effort, and permission-mode override. Each active ordinary
+model, and reasoning effort. Each active ordinary
 root turn captures it at admission, whether it comes from user input or
 automatic continuation. `/goal resume` uses the same durable policy. Ordinary
 chat while the Goal is paused, blocked, budget-limited, or complete uses the
 session baseline; a turn already admitted retains its captured settings until
 settlement. If accepted Goal authority changes during asynchronous preparation,
-the unsent request is rejected rather than pairing a prepared model with new
-permissions or a different Goal. A fresh submission uses the current policy.
+the unsent request is rejected rather than pairing a prepared model with a
+different Goal. A fresh submission uses the current policy.
 Goals created without an implementation policy use ordinary session policy
 throughout.
 
 Policy resolution is exact: a missing provider/model or unsupported effort
 fails visibly and pauses active Goal execution rather than substituting the
 session model. The implementation selection never changes the session's stored
-model, effort, permission mode, or new-Goal budget default. No snapshot/restore
+model, effort, or new-Goal budget default. No snapshot/restore
 cycle can overwrite a user change made while implementation runs.
 
-The permission override follows the common permission resolver and is inherited
-by child implementation turns, including nested delegation. Current hard
-denies, shared rules, resource grants, and workflow restrictions remain live.
-Children keep their own model workload policies; unrelated child, summary,
-control, and other sessions' note conversations do not inherit an ambient root
-implementation policy.
+Children keep their own model workload policies; unrelated turns do not
+inherit an ambient root implementation policy.
 
 `/goal edit <objective>` revises the live objective and rotates the Goal ID
 while retaining status, budget, accounting, accepted-plan reference,
@@ -273,11 +269,9 @@ after canonical request teardown. Dispatch requires all of the following:
 
 - the Goal is active;
 - no root request is running;
-- no permission, Ask, Plan approval, or other interaction is pending in the
+- no Ask, Plan approval, or other interaction is pending in the
   root view, and no prompt hook is running;
 - no queued follow-up remains to be delivered; and
-- the session is not waiting for the user after an expired permission queue
-  (`absence`; see [permissions](permissions.md#absence-timeout)); and
 - the token budget is not exhausted.
 
 Continuation is also offered again when a gate clears without a settling

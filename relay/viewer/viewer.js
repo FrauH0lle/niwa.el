@@ -60,7 +60,6 @@
     model: null,
     // Models the host offers for a session this guest creates.
     models: [],
-    mode: null,
     plan: false,
     pending: 0,
     paused: false,
@@ -562,11 +561,6 @@
   // host's owner projection.  The login block renders separately so other
   // updates keep a typed code.  Every control explains itself in a title
   // and, since phones have no hover, in visible help text.
-  const MODES = [
-    ['ask', 'Ask', 'Review every file change; commands that might change something ask first.'],
-    ['edits', 'Edits', 'Edit workspace files and run sandboxed commands without asking; anything more asks.'],
-    ['full-auto', 'Full auto', 'No sandbox and no questions: acts with the full access of the host account.'],
-  ];
   let recoveryFrame = null;
   let recoverySignature = '';
   let recoveryAuthSignature = '';
@@ -683,7 +677,6 @@
   function openSettings({continueHistory = false} = {}) {
     const dialog = document.getElementById('settings');
     if (!dialog || !recoveryFrame) return;
-    renderModeChoices();
     if (!dialog.open) {
       document.getElementById('settings-name').value = state.sessionName || '';
       dialog.showModal();
@@ -701,28 +694,6 @@
   function startSignin() {
     const provider = chosenProvider(recoveryFrame);
     if (provider && !authActive(recoveryFrame)) recoveryAction('login', null, {provider});
-  }
-  function renderModeChoices() {
-    const group = document.getElementById('settings-mode');
-    const help = document.getElementById('settings-mode-help');
-    if (!group || !help) return;
-    group.replaceChildren(...MODES.map(([mode, label, text]) => {
-      const node = el('button', 'btn quiet option', label);
-      node.type = 'button'; node.title = text;
-      node.setAttribute('aria-pressed', String(mode === state.mode));
-      // The host answers with a status frame; until it does the sheet
-      // keeps reporting the mode the session is actually in.
-      node.addEventListener('click', () => { if (mode !== state.mode) send({t: 'set-mode', mode}); });
-      return node;
-    }));
-    help.textContent = MODES.find(([mode]) => mode === state.mode)?.[2]
-      || 'What the assistant may do without asking first.';
-    const plan = document.getElementById('settings-plan');
-    if (plan) {
-      plan.hidden = !state.plan;
-      plan.textContent = 'Plan is active: work stays read-only except for the session plan. '
-        + 'Changing permissions does not leave Plan.';
-    }
   }
   function renderAttention(frame) {
     const section = document.getElementById('settings-attention');
@@ -907,7 +878,7 @@
       const name = preset.value;
       if (name) {
         confirmInSheet(document.getElementById('settings-preset-group'), apply,
-          `Apply preset ${name}? It replaces the model, tools and agents; permissions stay.`,
+          `Apply preset ${name}? It replaces the model, tools and agents.`,
           'Apply', () => recoveryAction('preset', name));
       }
     });
@@ -1054,7 +1025,7 @@
     modeline.append(connection);
     const add = (text, className, title) => {
       if (!text) return;
-      // An owner's model and mode open the settings that change them.
+      // An owner's model opens the settings that change them.
       const link = Boolean(state.owner && recoveryFrame && title);
       const node = el(link ? 'button' : 'span', link ? 'ml ml-link' : className || 'ml', text);
       if (link) { node.type = 'button'; node.addEventListener('click', openSettings); }
@@ -1062,7 +1033,6 @@
       modeline.append(node);
     };
     add(state.model, 'ml', 'Model this session uses');
-    add(state.mode, 'ml', MODES.find(([mode]) => mode === state.mode)?.[2] || 'Permission mode');
     // Plan is a mode a guest can enter from a chip, so it has to be
     // visible afterwards -- otherwise the session silently behaves
     // differently than the transcript suggests.
@@ -1081,12 +1051,11 @@
       settings.type = 'button';
       settings.title = attention
         ? 'Something needs your decision before the session can go on'
-        : 'Model, permissions, preset and sign-in for this session';
+        : 'Model, preset and sign-in for this session';
       settings.addEventListener('click', openSettings);
       modeline.append(settings);
     }
     modeline.append(tail, lateDelivery);
-    renderModeChoices();
     renderStatusLine();
   }
 
@@ -1147,7 +1116,7 @@
     if (!statusSession || !statusActivity) return;
     const owner = Boolean(state.owner && recoveryFrame);
     const attention = owner && needsAttention(recoveryFrame);
-    const words = state.connected ? [state.model, state.mode, state.plan && 'plan'].filter(Boolean) : [];
+    const words = state.connected ? [state.model, state.plan && 'plan'].filter(Boolean) : [];
     statusSession.replaceChildren(el('i', state.connected && state.busy ? 'status-spin'
       : `status-dot${connection.classList.contains('connected') ? ' ok' : ''}`));
     if (attention) statusSession.append(el('b', '', recoveryFrame.paused === true ? 'Paused' : 'Attention'));
@@ -1160,7 +1129,7 @@
     statusSession.disabled = !owner;
     statusSession.title = !owner ? ''
       : attention ? 'Something needs your decision before the session can go on'
-        : 'Model, permissions, preset and sign-in for this session';
+        : 'Model, preset and sign-in for this session';
 
     const facts = activityFacts();
     const rest = facts.slice(2).reduce((sum, [count]) => sum + count, 0);
@@ -1957,7 +1926,6 @@
       if (!state.owner || !recoverySignature) renderRecoveryIssues(frame.issues);
       state.busy = frame.busy === true;
       if (typeof frame.model === 'string') state.model = frame.model;
-      if (typeof frame.mode === 'string') state.mode = frame.mode;
       state.plan = frame.plan === true;
       // The session's name heads the room and follows a rename, including
       // the title an unnamed session is given after its first prompt.

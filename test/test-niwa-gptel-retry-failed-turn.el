@@ -149,7 +149,6 @@
              (patch (format "*** Begin Patch\n*** Update File: %s\n@@\n-before\n+after\n*** End Patch"
                             path)))
       (write-region "before\n" nil path nil 'silent)
-      (setf (niwa-session-permission-mode session) 'full-auto)
       (unless (niwa-tool-get "ApplyPatch") (niwa-tool-patch-register))
       (let ((apply-patch (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch")))))
         (plist-put (gptel-fsm-info fsm) :tools

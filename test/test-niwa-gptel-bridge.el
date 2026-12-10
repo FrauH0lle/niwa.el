@@ -20,7 +20,7 @@
 (require 'niwa-gptel-bridge)
 (require 'niwa-hooks)
 (require 'niwa-mentions)
-(require 'niwa-permissions)
+
 (require 'niwa-structs)
 (require 'niwa-view)
 (require 'niwa-view-history)

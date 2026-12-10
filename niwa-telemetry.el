@@ -32,13 +32,6 @@
 (declare-function niwa-native-load "niwa-native" ())
 (autoload 'niwa-native-load "niwa-native")
 
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-mode-effective
-                  "niwa-sandbox" (&optional session permission-mode))
-(declare-function niwa-sandbox-probe "niwa-sandbox" (&optional workdir))
-(autoload 'niwa-sandbox-mode-effective "niwa-sandbox")
-(autoload 'niwa-sandbox-probe "niwa-sandbox")
-
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save
                   "niwa-session-artifacts"
@@ -1455,10 +1448,7 @@ unavailable artifacts, or a nil commit when only provenance is unavailable."
   "Record reproduction environment for SESSION at BOUNDARY."
   (let* ((directory (niwa-session-working-directory session))
          (git (and directory (niwa-telemetry--git-snapshot directory)))
-         (gptel (niwa-telemetry--library-snapshot 'gptel))
-         (mode (niwa-sandbox-mode-effective session))
-         (sandbox (and (not (eq mode 'off))
-                       (ignore-errors (niwa-sandbox-probe directory)))))
+         (gptel (niwa-telemetry--library-snapshot 'gptel)))
     (apply #'niwa-telemetry-record
            session 'reproduction-environment
            :boundary boundary
@@ -1467,10 +1457,6 @@ unavailable artifacts, or a nil commit when only provenance is unavailable."
            :gptel-version (and (boundp 'gptel-version) gptel-version)
            :gptel-file-hash (plist-get gptel :file-hash)
            :gptel-commit (plist-get gptel :git-head)
-           :sandbox-mode mode
-           :sandbox-preference (niwa-session-sandbox-mode session)
-           :bubblewrap-available (and sandbox
-                                       (plist-get sandbox :available))
            git)))
 
 ;;;###autoload

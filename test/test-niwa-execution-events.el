@@ -9,7 +9,6 @@
 (require 'cl-lib)
 (require 'niwa-execution)
 (require 'niwa-execution-process)
-(require 'niwa-sandbox)
 (require 'niwa-structs)
 (require 'niwa-transport)
 (require 'helpers
@@ -27,18 +26,17 @@
   ,test
   (test)
   :doc "requires a session owner before spawning managed Bash"
-  (let ((niwa-sandbox-mode 'off))
+  (progn
     (should-error
      (niwa-execution-start-bash
       #'ignore :session nil :owner "main"
       :command '("sh" "-c" "printf unreachable")
       :workdir temporary-file-directory
-      :writable-roots (list temporary-file-directory))
+     )
      :type 'niwa-execution-error))
   :doc "returns terminal output before yielding and removes the temporary spool"
   (let* ((root (make-temp-file "niwa-managed-terminal-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          observation)
     (unwind-protect
         (progn
@@ -62,7 +60,6 @@
          (session (test-niwa-execution--session root))
          (original-make-process (symbol-function 'make-process))
          (original-run-at-time (symbol-function 'run-at-time))
-         (niwa-sandbox-mode 'off)
          yield record observation)
     (unwind-protect
         (cl-letf (((symbol-function 'make-process)
@@ -85,7 +82,7 @@
            (lambda (value) (setq observation value))
            :session session :owner "main"
            :command '("sh" "-c" "printf done")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms 10)
           (should yield)
@@ -107,7 +104,6 @@
          (gate (file-name-concat root "finish"))
          (session (test-niwa-execution--session root))
          (original-run-at-time (symbol-function 'run-at-time))
-         (niwa-sandbox-mode 'off)
          yield initial final repeated unchanged id)
     ;; This case runs without a mailbox consumer on purpose, and settlement
     ;; reports that whenever it lands, including from a timer after the
@@ -132,7 +128,7 @@
              (list "sh" "-c"
                    "while test ! -e \"$1\"; do sleep .01; done; printf done"
                    "after-yield" gate)
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts")
              :yield-time-ms 10)
             (should yield)
@@ -157,7 +153,6 @@
   :doc "exposes the exact Bash command in every observation"
   (let* ((root (make-temp-file "niwa-managed-command-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          observation)
     (unwind-protect
         (progn
@@ -174,7 +169,6 @@
   :doc "retains the adapter outcome resolver across yield and observation"
   (let* ((root (make-temp-file "niwa-managed-outcome-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          initial final)
     (unwind-protect
         (progn
@@ -201,7 +195,6 @@
          (middle (file-name-concat root "middle"))
          (finish (file-name-concat root "finish"))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (default-progress-delay niwa-execution-progress-delay)
          (default-progress-interval niwa-execution-progress-interval)
          (niwa-execution-progress-delay 0.02)
@@ -267,7 +260,6 @@
   :doc "retains one oversized pre-yield artifact with a head-and-tail preview"
   (let* ((root (make-temp-file "niwa-managed-oversized-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-inline-output-limit 10)
          observation)
     (unwind-protect
@@ -288,8 +280,7 @@
       (delete-directory root t)))
   :doc "preserves split UTF-8 characters in pipe and PTY filter chunks"
   (let* ((root (make-temp-file "niwa-managed-utf8-" t))
-         (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off))
+         (session (test-niwa-execution--session root)))
     (unwind-protect
         (dolist (tty (if (eq system-type 'windows-nt) '(nil) '(nil t)))
           (let (initial final id)
@@ -319,8 +310,7 @@
     (skip-unless (and (executable-find "python3")
                       (not (eq system-type 'windows-nt))))
     (let* ((root (make-temp-file "niwa-managed-buffering-" t))
-           (session (test-niwa-execution--session root))
-           (niwa-sandbox-mode 'off))
+           (session (test-niwa-execution--session root)))
       (unwind-protect
           (dolist (tty '(nil t))
             (let ((ready (file-name-concat root (format "ready-%s" tty)))
@@ -357,7 +347,6 @@
   :doc "yields a stable owner-scoped id and retained session artifact"
   (let* ((root (make-temp-file "niwa-managed-yield-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          observation)
     (unwind-protect
@@ -392,7 +381,6 @@
   :doc "foreground request abort stops work while yielded work survives it"
   (let* ((root (make-temp-file "niwa-managed-abort-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          (foreground-request (niwa-request--create :session session))
          (yielded-request (niwa-request--create :session session))
@@ -403,7 +391,7 @@
            (lambda (value) (setq foreground value))
            :session session :owner "main" :request foreground-request
            :command '("sh" "-c" "sleep 30")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms 1000)
           (niwa-request-drain-cancellers foreground-request)
@@ -418,7 +406,7 @@
            (lambda (value) (setq yielded value))
            :session session :owner "main" :request yielded-request
            :command '("sh" "-c" "sleep 30")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms 10)
           (test-niwa-execution--wait (lambda () yielded))
@@ -435,7 +423,6 @@
   :doc "output caps remain active after yielding"
   (let* ((root (make-temp-file "niwa-managed-limits-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process-output-limit 64)
          (niwa-execution-process--child-kill-delay 0.05)
          initial final id)
@@ -466,7 +453,6 @@
   (let* ((root (make-temp-file "niwa-managed-descendant-" t))
          (session (test-niwa-execution--session root))
          (pid-file (file-name-concat root "child.pid"))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          observation pid)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -488,7 +474,6 @@
   :doc "skips recurring progress when no transcript row can consume it"
   (let* ((root (make-temp-file "niwa-managed-no-progress-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          (niwa-execution-event-functions (list #'ignore))
          initial id)
@@ -512,7 +497,6 @@
   (let* ((root (make-temp-file "niwa-managed-limit-" t))
          (session (test-niwa-execution--session root))
          (artifacts (file-name-concat root "artifacts"))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          (niwa-execution-live-limit 2)
          ids)
@@ -528,7 +512,7 @@
            (niwa-execution-start-bash
             #'ignore :session session :owner "main"
             :command '("sh" "-c" "sleep 30")
-            :workdir root :writable-roots (list root)
+            :workdir root
             :artifact-directory artifacts :yield-time-ms 10)
            :type 'niwa-execution-limit)
           (should (= niwa-execution-live-limit
@@ -545,7 +529,6 @@
   (let* ((root (make-temp-file "niwa-managed-observe-" t))
          (finish (file-name-concat root "finish"))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial first final repeated id)
     (unwind-protect
@@ -596,7 +579,6 @@
     (skip-unless (not (eq system-type 'windows-nt)))
     (let* ((root (make-temp-file "niwa-managed-pty-input-" t))
            (session (test-niwa-execution--session root))
-           (niwa-sandbox-mode 'off)
            (niwa-execution-process--child-kill-delay 0.05)
            initial first pending second final id)
       (unwind-protect
@@ -643,7 +625,6 @@
     (dolist (tty '(nil t))
       (let* ((root (make-temp-file "niwa-managed-interrupt-" t))
              (session (test-niwa-execution--session root))
-             (niwa-sandbox-mode 'off)
              (niwa-execution-process--child-kill-delay 0.05)
              initial pending final id)
         (unwind-protect
@@ -670,45 +651,7 @@
                           (plist-get (plist-get final :facts) :tty))))
           (niwa-execution-teardown-session session)
           (delete-directory root t)))))
-  :doc "Ctrl-C stops a Bash loop through confined pipe and PTY transports"
-  (progn
-    (skip-unless (plist-get (niwa-sandbox-probe) :available))
-    (dolist (tty '(nil t))
-      (let* ((root (make-temp-file "niwa-managed-confined-interrupt-" t))
-             (session (test-niwa-execution--session root))
-             (niwa-sandbox-mode 'required)
-             (_ (setf (niwa-session-sandbox-mode session) 'required))
-             (initial
-              (test-niwa-execution--start-managed
-               session root
-               '("bash" "-lc"
-                 "trap 'printf \"interrupted\\n\"; exit 130' INT; while :; do printf 'heartbeat\\n'; sleep .01; done")
-               :tty tty))
-             (id (plist-get (plist-get initial :facts) :execution-id))
-             final)
-        (unwind-protect
-            (progn
-              (test-niwa-execution--wait
-               (lambda ()
-                 (unless (string-match-p "heartbeat" (plist-get initial :output))
-                   (setf (plist-get initial :output)
-                         (concat (plist-get initial :output)
-                                 (plist-get (test-niwa-execution--observe
-                                             session id :wait-ms 0) :output))))
-                 (string-match-p "heartbeat" (plist-get initial :output))))
-              (should (string-match-p "heartbeat" (plist-get initial :output)))
-              (should (eq 'running (plist-get (plist-get initial :facts) :state)))
-              (setq final
-                    (test-niwa-execution--observe
-                     session id :chars (string 3)))
-              (should (= 130 (plist-get (plist-get final :facts) :exit-code)))
-              (should (eq 'exited
-                          (plist-get (plist-get final :facts) :termination)))
-              (should (eq 'completed
-                          (plist-get (plist-get final :facts) :state))))
-          (niwa-execution-teardown-session session)
-          (delete-directory root t)))))
-  :doc "keeps trapped and late Ctrl-C exit status distinct from signals"
+    :doc "keeps trapped and late Ctrl-C exit status distinct from signals"
   (progn
     (skip-unless (not (eq system-type 'windows-nt)))
     (dolist (late '(nil t))
@@ -722,7 +665,6 @@
                 '("sh" "-c"
                   "trap 'exit 2' INT; printf ready; while :; do sleep .01; done")))
              (session (test-niwa-execution--session root))
-             (niwa-sandbox-mode 'off)
              (initial
               (test-niwa-execution--start-managed
                session root command :yield-time-ms 10))
@@ -763,7 +705,6 @@
   :doc "independent completion waits for a model observer instead of recalling Bash"
   (let* ((root (make-temp-file "niwa-managed-independent-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          (calls 0) initial final id)
     (unwind-protect
@@ -774,7 +715,7 @@
                    initial value))
            :session session :owner "main"
            :command '("sh" "-c" "sleep .05; printf finished")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms 10)
           (test-niwa-execution--wait (lambda () initial))
@@ -797,7 +738,6 @@
   :doc "independent completion publishes once and remains idempotently pollable"
   (let* ((root (make-temp-file "niwa-managed-mailbox-complete-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          events initial repeated id mailbox-calls)
     (unwind-protect
         (let ((niwa-execution-event-functions
@@ -843,7 +783,6 @@
   :doc "independent completion settled inside a remote command delivers once it returns"
   (let* ((root (make-temp-file "niwa-managed-mailbox-busy-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (finish (symbol-function 'niwa-execution--finish-managed))
          nested-deliveries mailbox-calls)
     (unwind-protect
@@ -871,7 +810,6 @@
   (let* ((root (make-temp-file "niwa-managed-event-isolation-" t))
          (session (test-niwa-execution--session root))
          (owner-context (list :private-owner t))
-         (niwa-sandbox-mode 'off)
          mailbox-event mailbox-context mailbox-leaf
          passive-before passive-event initial)
     (unwind-protect
@@ -917,7 +855,6 @@
   (let* ((root (make-temp-file "niwa-managed-mailbox-rejected-" t))
          (session (test-niwa-execution--session root))
          (owner "explorer--rejected")
-         (niwa-sandbox-mode 'off)
          events initial final id live-during-delivery)
     ;; The mailbox deliberately rejects delivery here, and settlement
     ;; reports that it found no consumer.
@@ -972,7 +909,6 @@
   :doc "a reentrant mailbox observer cannot claim or redeliver the terminal result"
   (let* ((root (make-temp-file "niwa-managed-reentrant-claim-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          events initial repeated id reentrant-error)
     (unwind-protect
         (let ((niwa-execution-event-functions
@@ -1012,7 +948,6 @@
   :doc "a waiting model observer wins completion without a mailbox duplicate"
   (let* ((root (make-temp-file "niwa-managed-model-claim-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          events initial final id)
     (unwind-protect
         (let ((niwa-execution-event-functions
@@ -1055,7 +990,6 @@
                  (lambda (_exit-code _termination) 'invalid)))
     (let* ((root (make-temp-file "niwa-managed-bad-outcome-" t))
            (session (test-niwa-execution--session root))
-           (niwa-sandbox-mode 'off)
            (initial
             (test-niwa-execution--start-managed
              session root '("sh" "-c" "sleep .05; exit 1")
@@ -1080,7 +1014,6 @@
   :doc "owner mismatches reveal no execution state"
   (let* ((root (make-temp-file "niwa-managed-owner-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial id)
     (unwind-protect

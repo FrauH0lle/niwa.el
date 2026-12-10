@@ -17,8 +17,7 @@ user's feedback asks for a revision.
   Requests carrying inherited Plan limits follow the same rule.
   Shared, memory, ordinary, malformed, and root-only endpoints are denied before
   materialization. Outside Plan mode, resource and ordinary paths may share one
-  atomic proposal, subject to permission/review. `work://shared/...` belongs to
-  the workspace and follows normal edit permissions and review.
+  atomic patch. `work://shared/...` belongs to the workspace.
 - Understand the relevant contents before changing them. Unsaved buffer edits
   are rejected; existing user changes must be preserved.
 - The basic grammar is:

@@ -14,7 +14,7 @@
   const TIERS = [
     {name: 'view', bytes: 32, what: 'read only'},
     {name: 'full', bytes: 48, what: 'prompt, interrupt, answer'},
-    {name: 'owner', bytes: 64, what: 'and change mode, create sessions'},
+    {name: 'owner', bytes: 64, what: 'and create sessions'},
   ];
 
   function create({state, send, el, encode, decode, notice}) {

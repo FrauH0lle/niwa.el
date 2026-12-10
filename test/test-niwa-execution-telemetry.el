@@ -50,24 +50,6 @@
                   (plist-get (niwa-execution-telemetry-command-properties (car case))
                              :test-scope))))))
 
-(niwa-deftest niwa-execution-telemetry-context-create
-  (:doc "captures one execution's summary owners behind an opaque context")
-  (let* ((pipeline-cell (list nil))
-         (agent-cell (list nil))
-         (invocation
-          (niwa-agent-invocation--create :sandbox-summary-cell agent-cell))
-         (context
-          (niwa-execution-telemetry-context-create
-           :owner "/root" :invocation invocation
-           :pipeline-summary-cell pipeline-cell)))
-    (should context)
-    (niwa-execution-telemetry-record-sandbox-attempt
-     context '(:sandbox bubblewrap :filesystem workspace-write
-               :network isolated :proc fresh)
-     t nil)
-    (should (= 1 (plist-get (car pipeline-cell) :attempt-count)))
-    (should (= 1 (plist-get (car agent-cell) :attempt-count)))))
-
 (niwa-deftest niwa-execution-telemetry-context-properties
   (:doc "reports a claimed resource path and its eventual byte count")
   (let* ((root (make-temp-file "niwa-context-properties-" t))
@@ -90,19 +72,6 @@
                       (niwa-execution-telemetry-context-properties context)
                       :native-resource-report-bytes))))
       (delete-directory root t))))
-
-(niwa-deftest niwa-execution-telemetry-context-summary
-  (:doc "returns an isolated copy of the current sandbox summary")
-  (let ((context (niwa-execution-telemetry-context-create)))
-    (niwa-execution-telemetry-record-sandbox-attempt
-     context '(:sandbox bubblewrap) t nil)
-    (let ((summary (niwa-execution-telemetry-context-summary context)))
-      (plist-put summary :sandbox 'changed)
-      (should
-       (eq 'bubblewrap
-           (plist-get
-            (niwa-execution-telemetry-context-summary context)
-            :sandbox))))))
 
 (niwa-deftest niwa-execution-telemetry-finish
   (:doc "forwards terminal properties only to the context-owned span")
@@ -165,20 +134,6 @@
             context command-text command)))
       (delete-directory root t))))
 
-(niwa-deftest niwa-execution-telemetry-safe-facts
-  (:doc "keeps confinement dimensions while excluding private reasons")
-  (let ((facts
-         (niwa-execution-telemetry-safe-facts
-          '(:sandbox bubblewrap :filesystem workspace-write
-            :network isolated :proc fresh :protected-paths 4
-            :additional-filesystem-read 2
-            :additional-filesystem-write 1
-            :reason "private launcher output"))))
-    (should (eq 'bubblewrap (plist-get facts :sandbox)))
-    (should (= 4 (plist-get facts :protected-path-count)))
-    (should (= 2 (plist-get facts :additional-read-count)))
-    (should-not (plist-member facts :reason))))
-
 (niwa-deftest niwa-execution-telemetry-record
   (:doc "uses the audit target and removes path-bearing properties")
   (let* ((parent (niwa-session--create :name "parent"))
@@ -207,83 +162,6 @@
       (dolist (key '(:test-targets :resource-report-relative-path
                      :justification))
         (should-not (plist-member props key))))))
-
-(niwa-deftest niwa-execution-telemetry-record-sandbox-attempt
-  (:doc "aggregates attempts once per distinct summary cell")
-  (let* ((cell (list nil))
-         (context
-          (niwa-execution-telemetry-context-create
-           :pipeline-summary-cell cell)))
-    (niwa-execution-telemetry-record-sandbox-attempt
-     context
-     '(:sandbox bubblewrap :filesystem workspace-write
-       :network isolated :proc fresh :additional-filesystem-read 2)
-     t nil)
-    (niwa-execution-telemetry-record-sandbox-attempt
-     context
-     '(:sandbox escalated :filesystem unrestricted
-       :network unrestricted :proc host :additional-filesystem-write 1)
-     t nil)
-    (let ((summary (car cell)))
-      (should (= 2 (plist-get summary :attempt-count)))
-      (should (= 2 (plist-get summary :started-count)))
-      (should (eq 'escalated (plist-get summary :sandbox)))
-      (should (eq 'unrestricted (plist-get summary :filesystem)))
-      (should (= 2 (plist-get summary :additional-read-count)))
-      (should (= 1 (plist-get summary :additional-write-count))))))
-
-(niwa-deftest niwa-execution-telemetry-mark-direct-fallback
-  ()
-  ,test
-  (test)
-  :doc "warns and marks only the first direct fallback in a live session"
-  (let ((session (niwa-session--create :name "main"))
-        (niwa-execution-telemetry--fallback-sessions
-         (make-hash-table :test #'eq :weakness 'key))
-        warnings first second)
-    (cl-letf (((symbol-function 'display-warning)
-               (lambda (_type message &optional _level _buffer-name)
-                 (push message warnings))))
-      (setq first
-            (niwa-execution-telemetry-mark-direct-fallback
-             session '(:sandbox unavailable :filesystem unrestricted
-                       :network unrestricted))
-            second
-            (niwa-execution-telemetry-mark-direct-fallback
-             session '(:sandbox unavailable :filesystem unrestricted
-                       :network unrestricted))))
-    (should (plist-get first :first-direct-fallback))
-    (should-not (plist-get second :first-direct-fallback))
-    (should (= 1 (length warnings))))
-  :doc "a session-less helper neither warns nor claims a bucket of its own"
-  (let ((session (niwa-session--create :name "main"))
-        (niwa-execution-telemetry--fallback-sessions
-         (make-hash-table :test #'eq :weakness 'key))
-        warnings)
-    (cl-letf (((symbol-function 'display-warning)
-               (lambda (_type message &optional _level _buffer-name)
-                 (push message warnings))))
-      ;; A local-only helper runs with the session deliberately unbound.
-      ;; Its facts still record the unconfined run; only the warning and
-      ;; the bucket are session-scoped.
-      (should
-       (plist-get
-        (niwa-execution-telemetry-mark-direct-fallback
-         nil '(:sandbox unavailable :filesystem unrestricted
-               :network unrestricted))
-        :first-direct-fallback))
-      (should (zerop (length warnings)))
-      (should
-       (zerop (hash-table-count
-               niwa-execution-telemetry--fallback-sessions)))
-      ;; The real session still gets its one warning afterwards.
-      (should
-       (plist-get
-        (niwa-execution-telemetry-mark-direct-fallback
-         session '(:sandbox unavailable :filesystem unrestricted
-                   :network unrestricted))
-        :first-direct-fallback))
-      (should (= 1 (length warnings))))))
 
 (niwa-deftest niwa-execution-telemetry-sandbox-summary-class
   ()

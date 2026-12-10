@@ -59,8 +59,7 @@
                    (niwa-workspace-schedule-create
                     workspace (niwa-workspace-schedule-propose
                                '(:name "Triage" :when "in 15m" :prompt "Review"
-                                 :policy (:model-provider "test:model" :reasoning-effort nil
-                                          :permission-mode full-auto))))
+                                 :policy (:model-provider "test:model" :reasoning-effort nil))))
                    :id)))
           (unwind-protect
               (progn

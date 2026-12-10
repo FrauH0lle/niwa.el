@@ -60,7 +60,7 @@ function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => tr
   const sent = [];
   const modelRequests = [];
   const notices = [];
-  const state = {mode: 'ask', owner: tierBytes === 64, connected: false, turnCount: 2, models};
+  const state = {owner: tierBytes === 64, connected: false, turnCount: 2, models};
   const controller = window.niwaSessionView.create({
     state,
     send: async frame => {

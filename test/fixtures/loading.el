@@ -12,7 +12,7 @@
 (defconst niwa-test-loading--root
   (expand-file-name "../.." (file-name-directory load-file-name)))
 (defconst niwa-test-loading--deferred
-  '(niwa-tool-exec niwa-tool-exec-permission niwa-tool-patch
+  '(niwa-tool-exec niwa-tool-patch
     niwa-tool-web niwa-tool-fs-read niwa-tool-fs-search
     niwa-shared-editing niwa-shared-library niwa-view
     niwa-collaboration-guest niwa-collaboration-files
@@ -233,7 +233,6 @@ temporary one."
                  (should-not (niwa-view-stream-ensure-progress-for-fsm fsm))
                  (should (featurep 'niwa-view-composer))
                  (should-not (featurep 'niwa-agents))
-                 (should (autoloadp (symbol-function 'niwa-agent-invocation-p)))
                  ;; The same predicate must recognize agents after first use,
                  ;; whether identified by request info or buffer-local state.
                  (require 'niwa-agents)
@@ -394,14 +393,7 @@ temporary one."
                (should (niwa-tool-ensure name)))
              (dolist (feature niwa-test-loading--deferred)
                (should-not (featurep feature)))
-             (require 'niwa-permission-mode)
-             (require 'niwa-permission-rules)
-             (let ((niwa-permission-mode 'full-auto)
-                   (niwa-permission-rules nil) outcome)
-               (funcall (niwa-tool-check-permission-async (niwa-tool-get "Eval"))
-                        nil '(:expression "(+ 1 2)")
-                        (lambda (value) (setq outcome value)))
-               (should (eq 'allow outcome)))
+
              (let ((session (niwa-session--create :name "cold"))
                    result)
                (with-temp-buffer

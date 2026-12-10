@@ -38,7 +38,7 @@
 (require 'niwa-models)
 (require 'niwa-mention-bindings)
 (require 'niwa-mentions)
-(require 'niwa-permissions)
+
 (require 'niwa-persistence)
 (require 'niwa-plugins)
 (require 'niwa-plugin-ui)
@@ -80,9 +80,7 @@ per-test directory rather than the shared synthetic helper path."
 (niwa-deftest niwa-skills-ui-ownership ()
   ,test
   (test)
-  (dolist (symbol '(niwa-cmd--edits
-                    niwa-cmd--mode
-                    niwa-cmd--model
+  (dolist (symbol '(niwa-cmd--model
                     niwa-cmd--ps
                     niwa-cmd--skills
                     niwa-cmd--stop
@@ -256,7 +254,7 @@ spanning lines")))
         (should (equal "" (buffer-string))))))
 
   :doc "local surface commands open their cockpit and clear the command"
-  (dolist (case '(("/mode" . mode) ("/model" . model)
+  (dolist (case '(("/model" . model)
                   ("/skills" . skills) ("/skills list" . skills)
                   ("/tools" . tools) ("/tools list" . tools) ("/help" . help)))
     (let ((session (niwa-skills-test--make-session))
@@ -270,21 +268,6 @@ spanning lines")))
                               (niwa-skills--dispatch-slash-command))))
           (should (eq called (cdr case)))
           (should (equal "" (buffer-string)))))))
-
-  :doc "mode slash command with an argument remains direct"
-  (let ((session (niwa-skills-test--make-session))
-        called)
-    (niwa-skills-test--with-chat-buffer session
-      (cl-letf (((symbol-function 'niwa-menu-open)
-                 (lambda (area) (setq called area))))
-        (insert "/mode edits")
-        (goto-char (point-max))
-        (should (eq 'local (niwa-test--with-captured-messages nil
-           (niwa-skills--dispatch-slash-command))))
-        (should-not called)
-        (should (eq 'edits
-                    (niwa-session-permission-mode session)))
-        (should (equal "" (buffer-string))))))
 
   :doc "model slash command with an argument remains direct"
   (let ((session (niwa-skills-test--make-session)))
@@ -1242,9 +1225,10 @@ spanning lines")))
 
   :doc "a dispatched send passes through with its model input and skill stash"
   (let ((session (niwa-skills-test--make-session))
+        (context '(:invoked-skills ((:name "hi"))))
         received)
     (niwa-skills-test--with-chat-buffer session
-      (setq-local niwa-skills--pending-request-context '(:permission-rules nil))
+      (setq-local niwa-skills--pending-request-context context)
       (insert "$hi")
       (niwa--dispatch-request
        "EXPANDED"
@@ -1252,7 +1236,7 @@ spanning lines")))
          (niwa-skills--gptel-send-advice
           (lambda (&rest _) (setq received niwa--pending-model-input)))))
       (should (equal "EXPANDED" received))
-      (should niwa-skills--pending-request-context)
+      (should (equal context niwa-skills--pending-request-context))
       ;; Composer input is for external engines; gptel keeps its stored prompt.
       (niwa--dispatch-request
        nil (lambda () (setq received (list niwa--pending-model-input)))
@@ -1485,8 +1469,7 @@ spanning lines")))
       ;; Simulate a leaked stash (e.g., from a prior failed dispatch).  Its
       ;; model still governs the dispatched send before cleanup.
       (setq-local niwa-skills--pending-request-context
-                  (list :permission-rules nil
-                        :model (list :backend gptel-backend :model 'haiku)))
+                  (list :model (list :backend gptel-backend :model 'haiku)))
       (setq-local niwa-skills-input--pending-inline-attachments
                   (list (list :name "alpha")))
       (let ((baseline gptel-model)
@@ -1515,8 +1498,7 @@ spanning lines")))
       (insert "plain text")
       (goto-char (point-max))
       (setq-local niwa-skills--pending-request-context
-                  (list :permission-rules nil
-                        :model (list :backend gptel-backend :model 'haiku)))
+                  (list :model (list :backend gptel-backend :model 'haiku)))
       (setq-local niwa-skills-input--pending-inline-attachments
                   (list (list :name "alpha")))
       (ignore-errors
@@ -1659,8 +1641,6 @@ spanning lines")))
                ("model" . ignore)
                ("compact" . ignore)
                ("goal" . ignore)
-               ("mode" . ignore)
-               ("edits" . ignore)
                ("clear" . ignore)
                ("help" . ignore)
                ("init" . ignore)
@@ -1676,7 +1656,6 @@ spanning lines")))
           (dolist (name (mapcar #'car niwa-slash-commands))
             (should (string-prefix-p " [command]" (funcall annot name)))
             (should-not (equal " [command]" (funcall annot name))))
-          (should (string-match-p "ask" (funcall annot "mode")))
           (should (string-match-p "list" (funcall annot "plugin")))
           (should (string-match-p "update" (funcall annot "plugin")))
           (should (string-match-p "remove" (funcall annot "plugin")))
@@ -1687,24 +1666,6 @@ spanning lines")))
                                   (funcall annot "review")))
           (should (string-match-p "target args"
                                   (funcall annot "verify")))))))
-
-  :doc "mode command completes first argument options"
-  (let ((session (niwa-skills-test--make-session)))
-    (niwa-skills-test--with-chat-buffer session
-      (let ((niwa-slash-commands '(("mode" . ignore))))
-        (insert "/mode fu")
-        (goto-char (point-max))
-        (let* ((capf (niwa-slash-capf))
-               (annot (and capf (plist-get (nthcdr 3 capf)
-                                           :annotation-function))))
-          (should capf)
-          (should (equal '("full-auto")
-                         (niwa-skills-test--capf-candidates
-                          capf "fu")))
-          (should (member "edits"
-                          (niwa-skills-test--capf-candidates capf)))
-          (should (string-match-p "auto-allow"
-                                  (funcall annot "full-auto")))))))
 
   :doc "Goal completes the subcommands it still dispatches"
   ;; The removed phase and approval commands were still advertised, and
@@ -2222,69 +2183,6 @@ spanning lines")))
           (niwa-cmd--model "")))
       (should (eq 'keep gptel-model)))))
 
-(niwa-deftest niwa-cmd--mode ()
-  ,test
-  (test)
-  :doc "sets a recognized permission mode via setopt; updates session slot"
-  (let ((saved (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (with-temp-buffer
-          (let ((session (niwa-session--create
-                          :name "test" :permission-mode 'ask)))
-            (setq-local niwa--session session)
-            (niwa-test--with-captured-messages nil
-              (niwa-cmd--mode "edits"))
-            (should (eq 'edits
-                        (niwa-session-permission-mode session)))
-            (should (eq 'edits niwa-permission-mode))))
-      (set-default-toplevel-value 'niwa-permission-mode saved)))
-
-  :doc "rejects superseded UI names"
-  (with-temp-buffer
-    (let ((session (niwa-session--create
-                    :name "test" :permission-mode 'ask)))
-      (setq-local niwa--session session)
-      (dolist (mode '("auto" "edit" "accept-edits" "trust-all"))
-        (should-error (niwa-cmd--mode mode) :type 'user-error))
-      (should (eq 'ask (niwa-session-permission-mode session)))
-      (niwa-test--with-captured-messages nil
-        (niwa-cmd--mode "full-auto"))
-      (should (eq 'full-auto
-                  (niwa-session-permission-mode session)))
-      (should (memq 'mode-constraints
-                    (mapcar #'niwa-reminder-type
-                            (niwa-session-reminders session))))))
-
-  :doc "leaving full-auto via /mode keeps one effective-mode advisory"
-  (with-temp-buffer
-    (let ((session (niwa-session--create
-                    :name "test" :permission-mode 'full-auto)))
-      (setf (niwa-session-reminders session)
-            (list (niwa-reminders-make-mode-constraints)))
-      (setq-local niwa--session session)
-      (niwa-test--with-captured-messages nil
-        (niwa-cmd--mode "ask"))
-      (let ((types (mapcar #'niwa-reminder-type
-                           (niwa-session-reminders session))))
-        (should (eq 'ask
-                    (niwa-session-permission-mode session)))
-        (should (equal '(mode-constraints) types)))))
-
-  :doc "rejects unknown modes"
-  (with-temp-buffer
-    (setq-local niwa-permission-mode 'ask)
-    (should-error (niwa-cmd--mode "bogus") :type 'user-error)
-    (should (eq 'ask niwa-permission-mode)))
-
-  :doc "blank args leaves the mode unchanged"
-  (with-temp-buffer
-    (setq-local niwa-permission-mode 'edits)
-    (cl-letf (((symbol-function 'niwa-menu-open)
-               (lambda (_area) (user-error "No cockpit"))))
-      (niwa-test--with-captured-messages nil
-        (niwa-cmd--mode "")))
-    (should (eq 'edits niwa-permission-mode))))
-
 (niwa-deftest niwa-cmd--goal ()
   ,test
   (test)
@@ -2299,7 +2197,7 @@ spanning lines")))
   :doc "treats former subcommand words as ordinary objective text"
   (with-temp-buffer
     (let ((session (niwa-session--create
-                    :name "main" :permission-mode 'edits))
+                    :name "main"))
           started)
       (setq-local niwa--session session)
       (cl-letf (((symbol-function 'niwa-goal-start)
@@ -2307,8 +2205,7 @@ spanning lines")))
         (should (eq 'niwa-view-sent
                     (niwa-cmd--goal "auto Ship safely"))))
       (should (equal "auto Ship safely" started))
-      (should (eq 'edits
-                  (niwa-session-permission-mode session)))))
+      ))
   :doc "bare command opens the Goal cockpit with a current Goal"
   (with-temp-buffer
     (let* ((goal (niwa-goal--create
@@ -2385,19 +2282,16 @@ spanning lines")))
 (niwa-deftest niwa-cmd--plan ()
   ,test
   (test)
-  :doc "enters Plan without changing the session permission policy"
+  :doc "enters Plan for the session"
   (with-temp-buffer
-    ;; Entering Plan admits a new mutation, which resolves the session's
-    ;; durable authority from its workspace category.
     (let ((session (niwa-session--create
-                    :name "main" :permission-mode 'edits
+                    :name "main"
                     :workspace (niwa-skills-test--make-workspace
                                 "/tmp/niwa-plan-mode"))))
       (setq-local niwa--session session)
       (niwa-test--with-captured-messages nil
         (niwa-cmd--plan nil))
-      (should (niwa-session-plan-mode session))
-      (should (eq 'edits (niwa-session-permission-mode session)))))
+      (should (niwa-session-plan-mode session))))
 
   :doc "rejects arguments without changing Plan state"
   (with-temp-buffer
@@ -2405,62 +2299,6 @@ spanning lines")))
       (setq-local niwa--session session)
       (should-error (niwa-cmd--plan "later") :type 'user-error)
       (should-not (niwa-session-plan-mode session)))))
-
-(niwa-deftest niwa-cmd--edits ()
-  ,test
-  (test)
-  :doc "toggles edits on without authorizing full-auto execution"
-  (let ((saved (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (with-temp-buffer
-          (let ((session (niwa-session--create
-                          :name "test" :permission-mode 'ask)))
-            (setq-local niwa--session session)
-            (niwa-test--with-captured-messages nil
-              (niwa-cmd--edits nil))
-            (should (eq 'edits
-                        (niwa-session-permission-mode session)))
-            (should-not
-             (memq 'full-auto-mode
-                   (mapcar #'niwa-reminder-type
-                           (niwa-session-reminders session))))))
-      (set-default-toplevel-value 'niwa-permission-mode saved)))
-
-  :doc "toggles edits off to ask"
-  (let ((saved (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (with-temp-buffer
-          (let ((session (niwa-session--create
-                          :name "test" :permission-mode 'edits)))
-            (setq-local niwa--session session)
-            (niwa-test--with-captured-messages nil
-              (niwa-cmd--edits nil))
-            (should (eq 'ask
-                        (niwa-session-permission-mode session)))
-            (should (equal '(mode-constraints)
-                           (mapcar #'niwa-reminder-type
-                                   (niwa-session-reminders session))))))
-      (set-default-toplevel-value 'niwa-permission-mode saved)))
-
-  :doc "switches full-auto to edits and records the boundary change"
-  (let ((saved (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (with-temp-buffer
-          (let ((session (niwa-session--create
-                          :name "test" :permission-mode 'full-auto)))
-            (setf (niwa-session-reminders session)
-                  (list (niwa-reminders-make-mode-constraints)))
-            (setq-local niwa--session session)
-            (niwa-test--with-captured-messages nil
-              (niwa-cmd--edits nil))
-            (should (eq 'edits
-                        (niwa-session-permission-mode session)))
-            (let ((types (mapcar #'niwa-reminder-type
-                                 (niwa-session-reminders session))))
-              (should (equal '(mode-constraints) types)))))
-      (set-default-toplevel-value 'niwa-permission-mode saved))))
-
-
 
 (niwa-deftest niwa-skills-message-command-result ()
   ,test

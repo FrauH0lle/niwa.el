@@ -25,8 +25,7 @@ Info manual section, or global value from the running Emacs.
 - An unknown name returns a not-defined message; it never interns the symbol.
 - Source text can differ from the loaded or advised definition. A docstring or
   source does not establish a current runtime value; read `value` for that.
-- `value` asks for permission on every call because values can hold private
-  state. It returns the global default, not a buffer-local binding.
+- `value` returns the global default, not a buffer-local binding.
 - Library source must resolve inside a local `load-path` directory. Location
   searches only local `load-path` directories, and a miss does not prove the
   package is absent. C primitive and variable source needs

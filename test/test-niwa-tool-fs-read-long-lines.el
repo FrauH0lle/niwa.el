@@ -51,11 +51,10 @@
          (session (niwa-session--create
                    :save-path save
                    :touched-files (make-hash-table :test #'equal)
-                   :working-directory base :workspace workspace
-                   :permission-mode 'full-auto))
+                   :working-directory base :workspace workspace))
          ;; Multibyte characters and literal escape sequences distinguish
          ;; character offsets from byte offsets and unescaped backtrace text.
-         (niwa-permission-mode 'full-auto)
+
          (line (concat (make-string 1999 ?a) "\u00e4"
                        (make-string 1999 ?b) "\u03bb"
                        (make-string 1999 ?c) "\\n"
@@ -113,8 +112,7 @@
                      :file-cache (niwa-test-file-cache-create)))
          (session (niwa-session--create
                    :touched-files (make-hash-table :test #'equal)
-                   :workspace workspace :working-directory base
-                   :permission-mode 'full-auto)))
+                   :workspace workspace :working-directory base)))
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session)
@@ -141,8 +139,7 @@
     (unwind-protect
         (with-temp-buffer
           (let* ((session (niwa-session--create
-                           :touched-files (make-hash-table :test #'equal)
-                           :permission-mode 'full-auto))
+                           :touched-files (make-hash-table :test #'equal)))
                  (image (file-name-concat base "image.png"))
                  (file (file-name-concat base "many.txt"))
                  (record (niwa-agent-record--create
@@ -170,7 +167,7 @@
   :doc "registered remote Read keeps buffer-local session retries target-native"
   (let* ((base (file-name-as-directory (make-temp-file "niwa-remote-chars-" t)))
          (file (file-name-concat base "line.txt"))
-         (niwa-permission-mode 'full-auto))
+         )
     (unwind-protect
         (progn
           (with-temp-file file (insert (make-string 2000 ?x) "tail\n"))

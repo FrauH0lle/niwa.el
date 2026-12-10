@@ -92,11 +92,6 @@
                   "niwa-reminders" (fsm type body &optional commit))
 (autoload 'niwa-reminders-stage-entry "niwa-reminders")
 
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-sweep-request
-                  "niwa-permission-queue"
-                  (request-id &optional session no-render))
-
 ;; `niwa-skills-invoke'
 (declare-function niwa-skills-commit-invoked-records
                   "niwa-skills-invoke" (session records))
@@ -1138,23 +1133,6 @@ With FULL-P, restore all direct children after context loss."
               (roster (niwa-tools-agent-roster fsm)))
     (niwa-reminders-stage-entry
      fsm 'agent-roster (plist-get roster :body) (plist-get roster :commit))))
-
-
-(defun niwa-tools--handle-agent-turn-terminal (fsm)
-  "Sweep pending human interactions owned by FSM's settling request."
-  (let* ((info (gptel-fsm-info fsm))
-         (request-id (plist-get info :niwa-request-id))
-         (ctx (niwa-tools--context-for fsm)))
-    (when (and ctx
-               request-id
-               (fboundp 'niwa-agent-invocation-p)
-               (niwa-agent-invocation-p ctx)
-               (fboundp 'niwa-permission-queue-sweep-request))
-      (let ((parent-session
-             (niwa-agent-invocation-parent-session ctx)))
-        (when parent-session
-          (niwa-permission-queue-sweep-request
-           request-id parent-session))))))
 
 
 (provide 'niwa-tools)

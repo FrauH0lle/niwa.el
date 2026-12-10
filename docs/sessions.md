@@ -16,13 +16,13 @@ the session and composer draft alive.
 
 The base preset defaults to `niwa-implement` and can be changed normally.
 The note's **Settings** transient selects that preset, model/effort through the
-existing chat selector, and permission mode. Before send these choices persist
+existing chat selector. Before send these choices persist
 on the workspace note; after send they update its live session. A durable note
 layer reapplies isolation, input recording and conversation keys after preset
 changes and resume, without replacing the base preset's `:system` or tools.
 It filters only the `journal`, `active-goal` and `goal-policy` prompt components.
 The session uses ordinary editing tools, with edits governed by
-the session permission mode and Plan restrictions. Its automatic observations
+ordinary session tool execution and Plan draft targeting. Its automatic observations
 include project instructions, environment, tools, the skills roster, resource
 descriptions and memory. It excludes journal digests, another chat's history,
 unrelated notes, the workspace-wide changed-file reminder, the active Goal and
@@ -655,9 +655,7 @@ only the selected `:preset-name`; resume rebuilds niwa variables from that
 currently registered trusted preset, so sidecar data cannot name or populate
 buffer locals. It also records the session's baseline `:model-provider` and
 explicit `:reasoning-effort`, independently of implementation overrides.
-A Session Fork also copies the source
-session's permission mode, sandbox mode, session permission rules, and resource
-grants at the fork point. Parent and child then diverge independently.
+Legacy mode and grant fields are ignored.
 Other gptel buffer-local settings are request-time state only; niwa does not
 persist them as Org properties. An Agent `summary` selection is persisted only
 in the child transcript as a labelled `<task-background>` block before the
@@ -725,7 +723,7 @@ Startup applies the selected level through `session/set_config_option` and
 waits for acknowledgement before prompt dispatch. The adapter reads the
 user's Claude settings for its initial permission mode regardless of the
 isolated setting sources; startup resets any other reported mode to `default`
-the same way first, since niwa's own pipeline authorizes every tool call. Unsupported effort falls back to Claude's native `default`,
+the same way first, independently of Niwa's direct tool execution. Unsupported effort falls back to Claude's native `default`,
 with a visible notice and a reset of the still-matching session selection.
 Missing models, an adapter selecting a different model, or failure to apply
 the selected effort fail visibly before the prompt.
@@ -2507,8 +2505,8 @@ without repeating an accepted rotation, summary, fork, or Goal.
 See [Plan execution](plan-mode.md) for the Here/Worktree, Fresh/Summary, and
 Direct/Goal workflows and their failure handling.
 
-Direct implementation captures the accepted model, effort, and permission mode
-on one request; retry reuses that selection. Goal construction persists them on
+Direct implementation captures the accepted model and effort on one request; retry reuses
+that selection. Goal construction persists them on
 the Goal before clearing source recovery. Both Here and Worktree leave ordinary
 session policy untouched; a Worktree fork copies the planning session's
 defaults and preset. The accepted
@@ -2556,7 +2554,7 @@ create`. Git availability, worktree-command support, and branch validity are
 checked on the session execution target before any worktree state is created.
 The linked checkout and its session remain on that same target, while
 setup-context paths use the target-native spelling. The old session remains
-live; the new session does not inherit active requests, permission queues,
+live; the new session does not inherit active requests,
 tasks, retained agents, or transcript history. Unless `--clean` is used, the
 new data buffer starts with a visible setup-context user turn explaining the
 source session, source directory, worktree directory, branch, purpose, and
@@ -2620,13 +2618,8 @@ session's persisted hook entries as sanitized plists.  It is not read back
 into live session state on resume.  Entries recorded before first
 materialization are backfilled when the session directory is created.
 
-Permission diagnostics are also append-only. `permission-log.eld` records
-permission queue lifecycle events so transient overlays can be diagnosed after
-a turn or agent is aborted. It is not read
-back into live session state on resume.  Pre-materialization entries wait in
-a transient session queue and flush with the other diagnostic logs.  Failed
-hook, repair, permission, and telemetry appends stay queued and retry after
-the next successful session save; they never block critical publication.
+Failed hook, repair, and telemetry appends stay queued and retry after the
+next successful session save; they never block critical publication.
 Portable project diagnostic appends are collected per session batch and sent
 as their queued delta in one program after the batch body. On targets that
 support direct-async spawns the program runs in the background: its callback
@@ -2997,7 +2990,7 @@ answer, which empties the session; selecting the latest response at point keeps
 everything and reports an empty impact instead.
 
 Current session settings survive. Tasks, Goal, retained agents and mailboxes,
-pending Plan state, permission queues, and execution state are cleared because
+pending Plan state and execution state are cleared because
 they do not have a trustworthy per-turn journal. Session-owned `local/` is
 deliberately not per-turn state and remains unchanged.
 
@@ -3406,9 +3399,7 @@ When `niwa-sleep-inhibit` is enabled (it is off by default),
 Emacs has work that sleep would interrupt. The work that counts is:
 
 - a root or agent turn that is running or settling (`niwa-busy-p`),
-  including one waiting on a permission prompt (indefinitely, unless
-  `niwa-permission-queue-timeout` expires the unanswered queue; see
-  [permissions](permissions.md#absence-timeout));
+  including one waiting on a question or Plan approval;
 - a live managed command other than Monitor, including a yielded Bash command
   that outlives its turn (`niwa-execution-working-p`);
 - a live Monitor (`niwa-execution-monitoring-p`, reason `monitor watching`).

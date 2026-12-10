@@ -14,8 +14,7 @@
 (require 'niwa-agents)
 (require 'niwa-agent-conversation)
 (require 'niwa-agent-exec)
-(require 'niwa-permissions)
-(require 'niwa-sandbox)
+
 (require 'niwa-session-persistence)
 (require 'niwa-skills-prompt)
 (require 'niwa-tools)

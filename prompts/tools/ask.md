@@ -8,7 +8,6 @@ Present questions in one form and wait for the user's answers.
 ### When NOT to use `Ask`
 
 - A routine, reversible decision has a reasonable default within the user's scope.
-- Requesting a tool's built-in permission grant; use its permission fields instead.
 
 ### How to use `Ask`
 

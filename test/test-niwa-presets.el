@@ -8,7 +8,6 @@
 
 (require 'gptel)
 (require 'gptel-anthropic)
-(require 'niwa-permission-rules)
 (require 'niwa-tool-registry)
 (require 'niwa-tools)
 (require 'niwa-system)
@@ -29,7 +28,6 @@
 (require 'niwa-presets)
 (require 'niwa-chat)
 (require 'niwa-execution)
-(require 'niwa-sandbox)
 (require 'niwa-transport)
 (require 'niwa-turn)
 (require 'niwa-utilities)
@@ -1385,17 +1383,14 @@
         (should continued)
         (should (equal "diff --git a/x b/x\n" shown)))))
 
-  :doc "aborted terminal diffs retain policy and request ownership during real discovery"
+  :doc "aborted terminal diffs finish but only the current request shows the patch"
   (progn
-    (skip-unless (and (eq system-type 'gnu/linux) (executable-find "find")
-                      (plist-get (niwa-sandbox-probe) :available)))
-    (dolist (change '(nil cancel permission sandbox request))
+    (skip-unless (executable-find "diff"))
+    (dolist (change '(nil cancel request))
       (let* ((root (make-temp-file "niwa-terminal-diff-" t))
              (workspace (niwa-workspace--create :root root :id root :type 'project))
              (session (niwa-session--create
-                       :workspace workspace :working-directory root
-                       :permission-mode (if (eq change 'sandbox) 'ask 'edits)
-                       :sandbox-mode 'required))
+                       :workspace workspace :working-directory root))
              (snapshots (make-hash-table :test #'equal))
              (request (niwa-request--create
                        :id "terminal-diff" :session session :cancelled-p (not (eq change 'cancel))
@@ -1404,10 +1399,9 @@
              (bin (file-name-concat root "bin"))
              (entered (file-name-concat root "entered"))
              (gate (file-name-concat root "continue"))
-             (find (executable-find "find"))
+             (diff (executable-find "diff"))
              (exec-path (cons bin exec-path))
              (process-environment (copy-sequence process-environment))
-             (niwa-protected-paths '(("**/.git/**" . read-only)))
              (temporary-file-directory (file-name-as-directory root))
              (continued 0) warnings shown)
         (unwind-protect
@@ -1418,12 +1412,12 @@
               (with-temp-file file (insert "after\n"))
               (puthash file "before\n" snapshots)
               (make-directory bin)
-              (with-temp-file (file-name-concat bin "find")
+              (with-temp-file (file-name-concat bin "diff")
                 (insert "#!/bin/sh\ntouch " (shell-quote-argument entered)
                         "\ncount=0\nwhile [ ! -e " (shell-quote-argument gate)
                         " ]; do\n count=$((count+1)); [ $count -lt 500 ] || exit 1\n sleep .01\ndone\nexec "
-                        (shell-quote-argument find) " \"$@\"\n"))
-              (set-file-modes (file-name-concat bin "find") #o700)
+                        (shell-quote-argument diff) " \"$@\"\n"))
+              (set-file-modes (file-name-concat bin "diff") #o700)
               (setenv "PATH" (concat bin path-separator (getenv "PATH")))
               (let ((fsm (gptel-make-fsm
                           :state 'ABRT
@@ -1437,25 +1431,20 @@
                   (niwa-preset--apply-final-patch
                    fsm (current-buffer) workspace request
                    (lambda (_) (cl-incf continued)))
-                  (niwa-test--await 5 "terminal discovery entered" (file-exists-p entered))
+                  (niwa-test--await 5 "terminal diff entered" (file-exists-p entered))
                   (should (zerop continued))
                   (should (memq fsm niwa--turn-settlements-pending))
                   (pcase change
                     ('cancel (setf (niwa-request-cancelled-p request) t))
-                    ('permission (setf (niwa-session-permission-mode session) 'full-auto))
-                    ('sandbox (setf (niwa-session-sandbox-mode session) 'off))
                     ('request (setq niwa--current-request (niwa-request--create))))
                   (with-temp-file gate (insert "continue"))
                   (niwa-test--await 5 "terminal diff settlement" (> continued 0)))
                 (should (= 1 continued))
                 (should-not (memq fsm niwa--turn-settlements-pending))
-                (ert-info ((format "terminal authority change: %S" change))
-                  (if (memq change '(permission sandbox request))
-                      (progn
-                        (should-not shown)
-                        (should (equal (list (format "niwa [%s]: Execution authority changed during preparation; submit the operation again (FSM handler #<function> failed)" root))
-                                       warnings)))
-                    (should-not warnings)
+                (ert-info ((format "terminal request change: %S" change))
+                  (should-not warnings)
+                  (if (eq change 'request)
+                      (should-not shown)
                     (should (string-search "-before\n+after\n" shown))))))
           (niwa-execution-teardown-all)
           (delete-directory root t)))))

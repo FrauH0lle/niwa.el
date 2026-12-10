@@ -8,7 +8,7 @@
 
 (require 'niwa)
 (require 'niwa-execution-target)
-(require 'niwa-permissions)
+
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
 (require 'niwa-session-persistence)
@@ -30,7 +30,7 @@
 (niwa-deftest niwa-session-persistence-resume-rebuilt-target ()
   ,test
   (test)
-  :doc "resumes a rebuilt container and durably revokes its old exact grants"
+  :doc "resumes a rebuilt container and durably records its new incarnation"
   (let* ((host "niwa-rebuilt-container")
          (local-root
           (file-name-as-directory
@@ -40,7 +40,6 @@
          (niwa-test--write-roots
           (cons (format "/docker:%s:%s" host temporary-file-directory)
                 niwa-test--write-roots))
-         (grant-path (file-name-concat remote-root "granted.el"))
          (incarnation-a (secure-hash 'sha256 "incarnation-a"))
          (client-a (make-string 64 ?a))
          (client-b (make-string 64 ?b))
@@ -74,7 +73,6 @@
                 owner (generate-new-buffer " *rebuilt-container-owner*"))
           (let ((target-a (niwa-session-execution-target session-a))
                 (niwa-session-durability--client-id client-a))
-            (setf (niwa-session-sandbox-mode session-a) 'off)
             (setf (niwa-execution-target-incarnation target-a) incarnation-a)
             (puthash
              (niwa-execution-target-identity target-a) t
@@ -88,14 +86,9 @@
               ;; still live: durable mutation normally fences the target,
               ;; which would acknowledge the replacement before resume.
               (let ((niwa-session-artifacts--checking-incarnation t))
-                (niwa-permission-add-session-resource-grant
-                 session-a grant-path 'read)
                 (niwa-session-artifacts-save session-a owner)))
             (let ((session-id (niwa-session-session-id session-a))
                   (session-dir (niwa-session-save-path session-a)))
-              (should
-               (equal (list (list :path grant-path :access 'read))
-                      (niwa-session-resource-grants session-a)))
               (niwa-session-persistence-lock-release
                session-dir session-a)
               (with-current-buffer owner
@@ -129,9 +122,8 @@
                           (niwa-session-execution-target session-b))
                          (incarnation-b
                           (niwa-execution-target-incarnation target-b)))
-                    ;; Resume fences the rebuilt container before any
-                    ;; request: the old exact grants are revoked and the
-                    ;; replacement identity is published by its marker.
+                    ;; Resume publishes the replacement identity before
+                    ;; any request.
                     (should (stringp incarnation-b))
                     (should-not (equal incarnation-a incarnation-b))
                     (should-not
@@ -140,12 +132,8 @@
                     (should-not
                      (niwa-execution-target-incarnation-changed-p
                       target-b))
-                    (should-not
-                     (niwa-session-resource-grants session-b))
                     (should (niwa-request-p
                              (niwa-request-begin session-b)))
-                    (should-not
-                     (niwa-session-resource-grants session-b))
                     (let* ((text
                             (niwa-session-artifacts-read-artifact
                              session-b "session.meta.eld" t))
@@ -156,9 +144,7 @@
                               (read (current-buffer)))))
                       (should
                        (equal incarnation-b
-                              (plist-get sidecar :target-incarnation)))
-                      (should-not
-                       (plist-get sidecar :resource-grants)))
+                              (plist-get sidecar :target-incarnation))))
                     (niwa-request-end t)))))))
       (when (buffer-live-p restored)
         (let ((niwa-session-durability--client-id client-b))

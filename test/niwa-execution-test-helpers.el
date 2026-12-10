@@ -58,8 +58,7 @@ Both use portable lease authority."
          (save-path (file-name-as-directory
                      (file-name-concat root "session"))))
     (make-directory save-path t)
-    (setf (niwa-session-save-path session) save-path
-          (niwa-session-sandbox-mode session) 'off)
+    (setf (niwa-session-save-path session) save-path)
     (when (file-remote-p root)
       (puthash
        (niwa-execution-target-identity
@@ -111,7 +110,7 @@ whether the host can start a shell within that duration."
      (lambda (value) (setq observation value))
      :session session :data-buffer data-buffer
      :owner owner :owner-context owner-context :command command
-     :workdir root :writable-roots (list root)
+     :workdir root
      :artifact-directory (or artifact-directory
                              (unless (file-remote-p root)
                                (file-name-concat root "artifacts")))

@@ -854,7 +854,7 @@
                     :path "/root/reviewer" :role "reviewer" :activity 'running
                     :conversation-buffer (current-buffer)
                     :settled-result "stale secret result" :settled-outcome 'completed))
-           (session (niwa-session--create :permission-mode 'full-auto)))
+           (session (niwa-session--create)))
       (setq-local niwa--session session)
       (niwa-session--set-agent-registry session (list (cons "/root/reviewer" record)))
       (niwa-tool-fs--register)
@@ -877,7 +877,7 @@
   (with-temp-buffer
     (org-mode)
     (let* ((record (niwa-agent-record--create :path "/root/reviewer" :activity 'starting))
-           (session (niwa-session--create :permission-mode 'full-auto)))
+           (session (niwa-session--create)))
       (setq-local niwa--session session)
       (niwa-session--set-agent-registry session (list (cons "/root/reviewer" record)))
       (niwa-tool-fs--register)

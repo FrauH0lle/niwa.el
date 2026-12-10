@@ -8,7 +8,6 @@
 
 (require 'ert)
 (require 'niwa-execution-target)
-(require 'niwa-sandbox)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -706,110 +705,12 @@
           (should-not (memq timer (cdr observed))))
       (cancel-timer timer)))
 
-  :doc "blocks a remote session when required Bubblewrap is unavailable"
-  (let ((target (niwa-execution-target-create
-                 "/ssh:user@host:/srv/project/")))
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name &optional _remote)
-                 (concat "/usr/bin/" name)))
-              ((symbol-function 'process-file)
-               (lambda (program _in destination _display &rest _args)
-                 (with-current-buffer destination
-                   (insert (cond
-                            ((equal program "env") "HOME=/home/user\0")
-                            ((string-suffix-p "bash" program)
-                             "boot=fixture\nmachine=fixture\npid1-start=1\nhostname=fixture\n")
-                            (t "Linux\n"))))
-                 0))
-              ((symbol-function 'niwa-sandbox-probe)
-               (lambda (&optional _workdir)
-                 '(:available nil :reason "User namespaces disabled"))))
-      (let ((readiness
-             (niwa-execution-target-probe target nil 'required)))
-        (should (eq 'blocked (plist-get readiness :status)))
-        (should (eq 'sandbox-unavailable (plist-get readiness :reason)))
-        (should-not (niwa-execution-target-ready-p target)))))
-
-  :doc "discloses unavailable Bubblewrap while allowing best-effort sessions"
-  (let ((target (niwa-execution-target-create
-                 "/ssh:user@host:/srv/project/")))
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name &optional _remote)
-                 (concat "/usr/bin/" name)))
-              ((symbol-function 'process-file)
-               (lambda (program _in destination _display &rest _args)
-                 (with-current-buffer destination
-                   (insert (cond
-                            ((equal program "env") "HOME=/home/user\0")
-                            ((string-suffix-p "bash" program)
-                             "boot=fixture\nmachine=fixture\npid1-start=1\nhostname=fixture\n")
-                            (t "Linux\n"))))
-                 0))
-              ((symbol-function 'niwa-sandbox-probe)
-               (lambda (&optional _workdir)
-                 '(:available nil :reason "User namespaces disabled"))))
-      (let ((readiness
-             (niwa-execution-target-probe target nil 'best-effort)))
-        (should (eq 'ready (plist-get readiness :status)))
-        (should (eq 'unavailable
-                    (plist-get readiness :sandbox-status)))
-        (should (string-match-p
-                 "will be unconfined"
-                 (niwa-execution-target-readiness-message target))))))
-
-  :doc "forced refresh invalidates the matching Bubblewrap probe cache"
-  (let ((target (niwa-execution-target-create
-                 "/ssh:user@host:/srv/project/"))
-        invalidated)
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name &optional _remote)
-                 (concat "/usr/bin/" name)))
-              ((symbol-function 'process-file)
-               (lambda (program _in destination _display &rest _args)
-                 (with-current-buffer destination
-                   (insert (if (equal program "env")
-                               "HOME=/home/user\0"
-                             "Linux\n")))
-                 0))
-              ((symbol-function 'niwa-sandbox-invalidate-probe-cache)
-               (lambda (&optional workdir) (setq invalidated workdir)))
-              ((symbol-function 'niwa-sandbox-probe)
-               (lambda (&optional _workdir) '(:available t))))
-      (niwa-execution-target-probe target t 'best-effort)
-      (should
-       (equal "/ssh:user@host:/srv/project/" invalidated))))
-
-  :doc "a fresh target invalidates same-prefix Bubblewrap facts"
-  (let ((first (niwa-execution-target-create
-                "/ssh:user@host:/srv/project/"))
-        (second (niwa-execution-target-create
-                 "/ssh:user@host:/srv/project/"))
-        (invalidations 0))
-    (cl-letf (((symbol-function 'executable-find)
-               (lambda (name &optional _remote)
-                 (concat "/usr/bin/" name)))
-              ((symbol-function 'process-file)
-               (lambda (program _in destination _display &rest _args)
-                 (with-current-buffer destination
-                   (insert (if (equal program "env")
-                               "HOME=/home/user\0"
-                             "Linux\n")))
-                 0))
-              ((symbol-function 'niwa-sandbox-invalidate-probe-cache)
-               (lambda (&optional _workdir) (cl-incf invalidations)))
-              ((symbol-function 'niwa-sandbox-probe)
-               (lambda (&optional _workdir) '(:available t))))
-      (niwa-execution-target-probe first nil 'best-effort)
-      (niwa-execution-target-probe second nil 'best-effort)
-      (should (= 2 invalidations))))
-
   :doc "reprobes after reconnect and detects a changed target incarnation"
   (let ((target (niwa-execution-target-create
                  "/docker:dev:/workspace/"))
         (connection 'first)
         (incarnation "first-incarnation")
-        (lookups 0)
-        (invalidations 0))
+        (lookups 0))
     (cl-letf (((symbol-function 'executable-find)
                (lambda (name &optional _remote)
                  (cl-incf lookups)
@@ -826,9 +727,7 @@
                (lambda (_target) connection))
               ((symbol-function
                 'niwa-execution-target--probe-incarnation)
-               (lambda (_target _bash) incarnation))
-              ((symbol-function 'niwa-sandbox-invalidate-probe-cache)
-               (lambda (&optional _workdir) (cl-incf invalidations))))
+               (lambda (_target _bash) incarnation)))
       (niwa-execution-target-probe target)
       (should (= 6 lookups))
       (should (equal "first-incarnation"
@@ -838,14 +737,12 @@
       (setq connection 'second)
       (niwa-execution-target-probe target)
       (should (= 12 lookups))
-      (should (= 2 invalidations))
       (should-not
        (niwa-execution-target-incarnation-changed-p target))
       (setq connection 'third
             incarnation "replacement-incarnation")
       (niwa-execution-target-probe target)
       (should (= 18 lookups))
-      (should (= 3 invalidations))
       (should
        (niwa-execution-target-incarnation-changed-p target))
       (should (equal "first-incarnation"
@@ -891,10 +788,7 @@
                (lambda (_target _capabilities) nil))
               ((symbol-function
                 'niwa-execution-target--probe-incarnation)
-               (lambda (_target _bash) "live-incarnation"))
-              ((symbol-function
-                'niwa-sandbox-invalidate-probe-cache)
-               #'ignore))
+               (lambda (_target _bash) "live-incarnation")))
       (should (eq 'blocked
                   (plist-get (niwa-execution-target-probe target)
                              :status)))
@@ -933,9 +827,7 @@
                 'niwa-execution-target--probe-incarnation)
                (lambda (_target _bash)
                  (cl-incf fingerprints)
-                 incarnation))
-              ((symbol-function 'niwa-sandbox-invalidate-probe-cache)
-               #'ignore))
+                 incarnation)))
       (niwa-execution-target-probe target)
       (should (= 6 lookups))
       (should (= 1 fingerprints))

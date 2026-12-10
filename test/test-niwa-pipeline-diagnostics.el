@@ -22,8 +22,7 @@
   (let* ((root (make-temp-file "niwa-pipeline-owner-" t))
          (workspace (niwa-workspace--create :root root :type 'file :id root))
          (session (niwa-session--create :workspace workspace
-                                           :working-directory root
-                                           :permission-mode 'full-auto))
+                                           :working-directory root))
          (origin (generate-new-buffer " *pipeline-origin*"))
          resume outcome diagnostics)
     (unwind-protect

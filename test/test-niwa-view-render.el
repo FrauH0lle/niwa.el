@@ -1412,29 +1412,18 @@
           (should (eq 'tasks (get-text-property
                               (1- (point))
                               'niwa-view-zone-id)))))))
-  :doc "rebuilds status and permission zones in order after full rerender"
+  :doc "rebuilds status zones in order after full rerender"
   (niwa-view-test--with-buffers
       (let* ((ws (niwa-workspace--create
                   :type 'project
                   :id "/tmp/view-zones/"
                   :root "/tmp/view-zones/"
                   :name "view-zones"))
-             (session (niwa-session-create "main" ws))
-             (permission-outcomes nil))
+             (session (niwa-session-create "main" ws)))
         (setf (niwa-session-tasks session)
               (list (niwa-task--create
                      :id 1 :subject "visible zone task"
                      :status 'pending)))
-        (setf (niwa-session-permission-queue session)
-              (list (list :kind 'generic
-                          :tool-name "Read"
-                          :specifier-key :path
-                          :specifier-value "/tmp/zones.txt"
-                          :include-always t
-                          :session session
-                          :callback
-                          (lambda (outcome)
-                            (push outcome permission-outcomes)))))
         (with-current-buffer data-buf
           (setq-local niwa--session session)
           (setq-local niwa--view-buffer view-buf)
@@ -1450,27 +1439,19 @@
                        (list (list :path "/root/verifier"
                                    :status 'running)))))
             (niwa-view--full-rerender))
-          (should-not permission-outcomes)
           (let* ((text (niwa-view-render-test--view-text))
                  (header (string-trim-right
                           (niwa-view--header-string data-buf)))
                  (header-pos (string-search header text))
                  (task-pos (string-search "visible zone task" text))
                  (agent-pos (string-search
-                             "Running   agent    /root/verifier" text))
-                 (permission-pos (string-search "Permission Request"
-                                                text)))
+                             "Running   agent    /root/verifier" text)))
             (should header-pos)
             (should task-pos)
             (should agent-pos)
-            (should permission-pos)
             (should (= 0 header-pos))
             (should (< header-pos task-pos))
-            (should (< task-pos agent-pos))
-            (should (< agent-pos permission-pos))
-            (should (= 1 (how-many "Permission Request"
-                                   (point-min)
-                                   (niwa-view-transcript-tail))))))))
+            (should (< task-pos agent-pos))))))
   :doc "does not restore task block after full rerender when all tasks are completed"
   (niwa-view-test--with-buffers
     (let* ((ws (niwa-workspace--create
@@ -8375,13 +8356,7 @@
       (setf (niwa-agent-record-activity record) 'waiting)
       (should (equal before
                      (niwa-view--session-render-state-fingerprint
-                      session)))
-      :doc "permission queue entries change the fingerprint"
-      (setf (niwa-session-permission-queue session)
-            (list '(:origin "/root/worker")))
-      (should-not (equal before
-                         (niwa-view--session-render-state-fingerprint
-                          session))))))
+                      session))))))
 
 (niwa-deftest niwa-view--tool-block-bounds ()
   ,test

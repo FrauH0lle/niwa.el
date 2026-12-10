@@ -27,14 +27,12 @@
                   "niwa-execution" (session))
 (declare-function niwa-execution-session-only-monitors "niwa-execution" (session))
 (declare-function niwa-execution-stop-user "niwa-execution" (session execution-id))
-(declare-function niwa-execution-stop-services "niwa-execution" (session))
 (declare-function niwa-execution-teardown-session "niwa-execution" (session))
 (declare-function niwa-execution-unsettled-mutation-p
                   "niwa-execution" (session))
 (autoload 'niwa-execution-session-live-description "niwa-execution")
 (autoload 'niwa-execution-session-only-monitors "niwa-execution")
 (autoload 'niwa-execution-stop-user "niwa-execution")
-(autoload 'niwa-execution-stop-services "niwa-execution")
 (autoload 'niwa-execution-teardown-session "niwa-execution")
 (autoload 'niwa-execution-unsettled-mutation-p "niwa-execution")
 
@@ -43,11 +41,6 @@
                   "niwa-instruction-registry" (workspace))
 (autoload 'niwa--instruction-state-rollback
   "niwa-instruction-registry")
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-abort-all
-                  "niwa-permission-queue" (&optional session))
-(autoload 'niwa-permission-queue-abort-all "niwa-permission-queue")
 
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-approval-abort
@@ -198,8 +191,6 @@
 (declare-function niwa-session-pending-plan-approval
                   "niwa-structs" (cl-x) t)
 (declare-function niwa-session-pending-publication
-                  "niwa-structs" (cl-x) t)
-(declare-function niwa-session-permission-queue
                   "niwa-structs" (cl-x) t)
 (declare-function niwa-session-publication
                   "niwa-structs" (cl-x) t)
@@ -425,7 +416,6 @@ is conservatively treated as still draining."
      (niwa-session-control-transfer-root-buffer session))
     "a settling turn")
    ((and (not skip-executions) (niwa-execution-session-live-description session)))
-   ((niwa-session-permission-queue session) "a permission prompt")
    ((niwa-session-pending-plan-approval session) "a plan approval")
    ((niwa-session-pending-input-p session) "queued input")
    ((niwa-agent-control-active-turn-p session) "an agent turn")
@@ -489,7 +479,6 @@ interrupt that publication cleanup could discard."
                              (with-current-buffer buffer
                                (niwa-request-cancel niwa--current-request t)))
                            (lambda ()
-                             (niwa-permission-queue-abort-all session)
                              (niwa-plan-approval-abort session))
                            (lambda ()
                              (let ((inhibit-message t))
@@ -536,7 +525,6 @@ interrupt that publication cleanup could discard."
         (niwa-execution-stop-user session id))
       (when (niwa-session-control-transfer-drained-p session)
         (niwa-session-artifacts-save session buffer t)
-        (niwa-execution-stop-services session)
         (niwa-session-transfer-release session)
         (niwa-session-persistence-apply-read-only-mode
          buffer

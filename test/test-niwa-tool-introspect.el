@@ -10,12 +10,7 @@
 (require 'niwa-tool-registry)
 (require 'gptel-request)
 (require 'niwa-tool-introspect)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
+
 (require 'niwa-tools)
 (require 'helpers
          (file-name-concat
@@ -79,31 +74,6 @@
     (should (= 20000 (niwa-tool-max-result-size (niwa-tool-get "EmacsFind" "niwa"))))
     (should (= 50000 (niwa-tool-max-result-size (niwa-tool-get "EmacsManual" "niwa"))))))
 
-(niwa-deftest niwa-tool-introspect--describe-check
-  (:doc "values always ask, library source is confined, other reads defer to policy")
-  (let* ((root (make-temp-file "niwa-introspection-check-" t))
-         (load-path (list root)))
-    (unwind-protect
-        (progn
-          (write-region ";;; safe.el\n" nil (file-name-concat root "safe.el") nil 'silent)
-          (should (eq 'ask (niwa-tool-introspect--describe-check
-                            nil '(:symbol "load-path" :aspect "value"))))
-          (should (eq 'allow (niwa-tool-introspect--describe-check
-                              nil '(:symbol "safe" :aspect "source" :kind "library"))))
-          ;; An unknown name read for source is inferred to be a library.
-          (should (eq 'allow (niwa-tool-introspect--describe-check
-                              nil '(:symbol "safe" :aspect "source"))))
-          (should (eq 'deny (car-safe (niwa-tool-introspect--describe-check
-                                       nil '(:symbol "../safe" :aspect "source"
-                                             :kind "library")))))
-          (dolist (input '((:symbol "car" :aspect "source")
-                           (:symbol "car" :aspect "documentation")
-                           (:symbol "car" :aspect "manual")
-                           ;; Location reads no file, even for an unknown library.
-                           (:symbol "missing-library" :aspect "location")))
-            (should-not (niwa-tool-introspect--describe-check nil input))))
-      (delete-directory root t))))
-
 (niwa-deftest niwa-tool-introspect--describe-kind
   (:doc "explicit kinds win; otherwise function, variable, then library for source")
   (progn
@@ -145,7 +115,7 @@
                            (niwa-tool-introspect--library-names)))))
       (delete-directory root t))))
 
-(niwa-deftest niwa-tool-introspect--library-source-check
+(niwa-deftest niwa-tool-introspect--library-source-path
   (:doc "allows only simple library names resolved inside a local load path")
   (let* ((root (make-temp-file "niwa-introspection-" t))
          (libraries (file-name-concat root "libraries"))
@@ -159,28 +129,17 @@
           (write-region ";;; outside.el\n" nil outside nil 'silent)
           (make-symbolic-link outside escape)
           (let ((load-path (list libraries)))
-            (should
-             (eq 'allow
-                 (niwa-tool-introspect--library-source-check
-                  nil '(:symbol "safe"))))
+            (should (equal safe (niwa-tool-introspect--library-source-path "safe")))
             (dolist (library (list outside "../outside" "escape"
                                    "/ssh:example.invalid:/etc/passwd"))
-              (should
-               (eq 'deny
-                   (car-safe
-                    (niwa-tool-introspect--library-source-check
-                     nil (list :symbol library))))))))
+              (should-not (niwa-tool-introspect--library-source-path library)))))
           (require 'tramp)
           (require 'tramp-cache)
           (let ((load-path (append
                             (list "/ssh:example.invalid:/libraries"
                                   libraries)
                             load-path)))
-            (should
-             (eq 'deny
-                 (car-safe
-                  (niwa-tool-introspect--library-source-check
-                   nil '(:symbol "safe"))))))
+            (should-not (niwa-tool-introspect--library-source-path "safe")))
       (delete-directory root t))))
 
 
@@ -189,7 +148,7 @@
 Return the delivered text; omitted optional arguments are nil."
   (let* ((tool (niwa-tool-get name "niwa"))
          (niwa-permission-rules `((,name :action allow)))
-         (niwa-permission-mode 'ask)
+
          (niwa-protected-paths nil)
          result)
     (apply (gptel-tool-function (niwa-tool-gptel-tool tool))
@@ -389,7 +348,7 @@ Return the delivered text; omitted optional arguments are nil."
   (test)
   :doc "missing C sources deliver one tool error without prompting"
   (let ((find-function-C-source-directory nil)
-        (niwa-permission-mode 'full-auto)
+
         prompted)
     (cl-letf (((symbol-function 'read-directory-name)
                (lambda (&rest _)
@@ -433,25 +392,13 @@ Return the delivered text; omitted optional arguments are nil."
         (unless (memq buffer before) (kill-buffer buffer)))
       (delete-directory directory t))))
 
-(niwa-deftest niwa-tool-introspect/variable-value-permission
-  (:before-each (niwa-tool-introspect--register))
-  ,test
-  (test)
-  :doc "a value read asks in Edits despite a tool allow rule, then reads the global value"
-  (let ((session (niwa-session--create :name "introspection" :permission-mode 'edits))
-        (niwa-permission-rules '(("EmacsDescribe" :action allow)))
-        result)
-    (with-temp-buffer
-      (setq-local niwa--session session)
-      (setq-local fill-column 13)
-      (niwa-test--with-captured-diagnostics nil
-        (niwa-pq-test--with-view-here view
-          (funcall (gptel-tool-function
-                    (niwa-tool-gptel-tool (niwa-tool-get "EmacsDescribe" "niwa")))
-                   (lambda (value) (setq result value)) "fill-column" "value" nil)
-          (should-not result)
-          (niwa-pq-test--press (niwa-pq-test--card view) "a")
-          (should (equal (default-value 'fill-column) result)))))))
+(niwa-deftest niwa-tool-introspect/variable-value
+  (:before-each (niwa-tool-introspect--register)
+   :doc "reads the global value directly")
+  (should (equal (number-to-string (default-value 'fill-column))
+                 (test-niwa-tool-introspect--ok
+                  "EmacsDescribe" :symbol "fill-column" :kind "variable"
+                  :aspect "value"))))
 
 (provide 'test-niwa-tool-introspect)
 ;;; test-niwa-tool-introspect.el ends here

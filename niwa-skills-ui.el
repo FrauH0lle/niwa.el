@@ -156,15 +156,6 @@
 ;; `niwa-menu'
 (declare-function niwa-menu-open "niwa-menu" (area))
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-normalize
-                  "niwa-permission-mode" (mode))
-(declare-function niwa-permission-mode-transition
-                  "niwa-permission-mode" (mode))
-(defvar niwa-permission-mode)
-(autoload 'niwa-permission-mode-normalize "niwa-permission-mode")
-(autoload 'niwa-permission-mode-transition "niwa-permission-mode")
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-enter
                   "niwa-plan-mode" (&optional session))
@@ -273,12 +264,6 @@
 
 (defvar niwa-slash-commands)
 
-(defconst niwa-skills--mode-command-candidates
-  '(("ask" . " prompt for edits and uncertain execution")
-    ("edits" . " auto-apply edit previews")
-    ("full-auto" . " auto-allow tools"))
-  "Completion candidates and annotations for `/mode'.")
-
 (defconst niwa-skills--validation-target-command-candidates
   '(("current" . " current changes")
     ("uncommitted" . " current changes")
@@ -327,12 +312,10 @@
     ("plan" . " [command] optional prompt; enter Plan mode")
     ("buddy" . " [command] optional brief | off; let Buddy guide your own implementation")
     ("prompt" . " [command] no args; toggle the system prompt report")
-    ("mode" . " [command] ask | edits | full-auto")
     ("skills" . " [command] list | help NAME | enable NAME | disable NAME")
     ("tools" . " [command] list")
     ("ps" . " [command] no args; list live executions")
     ("stop" . " [command] optional execution ID")
-    ("edits" . " [command] no args; toggle edits mode")
     ("clear" . " [command] no args; start a fresh segment")
     ("help" . " [command] no args; list commands and skills")
     ("init" . " [command] optional repository bootstrap focus")
@@ -393,19 +376,6 @@ current buffer belongs to a live session pair."
     (niwa-remember args))
   nil)
 
-(defun niwa-cmd--mode (args)
-  "Show or set `niwa-permission-mode' for the current chat buffer.
-ARGS is the raw slash-command argument string.
-Recognized modes: ask, edits, and full-auto.
-
-Routes through the lifecycle-aware permission transition path."
-  (if (and args (not (string-blank-p args)))
-      (let ((mode (niwa-permission-mode-normalize args)))
-        (niwa-permission-mode-transition mode)
-        (message "Permission mode set to %s" mode))
-    (niwa-skills--open-menu-or-message
-     'mode "Current permission mode: %s" niwa-permission-mode)))
-
 (defun niwa-cmd--plan (args)
   "Enter Plan mode; composer-owned nonblank ARGS are submitted as a turn."
   (unless (string-blank-p (or args ""))
@@ -431,20 +401,6 @@ Routes through the lifecycle-aware permission transition path."
       (_
        (niwa-goal-start args)
        'niwa-view-sent))))
-
-(defun niwa-cmd--edits (_args)
-  "Toggle edits permission mode for the current session."
-  (unless (bound-and-true-p niwa--session)
-    (user-error "No niwa session in this buffer"))
-  (let* ((current (or (niwa-session-permission-mode niwa--session)
-                      niwa-permission-mode
-                      'ask))
-         (edits-on-p (eq current 'edits)))
-    (niwa-permission-mode-transition
-     (if edits-on-p 'ask 'edits))
-    (if edits-on-p
-        (message "niwa: edits mode off")
-      (message "niwa: edits mode on"))))
 
 (defun niwa-cmd--clear (_args)
   "Start a new, empty chat segment."
@@ -852,12 +808,10 @@ Routes through the lifecycle-aware permission transition path."
     ("plan"    . niwa-cmd--plan)
     ("buddy"   . niwa-buddy-feed-slash-command)
     ("prompt"  . niwa-cmd--prompt)
-    ("mode"    . niwa-cmd--mode)
     ("skills"  . niwa-cmd--skills)
     ("tools"   . niwa-cmd--tools)
     ("ps"      . niwa-cmd--ps)
     ("stop"    . niwa-cmd--stop)
-    ("edits"   . niwa-cmd--edits)
     ("clear"   . niwa-cmd--clear)
     ("help"    . niwa-cmd--help)
     ("plugin"  . niwa-plugins-slash-command))
@@ -1194,8 +1148,6 @@ index of the argument being completed."
       ("goal"
        (and (zerop arg-index)
             (mapcar #'car niwa-skills--goal-command-candidates)))
-      ("mode" (and (zerop arg-index)
-                   (mapcar #'car niwa-skills--mode-command-candidates)))
       ("skills" (and (zerop arg-index)
                      (mapcar #'car niwa-skills--skills-command-candidates)))
       ("model" (and (zerop arg-index)
@@ -1243,9 +1195,6 @@ index of the argument being completed."
        (and (zerop arg-index)
             (cdr (assoc candidate
                         niwa-skills--goal-command-candidates))))
-      ("mode" (and (zerop arg-index)
-                   (cdr (assoc candidate
-                               niwa-skills--mode-command-candidates))))
       ("skills" (and (zerop arg-index)
                      (cdr (assoc candidate
                                  niwa-skills--skills-command-candidates))))

@@ -630,7 +630,6 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                                                          :type 'project :id "remote-glob"
                                                          :root remote-root :name "remote-glob"))
                                                        (session (niwa-session-create "main" workspace)))
-                                                  (setf (niwa-session-sandbox-mode session) 'off)
                                                   (let ((default-directory remote-root)
                                                         (niwa--session session)
                                                         (tramp-remote-path (cons bin tramp-remote-path)))
@@ -899,7 +898,6 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                      :type 'project :id "remote-grep"
                      :root remote-root :name "remote-grep"))
                    (session (niwa-session-create "main" workspace)))
-              (setf (niwa-session-sandbox-mode session) 'off)
               (let ((default-directory remote-root)
                     (niwa--session session)
                     (tramp-remote-path (cons bin tramp-remote-path)))

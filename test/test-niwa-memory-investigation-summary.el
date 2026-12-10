@@ -22,7 +22,6 @@
 (require 'niwa-telemetry)
 (require 'niwa-models)
 (require 'niwa-system)
-(require 'niwa-sandbox)
 
 (defun niwa-test-summary--call (state operation args)
   "Run STATE's real OPERATION with ARGS and return its delivered text."
@@ -37,7 +36,6 @@
     (:vars* ((directory (make-temp-file "niwa-summary-" t))
              (workspace (niwa-workspace--create :root directory))
              (niwa-memory-dirs nil)
-             (niwa-sandbox-mode 'off)
              (state (niwa-memory-investigation-create
                      (niwa-memory-scope-capture workspace) nil (lambda () t) #'ignore)))
      :after-each ((niwa-memory-investigation-stop state)

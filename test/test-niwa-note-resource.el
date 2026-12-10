@@ -15,7 +15,7 @@
 (require 'niwa-agents)
 (require 'niwa-notes)
 (require 'niwa-persistence)
-(require 'niwa-permissions)
+
 (require 'niwa-resource)
 (require 'niwa-system)
 (require 'niwa-tool-fs-read)
@@ -117,17 +117,6 @@
         (should (string-search "done" value)))
       (should (string-search "(marked-code)" text))
       (should-not (find-buffer-visiting file))))
-  :doc "denied source reads preserve note metadata but never expose code"
-  (niwa-resource-notes-test--workspace
-    (niwa-permission--add-session-rule session (list "Read" :path file :action 'deny))
-    (let ((text (plist-get (niwa-resource-notes-test--tool
-                           session 'read (list :file_path address)) :result)))
-      (should (string-search "Review this" text))
-      (should (string-search "Read permission denied" text))
-      (should-not (string-search "marked-code" text)))
-    (let ((result (niwa-resource-notes-test--tool
-                   session 'grep '(:path "notes://" :pattern "marked-code" :output_mode "content"))))
-      (should-not (string-search "marked-code" (plist-get result :result)))))
   :doc "missing or changed unopened sources do not return old anchor text as current code"
   (niwa-resource-notes-test--workspace
     (niwa-instruction-store-flush t)
@@ -165,20 +154,6 @@
             (should-not (string-search "(marked-code)" text)))
         (set-buffer-modified-p nil)
         (kill-buffer (current-buffer)))))
-  :doc "request and agent invocation Read denies also protect note source code"
-  (niwa-resource-notes-test--workspace
-    (dolist (bucket '(request invocation))
-      (let* ((rules (list (list "Read" :path file :action 'deny)))
-             (niwa--current-request
-              (and (eq bucket 'request)
-                   (niwa-request--create :skill-permission-rules rules)))
-             (niwa--agent-invocation
-              (and (eq bucket 'invocation)
-                   (niwa-agent-invocation--create :skill-permission-rules rules)))
-             (text (plist-get (niwa-resource-notes-test--tool
-                               session 'read (list :file_path address)) :result)))
-        (should (string-search "Read permission denied" text))
-        (should-not (string-search "(marked-code)" text)))))
   :doc "unreadable store errors name the logical address without private storage paths"
   (niwa-resource-notes-test--workspace
     (write-region "not an instruction store" nil

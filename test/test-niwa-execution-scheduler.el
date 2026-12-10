@@ -9,7 +9,6 @@
 (require 'cl-lib)
 (require 'niwa-execution)
 (require 'niwa-execution-scheduler)
-(require 'niwa-sandbox)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-durability)
 (require 'niwa-structs)
@@ -200,7 +199,6 @@
          (stop (file-name-concat root "stop"))
          (first-path (file-name-concat root "first"))
          (second-path (file-name-concat root "second"))
-         (niwa-sandbox-mode 'off)
          first second final record first-started second-started)
     (unwind-protect
         (progn
@@ -211,7 +209,7 @@
            (list "sh" "-c"
                  "touch \"$1\"; while [ ! -e \"$2\" ]; do sleep .01; done"
                  "scheduler-yield" first-path stop)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms nil)
           (setq first-started t)
@@ -227,7 +225,7 @@
            :session session :owner "agent--scheduler"
            :command (list "sh" "-c" "touch \"$1\""
                           "scheduler-second" second-path)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms nil)
           (setq second-started t)
@@ -299,7 +297,6 @@
          (release (file-name-concat root "release"))
          (one-path (file-name-concat root "one"))
          (two-path (file-name-concat root "two"))
-         (niwa-sandbox-mode 'off)
          one two one-started two-started)
     (unwind-protect
         (progn
@@ -313,7 +310,7 @@
                  (list "sh" "-c"
                        "touch \"$1\"; while [ ! -e \"$2\" ]; do sleep .01; done"
                        "scheduler-reader" path release)
-                 :workdir root :writable-roots (list root)
+                 :workdir root
                  :artifact-directory (file-name-concat root "artifacts")
                  :read-only-p t :yield-time-ms nil)))
             (start-reader one-path (lambda (value) (setq one value)))
@@ -338,9 +335,7 @@
          (release (file-name-concat root "release"))
          (first-path (file-name-concat root "first"))
          (queued-path (file-name-concat root "queued"))
-         (niwa-sandbox-mode 'off)
-         first queued
-         (preparations 0))
+         first queued)
     (unwind-protect
         (progn
           (niwa-execution-start-bash
@@ -350,28 +345,21 @@
            (list "sh" "-c"
                  "touch \"$1\"; while [ ! -e \"$2\" ]; do sleep .01; done"
                  "scheduler-blocker" first-path release)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms nil)
           (test-niwa-execution-scheduler--wait
            (lambda () (file-exists-p first-path)))
-          (let ((prepare (symbol-function 'niwa-sandbox-prepare)))
-            (cl-letf (((symbol-function 'niwa-sandbox-prepare)
-                       (lambda (&rest args)
-                         (cl-incf preparations)
-                         (apply prepare args))))
-              (niwa-execution-start-bash
-               (lambda (value) (setq queued value))
-               :session session :owner "main" :request request
-               :command (list "sh" "-c" "touch \"$1\""
-                              "scheduler-queued" queued-path)
-               :workdir root :writable-roots (list root)
-               :artifact-directory (file-name-concat root "artifacts")
-               :yield-time-ms nil)
-              (should (zerop preparations))
-              (niwa-request-drain-cancellers request)))
+          (niwa-execution-start-bash
+           (lambda (value) (setq queued value))
+           :session session :owner "main" :request request
+           :command (list "sh" "-c" "touch \"$1\""
+                          "scheduler-queued" queued-path)
+           :workdir root
+           :artifact-directory (file-name-concat root "artifacts")
+           :yield-time-ms nil)
+          (niwa-request-drain-cancellers request)
           (should queued)
-          (should (zerop preparations))
           (should (eq 'aborted
                       (plist-get (plist-get queued :facts) :termination)))
           (should-not (file-exists-p queued-path)))
@@ -389,7 +377,6 @@
          (release (file-name-concat root "release"))
          (first-path (file-name-concat root "first"))
          (second-path (file-name-concat root "second"))
-         (niwa-sandbox-mode 'off)
          first second)
     (unwind-protect
         (progn
@@ -400,7 +387,7 @@
            (list "sh" "-c"
                  "touch \"$1\"; while [ ! -e \"$2\" ]; do sleep .01; done"
                  "scheduler-session-one" first-path release)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts-one")
            :yield-time-ms nil)
           (test-niwa-execution-scheduler--wait
@@ -410,7 +397,7 @@
            :session session-two :owner "main"
            :command (list "sh" "-c" "touch \"$1\""
                           "scheduler-session-two" second-path)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts-two")
            :yield-time-ms nil)
           ;; The unreleased first process proves lane independence; callback

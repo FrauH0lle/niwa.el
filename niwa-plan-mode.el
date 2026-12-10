@@ -70,7 +70,6 @@
                   "niwa-plan-handoff" (selection))
 (declare-function niwa-plan-handoff-start "niwa-plan-handoff"
                   (session chat-buffer selection accepted))
-(defvar niwa-plan-handoff-implementation-modes)
 (autoload 'niwa-plan-handoff-assert-draft-ready "niwa-plan-handoff")
 (autoload 'niwa-plan-handoff-assert-worktree-ready "niwa-plan-handoff")
 (autoload 'niwa-plan-handoff-selection-valid-p "niwa-plan-handoff")
@@ -317,25 +316,19 @@ When DISCARD-SELECTION is non-nil, discard its approval selection too."
     (niwa-transcript-segments start end)
     "\n")))
 
-(defun niwa-plan-mode--default-selection (session)
-  "Return SESSION's initial selection using its implementation workload.
+(defun niwa-plan-mode--default-selection ()
+  "Return the initial selection using the session's implementation workload.
 Call in the owning chat buffer, where the session's preset policy lives."
   (let ((policy (niwa-model-resolve-workload 'plan-implementation)))
     (list :location 'here
           :context 'current
           :execution 'direct
-          :mode (or (niwa-session-permission-mode session) 'ask)
           :model-provider (niwa-model--provider-label policy)
           :reasoning-effort (plist-get policy :effort)
           :goal-token-budget
           (niwa-plan-mode--effective-goal-budget (current-buffer))
           :skills nil
           :instructions nil)))
-
-(defun niwa-plan-mode--next-mode (mode)
-  "Return the Plan implementation mode after MODE."
-  (or (cadr (memq mode niwa-plan-handoff-implementation-modes))
-      (car niwa-plan-handoff-implementation-modes)))
 
 (defun niwa-plan-mode--next-execution (execution)
   "Return the Plan execution choice after EXECUTION."
@@ -646,8 +639,7 @@ Unlike the compact native card this discloses all implementation instructions."
           (if-let* ((budget (plist-get selection :goal-token-budget)))
               (format "%d tokens" budget) "Unlimited")
         "Goal execution only"))
-     (format "- **Mode:** %s\n- **Model:** %s · effort %s\n- **Skills:** %s\n"
-             (capitalize (symbol-name (plist-get selection :mode)))
+     (format "- **Model:** %s · effort %s\n- **Skills:** %s\n"
              (plist-get selection :model-provider)
              (or (plist-get selection :reasoning-effort) "default")
              (niwa-plan-mode--skills-label selection))
@@ -694,12 +686,6 @@ Unlike the compact native card this discloses all implementation instructions."
              (unless (niwa-model-resolve-provider provider t)
                (user-error "Select a registered model before implementing"))
              (settle (list :accept t :selection accepted))))
-         (cycle-mode ()
-           (interactive)
-           (plist-put selection :mode
-                      (niwa-plan-mode--next-mode
-                       (plist-get selection :mode)))
-           (niwa-plan-mode--selection-changed entry))
          (cycle-context ()
            (interactive)
            (plist-put selection :context
@@ -821,13 +807,6 @@ Unlike the compact native card this discloses all implementation instructions."
                                   'font-lock-face 'shadow)))
                    (list
                     (concat
-                     (niwa--prompt-key "m")
-                     "  Mode        "
-                     (propertize
-                      (capitalize
-                       (symbol-name (plist-get selection :mode)))
-                      'font-lock-face 'bold))
-                    (concat
                      (niwa--prompt-key "M")
                      "  Model       "
                      (propertize
@@ -891,9 +870,6 @@ Unlike the compact native card this discloses all implementation instructions."
             (define-key keymap (kbd "RET") #'accept)
             (define-key keymap (kbd "<return>") #'accept)
             (define-key keymap (kbd "C-c C-c") #'accept)
-            (define-key keymap (kbd "TAB") #'cycle-mode)
-            (define-key keymap (kbd "<tab>") #'cycle-mode)
-            (define-key keymap (kbd "m") #'cycle-mode)
             (define-key keymap (kbd "M") #'open-model)
             (define-key keymap (kbd "s") #'toggle-skill)
             (define-key keymap (kbd "i") #'edit-instructions)
@@ -966,7 +942,7 @@ Warn when a standalone delimiter is present but no nonblank plan is recognized."
             (unless (equal proposal-id (plist-get metadata :proposal-id))
               (let ((selection
                      (or (plist-get metadata :selection)
-                         (niwa-plan-mode--default-selection session))))
+                         (niwa-plan-mode--default-selection))))
                 (niwa-plan-write-current plan session (current-buffer))
                 (niwa-plan--metadata-put session :status 'proposed)
                 (niwa-plan--metadata-put session :proposal-id proposal-id)

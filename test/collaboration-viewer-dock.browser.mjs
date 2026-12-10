@@ -75,12 +75,12 @@ async function room(browser, viewport, length = 64) {
       send({t: 'welcome', proto: 5, readOnly: !frame.writeToken, workspace: 'ws', project: 'general', nonce,
         recordCount: records.length, commands: [{name: 'tdd', kind: 'skill'}, {name: 'compact', kind: 'command'}]});
       send({t: 'snapshot-chunk', records, final: true, nonce});
-      send({t: 'status', name: 'Feature work', busy: false, mode: 'edits', model: 'opus', turnCount: 6, nonce});
+      send({t: 'status', name: 'Feature work', busy: false, model: 'opus', turnCount: 6, nonce});
       if (frame.ownerToken) send({t: 'recovery', models: ['opus'], model: 'opus', presets: [], providers: [], nonce});
     });
   });
   await page.goto(`http://127.0.0.1:${viewer.address().port}/#${ROOM}.${Buffer.from(secret.slice(0, length)).toString('base64url')}`);
-  await page.locator('#status-session').getByText('opus · edits').waitFor();
+  await page.locator('#status-session').getByText('opus', {exact: true}).waitFor();
   return page;
 }
 const sent = (page, type) => page.received.filter(frame => frame.t === type);
@@ -101,7 +101,7 @@ test('a phone dock keeps one height while work starts, queues and ends', async (
     const idle = await dock(page);
     assert.ok(idle.height <= 116, `idle dock is ${idle.height}px`);
     assert.equal(await page.locator('#status-activity').textContent(), 'Settings›');
-    await page.push({t: 'status', name: 'Feature work', busy: true, mode: 'edits', model: 'opus', turnCount: 6});
+    await page.push({t: 'status', name: 'Feature work', busy: true, model: 'opus', turnCount: 6});
     await page.locator('#status-session .status-spin').waitFor();
     assert.equal(await page.locator('#stop-button').isVisible(), true);
     for (const frame of [work, goal, wakeUps, queue]) await page.push(frame);

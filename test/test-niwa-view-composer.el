@@ -45,7 +45,7 @@
 (require 'niwa-session-persistence)
 (require 'niwa-tool-ui)
 (require 'niwa-tools)
-(require 'niwa-permission-queue)
+
 (require 'niwa-pending-inputs)
 (require 'niwa-persistence)
 (require 'niwa-review)
@@ -543,70 +543,14 @@ Pass VIEW explicitly to composer bounds used inside BODY."
 ;;; Composer editing
 
 (niwa-deftest niwa-view--input-prompt-string
-  (:doc "separates the prompt from the rail's permission badge")
-  ,test
-  (test)
-
-  :doc "ask mode shows its badge like every other mode"
-  (let ((prompt (niwa-view--input-prompt-string))
-        (badge (niwa-view--composer-mode-badge 'ask)))
-    (should (string= "> " prompt))
-    (should (string= "[ask]" badge))
-    (should (eq 'niwa-view-permission-mode-ask
-                (get-text-property 2 'font-lock-face badge))))
-
-  :doc "edits mode renders its canonical name"
-  (let ((prompt (niwa-view--input-prompt-string))
-        (badge (niwa-view--composer-mode-badge 'edits)))
-    (should (string= "> " prompt))
-    (should (string= "[edits]" badge))
-    (should (eq 'niwa-view-permission-mode-edits
-                (get-text-property 2 'font-lock-face badge))))
-
-  :doc "full-auto mode renders its canonical name"
-  (let ((prompt (niwa-view--input-prompt-string))
-        (badge (niwa-view--composer-mode-badge 'full-auto)))
-    (should (string= "> " prompt))
-    (should (string= "[full-auto]" badge))
-    (should (eq 'niwa-view-permission-mode-full-auto
-                (get-text-property 2 'font-lock-face badge))))
-
-  :doc "Plan shows the retained permission mode"
-  (let ((niwa--session
-         (niwa-session--create :authority-mode 'portable :name "main" :plan-mode t)))
-    (should (string= "[Plan · full-auto]"
-                     (niwa-view--composer-mode-badge 'full-auto)))
-    (should (string= "> "
-                     (niwa-view--input-prompt-string)))))
-
-(niwa-deftest niwa-view--next-permission-mode
-  (:doc "cycles permission modes in view order")
-  ,test
-  (test)
-
-  :doc "ask mode moves to edits"
-  (should (eq 'edits
-              (niwa-view--next-permission-mode 'ask)))
-
-  :doc "edits mode moves to full-auto"
-  (should (eq 'full-auto
-              (niwa-view--next-permission-mode 'edits)))
-
-  :doc "full-auto mode wraps to ask"
-  (should (eq 'ask
-              (niwa-view--next-permission-mode 'full-auto)))
-
-  :doc "unknown workflow states start at edits"
-  (should (eq 'edits
-              (niwa-view--next-permission-mode 'plan)))
-
-  :doc "nil mode starts at edits"
-  (should (eq 'edits
-              (niwa-view--next-permission-mode nil)))
-
-  :doc "unknown mode starts at edits"
-  (should (eq 'edits
-              (niwa-view--next-permission-mode 'bogus))))
+  (:doc "only Plan and queued-input editing have badges")
+  (with-temp-buffer
+    (should (string= "> " (niwa-view--input-prompt-string)))
+    (should (string= "" (niwa-view--composer-mode-badge)))
+    (setq-local niwa--session (niwa-session--create :plan-mode t))
+    (should (string= "[Plan]" (niwa-view--composer-mode-badge)))
+    (setq-local niwa-view--pending-input-edit '(:label "#2"))
+    (should (string= "[Editing #2]" (niwa-view--composer-mode-badge)))))
 
 (niwa-deftest niwa-view--plan-mode-p
   (:doc "reads Plan state from the current view session")
@@ -693,123 +637,14 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                   (niwa-view--occupied-root-workflow-error nil)
                   :type 'user-error)))))
 
-(niwa-deftest niwa-view-cycle-permission-mode
-  (:quiet t :doc "cycles the current session mode and refreshes the prompt")
-  ,test
-  (test)
-
-  :doc "cycles session mode and refreshes prompt"
-  (let ((saved (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (niwa-view-test--with-buffers
-          (let ((session (niwa-session--create
-                          :authority-mode 'portable
-                          :name "main"
-                          :permission-mode 'ask)))
-            (with-current-buffer data-buf
-              (setq-local niwa--session session)
-              (setq-local niwa--view-buffer view-buf)
-              (setq-local niwa-permission-mode 'ask))
-            (with-current-buffer view-buf
-              (setq-local niwa--session session)
-              (setq-local niwa-permission-mode 'ask)
-              (niwa-view-composer-insert "> first\nsecond"
-                                             (niwa-view-composer-draft-start))
-              (should (eq 'edits
-                          (niwa-view-cycle-permission-mode)))
-              (should (eq 'edits
-                          (niwa-session-permission-mode session)))
-              (should (eq 'edits
-                          (buffer-local-value
-                           'niwa-permission-mode data-buf)))
-              (should (eq 'edits niwa-permission-mode))
-              (should (eq saved
-                          (default-toplevel-value 'niwa-permission-mode)))
-              (should (string-prefix-p "[edits]" (niwa-view-test--rail-text)))
-              (should (equal "> first\nsecond"
-                             (niwa-view-composer-draft-text nil t))))
-            (with-current-buffer view-buf
-              (should (eq 'full-auto
-                          (niwa-view-cycle-permission-mode)))
-              (should (memq 'mode-constraints
-                            (mapcar #'niwa-reminder-type
-                                    (niwa-session-reminders session))))
-              (should (eq 'ask
-                          (niwa-view-cycle-permission-mode)))
-              (let ((types (mapcar #'niwa-reminder-type
-                                   (niwa-session-reminders session))))
-                (should (equal '(mode-constraints) types)))
-              (should (eq 'ask
-                          (niwa-session-permission-mode session)))
-              (should (equal "> first\nsecond"
-                             (niwa-view-composer-draft-text nil t))))))
-      (set-default-toplevel-value 'niwa-permission-mode saved)))
-
-  :doc "cycles only baseline during implementation and preserves multiline draft"
-  (niwa-view-test--with-buffers
-    (let* ((session (niwa-session--create
-                     :authority-mode 'portable :permission-mode 'ask))
-           (request (niwa-request--create
-                     :session session :permission-mode-override 'full-auto)))
-      (with-current-buffer data-buf
-        (setq-local niwa--session session niwa--view-buffer view-buf
-                    niwa--current-request request))
-      (with-current-buffer view-buf
-        (setq-local niwa--session session)
-        (niwa-view-composer-insert "> first editable\nsecond line"
-                                       (niwa-view-composer-draft-start))
-        (should (eq 'edits (niwa-view-cycle-permission-mode)))
-        (should (eq 'edits (niwa-session-permission-mode session)))
-        (should (eq 'full-auto (niwa-view--effective-permission-mode)))
-        (niwa-view-refresh-associated-input-prompt)
-        (should (equal "> first editable\nsecond line" (niwa-view-composer-draft-text nil t))))))
-
-  :doc "keeps Plan active while cycling the permission mode"
-  (niwa-view-test--with-buffers
-    (let ((session (niwa-session--create
-                    :authority-mode 'portable :name "main"
-                    :permission-mode 'ask :plan-mode t)))
-      (with-current-buffer data-buf
-        (setq-local niwa--session session niwa--view-buffer view-buf))
-      (with-current-buffer view-buf
-        (setq-local niwa--session session)
-        (should (eq 'edits (niwa-view-cycle-permission-mode)))
-        (should (niwa-session-plan-mode session))
-        (should (eq 'edits (niwa-session-permission-mode session)))
-        (should (string-prefix-p "[Plan · edits]" (niwa-view-test--rail-text))))))
-
-  :doc "keeps the committed mode when an incomplete view cannot repaint"
-  (let ((data-buffer (generate-new-buffer " *mev-cycle-data*"))
-        (view-buffer (generate-new-buffer " *mev-cycle-view*")))
-    (unwind-protect
-        (let ((session (niwa-session--create
-                        :name "main" :permission-mode 'ask)))
-          (with-current-buffer data-buffer
-            (setq-local niwa--session session
-                        niwa--view-buffer view-buffer
-                        niwa-permission-mode 'ask))
-          (with-current-buffer view-buffer
-            (setq-local niwa--data-buffer data-buffer)
-            (insert "> quoted\nsecond line")
-            (cl-letf (((symbol-function 'niwa-view-refresh-input-prompt)
-                       (lambda () (error "Injected repaint failure"))))
-              (should (eq 'edits (niwa-view-cycle-permission-mode))))
-            (should (equal "> quoted\nsecond line" (buffer-string))))
-          (should (eq 'edits (niwa-session-permission-mode session))))
-      (when (buffer-live-p view-buffer)
-        (kill-buffer view-buffer))
-      (when (buffer-live-p data-buffer)
-        (kill-buffer data-buffer)))))
-
 (niwa-deftest niwa-view-toggle-plan-mode
-  (:quiet t :doc "toggles Plan independently while retaining permission mode and draft")
+  (:quiet t :doc "toggles Plan without changing the draft")
   (niwa-view-composer-test--without-admission ,test)
   (test)
   (niwa-view-test--with-buffers
     (let ((session (niwa-session--create
                     :authority-mode 'portable
-                    :name "main"
-                    :permission-mode 'full-auto)))
+                    :name "main")))
       (with-current-buffer data-buf
         (setq-local niwa--session session)
         (setq-local niwa--view-buffer view-buf))
@@ -819,15 +654,11 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                                        (niwa-view-composer-draft-start))
         (should (niwa-view-toggle-plan-mode))
         (should (niwa-session-plan-mode session))
-        (should (eq 'full-auto
-                    (niwa-session-permission-mode session)))
-        (should (string-prefix-p "[Plan · full-auto]" (niwa-view-test--rail-text)))
+        (should (string-prefix-p "[Plan]" (niwa-view-test--rail-text)))
         (should (equal "> first\nsecond"
                        (niwa-view-composer-draft-text nil t)))
         (should-not (niwa-view-toggle-plan-mode))
         (should-not (niwa-session-plan-mode session))
-        (should (eq 'full-auto
-                    (niwa-session-permission-mode session)))
         (should (equal "> first\nsecond"
                        (niwa-view-composer-draft-text nil t)))))))
 
@@ -837,8 +668,6 @@ Pass VIEW explicitly to composer bounds used inside BODY."
   (test)
   (let ((bindings
          '(("C-<tab>" . niwa-view-toggle-plan-mode)
-           ("<backtab>" . niwa-view-cycle-permission-mode)
-           ("S-TAB" . niwa-view-cycle-permission-mode)
            ("C-c RET" . niwa-view-send)
            ("C-c TAB" . niwa-view-send-follow-up)
            ("C-c C-k" . niwa-view-cancel-composer-state)
@@ -1551,25 +1380,22 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                 (should-not (get-char-property position 'line-prefix))
                 (setq position (next-char-property-change position)))))))))
 
-  :doc "the indent stays two columns when the prompt is rebuilt for a mode"
+  :doc "the indent stays two columns when the prompt is rebuilt"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view-composer-insert "draft\nmore"
                                      (niwa-view-composer-draft-start))
-      (dolist (case '((full-auto . "> ") (ask . "> ")))
-        (setq-local niwa-permission-mode (car case))
-        (niwa-view-refresh-input-prompt)
-        (niwa-view-composer-test--in-composer view-buf
-          (let ((second-line (save-excursion
-                               (goto-char (niwa-view-composer-draft-start view-buf))
-                               (forward-line 1)
-                               (point))))
-            (should (equal (make-string (length (cdr case)) ?\s)
-                           (get-char-property second-line 'line-prefix)))
-            (should (equal "draft\nmore"
-                           (niwa-view-composer-draft-text view-buf t))))))))
+      (niwa-view-refresh-input-prompt)
+      (niwa-view-composer-test--in-composer view-buf
+        (let ((second-line (save-excursion
+                             (goto-char (niwa-view-composer-draft-start view-buf))
+                             (forward-line 1)
+                             (point))))
+          (should (equal "  " (get-char-property second-line 'line-prefix)))
+          (should (equal "draft\nmore"
+                         (niwa-view-composer-draft-text view-buf t)))))))
 
-  :doc "mode redraws keep indentation, draft, point and selection"
+  :doc "Plan and pending-edit redraws keep indentation, draft, point and selection"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (setq-local niwa--session (niwa-session--create :name "main"))
@@ -1579,9 +1405,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
         (goto-char (+ (niwa-view-composer-draft-start view-buf) 3))
         (set-mark (+ (niwa-view-composer-draft-start view-buf) 10))
         (setq mark-active t))
-      (dolist (state '(ask edits full-auto plan editing ask))
-        (setq-local niwa-permission-mode
-                    (if (memq state '(ask edits full-auto)) state 'ask))
+      (dolist (state '(chat plan editing chat))
         (setf (niwa-session-plan-mode niwa--session) (eq state 'plan))
         (setq niwa-view--pending-input-edit
               (and (eq state 'editing) '(:label "queued input")))
@@ -1648,20 +1472,14 @@ Pass VIEW explicitly to composer bounds used inside BODY."
   ,test
   (test)
 
-  :doc "setup renders the ask mode prompt"
-  (let ((niwa-permission-mode 'ask))
-    (niwa-view-test--with-buffers
-      (with-current-buffer view-buf
-        (should (string-prefix-p "[ask]" (niwa-view-test--rail-text))))))
-
-  :doc "refresh preserves input text and updates the mode"
+  :doc "refresh preserves input text and shows Plan"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view-composer-insert "draft"
                                      (niwa-view-composer-draft-start))
-      (setq-local niwa-permission-mode 'full-auto)
+      (setq-local niwa--session (niwa-session--create :plan-mode t))
       (niwa-view-refresh-input-prompt)
-      (should (string-prefix-p "[full-auto]" (niwa-view-test--rail-text)))
+      (should (string-prefix-p "[Plan]" (niwa-view-test--rail-text)))
       (should (string= "draft" (niwa-view-composer-draft-text nil t)))))
 
   :doc "refresh preserves a multiline draft starting with a literal >"
@@ -1669,9 +1487,9 @@ Pass VIEW explicitly to composer bounds used inside BODY."
     (with-current-buffer view-buf
       (niwa-view-composer-insert "> quoted\nsecond line"
                                      (niwa-view-composer-draft-start))
-      (setq-local niwa-permission-mode 'full-auto)
+      (setq-local niwa--session (niwa-session--create :plan-mode t))
       (niwa-view-refresh-input-prompt)
-      (should (string-prefix-p "[full-auto]" (niwa-view-test--rail-text)))
+      (should (string-prefix-p "[Plan]" (niwa-view-test--rail-text)))
       (should (string= "> quoted\nsecond line" (niwa-view-composer-draft-text nil t)))
       (should-not (get-text-property (niwa-view-composer-draft-start)
                                      'niwa-view-prompt
@@ -2466,7 +2284,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                               start 'niwa-mention-binding))))))
       (delete-directory root t)))
 
-  :doc "view completes Goal commands and permission-mode arguments"
+  :doc "view completes Goal commands"
   (let* ((root (make-temp-file "niwa-view-mode-capf-" t))
          (ws (niwa-workspace--create
               :type 'file :id root :root root :name "view-mode-capf"
@@ -2485,15 +2303,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
               (should capf)
               (should (equal '("goal")
                              (niwa-view-test--capf-candidates
-                              capf "go"))))
-            (niwa-view-composer-replace "")
-            (niwa-view-composer-insert "/mode fu"
-                                           (niwa-view-composer-draft-start))
-            (let ((capf (niwa-view-slash-capf)))
-              (should capf)
-              (should (equal '("full-auto")
-                             (niwa-view-test--capf-candidates
-                              capf "fu"))))))
+                              capf "go"))))))
       (delete-directory root t)))
 
   :doc "view review command completes target arguments"
@@ -5763,7 +5573,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
       (delete-directory root t)))
 
   :doc "queued follow-up stays visible across incremental in-flight rendering"
-  (let ((niwa-permission-mode 'ask))
+  (let ()
     (niwa-view-test--with-buffers
     (let* ((ws (niwa-workspace--create
                 :type 'file :id "vq-incremental"
@@ -5774,7 +5584,6 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                              :order nil :total-bytes 0)))
            (session (niwa-session-create "main" ws))
            data-turn-start)
-      (setf (niwa-session-permission-mode session) 'ask)
       (with-current-buffer data-buf
         (setq-local niwa--session session)
         (setq-local niwa--current-request
@@ -5811,7 +5620,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
           (should (< partial queued)))))))
 
   :doc "queued follow-up stays visible across in-flight full rerender"
-  (let ((niwa-permission-mode 'ask))
+  (let ()
     (niwa-view-test--with-buffers
     (let* ((ws (niwa-workspace--create
                 :type 'file :id "vq-full-rerender"
@@ -5821,7 +5630,6 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                              :table (make-hash-table :test #'equal)
                              :order nil :total-bytes 0)))
            (session (niwa-session-create "main" ws)))
-      (setf (niwa-session-permission-mode session) 'ask)
       (with-current-buffer data-buf
         (setq-local niwa--session session)
         (setq-local niwa--current-request

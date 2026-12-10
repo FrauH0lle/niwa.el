@@ -585,8 +585,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
               (with-temp-buffer
                 (setq-local niwa--session
                             (niwa-session--create
-                             :name "peers" :permission-mode 'ask
-                             :permission-rules '(("WebFetch" :action allow))))
+                             :name "peers"))
                 ;; The url-retrieve callback must never block on DNS.
                 (cl-letf (((symbol-function 'network-lookup-address-info)
                            (lambda (&rest args)
@@ -608,30 +607,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
         (should (equal (if (eq expected 'followed) 2 1)
                        (length a-requests))))))
 
-  :doc "a same-origin redirect to a host denied in flight reaches nothing"
-  (let ((niwa-permission-rules nil) (niwa-hook-rules nil)
-        (niwa-permission-log-enabled nil)
-        (session (niwa-session--create
-                  :name "in-flight" :permission-mode 'ask
-                  :permission-rules '(("WebFetch" :action allow))))
-        requests)
-    (niwa-test-http
-     (lambda (request)
-       (push request requests)
-       ;; The policy changes while the first response is in flight.
-       (setf (niwa-session-permission-rules session)
-             '(("WebFetch" :domain "127.0.0.1" :action deny)))
-       '("302 Found" "Location: /final\r\n" ""))
-     (lambda (base)
-       (with-temp-buffer
-         (setq-local niwa--session session)
-         (let ((result (test-niwa-tool-web--call
-                        "WebFetch" (list :url (concat base "/start")))))
-           (accept-process-output nil 0.2)
-           (should (eq 'error (plist-get result :handler-status)))
-           (should (string-search "denied by permission rules"
-                                  (plist-get result :result)))
-           (should (equal 1 (length requests)))))))))
+)
 
 (niwa-deftest niwa-tool-web--same-origin-p ()
   ,test
@@ -677,40 +653,13 @@ the requested timeout budget but remove the race with connection/redirect I/O."
   (:before-each (niwa-tool-web--register))
   ,test
   (test)
-  :doc "blocks a denied target and hands back every other one"
-  (let ((niwa-permission-rules nil)
-        (niwa-protected-paths nil)
-        (niwa-hook-rules nil)
-        (niwa-permission-log-enabled nil))
-    (with-temp-buffer
-      (setq-local niwa--session
-                  (niwa-session--create
-                   :name "redirect" :permission-mode 'ask
-                   :permission-rules '(("WebFetch" :domain "denied.org" :action deny)
-                                       ("WebFetch" :domain "asked.org" :action ask)
-                                       ("WebFetch" :action allow))))
-      (let ((buffer (current-buffer)))
-        (with-temp-buffer
-          (dolist (target '("https://b.org/" "http://127.0.0.1:8080/"
-                            "http://2130706433/" "https://asked.org/x"))
-            (should (equal (list target 'result)
-                           (list target (car (niwa-tool-web--redirect-decision
-                                              buffer "https://a.org/" target))))))
-          (should (equal '(error . "Redirect from a.org to https://denied.org/x blocked: the target host is denied by permission rules")
-                         (niwa-tool-web--redirect-decision
-                          buffer "https://a.org/" "https://denied.org/x")))
-          (should (eq 'follow (niwa-tool-web--redirect-decision
-                               buffer "https://a.org/" "https://a.org/y")))
-          (should (eq 'error (car (niwa-tool-web--redirect-decision
-                                   buffer "https://denied.org/" "https://denied.org/y"))))
-          (should (equal '(result . "REDIRECT: a.org redirects to https://asked.org/x.  Redirects to another host or port are not followed; call WebFetch with url=\"https://asked.org/x\" to continue.")
-                         (niwa-tool-web--redirect-decision
-                          buffer "https://a.org/" "https://asked.org/x")))))))
-
-  :doc "hands back without a session"
-  (with-temp-buffer
+  :doc "follows only same-origin redirects"
+  (should (eq 'follow (niwa-tool-web--redirect-decision
+                       "https://a.org/" "https://a.org/y")))
+  (dolist (target '("https://b.org/" "https://a.org:8080/"
+                    "http://a.org/" "http://127.0.0.1:8080/"))
     (should (eq 'result (car (niwa-tool-web--redirect-decision
-                              (current-buffer) "https://a.org/" "https://b.org/"))))))
+                              "https://a.org/" target))))))
 
 (defun test-niwa-tool-web--ddg-result (url title snippet &optional class)
   "Return a DuckDuckGo HTML result block for URL with TITLE and SNIPPET.

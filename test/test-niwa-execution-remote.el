@@ -20,10 +20,8 @@
 (require 'niwa-file-state)
 (require 'niwa-hooks)
 (require 'niwa-overlays)
-(require 'niwa-permissions)
-(require 'niwa-permissions-list)
+
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-skills-core)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
@@ -220,7 +218,7 @@ Optional OWNER-CONTEXT identifies the retained agent invocation."
      :command
      (list "bash" "-c" "printf '%s-ready\\n' \"$1\"; sleep 30"
            "niwa-acceptance-reader" label)
-     :workdir root :writable-roots (list root)
+     :workdir root
      :read-only-p t :yield-time-ms 100
      :tool-args (list :command (format "acceptance reader %s" label)))
     (test-niwa-execution-remote--wait
@@ -262,7 +260,7 @@ before returning."
                  (plist-get
                   (niwa-execution-target-probe
                    (niwa-session-execution-target niwa--session)
-                   nil 'off)
+                   nil)
                   :status))))
           t)
       (when (buffer-live-p chat-buffer)
@@ -375,7 +373,6 @@ Only the provider start is substituted; tool admission, retained conversation,
 target filesystem, Bash and Eval use their production paths in BUFFER."
   (let* ((child (file-name-as-directory (file-name-concat root "agent-cwd")))
          (file (file-name-concat child "cwd-marker.txt"))
-         (grants (copy-tree (niwa-session-resource-grants session)))
          invocation)
     (make-directory child)
     (write-region "root-marker\n" nil
@@ -442,23 +439,6 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                         result))
                     (should (string-search "child-marker" result))
                     (should-not (string-search "root-marker" result)))))
-              ;; Directory selection does not rewrite any resource authority.
-              (should (equal grants (niwa-session-resource-grants session)))
-              (should (equal roots (niwa--all-allowed-roots buffer)))
-              (with-current-buffer agent-buffer
-                (let ((context (niwa-tool-exec-permission-current-context
-                                "Bash" nil session)))
-                  (setq context (plist-put context :mode 'ask)
-                        context (plist-put context :allowed-roots (list root)))
-                  (should
-                   (equal (list (niwa-execution-target-native-path
-                                 (niwa-session-execution-target session)
-                                 (file-name-concat
-                                  (file-name-directory (directory-file-name root))
-                                  "outside-cwd-authority")))
-                          (niwa-bash-policy-missing-resource-paths
-                           "cat ../../outside-cwd-authority" context
-                           '(:level use-default))))))
               (should (equal root (niwa-session-working-directory session)))
               (should-not (file-exists-p (file-name-concat root "cwd-patch.txt")))
               (should (string-search
@@ -673,8 +653,6 @@ connection charges for, so the program path is proved here too."
             (setq-local niwa--session session niwa--workspace workspace
                         default-directory root))
           (niwa-session-set-root-buffer session buffer)
-          (setf (niwa-session-permission-mode session) 'full-auto
-                (niwa-session-sandbox-mode session) 'off)
           (test-niwa-execution-remote--exercise-agent-directory
            session root buffer))
       (niwa-execution-teardown-session session)
@@ -689,16 +667,14 @@ connection charges for, so the program path is proved here too."
   :doc "dispatches in a TRAMP workspace and hides launcher control output"
   (let* ((root (make-temp-file "niwa-remote-execution-" t))
          (remote-root
-          (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off))
+          (format "/niwamock:%s:%s/" (system-name) root)))
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
                                               (let ((result
                                                      (niwa-execution-run-one-shot
                                                       :name "niwa-test-remote-dispatch"
                                                       :command '("sh" "-c" "printf '%s' \"$PWD\"")
-                                                      :workdir remote-root
-                                                      :writable-roots (list remote-root))))
+                                                      :workdir remote-root)))
                                                 (should-not (plist-get result :error))
                                                 (should (= 0 (plist-get result :exit-code)))
                                                 (should-not (plist-get result :termination))
@@ -708,8 +684,7 @@ connection charges for, so the program path is proved here too."
   :doc "preserves target environment without forwarding client variables"
   (let* ((root (make-temp-file "niwa-remote-environment-" t))
          (remote-root
-          (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off))
+          (format "/niwamock:%s:%s/" (system-name) root)))
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
                                               ;; Establish the target shell before adding the client-only value.
@@ -723,8 +698,7 @@ connection charges for, so the program path is proved here too."
                                                         :command
                                                         '("sh" "-c"
                                                           "test -n \"$PATH\" && test \"$NIWA_EXECUTION\" = 1 && test -z \"${NIWA_CLIENT_SECRET+x}\"")
-                                                        :workdir remote-root
-                                                        :writable-roots (list remote-root))))
+                                                        :workdir remote-root)))
                                                   (should-not (plist-get result :error))
                                                   (should (= 0 (plist-get result :exit-code))))))
       (delete-directory root t)))
@@ -733,8 +707,7 @@ connection charges for, so the program path is proved here too."
          (file (expand-file-name "input.txt" root))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (remote-file (concat remote-root "input.txt"))
-         (niwa-sandbox-mode 'off))
+         (remote-file (concat remote-root "input.txt")))
     (unwind-protect
         (progn
           (write-region "input" nil file nil 'silent)
@@ -746,8 +719,7 @@ connection charges for, so the program path is proved here too."
                                                         (list "sh" "-c"
                                                               "test -f \"$1\" && printf localized"
                                                               "sh" remote-file)
-                                                        :workdir remote-root
-                                                        :writable-roots (list remote-root))))
+                                                        :workdir remote-root)))
                                                   (should-not (plist-get result :error))
                                                   (should (= 0 (plist-get result :exit-code)))
                                                   (should (equal "localized" (plist-get result :output))))))
@@ -759,7 +731,6 @@ connection charges for, so the program path is proved here too."
           (format "/niwamock:%s:%s/" (system-name) root))
          (original-signal-process (symbol-function 'signal-process))
          (niwa-execution-process--child-kill-delay 0.05)
-         (niwa-sandbox-mode 'off)
          calls child-pid)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -777,7 +748,6 @@ connection charges for, so the program path is proved here too."
                                                            '("sh" "-c"
                                                              "trap '' TERM; sleep 30 & child=$!; printf '%s' \"$child\" > child.pid; wait")
                                                            :workdir remote-root
-                                                           :writable-roots (list remote-root)
                                                            :timeout 0.1)))))
                                                   (should (plist-get result :timed-out-p))
                                                   (should (eq 'timed-out (plist-get result :termination)))
@@ -806,7 +776,6 @@ connection charges for, so the program path is proved here too."
           (format "/niwamock:%s:%s/" (system-name) root))
          (original-signal-process (symbol-function 'signal-process))
          (niwa-execution-process--child-kill-delay 0.02)
-         (niwa-sandbox-mode 'off)
          group-id session)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -829,7 +798,6 @@ connection charges for, so the program path is proved here too."
                                                            '("sh" "-c"
                                                              "ps -o pgid= -p $$ | tr -d ' ' > group.pid; trap '' TERM; sleep 30 & wait")
                                                            :workdir remote-root
-                                                           :writable-roots (list remote-root)
                                                            :timeout 0.05
                                                            :session session)))))
                                                   (setq group-id
@@ -842,102 +810,7 @@ connection charges for, so the program path is proved here too."
                                                 (ignore-errors
                                                   (funcall original-signal-process (- group-id) 'KILL)))
                                               (delete-directory root t)))
-    :doc "runs the Bubblewrap and FD grant wrappers in the target path domain"
-    (let* ((root (make-temp-file "niwa-remote-bwrap-" t))
-           (external-root (make-temp-file "niwa-remote-grant-" t))
-           (client-only (make-temp-file "niwa-client-protected-" t))
-           (external-target (expand-file-name "secret.txt" external-root))
-           (external (expand-file-name "secret-link" external-root))
-           (bin (expand-file-name "bin" root))
-           (bwrap (expand-file-name "bwrap" bin))
-           (args-file (expand-file-name "bwrap.args" root))
-           (target-protected-name
-            (make-temp-name ".niwa-test-credentials-"))
-           (remote-root
-            (format "/niwamock:%s:%s/" (system-name) root))
-           (remote-external-root
-            (format "/niwamock:%s:%s/" (system-name) external-root))
-           (remote-external
-            (format "/niwamock:%s:%s" (system-name) external))
-           (tramp-remote-path (cons bin tramp-remote-path))
-           (niwa-protected-paths
-            `((,(concat client-only "/**") . inaccessible)
-              (,(concat "~/" target-protected-name "/**") . inaccessible)
-              (,(concat remote-external-root "**") . inaccessible)))
-           (niwa-sandbox--probe-cache nil)
-           (niwa-sandbox-mode 'required))
-      (unwind-protect
-          (progn
-            (make-directory bin t)
-            (write-region "secret" nil external-target nil 'silent)
-            (make-symbolic-link external-target external)
-            (with-temp-file bwrap
-              (insert "#!/bin/sh\n"
-                      "printf '%s\\n' \"$@\" > "
-                      (shell-quote-argument args-file)
-                      "\n"
-                      "while [ \"$#\" -gt 0 ]; do\n"
-                      "  if [ \"$1\" = -- ]; then shift; exec \"$@\"; fi\n"
-                      "  shift\n"
-                      "done\n"
-                      "exit 2\n"))
-            (set-file-modes bwrap #o700)
-            (niwa-test--with-local-shell-tramp nil
-                                                  ;; This case extends `tramp-remote-path' so the target finds its
-                                                  ;; stand-in Bubblewrap.  A connection opened by an earlier test
-                                                  ;; already cached the old path, so drop it before probing.
-                                                  (tramp-cleanup-connection
-                                                   (tramp-dissect-file-name remote-root) nil t)
-                                                  (let* ((target-home
-                                                          (file-truename (concat (file-remote-p remote-root) "~/")))
-                                                         (target-protected
-                                                          (file-name-concat target-home target-protected-name)))
-                                                    (unwind-protect
-                                                        (progn
-                                                          (make-directory target-protected t)
-                                                          (let ((result
-                                                                 (niwa-execution-run-one-shot
-                                                                  :name "niwa-test-remote-bwrap"
-                                                                  :command
-                                                                  (list "sh" "-c" "cat \"$1\""
-                                                                        "sh" remote-external)
-                                                                  :workdir remote-root
-                                                                  :writable-roots (list remote-root)
-                                                                  :additional-permissions
-                                                                  (list :file-system
-                                                                        (list (list :path remote-external
-                                                                                    :access 'read))))))
-                                                            (should-not (plist-get result :error))
-                                                            (should (= 0 (plist-get result :exit-code)))
-                                                            (should (equal "secret" (plist-get result :output)))
-                                                            (should (eq 'bubblewrap
-                                                                        (plist-get
-                                                                         (plist-get result :sandbox-facts)
-                                                                         :sandbox)))
-                                                            (let ((arguments
-                                                                   (with-temp-buffer
-                                                                     (insert-file-contents args-file)
-                                                                     (buffer-string))))
-                                                              (should-not
-                                                               (string-match-p "niwamock" arguments))
-                                                              (should-not
-                                                               (string-match-p
-                                                                (regexp-quote client-only) arguments))
-                                                              (should
-                                                               (string-match-p
-                                                                (regexp-quote
-                                                                 (file-local-name target-protected))
-                                                                arguments))
-                                                              (should (string-match-p
-                                                                       (regexp-quote external) arguments))
-                                                              (should (string-match-p
-                                                                       (regexp-quote external-target)
-                                                                       arguments)))))
-                                                      (when (file-exists-p target-protected)
-                                                        (delete-directory target-protected t))))))
-        (delete-directory client-only t)
-        (delete-directory external-root t)
-        (delete-directory root t)))))
+))
 
 (niwa-deftest niwa-execution-start-bash/remote
   (:quiet t :after-each ((tramp-cleanup-all-connections)))
@@ -947,7 +820,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-monitor-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          (niwa-transport-remote-direct-async nil)
          (make-nearby-temp-file-function
           (symbol-function 'make-nearby-temp-file))
@@ -971,7 +843,7 @@ connection charges for, so the program path is proved here too."
                                                    :kind 'monitor :description "remote" :session session
                                                    :owner "/root" :owner-context session
                                                    :command '("sh" "-c" "printf 'warn\\n' >&2; printf 'event\\n'")
-                                                   :workdir remote-root :writable-roots (list remote-root))
+                                                   :workdir remote-root)
                                                   (test-niwa-execution--wait
                                                    (lambda ()
                                                      (cl-find 'terminal events :key (lambda (e) (plist-get e :type))))
@@ -999,7 +871,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-managed-spool-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          session initial execution-id spool)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -1029,7 +900,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-missing-pgid-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          (original-make-process (symbol-function 'make-process))
          session result)
     (unwind-protect
@@ -1064,7 +934,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-spool-failure-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          (original-write-region (symbol-function 'write-region))
          session result)
     (unwind-protect
@@ -1111,7 +980,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-launch-attempt-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          session result)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -1140,7 +1008,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-published-output-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          session result published-path published-content published-coding)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -1178,7 +1045,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-output-failure-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          session result diagnostics)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -1204,7 +1070,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-overlap-latch-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          (niwa-session-durability--disclosed-targets
           (make-hash-table :test #'equal))
          parent side root-buffer side-buffer
@@ -1216,9 +1081,7 @@ connection charges for, so the program path is proved here too."
                                                       side (niwa-session-create "side" workspace remote-root)
                                                       root-buffer (generate-new-buffer " *remote-root-authority*")
                                                       side-buffer (generate-new-buffer " *remote-side-writer*"))
-                                                (setf (niwa-session-audit-session side) parent
-                                                      (niwa-session-sandbox-mode parent) 'off
-                                                      (niwa-session-sandbox-mode side) 'off)
+                                                (setf (niwa-session-audit-session side) parent)
                                                 (with-current-buffer root-buffer
                                                   (setq-local niwa--workspace workspace
                                                               niwa--session parent)
@@ -1279,7 +1142,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-output-queued-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          session result)
     (unwind-protect
         (niwa-test--with-local-shell-tramp nil
@@ -1310,7 +1172,6 @@ connection charges for, so the program path is proved here too."
           (format "/niwamock:%s:%s/" (system-name) root))
          (holder-file (expand-file-name "holder.pid" root))
          (original-signal-process (symbol-function 'signal-process))
-         (niwa-sandbox-mode 'off)
          ;; The production grace: the assertion is that a settled group
          ;; does not ride it.
          (niwa-execution-process--child-kill-delay 2)
@@ -1430,7 +1291,6 @@ connection charges for, so the program path is proved here too."
   (let* ((root (make-temp-file "niwa-remote-busy-settlement-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
-         (niwa-sandbox-mode 'off)
          (original-write-region (symbol-function 'write-region))
          (original-set-unsettled
           (symbol-function 'niwa-session-durability-set-unsettled-mutation))
@@ -1441,8 +1301,7 @@ connection charges for, so the program path is proved here too."
                                               (setq parent (test-niwa-execution--session remote-root)
                                                     side (niwa-session-create
                                                           "side" (niwa-session-workspace parent) remote-root))
-                                              (setf (niwa-session-audit-session side) parent
-                                                    (niwa-session-sandbox-mode side) 'off)
+                                              (setf (niwa-session-audit-session side) parent)
                                               (cl-letf
                                                   (((symbol-function
                                                      'niwa-session-durability-set-unsettled-mutation)
@@ -1878,7 +1737,7 @@ connection charges for, so the program path is proved here too."
 		  (should
 		   (eq 'ready
 		       (plist-get
-			(niwa-execution-target-probe target t 'off)
+			(niwa-execution-target-probe target t)
 			:status)))
 		  (puthash (niwa-execution-target-identity target) t
 			   niwa-session-durability--disclosed-targets))
@@ -2142,8 +2001,7 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
          (session (niwa-session-create "transfer" workspace root))
          (buffer (generate-new-buffer " *remote-transfer-only*")))
     (unwind-protect
-        (let ((niwa-sandbox-mode 'off)
-              (niwa-session-lease-seconds 600))
+        (let ((niwa-session-lease-seconds 600))
           (with-current-buffer buffer
             (org-mode)
             (setq-local niwa--workspace workspace
@@ -2155,7 +2013,7 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
              (eq 'ready
                  (plist-get
                   (niwa-execution-target-probe
-                   (niwa-session-execution-target session) t 'off)
+                   (niwa-session-execution-target session) t)
                   :status)))
             (insert "Transfer-only transcript\n")
             (should (niwa-session-artifacts-save session buffer t))
@@ -2184,8 +2042,7 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
          (session (niwa-session-create "recovery" workspace root))
          (buffer (generate-new-buffer " *remote-client-recovery*")))
     (unwind-protect
-        (let ((niwa-sandbox-mode 'off)
-              (niwa-session-lease-seconds 600))
+        (let ((niwa-session-lease-seconds 600))
           (with-current-buffer buffer
             (org-mode)
             (setq-local niwa--workspace workspace
@@ -2197,7 +2054,7 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
              (eq 'ready
                  (plist-get
                   (niwa-execution-target-probe
-                   (niwa-session-execution-target session) t 'off)
+                   (niwa-session-execution-target session) t)
                   :status)))
             (insert "Independent client recovery transcript\n")
             (niwa-session-artifacts-save session buffer t)
@@ -2306,12 +2163,11 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
          (niwa-execution-target-incarnation-changed-p new-target))
         (should-not (equal old-incarnation
                            (niwa-execution-target-incarnation new-target)))
-        (should-not (niwa-session-resource-grants new-session))
         ;; A fresh probe of the same replacement target observes no
         ;; further change.
         (should (eq 'ready
                     (plist-get
-                     (niwa-execution-target-probe new-target t 'off)
+                     (niwa-execution-target-probe new-target t)
                      :status)))
         (should-not
          (niwa-execution-target-incarnation-changed-p new-target))
@@ -2339,7 +2195,7 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
     (tramp-cleanup-connection
      (tramp-dissect-file-name root) nil t)
     (should-not (process-live-p before))
-    (let* ((readiness (niwa-execution-target-probe target nil 'off))
+    (let* ((readiness (niwa-execution-target-probe target nil))
            (after (niwa-execution-target-connection-process target)))
       (should (eq 'ready (plist-get readiness :status)))
       (should (process-live-p after))
@@ -2403,19 +2259,18 @@ work in flight genuinely unprovable rather than merely finished."
          session target root-buffer group-id child-pid
          child-start-time)
     (unwind-protect
-        (let* ((niwa-sandbox-mode 'off)
-               ;; Real TRAMP setup can synchronously block timer dispatch for
+        (let* (;; Real TRAMP setup can synchronously block timer dispatch for
                ;; longer than the production lease window.  Keep this one
                ;; sequential acceptance owner alive across unrelated methods.
                (niwa-session-lease-seconds 600)
                (workspace (test-niwa-execution--workspace root))
                (_ (setq session
                         (niwa-session-create "main" workspace root)))
-               (_ (setf (niwa-session-sandbox-mode session) 'off))
+               (_ nil)
                (_ (setq target
                         (niwa-session-execution-target session)))
                (readiness
-                (niwa-execution-target-probe target t 'off))
+                (niwa-execution-target-probe target t))
                initial execution-id result)
           (setq root-buffer (generate-new-buffer " *remote-loss*"))
           (with-current-buffer root-buffer
@@ -2483,13 +2338,13 @@ work in flight genuinely unprovable rather than merely finished."
           (should
            (eq 'ready
                (plist-get
-                (niwa-execution-target-probe target t 'off)
+                (niwa-execution-target-probe target t)
                 :status)))
           (should-error
            (niwa-execution-start-bash
             #'ignore :session session :owner "/root"
             :command '("bash" "-c" "true")
-            :workdir root :writable-roots (list root)
+            :workdir root
             :yield-time-ms nil)
            :type 'niwa-execution-error)
           (when (niwa-session-pending-publication session)
@@ -2531,7 +2386,6 @@ work in flight genuinely unprovable rather than merely finished."
   "Exercise target PGID capture, TERM/KILL escalation, and cleanup at ROOT."
   (let ((identity-file (file-name-concat root "term-group.identity"))
         (term-file (file-name-concat root "term.seen"))
-        (niwa-sandbox-mode 'off)
         result group-id child-pid child-start-time parent-pid parent-start-time)
     (unwind-protect
         (progn
@@ -2557,7 +2411,7 @@ work in flight genuinely unprovable rather than merely finished."
                    "\"$parent\" \"$parent_start\" > \"$identity\"; "
                    "while :; do wait \"$child\" || :; done")
                   "niwa-real-group" term-file identity-file)
-                 :workdir root :writable-roots (list root)
+                 :workdir root
                  :timeout 0.5))
           (should (plist-get result :timed-out-p))
           (should (eq 'timed-out (plist-get result :termination)))
@@ -2604,8 +2458,7 @@ work in flight genuinely unprovable rather than merely finished."
 
 (defun test-niwa-execution-remote--exercise-pty (session root)
   "Exercise streaming, PTY stdin, and Ctrl-C for SESSION at ROOT."
-  (let ((niwa-sandbox-mode 'off)
-        initial after-input final execution-id)
+  (let (initial after-input final execution-id)
     (setq initial
           (test-niwa-execution--start-managed
            session root
@@ -2727,8 +2580,7 @@ work in flight genuinely unprovable rather than merely finished."
          session root-buffer)
     (test-niwa-execution-remote--with-temporary-directory root
       (unwind-protect
-	  (let* ((niwa-sandbox-mode 'off)
-		 (workspace (test-niwa-execution--workspace root))
+	  (let* ((workspace (test-niwa-execution--workspace root))
 		 (_ (setq session (niwa-session-create "main" workspace root)))
 		 (target (niwa-session-execution-target session)))
 	    (setq root-buffer (generate-new-buffer " *remote-acceptance*"))
@@ -2744,15 +2596,13 @@ work in flight genuinely unprovable rather than merely finished."
 	    ;; root data buffer before anything can materialize it.
 	    (niwa-session-set-root-buffer session root-buffer)
 	    (test-niwa-execution-remote--accept-storage session)
-	    (setf (niwa-session-permission-mode session) 'full-auto
-		  (niwa-session-sandbox-mode session) 'off)
 	    (should (eq method (niwa-execution-target-method target)))
 	    (should (eq method
 			(plist-get (niwa-execution-target-identity target)
 				   :method)))
 	    (should (niwa-execution-target-supported-p target))
 	    (let ((readiness
-		   (niwa-execution-target-probe target t 'off)))
+		   (niwa-execution-target-probe target t)))
 	      (should (eq 'ready (plist-get readiness :status)))
 	      (should (equal "Linux"
 			     (plist-get readiness :operating-system)))
@@ -2844,165 +2694,6 @@ work in flight genuinely unprovable rather than merely finished."
 	  (kill-buffer root-buffer))
 	(when (file-exists-p root)
 	  (delete-directory root t))))))
-
-(defun test-niwa-execution-remote--exercise-bwrap (variable method)
-  "Exercise an exact target Bubblewrap grant for VARIABLE and METHOD."
-  (let* ((base
-          (test-niwa-execution-remote--real-root variable method))
-         (root
-          (test-niwa-execution-remote--real-temp-directory
-           base (format "niwa-%s-bwrap-root-" method)))
-         (external-root
-          (test-niwa-execution-remote--real-temp-directory
-           base (format "niwa-%s-bwrap-grant-" method)))
-         (target (niwa-execution-target-create root))
-         (secret (file-name-concat external-root "secret.txt"))
-         (link (file-name-concat external-root "secret-link"))
-         (sibling (file-name-concat external-root "sibling.txt"))
-         (niwa-protected-paths
-          `((,(concat external-root "**") . inaccessible)))
-         (niwa-sandbox-mode 'required))
-    (unwind-protect
-        (progn
-          (let ((readiness
-                 (niwa-execution-target-probe target t 'required)))
-            (if (eq 'sandbox-unavailable (plist-get readiness :reason))
-                (ert-fail
-                 (or (plist-get readiness :sandbox-reason)
-                     "Required target Bubblewrap is unavailable"))
-              (should (eq 'ready (plist-get readiness :status)))
-              (should (eq 'bubblewrap
-                          (plist-get readiness :sandbox-status)))))
-          (write-region "secret" nil secret nil 'silent)
-          (write-region "sibling" nil sibling nil 'silent)
-          (make-symbolic-link "secret.txt" link)
-          ;; The same remote child boundary follows the selected permission
-          ;; mode even when the stored sandbox preference says the opposite.
-          (dolist (mode '(edits full-auto))
-            (let* ((session (niwa-session--create
-                             :execution-target target
-                             :working-directory root :permission-mode mode
-                             :sandbox-mode (if (eq mode 'edits) 'off 'required)))
-                   (result (niwa-execution-run-one-shot
-                            :session session :name "remote-permission-mode"
-                            :command (list "bash" "-c"
-                                           (if (eq mode 'edits)
-                                               "test ! -r \"$1\"" "cat \"$1\"")
-                                           "mode-probe" secret)
-                            :workdir root :writable-roots (list root) :timeout 30)))
-              (should-not (plist-get result :error))
-              (should (= 0 (plist-get result :exit-code)))
-              (should (eq (if (eq mode 'edits) 'bubblewrap 'off)
-                          (plist-get (plist-get result :sandbox-facts) :sandbox)))
-              (when (eq mode 'full-auto)
-                (should (equal "secret" (plist-get result :output))))))
-          (let ((result
-                 (niwa-execution-run-one-shot
-                  :name "niwa-real-remote-bwrap"
-                  :command
-                  (list
-                   "bash" "-c"
-                   (concat
-                    "cat \"$1\"; "
-                    "if test -r \"$2\"; then exit 71; fi; "
-                    "while read -r _ destination _; do "
-                    "test \"$destination\" != 00000000 || exit 72; "
-                    "done < /proc/net/route")
-                   "niwa-real-bwrap" link sibling)
-                  :workdir root :writable-roots (list root)
-                  :timeout 30
-                  :additional-permissions
-                  (list :file-system
-                        (list (list :path link :access 'read))))))
-            (should-not (plist-get result :error))
-            (should (= 0 (plist-get result :exit-code)))
-            (should (equal "secret" (plist-get result :output)))
-            (should
-             (eq 'bubblewrap
-                 (plist-get (plist-get result :sandbox-facts) :sandbox)))))
-      (when (file-exists-p external-root)
-        (delete-directory external-root t))
-      (when (file-exists-p root)
-        (delete-directory root t)))))
-
-(niwa-deftest niwa-real-remote-global-permissions
-  (:quiet t :tags (external remote)
-          :after-each ((tramp-cleanup-all-connections)))
-  (let* ((base (test-niwa-execution-remote--real-root ,variable ,method))
-         (root (test-niwa-execution-remote--real-temp-directory
-                base "niwa-global-permissions-" t))
-         (niwa-user-dir (make-temp-file "niwa-client-permissions-" t))
-         (session (test-niwa-execution--session root))
-         (workspace (niwa-session-workspace session))
-         (target (niwa-session-execution-target session))
-         (buffer (generate-new-buffer " *global-permissions-owner*"))
-         global-file global-created global-dir-created)
-    (unwind-protect
-        (with-current-buffer buffer
-          (setq-local niwa--session session default-directory root)
-          (should (eq 'ready (plist-get
-                              (niwa-execution-target-probe target t 'off)
-                              :status)))
-          (setq global-file (niwa-permission-persistence-file workspace 'global))
-          ;; This journey uses disposable target accounts, never overwrites
-          ;; an existing user configuration, and removes its own file on exit.
-          (when (file-exists-p global-file)
-            (ert-skip "Global permission journey requires an empty target store"))
-          (setq global-dir-created (not (file-directory-p
-                                         (file-name-directory global-file))))
-          (push (file-name-directory global-file) niwa-test--write-roots)
-          (make-directory (file-name-directory global-file) t)
-          (should (niwa-session-durability-lease-acquire
-                   (niwa-session-save-path session) "main" session))
-          (niwa-permission-persistence-write-store
-           (file-name-concat niwa-user-dir "permissions.eld")
-           '(:rules (("Read" :action deny)) :resource-grants nil))
-          (setq global-created t)
-          (let* ((path (niwa-execution-target-expand-path target "~/.npm"))
-                 (grant (list :path path :access 'write :recursive t))
-                 (rule '("Bash" :pattern "echo *" :action allow))
-                 (store (list :rules (list rule) :resource-grants (list grant)))
-                 (context (list :view-buffer buffer :data-buffer buffer
-                                :session session :workspace workspace)))
-            (niwa-permission-persistence-write-store global-file store target)
-            (niwa-permission-persistence-save-resource-grant
-             workspace path 'write t)
-            (niwa-permission-validate-persistent-stores workspace)
-            (should (equal (list rule)
-                           (niwa-permission-persistence-load-rules workspace)))
-            (should (equal (list grant grant)
-                           (niwa-permission-persistence-load-resource-grants
-                            workspace)))
-            (save-window-excursion
-              (with-current-buffer (niwa-permissions-list-open context)
-                (dolist (kind '("operation" "resource"))
-                  (goto-char (point-min))
-                  (while (not (or (eobp)
-                                  (when-let* ((entry (tabulated-list-get-entry)))
-                                    (and (equal (aref entry 0) "global")
-                                         (equal (aref entry 1) kind)))))
-                    (forward-line 1))
-                  (should-not (eobp))
-                  (niwa-permissions-list-revoke))))
-            (should (equal '(:rules nil :resource-grants nil)
-                           (niwa-permission-persistent-authority workspace 'global)))
-            (should (equal (list grant)
-                           (niwa-permission-persistence-load-resource-grants
-                            workspace)))))
-      (when-let* ((cockpit (get-buffer niwa-permissions-list-buffer-name)))
-        (kill-buffer cockpit))
-      (when global-created (delete-file global-file))
-      (when global-dir-created (delete-directory (file-name-directory global-file)))
-      (niwa-session-durability-lease-release
-       (niwa-session-save-path session) session)
-      (kill-buffer buffer)
-      (delete-directory root t)
-      (delete-directory niwa-user-dir t)))
-  (variable method)
-  :doc "loads and revokes the SSH target's global authority through the cockpit"
-  "NIWA_TEST_SSH_ROOT" 'ssh
-  :doc "loads and revokes the Podman target's global authority through the cockpit"
-  "NIWA_TEST_PODMAN_ROOT" 'podman)
 
 (niwa-deftest niwa-real-remote-acceptance
   (:quiet t :tags (external remote)
@@ -3114,20 +2805,6 @@ work in flight genuinely unprovable rather than merely finished."
   (test-niwa-execution-remote--exercise-connection-loss
    "NIWA_TEST_PODMAN_ROOT" 'podman))
 
-(niwa-deftest niwa-real-remote-bwrap
-  (:quiet t :tags (external remote sandbox)
-          :after-each ((tramp-cleanup-all-connections)))
-  ,test
-  (test)
-  :doc "confines an exact symlink grant through real SSH Bubblewrap"
-  (test-niwa-execution-remote--exercise-bwrap
-   "NIWA_TEST_SSH_ROOT" 'ssh)
-  :doc "confines an exact symlink grant through real Docker Bubblewrap"
-  (test-niwa-execution-remote--exercise-bwrap
-   "NIWA_TEST_DOCKER_ROOT" 'docker)
-  :doc "confines an exact symlink grant through real Podman Bubblewrap"
-  (test-niwa-execution-remote--exercise-bwrap
-   "NIWA_TEST_PODMAN_ROOT" 'podman))
 
 (provide 'test-niwa-execution-remote)
 

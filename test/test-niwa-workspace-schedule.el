@@ -36,7 +36,7 @@
   "2026-11-20 13:00:00 in Europe/Zurich (12:00 UTC).")
 
 (defconst niwa-workspace-schedule-test--policy
-  '(:model-provider "ws-test:ws-model" :reasoning-effort nil :permission-mode full-auto)
+  '(:model-provider "ws-test:ws-model" :reasoning-effort nil)
   "An approved implementation policy.")
 
 (defmacro niwa-workspace-schedule-test--with-workspace (&rest body)
@@ -156,12 +156,10 @@ sessions, as an Emacs restart would."
         (kill-buffer buffer)))))
 
 (defun niwa-workspace-schedule-test--selection ()
-  "Return the current buffer's model, effort and mode as a policy plist."
+  "Return the current buffer's model and effort as a policy plist."
   (list :model-provider (format "%s:%s" (gptel-backend-name gptel-backend)
                                 (gptel--model-name gptel-model))
-        :reasoning-effort gptel-reasoning-effort
-        :permission-mode (niwa-permission-mode-effective niwa--session
-                                                            (current-buffer))))
+        :reasoning-effort gptel-reasoning-effort))
 
 (defun niwa-workspace-schedule-test--create (workspace &rest overrides)
   "Store an approved schedule in WORKSPACE with OVERRIDES and return it."
@@ -214,12 +212,10 @@ sessions, as an Emacs restart would."
 
   :doc "a later background-event turn in a run session runs under the approved policy"
   (niwa-workspace-schedule-test--with-workspace
-    (let* ((policy '(:model-provider "ws-test:ws-model" :reasoning-effort high
-                                     :permission-mode edits))
+    (let* ((policy '(:model-provider "ws-test:ws-model" :reasoning-effort high))
            (schedule (niwa-workspace-schedule-test--create
                       workspace :when "30m" :policy policy))
-           (global-model (default-value 'gptel-model))
-           (global-mode (default-value 'niwa-permission-mode)))
+           (global-model (default-value 'gptel-model)))
       (setq now (plist-get schedule :due))
       (niwa-schedule-run-due)
       (let* ((buffer (nth 3 (car submitted)))
@@ -236,8 +232,7 @@ sessions, as an Emacs restart would."
           (should (eq 'scheduled-wake (plist-get trigger :turn-trigger)))
           (should (eq buffer turn-buffer))
           (should (equal policy selection))))
-      (should (eq global-model (default-value 'gptel-model)))
-      (should (eq global-mode (default-value 'niwa-permission-mode)))))
+      (should (eq global-model (default-value 'gptel-model)))))
 
   :doc "a run due while the previous run's session is still working is skipped and recorded"
   (niwa-workspace-schedule-test--with-workspace

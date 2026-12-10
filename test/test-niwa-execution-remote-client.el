@@ -166,7 +166,7 @@
        (list "bash" "-c"
              "sleep 300 & child=$!; printf '%s\\n' \"$child\" > \"$1\"; wait \"$child\""
              "niwa-long-owner" pid-file)
-       :workdir root :writable-roots (list root) :yield-time-ms 250))
+       :workdir root :yield-time-ms 250))
     (with-timeout (20 (ert-fail "Long owner mutation did not yield"))
       (while (null result)
         (accept-process-output nil 0.05)))

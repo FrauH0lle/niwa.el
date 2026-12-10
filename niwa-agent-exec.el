@@ -129,8 +129,6 @@
 ;; `niwa-tools'
 (declare-function niwa-tools--handle-agent-roster-inject
                   "niwa-tools" (fsm))
-(declare-function niwa-tools--handle-agent-turn-terminal
-                  "niwa-tools" (fsm))
 (declare-function niwa-tools--handle-message-inject
                   "niwa-tools" (fsm))
 (declare-function niwa-tools--handle-plan-tool-filter
@@ -316,15 +314,12 @@ the terminal event through the request callback's exactly-once retry gate."
     (DONE ,#'niwa-compact-estimation-record-token-baseline
           ,#'niwa-goal-charge-agent-progress
           ,#'niwa-agent-exec--handle-done-ended
-          ,#'niwa-tools--handle-agent-turn-terminal
           ,#'niwa-agent-exec--handle-done-save)
     (ABRT ,#'niwa-compact-estimation-record-token-baseline
           ,#'niwa-goal-charge-agent-progress
-          ,#'niwa-tools--handle-agent-turn-terminal
           ,#'niwa-agent-exec--handle-abort-save)
     (ERRS ,#'niwa-compact-estimation-record-token-baseline
           ,#'niwa-goal-charge-agent-progress
-          ,#'niwa-tools--handle-agent-turn-terminal
           ,#'niwa-agent-exec--handle-errs-save))
   "Handler table for the niwa sub-agent FSM.
 

@@ -45,7 +45,7 @@
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-owner)
 (require 'niwa-pending-inputs)
-(require 'niwa-permission-mode)
+
 (require 'niwa-prompt-submission)
 (require 'niwa-schedule)
 (require 'niwa-session-artifacts)
@@ -1180,13 +1180,12 @@
   (:doc "admits by link tier and refuses unsafe names outright")
   (progn
   (let ((niwa-collaboration-guest-skills
-         '((full "plan" "review" "mode") (owner . t))))
+         '((full "plan" "review" "clear") (owner . t))))
     (should (niwa-collaboration--guest-invocable-p "plan" 'full))
     (should (niwa-collaboration--guest-invocable-p "review" 'full))
-    ;; Listed but unsafe: `mode' reaches full-auto, so the deny-set wins
-    ;; over a mistaken allowlist entry, for the owner too.
-    (should-not (niwa-collaboration--guest-invocable-p "mode" 'full))
-    (should-not (niwa-collaboration--guest-invocable-p "mode" 'owner))
+    ;; A mistaken allowlist entry cannot authorize clearing the session.
+    (should-not (niwa-collaboration--guest-invocable-p "clear" 'full))
+    (should-not (niwa-collaboration--guest-invocable-p "clear" 'owner))
     (should-not (niwa-collaboration--guest-invocable-p "compact" 'full))
     (should (niwa-collaboration--guest-invocable-p "compact" 'owner))
     ;; A viewer has no tier and is admitted to nothing.
@@ -1207,7 +1206,7 @@
            (room (list :data-buffer (current-buffer) :guests guests
                        :transport 'transport :session 'session))
            (niwa-collaboration-guest-skills
-            '((full "plan" "mode") (owner "plan" "review" "compact")))
+            '((full "plan" "clear") (owner "plan" "review" "compact")))
            enqueued sent)
       (puthash 1 (list :name "Phone" :writable t :ready t
                        :guest-id "phone-guest-id")
@@ -1234,7 +1233,7 @@
         (niwa-collaboration--handle-prompt
          room 1 (list :invoke "compact" :text ""))
         (niwa-collaboration--handle-prompt
-         room 1 (list :invoke "mode" :text "full-auto"))
+         room 1 (list :invoke "clear" :text ""))
         (niwa-collaboration--handle-prompt
          room 2 (list :invoke "plan" :text ""))
         (should-not enqueued)
@@ -1292,7 +1291,7 @@
           (should (niwa-collaboration--guest-skills-admitted-p
                    '("alpha") 'full session))
           (dolist (names '(nil "alpha" ["alpha"] (42) ("missing")
-                          ("alpha" "alpha") ("plan") ("mode")
+                          ("alpha" "alpha") ("plan")
                           ("a" "b" "c" "d" "e" "f" "g")))
             (should-not (niwa-collaboration--guest-skills-admitted-p
                          names 'owner session)))
@@ -1342,9 +1341,9 @@
            (full (list :name "Phone" :writable t))
            (owner (list :name "Boss" :writable t :owner t))
            (niwa-slash-commands
-            '(("plan" . ignore) ("mode" . ignore) ("compact" . ignore)))
+            '(("plan" . ignore) ("clear" . ignore) ("compact" . ignore)))
            (niwa-collaboration-guest-skills
-            '((full "plan" "remember" "mode" "nonexistent")
+            '((full "plan" "remember" "clear" "nonexistent")
               (owner (not "compact") t))))
       (with-current-buffer data-buf
         (setq-local niwa--view-buffer view-buf))
@@ -1362,7 +1361,7 @@
           (should (equal "[prompt]" (cdr (assoc "hint" (nth 0 roster)))))
           (should (equal "[focus]" (cdr (assoc "hint" (nth 1 roster)))))
           ;; Unsafe and unresolvable names never become buttons.
-          (should-not (assoc "mode" roster))
+          (should-not (assoc "clear" roster))
           (should-not (assoc "nonexistent" roster)))
         ;; A `(not ...) t' policy offers the whole universe minus the
         ;; excluded and unsafe names, commands before skills.
@@ -1499,7 +1498,7 @@
       ;; A handler that would ask in Emacs is refused to its sender, and
       ;; the room stays up.
       (let (sent (stopped nil))
-        (cl-letf (((symbol-function 'niwa-collaboration--handle-set-mode)
+        (cl-letf (((symbol-function 'niwa-collaboration--handle-prompt)
                    ;; `yes-or-no-p' would take the dialog path after an
                    ;; earlier test's mouse event, which ignores the guard.
                    (lambda (&rest _) (y-or-n-p "Take over? ")))
@@ -1508,7 +1507,7 @@
                   ((symbol-function 'niwa-collaboration--stop-internal)
                    (lambda (_room reason) (setq stopped reason))))
           (niwa-collaboration--on-frame (current-buffer) 5
-                                           (list :t "set-mode" :mode "ask")))
+                                           (list :t "prompt" :text "x")))
         (should-not stopped)
         (should (equal (list (cons 5 (list :t "notice"
                                            :message niwa-collaboration-needs-host-message)))
@@ -1936,11 +1935,10 @@ as presence may interleave, so only notices are returned."
                                           (plist-get room :owner-token)))
                        (if (eq kind 'lobby)
                            (list '(:t "new-session" :reqId 1 :prompt "Delete the cache"))
-                         (list '(:t "set-mode" :mode "full-auto")
-                               '(:t "prompt" :text "Deploy now")))))
+                         (list '(:t "prompt" :text "Deploy now")))))
                 (expected (if (eq kind 'lobby)
                               '((new-session "Delete the cache" t))
-                            '((set-mode full-auto) (prompt "Deploy now"))))
+                            '((prompt "Deploy now"))))
                 (view (generate-new-buffer " *guest-frame-view*"))
                 acted refused)
           (cl-labels
@@ -1961,8 +1959,6 @@ as presence may interleave, so only notices are returned."
                           (lambda (_room _peer guest _id _name prompt &rest _)
                             (push (list 'new-session prompt (plist-get guest :owner))
                                   acted)))
-                         ((symbol-function 'niwa-permission-mode-transition)
-                          (lambda (mode) (push (list 'set-mode mode) acted)))
                          ((symbol-function 'niwa-collaboration--publish-status) #'ignore)
                          ((symbol-function 'niwa-view-enqueue-external-follow-up)
                           (lambda (_buffer text &rest _)

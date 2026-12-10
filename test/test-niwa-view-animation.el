@@ -19,7 +19,7 @@
         (niwa-user-dir
          (file-name-as-directory
           (make-temp-file "niwa-animation-user-" t)))
-        (niwa-permission-mode 'ask)
+
         (niwa-plugin-extra-roots nil)
         pairs
         (prepares 0))

@@ -164,8 +164,7 @@ persisted enablement when supplied."
                   '(:body "command" :hook-context "command-context"
                     :hook-audits (command-audit)
                     :request-context
-                    (:permission-rules (permission)
-                     :bridge-tools ("Read" "Grep")
+                    (:bridge-tools ("Read" "Grep")
                      :hook-rules (hook) :invoked-skills (command-record)
                      :model selected :effort high)))
             (list :entry instruction
@@ -176,7 +175,6 @@ persisted enablement when supplied."
                                       (instruction-record))))))))
     (should (= 1 (plist-get aggregate :command-count)))
     (should (equal '("command") (plist-get aggregate :command-bodies)))
-    (should (equal '(permission) (plist-get aggregate :permission-rules)))
     (should (equal '("Read" "Grep") (plist-get aggregate :bridge-tools)))
     (should (equal '(hook) (plist-get aggregate :hook-rules)))
     (should (equal '("beta")
@@ -548,10 +546,7 @@ persisted enablement when supplied."
                                                 name arguments)
                                   :hook-audits (list (concat "audit-" name))
                                   :request-context
-                                  (list :permission-rules
-                                        (and (eq role 'command)
-                                             (list (concat "rule-" name)))
-                                        :hook-rules
+                                  (list :hook-rules
                                         (and (eq role 'command)
                                              (list (concat "hook-" name)))
                                         :model (concat "model-" name)
@@ -573,9 +568,6 @@ persisted enablement when supplied."
              (cadar calls)))
     (should (equal (cadar calls) (cadadr calls)))
     (should (equal "" (cadar (cddr calls))))
-    (should (equal '("rule-alpha" "rule-beta")
-                   (plist-get (plist-get result :request-context)
-                              :permission-rules)))
     (should (equal '("hook-alpha" "hook-beta")
                    (plist-get (plist-get result :request-context)
                               :hook-rules)))

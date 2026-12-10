@@ -98,15 +98,6 @@
                   (relative-path))
 (autoload 'niwa-plan-resource-address "niwa-plan")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer request invocation))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
-;; `niwa-permission-review'
-(defvar niwa-permission-reviewer)
-
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-artifact-present-p
                   "niwa-session-artifacts"
@@ -206,12 +197,10 @@ only when a frozen agent template must survive a cold session resume."
   content
   interval
   last-fired
-  mode-constraints-observation ; last body actually delivered by mode-constraints
   recipe)
 
 (defvar niwa-reminders--recipe-schemas
-  '((mode-constraints niwa-reminders-make-mode-constraints no-args)
-    (plan-mode niwa-reminders-make-plan-mode no-args)
+  '((plan-mode niwa-reminders-make-plan-mode no-args)
     (plan-reference niwa-reminders-make-plan-reference no-args)
     (pending-events niwa-reminders-make-pending-events no-args)
     (date-change niwa-reminders-make-date-change no-args)
@@ -308,7 +297,6 @@ per-invocation state is reset so cloned reminders track
 their own firing history."
   (let ((clone (copy-niwa-reminder reminder)))
     (setf (niwa-reminder-last-fired clone) nil
-          (niwa-reminder-mode-constraints-observation clone) nil
           (niwa-reminder-recipe clone)
           (copy-tree (niwa-reminder-recipe reminder)))
     clone))
@@ -391,15 +379,11 @@ Mode constraints fire only when their delivered body changes."
   (and (funcall (niwa-reminder-trigger reminder) ctx)
        (let ((interval (niwa-reminder-interval reminder))
              (last-fired (niwa-reminder-last-fired reminder)))
-         (let ((due (cond
-                     ((null interval) t)
-                     ((eq interval 'one-shot) (null last-fired))
-                     (t (or (null last-fired)
-                            (>= (- turn-count last-fired) interval))))))
-           (if (eq (niwa-reminder-type reminder) 'mode-constraints)
-               (not (equal (niwa-reminder-mode-constraints-observation reminder)
-                           (funcall (niwa-reminder-content reminder) ctx)))
-             due)))))
+         (cond
+          ((null interval) t)
+          ((eq interval 'one-shot) (null last-fired))
+          (t (or (null last-fired)
+                 (>= (- turn-count last-fired) interval)))))))
 
 (defun niwa-reminders-format-block (content)
   "Wrap CONTENT in a `<system-reminder>' XML block."
@@ -433,8 +417,6 @@ with `:entries' in reminder order, each (:type TYPE :body BODY), and
       (when (niwa-reminders--should-fire-p reminder turn-count ctx)
         (let* ((result (funcall (niwa-reminder-content reminder) ctx))
                (body (if (stringp result) result (plist-get result :body)))
-               (mode-constraints-p
-                (eq (niwa-reminder-type reminder) 'mode-constraints))
                (commit (and (not (stringp result))
                             (plist-get result :commit))))
           (when body
@@ -442,10 +424,7 @@ with `:entries' in reminder order, each (:type TYPE :body BODY), and
                   entries))
           (when commit (push commit commits))
           (push (lambda ()
-                  (setf (niwa-reminder-last-fired reminder) turn-count)
-                  (when mode-constraints-p
-                    (setf (niwa-reminder-mode-constraints-observation reminder)
-                          body)))
+                  (setf (niwa-reminder-last-fired reminder) turn-count))
                 commits))))
     (list :entries (nreverse entries)
           :commits (nreverse commits))))
@@ -839,41 +818,6 @@ prompt transform and from WAIT-time handlers that run before injection."
 
 ;;
 ;;; Tier 1 built-in reminders
-
-(defun niwa-reminders--session-mode (session)
-  "Return the effective permission mode for SESSION or an agent invocation.
-Falls back to the global `niwa-permission-mode' default."
-  (if (niwa-session-p session)
-      (niwa-permission-mode-effective session)
-    (niwa-permission-mode-effective
-     (niwa-agent-invocation-parent-session session) nil nil nil session)))
-
-(defvar niwa-reminders--mode-constraint-messages
-  '((ask . "Permission mode: `ask'. Full Access is not active. Native edits use patch review; uncertain Bash, live Eval and additional authority require approval. Execution uses the configured sandbox preference. Explicit hard denies, Plan restrictions and resource boundaries remain.")
-    (edits . "Permission mode: `edits'. Native edits and confined Bash/fresh Eval are automatic. Ordinary native reads include OS-readable paths; configured credential masks remain. Live Eval and additional authority require approval.")
-    (ask-auto . "Permission mode: `ask'. Full Access is not active. Native edits use patch review; uncertain Bash, live Eval and additional authority go to the automatic reviewer first. It typically approves task-relevant observational live Eval and clearly scoped requests without involving the user; mutations, unknown effects and unclear scope go to the user. Execution uses the configured sandbox preference. Explicit hard denies, Plan restrictions and resource boundaries remain.")
-    (edits-auto . "Permission mode: `edits'. Native edits and confined Bash/fresh Eval are automatic. Ordinary native reads include OS-readable paths; configured credential masks remain. Live Eval and additional authority go to the automatic reviewer first. It typically approves task-relevant observational live Eval and clearly scoped requests without involving the user; mutations, unknown effects and unclear scope go to the user.")
-    (full-auto . "Permission mode: `full-auto'. Full Access under the target OS account disables confinement and permission prompts, including default protected paths. Native tools and live Eval are automatic. Live Eval runs inside Emacs without confinement. Explicit hard denies, Plan restrictions and integrity checks remain. Keep destructive tool calls deliberate."))
-  "Alist mapping mode/reviewer keys to reminder body strings.")
-
-(defun niwa-reminders-make-mode-constraints ()
-  "Create the mode-constraints reminder.
-
-Fires initially and on effective-mode or reviewer wording changes, including
-returning to Ask, without repeating an unchanged advisory.
-The delivery observation changes only when the payload reaches the request."
-  (niwa-reminder-create
-   :type 'mode-constraints
-   :recipe '(mode-constraints)
-   :trigger (lambda (_session) t)
-   :content (lambda (session)
-              (let* ((mode (niwa-reminders--session-mode session))
-                     (key (if (eq (bound-and-true-p niwa-permission-reviewer) 'auto)
-                              (pcase mode ('ask 'ask-auto) ('edits 'edits-auto) (_ mode))
-                            mode)))
-                (or (alist-get key niwa-reminders--mode-constraint-messages)
-                    (format "Permission mode: `%s'." mode))))
-   :interval nil))
 
 (declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
 (autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
@@ -1546,7 +1490,6 @@ reminder names its own type, so the guard needs no second list."
                         #'niwa-reminders-make-compaction-available
                         #'niwa-reminders-make-token-usage
                         #'niwa-reminders-make-agent-listing-delta
-                        #'niwa-reminders-make-mode-constraints
                         #'niwa-reminders-make-plan-mode
                         #'niwa-reminders-make-edited-file
                         #'niwa-reminders-make-task-nudge

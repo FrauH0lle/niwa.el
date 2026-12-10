@@ -603,8 +603,8 @@ test('pending wake-ups are readable by keyboard at phone width without disturbin
     assert.equal(await hint.textContent(), '◷10:00Check <img src=x>\nThen report · +1 more›');
 
     await hint.focus();
-    await page.push[sessionRoom.id]({t: 'status', mode: 'edits'});
-    await page.locator('#status-session').getByText(/edits$/).waitFor();
+    await page.push[sessionRoom.id]({t: 'status', model: 'new-model'});
+    await page.locator('#status-session').getByText('new-model', {exact: true}).waitFor();
     assert.equal(await hint.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press('Enter');
     await sheet.waitFor();
@@ -2164,12 +2164,11 @@ test('an expired login brings its fix on a phone and stays a paragraph on deskto
       await push({t: 'queue', pending: 0, paused: false});
       await row.waitFor({state: 'hidden'});
       const groups = await settings.locator('.settings-group:visible').all();
-      assert.equal(groups.length, 6);
+      assert.equal(groups.length, 5);
       for (const group of groups) {
         assert.ok((await group.boundingBox()).height >= 48, 'settings rows are at least 48px');
       }
-      assert.deepEqual(await settings.locator('.settings-group > .settings-help:visible')
-        .evaluateAll(nodes => nodes.map(node => node.id)), ['settings-mode-help']);
+      assert.equal(await settings.locator('.settings-group > .settings-help:visible').count(), 0);
       assert.equal(await page.locator('#settings').evaluate(node => node.scrollHeight <= node.clientHeight), true,
                    'settings fit a 629px screen without scrolling');
       await settings.getByText('What these change').click();

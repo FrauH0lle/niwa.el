@@ -23,8 +23,6 @@
 (autoload 'niwa-engine-assert-local-history "niwa-engine")
 
 ;; `niwa-execution'
-(declare-function niwa-execution-stop-services "niwa-execution" (session))
-(autoload 'niwa-execution-stop-services "niwa-execution")
 
 ;; `niwa-execution-target'
 (declare-function niwa-execution-target-native-path "niwa-execution-target" (target path))
@@ -162,14 +160,10 @@
 (declare-function niwa-session-forked-from-session-id "niwa-structs" (cl-x))
 (declare-function niwa-session-goal "niwa-structs" (cl-x))
 (declare-function niwa-session-name "niwa-structs" (cl-x))
-(declare-function niwa-session-permission-mode "niwa-structs" (cl-x))
-(declare-function niwa-session-permission-rules "niwa-structs" (cl-x))
 (declare-function niwa-session-plan-mode "niwa-structs" (cl-x))
 (declare-function niwa-session-preset-name "niwa-structs" (cl-x))
 (declare-function niwa-session-prompt-index "niwa-structs" (cl-x))
 (declare-function niwa-session-publication "niwa-structs" (cl-x))
-(declare-function niwa-session-resource-grants "niwa-structs" (cl-x))
-(declare-function niwa-session-sandbox-mode "niwa-structs" (cl-x))
 (declare-function niwa-session-save-path "niwa-structs" (cl-x))
 (declare-function niwa-session-schedules "niwa-structs" (cl-x))
 (declare-function niwa-session-session-id "niwa-structs" (cl-x))
@@ -258,7 +252,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
 (defconst niwa-session-fork--clone-slot-names
   '(name naming-state naming-input workspace execution-target draft authority-mode working-directory
     tasks task-status-notes last-task-write-turn touched-files
-    permission-rules resource-grants permission-mode sandbox-mode plan-mode
+    plan-mode
     preset-name model-provider external-conversations
     last-outcome recovery-issues
     reasoning-effort turn-count reminders last-observed-date
@@ -270,7 +264,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     pending-input-failure-paused dropped-file-grants active-dropped-file-grants
     mentions-shown workspace-instruction-hashes skills hook-rules hook-log
     hook-log-pending repair-log
-    repair-log-pending permission-log-pending telemetry-pending
+    repair-log-pending telemetry-pending
     hook-context-pending execution-state audit-session pending-publication
     publication publication-queue publication-uncommitted-batches
     checkpoint-state publication-active-p publication-job publication-preparations
@@ -284,7 +278,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     worktree-branch worktree-base-commit prompt-index chapters file-snapshots
     untracked-effects
     durable-tree-ensured allocation-in-progress
-    agent-transcripts invoked-skills permission-queue permission-absence
+    agent-transcripts invoked-skills
     pending-plan-approval
     plan-metadata goal attached-artifacts dedicated-artifact note-conversation
     schedules latest-late-delivery)
@@ -357,12 +351,6 @@ The identity and timestamp keywords describe the new materialized child."
                                    (niwa-session-last-task-write-turn
                                     session))
            :touched-files (make-hash-table :test #'equal)
-           :permission-rules
-           (unless origin (copy-tree (niwa-session-permission-rules session) t))
-           :resource-grants
-           (unless origin (copy-tree (niwa-session-resource-grants session) t))
-           :permission-mode (niwa-session-permission-mode (or origin session))
-           :sandbox-mode (niwa-session-sandbox-mode (or origin session))
            :plan-mode (and (not origin) (niwa-session-plan-mode session))
            :preset-name (niwa-session-preset-name session)
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
@@ -408,7 +396,6 @@ The identity and timestamp keywords describe the new materialized child."
            :hook-log-pending nil
            :repair-log nil
            :repair-log-pending nil
-           :permission-log-pending nil
            :telemetry-pending nil
            :hook-context-pending nil
            :execution-state nil
@@ -508,8 +495,6 @@ The identity and timestamp keywords describe the new materialized child."
                  (niwa-session-invoked-skills session))
               (niwa-session-invoked-skills session))
             t)
-           :permission-queue nil
-           :permission-absence nil
            :pending-plan-approval nil
            :plan-metadata (unless fork-p
                             (copy-tree
@@ -824,57 +809,20 @@ Return `(:roots ALIST :dropped LIST)'."
           :dropped (nreverse dropped))))
 
 (defun niwa-session-fork--retarget-worktree-state (session)
-  "Retarget SESSION's copied repository-local path state.
-Return descriptions of malformed grants and rules dropped from the child."
-  (let (grants rules dropped)
-    (dolist (grant (niwa-session-resource-grants session))
-      (if (and (proper-list-p grant)
-               (stringp (plist-get grant :path))
-               (file-name-absolute-p (plist-get grant :path)))
-          (let ((copy (copy-tree grant t)))
-            (plist-put
-             copy :path
-             (niwa-session-fork-retarget-worktree-path
-              session (plist-get copy :path)))
-            (push copy grants))
-        (push (format "resource grant %S" grant) dropped)))
-    (dolist (rule (niwa-session-permission-rules session))
-      (cond
-       ((not (and (consp rule) (proper-list-p (cdr rule))))
-        (push (format "permission rule %S" rule) dropped))
-       ((not (plist-member (cdr rule) :path))
-        (push (copy-tree rule t) rules))
-       ((and (stringp (plist-get (cdr rule) :path))
-             (file-name-absolute-p (plist-get (cdr rule) :path)))
-        (let ((copy (copy-tree rule t)))
-          (plist-put
-           (cdr copy) :path
-           (niwa-session-fork-retarget-worktree-path
-            session (plist-get (cdr copy) :path)))
-          (push copy rules)))
-       (t
-        (push (format "permission rule %S" rule) dropped))))
-  (setf
-   (niwa-session-working-directory session)
-   (niwa-session-worktree-directory session)
-   (niwa-session-file-snapshots session)
-   (mapcar
-    (lambda (turn-entry)
-      (cons
-       (car turn-entry)
-       (mapcar
-        (lambda (file-entry)
-          (cons
-           (niwa-session-fork-retarget-worktree-path
-            session (car file-entry))
-           (copy-tree (cdr file-entry) t)))
-        (cdr turn-entry))))
-    (niwa-session-file-snapshots session))
-   (niwa-session-resource-grants session)
-   (nreverse grants)
-   (niwa-session-permission-rules session)
-   (nreverse rules))
-    (nreverse dropped)))
+  "Retarget SESSION's working directory and copied file snapshots."
+  (setf (niwa-session-working-directory session)
+        (niwa-session-worktree-directory session)
+        (niwa-session-file-snapshots session)
+        (mapcar
+         (lambda (turn-entry)
+           (cons (car turn-entry)
+                 (mapcar
+                  (lambda (file-entry)
+                    (cons (niwa-session-fork-retarget-worktree-path
+                           session (car file-entry))
+                          (copy-tree (cdr file-entry) t)))
+                  (cdr turn-entry))))
+         (niwa-session-file-snapshots session))))
 
 (defun niwa-session-fork--assert-worktree-target
     (worktree-root target)
@@ -1114,16 +1062,14 @@ The source's durable state and lock remain unchanged."
                         (plist-get reservation :branch)
                         (niwa-session-worktree-base-commit child)
                         (plist-get reservation :base-commit))
-                  (let* ((dropped
-                          (niwa-session-fork--retarget-worktree-state child))
-                         (roots
-                          (niwa-session-fork--retarget-worktree-roots
-                           child additional-roots)))
+                  (niwa-session-fork--retarget-worktree-state child)
+                  (let ((roots (niwa-session-fork--retarget-worktree-roots
+                                child additional-roots)))
                     (setq additional-roots (plist-get roots :roots)
                           report (niwa-session-fork--restore-worktree-files
                                   session child picked-cum-turn))
                     (setq report (plist-put report :dropped
-                                            (nconc dropped (plist-get roots :dropped))))))
+                                            (plist-get roots :dropped)))))
                 (with-current-buffer staging-buffer
                   (let ((org-agenda-file-menu-enabled nil))
                     (org-mode)))
@@ -1138,9 +1084,7 @@ The source's durable state and lock remain unchanged."
                 (prog1
                     (niwa-session-fork--publish-fork
                      child buffer staging-buffer parent-save-path staging-path
-                     new-save-path picked-segment picked-cum-turn additional-roots)
-                  ;; Arming or a failed fork must not discard source definitions.
-                  (niwa-execution-stop-services session)))
+                     new-save-path picked-segment picked-cum-turn additional-roots)))
             (when (file-directory-p staging-path)
               (ignore-errors (delete-directory staging-path t)))
             (when (buffer-live-p staging-buffer)

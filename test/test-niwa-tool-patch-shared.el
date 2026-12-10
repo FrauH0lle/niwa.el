@@ -18,7 +18,7 @@
              (workspace (niwa-workspace--create
                          :type 'file :id root :root root :name "notes"
                          :file-cache (niwa-test-file-cache-create)))
-             (session (niwa-session--create :workspace workspace :working-directory root :permission-mode 'edits))
+             (session (niwa-session--create :workspace workspace :working-directory root))
              (buffer (generate-new-buffer " *plain-note-patch*")))
      :before-each ((with-current-buffer buffer
                      (setq-local default-directory root niwa--workspace workspace niwa--session session)))

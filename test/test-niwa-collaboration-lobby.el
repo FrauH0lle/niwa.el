@@ -1782,7 +1782,7 @@ The list of stopped transports is bound to `stopped'."
            (niwa-schedule--workspaces nil) (niwa-schedule--timer nil)
            (now (niwa-schedule-now))
            (job (list :id id :name "Private" :prompt "secret" :preset 'niwa-implement
-                      :policy '(:model-provider "test:model" :reasoning-effort nil :permission-mode full-auto)
+                      :policy '(:model-provider "test:model" :reasoning-effort nil)
                       :timing '(:kind interval :seconds 900) :overlap 'skip
                       :created-at now :due (+ now 900) :status 'active)))
       (cl-labels

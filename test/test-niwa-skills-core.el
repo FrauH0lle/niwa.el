@@ -63,9 +63,7 @@
                   "/demo/SKILL.md" 'user)))
       (should (equal (cdr pair) (niwa-skill-path-patterns skill)))
       (should (equal (cdr pair) (niwa-skill-allowed-tools skill)))
-      (should (equal (mapcar (lambda (name) (list name :action 'allow))
-                            (cdr pair))
-                     (niwa-skill-allowed-tool-rules skill))))))
+      )))
 
 (niwa-deftest niwa-skills--coerce-context ()
   ,test
@@ -473,8 +471,6 @@ paths:
                      "Bash(git worktree list:*)"
                      "Bash(printf:*)")
                    (niwa-skill-allowed-tools worktree)))
-    (should (member '("Bash" :pattern "git rev-parse:*" :action allow)
-                    (niwa-skill-allowed-tool-rules worktree)))
     (should (string-match-p "best-effort and read-only" body))
     (should (string-match-p "git worktree list --porcelain" body))
     (should (string-match-p
@@ -1021,111 +1017,6 @@ description: present
                                       (string-prefix-p (format "niwa [%s]:" dir) m)
                                       (string-match-p "invalid YAML" m)))
                                warnings)))))
-      (delete-directory dir t)))
-
-  :doc "allowed-tools validation works before installation and rejects unknown tools"
-  (let* ((niwa-skills-include-bundled nil)
-         ;; The relative root is a project root; stand for trusted content.
-         (niwa-hooks-require-project-trust nil)
-         (dir (make-temp-file "niwa-skills-preinstall-" t))
-         (warnings nil))
-    (unwind-protect
-        (progn
-          (niwa-tool-clear-registry)
-          (niwa-skills-test--write-skill
-           dir "known-tools"
-           "name: known-tools
-description: known
-allowed-tools:
-  - Skill(foo)
-  - ListSkills
-" "Body")
-          (niwa-skills-test--write-skill
-           dir "unknown-tool"
-           "name: unknown-tool
-description: unknown
-allowed-tools:
-  - DoesNotExist
-" "Body")
-          (cl-letf (((symbol-function 'display-warning)
-                     (lambda (type message &rest args)
-                       (when (eq type 'niwa)
-                         (push message warnings))
-                       nil)))
-            (let* ((skills (niwa-skills-scan dir '(".")))
-                   (known (cl-find "known-tools" skills
-                                   :key #'niwa-skill-name :test #'equal)))
-              (should known)
-              (should
-               (equal '(("Skill" :name "foo" :action allow)
-                        ("ListSkills" :action allow))
-                      (niwa-skill-allowed-tool-rules known)))
-              (should-not (cl-find "unknown-tool" skills
-                                   :key #'niwa-skill-name :test #'equal))
-              (should (cl-some
-                       (lambda (message)
-                         (and (string-match-p "unknown-tool" message)
-                              (string-match-p "DoesNotExist" message)))
-                       warnings)))))
-      (niwa-tool-clear-registry)
-      (delete-directory dir t)))
-
-  :doc "allowed-tools strings are parsed into allowed-tool-rules at scan"
-  ;; --from-plist runs each `allowed-tools' string through the parser.
-  ;; Malformed entries warn-and-skip; valid entries become rules.
-  (let* ((niwa-skills-include-bundled nil)
-         (niwa-hooks-require-project-trust nil)
-         (dir (make-temp-file "niwa-skills-test-" t))
-         (warnings nil)
-         ;; Use the same fake-tool-get pattern as the parser tests so
-         ;; we don't depend on tool-registry registration order.
-         (fake-tools
-          `(("Read"     . ,(niwa-tool--create
-                            :name "Read" :handler #'ignore
-                            :get-path (lambda (_) "")))
-            ("Bash"     . ,(niwa-tool--create
-                            :name "Bash" :handler #'ignore
-                            :get-pattern (lambda (_) ""))))))
-    (unwind-protect
-        (cl-letf (((symbol-function 'niwa-tool-get)
-                   (lambda (n &optional _c) (cdr (assoc n fake-tools))))
-                  ((symbol-function 'display-warning)
-                   (lambda (type message &rest args)
-                     (when (eq type 'niwa) (push message warnings))
-                     nil)))
-          (niwa-skills-test--write-skill
-           dir "ok-rules"
-           "name: ok-rules
-description: ok
-allowed-tools:
-  - Read
-  - Bash(git status)
-" "Body")
-          (niwa-skills-test--write-skill
-           dir "with-bad-entry"
-           "name: with-bad-entry
-description: ok
-allowed-tools:
-  - Read
-  - bash(rm)
-  - Bash(echo *)
-" "Body")
-          (let* ((skills (niwa-skills-scan dir '(".")))
-                 (ok (cl-find "ok-rules" skills
-                              :key #'niwa-skill-name :test #'equal))
-                 (bad (cl-find "with-bad-entry" skills
-                               :key #'niwa-skill-name :test #'equal)))
-            ;; ok-rules: both entries parsed.
-            (should (equal '(("Read" :action allow)
-                             ("Bash" :pattern "git status" :action allow))
-                           (niwa-skill-allowed-tool-rules ok)))
-            ;; A malformed allowed-tools entry skips the whole skill
-            ;; rather than dropping individual entries.
-            (should (null bad))
-            (should (cl-some (lambda (m)
-                               (and (string-match-p "with-bad-entry" m)
-                                    (string-match-p "bash(rm)" m)))
-	                             warnings))))
       (delete-directory dir t)))
 
   :doc "project skill hooks require exact trusted manifest bytes"

@@ -25,7 +25,7 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-pending-inputs)
-(require 'niwa-permission-queue)
+
 (require 'niwa-prompt-submission)
 (require 'niwa-artifact-store)
 (require 'niwa-session-artifacts)
@@ -1613,19 +1613,6 @@ Remove the global hooks a started room installs afterwards."
     (let ((bodies (niwa-test--adopted-bodies data-buf)))
       (should (= 1 (length bodies)))
       (should (string-match-p "Raised before sharing" (car bodies)))))
-
-  :doc "shows guests a queued tool permission raised before the session was shared"
-  (niwa-view-test--with-buffers
-    (let ((session (niwa-session--create :permission-mode 'ask)))
-      (with-current-buffer data-buf
-        (setq-local niwa--session session)
-        (niwa-permission-request
-         (list :kind 'generic :tool-name "EarlyTool" :origin "/root"
-               :data-buffer data-buf :callback #'ignore)
-         session))
-      (let ((bodies (niwa-test--adopted-bodies data-buf)))
-        (should (= 1 (length bodies)))
-        (should (string-match-p "EarlyTool" (car bodies))))))
 
   :doc "adopts waiting interactions in the order they opened"
   (niwa-view-test--with-buffers

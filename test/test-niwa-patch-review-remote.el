@@ -63,49 +63,6 @@
     (should-not (cl-some (lambda (hunk) (plist-get hunk :selected))
                          (plist-get operation :hunks)))))
 
-(niwa-deftest niwa-patch-review-start/remote
-  (:doc "declares the remote surface: diff body, Apply, Reject, and revision feedback")
-  (with-temp-buffer
-    (pcase-let ((`(,overlay . ,proposal)
-                 (niwa-test--remote-review-overlay)))
-      (let ((remote (overlay-get overlay 'niwa--remote))
-            submitted)
-        (should (equal "diff" (plist-get remote :body-kind)))
-        (should (string-match-p "\\+new line" (plist-get remote :body)))
-        (should (equal '("Apply 1 change in 1 file" "Reject patch")
-                       (mapcar #'cdr (plist-get remote :options))))
-        (should (equal '("allow" "deny") (plist-get remote :option-roles)))
-        (cl-letf (((symbol-function 'niwa-patch-review--submit)
-                   (lambda (p) (setq submitted p))))
-          ;; Apply submits the staged selection unchanged.
-          (funcall (car (car (plist-get remote :options))))
-          (should (eq proposal submitted))
-          ;; Reject submits with nothing selected and no feedback, as the
-          ;; host's own Reject does.
-          (setq submitted nil)
-          (plist-put proposal :feedback "stale note")
-          (funcall (car (cadr (plist-get remote :options))))
-          (should (eq proposal submitted))
-          (should-not (plist-get proposal :feedback))
-          (should-not (cl-some (lambda (hunk) (plist-get hunk :selected))
-                               (plist-get (car (plist-get proposal
-                                                          :operations))
-                                          :hunks)))
-          ;; Feedback becomes a whole-patch revision request: the text
-          ;; lands on the proposal and nothing stays selected.
-          (setq submitted nil)
-          (dolist (hunk (plist-get (car (plist-get proposal :operations))
-                                   :hunks))
-            (plist-put hunk :selected t))
-          (funcall (plist-get remote :feedback) "keep the old guard")
-          (should (eq proposal submitted))
-          (should (equal "keep the old guard"
-                         (plist-get proposal :feedback)))
-          (should-not (cl-some (lambda (hunk) (plist-get hunk :selected))
-                               (plist-get (car (plist-get proposal
-                                                          :operations))
-                                          :hunks))))))))
-
 (niwa-deftest niwa-patch-review--refresh-remote
   (:doc "publishes current selections and edits without republishing unchanged folds")
   ,test
@@ -216,72 +173,6 @@
                                  (plist-get remote :notice)))
           (should (string-search "[truncated" (plist-get remote :notice)))
           (should (string-search "[truncated" (plist-get remote :body))))))))
-
-(niwa-deftest niwa-patch-review--remote-conflict-privacy
-  (:doc "A full guest's stale-buffer refusal retains native detail without sending host paths" :quiet t)
-  (niwa-view-test--with-buffers
-    (let* ((root (file-name-as-directory
-                  (make-temp-file "private-host-project-" t)))
-           (path (file-name-concat root "relative.txt"))
-           (workspace (niwa-workspace--create
-                       :type 'file :id root :root root :name "privacy"
-                       :file-cache (niwa-test-file-cache-create)))
-           (session (niwa-session-create "privacy" workspace root))
-           (guests (make-hash-table :test #'eql))
-           (room (list :transport 'transport :session session :guests guests
-                       :data-buffer data-buf :ui-requests (make-hash-table :test #'eql)
-                       :push-guests (make-hash-table :test #'equal)))
-           (niwa-collaboration--rooms (niwa-test-room-registry room))
-           (niwa-collaboration-remote-interactions t)
-           (niwa-interaction-prompt-created-hook
-            '(niwa-collaboration--on-prompt-created))
-           sent visited result)
-      (unwind-protect
-          (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
-                     (lambda (_transport peer frame)
-                       (push (cons peer frame) sent) t))
-                    ((symbol-function 'niwa-collaboration--transport-control)
-                     #'ignore))
-            (puthash 1 '(:name "Full guest" :writable t :ready t) guests)
-            (with-temp-file path (insert "old line\n"))
-            (with-current-buffer data-buf
-              (setq-local default-directory root
-                          niwa--workspace workspace niwa--session session)
-              (niwa-tool-patch-handler
-               (lambda (value) (setq result value))
-               (list :patch (concat "*** Begin Patch\n*** Update File: relative.txt\n"
-                                    "@@\n-old line\n+new line\n*** End Patch\n"))))
-            (let* ((initial (cdr (car sent)))
-                   (req-id (plist-get initial :reqId))
-                   (overlay (gethash req-id (plist-get room :ui-requests))))
-              (should (equal "ui-request" (plist-get initial :t)))
-              (setq visited (find-file-noselect path))
-              (with-current-buffer visited
-                (goto-char (point-max)) (insert "unsaved change\n"))
-              (setq sent nil)
-              (niwa-collaboration--dispatch-frame
-               room 1 (list :t "ui-response" :reqId req-id :option 0))
-              (should-not result)
-              (should (eq overlay (gethash req-id (plist-get room :ui-requests))))
-              (with-current-buffer view-buf
-                (should (string-search path (buffer-string))))
-              (let ((update (cdr (seq-find
-                                  (lambda (entry)
-                                    (equal "ui-request" (plist-get (cdr entry) :t)))
-                                  sent))))
-                (should update)
-                (should (string-search "Conflict:" (plist-get update :notice)))
-                (should (string-search "relative.txt" (plist-get update :body)))
-                (should-not (string-search root (json-encode update)))))
-            (with-current-buffer visited
-              (should (buffer-modified-p))
-              (should (string-search "unsaved change" (buffer-string))))
-            (should (equal "old line\n"
-                           (with-temp-buffer (insert-file-contents path) (buffer-string)))))
-        (when (buffer-live-p visited)
-          (with-current-buffer visited (set-buffer-modified-p nil))
-          (kill-buffer visited))
-        (delete-directory root t)))))
 
 (niwa-deftest niwa-plan-mode--remote-feedback
   (:doc "demotes the proposal and queues the templated revision request with attribution")

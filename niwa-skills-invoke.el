@@ -51,15 +51,12 @@
 (declare-function niwa-agent-get "niwa-agents" (name))
 (declare-function niwa-agent-invocation-hook-rules
                   "niwa-agents" (cl-x) t)
-(declare-function niwa-agent-invocation-skill-permission-rules
-                  "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-name "niwa-agents" (cl-x) t)
 (declare-function niwa-plan-read-only-p "niwa-agents"
                   (&optional session))
 (autoload 'niwa-agent--create "niwa-agents")
 (autoload 'niwa-agent-get "niwa-agents")
 (autoload 'niwa-agent-invocation-hook-rules "niwa-agents")
-(autoload 'niwa-agent-invocation-skill-permission-rules "niwa-agents")
 (autoload 'niwa-agent-name "niwa-agents")
 (autoload 'niwa-plan-read-only-p "niwa-agents")
 
@@ -97,17 +94,13 @@
 ;; `niwa-skills-preparation'
 (declare-function niwa-skills-preparation-expand-body
                   "niwa-skills-preparation"
-                  (text callback &optional skill session live-p rules hooks))
+                  (text callback &optional skill session live-p hooks))
 (declare-function niwa-skills-preparation-substitute
                   "niwa-skills-preparation"
                   (text arguments session skill))
-(declare-function niwa-skills-preparation-substitute-rules
-                  "niwa-skills-preparation" (rules skill session))
 (autoload 'niwa-skills-preparation-expand-body
   "niwa-skills-preparation")
 (autoload 'niwa-skills-preparation-substitute
-  "niwa-skills-preparation")
-(autoload 'niwa-skills-preparation-substitute-rules
   "niwa-skills-preparation")
 
 ;; `niwa-skills-syntax'
@@ -130,13 +123,13 @@
   "Buffer-local pending request context for the next niwa-request.
 
 A plist of the form
-  (:permission-rules RULES :model MODEL :effort EFFORT
+  (:model MODEL :effort EFFORT
    :hook-rules HOOKS :bridge-tools NAMES :invoked-skills SKILLS)
 
 populated by user-dispatched skill invocation before `gptel-send'
 fires.  The prompt transform consumes MODEL and EFFORT before request
 realization.  The WAIT-state begin handler in `niwa-presets.el' drains
-permission and hook rules into the new request and records invoked skills on
+hook rules into the new request and records invoked skills on
 the session (see `niwa-skills--drain-pending-context').
 
 Cleared on drain.  Cleared by an `unwind-protect' in the slash
@@ -168,7 +161,6 @@ is present.
 
 The stash plist keys map onto request/session state:
 
-- :permission-rules -> `niwa-request-skill-permission-rules'
 - :model/:effort    -> resolved before engine dispatch and request realization
 - :hook-rules       -> `niwa-request-hook-rules'
 - :bridge-tools   -> `niwa-request-bridge-tools'
@@ -176,8 +168,6 @@ The stash plist keys map onto request/session state:
                        attached to this request, and all records are appended
                        to `niwa-session-invoked-skills'"
   (when-let* ((ctx niwa-skills--pending-request-context))
-    (when-let* ((rules (plist-get ctx :permission-rules)))
-      (setf (niwa-request-skill-permission-rules request) rules))
     (when-let* ((hooks (plist-get ctx :hook-rules)))
       (setf (niwa-request-hook-rules request) hooks))
     (when (plist-member ctx :bridge-tools)
@@ -242,8 +232,6 @@ Policy never changes after this realization boundary."
                ;; not whichever pending policy a later callback happens to see.
                (plist-put info :niwa-pending-implementation-policy
                           niwa--pending-implementation-policy)
-               (plist-put info :niwa-pending-permission-mode
-                          niwa--pending-permission-mode)
                (plist-put info :niwa-implementation-preparation
                           (niwa-implementation-policy-capture-preparation))
                (niwa-skills-request-model-policy))))
@@ -359,7 +347,7 @@ modify prepared bodies or invocation records."
      (niwa-hooks-decision-reason decision))))
 
 (cl-defun niwa-skills-activate-context
-    (origin &key permission-rules model effort hook-rules
+    (origin &key model effort hook-rules
             (bridge-tools :unrestricted) invoked-skill)
   "Apply skill-scoped overrides to the active context.
 
@@ -374,7 +362,6 @@ ORIGIN selects the install path:
   invocation (innermost) or request directly.  Model and effort are never
   installed on an already-realized request.
 
-PERMISSION-RULES is a list of parsed niwa rules to append.
 MODEL is a selector plist or nil.  EFFORT is an opaque gptel value or nil.
 HOOK-RULES is a list of normalized hook rules.  BRIDGE-TOOLS narrows the
 request's Eval bridge roster; `:unrestricted' is the identity.
@@ -384,11 +371,6 @@ compaction/replay."
   (cond
    ((eq origin 'user)
     (let ((existing niwa-skills--pending-request-context))
-      (when permission-rules
-        (setq existing
-              (plist-put existing :permission-rules
-                         (append (plist-get existing :permission-rules)
-                                 permission-rules))))
       (when model
         (setq existing (plist-put existing :model model)))
       (when effort
@@ -416,22 +398,14 @@ compaction/replay."
    (t
     (let ((req (niwa-skills--current-request))
           (inv (niwa-skills--current-invocation)))
-      ;; Permission and hook rules accumulate on the innermost slot.
+      ;; Hook rules accumulate on the innermost slot.
       (cond
        (inv
-        (when permission-rules
-          (setf (niwa-agent-invocation-skill-permission-rules inv)
-                (append (niwa-agent-invocation-skill-permission-rules inv)
-                        permission-rules)))
         (when hook-rules
           (setf (niwa-agent-invocation-hook-rules inv)
                 (append (niwa-agent-invocation-hook-rules inv)
                         hook-rules))))
        (req
-        (when permission-rules
-          (setf (niwa-request-skill-permission-rules req)
-                (append (niwa-request-skill-permission-rules req)
-                        permission-rules)))
         (when hook-rules
           (setf (niwa-request-hook-rules req)
                 (append (niwa-request-hook-rules req) hook-rules)))))
@@ -462,7 +436,6 @@ lifecycle events from the canonical preparation pipeline."
        (let ((context (plist-get outcome :request-context)))
          (niwa-skills-activate-context
           origin
-          :permission-rules (plist-get context :permission-rules)
           :model (plist-get context :model)
           :effort (plist-get context :effort)
           :hook-rules (plist-get context :hook-rules)
@@ -751,7 +724,7 @@ turn: the slot never changes hands, so the turn settles, aborts and reads
 as running as it would without a preparation.  Otherwise a temporary
 preparation request holds the slot, keeping the caller's Plan limits.
 The closure undoes that and calls CALLBACK with its outcome exactly once.
-The skill's rules and hooks are not lent to either: preparation passes
+The skill's hooks are not lent to either: preparation passes
 them to its own commands only."
   (let ((origin-buffer (current-buffer))
         (turn niwa--current-request)
@@ -814,8 +787,7 @@ sanitized `UserPromptExpansion' hook decision."
            :prepared-body expanded))
          (context
           (if command-p
-              (list :permission-rules (plist-get metadata :rules)
-                    :model (plist-get metadata :model)
+              (list :model (plist-get metadata :model)
                     :effort (plist-get metadata :effort)
                     :hook-rules (plist-get metadata :hooks)
                     :bridge-tools (niwa-skill-bridge-tools skill)
@@ -851,14 +823,10 @@ sanitized `UserPromptExpansion' hook decision."
          (scope (niwa-diagnostic-scope
                  (or session (niwa-skill-workspace skill))))
          (command-p (eq role 'command))
-         ;; The skill text was substituted for this session in preflight;
-         ;; the rules take the same directory, so they match what it prints.
-         (rules (niwa-skills-preparation-substitute-rules
-                 (niwa-skill-allowed-tool-rules skill) skill session))
          (hooks (and command-p (niwa-skill-hooks skill)))
          (metadata
           (list :skill skill :arguments arguments :role role
-                :origin origin :session session :rules rules
+                :origin origin :session session
                 :hooks hooks
                 :required-by-source-path
                 (plist-get node :required-by-source-path)
@@ -913,7 +881,7 @@ sanitized `UserPromptExpansion' hook decision."
               hooks)
            (fail (plist-get injection-outcome :reason)
                  (plist-get injection-outcome :message))))
-       skill session live-p rules hooks))))
+       skill session live-p hooks))))
 
 (defun niwa-skills--node-reachable-p (candidate root)
   "Return non-nil when CANDIDATE is ROOT or one of its dependencies."
@@ -1240,7 +1208,6 @@ DISPLAY-CALLBACK retain the normal fork dispatch meanings."
            :model (plist-get context :model)
            :effort (plist-get context :effort)
            :description task-description
-           :skill-permission-rules (plist-get context :permission-rules)
            :skill-hook-rules (plist-get context :hook-rules)
            :on-invocation on-invocation
            :result-handler

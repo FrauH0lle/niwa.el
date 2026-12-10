@@ -12,7 +12,6 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-agent)
 (require 'niwa-agent-control)
-(require 'niwa-sandbox)
 (require 'niwa-view-execution)
 (require 'niwa-collaboration-background nil t)
 (require 'niwa-execution-test-helpers
@@ -212,7 +211,6 @@
          (session (test-niwa-execution--session root))
          (foreign (test-niwa-execution--session root))
          (room (list :session session))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function (lambda (_event _context ack) (funcall ack t nil) t))
          (niwa-execution-event-functions (list #'niwa-collaboration--background-event))
          initial id started)
@@ -377,7 +375,6 @@
            (guests (make-hash-table :test #'eql))
            (room (list :session session :data-buffer parent :transport 'transport
                        :guests guests))
-           (niwa-sandbox-mode 'off)
            (niwa-execution-mailbox-delivery-function (lambda (_event _context ack) (funcall ack t nil) t))
            observation id sent)
       (puthash 1 (list :ready t :writable nil) guests)
@@ -396,7 +393,7 @@
              (lambda (value) (setq observation value))
              :session session :data-buffer buffer :owner owner
              :command '("sh" "-c" "printf 'first\\nsecond\\nthird\\nlast\\n'; sleep 30")
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat (niwa-session-save-path session)
                                                  "tool-results" "executions")
              :tool-use-id tool-id :kind kind :description "Inspect running output"

@@ -26,7 +26,6 @@
 (require 'niwa-agent-control)
 (require 'niwa-agent-persistence)
 (require 'niwa-chat)
-(require 'niwa-tool-exec-permission)
 (require 'niwa-journal-pins)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-fs)
@@ -1599,7 +1598,7 @@
                                 (setq probed t)
                                 (niwa-execution-target-probe
                                  (niwa-session-execution-target session)
-                                 refresh 'off)))
+                                 refresh)))
                              ((symbol-function
                                'niwa--run-session-start-hooks)
                               (lambda (&rest _) (setq started t)))
@@ -2393,64 +2392,6 @@
                                           (buffer-string)))
                   (should (string-match-p "After-compact prompt"
                                           (buffer-string)))))
-            (test-niwa-session-persistence--release-and-kill
-             buf session)
-            (test-niwa-session-persistence--release-and-kill
-             restored
-             (and restored (buffer-local-value 'niwa--session restored)))))
-      (delete-directory tempdir t)
-      (niwa-workspace-clear-registry)))
-  :doc "preserves operation, network, and resource authority across resume"
-  (cl-destructuring-bind (workspace . tempdir)
-      (test-niwa-session-persistence--make-tempdir-workspace)
-    (unwind-protect
-        (let* ((session (niwa-session-create "main" workspace))
-               (buf     (generate-new-buffer "*test-data-buf*"))
-               session-dir restored)
-          (unwind-protect
-              (progn
-                (setf (niwa-session-permission-rules session)
-                      '(("Read" :path "/tmp/foo/**" :action allow)
-                        ("Bash" :pattern "npx test*"
-                         :network t
-                         :file-system
-                         ((:path "/tmp/external-input" :access read))
-                         :action allow)))
-                (setf (niwa-session-resource-grants session)
-                      '((:path "/tmp/independent-input" :access read)))
-                (with-current-buffer buf
-                  (org-mode)
-                  (insert "Hi\n")
-                  (niwa-session-artifacts-save session buf))
-                (setq session-dir (niwa-session-save-path session))
-                (test-niwa-session-persistence--release-and-kill
-                 buf session)
-                (setq buf nil)
-                (setq restored (niwa-session-persistence-restore
-                                session-dir))
-                (with-current-buffer restored
-                  (should
-                   (equal
-                    '(("Read" :path "/tmp/foo/**" :action allow)
-                      ("Bash" :pattern "npx test*"
-                       :network t
-                       :file-system
-                       ((:path "/tmp/external-input" :access read))
-                       :action allow))
-                    (niwa-session-permission-rules
-                     niwa--session)))
-                  (should
-                   (equal
-                    '((:path "/tmp/independent-input" :access read))
-                    (niwa-session-resource-grants niwa--session)))
-                  (should
-                   (equal
-                    '(:level additive :additional-permissions
-                      (:network t :file-system
-                       ((:path "/tmp/external-input" :access read))))
-                    (niwa-tool-exec-permission-effective-sandbox-request
-                     '(:command "npx test") "Bash" "npx test" nil
-                     `(:session ,niwa--session :workspace ,workspace))))))
             (test-niwa-session-persistence--release-and-kill
              buf session)
             (test-niwa-session-persistence--release-and-kill

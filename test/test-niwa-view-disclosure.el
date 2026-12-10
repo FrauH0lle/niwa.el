@@ -726,8 +726,7 @@ response folding along with a dangerous best-guess preview path)."
    (let* ((old-plan "# Hidden plan\n")
           (session (niwa-session--create
                     :name "test"
-                    :workspace nil
-                    :permission-mode 'ask)))
+                    :workspace nil)))
      (with-current-buffer data-buf
        (setq-local niwa--session session))
      (with-current-buffer view-buf

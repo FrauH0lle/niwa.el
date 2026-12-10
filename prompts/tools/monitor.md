@@ -33,7 +33,4 @@ Watch repeated events from a command's stdout and wake the model when they arriv
   session. Already delivered events are not retracted.
 - Monitors are root-only, exist only during the current Emacs run, and are not
   restarted when a session resumes.
-- Uses Bash's permission checks and confinement. Request needed capabilities
-  through `sandbox_permissions`, `additional_permissions`, and `justification`.
-  For exact grant shapes and escalation rules, read `niwa://tools/execution.md`.
-  Do not use Monitor to bypass a denied Bash command.
+- The command runs directly on the session's execution target, like Bash.

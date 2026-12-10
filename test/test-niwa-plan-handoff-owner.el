@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(require 'niwa-auth)
+
 (require 'niwa-plan-handoff-test-support
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name))
@@ -54,7 +56,7 @@
                                     ('policy
                                      (setf (niwa-goal-implementation-policy owner)
                                            '(:model-provider "Balanced:balanced-model"
-                                             :reasoning-effort high :permission-mode edits))
+                                             :reasoning-effort high))
                                      (funcall save session buffer))))))
                              (accept-process-output nil .02))))))
               (niwa-plan-handoff--dispatch-submission
@@ -236,7 +238,6 @@
                           :text (buffer-string)
                           :submission-state (niwa-prompt-submission-state accepted-submission)
                           :pending niwa--pending-implementation-policy
-                          :pending-mode niwa--pending-permission-mode
                           :context niwa-skills--pending-request-context))
               (dolist (fsm sent) (gptel--fsm-transition fsm 'ABRT))
               (niwa-test--await 5 "Newer Direct owner fixture did not settle"
@@ -246,21 +247,19 @@
                       (append observations
                               (list :ordinary-model (plist-get (gptel-fsm-info ordinary) :model)
                                     :ordinary-effort (plist-get (gptel-fsm-info ordinary) :reasoning-effort)
-                                    :ordinary-policy (niwa-request-implementation-policy niwa--current-request)
-                                    :ordinary-mode (niwa-request-permission-mode-override niwa--current-request))))
+                                    :ordinary-policy (niwa-request-implementation-policy niwa--current-request))))
                 (gptel--fsm-transition ordinary 'ABRT)
                 (niwa-test--await 5 "Direct owner follow-up did not settle"
                   (not (niwa-turn-busy-p buffer))))))
         (with-current-buffer view (niwa-view-stream-stop))
         (kill-buffer view))
       (should changed)
-      (ert-info ((format "Direct owner: sends=%S, FSM preserved=%S, pending=%S, ordinary=%S/%S, override=%S"
+      (ert-info ((format "Direct owner: sends=%S, FSM preserved=%S, pending=%S, ordinary=%S/%S"
                          (plist-get observations :sent)
                          (eq newer-fsm (plist-get observations :fsm))
                          (plist-get observations :pending)
                          (plist-get observations :ordinary-model)
-                         (plist-get observations :ordinary-effort)
-                         (plist-get observations :ordinary-mode)))
+                         (plist-get observations :ordinary-effort)))
         (should (= 1 (plist-get observations :sent))))
       (should (= 1 (plist-get observations :hooks)))
       (should (eq newer (plist-get observations :request)))
@@ -268,18 +267,15 @@
       (should (equal newer-text (plist-get observations :text)))
       (should (eq 'pending (plist-get observations :submission-state)))
       (should-not (niwa-request-implementation-policy newer))
-      (should-not (niwa-request-permission-mode-override newer))
       (should-not (plist-get (gptel-fsm-info newer-fsm) :niwa-plan-handoff-source-buffer))
       (should-not (plist-get observations :pending))
-      (should-not (plist-get observations :pending-mode))
       (should-not (plist-get observations :context))
       (should (eq 'fast-model (plist-get observations :ordinary-model)))
       (should (eq 'low (plist-get observations :ordinary-effort)))
       (should-not (plist-get observations :ordinary-policy))
-      (should-not (plist-get observations :ordinary-mode))
       (should (equal "Fast:fast-model" (niwa-session-model-provider session)))
       (should (eq 'low (niwa-session-reasoning-effort session)))
-      (should (eq 'ask (niwa-session-permission-mode session)))))
+      ))
 
   :doc "Direct cannot seize a post-request or still-settling owner"
   (progn
@@ -344,64 +340,41 @@
               (should-not (plist-get observations :policy))
               (should (eq 'pending (niwa-prompt-submission-state submission)))
               (should-not niwa--pending-implementation-policy)
-              (should-not niwa--pending-permission-mode)
               (should-not niwa-skills--pending-request-context)
               (let ((ordinary (niwa--submit-generated-turn "Ordinary after rejected Direct")))
                 (should (eq 'fast-model (plist-get (gptel-fsm-info ordinary) :model)))
                 (should (eq 'high (plist-get (gptel-fsm-info ordinary) :reasoning-effort)))
                 (should-not (niwa-request-implementation-policy niwa--current-request))
-                (should-not (niwa-request-permission-mode-override niwa--current-request))
                 (gptel--fsm-transition ordinary 'ABRT)
                 (niwa-test--await 5 "Direct callback follow-up did not settle"
                   (not (niwa-turn-busy-p buffer)))))))))))
 
-(niwa-deftest niwa-plan-handoff--dispatch-submission/joined-authority (:quiet t)
+(niwa-deftest niwa-plan-handoff--dispatch-submission/accepted-policy (:quiet t)
   ,test
   (test)
-  :doc "Direct/Goal join accepted provider and actual authority on one admitted request"
+  :doc "Direct and Goal use the accepted model policy without changing the baseline"
   (progn
     (dolist (execution '(direct goal))
       (ert-info ((format "Accepted handoff: %s" execution))
         (niwa-handoff-owner-test--with-target
           (setf (plist-get selection :execution) execution)
-          ;; Ordinary selections differ from every accepted implementation axis.
+          ;; Ordinary model settings differ from the accepted settings.
           (niwa-model-set-session-provider
            session (niwa-model-resolve-provider "Fast:fast-model") buffer)
           (niwa-model-set-session-effort session 'high buffer)
           (with-current-buffer buffer
-            (niwa-permission-mode-set-raw 'ask)
-            (setf (niwa-session-sandbox-mode session) 'best-effort)
+
             (setq-local niwa-goal-token-budget 4321 niwa-model-workloads nil))
-          (let ((edit-tool (niwa-tool--create :name "AcceptedHandoffEdit" :groups '(edit)))
-                (command "make accepted-handoff-check")
-                (global-budget (default-value 'niwa-goal-token-budget))
-                (niwa-permission-rules nil)
+          (let ((global-budget (default-value 'niwa-goal-token-budget))
                 sent)
             (cl-labels
                 ((baseline (owner data)
                    (list (niwa-session-model-provider owner)
                          (niwa-session-reasoning-effort owner)
-                         (niwa-session-permission-mode owner)
-                         (niwa-session-sandbox-mode owner)
                          (buffer-local-value 'gptel-backend data)
                          (buffer-local-value 'gptel-model data)
                          (buffer-local-value 'gptel-reasoning-effort data)
-                         (buffer-local-value 'niwa-permission-mode data)
                          (buffer-local-value 'niwa-goal-token-budget data)))
-                 (authority (admitted mode outcome confinement)
-                   ;; No synthetic :mode: resolve this production request owner.
-                   (let ((context (list :session session :buffer buffer
-                                        :request admitted :workspace workspace)))
-                     (should-not (plist-member context :mode))
-                     (should (eq mode (niwa-bash-policy-effective-permission-mode context)))
-                     (should (eq confinement (niwa-bash-policy-effective-sandbox-mode context)))
-                     (should (eq outcome (niwa-bash-policy-check-permission
-                                          command :permission-context context)))
-                     (should (eq outcome
-                                 (niwa-check-permission
-                                  "AcceptedHandoffEdit" :tool-struct edit-tool
-                                  :session session :request admitted
-                                  :session-rules (niwa-session-permission-rules session))))))
                  (durable-goal (owner status)
                    (should (eq owner (niwa-session-goal session)))
                    (should (eq status (niwa-goal-status owner)))
@@ -438,28 +411,14 @@
                     (should (plist-member info :reasoning-effort))
                     (should-not (plist-get info :reasoning-effort))
                     (should (equal policy (niwa-request-implementation-policy admitted)))
-                    (should (eq 'full-auto (niwa-request-permission-mode-override admitted)))
                     (should-not niwa--pending-implementation-policy)
-                    (should-not niwa--pending-permission-mode)
-                    (authority admitted 'full-auto 'allow 'off)
-                    ;; Rules change after admission; the same request must deny.
-                    (let ((rules (niwa-session-permission-rules session)))
-                      (unwind-protect
-                          (progn
-                            (setf (niwa-session-permission-rules session)
-                                  `(("AcceptedHandoffEdit" :action deny)
-                                    ("Bash" :pattern ,command :action deny)))
-                            (authority admitted 'full-auto 'deny 'off))
-                        (setf (niwa-session-permission-rules session) rules)))
                     (should (equal source-before (baseline session buffer)))
                     (should (equal target-before (baseline session buffer)))
                     (if (eq execution 'goal)
                         (progn
                           (durable-goal goal 'active)
                           ;; Pause before settlement to avoid an automatic next turn.
-                          ;; The admitted request retains its accepted authority.
-                          (should (eq goal (niwa-goal-pause)))
-                          (authority admitted 'full-auto 'allow 'off))
+                          (should (eq goal (niwa-goal-pause))))
                       (should-not goal))
                     ;; The fake provider completes the real admitted FSM normally.
                     (gptel--fsm-transition fsm 'DONE)
@@ -478,8 +437,6 @@
                       (should (eq 'fast-model (plist-get ordinary-info :model)))
                       (should (eq 'high (plist-get ordinary-info :reasoning-effort)))
                       (should-not (niwa-request-implementation-policy ordinary-request))
-                      (should-not (niwa-request-permission-mode-override ordinary-request))
-                      (authority ordinary-request 'ask 'ask 'best-effort)
                       (should (equal source-before (baseline session buffer)))
                       (should (equal target-before (baseline session buffer)))
                       (should (equal global-budget (default-value 'niwa-goal-token-budget)))

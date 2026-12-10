@@ -64,7 +64,7 @@
     (unwind-protect
         (progn
           (with-current-buffer owner
-            (setq-local niwa-permission-request-functions
+            (setq-local niwa-pre-tool-use-functions
                         (list (lambda (payload)
                                 (push (list 'handler (current-buffer)
                                             (plist-get payload :tool-name))
@@ -72,7 +72,7 @@
                                 '(:additional-context "owner policy")))))
           (with-temp-buffer
             (niwa-hooks-run-tool-event
-             'PermissionRequest '(:tool-name "Probe")
+             'PreToolUse '(:tool-name "Probe")
              (lambda (decision)
                (push (list 'callback (current-buffer)
                            (plist-get decision :additional-context))
@@ -85,7 +85,7 @@
           (with-temp-buffer
             (let ((fallback (current-buffer)) called)
               (niwa-hooks-run-tool-event
-               'PermissionRequest '(:tool-name "Probe")
+               'PreToolUse '(:tool-name "Probe")
                (lambda (_decision) (setq called (current-buffer)))
                (list :buffer owner) session nil nil nil)
               (should (eq fallback called)))))

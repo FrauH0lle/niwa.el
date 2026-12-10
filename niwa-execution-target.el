@@ -14,13 +14,6 @@
 ;; and the suspension is a macro, so this is a load-time dependency.
 (require 'niwa-transport)
 
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-invalidate-probe-cache
-                  "niwa-sandbox" (&optional workdir))
-(declare-function niwa-sandbox-probe "niwa-sandbox" (&optional workdir))
-(autoload 'niwa-sandbox-invalidate-probe-cache "niwa-sandbox")
-(autoload 'niwa-sandbox-probe "niwa-sandbox")
-
 ;; `tramp'
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
 (declare-function tramp-get-connection-process "tramp" (vec))
@@ -658,42 +651,12 @@ an unrecognized one leaves the readiness diagnostic naming the programs."
             (error name)))))
     niwa-execution-target--hard-dependencies)))
 
-(defun niwa-execution-target--apply-sandbox-readiness
-    (target readiness sandbox-mode)
-  "Return READINESS with TARGET's effective SANDBOX-MODE facts."
-  (let ((readiness (copy-sequence readiness)))
-    (when sandbox-mode
-      (setq readiness (plist-put readiness :sandbox-mode sandbox-mode)))
-    (when (and (niwa-execution-target-remote-p target)
-               (eq 'ready (plist-get readiness :status)))
-      (pcase sandbox-mode
-        ('off
-         (setq readiness (plist-put readiness :sandbox-status 'off)))
-        ((or 'best-effort 'required)
-         (let ((availability
-                (niwa-sandbox-probe
-                 (niwa-execution-target-workspace-root target))))
-           (if (plist-get availability :available)
-               (setq readiness
-                     (plist-put readiness :sandbox-status 'bubblewrap))
-             (setq readiness
-                   (plist-put readiness :sandbox-status 'unavailable))
-             (setq readiness
-                   (plist-put readiness :sandbox-reason
-                              (plist-get availability :reason)))
-             (when (eq sandbox-mode 'required)
-               (setq readiness (plist-put readiness :status 'blocked))
-               (setq readiness
-                     (plist-put readiness :reason 'sandbox-unavailable))))))))
-    readiness))
-
 (defun niwa-execution-target-probe
-    (target &optional refresh sandbox-mode)
+    (target &optional refresh)
   "Return TARGET readiness, probing its live connection when needed.
 
 The fixed probe result is cached for TARGET's live TRAMP connection.  A
-reconnect or non-nil REFRESH discards it and the matching Bubblewrap cache.
-  SANDBOX-MODE records the session's effective confinement requirement."
+reconnect or non-nil REFRESH discards it."
   (let* ((remote (niwa-execution-target-remote-p target))
          (connection (and remote
                           (niwa-execution-target--live-connection target)))
@@ -704,21 +667,10 @@ reconnect or non-nil REFRESH discards it and the matching Bubblewrap cache.
          (refresh (or refresh reconnected)))
     (unless remote
       (niwa-execution-target-refresh-incarnation target))
-    (when (and remote
-               (or refresh
-                   (null (niwa-execution-target-readiness target))))
-      (niwa-sandbox-invalidate-probe-cache
-       (niwa-execution-target-workspace-root target)))
-    (if (and (not refresh)
-             (niwa-execution-target-readiness target)
-             (eq sandbox-mode
-                 (plist-get (niwa-execution-target-readiness target)
-                            :sandbox-mode)))
+    (if (and (not refresh) (niwa-execution-target-readiness target))
         (niwa-execution-target-readiness target)
       (setf (niwa-execution-target-environment target) nil
             (niwa-execution-target-readiness target)
-            (niwa-execution-target--apply-sandbox-readiness
-             target
              (if (eq 'unsupported
                      (niwa-execution-target-support-tier target))
                  '(:status blocked :reason unsupported-target)
@@ -822,8 +774,7 @@ reconnect or non-nil REFRESH discards it and the matching Bubblewrap cache.
                  (error
                   (list :status 'blocked
                         :reason 'probe-failed
-                        :error (error-message-string err)))))
-             sandbox-mode))
+                        :error (error-message-string err))))))
       (when remote
         (setf (niwa-execution-target-connection-process target)
               (niwa-execution-target--live-connection target)))

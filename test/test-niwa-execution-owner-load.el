@@ -70,15 +70,13 @@
             (facade
              (progn
                (require 'niwa-execution)
-               (set 'niwa-sandbox-mode 'off)
                (let ((directory (make-temp-file "niwa-execution-cold-" t)))
                  (unwind-protect
                      (let ((result
                             (niwa-execution-run-one-shot
                              :name "niwa-cold-execution"
                              :command '("sh" "-c" "printf facade")
-                             :workdir directory
-                             :writable-roots (list directory))))
+                             :workdir directory)))
                        (unless (equal "facade" (plist-get result :output))
                          (error "Execution facade did not run a child")))
                    (delete-directory directory t)))

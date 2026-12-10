@@ -25,11 +25,8 @@
            (file-name-directory (locate-library "niwa"))))
          (compiled-root (make-temp-file "niwa-tool-owner-" t))
          (emacs (expand-file-name invocation-name invocation-directory))
-         (owners '("niwa-bash-policy.el"
-                   "niwa-hooks.el"
-                   "niwa-permission-review.el"
+         (owners '("niwa-hooks.el"
                    "niwa-pipeline.el"
-                   "niwa-tool-exec-permission.el"
                    "niwa-tool-exec.el"
                    "niwa-tool-exec-registration.el"
                    "niwa-tool-fs-read.el"
@@ -39,98 +36,7 @@
                    "niwa-tool-permission.el"
                    "niwa-tool-render-data.el"))
          (cases
-          '((bash-policy
-             (progn
-               (require 'niwa-bash-policy)
-               (unless (equal "git (2), rg"
-                              (niwa-bash-policy-commands-summary
-                               '("git" "git" "rg")))
-                 (error "Bash policy owner did not summarize commands"))
-               (unless
-                   (string-suffix-p
-                    "niwa-bash-policy.elc"
-                    (or (symbol-file 'niwa-bash-policy-commands-summary
-                                     'defun)
-                        ""))
-                 (error "Bash policy behavior has the wrong owner"))))
-            (approval-review
-            (progn
-               (require 'niwa-permission-review)
-               (require 'gptel-openai)
-               (let ((niwa-permission-reviewer 'auto)
-                     (gptel-backend (gptel-make-openai "Cold reviewer" :key "unused"))
-                     (gptel-model 'gpt-4o-mini)
-                     results)
-                 (with-temp-buffer
-                   (org-mode)
-                   (insert "Evaluate (+ 1 2) in this Emacs.\n")
-                   (let* ((session (niwa-session--create
-                                    :permission-mode 'edits
-                                    :root-buffer (current-buffer)))
-                          (entry (list :kind 'eval :session session
-                                       :data-buffer (current-buffer)
-                                       :expression "(+ 1 2)" :mode "live"
-                                       :callback (lambda (value) (push value results)))))
-                     (cl-letf (((symbol-function 'gptel-request)
-                                (lambda (_prompt &rest args)
-                                  (let ((callback (plist-get args :callback)))
-                                    (funcall callback
-                                             "{\"decision\":\"allow-once\",\"reason\":\"Exact user request\"}"
-                                             nil)
-                                    (funcall callback 'abort nil)))))
-                       (niwa-permission-review-start
-                        entry (lambda () (error "Unexpected human fallback")))))
-                   (unless (equal '(allow-once) results)
-                     (error "Cold reviewer did not settle once: %S" results)))
-                 (unless (string-suffix-p
-                          "niwa-permission-review.elc"
-                          (or (symbol-file 'niwa-permission-review-start 'defun) ""))
-                   (error "Reviewer did not load its compiled owner")))))
-            (exec-permission
-             (progn
-               (require 'niwa-structs)
-               (require 'niwa-permissions)
-               ;; The mode and rule owners define the variables this case
-               ;; binds.  Without them the let binds lexically and the owner's
-               ;; own defcustom then errors, surfacing as a spurious deny.
-               (require 'niwa-permission-mode)
-               (require 'niwa-permission-rules)
-               (require 'niwa-tool-exec-permission)
-               (let ((niwa-permission-mode 'full-auto)
-                     (niwa-permission-rules nil)
-                     outcome)
-                 (niwa-tool-exec-permission-check-eval-async
-                  nil '(:expression "(+ 1 2)")
-                  (lambda (result) (setq outcome result)))
-                 (unless (eq 'allow outcome)
-                   (error "Execution permission owner did not allow Eval")))
-               (when (featurep 'niwa-permission-queue)
-                 (error "Automatic Eval loaded the permission queue"))
-               (let ((niwa-permission-rules nil)
-                     (session (niwa-session--create
-                               :name "cold-prompt" :permission-mode 'ask))
-                     outcome)
-                 (with-temp-buffer
-                   (setq-local niwa--session session)
-                   (cl-letf (((symbol-function 'niwa-permission-prompt-render)
-                              (lambda (_entry _origin cont _count)
-                                (funcall cont 'deny-once))))
-                     (niwa-tool-exec-permission-check-eval-async
-                      nil '(:expression "(+ 1 2)")
-                      (lambda (result) (setq outcome result)))))
-                 (unless (and (eq 'deny outcome)
-                              (featurep 'niwa-permission-queue)
-                              (null (niwa-session-permission-queue session)))
-                   (error "Cold Eval prompt did not settle through the queue")))
-               (unless
-                   (string-suffix-p
-                    "niwa-tool-exec-permission.elc"
-                    (or (symbol-file
-                         'niwa-tool-exec-permission-check-eval-async
-                         'defun)
-                        ""))
-                 (error "Execution permission behavior has the wrong owner"))))
-            (exec-facade
+          '((exec-facade
              (progn
                (require 'niwa-execution-target)
                (require 'niwa-structs)
@@ -292,7 +198,7 @@
                      (tool (niwa-tool--create
                             :name "ColdRead" :read-only-p t))
                      (session (niwa-session--create
-                               :name "cold" :permission-mode 'ask)))
+                               :name "cold")))
                  (niwa-tool-permission-step
                   (list :tool tool :args nil :session session)
                  (lambda (_context) (setq called t)) #'ignore)

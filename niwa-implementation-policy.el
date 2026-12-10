@@ -4,8 +4,7 @@
 
 ;; Accepted Plan settings belong to an implementation request or its durable
 ;; Goal, never to the session's ordinary selection.  This module owns the
-;; serializable policy shape and strict model resolution.  Permission projection
-;; and request admission live in their existing owners.
+;; serializable policy shape and strict model resolution.
 
 ;;; Code:
 
@@ -34,16 +33,18 @@
 
 (defun niwa-implementation-policy-validate (policy)
   "Return serializable implementation POLICY, or signal for malformed data.
-Nil means no override.  A present policy has exactly one provider, explicit
-reasoning effort (nil means the model default), and canonical permission mode.
+Nil means no override.  A present policy has one provider and explicit
+reasoning effort (nil means the model default).
 Provider availability and effort support are checked only at dispatch."
   (when policy
-    (let ((keys '(:model-provider :reasoning-effort :permission-mode)))
+    (let ((keys '(:model-provider :reasoning-effort)))
       (unless (and (proper-list-p policy)
-                   (= (length policy) (* 2 (length keys)))
-                   (cl-every (lambda (key) (plist-member policy key)) keys)
+                   (zerop (% (length policy) 2))
+                   (cl-loop for field in keys
+                            always (= 1 (cl-loop for (key _) on policy by #'cddr
+                                                 count (eq key field))))
                    (cl-loop for (key _) on policy by #'cddr
-                            always (memq key keys))
+                            always (or (memq key keys) (eq key :permission-mode)))
                    (stringp (plist-get policy :model-provider))
                    (let ((label (plist-get policy :model-provider)))
                      (save-match-data
@@ -51,18 +52,16 @@ Provider availability and effort support are checked only at dispatch."
                             (not (string-blank-p (match-string 1 label)))
                             (not (string-blank-p (match-string 2 label))))))
                    (symbolp (plist-get policy :reasoning-effort))
-                   (not (keywordp (plist-get policy :reasoning-effort)))
-                   (memq (plist-get policy :permission-mode)
-                         '(ask edits full-auto)))
-        (error "Invalid implementation policy"))))
-  policy)
+                   (not (keywordp (plist-get policy :reasoning-effort))))
+        (error "Invalid implementation policy"))
+      (list :model-provider (plist-get policy :model-provider)
+            :reasoning-effort (plist-get policy :reasoning-effort)))))
 
 (defun niwa-implementation-policy-from-selection (selection)
   "Return the implementation policy captured by accepted SELECTION."
   (niwa-implementation-policy-validate
    (list :model-provider (plist-get selection :model-provider)
-         :reasoning-effort (plist-get selection :reasoning-effort)
-         :permission-mode (plist-get selection :mode))))
+         :reasoning-effort (plist-get selection :reasoning-effort))))
 
 (defun niwa-implementation-policy-model (policy)
   "Resolve POLICY's exact backend, model, and effort without fallback."

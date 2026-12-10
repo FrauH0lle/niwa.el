@@ -18,7 +18,7 @@
 (require 'niwa-notes)
 (require 'niwa-notes-list)
 (require 'niwa-models)
-(require 'niwa-permission-mode)
+
 (require 'niwa-session-persistence)
 (require 'niwa-session-codec)
 (require 'niwa-session-control-fs)
@@ -517,7 +517,6 @@
                (session (buffer-local-value 'niwa--session data)))
           (should (eq 'note-test-base (niwa-session-preset-name session)))
           (should (eq 'high (niwa-session-reasoning-effort session)))
-          (should (eq 'edits (niwa-session-permission-mode session)))
           (with-current-buffer data
             (should (eq 'note-reasoner gptel-model))
             (should (equal "Other" (gptel-backend-name gptel-backend))))

@@ -1210,12 +1210,8 @@ interaction. When a root view's last pending interaction closes while its
 session is idle, the zone offers the session's held idle work again: queued
 follow-ups first, then a background-event turn, otherwise an active Goal's
 continuation. The choice is made
-after the closing command, so a permission sibling rendered by the same
+after the closing command, so an interaction rendered by the same
 settlement still holds the work, and each offered path rechecks its own gates.
-After an expired permission queue the session waits for the user; the zone
-shows one non-interactive, non-pausing `permission-absence` notice for that
-hold, and ending the hold by submitting a message closes it and re-offers idle
-work like any other closed interaction.
 Interaction keybindings are active only when point is on the interaction text;
 composer input must never settle or cycle interaction prompts.
 `C-c C-j` explicitly visits pending questions and approvals, revealing a hidden
@@ -1493,7 +1489,7 @@ first view its windows back before taking that state over, so an abandoned
 bridge is not silently discarded along with the window state it was still
 waiting to restore.
 
-Its header is one identity line — session, permission mode, request state,
+Its header is one identity line — session, request state,
 workspace root, and execution target — followed by a warning-face alert line
 only when session state is off-nominal: an unready target, an unavailable
 sandbox, a lease that is neither owned nor local, or a pending publication.
@@ -1680,7 +1676,7 @@ uses the shared ACP session-operation path.
 The inherited context stays in the side data buffer for gptel but is below the
 view's projection boundary, so the side opens with only its origin header and
 new turns visible. The side has its own transient session, request lifecycle,
-permission queue, stream rendering, and composer. It has no session/input
+interaction queue, stream rendering, and composer. It has no session/input
 history, persistence, niwa-managed compaction, queued follow-ups, slash commands, skills,
 Goal/Plan/task state, or ordinary session hooks. `C-c RET` sends only while the
 side is idle and `C-c C-k` aborts the current side response. With gptel this does
@@ -2189,28 +2185,6 @@ gptel's hooks see the model's argument plist while pipeline events carry
 every specified argument in spec order, and both must identify one call.
 It shares the argument values, so a large argument is neither copied nor
 truncated into a false match.
-
-When an owning tool or agent turn used materially non-default child access,
-its source-backed row includes a durable `Sandbox:` line directly below the
-normal header in collapsed, expanded, and compact-event forms. Additional
-writes, network access, unrestricted or unavailable confinement, host `/proc`,
-refusals, and no-start outcomes use short plain-language descriptions.
-Default Bubblewrap/workspace-write/isolated/fresh-proc execution and additional
-read-only mounts remain silent.
-
-The line's class decides how loudly it reads.
-`niwa-execution-telemetry-sandbox-summary-class` returns `warning` only
-when something the model asked for did not run — a refusal, or a child that
-never started — and only that line's `!` marker takes
-`niwa-view-tool-warning`. The text retains `niwa-view-tool-metadata`.
-Every other disclosure is a `note`: a boundary
-wider than the strictest default is the boundary the session was configured or
-granted, so network access, an additional write path, an escalation, or an
-unavailable sandbox record what ran without claiming a fault. Notes take the
-`◇` marker and `niwa-view-tool-metadata`.
-
-The line is reconstructed from hidden transcript render-data rather than
-view-only state.
 
 High-level zone markers still define layout order in `niwa-view.el`.
 `niwa-view-interaction.el` turns the interaction marker into managed
@@ -2873,19 +2847,14 @@ I'll update the docs, run the focused checks, and ask before any risky action.
 
   n/p move  1-9 focus  RET choose  c custom  C-c C-c submit  q cancel
 
-Permission request from /root/verifier
-Allow Bash?
-  npx @emacs-eask/cli test ert test/test-niwa-view.el
-
 Steering
   1. [+] Keep the request spinner pinned above the composer.
 Follow-ups
-  1. [+] Also include a full mockup with agents and permissions.
+  1. [+] Also include a full mockup with agents.
   Manage queue… (pauses delivery; C-c C-e)
 
 Waiting for input · 2m 14s
 
-[auto]
 > I am drafting a follow-up while the request runs.
 ```
 
@@ -2911,7 +2880,7 @@ related input bindings are:
 - `C-c C-u`: clear current input
 - `C-a`: beginning of input line
 - `Shift-TAB` / `<backtab>`: cycle `ask`, `edits`, and `full-auto`
-- `C-<tab>` in the composer: toggle Plan without changing the permission mode
+- `C-<tab>` in the composer: toggle Plan
 
 These bindings apply only while point is in the editable composer. They use
 lookup-time keyboard routing rather than an overlay keymap, so an overlapping

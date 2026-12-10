@@ -973,21 +973,17 @@ ENTRIES is an alist of logical names and their content strings."
                 (niwa-hooks--log
                  session '(:event UserPromptSubmit :status ok))
                 (niwa-tool-repair-log-event session repair-event)
-                (niwa-permission-log
-                 session 'permission-decision :tool-name "Read")
                 (niwa-telemetry-record
                  session 'test-lifecycle :outcome 'buffered)
                 (with-current-buffer buf
                   (org-mode)
                   (niwa-session-artifacts-ensure-files session buf))
                 (dolist (file '("hook-log.eld" "repair-log.eld"
-                                "permission-log.eld" "telemetry-log.eld"))
+                                "telemetry-log.eld"))
                   (should
                    (file-readable-p
                     (file-name-concat
                      (niwa-session-save-path session) file))))
-                (should-not
-                 (niwa-session-permission-log-pending session))
                 (should-not
                  (niwa-session-telemetry-pending session))
                 (should-not
@@ -3210,8 +3206,6 @@ rotation never saves through a rebound temporary visited filename or prompts"
                (niwa-session-artifacts-save session buffer t))
               (set-buffer-modified-p nil))
             (write-region "grant\n" nil grant nil 'silent)
-            (setf (niwa-session-resource-grants session)
-                  (list (list :path grant :access 'read)))
             (with-current-buffer buffer
               (niwa-session-artifacts-save session buffer t)
               (set-buffer-modified-p nil))
@@ -3221,7 +3215,6 @@ rotation never saves through a rebound temporary visited filename or prompts"
               (should
                (niwa-session-artifacts-assert-mutation-authority
                 session buffer)))
-            (should-not (niwa-session-resource-grants session))
             (should-not
              (niwa-execution-target-incarnation-changed-p target))
             (let ((sidecar
@@ -4911,73 +4904,12 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
 ;;
 ;;; Phase 11: relocation, save-failure flag
 
-(niwa-deftest niwa-session-artifacts-reconcile-relocation (:quiet t)
-  ,test
-  (test)
-  :doc "rewrites permission rules whose :path is under the saved root"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project "id" "/new/root/" "ws"))
-         (session   (niwa-session-create "x" workspace)))
-    (setf (niwa-session-permission-rules session)
-          '(("Read"  :path "/old/root/foo/**" :action allow)
-            ("Read"  :path "/old/root/bar/baz" :action allow)
-            ("Bash"  :pattern "git log*"      :action allow)
-            ("Read"  :path "/elsewhere/baz"   :action deny)))
-    (niwa-session-artifacts-reconcile-relocation
-     session '(:type project :workspace-id "id"
-               :target-native-root "/old/root/" :name "ws"))
-    (let ((rules (niwa-session-permission-rules session)))
-      (should (equal (file-name-concat (expand-file-name "/new/root/")
-                                       "foo/**")
-                     (plist-get (cdr (nth 0 rules)) :path)))
-      (should (equal (file-name-concat (expand-file-name "/new/root/")
-                                       "bar/baz")
-                     (plist-get (cdr (nth 1 rules)) :path)))
-      ;; Bash rule untouched (no :path).
-      (should (equal "git log*" (plist-get (cdr (nth 2 rules)) :pattern)))
-      ;; Out-of-tree path untouched.
-      (should (equal "/elsewhere/baz"
-                     (plist-get (cdr (nth 3 rules)) :path))))
-    (niwa-workspace-clear-registry))
-  :doc "no-op when saved root matches current"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project "id2" "/same/root/" "ws"))
-         (session   (niwa-session-create "x" workspace))
-         (orig-rules '(("Read" :path "/same/root/foo" :action allow))))
-    (setf (niwa-session-permission-rules session) orig-rules)
-    (niwa-session-artifacts-reconcile-relocation
-     session '(:type project :workspace-id "id2"
-               :target-native-root "/same/root/" :name "ws"))
-    (should (equal orig-rules
-                   (niwa-session-permission-rules session)))
-    (niwa-workspace-clear-registry))
-  :doc "does not rewrite permission paths already under nested current root"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project "id3" "/old/root/packages/api/" "ws"))
-         (session   (niwa-session-create "x" workspace))
-         (orig-rules '(("Read" :path "/old/root/packages/api/foo" :action allow)
-                       ("Read" :path "/old/root/other" :action allow))))
-    (setf (niwa-session-permission-rules session) orig-rules)
-    (niwa-session-artifacts-reconcile-relocation
-     session '(:type project :workspace-id "id3"
-               :target-native-root "/old/root/" :name "ws"))
-    (let ((rules (niwa-session-permission-rules session)))
-      (should (equal "/old/root/packages/api/foo"
-                     (plist-get (cdr (nth 0 rules)) :path)))
-      (should (equal (file-name-concat
-                      (expand-file-name "/old/root/packages/api/")
-                      "other")
-                     (plist-get (cdr (nth 1 rules)) :path))))
-    (niwa-workspace-clear-registry)))
-
-
 (niwa-deftest niwa-session-artifacts/file-history-roundtrip ()
   ,test
   (test)
   :doc "a modifying tool routed through the pipeline lands a backup in file-history"
   (cl-destructuring-bind (session . tempdir)
       (test-niwa-session-persistence--make-materialized-session)
-    (setf (niwa-session-permission-mode session) 'edits)
     (unwind-protect
         (let* ((data-buf (get-buffer "*test-data-buf*"))
                (tracked  (file-name-concat tempdir "tracked.el"))

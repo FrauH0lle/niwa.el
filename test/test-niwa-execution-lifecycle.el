@@ -13,7 +13,6 @@
 (require 'niwa-execution-process)
 (require 'niwa-execution-target)
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
 (require 'niwa-session-persistence)
@@ -72,7 +71,6 @@
          (scratch-file (file-name-concat root "scratch.path"))
          (tombstone-file (file-name-concat root "tombstone.log"))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          owned sibling pid owned-id
          helper-result scratch tombstone)
@@ -148,7 +146,6 @@
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
          (original-signal-process (symbol-function 'signal-process))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          session execution-id kill-delivered-p kill-timer)
     (unwind-protect
@@ -216,7 +213,6 @@
   (let* ((root (make-temp-file "niwa-session-lifetime-" t))
          (pid-file (file-name-concat root "child.pid"))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          first-result second-result pid)
     (unwind-protect
         (progn
@@ -230,7 +226,7 @@
               "sh" "-c"
               "sleep 30 & child=$!; printf '%s' \"$child\" > \"$1\"; wait"
               "first" pid-file))
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms nil)
           (unless (eq system-type 'windows-nt)
             (test-niwa-execution--wait
@@ -239,7 +235,7 @@
            (lambda (value) (setq second-result value))
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "printf queued")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms nil)
           (should (= 2 (niwa-execution-teardown-session session)))
           (should-not first-result)

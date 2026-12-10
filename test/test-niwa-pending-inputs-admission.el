@@ -18,7 +18,7 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-transport)
 (require 'niwa-pending-inputs)
-(require 'niwa-permissions)
+
 (require 'niwa-presets)
 (require 'niwa-schedule)
 (require 'niwa-transcript-audit)
@@ -27,8 +27,7 @@
 (niwa-deftest niwa-pending-inputs--wake-for-event/admission (:quiet t)
   (dolist (implementation '(nil t))
     (dolist (sticky-plan '(nil t))
-      ;; Each engine retains a project control.  Wake permission selection is
-      ;; request-local; both storage modes still persist real transcripts.
+      ;; Both engines use a new request and preserve sticky Plan on wake.
       (niwa-engine-test--with-session :file-workspace (or implementation sticky-plan)
         (niwa-request-end)
         (let ((gptel--known-backends nil)
@@ -51,7 +50,6 @@
                         (lambda ()
                           (with-current-buffer buffer
                             (push (list niwa--current-request
-                                        (niwa-permission-mode-effective session)
                                         (niwa-plan-read-only-p session))
                                   admitted)))))
                   (niwa-model-set-session-provider
@@ -67,12 +65,9 @@
                                (copy-tree (default-value 'gptel-send--handlers))))
                   (niwa-chat-install-request-hooks)
                   (niwa-view--setup view buffer)
-                  (setf (niwa-session-permission-mode session) 'ask)
-                  (if implementation
-                      (setq-local niwa--pending-implementation-policy
-                                  (list :model-provider provider :reasoning-effort nil
-                                        :permission-mode 'full-auto))
-                    (setq-local niwa--pending-permission-mode 'full-auto))
+                  (when implementation
+                    (setq-local niwa--pending-implementation-policy
+                                (list :model-provider provider :reasoning-effort nil)))
                   (puthash buffer (list :data-buffer buffer :session session :status nil
                                         :guests (make-hash-table) :transport 'phone)
                            niwa-collaboration--rooms)
@@ -92,10 +87,6 @@
                     (niwa-test--await 5 "First request was not admitted"
                       (= 1 (length admitted)))
                     (let ((previous (caar admitted)))
-                      (should (eq 'full-auto (cadar admitted)))
-                      (should (eq 'full-auto
-                                  (niwa-request-permission-mode-override previous)))
-                      (should-not niwa--pending-permission-mode)
                       (should-not niwa--pending-implementation-policy)
                       ;; Complete the native fixture without contacting a provider.
                       (unless external
@@ -105,7 +96,7 @@
                       (should (equal '((:t "push")) controls))
                       (setq controls nil)
                       ;; The live baseline can change after the originating turn.
-                      (setf (niwa-session-permission-mode session) 'edits
+                      (setf
                             (niwa-session-plan-mode session) sticky-plan)
                       (niwa-agent-control-enqueue-execution-result
                        session "/root" "Background command finished" "wake-exec" t)
@@ -114,15 +105,8 @@
                         (= 2 (length admitted)))
                       (let ((wake-request (caar admitted)))
                         (should-not (eq previous wake-request))
-                        (should-not (niwa-request-permission-mode-override wake-request))
                         (should-not (niwa-request-implementation-policy wake-request))
-                        (should (eq 'edits (cadar admitted)))
-                        (should (eq sticky-plan (nth 2 (car admitted))))
-                        (when sticky-plan
-                          (should
-                           (eq 'deny
-                               (niwa-check-permission
-                                "Eval" :session session :request wake-request)))))
+                        (should (eq sticky-plan (cadar admitted))))
                       (unless external
                         (gptel--fsm-transition
                          (niwa-request-fsm (caar admitted)) 'DONE))
@@ -130,7 +114,7 @@
                         (not (niwa-turn-busy-p buffer)))
                       (should-not controls)
                       ;; Exercise the other initiators once per engine, not once
-                      ;; per permission configuration.  End with a fresh user turn.
+                      ;; per Plan and implementation configuration.  End with a fresh user turn.
                       (unless (or implementation sticky-plan)
                         (dolist (source '(workspace-schedule goal monitor bash wake mixed user))
                           (ert-info ((format "Completion after %S" source))

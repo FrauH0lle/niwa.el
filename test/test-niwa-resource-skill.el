@@ -10,8 +10,8 @@
 (require 'niwa-skills-core)
 (require 'niwa-structs)
 (require 'niwa-pipeline)
-(require 'niwa-permissions)
-(require 'niwa-permission-queue)
+
+
 (require 'niwa-skills-prompt)
 (require 'niwa-tool-fs)
 (require 'niwa-tool-skills)
@@ -33,8 +33,7 @@
                  :source-file file :source-dir external
                  :model-invocable-p t :active-p t))
          (session (niwa-session--create
-                   :workspace workspace :working-directory root
-                   :permission-mode 'full-auto :skills (list skill))))
+                   :workspace workspace :working-directory root :skills (list skill))))
     (unwind-protect
         (with-temp-buffer
           (org-mode)
@@ -58,8 +57,6 @@
              (niwa-tool-get "Read") (lambda (value) (setq result value))
              (list :file_path address))
             (should (string-match-p "Registered skill contents" result))
-            (should-not (niwa-session-resource-grants session))
-            (should-not (niwa-session-permission-queue session))
             (setf (niwa-skill-enabled-p skill) nil)
             (setq result nil)
             (niwa-pipeline-run-tool
@@ -67,8 +64,7 @@
              (list :file_path address))
             (should (string-prefix-p "Error:" result))
             (should-not (string-match-p "Registered skill contents" result))
-            (should-not (niwa-session-permission-queue session))))
-      (niwa-permission-queue-abort-all session)
+            ))
       (delete-directory external t)
       (delete-directory root t))))
 

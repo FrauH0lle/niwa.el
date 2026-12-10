@@ -9,8 +9,6 @@
 ;;; Code:
 
 ;; `niwa-execution'
-(declare-function niwa-execution-stop-services "niwa-execution" (session))
-(autoload 'niwa-execution-stop-services "niwa-execution")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save
@@ -357,7 +355,6 @@ the same reason a granted transfer waits for it."
                 (niwa-session-control-transfer-drain-blocker session)))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Cannot release control while %s is outstanding" blocker))
     (niwa-session-artifacts-save session data t)
-    (niwa-execution-stop-services session)
     (niwa-session-durability-lease-release
      (niwa-session-save-path session) session)
     (niwa-session-persistence-apply-read-only-mode

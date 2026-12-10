@@ -19,7 +19,7 @@
 (require 'niwa-session-artifacts)
 (require 'niwa-skills-core)
 (require 'niwa-skills-prompt)
-(require 'niwa-permission-persistence)
+
 (require 'niwa-plugin-ui)
 
 ;; Make fixture bindings dynamic even when Emacs lacks built-in images.
@@ -540,8 +540,6 @@ CODER is the ImageMagick output coder, PNG by default."
                         ((symbol-function 'niwa-skills-install-activation-hook)
                          #'ignore)
                         ((symbol-function 'niwa-view--ensure) #'ignore)
-                        ((symbol-function 'niwa-permission-validate-persistent-stores)
-                         #'ignore)
                         ((symbol-function 'niwa--run-session-start-hooks) #'ignore)
                         ((symbol-function 'niwa--probe-session-target) #'ignore)
                         ((symbol-function 'niwa-plugins-notify-pending-consent)

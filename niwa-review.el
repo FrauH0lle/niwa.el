@@ -222,23 +222,6 @@
   "Verify according to these instructions:\n\n%s\n\nInspect the target adversarially, run or recommend relevant checks when allowed, and finish with a final `VERDICT: PASS`, `VERDICT: FAIL`, or `VERDICT: PARTIAL` line."
   "Prompt format for custom verification instructions.")
 
-(defconst niwa-review--allowed-bash-patterns
-  '("git diff:*"
-    "git status:*"
-    "git log:*"
-    "git show:*"
-    "git merge-base:*"
-    "git rev-parse:*"
-    "git ls-files:*"
-    "git cat-file:*"
-    "git --no-pager diff:*"
-    "head")
-  "Skill-scoped permission grants for the reviewer's git inspection.")
-
-(defconst niwa-review--bash-deny-rule
-  '("Bash" :action deny)
-  "Generic Bash deny rule that constrains the reviewer to git grants.")
-
 (defconst niwa-review--command-specs
   '((review :name "review"
             :agent "reviewer"
@@ -953,23 +936,6 @@ The child's token `:usage' is retained when RESULT reports it."
         (append outcome (list :usage usage))
       outcome)))
 
-(defun niwa-review--git-allow-rules ()
-  "Return validation skill-scoped git inspection allow rules."
-  (mapcar (lambda (pattern)
-            (list "Bash" :pattern pattern :action 'allow))
-          niwa-review--allowed-bash-patterns))
-
-(defun niwa-review--permission-rules ()
-  "Return reviewer's skill-scoped permission rules, or nil."
-  (when-let* ((rules (niwa-review--git-allow-rules)))
-    (append rules (list niwa-review--bash-deny-rule))))
-
-(defun niwa-review--verify-permission-rules ()
-  "Return verifier git inspection grants, or nil.
-Unlike reviewer rules, these do not deny other Bash commands; normal
-permission policy decides whether verifier validation commands may run."
-  (niwa-review--git-allow-rules))
-
 (defun niwa-review--ensure-dispatch-deps (&optional command)
   "Load modules needed when a validation COMMAND is autoloaded directly.
 Loading the agents module registers the bundled agents."
@@ -1180,9 +1146,6 @@ WORKLOAD overrides the role's model policy when non-nil."
                                    (and workload
                                         (niwa-model-resolve-workload workload))
                                    :description (or hint (niwa-review--command-description command))
-                                   :skill-permission-rules
-                                   (if (eq command 'verify) (niwa-review--verify-permission-rules)
-                                     (niwa-review--permission-rules))
                                    :on-invocation
                                    (lambda (value)
                                      (setq invocation value path (niwa-agent-invocation-path value))

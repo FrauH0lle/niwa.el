@@ -69,8 +69,6 @@
                   "niwa-collaboration-guest" (names role session))
 
 ;; `niwa-coordination'
-(declare-function niwa-coordination-cap-turn
-                  "niwa-coordination" (data-buffer attribution))
 (declare-function niwa-coordination-reserved-p
                   "niwa-coordination" (workspace session-id))
 (autoload 'niwa-coordination-reserved-p "niwa-coordination")
@@ -106,14 +104,6 @@
 ;; `niwa-mentions'
 (declare-function niwa-mentions-file-token "niwa-mentions" (path))
 (autoload 'niwa-mentions-file-token "niwa-mentions")
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-absence-clear
-                  "niwa-permission-queue" (session))
-(declare-function niwa-permission-absence-held-p
-                  "niwa-permission-queue" (session))
-(autoload 'niwa-permission-absence-clear "niwa-permission-queue")
-(autoload 'niwa-permission-absence-held-p "niwa-permission-queue")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-assert-new-mutation-authority
@@ -316,7 +306,6 @@ With IGNORE-FAILURE-LATCH, the failure-recovery latch alone does not hold."
   (when-let* ((sess (or session (niwa-view--session))))
     (or (niwa-recovery-blocker sess)
         (niwa-session-pending-steering sess)
-        (niwa-permission-absence-held-p sess)
         (cl-find 'failed-turn (niwa-session-pending-follow-ups sess)
                  :key (lambda (entry) (plist-get entry :state)))
         (if ignore-failure-latch
@@ -592,8 +581,6 @@ explicitly selected skills applied together, with the same admission recheck."
                             :queued-at-time (float-time)
                             :queued-at-turn
                             (or (niwa-session-turn-count session) 0)))))
-          ;; A guest's message is a human instruction: it ends the wait.
-          (niwa-permission-absence-clear session)
           (niwa-pending-inputs-follow-up-changed session)
           (niwa-view--interaction-rebuild)
           (niwa-pending-inputs-schedule-held-input-delivery)
@@ -605,7 +592,6 @@ explicitly selected skills applied together, with the same admission recheck."
   (let ((session (niwa-view--session)))
     (unless session
       (user-error "No active session for follow-up"))
-    (niwa-permission-absence-clear session)
     (let* ((dropped-file-grants
             (niwa-view--pop-dropped-file-grants-for-input input session))
            (entry
@@ -643,7 +629,7 @@ explicitly selected skills applied together, with the same admission recheck."
            (pcase key
              (:invoked-skills t)
              (:bridge-tools (eq value :unrestricted))
-             ((or :permission-rules :hook-rules :model :effort)
+             ((or :hook-rules :model :effort)
               (null value))
              (_ nil))))
 
@@ -711,8 +697,6 @@ Clear SUBMITTED-DRAFT only if the composer still holds that exact text."
                (niwa-session-enqueue-pending-input
                 session 'steering prepared)))
     (niwa-recovery-save session)
-    ;; Queued steering is a user message: it ends a wait after expiry.
-    (niwa-permission-absence-clear session)
     (let ((input (plist-get entry :input)))
       (niwa-view-history-add input)
       (when submitted-draft
@@ -988,7 +972,6 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
                                   follow-ups)))
       (niwa-session-set-pending-input-failure-paused session nil)
       (niwa-session-set-pending-input-paused session nil)
-      (niwa-permission-absence-clear session)
       (niwa-recovery-save session)
       (niwa-view--interaction-rebuild)
       (niwa-view--drain-follow-up niwa--data-buffer))))
@@ -1162,15 +1145,7 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                                                    :role (plist-get entry :guest-role)
                                                    :room (plist-get entry :guest-room))
                                              (when-let* ((shared (plist-get entry :shared-question)))
-                                               (list :shared shared)))))
-                             (when (and niwa-view--pending-guest-attribution
-                                        (fboundp 'niwa-coordination-cap-turn))
-                               (let ((mode niwa--pending-permission-mode))
-                                 (niwa-coordination-cap-turn data-buffer niwa-view--pending-guest-attribution)
-                                 ;; Reading the coordination record can wait on target I/O.
-                                 (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
-                                   (setq niwa--pending-permission-mode mode)
-                                   (signal 'niwa-pending-input-room-unverified nil)))))))
+                                               (list :shared shared))))))))
                         ;; The entry needs its grant active to expand its own
                         ;; mentions, so an attempt that never reaches the
                         ;; transcript gives that authority back.  Once the
@@ -1411,8 +1386,7 @@ prompt, so their text cannot pose as the user.")
 (defun niwa-pending-inputs--interaction-pending-p (session view-buffer)
   "Return non-nil while SESSION or VIEW-BUFFER awaits a user decision.
 Only held follow-ups reach this gate; their display is not a decision."
-  (or (niwa-session-permission-queue session)
-      (niwa-session-pending-plan-approval session)
+  (or (niwa-session-pending-plan-approval session)
       (if (niwa-session-pending-follow-ups session)
           (niwa-view-interaction-blocking-p view-buffer)
         (niwa-view-interaction-pending-p view-buffer))))
@@ -1482,7 +1456,7 @@ A refused wake records its gate once per change of reason."
   "Start one background-event turn in DATA-BUFFER when no hold remains.
 The holds are those of the follow-up drain, plus queued follow-ups, which
 go first, and pending user decisions.  The turn is a new request, so it
-runs under the session's current permission settings."
+runs in the current session."
   (when-let* ((view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
@@ -1499,8 +1473,6 @@ runs under the session's current permission settings."
                (append (list :type 'background-event)
                        (and (fboundp 'niwa-coordination-event-attribution)
                             (niwa-coordination-event-attribution session))))
-         (when (fboundp 'niwa-coordination-cap-turn)
-           (niwa-coordination-cap-turn data-buffer niwa-view--pending-guest-attribution))
          (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type)))
                                            (niwa-agent-control-context-mailbox session)))
                 (trigger (if records (list :turn-trigger 'scheduled-wake :wake-runs records)
@@ -1790,11 +1762,7 @@ failing wake cannot loop."
                :id (plist-get entry :id)
                :category category
                :label
-               (format "%s %d"
-                       (if (eq category 'steering)
-                           "steering"
-                         "follow-up")
-                       position)
+               (format "#%d" position)
                :entry entry
                :context context
                :cockpit-buffer cockpit

@@ -489,7 +489,7 @@
         (with-current-buffer view-buf
           (should (equal "queued\nmessage"
                          (niwa-view-composer-draft-text nil t)))
-          (should (string-search "Editing follow-up 1"
+          (should (string-search "Editing #1"
                                  (niwa-view-test--rail-text)))
           (should-error (with-current-buffer (niwa-view-composer-buffer)
                           (niwa-view-send)) :type 'user-error)
@@ -1642,8 +1642,6 @@
        (with-current-buffer data-buf
          (setq-local niwa--session session))
        (setf (niwa-session-root-buffer session) data-buf)
-       (setf (niwa-session-permission-absence session)
-             (list :expired-at (float-time) :count 2))
        (with-current-buffer view-buf
          (setq-local niwa--session session)
          (cl-letf (((symbol-function 'niwa-view--interaction-rebuild)
@@ -1654,134 +1652,6 @@
                    ((symbol-function 'niwa-view--forward-input) #'ignore))
            ,@body)))))
 
-(niwa-deftest niwa-view--absence-clearing-sites
-  (:quiet t :doc "a submitted user message ends the wait after expiry")
-  ,test
-  (test)
-
-  :doc "queueing a follow-up from the composer clears the hold"
-  (test-pending-inputs--with-held-session
-    (should (niwa-permission-absence-held-p session))
-    (niwa-view--queue-follow-up "later")
-    (should-not (niwa-permission-absence-held-p session)))
-
-  :doc "a recorded prompt clears the hold once it is inserted"
-  (test-pending-inputs--with-held-session
-    (let (caller-ran)
-      (cl-letf (((symbol-function 'niwa-view--forward-input)
-                 (lambda (_input &rest keys)
-                   (should (niwa-permission-absence-held-p session))
-                   (funcall (plist-get keys :after-insert)))))
-        (niwa-view--submit-planned-input
-         "hello" nil nil nil (lambda () (setq caller-ran t)) t))
-      (should caller-ran)
-      (should-not (niwa-permission-absence-held-p session))))
-
-  :doc "a prompt rejected before dispatch keeps the hold"
-  (test-pending-inputs--with-held-session
-    (cl-letf (((symbol-function 'niwa-view--forward-input)
-               (lambda (_input &rest keys)
-                 (funcall (plist-get keys :on-block)))))
-      (niwa-view--submit-planned-input "hello" nil #'ignore nil nil t))
-    (should (niwa-permission-absence-held-p session)))
-
-  :doc "steering clears the hold only once it is queued"
-  (test-pending-inputs--with-held-session
-    (let ((submission (niwa-prompt-submission-create :input "steer")))
-      ;; A request that can no longer be steered queues nothing.
-      (cl-letf (((symbol-function 'niwa-view--prepare-steering-entry)
-                 #'ignore))
-        (should-not (niwa-view--queue-prepared-steering submission 'request)))
-      (should (niwa-permission-absence-held-p session))
-      (cl-letf (((symbol-function 'niwa-view--prepare-steering-entry)
-                 (lambda (&rest _) (list :input "steer")))
-                ((symbol-function 'niwa-view-history-add) #'ignore)
-                ((symbol-function 'niwa-agent-control-root-waiting-p)
-                 #'ignore))
-        (should (niwa-view--queue-prepared-steering submission 'request)))
-      (should-not (niwa-permission-absence-held-p session))))
-
-  :doc "a dispatch callback, not submission, decides whether the hold clears"
-  (test-pending-inputs--with-held-session
-    (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-               (lambda (input _display callback &rest _)
-                 (funcall callback
-                          (niwa-prompt-submission-create :input input))))
-              ((symbol-function 'niwa-view--dispatch-prepared-outcome)
-               (lambda (sub _buffer &rest keys)
-                 (when-let* ((before (plist-get keys :before-send)))
-                   (funcall before))
-                 (funcall (plist-get keys :dispatch) sub))))
-      (niwa-view--submit-planned-input "steer" nil nil #'ignore nil t))
-    (should (niwa-permission-absence-held-p session)))
-
-  :doc "saving an edit to queued steering is not a new message and keeps the hold"
-  (test-pending-inputs--with-held-session
-    (let ((state (list :saving nil)) finished)
-      (setq-local niwa-view--pending-input-edit state)
-      (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-                 (lambda (input _display callback &rest _)
-                   (funcall callback
-                            (niwa-prompt-submission-create :input input))))
-                ((symbol-function 'niwa-view--dispatch-prepared-outcome)
-                 (lambda (sub _buffer &rest keys)
-                   (when-let* ((before (plist-get keys :before-send)))
-                     (funcall before))
-                   (funcall (plist-get keys :dispatch) sub)))
-                ((symbol-function 'niwa-view--prepare-steering-entry)
-                 (lambda (&rest _) (list :input "edited")))
-                ((symbol-function 'niwa-pending-inputs--finish-replacement)
-                 (lambda (&rest _) (setq finished t))))
-        (niwa-pending-inputs--save-steering
-         state "edited" (niwa-request--create :session session)))
-      (should finished)
-      (should (niwa-permission-absence-held-p session))))
-
-  :doc "a /goal blocked by its submit hook keeps the hold"
-  (test-pending-inputs--with-held-session
-    (let (started)
-      (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-                 #'ignore)
-                ((symbol-function 'niwa-goal-start)
-                 (lambda (&rest _) (setq started t))))
-        (niwa-view--send-local-goal "/goal finish" "finish"))
-      (should-not started)
-      (should (niwa-permission-absence-held-p session))))
-
-  :doc "an accepted /goal clears the hold"
-  (test-pending-inputs--with-held-session
-    (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-               (lambda (input _display callback &rest _)
-                 (funcall callback
-                          (niwa-prompt-submission-create :input input))))
-              ((symbol-function 'niwa-goal-start) #'ignore)
-              ((symbol-function 'niwa-view-history-add) #'ignore)
-              ((symbol-function 'niwa-view--clear-submitted-input) #'ignore))
-      (niwa-view--send-local-goal "/goal finish" "finish"))
-    (should-not (niwa-permission-absence-held-p session)))
-
-  :doc "a guest's queued message clears the hold"
-  (test-pending-inputs--with-held-session
-    (niwa-view-enqueue-external-follow-up data-buf "from a guest"
-                                             :guest-name "Guest")
-    (should-not (niwa-permission-absence-held-p session)))
-
-  :doc "a background-event wake waits while held and runs once a message clears it"
-  (test-pending-inputs--with-held-session
-    (cl-letf (((symbol-function 'niwa-agent-control-wake-pending-p) #'always)
-              ((symbol-function 'niwa-turn-busy-p) #'ignore)
-              ((symbol-function 'niwa-recovery-blocker) #'ignore)
-              ((symbol-function 'niwa-view--reserved-goal-handoff-id)
-               #'ignore))
-      (should-not (niwa-pending-inputs--event-wake-view data-buf))
-      (niwa-permission-absence-clear session)
-      (should (eq view-buf (niwa-pending-inputs--event-wake-view data-buf)))))
-
-  :doc "the hold stops queued follow-ups from draining until it clears"
-  (test-pending-inputs--with-held-session
-    (should (niwa-view--follow-up-auto-drain-blocked-p session))
-    (niwa-permission-absence-clear session)
-    (should-not (niwa-view--follow-up-auto-drain-blocked-p session))))
 
 (niwa-deftest niwa-view--pending-input-text ()
   ,test
@@ -1825,7 +1695,7 @@
   :doc "allows bookkeeping-only context and unrestricted Eval policy"
   (should
    (niwa-view--steering-request-context-supported-p
-    '(:permission-rules nil :hook-rules nil
+    '(:hook-rules nil
       :bridge-tools :unrestricted :invoked-skills (alpha))))
   (dolist (context '((:permission-rules (rule))
                      (:hook-rules (rule))
@@ -2270,10 +2140,6 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
             (cons "paused input"
                   (lambda (session _data _view)
                     (niwa-session-set-pending-input-paused session t)))
-            (cons "permission"
-                  (lambda (session _data _view)
-                    (setf (niwa-session-permission-queue session)
-                          (list (list :id "p")))))
             (cons "plan approval"
                   (lambda (session _data _view)
                     (setf (niwa-session-pending-plan-approval session)

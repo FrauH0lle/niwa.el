@@ -77,14 +77,8 @@ path resolution, and environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `work://` retain their own roots.
 
-A directory selection is **not a permission grant**. Permission modes, rules,
-resource grants, protected paths, Plan ceilings, and sandbox writable roots stay
-owned by the shared session. Native operations on an external linked checkout
-still need ordinary resource authority. Confined Bash and local fresh Eval
-require their cwd to lie within an existing configured writable root; additive
-path grants alone do not satisfy that existing cwd boundary. Selecting a
-checkout never adds a writable root. Unconfined execution remains subject to its
-ordinary explicit authorization and hard denies.
+Selecting a directory changes the working directory, not the execution target
+or the checks on protected Niwa state.
 The default role also inherits its delegator's context observations, frozen
 with the agent: a named delegator's own selection, or for a root child the
 root's workspace guidance, memory index, environment, tool listing, skills and
@@ -772,12 +766,7 @@ and result notices instead of being repeated in the panel.
 ## Permission and confinement propagation
 
 Every nested agent shares the root session's direct rules, explicit denies,
-protected resources, resource grants, and confinement preference by reference.
-Its permission mode follows the live root baseline unless its spawning request
-or parent invocation carries an accepted implementation override. That override
-stays with the invocation and its descendants even after the root turn settles;
-an idle follow-up inherits the caller's current override rather than the previous
-invocation's. Explicit denies and immutable Plan restrictions still apply.
+protected resource paths by reference.
 Required decisions and direct interactions are attributed with the
 requester's canonical path and rendered in the root view's shared queues; child
 transcript views remain inspection-only. A turn blocked on either queue remains

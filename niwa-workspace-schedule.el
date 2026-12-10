@@ -52,10 +52,6 @@
 (autoload 'niwa-model-set-session-effort "niwa-models")
 (autoload 'niwa-model-set-session-provider "niwa-models")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-transition "niwa-permission-mode" (mode))
-(autoload 'niwa-permission-mode-transition "niwa-permission-mode")
-
 ;; `niwa-presets'
 (declare-function niwa-preset-apply "niwa-presets" (name &optional buffer))
 (defvar niwa-preset--registry)
@@ -459,7 +455,7 @@ default expiry."
     (unless (and (symbolp preset) (assq preset (bound-and-true-p niwa-preset--registry)))
       (user-error "Unknown preset %s" preset))
     (unless (and policy (ignore-errors (niwa-implementation-policy-validate policy)))
-      (user-error "A workspace schedule needs a model and permission mode"))
+      (user-error "A workspace schedule needs a model"))
     (append (list :id (or (plist-get previous :id) (format "s-%06x" (random #x1000000)))
                   :name name
                   :prompt prompt
@@ -468,7 +464,7 @@ default expiry."
                   :due due
                   :expires-at expires-at
                   :preset preset
-                  :policy (copy-tree policy)
+                  :policy (niwa-implementation-policy-validate policy)
                   :overlap 'skip
                   :status status)
             ;; Keys owned by other modules survive a change.
@@ -479,8 +475,8 @@ default expiry."
 
 (defun niwa-workspace-schedule-create (workspace entry)
   "Store proposed schedule ENTRY in WORKSPACE and return the stored entry.
-ENTRY comes from `niwa-workspace-schedule-propose'; the caller has had it
-approved.  A workspace holds at most `niwa-workspace-schedule-max'
+ENTRY comes from `niwa-workspace-schedule-propose'.
+A workspace holds up to `niwa-workspace-schedule-max'
 active or paused schedules."
   (let ((entry (if (niwa-workspace-schedule-get workspace (plist-get entry :id))
                    (plist-put (copy-sequence entry) :id
@@ -793,10 +789,9 @@ Emacs fired it."
 
 (cl-defun niwa-workspace-schedule--launch (workspace schedule run)
   "Start claimed RUN of SCHEDULE in a new session of WORKSPACE.
-The session's own preset, model, effort and permission mode start as the
-approved ones, so every turn in it runs under them until someone changes
-them there.  It is saved before its first message is submitted, without a
-window.  Return the committed run record, `setup-error' on failure."
+The new session starts with the stored preset, model and effort.  It is
+saved before its first message is submitted, without opening a window.
+  Return the committed run record, `setup-error' on failure."
   (let ((inhibit-interaction t)
         (root (niwa-workspace-schedule--root workspace))
         (name (format "%s %s" (plist-get schedule :name)
@@ -824,7 +819,6 @@ window.  Return the committed run record, `setup-error' on failure."
                buffer)
               (niwa-model-set-session-effort
                session (plist-get policy :reasoning-effort) buffer)
-              (niwa-permission-mode-transition (plist-get policy :permission-mode))
               (niwa-session-artifacts-save session buffer nil t)
               (setq run (niwa-workspace-schedule--record
                          workspace run :status 'launched

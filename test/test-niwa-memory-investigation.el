@@ -14,7 +14,6 @@
 (require 'niwa-memory-scope)
 (require 'niwa-memory-investigation)
 (require 'niwa-system)
-(require 'niwa-sandbox)
 
 (defun niwa-test-investigation--call (state operation args)
   "Run OPERATION with ARGS in STATE and wait for its bounded result."
@@ -70,7 +69,6 @@
 			(workspace (niwa-workspace--create :root directory))
 			(niwa-memory-dirs '("memory"))
 			(topic (file-name-concat directory "memory" "nested" "topic.md"))
-			(niwa-sandbox-mode 'off)
 			state)
 		   (unwind-protect
 		       (progn
@@ -104,7 +102,6 @@
 		 :doc "source search marks oversized evidence partial and remains usable on a remote workspace"
 		 (let ((directory (make-temp-file "niwa-investigation-remote-" t))
 		       (niwa-memory-dirs nil)
-		       (niwa-sandbox-mode 'off)
 		       state)
 		   (unwind-protect
 		       (niwa-test--with-local-shell-tramp '("memory-investigation")
@@ -134,7 +131,6 @@
          (default-directory (file-name-as-directory directory))
          (workspace (niwa-workspace--create :root directory))
          (niwa-memory-dirs nil)
-         (niwa-sandbox-mode 'off)
          (state (niwa-memory-investigation-create
                  (niwa-memory-scope-capture workspace) nil (lambda () t) #'ignore)))
     (unwind-protect
@@ -340,7 +336,6 @@
 			(niwa-memory-dirs nil)
 			(bin (file-name-concat directory "bin"))
 			(marker (file-name-concat directory "started"))
-			(niwa-sandbox-mode 'off)
 			state delivered)
 		   (unwind-protect
 		       (progn

@@ -11,7 +11,6 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
-(require 'niwa-sandbox)
 (require 'niwa-session-checkpoint)
 
 (niwa-deftest niwa-session-codec-validate-authority-mode ()
@@ -160,60 +159,6 @@
 ;;
 ;;; Permission rule hygiene
 
-(niwa-deftest niwa-session-codec--filter-permission-rules ()
-  ,test
-  (test)
-  :doc "keeps allow / deny / ask rules"
-  (let ((rules '(("Read" :path "/x" :action allow)
-                 ("Bash" :pattern "rm" :action deny)
-                 ("Write" :path "/y" :action ask))))
-    (should (equal rules
-                   (niwa-session-codec--filter-permission-rules rules))))
-  :doc "drops rules with unknown actions"
-  (let* ((rules '(("Read"  :path "/x" :action allow)
-                  ("Write" :path "/y" :action future-action)
-                  ("Bash"  :pattern "ls" :action allow)))
-         (filtered (niwa-session-codec--filter-permission-rules rules)))
-    (should (= 2 (length filtered)))
-    (should (equal "Read" (caar filtered)))
-    (should (equal "Bash" (caadr filtered))))
-  :doc "drops malformed entries"
-  (let ((rules '(("Read" :path "/x" :action allow)
-                 nil
-                 "not a rule"
-                 ("Bash" :pattern "echo" :action allow))))
-    (should (= 2 (length
-                  (niwa-session-codec--filter-permission-rules rules))))))
-
-
-(niwa-deftest niwa-session-codec--filter-resource-grants ()
-  ,test
-  (test)
-  :doc "keeps exact read and write grants"
-  (let ((grants '((:path "/tmp/read" :access read)
-                  (:path "/tmp/write" :access write))))
-    (should (equal grants
-                   (niwa-session-codec--filter-resource-grants
-                    grants))))
-  :doc "drops malformed grants and unknown access levels"
-  (should
-   (equal '((:path "/tmp/read" :access read))
-          (niwa-session-codec--filter-resource-grants
-           '((:path "/tmp/read" :access read)
-             (:path "/tmp/future" :access execute)
-             (:access write)
-             "not a grant"))))
-  :doc "keeps recursive grants and drops non-boolean recursive flags"
-  (should
-   (equal '((:path "/tmp/tree" :access read :recursive t))
-          (niwa-session-codec--filter-resource-grants
-           '((:path "/tmp/tree" :access read :recursive t)
-             (:path "/tmp/bad" :access read :recursive yes))))))
-
-
-;;
-;;; Goal round-trip
-
 (niwa-deftest niwa-session-codec--goal-to-plist ()
   ,test
   (test)
@@ -317,7 +262,7 @@
     (should (= 12 (niwa-goal-tokens-used restored))))
   :doc "round-trips policy through a real file without resolving an unavailable provider"
   (let* ((policy '(:model-provider "Unavailable:implementer"
-                   :reasoning-effort nil :permission-mode edits))
+                   :reasoning-effort nil))
          (goal (niwa-goal--create
                 :id "policy" :objective "Ship" :status 'blocked :reason "Need input"
                 :implementation-policy policy :token-budget 50
@@ -343,14 +288,11 @@
     (dolist (policy '(42
                       (:model-provider "Unavailable:implementer")
                       (:model-provider "Unavailable:implementer"
-                       :reasoning-effort nil :permission-mode unknown)
+                       :reasoning-effort "high")
                       (:model-provider "Unavailable:implementer"
-                       :reasoning-effort "high" :permission-mode ask)
+                       :reasoning-effort nil :extra t)
                       (:model-provider "Unavailable:implementer"
-                       :reasoning-effort nil :permission-mode ask :extra t)
-                      (:model-provider "Unavailable:implementer"
-                       :reasoning-effort nil :permission-mode ask
-                       :permission-mode full-auto)))
+                       :reasoning-effort nil :reasoning-effort high)))
       (let ((plist (copy-tree valid)))
         (plist-put plist :implementation-policy policy)
         (should-error (niwa-session-codec--goal-from-plist plist)))))
@@ -498,8 +440,6 @@
                          (plist-get plist :working-directory)))
           (should (plist-member plist :target-incarnation))
           (should (stringp (plist-get plist :target-incarnation)))
-          (should (equal 'ask (plist-get plist :permission-mode)))
-          (should (equal 'required (plist-get plist :sandbox-mode)))
           (should (eq t (plist-get plist :plan-mode)))
           (should (eq 'test-preset (plist-get plist :preset-name)))
           (should (equal "Test:test-model"
@@ -520,8 +460,6 @@
                          (plist-get plist :additional-roots)))
           (should (equal (niwa-session-workspace-instruction-hashes session)
                          (plist-get plist :workspace-instruction-hashes)))
-          (should (= 3 (length (plist-get plist :permission-rules))))
-          (should (= 2 (length (plist-get plist :resource-grants))))
           (should (= 2 (length (plist-get plist :tasks))))
           (should (plist-get plist :workspace))
           (should (plist-get plist :prompt-index))
@@ -554,42 +492,6 @@
                        (plist-get sidecar :target-incarnation)))
         (should-not (file-remote-p
                      (plist-get saved-workspace :target-native-root))))))
-  :doc "stores remote session authority without a client TRAMP prefix"
-  (let* ((identity (make-string 64 ?a))
-         (workspace
-          (niwa-workspace--create
-           :type 'project
-           :id "/ssh:first:/srv/project/"
-           :root "/ssh:first:/srv/project/"
-           :name "project"))
-         (session (niwa-session-create "main" workspace)))
-    (setf (niwa-execution-target-incarnation
-           (niwa-session-execution-target session))
-          "remote-host-a")
-    (setf (niwa-session-permission-rules session)
-          '(("Read" :path "/ssh:first:/srv/project/src/**" :action allow)
-            ("Bash" :pattern "git status"
-             :file-system
-             ((:path "/ssh:first:/srv/shared/input" :access read))
-             :action allow))
-          (niwa-session-resource-grants session)
-          '((:path "/ssh:first:/srv/project/out" :access write)))
-    (cl-letf (((symbol-function 'niwa-workspace-identity-read)
-               (lambda (_root) identity)))
-      (let ((sidecar (niwa-session-codec-serialize session)))
-        (should
-         (equal
-          '(("Read" :path "/srv/project/src/**" :action allow)
-            ("Bash" :pattern "git status"
-             :file-system ((:path "/srv/shared/input" :access read))
-             :action allow))
-          (plist-get sidecar :permission-rules)))
-        (should
-         (equal '((:path "/srv/project/out" :access write))
-                (plist-get sidecar :resource-grants)))
-        (should-not
-         (string-match-p "/ssh:first:"
-                         (prin1-to-string sidecar))))))
   :doc "fork fields default nil for a non-fork session"
   (let ((root (make-temp-file "niwa-test-proj-" t)))
     (unwind-protect
@@ -630,51 +532,7 @@
             (should (equal "abc123"
                            (plist-get plist :worktree-base-commit)))))
       (when (file-directory-p root)
-        (delete-directory root t))))
-  :doc "materializes the canonical global mode when the session inherits it"
-  (let ((root (make-temp-file "niwa-test-proj-" t))
-        (saved-mode (default-toplevel-value 'niwa-permission-mode)))
-    (unwind-protect
-        (let ((session
-               (test-niwa-session-persistence--make-session root)))
-          (setf (niwa-session-permission-mode session) nil)
-          (set-default-toplevel-value 'niwa-permission-mode 'edits)
-          (should (eq 'edits
-                      (plist-get
-                       (niwa-session-codec-serialize session)
-                       :permission-mode))))
-      (set-default-toplevel-value 'niwa-permission-mode saved-mode)
-      (when (file-directory-p root)
-        (delete-directory root t))))
-  :doc "refuses to persist retired permission modes"
-  (let ((root (make-temp-file "niwa-test-proj-" t)))
-    (unwind-protect
-        (let ((session
-               (test-niwa-session-persistence--make-session root)))
-          (setf (niwa-session-permission-mode session) 'default)
-          (should-error (niwa-session-codec-serialize session)
-                        :type 'error))
-      (when (file-directory-p root)
-        (delete-directory root t))))
-  :doc "materializes and validates the canonical global sandbox mode"
-  (let ((root (make-temp-file "niwa-test-proj-" t))
-        (saved-mode (default-toplevel-value 'niwa-sandbox-mode)))
-    (unwind-protect
-        (let ((session
-               (test-niwa-session-persistence--make-session root)))
-          (setf (niwa-session-sandbox-mode session) nil)
-          (set-default-toplevel-value 'niwa-sandbox-mode 'off)
-          (should (eq 'off
-                      (plist-get
-                       (niwa-session-codec-serialize session)
-                       :sandbox-mode)))
-          (setf (niwa-session-sandbox-mode session) 'auto)
-          (should-error (niwa-session-codec-serialize session)
-                        :type 'error))
-      (set-default-toplevel-value 'niwa-sandbox-mode saved-mode)
-      (when (file-directory-p root)
         (delete-directory root t)))))
-
 
 (niwa-deftest niwa-session-codec-validate-current-sidecar ()
   ,test
@@ -709,12 +567,6 @@
   :doc "rejects a current-version sidecar with a missing required key"
   (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
     (cl-remf plist :working-directory)
-    (should-error
-     (niwa-session-codec-validate-current-sidecar plist)
-     :type 'error))
-  :doc "requires resource grants even when none are stored"
-  (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
-    (cl-remf plist :resource-grants)
     (should-error
      (niwa-session-codec-validate-current-sidecar plist)
      :type 'error))
@@ -762,27 +614,6 @@
                                 :naming-input "Fix this"))))
     (cl-remf plist :naming-input)
     (should-error (niwa-session-codec-validate-current-sidecar plist)))
-  :doc "accepts only canonical persisted permission modes"
-  (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
-    (dolist (mode '(ask edits full-auto))
-      (should (eq plist
-                  (niwa-session-codec-validate-current-sidecar
-                   (plist-put plist :permission-mode mode)))))
-    (dolist (mode '(default accept-edits trust-all edit))
-      (should-error
-       (niwa-session-codec-validate-current-sidecar
-       (plist-put plist :permission-mode mode))
-       :type 'error)))
-  :doc "accepts only canonical persisted sandbox modes"
-  (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
-    (dolist (mode '(best-effort required off))
-      (should (eq plist
-                  (niwa-session-codec-validate-current-sidecar
-                   (plist-put plist :sandbox-mode mode)))))
-    (should-error
-     (niwa-session-codec-validate-current-sidecar
-      (plist-put plist :sandbox-mode 'auto))
-     :type 'error))
   :doc "accepts only boolean persisted Plan mode"
   (let ((plist (test-niwa-session-persistence--complete-sidecar nil)))
     (dolist (mode '(nil t))
@@ -870,8 +701,6 @@
                          (niwa-session-working-directory session)))
           (should (equal "main-2026-04-23T14-30-a9f2"
                          (niwa-session-session-id session)))
-          (should (eq 'ask (niwa-session-permission-mode session)))
-          (should (eq 'required (niwa-session-sandbox-mode session)))
           (should (niwa-session-plan-mode session))
           (should (eq 'test-preset (niwa-session-preset-name session)))
           (should (equal "Test:test-model"
@@ -906,10 +735,6 @@
                            (plist-get (cadr messages) :payload))))
           (should (= 3 (niwa-task-completed-turn
                         (car (niwa-session-tasks session)))))
-          (should (= 3 (length (niwa-session-permission-rules session))))
-          (should (equal '((:path "/tmp/exact-read" :access read)
-                           (:path "/tmp/exact-write" :access write))
-                         (niwa-session-resource-grants session)))
           (should (equal "Hi" (plist-get result :first-user-message)))
           (should (equal "Later" (plist-get result :latest-user-message)))
 			 (should (equal "later" (plist-get (car (niwa-session-pending-follow-ups session)) :input)))
@@ -986,8 +811,6 @@
                    (session (plist-get result :session))
                    (saved-again
                     (niwa-session-codec-serialize session)))
-              (should-not (niwa-session-permission-rules session))
-              (should-not (niwa-session-resource-grants session))
               (should-not (plist-get result :additional-roots))
               (should
                (equal opened-identity
@@ -1034,18 +857,7 @@
          (equal "remote-host-a"
                 (niwa-execution-target-incarnation
                  (niwa-session-execution-target session))))
-        (should
-         (equal
-          '(("Read" :path "/ssh:second:/srv/project/src/**" :action allow)
-            ("Bash" :pattern "git status"
-             :file-system
-             ((:path "/ssh:second:/srv/shared/input" :access read))
-             :action allow))
-          (niwa-session-permission-rules session)))
-        (should
-         (equal
-          '((:path "/ssh:second:/srv/project/out" :access write))
-          (niwa-session-resource-grants session))))))
+        )))
 
   :doc "drops persisted opaque and unknown agent task owners"
   (let ((root (make-temp-file "niwa-task-owner-roundtrip-" t)))
@@ -1184,21 +996,16 @@
           (test-niwa-session-persistence--deserialize-sidecar
            (list :goal old))))
     (should-not (niwa-session-goal (plist-get result :session))))
-  :doc "drops permission rules with unknown actions"
-  (let* ((plist (list :version niwa-session-codec-format-version
-                      :session-name "x"
-                      :permission-rules
-                      '(("Read"  :path "/x" :action allow)
-                        ("Write" :path "/y" :action future-action))
-                      :tasks nil
-                      :prompt-index nil
-                      :chapters nil
-                      :file-snapshots nil))
-         (session
-          (plist-get
-           (test-niwa-session-persistence--deserialize-sidecar plist)
-           :session)))
-    (should (= 1 (length (niwa-session-permission-rules session)))))
+  :doc "ignores old modes and grants on load and omits them on save"
+  (let* ((loaded (test-niwa-session-persistence--deserialize-sidecar
+                  '(:session-name "Legacy" :permission-mode full-auto
+                    :sandbox-mode required :permission-rules (("Bash" :action allow))
+                    :resource-grants ((:path "/old/input" :access read)))))
+         (session (plist-get loaded :session))
+         (saved (niwa-session-codec-serialize session)))
+    (should (equal "Legacy" (niwa-session-name session)))
+    (dolist (key '(:permission-mode :sandbox-mode :permission-rules :resource-grants))
+      (should-not (plist-member saved key))))
   :doc "preserves relocated working directories under the new workspace root"
   (let* ((old-root (make-temp-file "niwa-old-root-" t))
          (new-root (make-temp-file "niwa-new-root-" t))

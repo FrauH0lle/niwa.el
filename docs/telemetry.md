@@ -42,15 +42,7 @@ wall time and clamp emitted elapsed values so they never move backwards. Use
 `:duration-ms` for latency analysis and `:time` for correlation with external
 logs.
 
-Permission queue events use a stable `:permission-id` across admission, initial
-display, and settlement. `permission-displayed` occurs once per card, including
-when that card is later refreshed; `permission-enqueued` alone does not mean the
-user saw a prompt. `permission-resolved` counts user answers, while coalescing,
-owner-request sweeps, cancellations, and aborts retain distinct event or
-`:settlement-source` values. Captured admission modes are separate from Eval's
-`:eval-mode` (`live` or `fresh`). See [permission diagnostics](permissions.md)
-for event semantics and the richer resource-scope fields restricted to
-`permission-log.eld`.
+
 
 Telemetry may be disabled with `niwa-telemetry-enabled`. Events emitted
 before a new session has a directory are held in the session and flushed as
@@ -95,13 +87,13 @@ results in ordinary telemetry. It follows the normal enable switch, nil-field
 omission and workspace rotation lifetime; accepted bundle and public review
 schemas remain unchanged.
 
-The ordinary hook, permission, execution, and repair logs remain available for
+The ordinary hook, execution, and repair logs remain available for
 their subsystem-specific details. Telemetry connects their lifetimes through
 shared session, request, tool-use, execution, interaction, agent, Goal, and
 span identifiers.
 
 An ephemeral `/btw` conversation has no telemetry file of its own. Its
-allowlisted tool, permission, repair, sandbox, and managed-execution audit
+allowlisted tool, repair, and managed-execution audit
 events are redacted again, tagged with `:conversation-scope btw`, and recorded
 through the durable parent session. Conversational events remain transient.
 Side prompts, response prose, commands, tool arguments and results, paths,
@@ -549,8 +541,7 @@ layer or inspect the live process record.
 At profiler start and stop, telemetry records Git HEAD, dirty-file count,
 status hash, an exact dirty-content hash (tracked diff plus untracked
 file content hashes), loaded gptel artifact hash and checkout commit,
-Emacs and system versions, configured sandbox mode, and Bubblewrap
-availability. Library identity comes from Emacs's loaded-feature history, not
+and Emacs and system versions. Library identity comes from Emacs's loaded-feature history, not
 the first matching library on the current `load-path`. The hash and snapshot
 byte count describe the loaded artifact's **current disk bytes**, including
 bytecode when an `.elc` was loaded; they do not reconstruct bytes from load time.
@@ -571,7 +562,7 @@ which locates the client-side profiler output.
 
 The maintained
 [controlled session performance workload](https://github.com/FrauH0lle/niwa.el/blob/master/benchmark/session-performance-workload.md)
-exercises the native ApplyPatch tool, a child-agent permission request, retained
+exercises the native ApplyPatch tool, retained
 agent coordination, focused Bash tests, and an ignored-file-safe Elisp Xref
 search.  It defines normal, profiler-only, and full-debug runs from equivalent
 repository state.  Use profiler-only results for performance comparisons;
@@ -596,7 +587,7 @@ request context, not model input, and never emits the workspace object or payloa
 Transient `/btw` conversational calls do not create per-call events.
 Only gptel dispatch is observed. Claude Code requests run through ACP and emit
 no `provider-call` events: root and child turns, and isolated text and workload
-requests such as naming, context summaries, permission review, buddy and
+requests such as naming, context summaries, buddy and
 memory review, are absent from prompt-cache analysis. Root and child turn usage
 still reaches Goal accounting.
 

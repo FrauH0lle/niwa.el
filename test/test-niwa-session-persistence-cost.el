@@ -130,7 +130,7 @@
             (niwa-workspace-identity-ensure remote-root)
             (setq session (niwa-session-create "main" workspace))
             (niwa-execution-target-probe
-             (niwa-session-execution-target session) t 'off)
+             (niwa-session-execution-target session) t)
             (puthash (niwa-execution-target-identity
                       (niwa-session-execution-target session))
                      t niwa-session-durability--disclosed-targets)
@@ -201,7 +201,7 @@
             (niwa-workspace-identity-ensure remote-root)
             (setq session (niwa-session-create "main" workspace))
             (niwa-execution-target-probe
-             (niwa-session-execution-target session) t 'off)
+             (niwa-session-execution-target session) t)
             (puthash (niwa-execution-target-identity
                       (niwa-session-execution-target session))
                      t niwa-session-durability--disclosed-targets)
@@ -462,7 +462,7 @@ directories -- the existence probes and the lease listings."
             (niwa-workspace-identity-ensure remote-root)
             (setq session (niwa-session-create "main" workspace))
             (niwa-execution-target-probe
-             (niwa-session-execution-target session) t 'off)
+             (niwa-session-execution-target session) t)
             (puthash (niwa-execution-target-identity
                       (niwa-session-execution-target session))
                      t niwa-session-durability--disclosed-targets)

@@ -11,7 +11,6 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
-(require 'niwa-tool-exec-permission)
 (require 'niwa-agent-control)
 (require 'niwa-execution)
 
@@ -50,9 +49,6 @@
 
   :doc "covers every session slot and isolates both clone policies"
   (progn
-    (should (= 108
-               (length
-                (cdr (cl-struct-slot-info 'niwa-session)))))
     (should (niwa-session-fork--assert-clone-slot-completeness))
     (let* ((workspace
           (niwa-workspace--create
@@ -83,10 +79,6 @@
            :tasks (list task)
            :task-status-notes '((nil :note "note"))
            :last-task-write-turn 1
-           :permission-rules '(("Read" :path "/tmp" :action allow))
-           :resource-grants '((:path "/tmp/exact" :access read))
-           :permission-mode 'edits
-           :sandbox-mode 'off
            :plan-mode t
            :preset-name 'clone-preset
            :model-provider "clone:model"
@@ -115,7 +107,6 @@
            :hook-log-pending '((pending))
            :repair-log '((repair))
            :repair-log-pending '((repair-pending))
-           :permission-log-pending '((permission-pending))
            :telemetry-pending '((telemetry-pending))
            :hook-context-pending '((:event UserPromptSubmit))
            :execution-state 'execution
@@ -209,7 +200,6 @@
                      (niwa-session-hook-log-pending candidate)
                      (niwa-session-repair-log candidate)
                      (niwa-session-repair-log-pending candidate)
-                     (niwa-session-permission-log-pending candidate)
                      (niwa-session-telemetry-pending candidate)
                      (niwa-session-hook-context-pending candidate)
                      (niwa-session-execution-state candidate)
@@ -233,8 +223,6 @@
                      (niwa-session-lease candidate)
                      (niwa-session-lease-renewal-timer candidate)
                      (niwa-session-lease-renewal-job candidate)
-                     (niwa-session-permission-queue candidate)
-                     (niwa-session-permission-absence candidate)
                      (niwa-session-pending-plan-approval candidate)))
         (should-not value)))
     (dolist (candidate (list fork save-as))
@@ -248,8 +236,6 @@
     (should-not (eq (niwa-task-metadata (car (niwa-session-tasks source)))
                     (niwa-task-metadata (car (niwa-session-tasks save-as)))))
     (dolist (getter '(niwa-session-task-status-notes
-                      niwa-session-permission-rules
-                      niwa-session-resource-grants
                       niwa-session-agent-types-snapshot
                       niwa-session-tool-catalog
                       niwa-session-messages
@@ -288,8 +274,6 @@
     (should-not (niwa-session-chapters fork))
     (should (equal '((1 . (("/tmp/file" . (:version 1)))))
                    (niwa-session-file-snapshots fork)))
-    (should-not (eq (niwa-session-permission-rules source)
-                    (niwa-session-permission-rules fork)))
     (should-not (eq (niwa-session-reminders source)
                     (niwa-session-reminders fork)))
     (should-not (niwa-session-goal fork))
@@ -338,20 +322,11 @@
                  :role 'instruction
                  :origin 'user
                  :turn 3))
-               (_ (setf (niwa-session-permission-mode session) 'full-auto
-                        (niwa-session-permission-rules session)
-                        '(("Bash" :pattern "npx test*"
-                           :network t
-                           :file-system
-                           ((:path "/tmp/source-only" :access read))
-                           :action allow))
+               (_ (setf
                         (niwa-session-preset-name session) 'test-preset
-                        (niwa-session-sandbox-mode session) 'required
                         (niwa-session-model-provider session)
                         "test-backend:test-model"
                         (niwa-session-reasoning-effort session) 'high
-                        (niwa-session-resource-grants session)
-                        '((:path "/tmp/independent-only" :access read))
                         (niwa-session-reminders session)
                         (list source-reminder)
                         (niwa-session-pending-reminders session)
@@ -408,26 +383,6 @@
           (should (equal "test-backend:test-model"
                          (niwa-session-model-provider child)))
           (should (eq 'high (niwa-session-reasoning-effort child)))
-          (should (eq 'full-auto
-                      (niwa-session-permission-mode child)))
-          (should (eq 'required (niwa-session-sandbox-mode child)))
-          (should (equal
-                   '(("Bash" :pattern "npx test*"
-                      :network t
-                      :file-system
-                      ((:path "/tmp/source-only" :access read))
-                      :action allow))
-                   (niwa-session-permission-rules child)))
-          (should
-           (equal
-            '(:level additive :additional-permissions
-              (:network t :file-system ((:path "/tmp/source-only" :access read))))
-            (niwa-tool-exec-permission-effective-sandbox-request
-             '(:command "npx test") "Bash" "npx test" nil `(:session ,child))))
-          (should-not (eq (niwa-session-permission-rules session)
-                          (niwa-session-permission-rules child)))
-          (should-not (eq (niwa-session-resource-grants session)
-                          (niwa-session-resource-grants child)))
           (should-not (assoc 3 (niwa-session-prompt-index child)))
           (should-not (assoc 3 (niwa-session-file-snapshots child)))
           (should-not (assoc "future--2"
@@ -460,25 +415,6 @@
                                (niwa-session-mentions-shown session)))
           (should (eq 'test-preset
                       (niwa-session-preset-name child)))
-          (niwa-permission-add-session-resource-grant
-           child "/tmp/child-only" 'read)
-          (setf (niwa-session-permission-mode child) 'ask
-                (niwa-session-sandbox-mode child) 'off
-                (niwa-session-permission-rules child)
-                '(("Bash" :pattern "child-only" :action allow)))
-          (should (eq 'full-auto
-                      (niwa-session-permission-mode session)))
-          (should (eq 'required (niwa-session-sandbox-mode session)))
-          (should (equal
-                   '(("Bash" :pattern "npx test*"
-                      :network t
-                      :file-system
-                      ((:path "/tmp/source-only" :access read))
-                      :action allow))
-                   (niwa-session-permission-rules session)))
-          (should-not
-           (member '(:path "/tmp/child-only" :access read)
-                   (niwa-session-resource-grants session)))
           (let ((child-reminder (car (niwa-session-reminders child)))
                 (child-skill (car (niwa-session-skills child)))
                 (child-invoked-skill
@@ -1164,7 +1100,6 @@
   (let ((fixture (test-niwa-session-persistence--make-fork-ready))
         child-buffer
         lifecycle-sources
-        stopped
         source-state)
     (unwind-protect
         (let* ((session (plist-get fixture :session))
@@ -1182,25 +1117,12 @@
                 "test-backend:test-model"
                 (niwa-session-naming-state session) 'attempted
                 (niwa-session-naming-input session) "Source naming input"
-                (niwa-session-permission-mode session)
-                'full-auto
-                (niwa-session-sandbox-mode session)
-                'required
-                (niwa-session-permission-rules session)
-                '(("Bash" :pattern "npx test*" :action allow))
-                (niwa-session-resource-grants session)
-                '((:path "/tmp/external-input" :access read))
                 (niwa-session-hook-rules session)
                 '((:event UserPromptSubmit :command "true")))
           (setq source-state
                 (niwa-session-codec-serialize session))
           (cl-letf
-              (((symbol-function 'niwa-execution-stop-services)
-                (lambda (owner)
-                  (should (eq owner session))
-                  (should (equal '("fork") lifecycle-sources))
-                  (setq stopped t)))
-               ((symbol-function 'niwa--run-session-start-hooks)
+              (((symbol-function 'niwa--run-session-start-hooks)
                 (lambda (source)
                   (push source lifecycle-sources)))
                ((symbol-function 'niwa-model-apply-session-policy)
@@ -1209,7 +1131,6 @@
                   (niwa-session-fork-create
                    (plist-get fixture :buffer)
                    '(:fork-point-id "fixture-fork") (quote conversation))))
-          (should stopped)
           (should (buffer-live-p child-buffer))
           (should (equal '("fork") lifecycle-sources))
           (should (buffer-local-value 'niwa--session child-buffer))
@@ -1232,20 +1153,6 @@
                         (niwa-session-fork-type child)))
             (should (equal "test-backend:test-model"
                            (niwa-session-model-provider child)))
-            (should (eq 'full-auto
-                        (niwa-session-permission-mode child)))
-            (should (eq 'required
-                        (niwa-session-sandbox-mode child)))
-            (should (equal
-                     '(("Bash" :pattern "npx test*" :action allow))
-                     (niwa-session-permission-rules child)))
-            (should (equal
-                     '((:path "/tmp/external-input" :access read))
-                     (niwa-session-resource-grants child)))
-            (should-not (eq (niwa-session-permission-rules session)
-                            (niwa-session-permission-rules child)))
-            (should-not (eq (niwa-session-resource-grants session)
-                            (niwa-session-resource-grants child)))
             (should-not (eq (niwa-session-hook-rules session)
                             (niwa-session-hook-rules child)))
             (should (equal (niwa-session-hook-rules session)
@@ -1339,7 +1246,7 @@
 (niwa-deftest niwa-session-fork--retarget-worktree-state ()
   ,test
   (test)
-  :doc "retargets valid local paths and drops malformed copied path state"
+  :doc "retargets the working directory and copied snapshot paths"
   (let* ((source-root
           (file-name-as-directory
            (make-temp-file "niwa-worktree-retarget-source-" t)))
@@ -1353,42 +1260,15 @@
            :worktree-directory worktree-root
            :file-snapshots
            `((1 . ((,(file-name-concat source-root "local.el")
-                     . (:backup-name "local@v1")))))
-           :resource-grants
-           `((:path ,(file-name-concat source-root "grant.el")
-              :access read)
-             (:path "/external/grant.el" :access read)
-             (:path "relative-grant.el" :access read))
-           :permission-rules
-           `(("Read" :path ,(file-name-concat source-root "rule.el")
-              :action allow)
-             ("Read" :path "/external/rule.el" :action allow)
-             ("Bash" :pattern "git status" :action allow)
-             ("Read" :path 42 :action allow)))))
+                     . (:backup-name "local@v1"))))))))
     (unwind-protect
-        (let ((dropped
-               (niwa-session-fork--retarget-worktree-state
-                session)))
-          (should (= 2 (length dropped)))
+        (progn
+          (niwa-session-fork--retarget-worktree-state session)
+          (should (equal worktree-root (niwa-session-working-directory session)))
           (should
            (equal
             (file-name-concat worktree-root "local.el")
-            (caar (cdar (niwa-session-file-snapshots session)))))
-          (should
-           (equal
-            (list (file-name-concat worktree-root "grant.el")
-                  "/external/grant.el")
-            (mapcar
-             (lambda (grant) (plist-get grant :path))
-             (niwa-session-resource-grants session))))
-          (should
-           (equal
-            (list (file-name-concat worktree-root "rule.el")
-                  "/external/rule.el"
-                  nil)
-            (mapcar
-             (lambda (rule) (plist-get (cdr rule) :path))
-             (niwa-session-permission-rules session)))))
+            (caar (cdar (niwa-session-file-snapshots session))))))
       (delete-directory source-root t)
       (delete-directory worktree-root t))))
 
@@ -1748,14 +1628,6 @@
              (niwa-session-file-snapshots session)
              `((1 . ((,source-file
                       . (:backup-name ,backup-name :version 1)))))
-             (niwa-session-resource-grants session)
-             `((:path ,source-file :access write))
-            (niwa-session-permission-rules session)
-             `(("Write" :path ,source-file :action allow))
-             (niwa-session-permission-mode session)
-             'full-auto
-             (niwa-session-sandbox-mode session)
-             'required
              (niwa-session-model-provider session)
              "test-backend:test-model")
             (with-current-buffer (plist-get fixture :buffer)
@@ -1805,10 +1677,6 @@
                             (niwa-session-fork-type child)))
                 (should (equal source-root
                                (niwa-session-worktree-source-root child)))
-                (should (eq 'full-auto
-                            (niwa-session-permission-mode child)))
-                (should (eq 'required
-                            (niwa-session-sandbox-mode child)))
                 (should (equal worktree
                                (niwa-session-working-directory child)))
                 (should (equal "worktree/main-fork-1"
@@ -1829,11 +1697,6 @@
                         (caar
                          (cdar
                           (niwa-session-file-snapshots child)))))
-                (should
-                 (equal child-file
-                        (plist-get
-                         (car (niwa-session-resource-grants child))
-                         :path)))
                 (with-current-buffer child-buffer
                   (should
                    (equal

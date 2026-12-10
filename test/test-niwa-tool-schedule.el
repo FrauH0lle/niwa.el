@@ -14,18 +14,13 @@
 (require 'niwa-session-codec)
 (require 'niwa-workspace-identity)
 (require 'niwa-workspace-schedule)
-(require 'niwa-permission-mode)
+
 (require 'niwa-presets)
 (require 'helpers
          (file-name-concat
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
 
 (defconst niwa-tool-schedule-test--now 1795176000
   "2026-11-20 13:00:00 in Europe/Zurich (12:00 UTC).")
@@ -346,11 +341,11 @@
                      #'ignore '(:action "create" :when "20m" :note "x")))
       (should-not (niwa-session-schedules session)))))
 
-(defmacro niwa-tool-schedule-test--with-workspace-card (steps &rest body)
-  "Run BODY in a root request whose cards a person answers with STEPS.
+(defmacro niwa-tool-schedule-test--with-workspace (&rest body)
+  "Run BODY in a workspace schedule request.
 The session runs on `ws-models:ws-main' at effort `low'; the standard
 presets are registered.  `workspace' is the session's workspace."
-  (declare (indent 1) (debug t))
+  (declare (indent 0) (debug t))
   `(niwa-tool-schedule-test--with-request
      (let ((niwa-preset--registry niwa-preset--registry)
            (gptel--known-presets gptel--known-presets)
@@ -363,77 +358,26 @@ presets are registered.  `workspace' is the session's workspace."
                    gptel-model 'ws-main
                    gptel-reasoning-effort 'low)
        (unwind-protect
-           (niwa-pq-test--answering (,steps :here t)
-             ,@body)
+           (progn ,@body)
          (setq niwa-schedule--workspaces nil)))))
-
-(defun niwa-tool-schedule-test--card-texts ()
-  "Return the texts of the cards answered so far, oldest first."
-  (mapcar (lambda (card) (plist-get card :text)) (reverse niwa-pq-test--driven)))
 
 (niwa-deftest niwa-tool-schedule--handle/workspace ()
   ,test
   (test)
-  :doc "creating a workspace schedule in Full Access still shows the card, and approving stores it"
-  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
-    (setf (niwa-session-permission-mode session) 'full-auto)
+  :doc "creating a workspace schedule stores its model policy directly"
+  (niwa-tool-schedule-test--with-workspace
     (let* ((outcome (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage new issues; Notify only release blockers.\")"))
-           (stored (car (niwa-workspace-schedule-list workspace)))
-           (card (car (niwa-tool-schedule-test--card-texts))))
+                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage new issues.\")"))
+           (stored (car (niwa-workspace-schedule-list workspace))))
       (should (eq 'success (plist-get outcome :status)))
-      (should (= 1 (length niwa-pq-test--driven)))
-      (dolist (text '("Triage" "0 7 * * 1-5" "2026-11-23T07:00:00+01:00" "niwa-implement"
-                      "ws-models:ws-main" "low" "full-auto"
-                      "Triage new issues; Notify only release blockers."
-                      "previous run" "never"))
-        (ert-info (text) (should (string-search text card))))
-      (should-not (string-search "Escalation" card))
-      (should (equal '(:model-provider "ws-models:ws-main" :reasoning-effort low
-                                       :permission-mode full-auto)
+      (should (equal '(:model-provider "ws-models:ws-main" :reasoning-effort low)
                      (plist-get stored :policy)))
       (should (eq 'niwa-implement (plist-get stored :preset)))
       (should-not (plist-get stored :expires-at))
       (should (string-search (plist-get stored :id) (plist-get outcome :result)))))
 
-  :doc "a mode above the creating session's is flagged, and denying creates nothing"
-  (niwa-tool-schedule-test--with-workspace-card '(deny-once)
-    (let ((outcome (niwa-tool-schedule-test--call
-                    "(Schedule :action \"create\" :target \"workspace\" :name \"Nightly\" :when \"every 1d\" :note \"Run the slow suite.\" :permission_mode \"full-auto\" :model \"ws-models:ws-cheap\")")))
-      (should-not (eq 'success (plist-get outcome :status)))
-      (should (string-search "declined" (plist-get outcome :result)))
-      (should (string-search "Escalation: ask -> full-auto"
-                             (car (niwa-tool-schedule-test--card-texts))))
-      (should-not (niwa-workspace-schedule-list workspace))
-      (should-not niwa-schedule--workspaces)))
-
-  :doc "every change shows a new card that flags an escalation; denial leaves the schedule unchanged"
-  (niwa-tool-schedule-test--with-workspace-card
-      (lambda (number _card) (if (= number 2) '(deny-once) '(allow-once)))
-    (let* ((created (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")"))
-           (id (plist-get (car (niwa-workspace-schedule-list workspace)) :id))
-           (before (niwa-workspace-schedule-get workspace id)))
-      (should (eq 'success (plist-get created :status)))
-      (let ((denied (niwa-tool-schedule-test--call
-                     (format "(Schedule :action \"change\" :id %S :permission_mode \"full-auto\")" id))))
-        (should-not (eq 'success (plist-get denied :status)))
-        (should (string-search "Escalation: ask -> full-auto"
-                               (nth 1 (niwa-tool-schedule-test--card-texts))))
-        (should (equal before (niwa-workspace-schedule-get workspace id))))
-      (let ((changed (niwa-tool-schedule-test--call
-                      (format "(Schedule :action \"change\" :id %S :note \"Triage and label.\" :when \"0 8 * * 1-5\")" id)))
-            (after (niwa-workspace-schedule-get workspace id)))
-        (should (eq 'success (plist-get changed :status)))
-        (should (= 3 (length niwa-pq-test--driven)))
-        (should (string-search "Triage and label." (nth 2 (niwa-tool-schedule-test--card-texts))))
-        (should (equal "Triage and label." (plist-get after :prompt)))
-        (should (equal "2026-11-23T08:00:00+01:00"
-                       (niwa-schedule-format-time (plist-get after :due))))
-        (should (equal (plist-get before :policy) (plist-get after :policy))))))
-
-  :doc "at capacity, a creation or a change reactivating a finished schedule fails before any card"
-  (niwa-tool-schedule-test--with-workspace-card (lambda (_number _card) '(allow-once))
+  :doc "at capacity, a creation or a change reactivating a finished schedule fails"
+  (niwa-tool-schedule-test--with-workspace
     (let ((niwa-workspace-schedule-max 1))
       (niwa-tool-schedule-test--call
        "(Schedule :action \"create\" :target \"workspace\" :name \"Once\" :when \"30m\" :note \"Once.\")")
@@ -442,18 +386,16 @@ presets are registered.  `workspace' is the session's workspace."
          workspace id (lambda (entry) (plist-put (plist-put entry :status 'finished) :due nil)))
         (niwa-tool-schedule-test--call
          "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
-        (should (= 2 (length niwa-pq-test--driven)))
         (dolist (expression (list (format "(Schedule :action \"change\" :id %S :when \"1h\")" id)
                                   "(Schedule :action \"create\" :target \"workspace\" :name \"More\" :when \"1h\" :note \"More.\")"))
           (ert-info (expression)
             (let ((outcome (niwa-tool-schedule-test--call expression)))
               (should-not (eq 'success (plist-get outcome :status)))
               (should (string-search "already has 1" (plist-get outcome :result))))))
-        (should (= 2 (length niwa-pq-test--driven)))
         (should (eq 'finished (plist-get (niwa-workspace-schedule-get workspace id) :status))))))
 
-  :doc "a change can remove an expiry, and the card shows it"
-  (niwa-tool-schedule-test--with-workspace-card (lambda (_number _card) '(allow-once))
+  :doc "a change can remove an expiry"
+  (niwa-tool-schedule-test--with-workspace
     (niwa-tool-schedule-test--call
      "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\" :expires \"30d\")")
     (let ((id (plist-get (car (niwa-workspace-schedule-list workspace)) :id)))
@@ -461,13 +403,10 @@ presets are registered.  `workspace' is the session's workspace."
       (should (eq 'success (plist-get (niwa-tool-schedule-test--call
                                        (format "(Schedule :action \"change\" :id %S :expires \"never\")" id))
                                       :status)))
-      (let ((card (nth 1 (niwa-tool-schedule-test--card-texts))))
-        (should (string-search "expires-at" card))
-        (should (string-search "never" card)))
       (should-not (plist-get (niwa-workspace-schedule-get workspace id) :expires-at))))
 
-  :doc "list shows workspace schedules beside wake-ups, and cancel deletes one without a card"
-  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+  :doc "list shows workspace schedules beside wake-ups, and cancel deletes one"
+  (niwa-tool-schedule-test--with-workspace
     (niwa-tool-schedule-test--call
      "(Schedule :action \"create\" :when \"20m\" :note \"wake-up\")")
     (niwa-tool-schedule-test--call
@@ -481,17 +420,15 @@ presets are registered.  `workspace' is the session's workspace."
       (should (equal '("session" "workspace")
                      (mapcar (lambda (entry) (plist-get entry :target)) entries)))
       (should (equal "Triage" (plist-get workspace-entry :name)))
-      (should (equal "ask" (plist-get workspace-entry :permission_mode)))
       (should (eq 'success
                   (plist-get (niwa-tool-schedule-test--call
                               (format "(Schedule :action \"cancel\" :id %S)"
                                       (plist-get workspace-entry :id)))
                              :status)))
-      (should (= 1 (length niwa-pq-test--driven)))
       (should-not (niwa-workspace-schedule-list workspace))))
 
   :doc "an id that is not a canonical workspace schedule key never reaches the store"
-  (niwa-tool-schedule-test--with-workspace-card '(allow-once)
+  (niwa-tool-schedule-test--with-workspace
     (niwa-tool-schedule-test--call
      "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
     (let* ((stored (car (niwa-workspace-schedule-list workspace)))
@@ -509,8 +446,7 @@ presets are registered.  `workspace' is the session's workspace."
               (should-not (eq 'success (plist-get outcome :status)))))))
       (should (file-directory-p decoy))
       (should-not (niwa-workspace-schedule-get workspace "s-aaaaaa"))
-      (should (equal (list stored) (niwa-workspace-schedule-list workspace)))
-      (should (= 1 (length niwa-pq-test--driven))))))
+      (should (equal (list stored) (niwa-workspace-schedule-list workspace))))))
 
 (provide 'test-niwa-tool-schedule)
 ;;; test-niwa-tool-schedule.el ends here

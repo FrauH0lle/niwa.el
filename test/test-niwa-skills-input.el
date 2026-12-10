@@ -930,10 +930,9 @@ spanning lines")))
                  :context 'fork
                  :agent "explorer"))
          save-called status-called stop-called
-         baseline-recorded scoped-permission-seen
+         baseline-recorded
          queue-drain-scheduled post-hook-called)
-    (setf (niwa-session-skills session) (list skill)
-          (niwa-session-permission-mode session) 'ask)
+    (setf (niwa-session-skills session) (list skill))
     (niwa-skills-test--with-chat-buffer session
       (let ((niwa-slash-commands nil))
         (cl-letf (((symbol-function 'niwa-agent-get)
@@ -959,11 +958,6 @@ spanning lines")))
                    (lambda (_fsm) (setq baseline-recorded t)))
                   ((symbol-function 'niwa--run-turn-terminal-hook)
                    (lambda (_fsm event status)
-                     (setq scoped-permission-seen
-                           (and (eq 'full-auto
-                                    (niwa-request-permission-mode-override
-                                     niwa--current-request))
-                                (null niwa--pending-permission-mode)))
                      (setq stop-called
                            (list event status
                                  (not
@@ -980,7 +974,6 @@ spanning lines")))
                  (list (lambda (_start _end)
                          (setq post-hook-called t)
                          (error "Broken post-response hook")))))
-            (setq niwa--pending-permission-mode 'full-auto)
             (insert "$delegate do the thing")
             (goto-char (point-max))
             (should (eq 'skill (niwa-skills-input-dispatch-command)))
@@ -996,9 +989,6 @@ spanning lines")))
             (should (equal (list session (current-buffer) t) save-called))
             (should (equal '(Stop completed t) stop-called))
             (should baseline-recorded)
-            (should scoped-permission-seen)
-            (should-not niwa--pending-permission-mode)
-            (should (eq 'ask (niwa-session-permission-mode session)))
             (should queue-drain-scheduled)
             (should post-hook-called)
             (should (equal '(" Ready" success) status-called)))))))

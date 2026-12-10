@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Owns the browser owner-link authorities: changing permission mode and
+;; Owns the browser owner-link authorities:
 ;; creating isolated sessions for authenticated writable guests, including
 ;; Conversation Forks of the shared session.
 
@@ -94,10 +94,6 @@
                   (data-buffer text &rest keys))
 (autoload 'niwa-view-enqueue-external-follow-up "niwa-pending-inputs")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-transition
-                  "niwa-permission-mode" (mode))
-
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-sanitize
                   "niwa-session-artifacts" (name))
@@ -133,23 +129,6 @@
   (when-let* ((guest (niwa-collaboration--guest room peer))
               ((plist-get guest :owner)))
     guest))
-
-(defun niwa-collaboration--handle-set-mode (room peer frame)
-  "Set the session permission mode from owner PEER\='s FRAME.
-
-Only an owner-link guest may do this.  It is a typed frame rather than
-the `mode\=' slash command, which stays refused for every guest: that
-refusal protects the command allowlist from becoming an escalation path."
-  (when-let* ((guest (niwa-collaboration--owner room peer))
-              (requested (niwa-collaboration--guest-text
-                          (plist-get frame :mode)))
-              (mode (car (member requested '("ask" "edits" "full-auto"))))
-              (data-buffer (niwa-collaboration--room-data-buffer room)))
-    (with-current-buffer data-buffer
-      (niwa-permission-mode-transition (intern mode)))
-    (message "niwa: permission mode set to %s by owner %s"
-             mode (plist-get guest :name))
-    (niwa-collaboration--publish-status room)))
 
 (defun niwa-collaboration--handle-session-models (room peer)
   "Send PEER the current model choices when it can request a session in ROOM.

@@ -327,7 +327,6 @@ process starts under a loaded machine can take far longer than ten seconds."
             (niwa--session (niwa-session--create
                               :name "launcher" :working-directory default-directory
                               :workspace workspace))
-            (niwa-sandbox-mode 'off)
             (niwa-execution-mailbox-delivery-function nil)
             (spawn (symbol-function 'make-process))
             control)

@@ -258,7 +258,6 @@ headers of the configured setup, including niwa's session routing."
          session (niwa-model-resolve-provider (cons (gptel-backend-name backend) model))
          buffer)
         (niwa-model-set-session-effort session effort buffer)
-        (niwa-permission-mode-transition 'full-auto)
         (niwa-session-artifacts-save session buffer nil t)
         (when (getenv "NIWA_TB_DRY_RUN")
           ;; Realize the native request through gptel's own send path, with
@@ -282,7 +281,6 @@ headers of the configured setup, including niwa's session routing."
                    :tool-count (length (plist-get data :tools))
                    :tools (mapcar (lambda (tool) (plist-get tool :name))
                                   (plist-get data :tools))
-                   :permission-mode niwa-permission-mode
                    :instructions-chars (length (plist-get data :instructions))
                    :first-input-role (plist-get first :role)
                    :first-input-chars (length (plist-get first :content))

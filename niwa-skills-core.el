@@ -53,11 +53,6 @@
 (autoload 'niwa-hooks-normalize-rules "niwa-hooks")
 (autoload 'niwa-hooks-project-file-snapshot "niwa-hooks")
 
-;; `niwa-permission-rules'
-(declare-function niwa-permission-rules-parse
-                  "niwa-permission-rules" (entry))
-(autoload 'niwa-permission-rules-parse "niwa-permission-rules")
-
 ;; `niwa-plugins'
 (declare-function niwa-plugins-skill-dirs "niwa-plugins"
                   (&optional workspace))
@@ -196,7 +191,6 @@ skills."
   (context 'inline)
   agent
   allowed-tools
-  allowed-tool-rules
   (bridge-tools :unrestricted)
   model
   effort
@@ -522,8 +516,8 @@ yaml.el false sentinel :false.  Anything else is treated as t."
 
 (defconst niwa-skills-untrusted-warning
   "Project skill hooks and allowed-tools are ignored until trusted.  \
-M-x niwa-hooks-trust-project trusts all project hooks, skills and \
-permissions together; review the files it lists before agreeing."
+M-x niwa-hooks-trust-project trusts all project hooks and \
+skills together; review the files it lists before agreeing."
   "Warning on a project skill whose authority waits for content trust.")
 
 (defun niwa-skills--valid-name-p (name)
@@ -586,23 +580,6 @@ WORKSPACE owns the local diagnostic."
      (list 'skill-declared-shell source-file)
      "Skill at %s declares shell %S; skills run bash"
      source-file val)))
-
-(defun niwa-skills--parse-allowed-tool-rules (entries source-file)
-  "Map each ENTRY through `niwa-permission-rules-parse'.
-
-ENTRIES is the raw `allowed-tools' frontmatter list.  Returns a
-list of parsed niwa permission rules.  A malformed entry aborts the whole
-skill load: this function signals `user-error' on the first bad
-entry, and `niwa-skills--build-skill''s `condition-case' skips
-  the offending skill with a warning naming SOURCE-FILE."
-  (mapcar (lambda (entry)
-            (condition-case err
-                (niwa-permission-rules-parse entry)
-              (user-error
-               (user-error
-                "Malformed allowed-tools entry %S in %s: %s"
-                entry source-file (error-message-string err)))))
-          entries))
 
 (defun niwa-skills--hooks-plist-to-rules (hooks)
   "Convert plist-shaped HOOKS frontmatter to hook rule alists.
@@ -802,11 +779,6 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
      :context context
      :agent (and (stringp agent) agent)
      :allowed-tools (ensure-list allowed-tools)
-     :allowed-tool-rules
-     ;; Parse even when untrusted so a malformed entry fails the same way.
-     (let ((rules (niwa-skills--parse-allowed-tool-rules
-                   (ensure-list allowed-tools) source-file)))
-       (and (not untrusted-p) rules))
      :bridge-tools (niwa-skills--parse-bridge-tools plist source-file)
      :model (and model
                  (cond
@@ -972,8 +944,8 @@ DIAGNOSTIC-SCOPE supplies ownership for root-only scans."
              (niwa-diagnostic-scope (or diagnostic-scope workspace))
              (list 'skill-untrusted skill-file (plist-get snapshot :hash))
              "Project skill %s is not trusted; its hooks and allowed-tools \
-are ignored.  M-x niwa-hooks-trust-project trusts all project hooks, skills \
-and permissions together; review the files it lists before agreeing"
+are ignored.  M-x niwa-hooks-trust-project trusts all project hooks and skills together; \
+review the files it lists before agreeing"
              skill-file))
           (niwa-skills--from-plist
            raw-name plist skill-file source source-family
@@ -1194,8 +1166,6 @@ was trusted.  Return nil when the file cannot be read or parsed."
                               (niwa-skill-discovery-root skill)))))
             (when (and fresh (stringp body) (not (string-blank-p body)))
               (setf (niwa-skill-body copy) body
-                    (niwa-skill-allowed-tool-rules copy)
-                    (niwa-skill-allowed-tool-rules fresh)
                     (niwa-skill-hooks copy) (niwa-skill-hooks fresh)
                     (niwa-skill-warnings copy) (niwa-skill-warnings fresh))
               copy))

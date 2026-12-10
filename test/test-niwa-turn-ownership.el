@@ -8,6 +8,7 @@
 (require 'niwa)
 (require 'niwa-presets)
 (require 'niwa-review)
+(require 'niwa-turn)
 (require 'niwa-view)
 (require 'niwa-workspace-identity)
 (require 'niwa-tools)
@@ -54,78 +55,29 @@
   :doc "admission captures copied full policy and never restores baseline"
   (niwa-turn-ownership-test--with-session
     (niwa-request-end)
-    (let ((policy (list :model-provider "Provider:model" :reasoning-effort nil
-                        :permission-mode 'full-auto)))
-      (setf (niwa-session-permission-mode session) 'ask)
+    (let ((policy (list :model-provider "Provider:model" :reasoning-effort nil)))
       (setq niwa--pending-implementation-policy policy)
       (let ((admitted (niwa-request-begin session)))
         (should (equal policy (niwa-request-implementation-policy admitted)))
         (should-not (eq policy (niwa-request-implementation-policy admitted)))
-        (should (eq 'full-auto (niwa-request-permission-mode-override admitted)))
         (should-not niwa--pending-implementation-policy)
-        (should (eq 'ask (niwa-session-permission-mode session)))
-        (setf (niwa-session-permission-mode session) 'edits)
-        (niwa-request-end)
-        (should (eq 'edits (niwa-session-permission-mode session))))))
+        (niwa-request-end))))
 
   :doc "stale request teardown leaves incoming pending policy for admission"
   (niwa-turn-ownership-test--with-session
-    (let ((policy (list :model-provider "Provider:model" :reasoning-effort nil
-                        :permission-mode 'edits)))
+    (let ((policy (list :model-provider "Provider:model" :reasoning-effort nil)))
       (setq niwa--pending-implementation-policy policy)
       (let ((admitted (niwa-request-begin session)))
         (should (niwa-request-cancelled-p request))
         (should (equal policy (niwa-request-implementation-policy admitted)))
-        (should (eq 'edits (niwa-request-permission-mode-override admitted)))
         (should-not niwa--pending-implementation-policy))))
-
-  :doc "pending mode survives major mode and is consumed without session writes"
-  (niwa-turn-ownership-test--with-session
-    (niwa-request-end)
-    (setf (niwa-session-permission-mode session) 'full-auto)
-    (setq niwa--pending-permission-mode 'ask)
-    (org-mode)
-    (let ((admitted (niwa-request-begin session)))
-      (should (eq 'ask (niwa-request-permission-mode-override admitted)))
-      (should-not (niwa-request-implementation-policy admitted))
-      (should-not niwa--pending-permission-mode)
-      (niwa-request-end)
-      (should (eq 'full-auto (niwa-session-permission-mode session)))))
-
-  :doc "explicit authority leaves pending root mode and records its own mode"
-  (niwa-turn-ownership-test--with-session
-    (niwa-request-end)
-    (let (events)
-      (setq niwa--pending-permission-mode 'edits)
-      (cl-letf (((symbol-function 'niwa-telemetry-record)
-                 (lambda (_session event &rest fields)
-                   (push (cons event fields) events))))
-        (let ((admitted (niwa-request-begin
-                         session '(:permission-mode full-auto :plan-read-only t))))
-          (should (eq 'full-auto (niwa-request-permission-mode-override admitted)))
-          (should (niwa-request-plan-read-only admitted))
-          (should (eq 'edits niwa--pending-permission-mode))
-          (dolist (event '(request-queued request-start))
-            (should (eq 'full-auto
-                        (plist-get (alist-get event events) :permission-mode))))))))
-
-  :doc "explicit nil authority does not inherit shared preparation state"
-  (niwa-turn-ownership-test--with-session
-    (niwa-request-end)
-    (setq niwa--pending-permission-mode 'full-auto)
-    (let ((admitted (niwa-request-begin
-                     session '(:permission-mode nil :plan-read-only nil))))
-      (should-not (niwa-request-permission-mode-override admitted))
-      (should-not (niwa-request-plan-read-only admitted))
-      (should (eq 'full-auto niwa--pending-permission-mode))))
 
   :doc "nested readiness admission cannot consume an outer request's explicit authority"
   (niwa-turn-ownership-test--with-session
     (niwa-request-end)
     (let ((original (symbol-function 'niwa-request-assert-target-ready))
-          (options '(:permission-mode full-auto :plan-read-only t))
+          (options '(:plan-read-only t))
           entered replacement)
-      (setq niwa--pending-permission-mode 'edits)
       (cl-letf (((symbol-function 'niwa-request-assert-target-ready)
                  (lambda (&rest args)
                    (prog1 (apply original args)
@@ -136,22 +88,18 @@
                       :type 'user-error))
       (should (eq replacement niwa--current-request))
       (should-not (niwa-request-cancelled-p replacement))
-      (should (eq 'edits (niwa-request-permission-mode-override replacement)))
       (should-not (niwa-request-plan-read-only replacement))
       (niwa-request-end)
       (let ((retry (niwa-request-begin session options)))
-        (should (eq 'full-auto (niwa-request-permission-mode-override retry)))
         (should (niwa-request-plan-read-only retry)))))
 
-  :doc "child admission captures inherited permission but no full model policy"
+  :doc "child admission does not inherit the full model policy"
   (niwa-turn-ownership-test--with-session
     (niwa-request-end)
     (setq niwa--agent-invocation
           (niwa-agent-invocation--create
-           :parent-session session :path "/root/child"
-           :permission-mode-override 'edits))
+           :parent-session session :path "/root/child"))
     (let ((admitted (niwa-request-begin session)))
-      (should (eq 'edits (niwa-request-permission-mode-override admitted)))
       (should-not (niwa-request-implementation-policy admitted)))))
 
 (niwa-deftest niwa-request-begin-ownership (:quiet t)
@@ -294,14 +242,11 @@
                    (funcall save machine)
                    ;; Inject the reentrant replacement at the publication seam.
                    (setq niwa--current-request replacement)
-                   (setf (niwa-request-permission-mode-override replacement) 'edits)
-                   (setf (niwa-session-permission-mode session) 'full-auto))))
+                   nil)))
         (niwa--complete-turn fsm)
         (niwa-test--await 5 "Deferred publication did not reach the replacement"
           (eq replacement niwa--current-request)))
       (should (eq replacement niwa--current-request))
-      (should (eq 'full-auto (niwa-session-permission-mode session)))
-      (should (eq 'edits (niwa-request-permission-mode-override replacement)))
       (should-not niwa--turn-settlements-pending)
       (should (niwa-session-artifacts-artifact-present-p
                      session (format "segment-%04d.chat.org"

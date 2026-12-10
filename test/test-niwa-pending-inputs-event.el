@@ -18,7 +18,7 @@
           "helpers"))
 (require 'niwa-chat)
 (require 'niwa-pending-inputs)
-(require 'niwa-permission-review)
+
 (require 'niwa-session-artifacts)
 (require 'niwa-tools)
 (require 'niwa-transcript)
@@ -87,7 +87,7 @@ the reported mailbox record.  Both transcript writers use the same block."
     restored))
 
 (niwa-deftest niwa-pending-inputs--wake-for-event/attribution
-  (:doc "the heading survives restore and reported text never becomes user intent")
+  (:doc "the background-event heading and attribution survive restore")
   (dolist (delivery '((native . MONITOR) (acp . MONITOR)
                       (native . MAIL) (acp . MAIL)
                       (native . RESULT) (acp . RESULT)))
@@ -121,18 +121,7 @@ the reported mailbox record.  Both transcript writers use the same block."
                                    (niwa-view--user-turn-attribution
                                     (list (car users)) transcript)))
                     ;; Guest consumers never see it as a guest.
-                    (should-not (niwa-transcript-audit-guest-prompts))))
-                (setf (niwa-session-root-buffer session) transcript)
-                (let ((turns (plist-get (niwa-permission-review--user-turns
-                                         session transcript)
-                                        :turns)))
-                  (should (equal (list niwa-pending-inputs--event-trigger)
-                                 turns))
-                  (should-not
-                   (cl-some (lambda (turn)
-                              (string-search
-                               niwa-pending-inputs-event-test--spoof turn))
-                            turns)))))
+                    (should-not (niwa-transcript-audit-guest-prompts))))))
           (kill-buffer buffer)
           (when (buffer-live-p restored) (kill-buffer restored)))))))
 

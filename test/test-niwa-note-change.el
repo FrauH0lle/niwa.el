@@ -440,8 +440,7 @@
               (destination (file-name-concat root ".niwa/shared/moved.txt")))
           (unwind-protect
               (progn
-                (setf (niwa-session-note-conversation session) bound
-                      (niwa-session-permission-mode session) 'full-auto)
+                (setf (niwa-session-note-conversation session) bound)
                 (setq result (niwa-note-change-test--patch
                               data-buf "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/moved.txt\n*** End Patch"))
                 (should-not (overlay-get note 'niwa-note-prepared-change))
@@ -1164,7 +1163,6 @@
   (test)
   :doc "successive draft ApplyPatch results stay readable while Apply uses the final draft"
   (niwa-note-change-test--with-draft
-    (setf (niwa-session-permission-mode session) 'full-auto)
     (with-current-buffer data-buf
       (insert "*** Improve this note\n")
       (dolist (edit '(("old" . "first proposal") ("first proposal" . "second proposal")))
@@ -1657,7 +1655,7 @@
                             file))
              (checkout-text (if bound "before\nold\nafter\n" "before\nshell\nafter\n"))
              target coverage)
-        (setf (niwa-session-permission-mode session) 'full-auto
+        (setf
               (niwa-session-note-conversation session) bound)
         (with-current-buffer data-buf
           (insert "*** Improve this note\n")

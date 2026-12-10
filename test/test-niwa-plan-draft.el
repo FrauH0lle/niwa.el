@@ -13,7 +13,6 @@
 (require 'niwa-plan-mode)
 (require 'niwa-prompt-index)
 (require 'niwa-reminders)
-(require 'niwa-sandbox)
 (require 'niwa-session-persistence)
 (require 'niwa-tool-exec)
 (require 'niwa-tools)
@@ -89,26 +88,12 @@
             (should-error (niwa-plan-mode-exit niwa--session) :type 'user-error)
             (should (equal "extra file\n"
                            (test-niwa-plan-draft--read (file-name-concat draft "untracked.txt"))))
-            (setf (niwa-session-permission-mode niwa--session) 'full-auto
-                  (niwa-session-sandbox-mode niwa--session) 'off)
             (let ((result (test-niwa-plan-draft--tool
                            "Bash" :command "cat fixture.cfg >> input.txt && make check && pwd"
                            :description "Build with saved fixture")))
               (ert-info ((format "Bash result: %S" result))
                 (should (eq (plist-get result :status) 'success))
                 (should (string-search (directory-file-name draft) (plist-get result :result)))))
-            (when (plist-get (niwa-sandbox-probe draft) :available)
-              (setf (niwa-session-permission-mode niwa--session) 'edits
-                    (niwa-session-sandbox-mode niwa--session) 'required)
-              (unwind-protect
-                  (let ((result (test-niwa-plan-draft--tool
-                                 "Bash" :command "make check > confined.log"
-                                 :description "Build with required confinement")))
-                    (ert-info ((format "Confined Bash result: %S" result))
-                      (should (eq (plist-get result :status) 'success))
-                      (should (file-exists-p (file-name-concat draft "confined.log")))))
-                (setf (niwa-session-permission-mode niwa--session) 'full-auto
-                      (niwa-session-sandbox-mode niwa--session) 'off)))
             (let ((result (test-niwa-plan-draft--tool
                            "ApplyPatch" :patch (concat "*** Begin Patch\n*** Add File: experiment.txt\n"
                                                         "+Draft only\n*** End Patch"))))
@@ -156,8 +141,7 @@
             (niwa-session-artifacts-save niwa--session source)
             (set-window-buffer (selected-window) niwa--view-buffer)
             (let ((fork (symbol-function 'niwa-plan-handoff--worktree-fork))
-                  (selection '(:location here :context current :execution direct
-                               :mode edits :model-provider "fixture:model")))
+                  (selection '(:location here :context current :execution direct :model-provider "fixture:model")))
               (cl-letf (((symbol-function 'niwa-plan-handoff--worktree-fork)
                          (lambda (&rest args)
                            (setq interrupted (apply fork args))
@@ -178,8 +162,6 @@
             (should-not (niwa-session-draft session))
             (should-not (niwa-session-plan-mode session))
             (should-not (niwa-session-file-snapshots session))
-            (should (eq (default-toplevel-value 'niwa-permission-mode)
-                        (niwa-session-permission-mode session)))
             (should (equal plan (niwa-plan-read-artifact session (plist-get record :accepted))))
             (should (with-current-buffer buffer (string-search "Planning premise" (buffer-string))))
             (should (eq (window-buffer) (buffer-local-value 'niwa--view-buffer buffer))))

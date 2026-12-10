@@ -1,10 +1,8 @@
-;;; test-niwa-bash-plan.el --- Confined Plan read-only inspection tests -*- lexical-binding: t -*-
+;;; test-niwa-bash-plan.el --- Direct Bash execution tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Exercise Plan Bash through the provider-facing pipeline in real Bubblewrap.
-;; Repository setup is local and disposable; no network or Git writes are
-;; authorized to the tool calls under test.
+;; Exercise Plan Bash through the provider-facing pipeline with disposable local workspaces.
 
 ;;; Code:
 
@@ -18,10 +16,9 @@
 (require 'niwa-bash-analysis)
 (require 'niwa-bash-git)
 (require 'niwa-execution)
-(require 'niwa-permission-queue)
+
 (require 'niwa-pipeline)
 (require 'niwa-plan-mode)
-(require 'niwa-sandbox)
 (require 'niwa-session-persistence)
 (require 'niwa-tool-exec-registration)
 (require 'niwa-tool-registry)
@@ -31,11 +28,7 @@
 (niwa-deftest niwa-pipeline-run-tool/plan-git-inspection
   (:quiet t)
   (let* ((parser ,parser)
-         (plan-kind ,plan-kind)
-         (availability (niwa-sandbox-probe)))
-    (unless (plist-get availability :available)
-      (ert-skip (format "Real Bubblewrap unavailable: %s"
-                        (plist-get availability :reason))))
+         (plan-kind ,plan-kind))
     (unless (executable-find "git")
       (ert-skip "Git executable unavailable"))
     (when (and (eq parser 'treesit)
@@ -48,10 +41,6 @@
            (view-buf (generate-new-buffer " *test-plan-git-view*"))
            (workspace (niwa-workspace-get-or-create 'project root root "workspace"))
            (session (niwa-session-create "main" workspace))
-           (niwa-permission-rules nil)
-           (niwa-permission-mode 'ask)
-           (niwa-permission-reviewer 'user)
-           (niwa-protected-paths '(("**/.git/**" . read-only)))
            (draft "> keep this draft\nand its second line")
            (grammar-available (symbol-function 'treesit-language-available-p))
            (invocation
@@ -88,8 +77,6 @@
                      (while (and (not result) (< (float-time) deadline))
                        (accept-process-output nil 0.01)))
                    (should (stringp result))
-                   (should-not (niwa-session-permission-queue session))
-                   (should-not (niwa-session-resource-grants session))
                    (let ((after (metadata-bytes)))
                      (ert-info
                          ((format "After %s; changed .git paths: %S"
@@ -117,9 +104,7 @@
                  "commit" "--no-gpg-sign" "-qm" "baseline")
             (with-temp-file tracked (insert "one\ntwo\n"))
             (make-directory (file-name-concat root "tmp"))
-            (setf (niwa-session-permission-mode session) 'ask
-                  (niwa-session-sandbox-mode session) 'required
-                  (niwa-session-plan-mode session) t)
+            (setf (niwa-session-plan-mode session) t)
             (niwa-tool-exec--register)
             (with-current-buffer data-buf
               (org-mode)
@@ -132,16 +117,12 @@
             (with-current-buffer view-buf
               (niwa-view-test--insert-composer-draft draft 4))
             (setq baseline (metadata-bytes))
-            (should-not (niwa-session-permission-rules session))
-            (should-not (niwa-session-resource-grants session))
             (cl-letf
                 (((symbol-function 'treesit-language-available-p)
                   (lambda (language &optional detail)
                     (if (and (eq language 'bash) (eq parser 'heuristic))
                         nil
-                      (funcall grammar-available language detail))))
-                 ((symbol-function 'niwa-permission-queue--render-entry)
-                  (lambda (&rest _) (ert-fail "Plan inspection created a permission card"))))
+                      (funcall grammar-available language detail)))))
               (dolist (spec '(("git status --short" " M tracked.txt")
                               ("git diff --stat" "1 file changed")
                               ("git status --short && git diff --stat" "1 file changed")
@@ -165,8 +146,6 @@
                       (should (string-match-p "^[0-9]+\ttracked\\.txt\n" result)))
                     (when (string-prefix-p "test -f missing.txt" command)
                       (should (string-prefix-p "fallback\ninspected\n" result)))
-                    (should (string-match-p "sandbox: bubblewrap" result))
-                    (should (string-match-p "network: isolated" result))
                     (should (string-match-p "exit_code=\"0\"" result)))))
               ;; The command attribute alone exceeds the provider result cap,
               ;; even though managed output already uses a bounded preview.
@@ -215,26 +194,7 @@
                   (setq result (run command))
                   (should-not (string-match-p "Output too large" result))
                   (should (string-prefix-p (make-string 1000 ?x) result))
-                  (should (string-match-p "omitted 1001 chars" result))))
-              ;; A Plan denial must precede execution, not merely rely on the
-              ;; protected .git mount rejecting a write after launch.
-              (cl-letf (((symbol-function 'niwa-execution-start-bash)
-                         (lambda (&rest _) (ert-fail "Denied Plan Bash reached launch"))))
-                (dolist (command '("git reset --hard"
-                                   "git branch unwanted"
-                                   "git diff --output=unsafe.patch"
-                                   "git diff --ext-diff"
-                                   "git status --short && touch mutation"
-                                   "cmp -- tracked.txt tracked.txt && touch mutation"))
-                  (should-not (eq 'read-only
-                                  (plist-get (niwa-bash-analysis-analyze command) :class)))
-                  (should (string-prefix-p "Error:" (run command))))
-                (setf (niwa-session-permission-rules session)
-                      '(("Bash" :pattern "git diff:*" :action deny)))
-                (should (string-prefix-p "Error:" (run "git diff --stat")))
-                (should (string-prefix-p
-                         "Error:" (run "git status --short && git diff --stat"))))))
-        (niwa-permission-queue-abort-all session)
+                  (should (string-match-p "omitted 1001 chars" result))))))
         (niwa-execution-teardown-session session)
         (remhash session niwa-execution--sessions)
         (when (buffer-live-p view-buf) (kill-buffer view-buf))
@@ -242,39 +202,28 @@
         (delete-directory root t)
         (niwa-workspace-clear-registry))))
   (parser plan-kind)
-  :doc "real Bubblewrap standalone Plan Git inspection uses the scanner"
+  :doc "direct standalone Plan Git inspection uses the scanner"
   'heuristic 'standalone
-  :doc "real Bubblewrap standalone Plan Git inspection uses Tree-sitter"
+  :doc "direct standalone Plan Git inspection uses Tree-sitter"
   'treesit 'standalone
-  :doc "real Bubblewrap retained-parent Plan Git inspection uses the scanner"
+  :doc "direct retained-parent Plan Git inspection uses the scanner"
   'heuristic 'retained
-  :doc "real Bubblewrap retained-parent Plan Git inspection uses Tree-sitter"
+  :doc "direct retained-parent Plan Git inspection uses Tree-sitter"
   'treesit 'retained)
 
 (niwa-deftest niwa-pipeline-run-tool/bash-mutation-owner-gate
-  (:quiet t :doc "permitted mutating Bash outside Plan keeps execution-owned admission")
-  (let* ((availability (niwa-sandbox-probe))
-         (root (file-name-as-directory (make-temp-file "niwa-bash-owner-gate-" t)))
+  (:quiet t :doc "Direct mutating Bash keeps execution-owned admission")
+  (let* ((root (file-name-as-directory (make-temp-file "niwa-bash-owner-gate-" t)))
          (data-buf (generate-new-buffer " *test-bash-owner-gate*"))
          (workspace (niwa-workspace-get-or-create 'project root root "workspace"))
          (session (niwa-session-create "main" workspace))
-         (niwa-permission-rules nil)
-         (niwa-permission-mode 'ask)
-         (niwa-permission-reviewer 'user)
          (start (symbol-function 'niwa-execution-start-bash))
          (gate (symbol-function 'niwa-session-artifacts-assert-new-mutation-authority))
          (gate-count 0)
          inside-start result)
     (unwind-protect
         (progn
-          (unless (plist-get availability :available)
-            (ert-skip (format "Real Bubblewrap unavailable: %s"
-                              (plist-get availability :reason))))
           (make-directory (file-name-concat root "tmp"))
-          (setf (niwa-session-permission-mode session) 'ask
-                (niwa-session-sandbox-mode session) 'required
-                (niwa-session-permission-rules session)
-                '(("Bash" :pattern "touch mutation" :action allow)))
           (niwa-tool-exec--register)
           (with-current-buffer data-buf
             (org-mode)
@@ -293,9 +242,7 @@
                     (should inside-start)
                     (should (eq owner session))
                     (cl-incf gate-count)
-                    (funcall gate owner)))
-                 ((symbol-function 'niwa-permission-queue--render-entry)
-                  (lambda (&rest _) (ert-fail "Allowed mutation created a permission card"))))
+                    (funcall gate owner))))
               (niwa-pipeline-run-tool
                (niwa-tool-get "Bash")
                (lambda (value) (setq result value))
@@ -305,12 +252,8 @@
                   (accept-process-output nil 0.01)))))
           (should (= 1 gate-count))
           (should (stringp result))
-          (should (string-match-p "sandbox: bubblewrap" result))
           (should (string-match-p "exit_code=\"0\"" result))
-          (should (file-exists-p (file-name-concat root "mutation")))
-          (should-not (niwa-session-permission-queue session))
-          (should-not (niwa-session-resource-grants session)))
-      (niwa-permission-queue-abort-all session)
+          (should (file-exists-p (file-name-concat root "mutation"))))
       (niwa-execution-teardown-session session)
       (remhash session niwa-execution--sessions)
       (when (buffer-live-p data-buf) (kill-buffer data-buf))

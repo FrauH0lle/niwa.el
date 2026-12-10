@@ -181,7 +181,7 @@ results, truncation guidance, and persisted tool arguments. Backing paths,
 helper roots, virtual loaders, and mutation mappings remain behind the opaque
 attempt. One mixed ordinary/local `ApplyPatch` remains one atomic proposal and
 one review transaction. An address never creates a filesystem grant,
-broadens roots, authorizes another tool, or bypasses permission mode.
+broadens roots, or authorizes another tool.
 
 ## Family contracts
 
@@ -365,10 +365,7 @@ Grep accepts either concrete address and searches exactly that Read projection,
 including unsaved content, with matching line references. Bare `history://`
 is a Read-only discovery listing. Virtual-document searches (live history,
 published journal entries and shared-item text views) run over authorized
-client-local snapshots. Selecting that local helper target preserves the
-caller's permission context throughout asynchronous preparation; it does not
-substitute the global permission mode for the session's mode. Actual authority
-changes during preparation still refuse launch. A shared-item conversation can
+client-local snapshots. A shared-item conversation can
 retrieve relevant room decisions this way without including the entire room
 in every request. A note conversation has its own session root; saved-history
 search can retrieve other workspace conversations explicitly. The resource catalog advertises availability; the model
@@ -508,7 +505,7 @@ Discovery advertises only the family and its capabilities, never note contents.
 Completion offers its prefix without loading notes or observing their store;
 Read and Glob discover individual UUID addresses. Reading never sends a note,
 starts a conversation or imports conversation history. ApplyPatch is unsupported
-in every permission mode; note mutation belongs to dedicated note actions.
+for all sessions; note mutation belongs to dedicated note actions.
 
 ### `shared://`
 
@@ -661,9 +658,7 @@ calls from retained agents, so plans and other durable local artifacts can be
 updated through the ordinary `ApplyPatch` path. Before materialization, the
 pipeline denies any proposal with an ordinary, shared, memory, or bare endpoint:
 mixed local/ordinary and ordinary-only proposals are denied tree-wide, and no
-local directory or ordinary target is touched. Permission mode and allow rules
-cannot widen that boundary. Other edit tools and `Eval` remain unavailable;
-resource recognition does not reopen those capabilities. Note conversations
+local directory or ordinary target is touched by those proposals. Note conversations
 use this same Plan boundary; there is no separate directive Planning workflow.
 
 See [`tools.md`](tools.md#resource-addresses-in-filesystem-shaped-tools),

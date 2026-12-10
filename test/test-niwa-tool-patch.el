@@ -45,7 +45,7 @@
                        :file-cache (niwa-test-file-cache-create)))
            (session (niwa-session--create
                      :name "patch" :workspace workspace
-                     :working-directory root :permission-mode 'edits))
+                     :working-directory root))
            (buffer (generate-new-buffer " *niwa-apply-patch*"))
            (patch (string-join
                    '("*** Begin Patch"
@@ -117,7 +117,6 @@
 
   :doc "Direct path authority auto-applies while the session remains in ask mode"
   (let ((niwa-pipeline--auto-apply-edit-p t))
-    (setf (niwa-session-permission-mode session) 'ask)
     (with-current-buffer buffer
       (niwa-tool-patch-handler
        (lambda (value) (setq result value))
@@ -250,7 +249,6 @@
                        :file-cache (niwa-test-file-cache-create)))
            (session (let ((session (niwa-session-create
                                     "patch-resource" workspace root "patch-resource-id")))
-                      (setf (niwa-session-permission-mode session) 'edits)
                       session))
            (buffer (generate-new-buffer " *niwa-apply-patch-resource*"))
            (patch (string-join
@@ -318,7 +316,6 @@
                      :file-cache (niwa-test-file-cache-create)))
          (session (let ((session (niwa-session-create
                                   "mixed-move" workspace root "mixed-move-id")))
-                    (setf (niwa-session-permission-mode session) 'edits)
                     session))
          (buffer (generate-new-buffer " *niwa-apply-patch-mixed-move*"))
          (local-source "work://notes/from-local.txt")
@@ -735,7 +732,7 @@
                       "permits only session-owned `work://` descendants"
                       "Shared, memory, ordinary, malformed, and root-only endpoints are denied before materialization"
                       "Requests carrying inherited Plan limits follow the same rule"
-                      "Outside Plan mode, resource and ordinary paths may share one atomic proposal"))
+                      "Outside Plan mode, resource and ordinary paths may share one atomic patch"))
         (should (string-match-p
                  (mapconcat #'regexp-quote (split-string text " " t)
                             "[[:space:]]+")
@@ -1488,22 +1485,6 @@
 (niwa-deftest niwa-tool-patch-status
   (:doc "Maps operation kinds to display status") ,test (test)
   (should (equal "R" (niwa-tool-patch-status '(:kind move)))))
-
-(niwa-deftest niwa-tool-patch--effective-mode
-  (:doc "Direct edit authority overrides the ambient mode") ,test (test)
-  (let ((niwa-pipeline--auto-apply-edit-p t)
-        (niwa-permission-mode 'ask))
-    (should (eq 'edits (niwa-tool-patch--effective-mode))))
-  :doc "One-shot requests force review over direct edit authority"
-  (let ((niwa--current-request
-         (niwa-request--create :one-shot-mutations-p t))
-        (niwa-pipeline--auto-apply-edit-p t)
-        (niwa-permission-mode 'edits))
-    (should (eq 'ask (niwa-tool-patch--effective-mode))))
-  :doc "Full Access bypasses side-conversation patch review"
-  (let ((niwa--current-request (niwa-request--create :one-shot-mutations-p t))
-        (niwa-permission-mode 'full-auto))
-    (should (eq 'full-auto (niwa-tool-patch--effective-mode)))))
 
 (niwa-deftest niwa-tool-patch--get-paths
   (:doc "Extracts every source and destination path") ,test (test)

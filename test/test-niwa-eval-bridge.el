@@ -53,7 +53,6 @@
     (unwind-protect
         (niwa-skills-test--with-chat-buffer session
           (setq default-directory (file-name-as-directory root))
-          (setf (niwa-session-permission-mode niwa--session) 'full-auto)
           (setq-local niwa-eval-test--editor-state 'editor-only)
           (with-temp-file (expand-file-name "input.txt") (insert "bridge sample\n"))
           (niwa-tools-register)
@@ -161,8 +160,7 @@
                           :description "Fixture output" :read-only-p t
                           :args '((value string :required "Input value"))
                           :handler handler))
-      (setf (niwa-session-permission-mode niwa--session) 'full-auto
-            (niwa-session-tool-catalog niwa--session)
+      (setf (niwa-session-tool-catalog niwa--session)
             '((("niwa" "ReceiptFixture") . "Fixture output")))
       (niwa-tool-exec--eval (lambda (outcome) (setq receipt outcome))
                            (cons :expression (cons expression args)))

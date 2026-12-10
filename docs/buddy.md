@@ -297,8 +297,7 @@ inline **Actions** row: `s` send/reopen, `t` take/drop, `i` edit, `g` tags,
 `x` done, `k` delete/dismiss, `b` keep a Buddy remark, `w` copy, `S` settings and
 `e` expand/collapse. `a` apply and `m` merge appear only for prepared changes;
 `r` revert appears only for applied changes. Plain letters outside the menu
-insert source text. Settings configure the base preset, model/effort and
-permission mode without sending; for a sent note they change its live session.
+insert source text. Settings configure the base preset and model/effort without sending; for a sent note they change its live session.
 `niwa-notes-toggle-labels` expands all notes in the current buffer if any are
 collapsed, otherwise collapses all. Display state is overlay-local, not saved;
 moving point never changes style. `niwa-note-label-buddy` inherits

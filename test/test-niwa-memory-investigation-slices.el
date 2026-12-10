@@ -14,7 +14,6 @@
 (require 'niwa-memory-investigation)
 (require 'niwa-memory-scope)
 (require 'niwa-execution)
-(require 'niwa-sandbox)
 
 (niwa-deftest niwa-memory-investigation--search/slices ()
   ,test
@@ -23,7 +22,6 @@
   (let* ((directory (make-temp-file "niwa-search-slices-" t))
          (workspace (niwa-workspace--create :root directory))
          (niwa-memory-dirs '("memory"))
-         (niwa-sandbox-mode 'off)
          (original (symbol-function 'niwa-memory-scope-source-path))
          state mutation result scheduled changed)
     (unwind-protect
@@ -79,7 +77,6 @@
            (workspace (niwa-workspace--create :root directory))
            (origin (generate-new-buffer " *investigation-slice-origin*"))
            (niwa-memory-dirs nil)
-           (niwa-sandbox-mode 'off)
            (original (symbol-function 'niwa-memory-scope--snapshot))
            (source-path (symbol-function 'niwa-memory-scope-source-path))
            (before (directory-files temporary-file-directory t "\\`niwa-memory-search-"))
@@ -144,7 +141,6 @@
          (paths (cons "/private-caller-bin" exec-path))
          (original (symbol-function 'niwa-execution-start-helper))
          (niwa-memory-dirs nil)
-         (niwa-sandbox-mode 'off)
          state launched)
     (unwind-protect
         (progn
@@ -190,7 +186,6 @@
          (workspace (niwa-workspace--create :root directory))
          (original (symbol-function 'niwa-execution-start-helper))
          (niwa-memory-dirs nil)
-         (niwa-sandbox-mode 'off)
          state launched cancelled delivered)
     (unwind-protect
         (progn

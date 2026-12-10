@@ -43,7 +43,7 @@
   "Hash table mapping rendered row ids to cached items.")
 
 (defconst niwa-cockpit--menu-prefixes
-  '(niwa-menu--top niwa-menu--navigate niwa-menu--mode
+  '(niwa-menu--top niwa-menu--navigate niwa-menu--plan
     niwa-menu--model-selection niwa-menu--goal niwa-menu--control
     niwa-menu--share niwa-menu--share-item niwa-menu--preset
     niwa-worktree-status)

@@ -9,11 +9,11 @@
 (require 'cl-lib)
 (require 'niwa-notes)
 (require 'niwa-persistence)
-(require 'niwa-permissions)
 (require 'niwa-session-artifacts)
 (require 'niwa-agents)
 (require 'niwa-presets)
 (require 'niwa-note-change)
+(require 'niwa-permission-rules)
 
 (defun niwa-note-write--check (args session)
   "Refuse ARGS' existing-note operations for read-only SESSION owners."
@@ -30,23 +30,12 @@
     (signal 'niwa-permission-denied
             '("Read-only conversations may create notes, not change existing notes"))))
 
-(defun niwa-tool-note-check (_tool args)
-  "Authorize note ARGS while preserving read-only restrictions."
-  (unless niwa--session (error "Notes require a session"))
-  (niwa-note-write--check args niwa--session)
-  'allow)
-
 (defun niwa-note-write--source (file session)
   "Authorize reading FILE in SESSION's workspace and return its absolute path."
   (let* ((workspace (niwa-session-workspace session))
          (root (niwa-workspace-root workspace))
-         (path (expand-file-name (or file (error "Create needs file_path")) root))
-         (context (niwa-permission--invocation-context
-                   :tool-name "Read" :session session :workspace workspace
-                   :request niwa--current-request :invocation niwa--agent-invocation
-                   :buffer (current-buffer) :path path :workspace-root root)))
-    (unless (and (file-in-directory-p path root)
-                 (eq 'allow (niwa-check-permission "Read" :normalized-context context)))
+         (path (expand-file-name (or file (error "Create needs file_path")) root)))
+    (unless (file-in-directory-p path root)
       (error "Note source is not readable in this workspace"))
     path))
 
@@ -137,21 +126,9 @@
         (error "Prepared note changes need ordinary source paths, not resources")))
     (dolist (path (niwa-tool-patch-get-paths-from-proposal proposal))
       (niwa-note-write--source path session)
-      (let* ((workspace (niwa-session-workspace session))
-             (context (niwa-permission--invocation-context
-                       :tool-name "ApplyPatch" :session session :workspace workspace
-                       :request niwa--current-request :invocation niwa--agent-invocation
-                       :buffer (current-buffer) :path path))
-             (decision (niwa-check-permission-with-metadata
-                        "ApplyPatch" :normalized-context context))
-             (outcome (niwa-permission-decision-raw-outcome decision)))
-        ;; Preparing is read-only; user apply supplies approval, not a deny override.
-        (when (or (and (eq outcome 'deny) (not (eq (plist-get decision :via) 'plan-mode)))
-                  (eq outcome 'internal-error)
-                  (and (plist-get context :protected-path-p)
-                       (not (plist-get context :resource-granted-p))
-                       (not (eq (plist-get context :mode) 'full-auto))))
-          (error "Prepared change is denied for %s" path))))
+      (when (niwa-permission-rules-path-protected-p
+             path (niwa-session-execution-target session) 'write)
+        (error "Prepared change targets protected state: %s" path)))
     (niwa-tool-patch-capture-baseline proposal)
     (let ((changes (niwa-tool-patch-planned-changes proposal)))
       (niwa-tool-patch-assert-baseline proposal)

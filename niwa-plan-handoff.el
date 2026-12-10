@@ -168,9 +168,6 @@
    "the completion contract and use the safest effective implementation.")
   "Deterministic objective for a Goal created from an accepted Plan.")
 
-(defconst niwa-plan-handoff-implementation-modes '(ask edits full-auto)
-  "Permission modes supported by accepted Plan handoffs.")
-
 
 ;;
 ;;; Durable handoff
@@ -207,8 +204,6 @@ worktree fork, which runs its own Here handoff."
          (and (memq location '(here worktree))
               (memq context '(current fresh summary))
               (memq (plist-get selection :execution) '(direct goal buddy))
-              (memq (plist-get selection :mode)
-                    niwa-plan-handoff-implementation-modes)
               (or (null budget)
                   (and (integerp budget) (> budget 0)))
               (or (null skills)

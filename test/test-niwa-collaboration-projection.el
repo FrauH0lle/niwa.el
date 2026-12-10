@@ -54,29 +54,6 @@
       (should (equal "message" (plist-get (car records) :mailType)))
       (should-not (equal (plist-get (car records) :id) (plist-get (cadr records) :id))))))
 
-(ert-deftest niwa-collaboration-approval-presentation ()
-  "Canonical tool projection carries bounded display-only approval reasons."
-  (with-temp-buffer
-    (niwa--transcript-org-mode)
-    (insert "#+begin_tool\n"
-            (propertize
-             (concat "(:name \"ApprovalProbe\" :args nil)\nError: failed\n"
-                     (niwa-tool-render-data-format
-                      '(:status error :permission-approvals
-                        ((:source reviewer :outcome allow-once :reason "Safe inspection")))
-                      "approved"))
-             'gptel '(tool . "approved"))
-            "#+end_tool\n")
-    (let* ((record (car (niwa-collaboration--canonical-records (current-buffer))))
-           (presentation (plist-get record :presentation)))
-      (should (equal "approved" (plist-get record :toolUseId)))
-      (should (equal "approved" (alist-get "toolUseId"
-                                          (niwa-collaboration--json-record record)
-                                          nil nil #'equal)))
-      (should (equal "Safe inspection" (plist-get presentation :approval)))
-      (should (equal "failed" (plist-get presentation :status)))
-      (should-not (string-match-p "Safe inspection" (plist-get record :result))))))
-
 (niwa-deftest niwa-collaboration--activity-records ()
   (let* ((records
           (cl-loop for name in '("Read" "Grep" "Read" "Eval") for n from 1
@@ -155,14 +132,14 @@
 (niwa-deftest niwa-collaboration--pipeline-tool-event ()
   ,test
   (test)
-  :doc "browser pending approvals bind exact IDs and survive out-of-order canonical settlement"
+  :doc "browser tool rows bind exact IDs through out-of-order canonical settlement"
   (with-temp-buffer
     (niwa--transcript-org-mode)
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))
            (niwa-collaboration--rooms (niwa-test-room-registry room))
-           (call '(:name "ApprovalProbe" :args nil)))
+           (call '(:name "Probe" :args nil)))
       (cl-labels ((event (type id &rest facts)
                     (run-hook-with-args
                      'niwa-pipeline-tool-event-hook
@@ -171,30 +148,25 @@
         (niwa-collaboration--pre-tool call)
         (event 'started "first")
         (event 'started "second")
-        (event 'permission-approved "second" :permission-approvals
-               '((:source reviewer :outcome allow-once :reason "Second only")))
-        (let ((records (plist-get room :records)))
-          (should (= 2 (length records)))
-          (should-not (plist-get (plist-get (car records) :presentation) :approval))
-          (ert-info ((format "Pending: %S" (plist-get room :pending-tools)))
-            (should (equal "Second only" (plist-get (plist-get (cadr records) :presentation) :approval)))))
+        (should (= 2 (length (plist-get room :records))))
         (event 'settled "second" :status 'error)
         (niwa-collaboration--post-tool (append call '(:result "Error: failed")))
         (should (equal "running" (plist-get (car (plist-get room :records)) :status)))
         (let ((second-id (plist-get (cadr (plist-get room :records)) :id)))
           (insert "#+begin_tool\n"
                   (propertize
-                   (concat "(:name \"ApprovalProbe\" :args nil)\nError: failed\n"
-                           (niwa-tool-render-data-format
-                            '(:status error :permission-approvals
-                              ((:source reviewer :outcome allow-once :reason "Second only"))) "second"))
+                   (concat "(:name \"Probe\" :args nil)\nError: failed\n"
+                           (niwa-tool-render-data-format '(:status error) "second"))
                    'gptel '(tool . "second"))
                   "#+end_tool\n")
           (niwa-collaboration--publish room)
           (let ((settled (cl-find second-id (plist-get room :records)
                                   :key (lambda (r) (plist-get r :id)) :test #'equal)))
-            (should (equal "failed" (plist-get settled :status)))
-            (should (equal "Second only" (plist-get (plist-get settled :presentation) :approval)))))
+            (should (equal "second" (plist-get settled :toolUseId)))
+            (should (equal "second" (alist-get "toolUseId"
+                                               (niwa-collaboration--json-record settled)
+                                               nil nil #'equal)))
+            (should (equal "failed" (plist-get settled :status)))))
         (should (= 1 (length (plist-get room :pending-tools))))
         (should (equal "first" (plist-get (car (plist-get room :pending-tools)) :tool-use-id))))))
   :doc "nested pending approvals decorate only the child, and late events do not change terminal hints"

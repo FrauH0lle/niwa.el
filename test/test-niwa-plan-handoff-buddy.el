@@ -68,7 +68,7 @@
                                          (list 1 2 (niwa-plan-hash plan)))
               (niwa-plan--metadata-put
                niwa--session :selection
-               '(:location here :context current :execution direct :mode edits
+               '(:location here :context current :execution direct
                  :model-provider "Plans:test-model" :reasoning-effort nil))
               (should (niwa-plan-mode-restore-pending-approval niwa--session data)))
             (switch-to-buffer view)
@@ -96,10 +96,9 @@
               (should (string-search "Add input validation" payload))
               (with-current-buffer data
                 (should-not (niwa-session-plan-mode niwa--session))
-                (should (eq 'ask (niwa-session-permission-mode niwa--session)))
-                (should (eq 'edits
-                            (plist-get (niwa-request-implementation-policy
-                                        niwa--current-request) :permission-mode)))
+                (should (equal "Plans:test-model"
+                               (plist-get (niwa-request-implementation-policy
+                                           niwa--current-request) :model-provider)))
                 (should-not (niwa-session-goal niwa--session)))
               (advice-add 'niwa-instruction-store-sync :before counter)
               (plist-put info :http-status "200")

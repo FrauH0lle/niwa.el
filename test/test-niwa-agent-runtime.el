@@ -17,9 +17,8 @@
 (require 'niwa-reminders)
 (require 'niwa-agent-runtime)
 (require 'niwa-execution)
-(require 'niwa-permission-queue)
+
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-transfer)
 (require 'niwa-session-persistence)
@@ -477,7 +476,7 @@
       (kill-buffer agent-buffer)
       (kill-buffer parent)))
 
-  :doc "public dispatch shares root authority and routes child prompts to it"
+  :doc "public dispatch shares the root session with the child"
   (let* ((root (file-name-as-directory
                 (make-temp-file "niwa-agent-authority-" t)))
          (workspace (niwa-workspace--create
@@ -488,10 +487,7 @@
          (configuration
           (niwa-agent-runtime-test--configuration agent))
          invocation
-         agent-buffer
-         next-called)
-    (setf (niwa-session-permission-mode session) 'ask
-          (niwa-session-sandbox-mode session) 'required)
+         agent-buffer)
     (unwind-protect
         (with-current-buffer parent
           (setq-local niwa--session session
@@ -508,9 +504,7 @@
                ((symbol-function 'niwa-agent-conversation-save)
                 (lambda (&rest _) t))
                ((symbol-function 'niwa-agent-exec-run)
-                (lambda (&rest _) 'provider-fsm))
-               ((symbol-function 'niwa-permission-queue--render-entry)
-                #'ignore))
+                (lambda (&rest _) 'provider-fsm)))
             (setq invocation
                   (niwa-agent-runtime-dispatch
                    nil "Work" "Edit the file."
@@ -520,28 +514,7 @@
                   agent-buffer
                   (niwa-agent-invocation-buffer invocation))
             (with-current-buffer agent-buffer
-              (should (eq session niwa--session))
-              (should
-               (eq 'required
-                   (niwa-sandbox-mode-effective niwa--session)))
-              (let* ((tool (niwa-tool--create
-                            :name "Edit" :read-only-p nil :groups '(edit)))
-                     (request (niwa-request--create
-                               :id "child-request"
-                               :session session
-                               :origin "/root/worker")))
-                (niwa-tool-permission-step
-                 (list :tool tool :args nil :session session :request request)
-                 (lambda (_context) (setq next-called t))
-                 #'ignore)))
-            (let ((entry (car (niwa-session-permission-queue session))))
-              (should (equal "/root/worker" (plist-get entry :origin)))
-              (should (equal "child-request" (plist-get entry :request-id)))
-              (funcall (plist-get entry :callback) 'allow-session))
-            (should next-called)
-            (should
-             (equal '(("Edit" :action allow))
-                    (niwa-session-permission-rules session)))))
+              (should (eq session niwa--session)))))
       (when (buffer-live-p agent-buffer) (kill-buffer agent-buffer))
       (when (buffer-live-p parent) (kill-buffer parent))
       (delete-directory root t)))
@@ -1544,7 +1517,6 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                      :parent-path "/root" :activity 'running :invocation invocation))
             (root (niwa-workspace-root (niwa-session-workspace session)))
             (go (file-name-concat root "go"))
-            (niwa-sandbox-mode 'off)
             (publisher (symbol-function 'niwa-session-artifacts-publish-agent-terminal-state))
             (fail t)
             acks execution id)
@@ -1769,7 +1741,6 @@ ARTIFACT-P selects whether its sidecar counts as committed."
                      :path "/root/explore" :parent-path "/root"
                      :activity 'running :invocation old))
             (root (niwa-workspace-root (niwa-session-workspace session)))
-            (niwa-sandbox-mode 'off)
             (publisher (symbol-function
                         'niwa-session-artifacts-publish-agent-terminal-state))
             (fail t) (attempts 0) ended successor durable-before)
@@ -2560,7 +2531,6 @@ Return non-nil when the retry warned."
            (invocation (niwa-agent-runtime-test--invocation buffer))
            (pid-file (file-name-concat root "sleep.pid"))
            (owner (niwa-agent-invocation-require-path invocation))
-           (niwa-sandbox-mode 'off)
            pid)
       (unwind-protect
           (progn
@@ -2632,7 +2602,6 @@ Return non-nil when the retry warned."
          (queued-one-path (file-name-concat root "queued-one"))
          (queued-two-path (file-name-concat root "queued-two"))
          (artifact-directory (file-name-concat root "artifacts"))
-         (niwa-sandbox-mode 'off)
          callbacks
          settled)
     (unwind-protect
@@ -2661,7 +2630,6 @@ Return non-nil when the retry warned."
                    :session session :data-buffer child
                    :owner "/root/explore" :owner-context invocation
                    :request request :command command :workdir root
-                   :writable-roots (list root)
                    :artifact-directory artifact-directory
                    :yield-time-ms nil)))))
           (with-timeout (5 (error "Timed out waiting for active Bash"))

@@ -843,55 +843,11 @@ a legacy store an older client wrote; unless NO-ADOPT, it is adopted first."
           (niwa-instruction-store--read workspace t)
         observation))))
 
-(defun niwa-instruction-store--sanitize (record theirs)
-  "Return (RECORD . DROPPED) with legacy RECORD's permission modes made safe.
-Confined children could write the legacy file, so it must not raise a
-note conversation's permission mode.  A note THEIRS holds takes THEIRS's
-mode; any other keeps only a mode no higher than the default
-`niwa-permission-mode'.  DROPPED counts the legacy modes not imported."
-  (let ((modes (make-hash-table :test #'equal))
-        (ranks '(ask edits full-auto))
-        (dropped 0))
-    (dolist (entry (plist-get theirs :files))
-      (dolist (instruction (plist-get (cdr entry) :instructions))
-        (puthash (niwa-instruction-store--instruction-uuid instruction)
-                 (list (plist-get (plist-get (plist-get instruction :properties)
-                                             'niwa-note-settings)
-                                  :permission-mode))
-                 modes)))
-    (dolist (entry (plist-get record :files) (cons record dropped))
-      (dolist (instruction (plist-get (cdr entry) :instructions))
-        (let* ((props (plist-get instruction :properties))
-               (settings (plist-get props 'niwa-note-settings))
-               (old (plist-get settings :permission-mode))
-               (known (gethash (niwa-instruction-store--instruction-uuid instruction)
-                               modes))
-               (mode (if known
-                         (car known)
-                       (and (memq old ranks)
-                              (<= (cl-position old ranks)
-                                  (or (cl-position
-                                       (and (boundp 'niwa-permission-mode)
-                                            (default-toplevel-value 'niwa-permission-mode))
-                                       ranks)
-                                      0))
-                            old))))
-          (unless (equal old mode)
-            (when old (cl-incf dropped))
-            (plist-put instruction :properties
-                       (plist-put (copy-sequence props) 'niwa-note-settings
-                                  (if mode
-                                      (plist-put (copy-sequence settings)
-                                                 :permission-mode mode)
-                                    (niwa-instruction-store--without
-                                     settings '(:permission-mode)))))))))))
-
 (defun niwa-instruction-store--adopt-legacy (workspace current legacy base)
   "Move WORKSPACE's LEGACY store into CURRENT; return non-nil once adopted.
 CURRENT is the store observation; LEGACY and BASE are program reads of the
-legacy file and of the legacy record last adopted.  Nothing proves who
-wrote LEGACY, so both are first made safe, see
-`niwa-instruction-store--sanitize'.  The first adoption takes LEGACY whole;
+legacy file and of the legacy record last adopted.  The first adoption takes
+LEGACY whole;
 a legacy file that reappears comes from an older client, and its changes
 since BASE merge through the store's conflict handling.  A concurrent
 change leaves the legacy file for the next read."
@@ -913,14 +869,9 @@ change leaves the legacy file for the next read."
              (theirs (or (plist-get current :data)
                          (list :format niwa-instruction-store-format-version
                                :ids nil :files nil :rewinds nil)))
-             ;; Made safe before merging, so a mode alone is never a change.
-             (sanitized (niwa-instruction-store--sanitize (plist-get old :data) theirs))
              (merge (unless first
                       (niwa-instruction-store--merge
-                       (and (plist-get base :data)
-                            (car (niwa-instruction-store--sanitize
-                                  (plist-get base :data) theirs)))
-                       (car sanitized) theirs)))
+                       (plist-get base :data) (plist-get old :data) theirs)))
              (results
               (niwa-session-control-fs-run-program
                (list (list :op 'make-directory
@@ -937,7 +888,7 @@ change leaves the legacy file for the next read."
                      ;; changes again, and they are already in the record.
                      (list :op 'write :path path
                            :content (niwa-instruction-store--print
-                                     (if first (car sanitized) (plist-get merge :data)))
+                                     (if first (plist-get old :data) (plist-get merge :data)))
                            :coding 'no-conversion)
                      (list :op 'write
                            :path (niwa-instruction-store--legacy-base-path workspace)
@@ -950,15 +901,6 @@ change leaves the legacy file for the next read."
                          (seq-take (cdr results) 2))
           (mapc #'niwa-session-control-fs-program-value (nthcdr 3 results))
           (niwa-instruction-store--report-refused workspace (plist-get merge :refused))
-          (when (> (cdr sanitized) 0)
-            (niwa-instruction-store--warn
-             workspace 'legacy-modes
-             (format (concat "Moving notes into .niwa/state/ did not import %d note "
-                             "permission mode%s from the older store; set %s again in "
-                             "the note settings if you meant %s")
-                     (cdr sanitized) (if (= 1 (cdr sanitized)) "" "s")
-                     (if (= 1 (cdr sanitized)) "it" "them")
-                     (if (= 1 (cdr sanitized)) "it" "them"))))
           t)))))
 
 (defun niwa-instruction-store-note-session-ids (workspace)

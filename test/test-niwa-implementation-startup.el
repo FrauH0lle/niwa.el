@@ -33,7 +33,7 @@
                (niwa-model-set-session-provider
                 session (niwa-model-resolve-provider "Fast:fast-model") buffer)
                (niwa-model-set-session-effort session 'high buffer)
-               (niwa-permission-mode-set-raw 'ask)
+
                (setq-local niwa-goal-token-budget 4321
                            niwa-model-workloads nil)
                (let* ((draft (niwa-plan-write-current
@@ -53,7 +53,6 @@
                (should (equal "Fast:fast-model"
                               (niwa-session-model-provider session)))
                (should (eq 'high (niwa-session-reasoning-effort session)))
-               (should (eq 'ask (niwa-session-permission-mode session)))
                (should (eq 'fast-model (buffer-local-value 'gptel-model buffer)))
                (should (eq (gptel-get-backend "Fast")
                            (buffer-local-value 'gptel-backend buffer)))
@@ -71,8 +70,7 @@
   (dolist (case '(("Unavailable:model" nil "Unavailable")
                   ("Balanced:balanced-model" impossible "unsupported")))
     (niwa-implementation-startup-test--with-goal
-        (list :model-provider (nth 0 case) :reasoning-effort (nth 1 case)
-              :permission-mode 'edits)
+        (list :model-provider (nth 0 case) :reasoning-effort (nth 1 case))
       (let* ((input "Read the implementation evidence")
              (submission (niwa-prompt-submission-create
                           :input input :display-text input :session session
@@ -108,13 +106,11 @@
           (should (equal (niwa-goal-reason goal) (plist-get saved-goal :reason)))
           (should (equal policy (plist-get saved-goal :implementation-policy)))
           (should (equal "Fast:fast-model" (plist-get saved :model-provider)))
-          (should (eq 'high (plist-get saved :reasoning-effort)))
-          (should (eq 'ask (plist-get saved :permission-mode)))))))
+          (should (eq 'high (plist-get saved :reasoning-effort)))))))
 
   :doc "authentication failure after preflight pauses without invoking the provider send"
   (niwa-implementation-startup-test--with-goal
-      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil
-        :permission-mode edits)
+      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil)
     (let* ((input "Continue implementation")
            (submission (niwa-prompt-submission-create
                         :input input :display-text input :session session
@@ -141,8 +137,7 @@
   :doc "inactive ordinary composer turns realize baseline model and effort"
   (dolist (status '(paused blocked budget-limited complete))
     (niwa-implementation-startup-test--with-goal
-        '(:model-provider "Unavailable:model" :reasoning-effort nil
-          :permission-mode edits)
+        '(:model-provider "Unavailable:model" :reasoning-effort nil)
       (setf (niwa-goal-status goal) status
             (niwa-goal-reason goal) (unless (eq status 'complete) "Held"))
       (niwa-session-artifacts-save session buffer)
@@ -176,8 +171,7 @@
   (test)
   :doc "concrete root failure durably pauses accepted policy without changing baseline"
   (niwa-implementation-startup-test--with-goal
-      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil
-        :permission-mode edits)
+      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil)
     (should (eq goal (niwa-implementation-policy-pause-failure
                       buffer '(error "Implementation startup refused"))))
     (should (eq 'paused (niwa-goal-status goal)))
@@ -191,8 +185,7 @@
 
   :doc "ordinary Goals, agent work, inactive Goals and non-owner buffers do nothing"
   (niwa-implementation-startup-test--with-goal
-      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil
-        :permission-mode edits)
+      '(:model-provider "Balanced:balanced-model" :reasoning-effort nil)
     (let ((publication (niwa-session-publication session)))
       (setf (niwa-goal-implementation-policy goal) nil)
       (should-not (niwa-implementation-policy-pause-failure buffer '(error "Ordinary")))

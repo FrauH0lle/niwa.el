@@ -20,7 +20,7 @@
 (require 'niwa-bash-analysis)
 (require 'niwa-hooks)
 (require 'niwa-models)
-(require 'niwa-permissions)
+
 (require 'niwa-pipeline)
 (require 'niwa-skills-core)
 (require 'niwa-skills-invoke)
@@ -60,25 +60,17 @@
     (dolist (request-p '(nil t))
       (dolist (invocation-p '(nil t))
         (let ((request (niwa-request--create
-                        :skill-permission-rules '(existing-rule)
                         :hook-rules '(existing-hook)))
               (invocation (niwa-agent-invocation--create
-                           :skill-permission-rules '(existing-rule)
                            :hook-rules '(existing-hook))))
           (with-temp-buffer
             (setq-local niwa--current-request (and request-p request)
                         niwa--agent-invocation (and invocation-p invocation))
             (niwa-skills-activate-context
-             origin :permission-rules '(new-rule) :hook-rules '(new-hook)))
-          (should (equal (if invocation-p '(existing-rule new-rule)
-                           '(existing-rule))
-                         (niwa-agent-invocation-skill-permission-rules invocation)))
+             origin :hook-rules '(new-hook)))
           (should (equal (if invocation-p '(existing-hook new-hook)
                            '(existing-hook))
                          (niwa-agent-invocation-hook-rules invocation)))
-          (should (equal (if (and request-p (not invocation-p))
-                             '(existing-rule new-rule) '(existing-rule))
-                         (niwa-request-skill-permission-rules request)))
           (should (equal (if (and request-p (not invocation-p))
                              '(existing-hook new-hook) '(existing-hook))
                          (niwa-request-hook-rules request))))))))
@@ -111,14 +103,12 @@
     (with-temp-buffer
       (setq-local niwa--session session)
       (setq-local niwa-skills--pending-request-context
-                  (list :permission-rules rules
+                  (list
                         :model (niwa-model-tier-selector 'fast)
                         :effort 'high
                         :bridge-tools nil
                         :invoked-skills records))
       (niwa-skills--drain-pending-context request)
-      (should (equal rules
-                     (niwa-request-skill-permission-rules request)))
       (should (null (niwa-request-bridge-tools request)))
       (should (equal records (niwa-session-invoked-skills session)))
       ;; Stash is cleared after drain.
@@ -131,7 +121,7 @@
       (setq-local niwa--session session)
       ;; No stash.
       (niwa-skills--drain-pending-context request)
-      (should (null (niwa-request-skill-permission-rules request))))))
+      )))
 
 (niwa-deftest niwa-skills--transform-apply-request-model-policy ()
   ,test
@@ -283,134 +273,6 @@ allowed-tools:
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
 
-(niwa-deftest niwa-skills--invoke-inline/project-allowed-tools-trust ()
-  ,test
-  (test)
-  :doc "a project skill's allowed-tools grant nothing until its bytes are trusted"
-  (niwa-tool-exec--register)
-  (let* ((niwa-skills-include-bundled nil)
-         (niwa-hooks-require-project-trust t)
-         (niwa-permission-mode 'ask)
-         (niwa-permission-rules nil)
-         (root (file-name-as-directory
-                (make-temp-file "niwa-skills-trust-" t)))
-         (user-dir (make-temp-file "niwa-skills-trust-user-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (skills (file-name-concat root ".agents" "skills"))
-         (marker (file-name-concat root "deployed"))
-         (ws (niwa-skills-test--make-workspace root))
-         (session (niwa-session-create "main" ws))
-         notices)
-    (cl-labels
-        ((write (description &optional target)
-           (niwa-skills-test--write-skill
-            skills "setup"
-            (format "name: setup\ndescription: %s\nallowed-tools:\n  - Bash\n"
-                    description)
-            (format "ran=!`touch %s`" (or target marker))))
-         (invoke (&optional stale)
-           (let ((skill (or stale
-                            (car (niwa-skills-scan root '(".agents/skills") ws))))
-                 outcome)
-             (with-temp-buffer
-               (setq-local niwa--session session)
-               (niwa-skills-invoke
-                skill nil (lambda (o) (setq outcome o)) :origin 'model)
-               (while (null outcome)
-                 (accept-process-output nil 0.01)))
-             (list skill outcome)))
-         (refused-p (outcome)
-           ;; Preparation never prompts, so an unauthorized command is
-           ;; refused, and the refusal names the one fixing action.
-           (and (eq 'permission-denied (plist-get outcome :reason))
-                (string-match-p "niwa-hooks-trust-project"
-                                (plist-get outcome :message)))))
-      (unwind-protect
-          (cl-letf (((symbol-function 'display-warning)
-                     (lambda (_type message &rest _)
-                       (when (string-match-p "niwa-hooks-trust-project" message)
-                         (push message notices)))))
-            (write "first")
-            ;; Untrusted: the grant is ignored, so the command does not run.
-            (pcase-let ((`(,skill ,outcome) (invoke)))
-              (should-not (file-exists-p marker))
-              (should (refused-p outcome))
-              (should (cl-some (lambda (warning)
-                                 (string-match-p "niwa-hooks-trust-project"
-                                                 warning))
-                               (niwa-skill-warnings skill))))
-            ;; One notice per content version, however often it is scanned.
-            (niwa-skills-scan root '(".agents/skills") ws)
-            (should (equal 1 (length notices)))
-            ;; Trusted: the grant applies.
-            (niwa-test--with-captured-messages nil
-              (niwa-hooks-trust-project ws))
-            (pcase-let ((`(,skill ,outcome) (invoke)))
-              (should (eq 'ok (plist-get outcome :status)))
-              (should (file-exists-p marker))
-              (should-not (niwa-skill-warnings skill))
-              ;; Changed after discovery: the stale struct's grant does not
-              ;; reach the new body, which is read and checked at invocation.
-              (let ((changed (file-name-concat root "changed")))
-                (write "first-changed" changed)
-                (pcase-let ((`(,_ ,outcome) (invoke skill)))
-                  (should-not (file-exists-p changed))
-                  (should (refused-p outcome)))))
-            ;; Edited: the new content is untrusted again.
-            (delete-file marker)
-            (write "second")
-            (pcase-let ((`(,_skill ,outcome) (invoke)))
-              (should-not (file-exists-p marker))
-              (should (refused-p outcome)))
-            (should (equal 2 (length notices))))
-        (delete-directory root t)
-        (delete-directory user-dir t)
-        (niwa-workspace-clear-registry)))))
-
-(niwa-deftest niwa-skills--invoke-inline/turn-rules-scope ()
-  ,test
-  (test)
-  :doc "during a turn, a preparing skill's rules reach only its own commands"
-  (niwa-tool-exec--register)
-  (let* ((niwa-skills-include-bundled nil)
-         ;; The relative root is a project root; stand for trusted content.
-         (niwa-hooks-require-project-trust nil)
-         (niwa-permission-mode 'ask)
-         (niwa-permission-rules nil)
-         (root (file-name-as-directory
-                (make-temp-file "niwa-skills-turn-rules-" t)))
-         (marker (file-name-concat root "prepared"))
-         (ws (niwa-skills-test--make-workspace root))
-         (session (niwa-session-create "main" ws))
-         (turn (niwa-request--create :session session))
-         outcome)
-    (unwind-protect
-        (progn
-          (niwa-skills-test--write-skill
-           root "setup" "name: setup\nallowed-tools:\n  - Bash\n"
-           (format "ran=!`sleep 0.5 && touch %s`" marker))
-          (with-temp-buffer
-            (setq-local niwa--session session)
-            (setq-local niwa--current-request turn)
-            ;; Control: the turn alone does not allow the other command.
-            (should-not (eq 'allow (niwa-tool-permission-decide-now
-                                    "Bash" '(:command "rm -rf build"))))
-            (niwa-skills-invoke
-             (car (niwa-skills-scan root '(".")))
-             nil (lambda (o) (setq outcome o)) :origin 'model)
-            ;; Another call of the same turn while the skill prepares.
-            (should-not outcome)
-            (should-not (eq 'allow (niwa-tool-permission-decide-now
-                                    "Bash" '(:command "rm -rf build"))))
-            (should-not (niwa-request-skill-permission-rules turn))
-            (while (null outcome)
-              (accept-process-output nil 0.01))
-            ;; The skill's own command still ran under its rule.
-            (should (eq 'ok (plist-get outcome :status)))
-            (should (file-exists-p marker))))
-      (delete-directory root t)
-      (niwa-workspace-clear-registry))))
-
 (defvar niwa-skills-test--scope-hook-calls nil
   "Tool inputs seen by `niwa-skills-test--scope-hook'.")
 
@@ -427,7 +289,7 @@ allowed-tools:
   (let* ((niwa-skills-include-bundled nil)
          ;; The relative root is a project root; stand for trusted content.
          (niwa-hooks-require-project-trust nil)
-         (niwa-permission-mode 'ask)
+
          (niwa-permission-rules nil)
          (niwa-skills-test--scope-hook-calls nil)
          (root (file-name-as-directory
@@ -590,8 +452,6 @@ hooks:
         (should (eq session
                     (niwa-request-session niwa--current-request)))
         ;; The skill's rules and hooks go to its own commands, not to the request.
-        (should-not (niwa-request-skill-permission-rules
-                     niwa--current-request))
         (should-not (niwa-request-hook-rules niwa--current-request))
         (funcall settle 'first)
         (should-not niwa--current-request)
@@ -614,8 +474,7 @@ hooks:
   ;; and an ACP turn took the stand-in for a replacement and stopped.
   (let* ((session (niwa-skills-test--make-session))
          (earlier '("Bash" :action allow))
-         (turn (niwa-request--create :session session
-                                        :skill-permission-rules (list earlier)))
+         (turn (niwa-request--create :session session))
          outcomes)
     (with-temp-buffer
       (setq-local niwa--current-request turn)
@@ -623,15 +482,12 @@ hooks:
                      session
                      (lambda (outcome) (push outcome outcomes)))))
         (should (eq turn niwa--current-request))
-        (should (equal (list earlier)
-                       (niwa-request-skill-permission-rules turn)))
         (should-not (niwa-request-hook-rules turn))
         ;; The turn ends while its skill prepares; nothing puts it back.
         (setq-local niwa--current-request nil)
         (funcall settle 'first)
         (funcall settle 'second)
         (should-not niwa--current-request)
-        (should (equal (list earlier) (niwa-request-skill-permission-rules turn)))
         (should-not (niwa-request-hook-rules turn))
         (should (equal '(first) outcomes)))))
 
@@ -647,7 +503,6 @@ hooks:
                      session #'ignore)))
         (should (eq invocation niwa--agent-invocation))
         (should-not (niwa-agent-invocation-hook-rules invocation))
-        (should-not (niwa-agent-invocation-skill-permission-rules invocation))
         (should-not (niwa-request-hook-rules turn))
         (funcall settle 'done)
         (should (eq invocation niwa--agent-invocation)))))
@@ -703,7 +558,6 @@ hooks:
     (should (equal "expanded" (plist-get outcome :body)))
     (should (string-match-p "expansion context"
                             (plist-get outcome :hook-context)))
-    (should (equal rules (plist-get context :permission-rules)))
     (should (equal hooks (plist-get context :hook-rules)))
     (should (equal '(:tier fast) (plist-get context :model)))
     (should (eq 'high (plist-get context :effort)))
@@ -726,7 +580,6 @@ hooks:
                    metadata "original" "expanded" nil))
          (context (plist-get outcome :request-context)))
     (should (eq 'instruction (plist-get outcome :kind)))
-    (should-not (plist-get context :permission-rules))
     (should-not (plist-get context :model))
     (should-not (plist-get context :effort))
     (should-not (plist-get context :hook-rules))))
@@ -745,7 +598,6 @@ hooks:
                  :model "fast"
                  :effort 'high
                  :agent "reviewer"
-                 :allowed-tool-rules rules
                  :hooks hooks))
          outcome
          injection-rules
@@ -756,8 +608,6 @@ hooks:
       (cl-letf (((symbol-function 'niwa-skills-preparation-expand-body)
                  (lambda (body callback _skill _session _live-p rules &rest _)
                    ;; The rules reach the injections, not the request.
-                   (should-not (niwa-request-skill-permission-rules
-                                niwa--current-request))
                    (setq injection-rules rules)
                    (funcall callback (list :status 'ok :body body))))
                 ((symbol-function 'niwa-hooks-run-event)
@@ -775,12 +625,10 @@ hooks:
     (should (eq 'ok (plist-get outcome :status)))
     (should (eq 'instruction (plist-get outcome :kind)))
     (should (equal "|" (plist-get outcome :body)))
-    (should (equal rules injection-rules))
     (should-not expansion-hooks)
     (should-not dispatched)
     (let* ((context (plist-get outcome :request-context))
            (record (car (plist-get context :invoked-skills))))
-      (should-not (plist-get context :permission-rules))
       (should-not (plist-get context :model))
       (should-not (plist-get context :effort))
       (should-not (plist-get context :hook-rules))
@@ -808,53 +656,6 @@ hooks:
       (setq-local niwa--current-request (niwa-request--create :session session))
       (should-not (funcall live-p))))
 
-  :doc "command preparation expands the skill directory in the rules it grants"
-  (let* ((session (niwa-skills-test--make-session))
-         (root (file-name-as-directory (make-temp-file "niwa-skill-rules" t)))
-         (script (file-name-concat root "skill" "scripts" "probe.py"))
-         (rule (list "Bash" :pattern "python3 ${CLAUDE_SKILL_DIR}/scripts/probe.py"
-                     :action 'allow))
-         (skill (niwa-skill--create
-                 :name "probe" :source 'project
-                 :body "python3 ${CLAUDE_SKILL_DIR}/scripts/probe.py"
-                 :source-dir (file-name-concat root "skill")
-                 :allowed-tool-rules (list rule)))
-         (stored (copy-tree (niwa-skill-allowed-tool-rules skill)))
-         outcome)
-    (unwind-protect
-        (with-temp-buffer
-          (setq-local niwa--session session)
-          (cl-letf (((symbol-function 'niwa-hooks-run-event)
-                     (lambda (_event _event-plist callback &rest _)
-                       (funcall callback nil)))
-                    ((symbol-function 'niwa-model-resolve-workload)
-                     (lambda (&rest _) '(:model inherited :effort high))))
-            (niwa-skills-prepare
-             skill "" (lambda (value) (setq outcome value))
-             :role 'command :origin 'user :policy-owner-p t))
-          (should (eq 'ok (plist-get outcome :status)))
-          (let* ((granted (plist-get (plist-get outcome :request-context)
-                                     :permission-rules))
-                 (context (list :mode 'ask :session session
-                                :buckets (niwa-permission-rules-collect-buckets
-                                          nil granted nil nil)
-                                :execution-directory root
-                                :allowed-roots (list root))))
-            (should (equal (format "python3 %s/scripts/probe.py"
-                                   (file-name-concat root "skill"))
-                           (plist-get (cdar granted) :pattern)))
-            ;; The rule allows exactly the command the skill text prints, and
-            ;; an unrelated command still asks.
-            (should (equal (format "python3 %s" script) (plist-get outcome :body)))
-            (should (eq 'allow (niwa-bash-policy-check-permission
-                                (plist-get outcome :body)
-                                :permission-context context)))
-            (should (eq 'ask (niwa-bash-policy-check-permission
-                              (format "python3 %s" (file-name-concat root "other.py"))
-                              :permission-context context))))
-          (should (equal stored (niwa-skill-allowed-tool-rules skill))))
-      (delete-directory root t)))
-
   :doc "command preparation returns policy context without committing it"
   (let* ((session (niwa-skills-test--make-session))
          (rules '(("Read" :action allow)))
@@ -862,7 +663,7 @@ hooks:
          (skill (niwa-skill--create
                  :name "alpha" :body "Do $ARGUMENTS"
                  :model "fast" :effort 'high
-                 :allowed-tool-rules rules :hooks hooks))
+ :hooks hooks))
          outcome)
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -881,7 +682,6 @@ hooks:
     (should (equal "Do work" (plist-get outcome :body)))
     (let* ((context (plist-get outcome :request-context))
            (record (car (plist-get context :invoked-skills))))
-      (should (equal rules (plist-get context :permission-rules)))
       (should (equal hooks (plist-get context :hook-rules)))
       (should (equal (niwa-model-tier-selector 'fast)
                      (plist-get context :model)))
@@ -961,9 +761,6 @@ hooks:
                                                                   :name (symbol-name source)
                                                                   :source source
                                                                   :source-dir remote-skill-dir
-                                                                  :allowed-tool-rules
-                                                                  (list (list "Bash" :pattern "run ${CLAUDE_SKILL_DIR}/x"
-                                                                              :action 'allow))
                                                                   :body (concat
                                                                          "dir=${NIWA_SKILL_DIR}|"
                                                                          "${CLAUDE_SKILL_DIR} shell=!`pwd`")))
@@ -976,13 +773,7 @@ hooks:
                                                        (equal (format "dir=%s|%s shell=expanded"
                                                                       native-skill-dir native-skill-dir)
                                                               (plist-get outcome :body)))
-                                                      ;; The rule names the target's path, not the TRAMP one.
-                                                      (should
-                                                       (equal (format "run %s/x" native-skill-dir)
-                                                              (plist-get
-                                                               (cdar (plist-get (plist-get outcome :request-context)
-                                                                                :permission-rules))
-                                                               :pattern))))))))
+)))))
       (delete-directory root t))
     (should (equal '(("Bash" "pwd") ("Bash" "pwd")) calls)))
 
@@ -1193,8 +984,7 @@ hooks:
               (setq-local niwa--session session)
               (setq-local niwa--agent-invocation
                           (niwa-agent-invocation--create
-                           :path "/root/reviewer"
-                           :skill-permission-rules '(ambient-rule)))
+                           :path "/root/reviewer"))
               (cl-letf (((symbol-function 'niwa-skills-ensure-fresh)
                          (lambda (buffer _session)
                            (setq refresh-buffer buffer)))
@@ -1202,8 +992,6 @@ hooks:
                           'niwa-skills-preparation-expand-body)
                          (lambda (body callback skill _session _live-p rules &rest _)
                            ;; Each node's rules reach only its injections.
-                           (should-not (niwa-request-skill-permission-rules
-                                        niwa--current-request))
                            (setq expanded
                                  (append
                                   expanded
@@ -1230,9 +1018,6 @@ hooks:
           (should (equal '("child" "first" "second")
                          (mapcar #'car expanded)))
           (should (equal "Child(VALUE)" (cadar expanded)))
-          (should (equal '((("Read" :action allow)) (("Grep" :action allow))
-                           (("Glob" :action allow)))
-                         (mapcar #'caddr expanded)))
           (should-not (cl-some #'cadddr expanded))
           (should (equal '("child" "first" "second")
                          (mapcar #'niwa-skill-invocation-record-name
@@ -1246,8 +1031,6 @@ hooks:
                  (context (plist-get first-outcome :request-context))
                  (input (niwa-skills-format-model-input first-outcome))
                  (hook-context (plist-get first-outcome :hook-context)))
-            (should (equal '(("Grep" :action allow))
-                           (plist-get context :permission-rules)))
             (should (equal '("child" "first")
                            (mapcar #'niwa-skill-invocation-record-name
                                    (plist-get context :invoked-skills))))
@@ -1471,8 +1254,7 @@ hooks:
                  :name "demo"
                  :body "Hello"
                  :model "fast"
-                 :allowed-tool-rules
-                 '(("Read" :action allow))))
+))
          outcome)
     (with-temp-buffer
       (setq niwa--session session)
@@ -1484,8 +1266,6 @@ hooks:
       (let ((stash niwa-skills--pending-request-context))
         (should (equal (niwa-model-tier-selector 'fast)
                        (plist-get stash :model)))
-        (should (equal '(("Read" :action allow))
-                       (plist-get stash :permission-rules)))
         (should (= 1 (length (plist-get stash :invoked-skills))))))
     (should (eq 'ok (plist-get outcome :status))))
 
@@ -1494,8 +1274,7 @@ hooks:
          (skill (niwa-skill--create
                  :name "demo"
                  :body "Original body"
-                 :allowed-tool-rules
-                 '(("Read" :action allow))))
+))
          (niwa-hook-rules
           '((UserPromptExpansion
              ((:hooks ((:type elisp
@@ -1529,8 +1308,7 @@ hooks:
          (skill (niwa-skill--create
                  :name "demo"
                  :body "Original body"
-                 :allowed-tool-rules
-                 '(("Read" :action allow))))
+))
          outcome)
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -1581,7 +1359,7 @@ hooks:
          (skill (niwa-skill--create
                  :name "demo"
                  :body "Hello"
-                 :allowed-tool-rules '(("Read" :action allow))))
+))
          outcome)
     (with-temp-buffer
       (setq niwa--session session)
@@ -1608,8 +1386,7 @@ hooks:
                  :name "demo"
                  :body "Hi"
                  :model "fast"
-                 :allowed-tool-rules
-                 '(("Bash" :pattern "ls" :action allow))))
+))
          outcome)
     (with-temp-buffer
       (setq niwa--session session)
@@ -1620,8 +1397,7 @@ hooks:
        :origin 'model))
     (should (equal '(model)
                    (plist-get outcome :ignored-policy-fields)))
-    (should (equal '(("Bash" :pattern "ls" :action allow))
-                   (niwa-request-skill-permission-rules request))))
+    )
 
   :doc "disabled user skill tells the user how to enable or escape it"
   (let ((skill (niwa-skill--create
@@ -1815,8 +1591,6 @@ hooks:
     (let ((keys (plist-get dispatched :keys)))
       (should (eq agent (plist-get keys :agent)))
       (should (equal "none" (plist-get keys :context)))
-      (should (equal '(("Read" :action allow))
-                     (plist-get keys :skill-permission-rules)))
       (should (equal '(:tier fast) (plist-get keys :model)))
       (should (eq 'high (plist-get keys :effort)))
       (should (equal '((PreToolUse nil))

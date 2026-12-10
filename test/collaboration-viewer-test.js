@@ -1210,9 +1210,9 @@ async function main() {
                'terminal-state', 'terminal-title', 'terminal-message', 'terminal-action',
                'composer', 'composer-input', 'composer-identity',
                'you-menu', 'you-form', 'you-name', 'you-random', 'you-initials', 'you-label',
-               'settings', 'settings-attention', 'settings-issues', 'settings-model', 'settings-mode',
+               'settings', 'settings-attention', 'settings-issues', 'settings-model',
                'settings-effort-group', 'settings-effort',
-               'settings-mode-help', 'settings-plan', 'settings-name', 'settings-rename',
+               'settings-name', 'settings-rename',
                'settings-preset', 'settings-preset-apply', 'settings-account',
                'settings-account-actions', 'settings-preset-group', 'attention',
                'signin', 'signin-title', 'signin-providers', 'signin-actions', 'signin-cancel',
@@ -2368,12 +2368,10 @@ async function main() {
                 'background push state');
   assert.deepEqual(await unseal(key, first.sent[presenceBefore]),
                    {t: 'push-state', active: false});
-  await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash',
-                 mode: 'edits'});
+  await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash'});
   assert.equal(shownNotifications.length, 0);
   // The status strip is the one home for session state.
   assert.match(textOf(nodes.modeline), /deepseek-v4-flash/);
-  assert.match(textOf(nodes.modeline), /edits/);
   assert.match(textOf(nodes.modeline), /Connected/);
   assert.equal(nodes['assistant-working'].hidden, false);
   assert.doesNotMatch(textOf(nodes.modeline), /Assistant working/);
@@ -2398,17 +2396,16 @@ async function main() {
   assert.doesNotMatch(textOf(nodes.modeline), /plan/);
   // Plan is enterable from a chip, so the strip has to show it is on.
   await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash',
-                 mode: 'edits', plan: true});
+                 plan: true});
   assert.match(textOf(nodes.modeline), /plan/);
-  await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash',
-                 mode: 'edits'});
+  await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash'});
   assert.doesNotMatch(textOf(nodes.modeline), /plan/);
   // The session's name heads the room and the tab, and follows a rename.
   await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash',
-                 mode: 'edits', name: '2026-10-05T17-00-abc'});
+                 name: '2026-10-05T17-00-abc'});
   assert.equal(nodes['session-label'].textContent, '2026-10-05T17-00-abc');
   await deliver({t: 'status', busy: true, model: 'deepseek-v4-flash',
-                 mode: 'edits', name: 'Pipeline diagram'});
+                 name: 'Pipeline diagram'});
   assert.equal(nodes['session-label'].textContent, 'Pipeline diagram');
   assert.equal(document.title, 'Pipeline diagram · niwa');
 
@@ -2772,9 +2769,7 @@ async function main() {
   assert.equal(nodes.signin.open, false);
   await deliver({t: 'queue', pending: 0, paused: false});
 
-  // Owner link: the strip's Settings button, model and mode open the
-  // session settings.  Mode and model apply on pick, and the sheet keeps
-  // reporting what the session actually uses until the host confirms.
+  // The owner's Settings sheet shows the current model until the host confirms a change.
   const settled = {t: 'recovery', models: ['Codex:gpt-6-astra', 'Codex:gpt-6-luna'],
                    model: 'Codex:gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh'],
                    effort: 'medium', presets: ['default'], providers: [], paused: false};
@@ -2783,24 +2778,12 @@ async function main() {
   assert.equal(nodes['settings-attention'].hidden, true);
   // No provider with a browser login: nothing to sign in to.
   assert.equal(nodes['settings-account'].hidden, true);
-  nodes.modeline.children.find(child => child.className === 'ml ml-link'
-                               && child.textContent === 'edits').dispatch('click');
+  settingsButton().dispatch('click');
   assert.equal(nodes.settings.open, true);
-  const modeButton = label => nodes['settings-mode'].children.find(child => child.textContent === label);
-  assert.equal(modeButton('Edits').attributes['aria-pressed'], 'true');
-  assert.match(modeButton('Full auto').title, /No sandbox/);
-  assert.match(nodes['settings-mode-help'].textContent, /sandboxed/);
-  await deliver({t: 'status', mode: 'edits', plan: true});
-  assert.equal(nodes['settings-plan'].hidden, false);
-  assert.match(nodes['settings-plan'].textContent, /Plan.*read.only/i);
-  await deliver({t: 'status', mode: 'edits', plan: false});
-  assert.equal(nodes['settings-plan'].hidden, true);
-  const modeBefore = first.sent.length;
-  modeButton('Full auto').dispatch('click');
-  assert.equal(modeButton('Edits').attributes['aria-pressed'], 'true');
-  await waitFor(() => first.sent.length === modeBefore + 1, 'sealed set-mode');
-  assert.deepEqual(await unseal(key, first.sent[modeBefore]),
-                   {t: 'set-mode', mode: 'full-auto'});
+  await deliver({t: 'status', plan: true});
+  assert.ok(nodes.modeline.children.some(child => child.textContent === 'plan'));
+  await deliver({t: 'status', plan: false});
+  assert.ok(!nodes.modeline.children.some(child => child.textContent === 'plan'));
   assert.equal(nodes['settings-model'].value, 'Codex:gpt-6-luna');
   const modelBefore = first.sent.length;
   nodes['settings-model'].value = 'Codex:gpt-6-astra';
@@ -2918,11 +2901,11 @@ async function main() {
   await deliver(settled);
 
   // Renaming is explicit; background status preserves the name and composer drafts.
-  await deliver({t: 'status', name: 'Current session', mode: 'edits'});
+  await deliver({t: 'status', name: 'Current session'});
   settingsButton().dispatch('click');
   assert.equal(nodes['settings-name'].value, 'Current session');
   nodes['settings-name'].value = 'Révision du projet';
-  await deliver({t: 'status', name: 'Automatic title', mode: 'edits'});
+  await deliver({t: 'status', name: 'Automatic title'});
   assert.equal(nodes['settings-name'].value, 'Révision du projet');
   const renameBefore = first.sent.length;
   nodes['settings-rename'].dispatch('click');

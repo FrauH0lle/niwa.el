@@ -31,7 +31,7 @@
            (lambda (value) (setq result value))
            :session session :owner "main" :owner-context session
            :command (list "sh" "-c" "printf 'HEAD\\n'; printf 'MIDDLE-%0200d\\n' 0; printf 'TAIL\\n'")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory
            (file-name-concat (niwa-session-save-path session)
                              "tool-results" "executions")
@@ -143,7 +143,7 @@
           (niwa-test--with-local-shell-tramp '("spool")
             (let* ((remote-root (format "/niwamock:spool:%s/" root))
                    (session (test-niwa-session-persistence--leased-session
-                             remote-root :name "main" :sandbox-mode 'off))
+                             remote-root :name "main"))
                    (default-directory remote-root))
               (unwind-protect
                   (progn

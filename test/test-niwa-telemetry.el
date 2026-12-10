@@ -1380,28 +1380,24 @@
     (check-identity source head)))
 
 (niwa-deftest niwa-telemetry--record-environment
-  (:doc "records safe repository, dependency, and sandbox identities")
+  (:doc "records safe repository and dependency identities")
   (let* ((root (make-temp-file "niwa-telemetry-environment-" t))
          (session (test-niwa-telemetry--session root)))
     (unwind-protect
         (progn
-          (setf (niwa-session-save-path session) root
-                (niwa-session-sandbox-mode session) 'required)
+          (setf (niwa-session-save-path session) root)
           (cl-letf (((symbol-function 'niwa-telemetry--git-snapshot)
                      (lambda (_) '(:git-head "repo")))
                     ((symbol-function 'niwa-telemetry--library-snapshot)
                      (lambda (feature)
                        (list :file-hash (symbol-name feature)
-                             :git-head (format "%s-head" feature))))
-                    ((symbol-function 'niwa-sandbox-probe)
-                     (lambda (&optional _workdir) '(:available t))))
+                             :git-head (format "%s-head" feature)))))
             (niwa-telemetry--record-environment session 'start))
           (let ((entry (car (test-niwa-telemetry--read
                              (niwa-telemetry-path session)))))
             (should (eq 'reproduction-environment (plist-get entry :event)))
             (should (equal "gptel-head"
                            (plist-get entry :gptel-commit)))
-            (should (eq 'required (plist-get entry :sandbox-mode)))
             (should (equal "repo" (plist-get entry :git-head)))))
       (delete-directory root t))))
 

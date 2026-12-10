@@ -9,7 +9,6 @@
 (require 'cl-lib)
 (require 'niwa-execution)
 (require 'niwa-execution-process)
-(require 'niwa-sandbox)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -27,7 +26,6 @@
   :doc "delivers through the mailbox and retires without a model claim"
   (let* ((root (make-temp-file "niwa-managed-user-stop-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          events initial id)
     (unwind-protect
@@ -63,7 +61,6 @@
   (let* ((root (make-temp-file "niwa-managed-user-list-" t))
          (session (test-niwa-execution--session root))
          (origin-buffer (current-buffer))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          changes
          (niwa-execution-state-change-hook
@@ -80,7 +77,7 @@
            :owner "main" :owner-context session
            :command '("sh" "-c" "printf main; sleep 30")
            :tool-args '(:command "printf main; sleep 30")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :read-only-p t :yield-time-ms 10000)
           (niwa-execution-start-bash
@@ -90,13 +87,13 @@
            :owner-context 'agent-context
            :command '("sh" "-c" "printf agent; sleep 30")
            :tool-args '(:command "printf agent; sleep 30")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :read-only-p t :yield-time-ms 10)
           (niwa-execution-start-one-shot
            (lambda (_result) (setq helper-done t))
            :name "test-helper" :command '("sh" "-c" "sleep 0.2")
-           :workdir root :writable-roots (list root) :session session)
+           :workdir root :session session)
           (test-niwa-execution--wait
            (lambda () (cl-find-if
                        (lambda (value)
@@ -155,7 +152,6 @@
   :doc "counts only live managed Bash executions"
   (let* ((root (make-temp-file "niwa-managed-user-count-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          done)
     (unwind-protect
         (progn
@@ -165,7 +161,7 @@
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "sleep 0.1")
            :tool-args '(:command "sleep 0.1")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :yield-time-ms nil)
           (should (= 1 (niwa-execution-count-user session)))
@@ -179,7 +175,6 @@
   :doc "writes to foreground PTY executions without model ownership"
   (let* ((root (make-temp-file "niwa-managed-user-control-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          terminal)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -191,7 +186,7 @@
            :owner-context 'agent-context
            :command '("sh" "-c" "read line; printf 'got:%s\\n' \"$line\"; sleep 30")
            :tool-args '(:command "read line; printf; sleep")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts")
            :tty t :yield-time-ms 10000)
           (test-niwa-execution--wait
@@ -219,7 +214,6 @@
   :doc "interrupts running work and rejects queued work that has not started"
   (let* ((root (make-temp-file "niwa-managed-user-interrupt-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          callbacks)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -231,7 +225,7 @@
              :session session :owner owner :owner-context session
              :command '("sh" "-c" "sleep 30")
              :tool-args (list :command (format "sleep 30 # %s" owner))
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts")
              :yield-time-ms 10000))
           (let* ((items (niwa-execution-list-user session))

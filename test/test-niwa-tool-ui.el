@@ -108,7 +108,6 @@
       (should (equal prompt (niwa-tool-prompt tool)))
       (dolist (text '("General-purpose (omit `role`)"
                       "effective instructions, tools, model policy"
-                      "same permission constraints"
                       "Choose a named role when its specialization"))
         (should (string-match-p (regexp-quote text) prompt)))
       (should (string-match-p
@@ -257,7 +256,6 @@
         (with-temp-buffer
           (setq-local niwa--session session niwa--workspace workspace
                       default-directory root)
-          (setf (niwa-session-permission-mode session) 'full-auto)
           (cl-letf (((symbol-function 'niwa-agent-control-spawn)
                      (lambda (seen-session task message callback &rest options)
                        (push (list seen-session task message options) forwarded)

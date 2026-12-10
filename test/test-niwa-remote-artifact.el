@@ -191,8 +191,7 @@ under its origin id."
   `(let* ((directory (make-temp-file "niwa-remote-artifact-" t))
           (workspace (niwa-workspace--create :root directory))
           (session (niwa-session--create :save-path directory
-                                            :workspace workspace :working-directory directory
-                                            :permission-mode 'full-auto ))
+                                            :workspace workspace :working-directory directory ))
           (buffer (generate-new-buffer " *remote-artifact-test*"))
           (origin (niwa-remote-artifact-test--origin))
           (niwa-user-dir (file-name-as-directory (file-name-concat directory "user")))
@@ -1066,32 +1065,17 @@ EDIT maps the file's text to the text another writer leaves there."
     (should-not (niwa-artifact-store-ids workspace))))
 
 (niwa-deftest niwa-tool-patch-handler/remote-permission
-  (:doc "Permission treats a remote file address as remote content, never as a local file"
+  (:doc "Plan and mixed patches do not reach the remote origin"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (let ((remote "*** Begin Patch\n*** Update File: shared://landing/files/index.html\n@@\n-<h1>Hello</h1>\n+<h1>Hi</h1>\n*** End Patch"))
-      (setf (niwa-session-permission-mode session) 'edits)
-      ;; Local path rules do not reach it, even one naming the path the
-      ;; address would have as a local file; under Edits it is an edit of
-      ;; content, applied as SharedEdit's are, without asking.
-      (setf (niwa-session-permission-rules session)
-            (list (list "ApplyPatch" :path (file-name-concat directory "shared:" "**")
-                        :action 'deny)))
-      (should (string-search
-               "Permission denied"
-               (text (run "ApplyPatch"
-                          (list :patch (format "*** Begin Patch\n*** Add File: %s\n+x\n*** End Patch"
-                                               (file-name-concat directory "shared:" "landing"
-                                                                 "files" "index.html")))
-                          'error))))
       (run "ApplyPatch" (list :patch remote))
       (should (equal "<!doctype html>\n<h1>Hi</h1>\n" (file "index.html")))
-      (setf (niwa-session-permission-rules session) nil)
       ;; Plan mode refuses it like any change outside session working files,
       ;; before the patch reaches the origin.
       (setf (niwa-session-plan-mode session) t)
       (let ((sent (length (plist-get origin :requests))))
-        (should (string-search "Permission denied"
+        (should (string-search "Plan patches must target session-owned work"
                                (text (run "ApplyPatch" (list :patch remote) 'error))))
         (should (= sent (length (plist-get origin :requests)))))
       (setf (niwa-session-plan-mode session) nil)
@@ -1113,58 +1097,6 @@ EDIT maps the file's text to the text another writer leaves there."
                                                              "*** End Patch"))
                                         'error)))))))
 
-(niwa-deftest niwa-patch-review-submit/remote
-  (:doc "A reviewed patch of a remote file is written when submitted; a conflict keeps the review open"
-   :quiet t)
-  (niwa-remote-artifact-test--with-html
-    (niwa-view-test--with-buffers
-      (let ((update "*** Begin Patch\n*** Update File: shared://landing/files/index.html\n@@\n-<h1>Hello</h1>\n+<h1>Hi</h1>\n*** End Patch")
-            result)
-        (cl-labels ((wait (predicate)
-                      (let ((deadline (+ (float-time) 5)))
-                        (while (and (not (funcall predicate)) (< (float-time) deadline))
-                          (accept-process-output nil 0.02))))
-                    (review-text ()
-                      (with-current-buffer view-buf
-                        (buffer-substring-no-properties (point-min) (point-max))))
-                    (review ()
-                      (setq result nil)
-                      (with-current-buffer data-buf
-                        (niwa-tool-patch-handler (lambda (value) (setq result value))
-                                                    (list :patch update)))
-                      (wait (lambda () (string-search "ApplyPatch ·" (review-text)))))
-                    (submit ()
-                      (with-current-buffer view-buf
-                        (goto-char (point-min))
-                        (search-forward "ApplyPatch ·")
-                        (niwa-patch-review-submit))))
-          (with-current-buffer data-buf
-            (setq-local default-directory (file-name-as-directory directory)
-                        niwa--workspace workspace
-                        niwa--session session))
-          (setf (niwa-session-permission-mode session) 'ask)
-          ;; A conflict at submission keeps the review open and writes nothing.
-          (review)
-          (should (string-search "M shared://landing/files/index.html" (review-text)))
-          (setf (alist-get "index.html" (plist-get origin :files) nil nil #'equal)
-                "<!doctype html>\n<h1>Hello</h1>\n<p>Theirs</p>\n")
-          (submit)
-          (wait (lambda () (string-search "changed at its origin" (review-text))))
-          (should (string-search "changed at its origin" (review-text)))
-          (should-not result)
-          (should (equal "<!doctype html>\n<h1>Hello</h1>\n<p>Theirs</p>\n" (file "index.html")))
-          ;; A fresh review of the current content is written on submission.
-          (with-current-buffer view-buf
-            (goto-char (point-min))
-            (search-forward "ApplyPatch ·")
-            (niwa-patch-review-reject))
-          (wait (lambda () result))
-          (review)
-          (submit)
-          (wait (lambda () result))
-          (should (string-search "Applied: shared://landing/files/index.html"
-                                 (plist-get result :result)))
-          (should (equal "<!doctype html>\n<h1>Hi</h1>\n<p>Theirs</p>\n" (file "index.html"))))))))
 
 (niwa-deftest niwa-collaboration--handle-artifact-get/remote
   (:doc "The browser viewer opens a remote HTML artifact and its projected ApplyPatch cards from the origin"

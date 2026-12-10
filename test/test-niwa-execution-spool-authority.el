@@ -46,7 +46,6 @@
                    (default-directory remote-root))
               (setf (niwa-session-save-path session) remote-root
                     (niwa-session-authority-mode session) 'portable
-                    (niwa-session-sandbox-mode session) 'off
                     (niwa-session-publication session)
                     (list :head ".publications/generation/manifest.eld"
                           :sidecar nil :artifacts nil))
@@ -148,7 +147,6 @@
                    (default-directory remote-root))
               (setf (niwa-session-save-path session) remote-root
                     (niwa-session-authority-mode session) 'portable
-                    (niwa-session-sandbox-mode session) 'off
                     (niwa-session-publication session)
                     (list :head ".publications/generation/manifest.eld"
                           :sidecar published

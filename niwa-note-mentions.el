@@ -12,11 +12,6 @@
 (require 'niwa-note-resource)
 
 ;; `niwa-mentions'
-(declare-function niwa-mentions-read-permission-context "niwa-mentions" (info path))
-(autoload 'niwa-mentions-read-permission-context "niwa-mentions")
-
-;; `niwa-permissions'
-(autoload 'niwa-check-permission "niwa-permissions")
 
 (defun niwa-note-mentions-resolve (identity workspace)
   "Look up numeric ID or UUID IDENTITY in WORKSPACE's loaded note snapshots.
@@ -67,16 +62,11 @@ Empty and malformed queries never select all notes."
           query (plist-get (plist-get entry :properties) 'niwa-note-tags)))
        (niwa-notes-open workspace)))))
 
-(defun niwa-note-mentions--attach (entry info workspace)
-  "Return context for ENTRY in WORKSPACE, or an unavailable reason, using INFO.
-Check Read authority before probing or restoring the source file."
+(defun niwa-note-mentions--attach (entry _info workspace)
+  "Return context for ENTRY in WORKSPACE, or an unavailable reason."
   (let ((file (plist-get entry :file)))
     (condition-case err
         (cond
-         ((not (eq 'allow (niwa-check-permission
-                           "Read" :normalized-context
-                           (niwa-mentions-read-permission-context info file))))
-          (list :error "permission denied"))
          ((not (file-readable-p file)) (list :error "unreadable or missing source"))
          (t
           (if-let* ((body

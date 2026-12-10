@@ -7,7 +7,7 @@ secrets; the projection does not redact them.
 
 ```mermaid
 flowchart TD
-    Host["Emacs host<br/>State, permissions, execution"]
+    Host["Emacs host<br/>State, admission, execution"]
     Relay["Relay<br/>Routes ciphertext"]
     Guest["Browser<br/>Decrypted view and local navigation"]
     Host -->|Sealed projection| Relay
@@ -127,19 +127,11 @@ request.
 
 ## The owner link
 
-The owner link exists for the case the other two do not cover: the host is
-not at the keyboard and something needs granting. It is full control plus
+The owner link lets the owner administer sessions away from the host keyboard.
+It is full control plus
 the following authorities, delivered as typed frames rather
 than through the command allowlist:
 
-- `set-mode` changes the session permission mode, including to `full-auto`.
-  The `mode` slash command stays in
-  `niwa-collaboration-unsafe-guest-commands` for every guest: that
-  refusal protects the allowlist from becoming an escalation path, and says
-  nothing about a credential the host handed out for this purpose. The
-  viewer offers the mode in its session settings, and keeps showing the mode
-  the session is actually in until the host's status frame confirms the
-  change.
 - `new-session` creates a session. The request itself needs only write
   authority -- every full-control guest gets the button -- and the owner
   token decides what happens next: an owner link is granted it outright,
@@ -219,8 +211,7 @@ than through the command allowlist:
   only by category, since host diagnostics can name local paths. Signing in
   changes host-wide provider credentials; cancelling discards the challenge.
   Model/effort/preset/history/input changes require idle turns and current session
-  mutation authority. Preset replacement preserves the session's and data
-  buffer's permission and sandbox modes. The frame names the current model as
+  mutation authority. The frame names the current model as
   the same `BACKEND:MODEL` label the offered models use. Its `efforts` array lists
   the current model's declared effort names, and `effort` is the selected name
   or null for Default. Owners choose an offered name or Default through the
@@ -241,18 +232,16 @@ than through the command allowlist:
   changed; unchanged updates preserve an in-progress login code and the
   composer draft.
 
-  The viewer gathers these choices and the permission mode in a **Session
-  settings** sheet, opened from the status strip's Settings button or its
-  model and mode, which only owner links can do. The button reads **Needs
+  The viewer gathers these choices in a **Session settings** sheet, opened
+  from the status strip by owner links. The button reads **Needs
   attention** while an issue, paused queue, input awaiting review or
   recoverable history is pending; those actions head the sheet. Model, reasoning
-  effort and mode apply on pick, a preset after confirmation. The effort selector
+  effort apply on pick, a preset after confirmation. The effort selector
   includes Default and hides when the model declares no supported effort choices.
   Its displayed selection changes only after host confirmation, and refreshed
   model choices discard stale efforts. Every control carries a
   tooltip and, since phones have no hover, a visible explanation.
-  An active Plan restriction is shown separately from permission mode: changing
-  permission mode does not lift Plan. Rename uses the native readable-Unicode
+  Plan remains a separate draft workflow. Rename uses the native readable-Unicode
   naming rules and updates the room heading, browser title and lobby listings.
 
 Owner authority is never granted alone: the owner link contains the write
@@ -452,7 +441,7 @@ Expand editor), the field, Interrupt while the assistant works, and Send. It
 is the full two-row form while the field has focus with the keyboard up or a
 draft of several lines, and while the editor is expanded. One status line
 sits under it and never wraps. Its left half shows the connection or a
-working spinner, the model and the permission mode, with **Paused** or
+working spinner and the model, with **Paused** or
 **Attention** when the session needs a decision; for an owner it opens
 Session settings. Its right half names the two most urgent things going on
 and counts the rest, such as `1 blocked · 3 running · +3`, and opens the
@@ -633,9 +622,8 @@ without a model, or one the picked model does not declare, and otherwise applies
 it after the model, so it replaces the effort the preset brought. Default keeps
 that effort. The approval prompt shows a requested effort.
 
-An owner's session settings also permit registered preset replacement; it preserves
-permission and sandbox modes because a preset carries
-tools, agents and arbitrary settings, not just a model. An approval prompt
+An owner's session settings also permit registered preset replacement. A preset
+carries tools, agents and arbitrary settings, not just a model. An approval prompt
 shows the requested model, or `default`.
 
 One creation request per guest waits at a time; another is refused while the
@@ -771,9 +759,9 @@ uses it so that waiting does not keep a machine awake.
 The cockpit refuses to open, so a bare `/goal` from a guest is refused
 rather than opening a menu on the host's screen.
 
-Steps that run without the guard never ask either. Tool calls are confirmed by
-niwa's permission pipeline, whose prompts room participants can answer, so
-session and agent buffers turn off gptel's own confirmation. A session save
+Steps that run without the guard never ask either. Once input is admitted,
+tools run directly; session and agent buffers turn off gptel's tool
+confirmation. A session save
 whose visited file changed on disk fails with an error instead of asking
 whether to save anyway. Tool file visits skip unsafe local variables, the
 large-file warning and the version-control symlink question, and session
@@ -1205,8 +1193,8 @@ the patch is then applied once more to the current content, where a hunk that
 no longer matches fails as for a local file. A reviewed patch shows the
 conflict and stays open. One patch changes the files of one remote artifact,
 and nothing else, since only one origin can write them at once.
-Permission treats the operands as remote content: they contribute no local
-path, Edits applies them as it applies `SharedEdit`, and Plan mode denies them.
+Artifact operands identify remote content, not local paths. An active Plan
+draft cannot patch them.
 
 The browser viewer opens a remote HTML artifact from its store listing row
 (`artifact:ID`), and an `ApplyPatch` of one of its files projects a card;
@@ -1262,8 +1250,8 @@ The project's own listing is the authority. It is `project-files` for the
 lobby's workspace root -- the VC backend's tracked and untracked files minus
 ignored ones in a repository, the transient project's ignores elsewhere --
 with workspace state under every `.niwa/` component removed, including
-nested projects and submodules, because it holds lobby credentials, permissions
-and memory. Private directories are not descended into for reference clones.
+nested projects and submodules, because it holds lobby credentials and memory.
+Private directories are not descended into for reference clones.
 A Git repository cloned inside a
 Git project without being tracked or ignored there, such as a reference
 repository, contributes the same listing of its own root by its own rules;
@@ -1313,8 +1301,7 @@ buffer is refused, because the buffer would save it straight back. Only
 files are removed, never folders. After an upload or removal the host tells
 every writable guest of that lobby which folder changed (`files-changed`),
 and a tree showing that folder reloads. These are direct changes by the
-link holder, outside the model's permission checks and patch review; the
-trash is their safety net.
+link holder; the trash is their safety net.
 
 ## Scoped prompts and attachments
 
@@ -1753,14 +1740,9 @@ background-work control described above.
 ## Remote interactions
 
 Full-link guests are also presented pending interactions as `ui-request`
-frames — generic requests (approve/deny/feedback), permission prompts
-(one-shot allow-once/deny-once/feedback; session, workspace, and always
-authority is never mintable remotely), plan approval (accept with the
+frames — generic requests (approve/deny/feedback), plan approval (accept with the
 host-configured axes; Worktree acceptance requires an owner link and an explicit
-branch name), ApplyPatch review (apply the staged selection, reject the whole
-patch, or request a revision with whole-patch feedback; side-by-side editing
-stays in
-Emacs), and Ask questionnaires (the frame carries questions, option
+branch name), and Ask questionnaires (the frame carries questions, option
 descriptions and samples, and current answers; the guest answers atomically,
 with a blank answer meaning no preference, or dismisses only the
 questionnaire) — and the first answer,
@@ -1775,20 +1757,6 @@ transfer, save, file-restoring rewind, edit, Worktree forks, publication, and ex
 changes remain host operations. The owner-only `fork` frame above creates
 Conversation Forks only. Owner acceptance of a Worktree plan is the typed,
 host-validated exception, not a general browser Worktree Fork command.
-
-A workspace chat's room also presents the permission card of any workspace
-session, such as a task or Inbox-started session, without sharing that session.
-A session that already has its own room keeps showing the card there, to that
-room's own audience, and the chat room mirrors it as well. Only owner links
-receive the chat room's copy, because that room is owner-only; full and view
-links get no frame, end notice or wake from it, and their answers are ignored.
-The frame is the card's own `ui-request`, plus a `source` object with the
-session `id` and a bounded `name` that the viewer shows in the card head.
-Starting the room adopts waiting cards, reconnecting resends them under the
-same id, and an answer from Emacs or expiry retires them. Cards with no rendered
-overlay stay Emacs-only. An Allow once for a mutation whose parent-activity
-warning is still owed settles nothing: the host redraws the card with the
-warning and sends a notice, as the native key does.
 
 Each option in a `ui-request` frame carries its response `id` and `label`,
 and optionally a `role`. `allow` marks the narrowest acceptance (allow once,
@@ -1861,11 +1829,6 @@ diagnostic, while full-link guests receive a redacted notice. Rejection does not
 pretend that the pending request was approved. Option IDs must name a nonnegative
 offered option; malformed IDs cannot select the first choice accidentally.
 
-Permission cards include the same warnings as Emacs, including a
-side-conversation mutation's still-active parent. Their full operation and
-authority details remain available regardless of whether the host folded its
-native card. Remote permission outcomes remain one-shot only.
-
 Patch cards show the current host-selected, host-edited changes rather than the
 original authored patch. A plain-text notice before the diff explains the
 selection, staged feedback, parent activity and any conflict or incomplete
@@ -1921,9 +1884,6 @@ remain open; an explicit group fold wins thereafter. Scope changes, compound
 tools, artifact cards and background result notices split runs. Ordinary
 agent messages and a command's own completion can join them. Main, earlier
 conversation and agent transcripts share this grouping renderer.
-Noteworthy sandbox boundaries use the host's formatted, bounded disclosure in
-the collapsed tool header, including nested Bash rows. Raw sandbox facts and
-grant details are not sent as presentation metadata.
 Routine empty-input `WriteStdin` observations stay out of the guest transcript;
 their output and terminal status belong to the original Bash row. After
 the running owner's bounded tail replaces earlier output, the Bash row discloses
@@ -2245,7 +2205,7 @@ browser permission.
 
 For workspace-wide notifications, open the lobby with a **full or owner**
 link and turn on its bell. The lobby
-wakes for admitted permission cards, `Notify`, and terminal Goals from any
+wakes for `Notify` and terminal Goals from any
 session in that workspace, even an unshared one. A user-started turn also
 wakes the lobby on completion if the session is shared.
 The wake carries no text and does not grant access to the session or its card.

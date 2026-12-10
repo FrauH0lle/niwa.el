@@ -32,8 +32,8 @@ skills and workspace instructions from the trusted system prompt. Its profile
 is `permission-review`, with `:workspace-aware nil`.
 
 The [architecture manual](../architecture.md) describes composition and retained
-instruction delivery. The [guardian manual](../guardian-prompts.md) owns approval
-decisions, evidence bounds and examples.
+instruction delivery. The guardian described here was retired; see
+[tool execution and access](../permissions.md).
 
 ## Rationale and consequences
 

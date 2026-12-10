@@ -13,8 +13,8 @@
 (require 'niwa-structs)
 (require 'niwa-workspace)
 (require 'niwa-workspace-identity)
-(require 'niwa-permissions)
-(require 'niwa-permission-review)
+
+
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
 (require 'niwa-file-state)
@@ -317,15 +317,13 @@ this collapses both shapes to the delivered text."
          (r (niwa-reminder-create
              :type 'a :trigger trigger :content content :interval 7
              :recipe '(pending-events)))
-         (_  (setf (niwa-reminder-last-fired r) 42
-                    (niwa-reminder-mode-constraints-observation r) "delivered body"))
+         (_ (setf (niwa-reminder-last-fired r) 42))
          (clone (niwa-reminder-clone r)))
     (should (eq 'a (niwa-reminder-type clone)))
     (should (eq trigger (niwa-reminder-trigger clone)))
     (should (eq content (niwa-reminder-content clone)))
     (should (equal 7 (niwa-reminder-interval clone)))
     (should (null (niwa-reminder-last-fired clone)))
-    (should-not (niwa-reminder-mode-constraints-observation clone))
     (should (equal '(pending-events)
                    (niwa-reminder-recipe clone)))
     (should-not (eq r clone))
@@ -377,18 +375,15 @@ this collapses both shapes to the delivered text."
   ,test
   (test)
   :doc "accepts only trusted constructors with valid argument contracts"
-  (should (niwa-reminders--recipe-p '(mode-constraints)))
-  (should-not (niwa-reminders--recipe-p '(mode-constraints 9)))
   (should (niwa-reminders--recipe-p '(pending-events)))
   (should-not (niwa-reminders--recipe-p '(unknown-recipe)))
-  (should-not (niwa-reminders--recipe-p '(mode-constraints . 9)))
+  (should-not (niwa-reminders--recipe-p '(pending-events . 9)))
   (should-not (niwa-reminders--recipe-p '(pending-events 1)))
-  (should-not (niwa-reminders--recipe-p '(mode-constraints "often")))
   (should-not (niwa-reminders--recipe-p '(max-turns-warning 2.0)))
   (should-not (niwa-reminders--recipe-p '(token-usage 0.9 -1)))
   (should-not
    (niwa-reminders--recipe-p
-    `(mode-constraints ,(lambda () t)))))
+    `(max-turns-warning ,(lambda () t)))))
 
 (niwa-deftest niwa-reminders--recipe-arguments-p
   ()
@@ -415,14 +410,10 @@ this collapses both shapes to the delivered text."
   ,test
   (test)
   :doc "serializes trusted recipes and rejects closure-only templates"
-  (let* ((mode (niwa-reminders-make-mode-constraints))
-         (_ (setf (niwa-reminder-mode-constraints-observation mode) "delivered body"))
-         (recipes
-          (niwa-reminders-serialize-agent-templates
-           (list mode (niwa-reminders-make-pending-events)))))
-    (should (equal '((mode-constraints) (pending-events)) recipes))
-    (should-not (niwa-reminder-mode-constraints-observation
-                 (car (niwa-reminders-restore-agent-templates recipes)))))
+  (should (equal '((plan-mode) (pending-events))
+                 (niwa-reminders-serialize-agent-templates
+                  (list (niwa-reminders-make-plan-mode)
+                        (niwa-reminders-make-pending-events)))))
   (should-error
    (niwa-reminders-serialize-agent-templates
     (list (niwa-reminder-create
@@ -437,8 +428,8 @@ this collapses both shapes to the delivered text."
   :doc "rebuilds frozen templates only through trusted recipe factories"
   (let ((restored
          (niwa-reminders-restore-agent-templates
-          '((mode-constraints) (pending-events)))))
-    (should (equal '(mode-constraints pending-events)
+          '((plan-mode) (pending-events)))))
+    (should (equal '(plan-mode pending-events)
                    (mapcar #'niwa-reminder-type restored)))
     (should-not (niwa-reminder-interval (car restored))))
   (should-error
@@ -452,7 +443,7 @@ this collapses both shapes to the delivered text."
     '((max-turns-warning 4.0))))
   (should-error
    (niwa-reminders-restore-agent-templates
-    `((mode-constraints ,(lambda () t))))))
+    `((max-turns-warning ,(lambda () t))))))
 
 
 ;;
@@ -1138,132 +1129,6 @@ this collapses both shapes to the delivered text."
 ;;
 ;;; Tier 1 built-in reminders
 
-(niwa-deftest niwa-reminders-make-mode-constraints
-  (:after-each (niwa-workspace-clear-registry))
-  ,test
-  (test)
-
-  :doc "advertises initial Ask once and does not repeat it unchanged"
-  (let* ((ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-mode-constraints)))
-    (setf (niwa-session-permission-mode session) 'ask)
-    (should (niwa-reminders--should-fire-p r 0 session))
-    (test-niwa-reminders--collect-and-commit (list r) 0 session)
-    (should-not (niwa-reminders--should-fire-p r 10 session)))
-
-  :doc "fires when session permission mode is not `ask'"
-  (let* ((ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-mode-constraints)))
-    (setf (niwa-session-permission-mode session) 'edits)
-    (should (niwa-reminders--should-fire-p r 0 session))
-    (should (string-match-p "auto"
-                            (funcall (niwa-reminder-content r) session))))
-
-  :doc "content varies by mode and falls back for unknown modes"
-  (let* ((ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-mode-constraints)))
-    (setf (niwa-session-permission-mode session) 'edits)
-    (should (string-match-p "auto"
-                            (funcall (niwa-reminder-content r) session)))
-    (setf (niwa-session-permission-mode session) 'weird-mode)
-    (should (string-match-p "weird-mode"
-                            (funcall (niwa-reminder-content r) session))))
-
-  :doc "mode and reviewer changes reach provider payload only once delivered"
-  (dolist (host '("example.test" "api.openai.com"))
-    (dolist (scenario '((ask (full-auto user) (nil user))
-                        (full-auto (nil auto) (ask auto))
-                        (ask (nil user) (nil auto) (nil user))
-                        (edits (nil user) (nil auto) (nil user))))
-      (with-temp-buffer
-        (let* ((session (niwa-session--create
-                         :permission-mode (car scenario)))
-               (niwa-permission-reviewer 'user)
-               (reminder (niwa-reminders-make-mode-constraints))
-               (backend (gptel-make-openai
-                         "scoped-reminder" :host host :key "test" :models '(test)))
-               ;; The default OpenAI host selects the native Responses backend.
-               (payload-key (if (gptel-openai-responses-p backend) :input :messages))
-               previous)
-          (setq-local niwa--session session)
-          (dolist (state (cdr scenario))
-            (setq niwa-permission-reviewer (cadr state))
-            (setq-local niwa--current-request
-                        (niwa-request--create
-                         :session session :permission-mode-override (car state)))
-            (let* ((mode (or (car state) (car scenario)))
-                   (expected (funcall (niwa-reminder-content reminder) session))
-                   (batch (niwa-reminders--collect-from
-                           (list reminder) 0 session))
-                   (data (list payload-key (vector (list :role "user" :content "task"))))
-                   (fsm (gptel-make-fsm
-                         :info (list :buffer (current-buffer) :backend backend
-                                     :data data :position (copy-marker (point-max))))))
-              (should (equal previous (niwa-reminder-mode-constraints-observation reminder)))
-              (should (eq mode (niwa-reminders--session-mode session)))
-              (should (cl-find 'mode-constraints (plist-get batch :entries)
-                               :key (lambda (entry) (plist-get entry :type))))
-              (should (= 1 (length (plist-get batch :entries))))
-              (niwa-reminders--stage-batch
-               fsm (plist-get batch :entries) (plist-get batch :commits))
-              (should (eq data (plist-get (gptel-fsm-info fsm) :data)))
-              (should (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))
-              (niwa-reminders--handle-inject fsm)
-              (let* ((messages (plist-get data payload-key))
-                     (body (plist-get (aref messages (1- (length messages))) :content)))
-                (ert-info ((format "Host %S scenario %S state %S" host scenario state))
-                  (should (= 2 (length messages)))
-                  (should (equal "task" (plist-get (aref messages 0) :content)))
-                  (should (string-search expected body))))
-              (should (equal expected (niwa-reminder-mode-constraints-observation reminder)))
-              (should (eq (car scenario) (niwa-session-permission-mode session)))
-              (should-not (plist-get (niwa-reminders--collect-from (list reminder) 0 session)
-                                     :entries))
-              (setq previous expected)))
-          (should-not (plist-get (niwa-reminders--collect-from (list reminder) 0 session)
-                                 :entries))))))
-
-  :doc "Ask and Edits describe automatic review without changing user or Full Access text"
-  (let* ((session (niwa-session--create))
-         (r (niwa-reminders-make-mode-constraints))
-         (niwa-permission-reviewer 'auto))
-    (dolist (mode '(ask edits))
-      (setf (niwa-session-permission-mode session) mode)
-      (let ((body (funcall (niwa-reminder-content r) session)))
-        (dolist (text '("automatic reviewer first"
-                        "typically approves task-relevant observational live Eval and clearly scoped requests without involving the user"
-                        "mutations, unknown effects and unclear scope go to the user"))
-          (should (string-search text body)))
-        (should-not (string-search "require approval" body))))
-    (dolist (case '((edits . "Permission mode: `edits'. Native edits and confined Bash/fresh Eval are automatic. Ordinary native reads include OS-readable paths; configured credential masks remain. Live Eval and additional authority require approval.")
-                    (full-auto . "Permission mode: `full-auto'. Full Access under the target OS account disables confinement and permission prompts, including default protected paths. Native tools and live Eval are automatic. Live Eval runs inside Emacs without confinement. Explicit hard denies, Plan restrictions and integrity checks remain. Keep destructive tool calls deliberate.")))
-      (setf (niwa-session-permission-mode session) (car case))
-      (when (eq (car case) 'full-auto)
-        (test-niwa-reminders--collect-and-commit (list r) 0 session))
-      (dolist (reviewer (if (eq (car case) 'full-auto) '(auto user) '(user)))
-        (setq niwa-permission-reviewer reviewer)
-        (should (equal (cdr case) (funcall (niwa-reminder-content r) session)))
-        (when (eq (car case) 'full-auto)
-          (should-not (niwa-reminders--should-fire-p r 0 session))))))
-
-  :doc "each mode advisory fires once until the effective mode changes"
-  (let* ((session (niwa-session--create :permission-mode 'ask))
-         (r (niwa-reminders-make-mode-constraints)))
-    (dolist (mode '(ask edits full-auto ask full-auto))
-      (setf (niwa-session-permission-mode session) mode)
-      (should (= 1 (length (test-niwa-reminders--collect-and-commit
-                            (list r) 0 session))))
-      (dolist (turn '(0 1 5 10 100))
-        (should-not (niwa-reminders--should-fire-p r turn session))))
-    (let ((body (funcall (niwa-reminder-content r) session)))
-      (dolist (text '("default protected paths" "Live Eval runs inside Emacs without confinement"
-                      "Explicit hard denies" "Plan restrictions" "integrity checks"
-                      "Keep destructive tool calls deliberate"))
-        (should (string-search text body))))))
-
 (niwa-deftest niwa-reminders-stage-plan-mode
   (:doc "restores sticky and read-only request Plan guidance once, without changing history")
   ,test
@@ -1378,13 +1243,14 @@ this collapses both shapes to the delivered text."
 (niwa-deftest niwa-reminders-rearm-plan-mode
   (:doc "new Plan episodes restore the full template without changing other reminders")
   (let* ((r (niwa-reminders-make-plan-mode))
-         (mode (niwa-reminders-make-mode-constraints))
-         (session (niwa-session--create :plan-mode t :reminders (list r mode))))
-    (test-niwa-reminders--collect-and-commit (list r mode) 1 session)
+         (other (niwa-reminders-make-pending-events))
+         (session (niwa-session--create :plan-mode t :reminders (list r other))))
+    (setf (niwa-reminder-last-fired other) 1)
+    (test-niwa-reminders--collect-and-commit (list r other) 1 session)
     (should-not (string-search "## Summary" (funcall (niwa-reminder-content r) session)))
     (niwa-reminders-rearm-plan-mode session)
     (should (string-search "## Summary" (funcall (niwa-reminder-content r) session)))
-    (should (= 1 (niwa-reminder-last-fired mode)))))
+    (should (= 1 (niwa-reminder-last-fired other)))))
 
 
 (niwa-deftest niwa-reminders-make-max-turns-warning
@@ -2319,7 +2185,6 @@ this collapses both shapes to the delivered text."
       (should (memq 'compaction-available types))
       (should (memq 'token-usage types))
       (should (memq 'agent-listing-delta types))
-      (should (memq 'mode-constraints types))
       (should (memq 'plan-mode types))
       (should-not (memq 'diagnostics types))
       (should (memq 'edited-file types))
@@ -2339,7 +2204,6 @@ this collapses both shapes to the delivered text."
            (compact-count (cl-count 'compaction-available types))
            (token-count (cl-count 'token-usage types))
            (agent-count (cl-count 'agent-listing-delta types))
-           (mode-count (cl-count 'mode-constraints types))
            (plan-mode-count (cl-count 'plan-mode types))
            (edit-count (cl-count 'edited-file types))
            (nudge-count (cl-count 'task-nudge types))
@@ -2349,7 +2213,6 @@ this collapses both shapes to the delivered text."
       (should (= 1 compact-count))
       (should (= 1 token-count))
       (should (= 1 agent-count))
-      (should (= 1 mode-count))
       (should (= 1 plan-mode-count))
       (should (= 1 edit-count))
       (should (= 1 nudge-count))

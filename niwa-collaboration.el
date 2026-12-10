@@ -15,7 +15,7 @@
 ;; the ordinary pending-input queue) and interrupting; the owner link
 ;; appends an owner token and additionally grants the two authorities a
 ;; host would otherwise have to be at the keyboard for -- changing the
-;; permission mode and creating a session.  Everything else that
+;; creating a session.  Everything else that
 ;; manipulates durable session state stays host-only regardless of link
 ;; strength.
 
@@ -195,12 +195,6 @@
 (autoload 'niwa-collaboration--transport-send "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-stop "niwa-collaboration-transport")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-active-p "niwa-plan-mode"
                   (&optional session))
@@ -306,13 +300,11 @@ guest has."
   :group 'niwa)
 
 (defconst niwa-collaboration-unsafe-guest-commands
-  '("mode" "model" "clear" "tools" "plugin" "skills" "prompt" "edits"
+  '("model" "clear" "tools" "plugin" "skills" "prompt"
     "collab" "help" "btw" "tokens" "ps" "worktree" "buddy")
   "Local slash commands a guest may never invoke, whatever the allowlist.
 
-These either escalate authority (`mode\=' reaches full-auto, whose whole
-point is skipping the permission prompts a guest would otherwise have
-to be asked), mutate durable session state (`clear\='), manage the share
+These either mutate durable session state (`clear\='), manage the share
 itself (`collab\='), switch on host-wide behavior (`buddy\=' watches
 every buffer of the host\='s Emacs), or only report to the host\='s
 display -- an echo area message, a cockpit, a transient -- that no guest
@@ -323,7 +315,7 @@ escalation or a dead button.")
 (defcustom niwa-collaboration-remote-interactions t
   "Whether full-link guests may answer pending interactions.
 
-When non-nil, pending permission, Ask, and plan-approval interactions
+When non-nil, pending Ask and plan-approval interactions
 are presented to write-token guests, and the first answer settles them.
 When nil, full links are capped at prompting and interrupting."
   :type 'boolean
@@ -874,7 +866,7 @@ guest's own pending entries."
 (defun niwa-collaboration--status-frame (room)
   "Return ROOM\='s guest-visible session status.
 
-The model and permission mode match those in the Emacs mode line.
+The model matches the Emacs mode line.
 The session's display name heads the
 room, and follows a rename, including an automatic title."
   (let ((busy (niwa-collaboration--busy-p room))
@@ -897,11 +889,6 @@ room, and follows a rename, including an automatic title."
                                (outcome (niwa-session-last-outcome session)))
                      (symbol-name outcome))
           :busy (if busy t :json-false)
-          :mode (when-let* ((mode (ignore-errors
-                                    (niwa-permission-mode-effective
-                                     (plist-get room :session)
-                                     data-buffer))))
-                  (format "%s" mode))
           ;; Plan is a mode the guest can enter from a button, so the
           ;; strip has to say when it is on.
           :plan (if (and (plist-get room :session)
@@ -1289,9 +1276,11 @@ view's interaction zone; prompts are adopted in the order they opened."
                  (when-let* ((warning (niwa-coordination-share-warning
                                        (or owner (current-buffer)))))
                    (concat warning "\n\n")))
-            "Share visible prompts, responses, paths, and tool results, which "
-            "may contain credentials or secrets, through the relay? Frames are "
-            "sealed end to end; the links are bearer credentials. "))
+            "Share this session through the relay?\n\n"
+            "Anyone holding the full or owner link can prompt it. Their prompts run like yours: "
+            "files, shell, network and live Lisp in this Emacs. View links are read-only.\n\n"
+            "Prompts, responses, paths and tool results become visible to every link holder and "
+            "may contain secrets. Frames are sealed end to end; links are bearer credentials. "))
     (niwa-diagnostic-user-error
      (niwa-diagnostic-scope (or owner (current-buffer))) "Collaboration not started")))
 

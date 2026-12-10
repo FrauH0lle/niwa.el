@@ -48,7 +48,6 @@
                     (niwa-chat-prepare-transcript-buffer)
                     (setq-local niwa--session session niwa--workspace workspace
                                 default-directory (file-name-as-directory root))
-                    (setf (niwa-session-permission-mode session) 'full-auto)
                     (niwa-session-set-root-buffer session buffer)
                     (niwa-session-artifacts-ensure-files session buffer)
                     (niwa-model-set-session-provider

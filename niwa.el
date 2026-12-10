@@ -187,7 +187,6 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view-arm-worktree-fork "niwa-view-composer" nil t)
 
 (autoload 'niwa-view-close-agent-transcript "niwa-view-agent" nil t)
-(autoload 'niwa-view-cycle-permission-mode "niwa-view-composer" nil t)
 (autoload 'niwa-view-go-to-chat "niwa-view-segments" nil t)
 (autoload 'niwa-view-go-to-segment "niwa-view-segments" nil t)
 (autoload 'niwa-native-install "niwa-native" nil t)
@@ -211,7 +210,6 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view-zone-next "niwa-view-zone" nil t)
 (autoload 'niwa-view-zone-previous "niwa-view-zone" nil t)
 
-(autoload 'niwa-workspace-permissions-open "niwa-workspace-permissions" nil t)
 
 ;; A host asks this before restarting its Emacs.
 (autoload 'niwa-restart-unsafe-p "niwa-turn")

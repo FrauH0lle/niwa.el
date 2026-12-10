@@ -32,8 +32,7 @@
 (require 'niwa-goal)
 (require 'niwa-models)
 (require 'niwa-mentions)
-(require 'niwa-permissions)
-(require 'niwa-permissions-list)
+
 (require 'niwa-plugins)
 (require 'niwa-presets)
 (require 'niwa-remote-artifact)
@@ -91,7 +90,6 @@
              (org-mode)
              (setq-local default-directory (file-name-as-directory root))
              (setq-local niwa--session session)
-             (setq-local niwa-permission-mode 'ask)
              (setq-local gptel-model 'gpt-5.5)
              (setq-local gptel-tools '(read edit)))
            (niwa-view--setup view-buf data-buf)
@@ -155,15 +153,14 @@
             (should-error (niwa-menu-open 'goal) :type 'inhibited-interaction))))
       (should-not called-prefix)))
 
-  :doc "opens requested mode, navigate, model, Goal, and Preset surfaces"
+  :doc "opens Navigate, Model, Goal, and Preset surfaces"
   (niwa-menu-test--with-buffers
     (let (called-prefix)
       (cl-letf (((symbol-function 'transient-setup)
                  (lambda (prefix &rest _)
                    (setq called-prefix prefix))))
         (with-current-buffer view-buf
-          (dolist (area '((mode . niwa-menu--mode)
-                          (navigate . niwa-menu--navigate)
+          (dolist (area '((navigate . niwa-menu--navigate)
                           (model . niwa-menu--model-selection)
                           (goal . niwa-menu--goal)
                           (preset . niwa-menu--preset)))
@@ -207,18 +204,6 @@
               (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
               (should (= 4 (niwa-view-test--composer-point-offset)))))
         (advice-remove 'niwa-memory-list--collect probe))))
-
-  :doc "opens the permissions cockpit from the owning data buffer"
-  (niwa-menu-test--with-buffers
-    (let (opened-context opened-buffer)
-      (cl-letf (((symbol-function 'niwa-permissions-list-open)
-                 (lambda (context)
-                   (setq opened-context context
-                         opened-buffer (current-buffer)))))
-        (with-current-buffer view-buf
-          (niwa-menu-open 'permissions)))
-      (should (eq (niwa-cockpit-context-session opened-context) session))
-      (should (eq opened-buffer data-buf))))
 
   :doc "opens the session info panel"
   (niwa-menu-test--with-buffers
@@ -682,7 +667,6 @@
     (with-current-buffer view-buf
       (let ((header (substring-no-properties (niwa-menu--header))))
         (should (string-match-p "niwa main" header))
-        (should (string-match-p "ask" header))
         (should (string-match-p "idle" header))
         ;; A nominal session earns exactly one header line.
         (should (equal "" (nth 1 (split-string header "\n")))))))
@@ -703,7 +687,7 @@
             (niwa-session--create
              :name "remote" :workspace workspace
              :working-directory "/ssh:user@host:/srv/project/"
-             :execution-target target :permission-mode 'ask)))
+             :execution-target target)))
       (setf (niwa-execution-target-readiness target)
             '(:status ready :sandbox-mode best-effort
               :sandbox-status bubblewrap)
@@ -730,7 +714,7 @@
             (niwa-session--create
              :name "remote" :workspace workspace
              :working-directory "/ssh:user@host:/srv/project/"
-             :execution-target target :permission-mode 'ask)))
+             :execution-target target)))
       (setf (niwa-execution-target-readiness target)
             '(:status not-probed :sandbox-mode best-effort
               :sandbox-status unavailable)
@@ -786,7 +770,7 @@
             (niwa-session--create
              :name "remote" :workspace workspace
              :working-directory "/ssh:user@host:/srv/project/"
-             :execution-target target :permission-mode 'ask)))
+             :execution-target target)))
       (setf (niwa-execution-target-readiness target)
             '(:status ready :sandbox-mode best-effort
               :sandbox-status bubblewrap)
@@ -805,7 +789,6 @@
 			    (should (string-match-p "Lease +owned\nPublication +published"
                                       text))
 			    (should (string-match-p "State +idle" text))
-			    (should (string-match-p "Mode +ask" text))
               (should (string-match-p "Model" text))))
         (with-current-buffer data-buf
           (setq-local niwa--session session))))))
@@ -878,9 +861,6 @@
                (lambda (&optional _context)
                  '(:state normal-checkout :label "main"))))
       (with-current-buffer view-buf
-        (should (string= "Mode       ask"
-                         (substring-no-properties
-                          (niwa-menu--mode-description))))
         (should (string= "Model      gpt-5.5"
                          (substring-no-properties
                           (niwa-menu--model-description))))
@@ -910,70 +890,6 @@
             (should (eq 'transient-inactive-value
                         (get-text-property 11 'face text)))))))))
 
-(niwa-deftest niwa-menu--mode-choice-description ()
-  ,test
-  (test)
-  :doc "marks the active mode without exposing internal mode names"
-  (niwa-menu-test--with-buffers
-    (with-current-buffer view-buf
-      (should (string=
-               (concat "ask        "
-                       "prompt for edits and uncertain execution current")
-               (substring-no-properties
-                (niwa-menu--mode-ask-description))))
-      (should (string= "edits      automatic edits and confined execution"
-                       (substring-no-properties
-                        (niwa-menu--mode-edits-description))))))
-
-  :doc "updates the current marker when the session mode changes"
-  (niwa-menu-test--with-buffers
-    (with-current-buffer view-buf
-      (niwa-menu--set-mode 'full-auto)
-      (should (string=
-               (concat "full-auto  "
-                       "Full Access, no confinement or prompts   current")
-               (substring-no-properties
-                (niwa-menu--mode-full-auto-description))))
-      (should (string= (concat "ask        "
-                               "prompt for edits and uncertain execution")
-                       (substring-no-properties
-                        (niwa-menu--mode-ask-description))))))
-
-  :doc "marks Plan instead of its underlying permission policy"
-  (niwa-menu-test--with-buffers
-    (setf (niwa-session-plan-mode session) t
-          (niwa-session-permission-mode session) 'full-auto)
-    (with-current-buffer view-buf
-      (should (string= "Mode       Plan/full-auto"
-                       (substring-no-properties
-                        (niwa-menu--mode-description))))
-      (should (string=
-               "Plan mode  on · inspect and discuss, no edits"
-               (substring-no-properties
-                (niwa-menu--mode-plan-description))))
-      (should (string= "full-auto  Full Access, no confinement or prompts"
-                       (substring-no-properties
-                        (niwa-menu--mode-full-auto-description)))))))
-
-(niwa-deftest niwa-menu--mode-surface-description ()
-  ,test
-  (test)
-  :doc "shows both mode axes on one line"
-  (niwa-menu-test--with-buffers
-    (with-current-buffer view-buf
-      (should (string= "Mode  permission ask · Plan off"
-                       (substring-no-properties
-                        (niwa-menu--mode-surface-description))))))
-
-  :doc "shows Plan as its own axis, not as a permission mode"
-  (niwa-menu-test--with-buffers
-    (setf (niwa-session-plan-mode session) t
-          (niwa-session-permission-mode session) 'full-auto)
-    (with-current-buffer view-buf
-      (should (string= "Mode  permission full-auto · Plan on"
-                       (substring-no-properties
-                        (niwa-menu--mode-surface-description)))))))
-
 (niwa-deftest niwa-menu-help--report ()
   ,test
   (test)
@@ -983,11 +899,10 @@
                       "transient menu is the live key reference"
                       "Slash commands that open UI"
                       "Direct slash commands"
-                      "/mode MODE, /model MODEL"
+                      "/model MODEL"
                       "/goal OBJECTIVE, /goal budget N|none"
                       "/ps"
                       "/stop [EXECUTION_ID]"
-                      "Modes"
                       "View and data buffers"))
       (should (string-match-p (regexp-quote needle) text)))
     (dolist (stale '("N Next query"
@@ -996,7 +911,7 @@
                      "approval [supervised|automatic]"))
       (should-not (string-match-p (regexp-quote stale) text)))))
 
-(niwa-deftest niwa-menu--mode-plan-description ()
+(niwa-deftest niwa-menu--plan-description ()
   ,test
   (test)
   :doc "marks Plan as current without hiding its workflow description"
@@ -1004,10 +919,10 @@
     (setf (niwa-session-plan-mode session) t)
     (with-current-buffer view-buf
       (let ((text (substring-no-properties
-                   (niwa-menu--mode-plan-description))))
+                   (niwa-menu--plan-description))))
         (should (string-match-p "Plan" text))
         (should (string-match-p "on ·" text))
-        (should (string-match-p "no edits" text))))))
+        (should (string-match-p "experiment in a draft" text))))))
 
 (niwa-deftest niwa-menu--enter-plan ()
   ,test
@@ -1017,40 +932,6 @@
     (with-current-buffer view-buf
       (niwa-menu--enter-plan))
     (should (niwa-session-plan-mode session))))
-
-(niwa-deftest niwa-menu--mode-symbol ()
-  ,test
-  (test)
-  :doc "uses the session's canonical permission mode"
-  (niwa-menu-test--with-buffers
-    (setf (niwa-session-permission-mode session) 'full-auto)
-    (with-current-buffer view-buf
-      (should (eq (niwa-menu--mode-symbol
-                   session data-buf view-buf)
-                  'full-auto))
-      (should (string= "Mode       full-auto"
-                       (substring-no-properties
-                        (niwa-menu--mode-description)))))))
-
-(niwa-deftest niwa-menu--set-mode ()
-  ,test
-  (test)
-  :doc "mode setter updates the paired data buffer session"
-  (niwa-menu-test--with-buffers
-    (with-current-buffer view-buf
-      (niwa-menu--set-mode 'edits))
-    (with-current-buffer data-buf
-      (should (eq 'edits
-                  (niwa-session-permission-mode niwa--session)))
-      (should (eq 'edits niwa-permission-mode))))
-
-  :doc "an explicit permission choice keeps Plan mode"
-  (niwa-menu-test--with-buffers
-    (setf (niwa-session-plan-mode session) t)
-    (with-current-buffer view-buf
-      (niwa-menu--set-mode 'ask))
-    (should (niwa-session-plan-mode session))
-    (should (eq 'ask (niwa-session-permission-mode session)))))
 
 (niwa-deftest niwa-menu--model-selection-description ()
   ,test
@@ -1564,7 +1445,7 @@
       (should-not (niwa-menu--abort-inapt-p)))))
 
 (defconst niwa-menu-test--top-keys
-  '("RET" "a" "c" "r" "v" "N" "f" "F" "R" "D" "B" "m" "M" "P" "u" "G"
+  '("RET" "a" "c" "r" "v" "N" "f" "F" "R" "D" "B" "m" "M" "P" "G"
     "x" "w" "A" "l" "S" "n" "C" "t" "s" "p" "d" "i" "U" "g" "?")
   "Every key of the top cockpit.")
 

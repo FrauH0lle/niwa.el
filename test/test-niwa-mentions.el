@@ -13,7 +13,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-file-state)
 (require 'niwa-overlays)
-(require 'niwa-permissions)
+
 (require 'niwa-persistence)
 (require 'niwa-mentions)
 (require 'niwa-resource)
@@ -499,79 +499,6 @@ Returns (buffer . overlay)."
                                     (plist-get result :reminder)))))
       (delete-directory dir t)))
 
-  :doc "directory listing respects permission denial"
-  (let* ((ws-root (make-temp-file "niwa-ws-" t))
-         (outside-dir (make-temp-file "niwa-outside-" t))
-         (ws (niwa-workspace--create :type 'project :id "dir-deny"
-                                        :root ws-root :name "dir-deny"))
-         (session (niwa-session-create "main" ws))
-         (niwa-permission-rules nil))
-    (unwind-protect
-        (let ((result (niwa--handle-file-mention
-                       (list :match-text (concat "@file:" outside-dir)
-                             :capture outside-dir
-                             :session session
-                             :workspace-root ws-root))))
-          (should (string-match-p "permission denied"
-                                  (plist-get result :placeholder))))
-      (delete-directory outside-dir t)
-      (delete-directory ws-root t)))
-
-  :doc "permission denial precedes local and remote availability probes"
-  (let* ((existing (make-temp-file "niwa-denied-file-"))
-         (missing (concat existing ".missing"))
-         (remote-root "/niwamock:denied:/project/")
-         (workspace
-          (niwa-workspace--create
-           :type 'project :id "denied-probes"
-           :root remote-root :name "denied-probes"))
-         (session (niwa-session-create "main" workspace))
-         (remote (file-name-concat remote-root "session" "artifact.txt"))
-         (niwa-permission--context-frozen-p t)
-         (niwa-permission--frozen-persistent-rules nil))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-save-path session)
-                (file-name-concat remote-root "session"))
-          (setf (niwa-execution-target-environment
-                 (niwa-session-execution-target session))
-                '(("HOME" . "/home/test")))
-          (dolist (info
-                   (list
-                    (list :match-text (concat "@file:" existing)
-                          :capture existing)
-                    (list :match-text (concat "@file:" missing)
-                          :capture missing)
-                    (list :match-text (concat "@file:" remote)
-                          :capture remote :session session
-                          :workspace-root remote-root)))
-            (let ((target (plist-get info :capture))
-                  (file-exists (symbol-function 'file-exists-p))
-                  (file-readable (symbol-function 'file-readable-p))
-                  probes)
-              (niwa-test--with-captured-diagnostics nil
-                (cl-letf (((symbol-function 'niwa-check-permission)
-                           (lambda (&rest _) 'deny))
-                          ((symbol-function 'file-exists-p)
-                           (lambda (path)
-                             (if (equal path target)
-                                 (progn (push 'exists probes) nil)
-                               (funcall file-exists path))))
-                          ((symbol-function 'file-readable-p)
-                           (lambda (path)
-                             (if (equal path target)
-                                 (progn (push 'readable probes) nil)
-                               (funcall file-readable path))))
-                          ((symbol-function
-                            'niwa-session-artifacts-artifact-present-p)
-                           (lambda (&rest _) (push 'artifact probes) nil)))
-                  (let ((result (niwa--handle-file-mention info)))
-                    (should (string-match-p
-                             "permission denied"
-                             (plist-get result :placeholder))))))
-              (should-not probes))))
-      (delete-file existing)))
-
   :doc "readable file yields placeholder, reminder, and content hash"
   (let* ((tmp (make-temp-file "niwa-file-" nil ".txt" "hello world\n"))
          (result (niwa--handle-file-mention
@@ -934,57 +861,6 @@ Returns (buffer . overlay)."
             (should (niwa-file-interaction-read-turn entry))))
       (delete-file tmp)))
 
-  :doc "permission deny yields denial placeholder"
-  (let* ((tmp (make-temp-file "niwa-file-" nil ".txt" "hello world\n"))
-         ;; A session permission rule is durable state, so its authority
-         ;; comes from the workspace category rather than a materialized
-         ;; project session this mention test does not need.
-         (ws (niwa-workspace--create :type 'file :id "mention-deny"
-                                        :root temporary-file-directory
-                                        :name "mention-deny"))
-         (session (niwa-session-create "main" ws))
-         ;; Session deny rule matching the exact path
-         (niwa-permission-rules nil))
-    (niwa-permission--add-session-rule
-     session (list "Read" :path tmp :action 'deny))
-    (unwind-protect
-        (let ((result (niwa--handle-file-mention
-                       (list :match-text (concat "@file:" tmp)
-                             :capture tmp
-                             :session session
-                             :workspace-root temporary-file-directory))))
-          (should (string-match-p "permission denied"
-                                  (plist-get result :placeholder)))
-          (should (stringp (plist-get result :reminder)))
-          (should (string-match-p "system annotation"
-                                  (plist-get result :reminder)))
-          (should (null (plist-get result :hash))))
-      (delete-file tmp)))
-
-  :doc "path outside workspace without covering rule is rejected"
-  (let* ((ws-root (make-temp-file "niwa-ws-" t))
-         (outside-dir (make-temp-file "niwa-outside-" t))
-         (tmp (expand-file-name "outside.txt" outside-dir))
-         (ws (niwa-workspace--create :type 'project :id "mention-outside"
-                                        :root ws-root
-                                        :name "mention-outside"))
-         (session (niwa-session-create "main" ws))
-         (niwa-permission-rules nil))
-    (with-temp-file tmp (insert "secret\n"))
-    (unwind-protect
-        (let ((result (niwa--handle-file-mention
-                       (list :match-text (concat "@file:" tmp)
-                             :capture tmp
-                             :session session
-                             :workspace-root ws-root))))
-          (should (string-match-p "permission denied"
-                                  (plist-get result :placeholder)))
-          (should (stringp (plist-get result :reminder)))
-          (should (null (plist-get result :hash))))
-      (delete-file tmp)
-      (delete-directory outside-dir)
-      (delete-directory ws-root)))
-
   :doc "active dropped-file grant allows exact outside-workspace file"
   (let* ((ws-root (make-temp-file "niwa-ws-" t))
          (outside-dir (make-temp-file "niwa-outside-" t))
@@ -1006,32 +882,6 @@ Returns (buffer . overlay)."
                                   (plist-get result :placeholder)))
           (should (string-match-p "dropped secret"
                                   (plist-get result :reminder))))
-      (delete-file tmp)
-      (delete-directory outside-dir)
-      (delete-directory ws-root)))
-
-  :doc "active dropped-file grant does not override explicit deny rule"
-  (let* ((ws-root (make-temp-file "niwa-ws-" t))
-         (outside-dir (make-temp-file "niwa-outside-" t))
-         (tmp (expand-file-name "outside.txt" outside-dir))
-         (ws (niwa-workspace--create :type 'file :id "mention-drop-deny"
-                                        :root ws-root
-                                        :name "mention-drop-deny"))
-         (session (niwa-session-create "main" ws))
-         (niwa-permission-rules nil))
-    (with-temp-file tmp (insert "dropped secret\n"))
-    (niwa-session-activate-dropped-file-grants session (list tmp))
-    (niwa-permission--add-session-rule
-     session (list "Read" :path tmp :action 'deny))
-    (unwind-protect
-        (let ((result (niwa--handle-file-mention
-                       (list :match-text (concat "@file:" tmp)
-                             :capture tmp
-                             :session session
-                             :workspace-root ws-root))))
-          (should (string-match-p "permission denied"
-                                  (plist-get result :placeholder)))
-          (should (null (plist-get result :hash))))
       (delete-file tmp)
       (delete-directory outside-dir)
       (delete-directory ws-root)))
@@ -1187,30 +1037,7 @@ Returns (buffer . overlay)."
                                     (plist-get second :reminder)))))
       (delete-file tmp)))
 
-  :doc "current permission denial of a bound path warns and exposes no contents"
-  (let* ((tmp (make-temp-file "niwa-bound-deny-" nil ".txt" "secret\n"))
-         (workspace (niwa-workspace--create
-                     :type 'file :id "bound-deny"
-                     :root temporary-file-directory :name "bound-deny"))
-         (session (niwa-session-create "main" workspace))
-         (token "@file:visible.txt")
-         (binding (list :kind 'file :token token :path tmp)))
-    (niwa-permission--add-session-rule
-     session (list "Read" :path tmp :action 'deny))
-    (unwind-protect
-        (let ((result (niwa--handle-file-mention
-                       (list :match-text token
-                             :capture "visible.txt"
-                             :captures (list token "visible.txt" nil nil)
-                             :binding binding
-                             :session session
-                             :workspace-root temporary-file-directory))))
-          (should (string-match-p "permission denied"
-                                  (plist-get result :placeholder)))
-          (should (stringp (plist-get result :warning)))
-          (should-not (string-match-p "secret"
-                                      (plist-get result :reminder))))
-      (delete-file tmp))))
+)
 
 (niwa-deftest niwa--handle-agent-mention
   (:doc "`niwa--handle-agent-mention' delegates to registered agents")

@@ -12,7 +12,6 @@
 (require 'niwa-execution)
 (require 'niwa-transport)
 (require 'niwa-turn)
-(require 'niwa-sandbox)
 (require 'niwa-session-persistence)
 (require 'niwa-schedule)
 (require 'niwa-collaboration)
@@ -310,8 +309,7 @@ Registry corrupt"
   (test)
   :doc "a live Monitor alone holds the inhibitor and ending it releases"
   (let* ((root (make-temp-file "niwa-sleep-monitor-" t))
-         (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off))
+         (session (test-niwa-execution--session root)))
     (unwind-protect
         (cl-letf (((symbol-function 'niwa-busy-p) #'ignore)
                   ((symbol-function 'niwa-collaboration-sleep-reasons) #'ignore)
@@ -321,7 +319,6 @@ Registry corrupt"
            #'ignore :kind 'monitor :description "watch" :session session
            :owner "/root" :owner-context session
            :command '("sh" "-c" "sleep 30") :workdir root
-           :writable-roots (list root)
            :artifact-directory (file-name-concat root "artifacts"))
           (should-not (niwa-execution-working-p))
           (should (equal '("monitor watching") (niwa-sleep--reasons)))

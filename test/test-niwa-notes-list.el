@@ -12,7 +12,7 @@
 (require 'niwa-note-mentions)
 (require 'niwa-persistence)
 (require 'niwa-permission-rules)
-(require 'niwa-permissions)
+
 (require 'niwa-session-persistence)
 (require 'niwa-workspace)
 (require 'helpers
@@ -448,27 +448,6 @@
            (expansion (niwa-mentions-expand-user-input literal session)))
       (should (equal literal (plist-get expansion :text)))
       (should-not (plist-get expansion :reminder-items))))
-  :doc "Read-denied notes attach no code, including through tag queries"
-  (niwa-notes-list-test--workspace
-    (with-current-buffer (find-buffer-visiting second)
-      (niwa-note-set-tags '(review)))
-    (kill-buffer (find-buffer-visiting second))
-    (let ((session (niwa-session-create "denied" workspace))
-          (niwa-permission-rules nil))
-      (unwind-protect
-          (with-temp-buffer
-            (setq-local niwa--session session)
-            (niwa-permission--add-session-rule session (list "Read" :path second :action 'deny))
-            (dolist (text '("@note:2" "@note:{review}"))
-              (let* ((prepared (niwa-mentions-prepare-user-input text session))
-                     (expansion (niwa-mentions-expand-user-input prepared session))
-                     (body (mapconcat (lambda (item) (plist-get item :body))
-                                      (plist-get expansion :reminder-items) "\n")))
-                (should (string-match-p "permission denied" body))
-                (should-not (string-match-p "second code" body))
-                (should-not (find-buffer-visiting second)))))
-        (niwa-session-persistence-lock-release
-         (niwa-session-save-path session) session))))
   :doc "unreadable note sources report locally without blocking other tag matches"
   (niwa-notes-list-test--workspace
     (dolist (file (list first second))

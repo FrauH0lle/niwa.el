@@ -39,9 +39,6 @@
                   "niwa-bash-analysis" (source))
 (autoload 'niwa-bash-analysis-analyze "niwa-bash-analysis")
 
-;; `niwa-execution-telemetry'
-(defvar niwa-execution-telemetry-summary-cell)
-
 ;; `niwa-goal'
 (declare-function niwa-goal-pause-runtime-failure
                   "niwa-goal" (buffer reason))
@@ -77,9 +74,6 @@
                   "niwa-session-persistence" (session buffer))
 (autoload 'niwa-session-persistence-shallow-ensure-files
   "niwa-session-persistence")
-
-;; `niwa-tool-exec-permission'
-(defvar niwa-tool-exec-permission-approved-resources)
 
 ;; `niwa-tool-patch'
 (declare-function niwa-tool-patch-parse
@@ -154,9 +148,6 @@ and :reason.  Observer errors cannot affect tool execution.")
 `eval' names a live Eval child call, whose result reaches the script
 instead of the provider transcript.")
 
-(defvar niwa-pipeline--auto-apply-edit-p nil
-  "Non-nil while direct user authority auto-applies a native edit.")
-
 (defvar niwa-pipeline--canonical-path-map nil
   "Pre-authorized lexical-to-canonical paths for the active handler.")
 
@@ -166,12 +157,9 @@ instead of the provider transcript.")
     niwa-pipeline--active-tool-use-id
     niwa-pipeline-permission-approvals
     niwa-pipeline--active-call-source
-    niwa-pipeline--auto-apply-edit-p
     niwa-resource-current-attempts
     niwa-tool-patch-prepared-proposal
-    niwa-pipeline--canonical-path-map
-    niwa-execution-telemetry-summary-cell
-    niwa-tool-exec-permission-approved-resources)
+    niwa-pipeline--canonical-path-map)
   "Dynamic context `niwa-pipeline--step-handler' binds around a handler.")
 
 (defun niwa-pipeline-handler-resumable (function)
@@ -1025,9 +1013,8 @@ restart the stopped work."
   "Run `PreToolUse' hooks for CONTEXT, then call NEXT or FAIL.
 
 Hooks see validated args and may rewrite them.  Rewritten args are
-validated again before the pipeline continues.  Permission decisions
-from hooks are carried in CONTEXT for the permission step, where they
-can tighten policy or skip a prompt without overriding explicit denies."
+validated again before the pipeline continues.  A hook may block work,
+but it cannot grant authority."
   (let* ((tool (plist-get context :tool))
          (session (plist-get context :session))
          (workspace (plist-get context :workspace))
@@ -1060,11 +1047,6 @@ can tighten policy or skip a prompt without overriding explicit denies."
                      'PreToolUse 'deny decision reason))
                     (niwa-hooks-context-audit-records
                      decision 'PreToolUse 'tool-context)))))
-             (niwa-tool-permission-log-decision
-              context
-              (list :outcome 'deny
-                    :raw-outcome `(deny . ,reason)
-                    :via 'pre-tool-hook))
              (when stopped-p
                (niwa-pipeline--stop-turn-for-hook
                 context 'PreToolUse decision))
@@ -1080,14 +1062,6 @@ can tighten policy or skip a prompt without overriding explicit denies."
                     updated
                     (niwa-hooks-context-audit-records
                      decision 'PreToolUse 'tool-context)))
-             (when (plist-member decision :permission-decision)
-               (setq updated
-                     (plist-put
-                      updated :hook-permission-decision
-                      (plist-get decision :permission-decision)))
-               (setq updated
-                     (plist-put updated :hook-permission-hook-decision
-                                decision)))
              (if (plist-member decision :updated-input)
                  (let* ((args (plist-get decision :updated-input))
                         (err (niwa-pipeline--validate-updated-args
@@ -1307,18 +1281,12 @@ buffer."
                   (niwa-tools--current-engine (plist-get context :engine))
                   (niwa-pipeline--active-call-source
                    (plist-get context :call-source))
-                  (niwa-pipeline--auto-apply-edit-p
-                   (plist-get context :auto-apply-edit-p))
                   (niwa-resource-current-attempts
                    (plist-get context :resource-attempts))
                   (niwa-tool-patch-prepared-proposal
                    (plist-get context :patch-proposal))
                   (niwa-pipeline--canonical-path-map
-                   (plist-get context :canonical-path-map))
-                  (niwa-execution-telemetry-summary-cell
-                   (plist-get context :sandbox-summary-cell))
-                  (niwa-tool-exec-permission-approved-resources
-                   (plist-get context :approved-resources)))
+                   (plist-get context :canonical-path-map)))
               (niwa-tool-repair-mark-executed repair-entry)
               (condition-case err
                   (if (niwa-tool-async-p tool)
@@ -1466,16 +1434,6 @@ When neither was produced, passes CONTEXT through unchanged."
          (status (plist-get context :status))
          (tool-use-id (plist-get context :tool-use-id))
          (render-data (niwa-pipeline--approval-render-data context))
-         (sandbox-summary
-          (car (plist-get context :sandbox-summary-cell)))
-         (render-data
-          (if (and sandbox-summary
-                   (progn
-                     (niwa-execution-telemetry-sandbox-summary-class
-                      sandbox-summary)))
-              (plist-put (copy-sequence render-data)
-                         :sandbox-summary (copy-tree sandbox-summary))
-            render-data))
          (render-data
           (if status
               (plist-put (copy-sequence render-data) :status status)
@@ -1773,7 +1731,6 @@ logged so a misbehaving CALLBACK cannot strand the pipeline."
                          (eq (plist-get metadata :projection) 'provider)))
          (steps (niwa-pipeline--build-steps tool (not provider-p)))
          (cancel-cell (list nil))
-         (sandbox-summary-cell (list nil))
          (context (list :tool tool :args args
                         :diagnostic-scope scope
                         :session session
@@ -1801,8 +1758,6 @@ logged so a misbehaving CALLBACK cannot strand the pipeline."
                         :origin (or (plist-get metadata :origin)
                                     (niwa-current-origin))
                         :call-source (plist-get metadata :source)
-                        :skill-permission-rules
-                        (plist-get metadata :skill-permission-rules)
                         :skill-hook-rules (plist-get metadata :skill-hook-rules)
                         :progress-callback (plist-get metadata :progress)
                         :tool-event-callback #'niwa-pipeline--tool-event
@@ -1811,8 +1766,7 @@ logged so a misbehaving CALLBACK cannot strand the pipeline."
                         :buffer dispatch-buffer
                         :default-directory workdir
                         :resource-attempts-cell resource-attempts-cell
-                        :cancel-cell cancel-cell
-                        :sandbox-summary-cell sandbox-summary-cell))
+                        :cancel-cell cancel-cell))
          (called nil)
          (once-callback
           (lambda (outcome)
@@ -1956,9 +1910,8 @@ the tool call as a canonical error result rather than escape."
 
 (defun niwa-pipeline-run-tool (tool callback args &optional metadata)
   "Execute TOOL and deliver its provider-facing result to CALLBACK.
-METADATA may supply `:skill-permission-rules', allow rules that apply to
-this call only, innermost, as a preparing skill's `allowed-tools' do, and
-`:skill-hook-rules', that skill's hooks for this call only."
+METADATA may supply `:skill-hook-rules', a preparing skill's hooks for
+this call only."
   (niwa-pipeline--run-tool tool callback args nil metadata))
 
 (defun niwa-pipeline-run-tool-outcome (tool callback args &optional metadata)

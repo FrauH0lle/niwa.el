@@ -6,18 +6,18 @@
 
 (require 'niwa-structs)
 (require 'niwa-execution-target)
-(require 'niwa-permissions)
-(require 'niwa-permission-queue)
+
+
 (require 'niwa-plan-mode)
 (require 'niwa-goal)
 (require 'niwa-agents)
 (require 'niwa-reminders)
-(require 'niwa-sandbox)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
 (require 'niwa-session-persistence)
 (require 'niwa-telemetry)
 (require 'niwa-turn)
+(require 'niwa-workspace)
 (require 'niwa-workspace-identity)
 (require 'helpers
          (file-name-concat
@@ -321,36 +321,22 @@
   ,test
   (test)
   :doc "creates session with correct defaults"
-  (let ((saved-permission-mode
-         (default-toplevel-value 'niwa-permission-mode))
-        (saved-sandbox-mode
-         (default-toplevel-value 'niwa-sandbox-mode)))
-    (unwind-protect
-        (progn
-          (set-default-toplevel-value 'niwa-permission-mode 'ask)
-          (set-default-toplevel-value 'niwa-sandbox-mode 'best-effort)
-          (let* ((ws (niwa-workspace-get-or-create
-                      'project "/tmp/p1/" "/tmp/p1/" "p1"))
-                 (session (niwa-session-create "main" ws)))
-            (should (equal "main" (niwa-session-name session)))
-            (should (eq ws (niwa-session-workspace session)))
-            (should (hash-table-p (niwa-session-touched-files session)))
-            (should (= 0 (niwa-session-turn-count session)))
-            (should (null (niwa-session-agent-registry session)))
-            (should (null (niwa-session-agent-reservations session)))
-            (should (eq 'idle (niwa-session-agent-root-activity session)))
-            (should (= 10 (niwa-session-agent-turn-capacity session)))
-            (should (null (niwa-session-tasks session)))
-            (should (null (niwa-session-reminders session)))
-            (should (eq 'ask (niwa-session-permission-mode session)))
-            (should (eq 'best-effort
-                        (niwa-session-sandbox-mode session)))
-            (should-not
-             (niwa-execution-target-remote-p
-              (niwa-session-execution-target session)))))
-      (set-default-toplevel-value
-       'niwa-permission-mode saved-permission-mode)
-      (set-default-toplevel-value 'niwa-sandbox-mode saved-sandbox-mode)))
+  (let* ((ws (niwa-workspace-get-or-create
+              'project "/tmp/p1/" "/tmp/p1/" "p1"))
+         (session (niwa-session-create "main" ws)))
+    (should (equal "main" (niwa-session-name session)))
+    (should (eq ws (niwa-session-workspace session)))
+    (should (hash-table-p (niwa-session-touched-files session)))
+    (should (= 0 (niwa-session-turn-count session)))
+    (should (null (niwa-session-agent-registry session)))
+    (should (null (niwa-session-agent-reservations session)))
+    (should (eq 'idle (niwa-session-agent-root-activity session)))
+    (should (= 10 (niwa-session-agent-turn-capacity session)))
+    (should (null (niwa-session-tasks session)))
+    (should (null (niwa-session-reminders session)))
+    (should-not
+     (niwa-execution-target-remote-p
+      (niwa-session-execution-target session))))
 
   :doc "binds one immutable target and qualifies its working directory"
   (let* ((ws (niwa-workspace--create
@@ -386,51 +372,7 @@
          (s1 (niwa-session-create "main" ws))
          (s2 (niwa-session-create "refactor" ws)))
     (should (eq (niwa-session-workspace s1)
-                (niwa-session-workspace s2)))
-    (setf (niwa-session-permission-rules s1)
-          '(("Bash" :pattern "npx test*" :action allow))
-          (niwa-session-resource-grants s1)
-          '((:path "/tmp/input" :access read)))
-    (should-not (niwa-session-permission-rules s2))
-    (should-not (niwa-session-resource-grants s2)))
-
-  :doc "snapshots the global sandbox default independently per session"
-  (let ((saved-mode (default-toplevel-value 'niwa-sandbox-mode))
-        (ws (niwa-workspace-get-or-create
-             'project "/tmp/p1/" "/tmp/p1/" "p1")))
-    (unwind-protect
-        (progn
-          (set-default-toplevel-value 'niwa-sandbox-mode 'required)
-          (let ((required (niwa-session-create "required" ws)))
-            (set-default-toplevel-value 'niwa-sandbox-mode 'best-effort)
-            (let ((best-effort (niwa-session-create "best-effort" ws)))
-              (should (eq 'required
-                          (niwa-session-sandbox-mode required)))
-              (should (eq 'best-effort
-                          (niwa-session-sandbox-mode best-effort)))
-              (setf (niwa-session-sandbox-mode required) 'off)
-              (should (eq 'best-effort
-                          (niwa-session-sandbox-mode best-effort))))))
-      (set-default-toplevel-value 'niwa-sandbox-mode saved-mode)))
-
-  :doc "snapshots the global permission default independently per session"
-  (let ((saved-mode (default-toplevel-value 'niwa-permission-mode))
-        (ws (niwa-workspace-get-or-create
-             'project "/tmp/p1/" "/tmp/p1/" "p1")))
-    (unwind-protect
-        (progn
-          (set-default-toplevel-value 'niwa-permission-mode 'edits)
-          (let ((edits (niwa-session-create "edits" ws)))
-            (set-default-toplevel-value 'niwa-permission-mode 'ask)
-            (let ((ask (niwa-session-create "ask" ws)))
-              (should (eq 'edits
-                          (niwa-session-permission-mode edits)))
-              (should (eq 'ask
-                          (niwa-session-permission-mode ask)))
-              (setf (niwa-session-permission-mode edits) 'full-auto)
-              (should (eq 'ask
-                          (niwa-session-permission-mode ask))))))
-      (set-default-toplevel-value 'niwa-permission-mode saved-mode))))
+                (niwa-session-workspace s2)))))
 
 (niwa-deftest niwa-session--set-agent-registry ()
   ,test
@@ -524,44 +466,6 @@
     (should (= 20
                (niwa-request-active-elapsed-seconds
                 request (seconds-to-time 130))))))
-
-(niwa-deftest niwa-session-activate-dropped-file-grants ()
-  ,test
-  (test)
-  :doc "adds exact session-scoped Read grants without duplicates"
-  (let* ((ws (niwa-workspace--create
-              :type 'project :id "drop" :root "/tmp/drop/"
-              :name "drop"))
-         (session (niwa-session-create "main" ws))
-         (path "/tmp/drop-file.txt")
-         (expanded (expand-file-name path)))
-    (niwa-session-activate-dropped-file-grants session
-                                                  (list path path))
-    (should (equal (list expanded)
-                   (niwa-session-active-dropped-file-grants session)))
-    (should-not (niwa-session-permission-rules session))
-    (niwa-session-activate-dropped-file-grants session (list path))
-    (should (equal (list expanded)
-                   (niwa-session-active-dropped-file-grants session))))
-
-  :doc "request end keeps session-scoped grants"
-  (with-temp-buffer
-    (let* ((root (make-temp-file "niwa-dropped-grants-" t))
-           (ws (niwa-workspace-get-or-create 'file root root "p1"))
-           (session (niwa-session-create "main" ws))
-           (path "/tmp/dropped.txt")
-           (expanded (expand-file-name path)))
-      (unwind-protect
-          (progn
-            (setq-local niwa--session session)
-            (niwa-session-activate-dropped-file-grants session (list path))
-            (niwa-request-begin session)
-            (niwa-request-end)
-            (should (equal (list expanded)
-                           (niwa-session-active-dropped-file-grants session))))
-        (niwa-session-persistence-lock-release
-         (niwa-session-save-path session) session)
-        (delete-directory root t)))))
 
 (niwa-deftest niwa-session-generate-id ()
   ,test

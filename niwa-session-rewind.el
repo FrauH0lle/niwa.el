@@ -36,9 +36,7 @@
 
 ;; `niwa-execution'
 (declare-function niwa-execution-session-live-p "niwa-execution" (session))
-(declare-function niwa-execution-stop-services "niwa-execution" (session))
 (autoload 'niwa-execution-session-live-p "niwa-execution")
-(autoload 'niwa-execution-stop-services "niwa-execution")
 
 ;; `niwa-execution-target'
 (declare-function niwa-execution-target-create "niwa-execution-target" (workspace-root))
@@ -472,7 +470,6 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
     (and (niwa-session-pending-plan-approval session) "Plan approval")
     (and (niwa-session-plan-metadata session) "Plan handoff")
     (and (niwa-session-pending-input-p session) "pending input")
-    (and (niwa-session-permission-queue session) "permission queue")
     (and (niwa-session-execution-state session) "execution state"))))
 
 (defun niwa-session-rewind--detached-child-count
@@ -625,7 +622,6 @@ candidate's surviving turn count."
      (niwa-session-hook-log-pending candidate) nil
      (niwa-session-repair-log candidate) nil
      (niwa-session-repair-log-pending candidate) nil
-     (niwa-session-permission-log-pending candidate) nil
      (niwa-session-telemetry-pending candidate) nil
      (niwa-session-hook-context-pending candidate) nil
      (niwa-session-execution-state candidate) nil
@@ -658,7 +654,6 @@ candidate's surviving turn count."
       (lambda (record)
         (> (or (niwa-skill-invocation-record-turn record) 0) turn))
       (niwa-session-invoked-skills session))
-     (niwa-session-permission-queue candidate) nil
      (niwa-session-pending-plan-approval candidate) nil
      (niwa-session-plan-metadata candidate) nil
      (niwa-session-goal candidate) nil
@@ -1042,8 +1037,7 @@ BOUNDARY selects the turn side; PREPARED supplies forked native histories."
                    (setf (niwa-session-publication session) current))
                  (niwa-session-rewind--stage-rewind
                   session candidate target staging-path staging-buffer
-                  publication)
-                 (niwa-execution-stop-services session)))
+                  publication)))
               (setq publish-attempted t)
               (condition-case publish-error
                   (niwa-session-publication-publish
@@ -1429,8 +1423,7 @@ receives the asynchronous result and error, if any."
                (let ((current (niwa-session-publication-read save-path)))
                  (unless (and current (equal head-before (plist-get current :head)))
                    (user-error "Session state changed before restore; retry"))
-                 (setf (niwa-session-publication session) current))
-               (niwa-execution-stop-services session)))
+                 (setf (niwa-session-publication session) current))))
             (unwind-protect
                 (niwa-session-publication-publish
                  session

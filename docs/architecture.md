@@ -76,7 +76,7 @@ Notes are not structs; see the instruction store below.
   `niwa-workspace-state-dir`, not stored as a slot.
 - **`niwa-session`**: per-chat state: stable name-independent ID, editable
   display name and one-shot title eligibility, workspace, immutable execution target,
-  qualified working directory, tasks, touched-files, permission rules/mode,
+  qualified working directory, tasks, touched-files,
   exact or recursive resource grants, reminders, persisted per-conversation
   workspace-instruction content hashes,
   deferred tool state, mailbox messages, the retained agent registry,
@@ -107,7 +107,7 @@ Notes are not structs; see the instruction store below.
   owning session and agent origin, its once-reserved session turn identity,
   request start time, accumulated active-work pause time, file-snapshots,
   immutable Plan read-only authority, cancellers,
-  skill-scoped permission rules, user-attached skill records, hook rules, and
+  user-attached skill records, hook rules, and
   transient one-shot-mutation/ephemeral-artifact boundaries. Effective
   backend/model/effort policy is captured at admission, before pending skill
   context is consumed; later context generation uses that frozen policy.
@@ -245,7 +245,7 @@ notes) creates an ordinary durable session with a user-chosen base preset
 submits one generated turn: the note text, the noted code at send time, and
 the explicitly mentioned notes, with mention syntax in captured text made
 inert. It never forks or reads another chat's history. The conversation then
-runs through ordinary admission, tools, permission mode, Plan mode, and
+runs through ordinary admission, tools, Plan mode, and
 settlement; the conversation link is its session id, not a copied transcript.
 Ordinary-path ApplyPatch proposals from that session become the note's
 prepared change instead of writes; resource-address patches keep ordinary
@@ -339,20 +339,17 @@ its files do.
 observations, delivery, and the public execution facade. Its opaque child
 values belong to `niwa-execution-process.el`, which owns process creation,
 stable child environments, process-group signaling, timeout cleanup, and
-bounded disk spooling. Bubblewrap admission and refusal remain with the
-managed facade. `niwa-execution-scheduler.el` admits managed Bash through a
+bounded disk spooling. `niwa-execution-scheduler.el` admits managed Bash through a
 fair session-scoped readers/writer lane. `niwa-bash-policy.el` owns Bash
-classification and reusable rules;
-`niwa-tool-exec-permission.el` owns Bash/Eval authority and prompt adapters;
-and `niwa-tool-exec.el` retains their tool lifecycle, rendering, and
-registration. Native filesystem tools use the execution facade's confined
+classification for scheduling; `niwa-tool-exec.el` retains their tool lifecycle, rendering, and
+registration. Native filesystem tools use the execution facade's
 one-shot helper without entering the Bash scheduler. The Bash adapter also
 captures its analyzed exit-outcome resolver at spawn, so
 later observations derive the same canonical facts without moving command
 semantics into the process owner.
 
 `niwa-execution-telemetry.el` owns privacy-safe execution event projection,
-sandbox attempt summaries, Eask workload recognition, and optional GNU time
+Eask workload recognition and optional GNU time
 resource capture. It never receives a live execution record.
 
 `niwa-transport.el` answers one question: is this Emacs already inside a

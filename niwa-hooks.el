@@ -36,11 +36,6 @@
 (autoload 'niwa-execution-target-remote-p "niwa-execution-target")
 (autoload 'niwa-execution-target-same-path-domain-p "niwa-execution-target")
 
-;; `niwa-permission-persistence'
-(declare-function niwa-permission-persistence-file
-                  "niwa-permission-persistence" (workspace scope))
-(autoload 'niwa-permission-persistence-file "niwa-permission-persistence")
-
 ;; `niwa-plugin-registry'
 (declare-function niwa-plugin-hooks "niwa-plugin-registry" (cl-x) t)
 (declare-function niwa-plugin-hooks-file
@@ -219,11 +214,6 @@ plist.")
 Each function receives one event plist and may return a hook decision
 plist.")
 
-(defvar niwa-permission-request-functions nil
-  "Abnormal hook functions run before a permission prompt is shown.
-Each function receives one event plist and may return a hook decision
-plist.")
-
 (defvar niwa-permission-denied-functions nil
   "Abnormal hook functions run after a permission denial.
 Each function receives one event plist and may return a hook decision
@@ -274,13 +264,13 @@ plist.")
 
 (defconst niwa-hooks--events
   '(SessionStart UserPromptSubmit UserPromptExpansion
-                 PreToolUse PermissionRequest PermissionDenied
+                 PreToolUse PermissionDenied
                  PostToolUse PostToolUseFailure PreCompact PostCompact
                  SubagentStart SubagentStop Stop StopFailure SessionEnd)
   "Known hook event names.")
 
 (defconst niwa-hooks-tool-events
-  '(PreToolUse PermissionRequest PermissionDenied
+  '(PreToolUse PermissionDenied
                PostToolUse PostToolUseFailure)
   "Hook events fired by the tool pipeline for a single tool call.")
 
@@ -288,7 +278,6 @@ plist.")
   '((UserPromptSubmit . niwa-user-prompt-submit-functions)
     (UserPromptExpansion . niwa-user-prompt-expansion-functions)
     (PreToolUse . niwa-pre-tool-use-functions)
-    (PermissionRequest . niwa-permission-request-functions)
     (PermissionDenied . niwa-permission-denied-functions)
     (PostToolUse . niwa-post-tool-use-functions)
     (PostToolUseFailure . niwa-post-tool-use-functions)
@@ -1113,7 +1102,7 @@ memo."
       (when (niwa-request-p request)
         (setq rules (niwa-hooks--append-rule-layer
                      rules (niwa-request-hook-rules request))))
-      (when (and (fboundp 'niwa-agent-invocation-p)
+      (when (and invocation (fboundp 'niwa-agent-invocation-p)
                  (niwa-agent-invocation-p invocation))
         (setq rules (niwa-hooks--append-rule-layer
                      rules (niwa-agent-invocation-hook-rules invocation))))
@@ -1134,8 +1123,7 @@ With CONFIRM, as interactively, first list every file and script to be
 trusted by category and record nothing unless the user agrees."
   (interactive (list nil t))
   (let* ((workspace (or workspace (niwa-workspace-current)))
-         (workspace-id (niwa-hooks--workspace-id workspace))
-         (permissions (niwa-permission-persistence-file workspace 'workspace)))
+         (workspace-id (niwa-hooks--workspace-id workspace)))
     (require 'niwa-skills-core)
     (let (entries)
       (dolist (file
@@ -1143,20 +1131,17 @@ trusted by category and record nothing unless the user agrees."
                 (append
                  (niwa-hooks--project-config-candidates workspace)
                  (niwa-skills-project-files
-                  (niwa-workspace-root workspace))
-                 (and (file-exists-p permissions) (list permissions)))))
+                  (niwa-workspace-root workspace)))))
         (let* ((snapshot (niwa-hooks--config-snapshot file))
                (entry (list :workspace-id workspace-id
                             :path (plist-get snapshot :path)
                             :hash (plist-get snapshot :hash)
-                            :scripts (unless (equal file permissions)
-                                       (niwa-hooks--snapshot-script-hashes
-                                        workspace snapshot)))))
+                            :scripts (niwa-hooks--snapshot-script-hashes
+                                      workspace snapshot))))
           (push entry entries)))
       (setq entries (nreverse entries))
       (if (and confirm
-               (not (niwa-hooks--confirm-trust
-                     entries (expand-file-name permissions))))
+               (not (niwa-hooks--confirm-trust entries)))
           (message "niwa: project trust unchanged")
         ;; The listing stays fixed; it replaces this workspace's records in
         ;; whatever the database holds now, so other clients' changes made
@@ -1178,23 +1163,18 @@ trusted by category and record nothing unless the user agrees."
          (niwa-skills-project-files (niwa-workspace-root workspace)))
         (message "niwa: trusted %d project file(s)" (length entries))))))
 
-(defun niwa-hooks--confirm-trust (entries permissions)
-  "List trust ENTRIES by category and return non-nil if the user agrees.
-PERMISSIONS is the workspace permission store's path."
+(defun niwa-hooks--confirm-trust (entries)
+  "List trust ENTRIES by category and return non-nil if the user agrees."
   (save-window-excursion
     (with-current-buffer (get-buffer-create "*niwa trust*")
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert "Trusting lets these project files grant permissions, run "
+        (insert "Trusting lets these project files run "
                 "hooks and give skills tools.\nReview each before agreeing.\n")
         (pcase-dolist (`(,heading . ,match)
-                       `(("Permissions:" . ,(lambda (path)
-                                              (equal path permissions)))
-                         ("Hooks and their scripts:"
+                       `(("Hooks and their scripts:"
                           . ,(lambda (path)
-                               (not (or (equal path permissions)
-                                        (equal (file-name-extension path)
-                                               "md")))))
+                               (not (equal (file-name-extension path) "md"))))
                          ("Skills and their scripts:"
                           . ,(lambda (path)
                                (equal (file-name-extension path) "md")))))
@@ -1480,11 +1460,11 @@ boundary stays defensive at one owner."
   "Return non-nil when DECISION should stop later hooks for EVENT."
   (let ((decision (niwa-hooks--safe-decision decision)))
     (or (and (memq event '(UserPromptSubmit UserPromptExpansion
-                                            PreToolUse PermissionRequest
+                                            PreToolUse
                                             PreCompact SubagentStart))
              (plist-member decision :continue)
              (not (plist-get decision :continue)))
-        (and (memq event '(PreToolUse PermissionRequest))
+        (and (eq event 'PreToolUse)
              (eq (plist-get decision :permission-decision) 'deny)))))
 
 (defun niwa-hooks-event-display-name (event)
@@ -1657,6 +1637,7 @@ slot unchanged and returns nil."
                 :cwd (plist-get context :default-directory)
                 :origin (or (plist-get context :origin)
                             (and invocation
+                                 invocation
                                  (fboundp 'niwa-agent-invocation-p)
                                  (niwa-agent-invocation-p invocation)
                                  (niwa-agent-invocation-path
@@ -1985,7 +1966,7 @@ record only that context was added, without duplicating the body."
                     reason
                   "Hook blocked operation")))
     (pcase event
-      ((or 'PreToolUse 'PermissionRequest)
+      ('PreToolUse
        (list :permission-decision 'deny
              :permission-reason reason))
       ((or 'UserPromptSubmit 'UserPromptExpansion

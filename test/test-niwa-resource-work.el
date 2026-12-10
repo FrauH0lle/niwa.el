@@ -15,12 +15,7 @@
 (require 'niwa-resource)
 (require 'niwa-resource-capf)
 (require 'niwa-system)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
+
 (require 'niwa-tool-patch)
 (require 'niwa-tool-permission)
 (require 'niwa-journal-evidence)
@@ -167,7 +162,7 @@
 (niwa-deftest niwa-tool-patch-prepare-resources/shared-memory ()
   ,test
   (test)
-  :doc "a memory write stays automatic in Edits under the default protected paths"
+  :doc "memory is writable under the default protected paths"
   (let* ((root (make-temp-file "niwa-memory-write-" t))
          (workspace (niwa-workspace--create :root root))
          (session (niwa-session--create :workspace workspace))
@@ -182,14 +177,9 @@
                   (niwa-tool-patch-prepare-resources
                    (niwa-tool-patch-parse
                     "*** Begin Patch\n*** Add File: memory://local-niwa/lesson.md\n+Remember this\n*** End Patch")))
-                 (physical (plist-get (car (plist-get proposal :operations)) :permission-path))
-                 (facts (niwa-permission--preflight
-                         "ApplyPatch" :tool-struct (niwa-tool-ensure "ApplyPatch")
-                         :path physical :workspace-root root :mode 'edits)))
+                 (physical (plist-get (car (plist-get proposal :operations)) :permission-path)))
             (should (equal (file-name-concat root ".niwa/memory/lesson.md") physical))
-            (should-not (plist-get facts :protected-path-p))
-            (should (eq 'allow (plist-get (niwa-permission--resource-decision facts)
-                                          :outcome)))
+            (should-not (niwa-permission-rules-path-protected-p physical nil 'write))
             (niwa-tool-patch--materialize-resources proposal)
             (niwa-change-commit (niwa-tool-patch-planned-changes proposal))
             (should (equal "Remember this\n"
@@ -217,13 +207,14 @@
               (should (equal (list physical)
                              (niwa-tool-permission-paths nil nil (list :patch-proposal proposal))))
               (should-not (file-exists-p physical))
-              (let* ((niwa-protected-paths (list (cons physical 'inaccessible)))
-                     (facts (niwa-permission--preflight
-                             "ApplyPatch" :tool-struct (niwa-tool-ensure "ApplyPatch")
-                             :path physical :workspace-root root :mode 'edits)))
-                (should (plist-get facts :protected-path-p))
-                (should (eq 'ask (plist-get (niwa-permission--resource-decision facts)
-                                           :outcome))))
+              (let ((niwa-protected-paths (list (cons physical 'inaccessible)))
+                    failure)
+                (niwa-tool-permission-step
+                 (list :tool (niwa-tool-ensure "ApplyPatch") :session session
+                       :patch-proposal proposal)
+                 (lambda (_) (ert-fail "Protected patch unexpectedly advanced"))
+                 (lambda (reason &rest _) (setq failure reason)))
+                (should (string-search "Protected state" failure)))
               (should (equal (concat "Denied: " address)
                              (niwa-tool-patch-sanitize-error
                               (concat "Denied: " physical) proposal)))
@@ -249,116 +240,6 @@
                 (niwa-change-commit (niwa-tool-patch-planned-changes deleted))
                 (should-not (file-exists-p (concat physical ".moved"))))))
           (should-not (niwa-session-save-path session)))
-      (niwa-resource-discard-attempts (car niwa-resource-attempts-cell))
-      (delete-directory root t))))
-
-(niwa-deftest niwa-tool-permission-step/shared-memory ()
-  ,test
-  (test)
-  :doc "reuses selected backing-directory grants without bypassing deny or Plan"
-  (let* ((root (make-temp-file "niwa-work-grants-" t))
-         (workspace (niwa-workspace--create :root root))
-         (niwa-memory-dirs '(".niwa/memory"))
-         (niwa-permission-rules nil)
-         (niwa-permission-reviewer 'user)
-         (niwa-resource-attempts-cell (list nil)))
-    (unwind-protect
-        (with-temp-buffer
-          (setq-local default-directory (file-name-as-directory root))
-          (dolist (address '("work://shared/note.md"
-                             "memory://local-niwa/note.md"))
-            (let* ((session (niwa-session--create
-                             :workspace workspace :permission-mode 'edits))
-                   (niwa--session session)
-                   (proposal
-                    (niwa-tool-patch-prepare-resources
-                     (niwa-tool-patch-parse
-                      (format "*** Begin Patch\n*** Add File: %s\n+note\n*** End Patch"
-                              address))))
-                   (path (car (niwa-tool-permission-paths
-                               nil nil (list :patch-proposal proposal))))
-                   (directory (directory-file-name (file-name-directory path)))
-                   (niwa-protected-paths
-                    (list (cons (file-name-concat directory "**") 'inaccessible)))
-                   (request (niwa-request--create
-                             :session session :origin "/root/worker"))
-                   (niwa--current-request request)
-                   (context (list :tool (niwa-tool-ensure "ApplyPatch")
-                                  :patch-proposal proposal :session session
-                                  :workspace workspace :request request))
-                   queued allowed denied)
-              (make-directory directory t)
-              (niwa-pq-test--with-session-view session view
-                (cl-flet ((admit ()
-                            (setq allowed nil denied nil)
-                            (niwa-pq-test--forget-requests session)
-                            (niwa-tool-permission-step
-                             context (lambda (updated) (setq allowed updated))
-                             (lambda (reason &rest _) (setq denied reason)))
-                            (setq queued (car (niwa-pq-test--cards view)))))
-                  (admit)
-                  (should queued)
-                  (should-not allowed)
-                  (should (equal "/root/worker"
-                                 (plist-get (plist-get queued :entry) :origin)))
-                  (should (equal path
-                                 (plist-get (plist-get queued :entry)
-                                            :specifier-value)))
-                  ;; An exact approval must not authorize a sibling file.
-                  (niwa-pq-test--press queued "s")
-                  (should allowed)
-                  (should (equal (list (list :path path :access 'write))
-                                 (niwa-session-resource-grants session)))
-                  (admit)
-                  (should allowed)
-                  (should-not queued)
-                  (setq proposal
-                        (niwa-tool-patch-prepare-resources
-                         (niwa-tool-patch-parse
-                          (format "*** Begin Patch\n*** Add File: %s.other\n+note\n*** End Patch"
-                                  address)))
-                        context (plist-put context :patch-proposal proposal))
-                  (admit)
-                  (should queued)
-                  (should-not allowed)
-                  ;; The person selects the directory tree on the card ("g");
-                  ;; the choice is the only input replaced.  Approval storage
-                  ;; and the handler's trusted context share that selection.
-                  (cl-letf (((symbol-function 'completing-read)
-                             (lambda (_prompt choices &rest _)
-                               (car (cl-find-if
-                                     (lambda (choice)
-                                       (let ((grant (cdr choice)))
-                                         (and (plist-get grant :recursive)
-                                              (equal directory
-                                                     (plist-get grant :path)))))
-                                     choices)))))
-                    (niwa-pq-test--press queued "g"))
-                  (setq queued (car (niwa-pq-test--cards view)))
-                  (niwa-pq-test--press queued "s")
-                  (should allowed)
-                  ;; The card builds the grant itself, so compare its fields,
-                  ;; not the order they were written in.
-                  (should (equal (list (list :path directory :access 'write :recursive t))
-                                 (mapcar (lambda (grant)
-                                           (list :path (plist-get grant :path)
-                                                 :access (plist-get grant :access)
-                                                 :recursive (plist-get grant :recursive)))
-                                         (plist-get allowed :approved-resources))))
-                  (admit)
-                  (should allowed)
-                  (should-not queued)
-                  (setf (niwa-session-permission-rules session)
-                        '(("ApplyPatch" :action deny)))
-                  (admit)
-                  (should denied)
-                  (should-not allowed)
-                  (setf (niwa-session-permission-rules session) nil
-                        (niwa-request-plan-read-only request) t)
-                  (admit)
-                  (should denied)
-                  (should-not allowed)
-                  (should-not queued))))))
       (niwa-resource-discard-attempts (car niwa-resource-attempts-cell))
       (delete-directory root t))))
 

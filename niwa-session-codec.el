@@ -51,20 +51,6 @@
 (autoload 'niwa-implementation-policy-validate
   "niwa-implementation-policy")
 
-;; `niwa-permission-mode'
-(defvar niwa-permission-mode)
-
-;; `niwa-permission-persistence'
-(declare-function niwa-permission-deserialize-authority "niwa-permission-persistence" (rules grants target))
-(declare-function niwa-permission-serialize-authority "niwa-permission-persistence" (rules grants target))
-(autoload 'niwa-permission-deserialize-authority
-  "niwa-permission-persistence")
-(autoload 'niwa-permission-serialize-authority
-  "niwa-permission-persistence")
-
-;; `niwa-sandbox'
-(defvar niwa-sandbox-mode)
-
 ;; `niwa-schedule'
 (declare-function niwa-schedule-entry-p "niwa-schedule" (entry))
 (autoload 'niwa-schedule-entry-p "niwa-schedule")
@@ -116,12 +102,6 @@ value and intentionally do not migrate older sidecars.")
 (defconst niwa-session-codec-naming-input-limit 2000
   "Maximum characters of authored naming input a session retains.")
 
-(defconst niwa-session-codec--allowed-permission-actions
-  '(allow deny ask)
-  "Permission rule actions recognised by this version.
-Rules with other actions are dropped on load (a future version may
-add more, and we don't want to act on actions we don't understand).")
-
 (defconst niwa-session-codec--required-sidecar-keys
   '(:version :session-id :session-name :naming-state :naming-input :workspace :working-directory
     :authority-mode :target-incarnation
@@ -131,7 +111,7 @@ add more, and we don't want to act on actions we don't understand).")
     :fork-type :forked-from-fork-point-id
     :worktree-source-root :worktree-directory :worktree-branch
     :worktree-base-commit
-    :permission-mode :sandbox-mode :plan-mode :permission-rules :resource-grants
+    :plan-mode
     :preset-name :model-provider :reasoning-effort :external-conversations
 	     :recovery-issues :pending-follow-ups :pending-steering :pending-input-next-id
 	     :pending-input-paused :pending-input-failure-paused
@@ -251,38 +231,9 @@ identity requires confirmation so callers can discard copied authority."
                    (concat
                     "This session belongs to a different workspace identity. "
                     "Resume against the opened project and discard copied "
-                    "session permissions, resource grants, and additional "
-                    "roots? "))))
+                    "additional roots? "))))
         (user-error "Workspace identity change was not accepted"))
       (cons workspace changed-p))))
-
-
-;;
-;;; Permission rule hygiene
-
-(defun niwa-session-codec--filter-permission-rules (rules)
-  "Drop RULES whose `:action' is unrecognised.
-A rule is `(TOOL-NAME &rest PLIST)' with `:action SYMBOL'."
-  (cl-remove-if-not
-   (lambda (rule)
-     (and (consp rule)
-          (memq (plist-get (cdr rule)
-                           :action)
-                niwa-session-codec--allowed-permission-actions)))
-   rules))
-
-(defun niwa-session-codec--filter-resource-grants (grants)
-  "Keep well-formed resource GRANTS.
-A grant is `(:path ABSOLUTE-PATH :access read-or-write)', optionally
-carrying `:recursive t' for directory-tree scope."
-  (cl-remove-if-not
-   (lambda (grant)
-     (and (proper-list-p grant)
-          (stringp (plist-get grant :path))
-          (file-name-absolute-p (plist-get grant :path))
-          (memq (plist-get grant :access) '(read write))
-          (memq (plist-get grant :recursive) '(t nil))))
-   grants))
 
 
 ;;
@@ -471,23 +422,6 @@ The resulting plist is round-trippable via
           (niwa-session-authority-mode-for-session session))
          (target-incarnation
           (niwa-execution-target-incarnation execution-target))
-         (permission-mode
-         (or (niwa-session-permission-mode session)
-             (and (boundp 'niwa-permission-mode)
-                  (default-toplevel-value 'niwa-permission-mode))
-             'ask))
-        (sandbox-mode
-         (or (niwa-session-sandbox-mode session)
-             (and (boundp 'niwa-sandbox-mode)
-                  (default-toplevel-value 'niwa-sandbox-mode))
-             'best-effort))
-        (authority
-         (or
-          (niwa-permission-serialize-authority
-           (niwa-session-permission-rules session)
-           (niwa-session-resource-grants session)
-           execution-target)
-          (error "Session permission authority is not portable")))
         (workspace-plist
          (niwa-session-codec--workspace-to-plist
           (niwa-session-workspace session))))
@@ -495,10 +429,6 @@ The resulting plist is round-trippable via
     (unless (and (stringp target-incarnation)
                  (string-match-p "\\S-" target-incarnation))
       (error "Target incarnation is not available"))
-    (unless (memq permission-mode '(ask edits full-auto))
-      (error "Invalid persisted permission mode: %S" permission-mode))
-    (unless (memq sandbox-mode '(best-effort required off))
-      (error "Invalid persisted sandbox mode: %S" sandbox-mode))
     (niwa-session-codec--check-naming (niwa-session-naming-state session)
                                          (niwa-session-naming-input session))
     (list
@@ -532,11 +462,7 @@ The resulting plist is round-trippable via
    :worktree-directory   (niwa-session-worktree-directory session)
    :worktree-branch      (niwa-session-worktree-branch session)
    :worktree-base-commit (niwa-session-worktree-base-commit session)
-   :permission-mode        permission-mode
-   :sandbox-mode           sandbox-mode
    :plan-mode              (and (niwa-session-plan-mode session) t)
-   :permission-rules       (plist-get authority :rules)
-   :resource-grants        (plist-get authority :resource-grants)
    :preset-name            (niwa-session-preset-name session)
      :recovery-issues        (copy-tree (niwa-session-recovery-issues session))
      :pending-follow-ups     (niwa-recovery-persist-inputs session)
@@ -705,13 +631,6 @@ it had then, or nil, and when it closed."
     incarnation)
   (niwa-session-codec--check-naming (plist-get plist :naming-state)
                                        (plist-get plist :naming-input))
-  (unless (memq (plist-get plist :permission-mode) '(ask edits full-auto))
-    (error "Invalid persisted permission mode: %S"
-           (plist-get plist :permission-mode)))
-  (unless (memq (plist-get plist :sandbox-mode)
-                '(best-effort required off))
-    (error "Invalid persisted sandbox mode: %S"
-           (plist-get plist :sandbox-mode)))
   (unless (booleanp (plist-get plist :plan-mode))
     (error "Invalid persisted Plan mode: %S" (plist-get plist :plan-mode)))
   (unless (and (proper-list-p (plist-get plist :recovery-issues))
@@ -797,9 +716,8 @@ from PLIST.  The auxiliary fields (first-user-message,
 latest-user-message, additional-roots) are returned alongside because
 they are not on the session struct.
 
-Only the current sidecar version is accepted.  Permission rules with
-unknown actions and task state with invalid agent owners are dropped via
-their hygiene filters."
+Only the current sidecar version is accepted.  Task state with invalid agent
+owners is dropped."
   (unless (equal (plist-get plist :version)
                  niwa-session-codec-format-version)
     (error "Unsupported session version: %s"
@@ -831,22 +749,6 @@ their hygiene filters."
           (if draft (plist-get draft :draft)
             (niwa-session-codec--working-directory-from-plist
              plist workspace execution-target)))
-         (persisted-rules
-          (unless workspace-identity-changed-p
-            (niwa-session-codec--filter-permission-rules
-             (plist-get plist :permission-rules))))
-         (persisted-resource-grants
-          (unless workspace-identity-changed-p
-            (niwa-session-codec--filter-resource-grants
-             (plist-get plist :resource-grants))))
-         (authority
-          (niwa-permission-deserialize-authority
-           persisted-rules
-           persisted-resource-grants
-           execution-target))
-         (rules (and authority (plist-get authority :rules)))
-         (resource-grants
-          (and authority (plist-get authority :resource-grants)))
          (prompt-index (plist-get plist :prompt-index))
          (latest-user-message (plist-get plist :latest-user-message))
          (raw-agent-registry (plist-get plist :agent-registry))
@@ -890,10 +792,6 @@ their hygiene filters."
                      :touched-files    (make-hash-table :test #'equal)
                      :mentions-shown   (make-hash-table :test #'equal)
                      :tasks            tasks
-                     :permission-rules rules
-                     :resource-grants  resource-grants
-                     :permission-mode  (plist-get plist :permission-mode)
-                     :sandbox-mode     (plist-get plist :sandbox-mode)
                      :plan-mode        (plist-get plist :plan-mode)
                      :preset-name      (if (eq (plist-get plist :preset-name) 'niwa-note)
                                            'niwa-implement

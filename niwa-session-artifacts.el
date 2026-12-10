@@ -84,10 +84,6 @@
 (autoload 'niwa-journal-capture-checkpoint "niwa-journal-capture")
 (autoload 'niwa-journal-capture-seal-and-schedule "niwa-journal-capture")
 
-;; `niwa-permissions'
-(declare-function niwa-permission-invalidate-target-grants "niwa-permissions" (session))
-(autoload 'niwa-permission-invalidate-target-grants "niwa-permissions")
-
 ;; `niwa-persistence'
 (declare-function niwa-instruction-store-applied-backups "niwa-persistence" (session))
 (declare-function niwa-instruction-store-restore "niwa-persistence" (session))
@@ -969,7 +965,7 @@ to `niwa-session-artifacts-save' after it updates the prompt and snapshot maps."
   "Non-nil while publishing a replacement target incarnation.")
 
 (defun niwa-session-artifacts--observe-target-incarnation
-    (target sandbox-mode)
+    (target)
   "Refresh TARGET's incarnation observation and return its readiness.
 
 Admission needs the replacement fingerprint, not the whole readiness suite:
@@ -979,7 +975,7 @@ reconnect still runs the full probe, because a new connection may be a new
 target.  A failed observation falls back to the full probe, which settles a
 blocked readiness the caller reports.  Unavailable child confinement does not
 prevent observing target identity."
-  (let ((readiness (niwa-execution-target-probe target nil sandbox-mode)))
+  (let ((readiness (niwa-execution-target-probe target)))
     (if (not (or (eq 'ready (plist-get readiness :status))
                  (eq 'sandbox-unavailable (plist-get readiness :reason))))
         readiness
@@ -987,7 +983,7 @@ prevent observing target identity."
           (progn
             (niwa-execution-target-observe-incarnation target)
             readiness)
-        (error (niwa-execution-target-probe target t sandbox-mode))))))
+        (error (niwa-execution-target-probe target t))))))
 
 (defun niwa-session-artifacts--probe-target-incarnation (target)
   "Refresh TARGET's incarnation observation unless a change is already seen.
@@ -996,14 +992,9 @@ Signal when a remote TARGET is not ready."
     (if (niwa-execution-target-remote-p target)
         (let ((readiness
                (or (niwa-session-artifacts--observe-target-incarnation
-                    ;; Reuse connection readiness without changing its
-                    ;; confinement requirement at every identity fence.
-                    target (or (plist-get (niwa-execution-target-readiness target)
-                                          :sandbox-mode)
-                               'off))
+                    target)
                    (niwa-execution-target-readiness target))))
-          (unless (or (eq 'ready (plist-get readiness :status))
-                      (eq 'sandbox-unavailable (plist-get readiness :reason)))
+          (unless (eq 'ready (plist-get readiness :status))
             (user-error "Execution target is not ready: %s"
                         (or (plist-get readiness :error)
                             (plist-get readiness :reason)
@@ -1050,7 +1041,6 @@ every durable mutation boundary; unchanged targets take no durability I/O."
             (unless (buffer-live-p root-buffer)
               (error "Target replacement requires the live root session buffer"))
             (let ((niwa-session-artifacts--checking-incarnation t))
-              (niwa-permission-invalidate-target-grants session)
               (niwa-execution-target-prepare-incarnation-acknowledgement
                target)
               (when (niwa-session-save-path session)
@@ -3213,56 +3203,6 @@ CLEAR also closes the current chat and rearms automatic naming."
 ;;
 ;;; Workspace relocation reconciliation
 
-(defun niwa-session-artifacts-reconcile-relocation
-    (session saved-workspace-plist)
-  "Reconcile SESSION's path-bearing fields against workspace relocation.
-
-If SAVED-WORKSPACE-PLIST's `:target-native-root' differs from SESSION's current
-workspace root, rewrite permission rules whose `:path' starts with
-the saved root and is not already under the current root, and prune
-touched-files entries pointing at vanished paths.  Logs the rewrite
-count to `*Messages*'.
-
-A no-op when the saved root is missing or matches current."
-  (let* ((saved-root
-          (plist-get saved-workspace-plist :target-native-root))
-         (current-root
-          (niwa-execution-target-native-root
-           (niwa-session-execution-target session)))
-         (saved-root-expanded (and saved-root (expand-file-name saved-root)))
-         (current-root-expanded (and current-root
-                                     (expand-file-name current-root))))
-    (when (and saved-root current-root
-               (not (equal saved-root-expanded current-root-expanded)))
-      ;; Rewrite path-bearing permission rules.
-      (let ((rewrites 0)
-            (saved-prefix (file-name-as-directory saved-root-expanded))
-            (current-prefix (file-name-as-directory current-root-expanded)))
-        (setf (niwa-session-permission-rules session)
-              (mapcar
-               (lambda (rule)
-                 (let* ((path (plist-get (cdr rule) :path))
-                        (expanded-path (and path (expand-file-name path))))
-                   (cond
-                    ((and expanded-path
-                          (string-prefix-p saved-prefix expanded-path)
-                          (not (string-prefix-p current-prefix expanded-path)))
-                     (cl-incf rewrites)
-                     (let ((new-rule (copy-tree rule)))
-                       (plist-put
-                        (cdr new-rule) :path
-                        (concat current-prefix
-                                (substring expanded-path
-                                           (length saved-prefix))))
-                       new-rule))
-                    (t rule))))
-               (niwa-session-permission-rules session)))
-        ;; Touched-files resets to an empty hash on load, so there is
-        ;; nothing to prune here today; kept as the conceptual place
-        ;; if we ever start carrying touched-files across resume.
-        (when (> rewrites 0)
-          (message "Reconciled %d permission paths from %s to %s"
-                   rewrites saved-root current-root))))))
 (provide 'niwa-session-artifacts)
 
 ;;; niwa-session-artifacts.el ends here

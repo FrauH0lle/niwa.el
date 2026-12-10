@@ -11,6 +11,7 @@
 (require 'niwa-utilities)
 
 (require 'niwa-engine)
+(require 'niwa-permission-rules)
 
 (eval-when-compile
   (require 'cl-lib)
@@ -94,30 +95,6 @@
                   "niwa-mentions" (text &optional session))
 (autoload 'niwa--transform-expand-mentions "niwa-mentions")
 (autoload 'niwa-mentions-prepare-user-input "niwa-mentions")
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-abort-all
-                  "niwa-permission-queue" (&optional session))
-(autoload 'niwa-permission-queue-abort-all "niwa-permission-queue")
-
-;; `niwa-permission-persistence'
-(declare-function niwa-permission-persistence-load-resource-grants
-                  "niwa-permission-persistence" (workspace))
-(declare-function niwa-permission-persistence-load-rules
-                  "niwa-permission-persistence" (workspace))
-(autoload 'niwa-permission-persistence-load-resource-grants
-  "niwa-permission-persistence")
-(autoload 'niwa-permission-persistence-load-rules
-  "niwa-permission-persistence")
-
-;; `niwa-permission-rules'
-(defvar niwa-permission-rules)
-(defvar niwa-protected-paths)
-
-;; `niwa-permissions'
-(declare-function niwa-permission-freeze-context
-                  "niwa-permissions" (persistent-rules resource-grants))
-(autoload 'niwa-permission-freeze-context "niwa-permissions")
 
 ;; `niwa-presets'
 (declare-function niwa--wrap-terminal-handlers
@@ -226,8 +203,7 @@
 ;; the buffer dies between context freezing and full initialization.
 (put 'niwa-side-conversation--frozen-context 'permanent-local t)
 
-(defvar-local niwa-side-conversation--frozen-request-denies nil
-  "Active parent request denies inherited by each side request.")
+
 
 
 ;;
@@ -611,10 +587,7 @@ OWNER-BUFFER owns invocation-time source copies while formatting is pending."
           (let ((request (niwa-request-begin niwa--session)))
             (setf (niwa-request-fsm request) fsm
                   (niwa-request-one-shot-mutations-p request) t
-                  (niwa-request-ephemeral-p request) t
-                  (niwa-request-skill-permission-rules request)
-                  (copy-tree
-                   niwa-side-conversation--frozen-request-denies))
+                  (niwa-request-ephemeral-p request) t)
             (setq info
                   (plist-put info :niwa-request-id
                              (niwa-request-id request)))
@@ -643,7 +616,6 @@ OWNER-BUFFER owns invocation-time source copies while formatting is pending."
       ;; Settle them before draining gptel's process list.
       (when niwa--current-request
 	(niwa-request-end))
-      (niwa-permission-queue-abort-all niwa--session)
       (while (niwa-side-conversation--busy-p (current-buffer))
 	(setq aborted t)
 	(gptel-abort (current-buffer)))
@@ -674,7 +646,7 @@ OWNER-BUFFER owns invocation-time source copies while formatting is pending."
         (kill-buffer side)))))
 
 (defun niwa-side-conversation--freeze-parent-state ()
-  "Freeze the current parent buffer's session and permission state.
+  "Freeze the current parent buffer's session state.
 
 Returns a plist of invocation-time copies consumed by
 `niwa-side-conversation--make-session' and
@@ -698,21 +670,7 @@ Returns a plist of invocation-time copies consumed by
      :additional-roots (copy-tree niwa-workspace-additional-roots)
      :memory-dirs (copy-tree niwa-memory-dirs)
      :temp-directory temporary-file-directory
-     :default-rules (copy-tree niwa-permission-rules)
-     :request-denies
-     (and niwa--current-request
-          (cl-remove-if-not
-           (lambda (rule)
-             (eq (plist-get (cdr rule) :action) 'deny))
-           (copy-tree
-            (niwa-request-skill-permission-rules
-             niwa--current-request))))
-     :protected-paths (copy-tree niwa-protected-paths)
-     :persistent-rules
-     (copy-tree (niwa-permission-persistence-load-rules workspace))
-     :persistent-grants
-     (copy-tree
-      (niwa-permission-persistence-load-resource-grants workspace)))))
+     :protected-paths (copy-tree niwa-protected-paths))))
 
 (defun niwa-side-conversation--make-session (frozen)
   "Create and return the transient side session from FROZEN parent state."
@@ -723,19 +681,8 @@ Returns a plist of invocation-time copies consumed by
                    (niwa-session-name parent-session))
            (plist-get frozen :workspace)
            (plist-get frozen :working-directory))))
-    (setf (niwa-session-permission-mode side-session)
-          (niwa-session-permission-mode parent-session)
-          (niwa-session-audit-session side-session) parent-session
-          (niwa-session-hook-rules side-session)
-          (plist-get frozen :hook-rules)
-          (niwa-session-permission-rules side-session)
-          (append (copy-tree (plist-get frozen :request-denies))
-                  (copy-tree
-                   (niwa-session-permission-rules parent-session)))
-          (niwa-session-resource-grants side-session)
-          (copy-tree (niwa-session-resource-grants parent-session))
-          (niwa-session-sandbox-mode side-session)
-          (niwa-session-sandbox-mode parent-session))
+    (setf (niwa-session-audit-session side-session) parent-session
+          (niwa-session-hook-rules side-session) (plist-get frozen :hook-rules))
     side-session))
 
 (defun niwa-side-conversation--init-side-buffer
@@ -750,8 +697,6 @@ FROZEN-CONTEXT is the materialized gptel context plist."
     (setq-local niwa--session side-session
                 niwa--current-request nil
                 niwa--workspace (plist-get frozen :workspace)
-                niwa-side-conversation--frozen-request-denies
-                (plist-get frozen :request-denies)
                 niwa-hooks-context-frozen-p t
                 niwa-workspace-additional-roots
                 (plist-get frozen :additional-roots)
@@ -763,11 +708,7 @@ FROZEN-CONTEXT is the materialized gptel context plist."
     (setq-local gptel-context
                 (copy-tree (plist-get frozen-context :media))
                 niwa-side-conversation--frozen-context frozen-context
-                niwa-permission-rules (plist-get frozen :default-rules)
                 niwa-protected-paths (plist-get frozen :protected-paths))
-    (niwa-permission-freeze-context
-     (plist-get frozen :persistent-rules)
-     (plist-get frozen :persistent-grants))
     (let ((handlers (copy-tree (default-value 'gptel-send--handlers))))
       ;; Mention expansion stages reminder entries on the fsm; without
       ;; the reminder injector in this ephemeral chain they would never

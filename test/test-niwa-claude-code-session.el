@@ -520,41 +520,6 @@
         (should-not (niwa-session-external-conversations session))
         (should (= 0 (niwa-session-turn-count session)))))))
 
-(niwa-deftest niwa-permission-review-start/claude (:quiet t)
-  (dolist (valid '(t nil))
-    (niwa-engine-test--with-claude-session
-      (let ((niwa-permission-reviewer 'auto)
-            (niwa-model-workloads '((guardian :provider "Claude Code:haiku" :effort nil)))
-            models systems results fallback)
-        (setf (niwa-session-permission-mode session) 'edits)
-        (setq-local gptel-system-prompt "Root-only secret policy")
-        (insert "Evaluate (+ 1 2) in this Emacs session.\n")
-        (cl-letf (((symbol-function 'niwa-claude-code-launch)
-                   (niwa-engine-test--claude-launch
-                    (lambda (system mcp model _effort &optional id _hook)
-                      (push model models) (push system systems)
-                      (should-not id) (should (equal [] mcp))
-                      (list :meta `((responseText . ,(if valid
-                                                         "{\"decision\":\"allow-once\",\"reason\":\"Exact requested Eval\"}"
-                                                       "invalid guardian response"))))))))
-          (niwa-permission-review-start
-           (list :kind 'eval :tool-name "Eval" :session session :origin "/root"
-                 :data-buffer buffer :request request :request-id (niwa-request-id request)
-                 :expression "(+ 1 2)" :mode "live" :permission-via 'mode
-                 :callback (lambda (outcome) (push outcome results)))
-           (lambda () (setq fallback t)))
-          (niwa-test--await 5 "Subscription guardian did not settle"
-            (not niwa-permission-review--pending))
-          (should (equal '("haiku") models))
-          (should-not (string-search "Root-only secret policy" (car systems)))
-          (should-not (niwa-session-permission-rules session))
-          (if valid
-              (progn (should (equal '(allow-once) results))
-                     (should-not fallback))
-            (should-not results)
-            (should fallback))
-          (should (eq request niwa--current-request)))))))
-
 (niwa-deftest niwa-context-summary-generate/claude (:quiet t)
   (dolist (valid '(t nil))
     (niwa-engine-test--with-claude-session

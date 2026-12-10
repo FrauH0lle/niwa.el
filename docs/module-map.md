@@ -65,23 +65,16 @@ Data model
   niwa-execution-scheduler.el fair session-scoped Bash admission
   niwa-execution-telemetry.el safe execution facts and profiler adaptation
   niwa-eval-capture.el     shared Eval value, output, message and backtrace capture
-  niwa-sandbox.el          optional Bubblewrap child-process confinement
-  niwa-sandbox-grants.el   FD-backed grant mounts and the protected-path mount plan
   niwa-pin.el              symlink-refusing opens and writes of authorized tool paths
   niwa-telemetry.el        append-only lifecycle events and profiler capture
   niwa-telemetry-usage.el  frozen per-provider-call identity and normalized usage
   niwa-plan.el             lifecycle-neutral plan data and artifacts
   niwa-plan-handoff.el     durable accepted-plan preparation and kickoff
-  niwa-permission-mode.el  mode normalization, effective request/invocation projection, session transitions
-  niwa-permission-rules.el rule parsing, matching, buckets, resource grants
-  niwa-permission-origin.el workspace-relative grant origin, containment and usable-authority projection
-  niwa-permission-persistence.el target-aware authority store codec
-  niwa-permissions.el      permission preflight and 8-step decision facade
-  niwa-tool-permission.el permission-step orchestration, hooks, prompts, logging
+  niwa-permission-rules.el protected Niwa state paths
+  niwa-tool-permission.el native mutation integrity and denial hooks
   niwa-pipeline.el         tool context, standard steps, sequencing, ordering
   niwa-resource.el         resource-address grammar and attempt lifecycle
   niwa-resource-capf.el    resource-address completion
-  niwa-permission-log.el   durable permission decision log
   niwa-tool-media.el       tool media storage, scrubbing, provider payloads
   niwa-tool-render-data.el render-data codec, provider scrubber, transcript mutation
   niwa-tool-registry.el    niwa-tool struct, niwa-define-tool macro
@@ -89,8 +82,6 @@ Data model
   niwa-tool-repair-gptel.el  lossless gptel argument decoding bridge
   niwa-tool-repair-diagnostics.el  repair audit and telemetry
   niwa-queue.el            session lookup and interaction entry metadata
-  niwa-permission-queue.el permission/Bash/Eval/execution-authority queue
-  niwa-permission-review.el optional invocation approval before human queue admission
   niwa-reminders.el        shared reminder collection, staged delivery and firing policy
   niwa-history.el          retained reminders and provider response reconstruction
   niwa-history-search.el   cooperative saved-transcript discovery, filtering and search
@@ -192,8 +183,6 @@ Chat / view
   niwa-gptel-bridge.el     view-launched gptel menu, restoration, and steering routing
   niwa-background-list.el  background-work cockpit: agents and all live executions, user controls
   niwa-artifacts-list.el   artifacts cockpit: list, create, open, attach, versions, duplicate, delete
-  niwa-permissions-list.el remembered authority cockpit and per-row revoke
-  niwa-workspace-permissions.el pending permission cards and decisions across workspace sessions
   niwa-worktree.el         Git worktrees, status/list surfaces, fork plumbing
   niwa-instruction-registry.el workspace instruction buckets, IDs, links
   niwa-overlays.el         instruction geometry, tags, context, prompts
@@ -298,14 +287,12 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        NoteWrite catalog and handler autoloads
   niwa-tool-code.el        XrefReferences, XrefDefinitions, Imenu, Treesitter
-  niwa-tool-exec-permission.el Bash/Eval authority and prompt adapters
   niwa-tool-exec-registration.el Bash/Eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
   niwa-tool-exec.el        Bash/Eval lifecycle and rendering
   niwa-tool-web-registration.el WebSearch/WebFetch catalog and callback autoloads
   niwa-tool-web.el         WebSearch/WebFetch execution and rendering
   niwa-interaction-prompt.el  shared interaction overlay lifecycle
-  niwa-permission-prompt.el   generic, Bash, Eval, and execution-authority prompt UI
   niwa-tool-ask.el         Ask handler, result renderer, registration
   niwa-tool-ask-ui.el      Ask form state, controllers, and presentation
   niwa-tool-ui.el          Agent/InterruptAgent/ToolSearch/SendMessage assembly

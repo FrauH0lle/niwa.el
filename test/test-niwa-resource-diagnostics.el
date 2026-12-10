@@ -196,7 +196,7 @@
   :doc "pipeline delivers one error prefix with a specific owner failure and no nested label"
   (let* ((root (make-temp-file "niwa-resource-diagnostics-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace :permission-mode 'full-auto)))
+         (session (niwa-session--create :workspace workspace)))
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session niwa--workspace workspace
@@ -222,7 +222,7 @@
   :doc "file-backed and virtual history EOF give private, followable pipeline diagnostics"
   (let* ((root (make-temp-file "niwa-resource-eof-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace :permission-mode 'full-auto))
+         (session (niwa-session--create :workspace workspace))
          (file (file-name-concat root ".niwa" "shared" "notes.md"))
          (niwa-tool-fs-read--default-limit 2))
     (unwind-protect

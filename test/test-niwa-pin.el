@@ -17,16 +17,10 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-hooks)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
+
 (require 'niwa-pin)
 (require 'niwa-pipeline)
 (require 'niwa-resource)
-(require 'niwa-sandbox)
 (require 'niwa-structs)
 (require 'niwa-tool-fs)
 (require 'niwa-tool-fs-read)
@@ -45,7 +39,7 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
          (ssh (file-name-concat outside ".ssh"))
          (ws (file-name-as-directory (file-name-concat top "ws")))
          (niwa-permission-rules nil)
-         (niwa-permission-mode 'edits)
+
          (niwa-protected-paths `((,(concat ssh "/**") . inaccessible))))
     (unwind-protect
         (progn
@@ -57,40 +51,26 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
           (write-region "PLAIN\n" nil (file-name-concat ws "a/key") nil 'silent)
           (let* ((workspace (niwa-workspace-get-or-create 'project ws ws "ws"))
                  (session (niwa-session-create "main" workspace)))
-            (setf (niwa-session-permission-mode session) 'edits)
             (funcall function (list :ws ws :outside outside :ssh ssh :session session))))
       (delete-directory top t))))
 
 (defun test-niwa-pin--run (session tool args &optional before)
-  "Run TOOL with ARGS through the pipeline in SESSION.
-BEFORE, when non-nil, runs once after authorization, just before the
-handler.  Return (:queued QUEUED :result RESULT)."
+  "Run TOOL with ARGS in SESSION, calling BEFORE just before its handler."
   (let* ((handler (niwa-tool-handler (niwa-tool-get tool)))
          (advice (lambda (&rest _)
                    (when before (funcall (prog1 before (setq before nil))))))
-         queued result)
+         result)
     (advice-add handler :before advice)
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa-hooks-run-event)
-                   (lambda (_event _payload callback &rest _) (funcall callback nil))))
-          (with-temp-buffer
-            (setq-local niwa--session session)
-            (setq default-directory
-                  (niwa-workspace-root (niwa-session-workspace session)))
-            (niwa-pq-test--with-view-here view
-              (niwa-pipeline-run-tool (niwa-tool-get tool)
-                                         (lambda (value) (setq result value)) args)
-              (let ((deadline (+ (float-time) 10)))
-                (while (and (not (or (niwa-pq-test--cards view) result))
-                            (< (float-time) deadline))
-                  (accept-process-output nil 0.02)))
-              (setq queued (and (niwa-pq-test--cards view) t))
-              ;; Leave the prompt unanswered, and keep nothing on the session.
-              (let ((settled result))
-                (niwa-permission-queue-abort-all session)
-                (setq result settled)))))
+        (with-temp-buffer
+          (setq-local niwa--session session)
+          (setq default-directory
+                (niwa-workspace-root (niwa-session-workspace session)))
+          (niwa-pipeline-run-tool (niwa-tool-get tool)
+                                  (lambda (value) (setq result value)) args)
+          (niwa-test--await 10 "Tool did not settle" result))
       (advice-remove handler advice))
-    (list :queued queued :result (format "%s" result))))
+    (list :result (format "%s" result))))
 
 (defun test-niwa-pin--swap (directory target)
   "Return a function replacing DIRECTORY with a symlink to TARGET."
@@ -250,41 +230,7 @@ handler.  Return (:queued QUEUED :result RESULT)."
         (list :patch (test-niwa-pin--patch "Add" (file-name-concat ws "d/new"))))
        (should (file-exists-p (file-name-concat later "new")))
        (should-not (file-symlink-p later)))))
-  :doc "Edits asks before writing through a linked directory or file outside the workspace"
-  (test-niwa-pin--call-with-trees
-   (lambda (trees)
-     (let* ((ws (plist-get trees :ws))
-            (home (file-name-concat (plist-get trees :outside) "home"))
-            (session (plist-get trees :session)))
-       (make-directory home)
-       (write-region "ORIG\n" nil (file-name-concat home "rc") nil 'silent)
-       (make-symbolic-link home (file-name-concat ws "h"))
-       (make-symbolic-link (file-name-concat home "rc") (file-name-concat ws "rclink"))
-       ;; Only the workspace is writable without asking.
-       (cl-letf (((symbol-function 'niwa--all-allowed-roots)
-                  (lambda (&rest _) (list ws))))
-         (should (plist-get (test-niwa-pin--run
-                             session "ApplyPatch"
-                             (list :patch (test-niwa-pin--patch
-                                           "Add" (file-name-concat ws "h/new"))))
-                            :queued))
-         (should (plist-get (test-niwa-pin--run
-                             session "ApplyPatch"
-                             (list :patch (test-niwa-pin--patch
-                                           "Update" (file-name-concat ws "rclink")
-                                           "@@\n-ORIG\n+OWNED\n")))
-                            :queued))
-         ;; Negative control: an ordinary workspace file is written unasked.
-         (should-not (plist-get (test-niwa-pin--run
-                                 session "ApplyPatch"
-                                 (list :patch (test-niwa-pin--patch
-                                               "Add" (file-name-concat ws "plain-new"))))
-                                :queued)))
-       (should-not (file-exists-p (file-name-concat home "new")))
-       (should (equal "ORIG\n" (with-temp-buffer
-                                 (insert-file-contents (file-name-concat home "rc"))
-                                 (buffer-string))))
-       (should (file-exists-p (file-name-concat ws "plain-new")))))))
+)
 
 (defconst test-niwa-pin--swapper
   "import ctypes, os, struct, sys
@@ -529,32 +475,6 @@ sys.stdin.readline()
        (should (equal "INJECTED\n" (with-temp-buffer
                                      (insert-file-contents (file-name-concat ws "a/plain-up-0"))
                                      (buffer-string))))))))
-
-(niwa-deftest niwa-pin-confined-search ()
-  ,test
-  (test)
-  :doc "confined Grep through a directory swapped for a protected link finds no decoy"
-  (let* ((niwa-sandbox--probe-cache nil)
-         (availability (niwa-sandbox-probe)))
-    (unless (plist-get availability :available)
-      (ert-skip (plist-get availability :reason)))
-    (unless (executable-find "rg") (ert-skip "rg is unavailable"))
-    (test-niwa-pin--call-with-trees
-     (lambda (trees)
-       (let* ((ws (plist-get trees :ws))
-              (session (plist-get trees :session))
-              (args (list :pattern "PLAIN|DECOY" :path (file-name-concat ws "a")
-                          :output_mode "content")))
-         ;; Negative control: the unswapped directory is searched.
-         (should (string-match-p "PLAIN" (plist-get (test-niwa-pin--run session "Grep" args)
-                                                    :result)))
-         (should-not (string-match-p
-                      "DECOY"
-                      (plist-get (test-niwa-pin--run
-                                  session "Grep" args
-                                  (test-niwa-pin--swap (file-name-concat ws "a")
-                                                          (plist-get trees :ssh)))
-                                 :result))))))))
 
 (niwa-deftest niwa-pin-insert-file-contents ()
   ,test

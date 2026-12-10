@@ -135,7 +135,6 @@
                (:constructor niwa-execution-process--child-create))
   "Private state for one operating-system child."
   coding
-  confined-p
   direct-async-p
   diagnostic-scope
   error
@@ -382,35 +381,6 @@ Incomplete identity, an unreachable target, or an unexpected exit is
         (push pid (gethash parent children))))
     (cons attributes children)))
 
-(defun niwa-execution-process--signal-confined-group (child signal)
-  "Send SIGNAL to CHILD's foreground process group inside Bubblewrap."
-  (pcase-let* ((default-directory "/")
-               (outer-group-id (niwa-execution-process--child-group-id child))
-               (`(,attributes . ,children)
-                (niwa-execution-process--process-table))
-               (pending (list outer-group-id))
-               (group-id nil))
-    (while (and pending (not group-id))
-      (let ((pid (pop pending)))
-        (dolist (child-pid (gethash pid children))
-          (push child-pid pending)
-          (let ((attrs (gethash child-pid attributes)))
-            (unless (equal "bwrap" (alist-get 'comm attrs))
-              (let ((candidate
-                     (let ((foreground (alist-get 'tpgid attrs)))
-                       (if (and (integerp foreground)
-                                (> foreground 0)
-                                (not (eql foreground outer-group-id)))
-                           foreground
-                         (alist-get 'pgrp attrs)))))
-                (when (and (integerp candidate) (> candidate 0)
-                           (not (eql candidate outer-group-id)))
-                  (setq group-id candidate))))))))
-    (when group-id
-      (condition-case nil
-          (progn (signal-process (- group-id) signal) t)
-        (error nil)))))
-
 (defun niwa-execution-process--start-identity (pid attributes)
   "Return a stable start identity for local PID with process ATTRIBUTES.
 Linux derives the `start' attribute from the current uptime, so it differs
@@ -461,13 +431,9 @@ stay roots because a stopped shell's escaped children are reparented away."
   (let* ((process (niwa-execution-process--child-process child))
          (group-id (niwa-execution-process--child-group-id child))
          (workdir (niwa-execution-process--child-workdir child))
-         (remote (and workdir (file-remote-p workdir)))
-         (confined-p (niwa-execution-process--child-confined-p child)))
+         (remote (and workdir (file-remote-p workdir))))
     (condition-case err
         (cond
-         ((and (not remote) confined-p (eq signal 'INT)
-               (niwa-execution-process--signal-confined-group
-                child signal)))
          ((and (not remote) (eq system-type 'windows-nt)
                (process-live-p process))
           (kill-process process t))
@@ -1024,7 +990,7 @@ one is noticed.  Checks share periodic host wakeups with housekeeping.
 The former 0.1 s timer repainted a whole pgtk frame ten times a second.")
 
 (cl-defun niwa-execution-process-start
-    (child &key name command target coding timeout confined separate-stderr)
+    (child &key name command target coding timeout separate-stderr)
   "Launch COMMAND in CHILD and return CHILD, or nil on failure.
 SEPARATE-STDERR retains stderr in the shared bounded spool without stdout
 filtering or notifications.  Local and direct-async launches use a native
@@ -1049,9 +1015,7 @@ a target-side wrapper appends stderr to a temporary file instead, which
                   direct-async))
          (process-environment
           (niwa-execution-process--process-environment remote)))
-    (setf (niwa-execution-process--child-confined-p child)
-          (and confined t)
-          (niwa-execution-process--child-coding child) coding)
+    (setf (niwa-execution-process--child-coding child) coding)
     (condition-case err
         (progn
           (with-temp-buffer
@@ -1060,7 +1024,6 @@ a target-side wrapper appends stderr to a temporary file instead, which
               (let ((path (make-nearby-temp-file "niwa-stderr-")))
                 (setf (niwa-execution-process--child-stderr-remote-path child)
                       path)
-                ;; Outside any confinement wrapper, which inherits fd 2.
                 (setq command
                       (append (list "bash" "-c"
                                     niwa-execution-process--stderr-redirect-script

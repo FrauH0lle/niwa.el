@@ -178,32 +178,6 @@
                            (overlay-get note 'niwa-note-settings)))
             (should-not (overlay-get note 'niwa-note-session-id)))
         (put 'beta :reasoning-effort old-effort))))
-  :doc "unsent permission choice never changes the global default"
-  (niwa-note-settings-test--with-source
-    (let ((permission (default-toplevel-value 'niwa-permission-mode))
-          (note (niwa-note-create "Explain")))
-      (niwa-note-settings note)
-      (cl-letf (((symbol-function 'completing-read)
-                 (lambda (&rest _) "full-auto")))
-        (call-interactively (lookup-key transient--transient-map (kbd "k"))))
-      (should (eq 'full-auto
-                  (plist-get (overlay-get note 'niwa-note-settings) :permission-mode)))
-      (should (eq permission (default-toplevel-value 'niwa-permission-mode)))
-      (should-not (overlay-get note 'niwa-note-session-id))))
-  :doc "linked permission choice updates only its live owning session"
-  (niwa-note-settings-test--with-source
-    (let* ((note (niwa-note-create "Explain"))
-           (data (niwa--chat-buffer nil t workspace root))
-           (session (buffer-local-value 'niwa--session data))
-           (permission (default-toplevel-value 'niwa-permission-mode)))
-      (niwa-note-mark-sent (list note) (niwa-session-session-id session))
-      (niwa-note-settings note)
-      (cl-letf (((symbol-function 'completing-read)
-                 (lambda (&rest _) "full-auto")))
-        (call-interactively (lookup-key transient--transient-map (kbd "k"))))
-      (should (eq 'full-auto (niwa-session-permission-mode session)))
-      (should (eq permission (default-toplevel-value 'niwa-permission-mode)))
-      (should-not (overlay-get note 'niwa-note-settings))))
   :doc "linked preset choice belongs to its session, not the note or another chat"
   (niwa-note-settings-test--with-source
     (let* ((niwa-preset--registry (copy-tree niwa-preset--registry))
@@ -248,12 +222,8 @@
            (session (buffer-local-value 'niwa--session data)))
       (overlay-put note 'niwa-note-session-id (niwa-session-session-id session))
       (with-current-buffer data (setq buffer-read-only t))
-      (niwa-note-settings note)
-      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "full-auto")))
-        (should-error
-         (call-interactively (lookup-key transient--transient-map (kbd "k")))
-         :type 'user-error))
-      (should (eq 'ask (niwa-session-permission-mode session))))))
+      (should-error (niwa-note-settings-apply '(:effort high) data)
+                    :type 'user-error))))
 
 (provide 'test-niwa-note-settings)
 ;;; test-niwa-note-settings.el ends here

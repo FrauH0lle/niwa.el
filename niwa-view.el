@@ -73,10 +73,6 @@
                   "niwa-implementation-policy" (&optional session buffer))
 (autoload 'niwa-implementation-policy-current "niwa-implementation-policy")
 
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-abort-all
-                  "niwa-permission-queue" (&optional session))
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-approval-abort
                   "niwa-plan-mode" (&optional session outcome))
@@ -143,10 +139,6 @@
 ;; `niwa-view-composer'
 (declare-function niwa-view--assert-live-tip
                   "niwa-view-composer" (&optional allow-armed-fork))
-(declare-function niwa-view--effective-permission-mode
-                  "niwa-view-composer" ())
-(declare-function niwa-view--permission-mode-display
-                  "niwa-view-composer" (mode))
 (declare-function niwa-view--plan-mode-p "niwa-view-composer" ())
 
 (declare-function niwa-view-abort "niwa-view-composer" ())
@@ -503,21 +495,6 @@ rule inside a turn stays lighter than the rule that closes it."
 (defface niwa-view-input-prompt
   '((t :inherit niwa-view-dim :weight bold))
   "Face for the read-only `> ' prompt in the input zone."
-  :group 'niwa)
-
-(defface niwa-view-permission-mode-ask
-  '((t :inherit font-lock-keyword-face :weight bold))
-  "Face for the ask permission mode prompt label."
-  :group 'niwa)
-
-(defface niwa-view-permission-mode-edits
-  '((t :inherit success :weight bold))
-  "Face for the edits permission mode prompt label."
-  :group 'niwa)
-
-(defface niwa-view-permission-mode-full-auto
-  '((t :inherit error :weight bold))
-  "Face for the full-auto permission mode prompt label."
   :group 'niwa)
 
 (defface niwa-view-plan-mode
@@ -1050,8 +1027,6 @@ Unlink and kill the associated data buffer if it still owns this view."
         (niwa-view--abort-data-buffer-for-kill db)
         (niwa-view-agent-cleanup-parent view-buffer)
         (when (with-current-buffer db
-                (when (fboundp 'niwa-permission-queue-abort-all)
-                  (niwa-permission-queue-abort-all niwa--session))
                 (when (fboundp 'niwa-plan-approval-abort)
                   (niwa-plan-approval-abort niwa--session))
                 (when (eq niwa--view-buffer view-buffer)
@@ -1069,8 +1044,6 @@ Kills the associated view buffer."
     (niwa-execution-teardown-session niwa--session))
   (when niwa--session
     (niwa-agent-control-teardown-session niwa--session))
-  (when (fboundp 'niwa-permission-queue-abort-all)
-    (niwa-permission-queue-abort-all niwa--session))
   (when (fboundp 'niwa-plan-approval-abort)
     (niwa-plan-approval-abort niwa--session))
   ;; Settlement during this hook can schedule collection after its kill hook ran.
@@ -1550,8 +1523,6 @@ when one of them changes."
                                (niwa-execution-target-native-root target))
                           (and workspace (niwa-workspace-root workspace))
                           (buffer-local-value 'default-directory data-buffer)))
-           (permission-mode (niwa-view--effective-permission-mode))
-           (plan-mode (and session (niwa-session-plan-mode session)))
            (state (niwa-request-state-label data-buffer))
            (request (buffer-local-value 'niwa--current-request data-buffer))
            (model-policy (and request (niwa-request-model-policy request)))
@@ -1579,7 +1550,7 @@ when one of them changes."
            (cache-key
             (vector data-buffer name kind project directory
                     (and target (niwa-execution-target-identity target))
-                    pending-publication lease-state permission-mode plan-mode
+                    pending-publication lease-state
                     state model (and goal t) goal-status goal-turns
                     preset-name compaction tool-count width
                     (display-graphic-p) (selected-window))))
@@ -1592,11 +1563,6 @@ when one of them changes."
                (target-label
                 (and target (niwa-execution-target-label target)))
                (root (niwa-view--status-strip-abbreviated directory))
-               (permission-label
-                (car (niwa-view--permission-mode-display permission-mode)))
-               (mode (if plan-mode
-                         (format "Plan/%s" permission-label)
-                       permission-label))
                (model (if model (gptel--model-name model) "model none"))
                (tools (format "%d tool%s"
                               tool-count
@@ -1628,8 +1594,6 @@ when one of them changes."
                                'face 'niwa-view-header-link
                                'mouse-face 'highlight 'local-map map
                                'help-echo "Toggle automatic compaction for this open session"))))
-                        (niwa-view--status-strip-button
-                         mode 'mode "Open mode cockpit")
                         (propertize
                          state 'face (if (string= state "running")
                                          'success

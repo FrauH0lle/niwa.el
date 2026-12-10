@@ -122,10 +122,6 @@
 (defvar niwa-view--pending-guest-attribution)
 (defvar niwa-view--turn-guest-attribution)
 
-;; `niwa-permission-persistence'
-(declare-function niwa-permission-validate-persistent-stores
-                  "niwa-permission-persistence" (workspace))
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-approval-abort "niwa-plan-mode"
 		  (&optional session outcome))
@@ -145,11 +141,6 @@
 ;; `niwa-reminders'
 (defvar niwa-reminders-reconciliation-body)
 
-
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-mode-effective
-                  "niwa-sandbox" (&optional session permission-mode))
-(autoload 'niwa-sandbox-mode-effective "niwa-sandbox")
 
 ;; `niwa-session-naming'
 (declare-function niwa-session-naming-consider "niwa-session-naming" (session prompt))
@@ -447,7 +438,7 @@ sessions keep their existing startup behavior and return nil."
     (when (and target
                (niwa-execution-target-remote-p target))
       (niwa-execution-target-probe
-       target refresh (niwa-sandbox-mode-effective session)))))
+       target refresh))))
 
 ;;;###autoload
 (defun niwa-retry-target-readiness ()
@@ -657,8 +648,6 @@ M-x niwa-retry-plan-implementation resumes it")))
                 (or (niwa-session-working-directory niwa--session)
                     (niwa-workspace-root workspace)))
     (niwa--probe-session-target niwa--session)
-    (require 'niwa-permission-persistence)
-    (niwa-permission-validate-persistent-stores workspace)
     ;; Make workspace-additional-roots buffer-local for session-specific
     ;; access grants.  Restore path may have already set this from the
     ;; sidecar's `:additional-roots'; don't clobber.
@@ -1067,12 +1056,9 @@ BUF defaults to the current buffer if not specified."
               (when (bound-and-true-p niwa--current-request)
 		(niwa--queue-reconciliation-reminder niwa--session)
 		(niwa-request-cancel niwa--current-request))
-              ;; flush any queued permission entries with 'aborted
               ;; so callbacks fire and the FSMs they belong to can unwind.
               ;; Run after the canceller drain so canceller-driven entries
               ;; have a chance to settle first.
-              (when (fboundp 'niwa-permission-queue-abort-all)
-		(niwa-permission-queue-abort-all))
               (when (and niwa--session
                          (niwa-session-pending-plan-approval niwa--session))
                 (niwa-plan-approval-abort))

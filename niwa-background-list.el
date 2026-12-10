@@ -52,10 +52,6 @@
 (defvar niwa-execution-event-functions)
 (defvar niwa-execution-state-change-hook)
 
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-status-text "niwa-sandbox" (facts))
-(autoload 'niwa-sandbox-status-text "niwa-sandbox")
-
 ;; `niwa-schedule'
 (declare-function niwa-schedule-cancel "niwa-schedule" (session buffer id))
 (declare-function niwa-schedule-format-time "niwa-schedule" (seconds))
@@ -198,8 +194,7 @@
                      (when-let* ((expires (and monitor-p (plist-get item :expires-at))))
                        (format "until %s" (format-time-string "%H:%M" expires)))
                      (if (plist-get item :tty) "PTY" "pipe")
-                     (format "%d bytes" (or (plist-get item :output-bytes) 0))
-                     (format "sandbox %s" (or (plist-get item :sandbox-state) 'pending))))
+                     (format "%d bytes" (or (plist-get item :output-bytes) 0))))
          " · ")))))))
 
 (defun niwa-background-list--header (items context)
@@ -241,8 +236,7 @@
 (defun niwa-background-list--execution-details (item)
   "Return the information report for execution ITEM."
   (let ((tail (or (plist-get item :output-tail) ""))
-        (monitor-p (eq (plist-get item :kind) 'monitor))
-        (sandbox (plist-get item :sandbox-facts)))
+        (monitor-p (eq (plist-get item :kind) 'monitor)))
     (list :title "Execution" :subtitle (plist-get item :execution-id)
           :identity (plist-get item :id)
           :sections
@@ -269,12 +263,11 @@
                            (list
                             (list "Elapsed" (niwa--duration-label
                                              (or (plist-get item :wall-time-seconds) 0))))))))
-           (list :id 'output :title "Output & sandbox"
+           (list :id 'output :title "Output"
                  :body (concat
                         (niwa-report-fields
                          (list "Output" (format "%d bytes, %d lines" (or (plist-get item :output-bytes) 0) (or (plist-get item :output-lines) 0)))
-                         (list "Artifact" (or (plist-get item :artifact-path) "none")))
-                        (if sandbox (niwa-sandbox-status-text sandbox) "sandbox: pending")))
+                         (list "Artifact" (or (plist-get item :artifact-path) "none")))))
            (list :id 'tail :title "Live output tail"
                  :body (if (string-empty-p tail) "(no output yet)" tail))))))
 

@@ -43,7 +43,7 @@
                           "Ship" :token-budget 50
                           :implementation-policy
                           '(:model-provider "Unavailable:implementer"
-                            :reasoning-effort high :permission-mode edits)))))))
+                            :reasoning-effort high)))))))
       (should (eq previous (niwa-session-goal session)))))
 
   :doc "preserves newer public Goal controls when the older constructor save fails"
@@ -52,7 +52,7 @@
       (let* ((previous (niwa-goal--create :id "previous" :status 'complete))
              (session (niwa-session--create :name "main" :goal previous))
              (policy '(:model-provider "Unavailable:implementer"
-                       :reasoning-effort high :permission-mode edits))
+                       :reasoning-effort high))
              (saves 0)
              provisional newer)
         (with-temp-buffer
@@ -119,7 +119,7 @@
       (let* ((previous (niwa-goal--create :id "previous" :status 'complete))
              (session (niwa-session--create :name "main" :goal previous))
              (policy '(:model-provider "Unavailable:implementer"
-                       :reasoning-effort high :permission-mode edits))
+                       :reasoning-effort high))
              (saves 0)
              provisional original-state)
         (with-temp-buffer
@@ -221,7 +221,7 @@
   (with-temp-buffer
     (let ((session (niwa-session--create :name "main"))
           (policy (list :model-provider "Unavailable:implementer"
-                        :reasoning-effort nil :permission-mode 'edits))
+                        :reasoning-effort nil))
           (global-budget (default-value 'niwa-goal-token-budget)))
       (setq-local niwa--session session niwa-goal-token-budget 90)
       (cl-letf (((symbol-function 'niwa-session-artifacts-save) #'ignore))
@@ -230,10 +230,9 @@
           (should-not (niwa-goal-token-budget goal))
           (should (equal policy (niwa-goal-implementation-policy goal)))
           (should-not (eq policy (niwa-goal-implementation-policy goal)))
-          (plist-put policy :permission-mode 'ask)
-          (should (eq 'edits
-                      (plist-get (niwa-goal-implementation-policy goal)
-                                 :permission-mode))))
+          (plist-put policy :reasoning-effort 'high)
+          (should-not (plist-get (niwa-goal-implementation-policy goal)
+                                 :reasoning-effort)))
         (should (= 50 (niwa-goal-token-budget
                        (niwa-goal-create "Bounded" :token-budget 50))))
         (let ((ordinary (niwa-goal-create "Ordinary")))
@@ -354,7 +353,7 @@
   :doc "preserves the reserved policy and edited budget across recovery"
   (with-temp-buffer
     (let* ((policy '(:model-provider "Unavailable:implementer"
-                     :reasoning-effort high :permission-mode edits))
+                     :reasoning-effort high))
            (goal (niwa-goal--create
                   :id "reserved" :status 'paused :reason "session resumed"
                   :implementation-policy policy :token-budget 150
@@ -367,7 +366,7 @@
                     (niwa-goal-ensure
                      "Objective" session "local/plans/accepted.md" "reserved"
                      :implementation-policy
-                     '(:permission-mode edits :reasoning-effort high
+                     '(:reasoning-effort high
                        :model-provider "Unavailable:implementer")
                      :token-budget 50))))
       (should (eq 'active (niwa-goal-status goal)))
@@ -380,7 +379,7 @@
   :doc "rejects each reserved policy conflict before reactivation or save"
   (with-temp-buffer
     (let* ((policy '(:model-provider "Unavailable:implementer"
-                     :reasoning-effort high :permission-mode edits))
+                     :reasoning-effort high))
            (goal (niwa-goal--create
                   :id "reserved" :status 'paused :reason "session resumed"
                   :implementation-policy policy :token-budget 150
@@ -390,8 +389,7 @@
       (cl-letf (((symbol-function 'niwa-session-artifacts-save)
                  (lambda (&rest _) (ert-fail "Saved conflicting Goal"))))
         (dolist (change '((:model-provider "Unavailable:other")
-                          (:reasoning-effort nil)
-                          (:permission-mode ask)))
+                          (:reasoning-effort nil)))
           (let ((conflict (copy-tree policy)))
             (plist-put conflict (car change) (cadr change))
             (should-error
@@ -410,7 +408,7 @@
   (with-temp-buffer
     (let* ((session (niwa-session--create :name "target"))
            (policy '(:model-provider "Unavailable:implementer"
-                     :reasoning-effort nil :permission-mode ask)))
+                     :reasoning-effort nil)))
       (setq-local niwa--session session niwa-goal-token-budget 90)
       (cl-letf (((symbol-function 'niwa-session-artifacts-save) #'ignore))
         (let ((goal (niwa-goal-ensure
@@ -616,10 +614,10 @@
             (should (eq 'niwa-pending-inputs--run-event-wake (nth 2 scheduled)))
             (should-not dispatched)
             (niwa-session--set-messages session nil)
-            (setf (niwa-session-permission-queue session) '(pending))
+            (setf (niwa-session-pending-plan-approval session) '(:plan "Draft"))
             (should (eq 'interaction
                         (niwa-goal-continue-if-idle session buffer)))
-            (setf (niwa-session-permission-queue session) nil
+            (setf (niwa-session-pending-plan-approval session) nil
                   (niwa-goal-tokens-used goal) 10)
             (should (eq 'budget
                         (niwa-goal-continue-if-idle session buffer)))))
@@ -963,7 +961,7 @@
   (:doc "keeps policy through lifecycle controls and drops it on clear or ordinary replacement")
   (with-temp-buffer
     (let* ((policy '(:model-provider "Unavailable:implementer"
-                     :reasoning-effort high :permission-mode edits))
+                     :reasoning-effort high))
            (session (niwa-session--create :name "main"))
            saved-policies)
       (setq-local niwa--session session niwa-goal-token-budget 90)

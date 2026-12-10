@@ -627,12 +627,6 @@ Returns nil (verbatim) when no data buffer is attached, so
               ((buffer-live-p data-buffer)))
     (buffer-local-value 'major-mode data-buffer)))
 
-(defun niwa-view--queue-origin-fingerprint (queue)
-  "Return the ORIGIN values in QUEUE for render cache invalidation."
-  (mapcar (lambda (entry)
-            (plist-get entry :origin))
-          queue))
-
 (defun niwa-view--session-render-state-fingerprint (session)
   "Return state from SESSION that can affect cached tool renderings.
 
@@ -644,10 +638,7 @@ would defeat the cache exactly when it matters.  New live-state
 dependencies must either ride a text patch or clear
 `niwa-view--tool-rendering-cache' at the mutation point."
   (when session
-    (list :permission-origins
-          (niwa-view--queue-origin-fingerprint
-           (niwa-session-permission-queue session))
-          :plan-pending
+    (list           :plan-pending
           (and (niwa-session-pending-plan-approval session) t))))
 
 (defun niwa-view--stamp-agent-handle (start end rendering)

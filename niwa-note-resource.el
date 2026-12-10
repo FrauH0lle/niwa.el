@@ -11,7 +11,6 @@
 (require 'subr-x)
 (require 'niwa-notes)
 (require 'niwa-persistence)
-(require 'niwa-permissions)
 
 (defvar niwa-note-resource--source-buffers nil
   "Operation-owned temporary source buffers, keyed by file name.")
@@ -66,20 +65,12 @@
       (file-error nil))))
 
 (defun niwa-note-resource--document (entry session)
-  "Return ENTRY's text and current code for SESSION, respecting Read authority."
+  "Return ENTRY's text and current code for SESSION."
   (let* ((workspace (niwa-session-workspace session))
          (file (plist-get entry :file))
-         (permission (and file (niwa-permission--invocation-context
-                      :tool-name "Read" :session session :workspace workspace
-                      :request niwa--current-request
-                      :invocation niwa--agent-invocation
-                      :buffer (current-buffer) :path file
-                      :workspace-root (niwa-workspace-root workspace))))
          (observation
           (cond
            ((not file) (list :code "Code unavailable: no source file."))
-           ((not (eq 'allow (niwa-check-permission "Read" :normalized-context permission)))
-            (list :code "Code unavailable: Read permission denied."))
            (t (or (niwa-note-resource--code entry)
                   (list :code "Code unavailable: source or anchor missing."))))))
     (when (plist-get observation :line)

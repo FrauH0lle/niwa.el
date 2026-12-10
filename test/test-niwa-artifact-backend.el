@@ -59,8 +59,7 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
   `(let* ((directory (make-temp-file "niwa-artifact-backend-" t))
           (workspace (niwa-workspace--create :root directory))
           (session (niwa-session--create :save-path directory
-                                            :workspace workspace :working-directory directory
-                                            :permission-mode 'full-auto ))
+                                            :workspace workspace :working-directory directory ))
           (buffer (generate-new-buffer " *artifact-backend-test*"))
           (niwa-artifact-backend--registry (make-hash-table :test #'equal))
           (niwa-shared-editing--runtimes (make-hash-table :test #'equal))

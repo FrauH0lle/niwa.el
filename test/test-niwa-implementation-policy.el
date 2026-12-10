@@ -44,21 +44,19 @@
   (should-not (niwa-implementation-policy-validate nil))
   (dolist (label '("Unavailable:model" "Claude Subscription:model"
                    "Local:namespace:model"))
-    (let ((policy (list :model-provider label :reasoning-effort nil
-                        :permission-mode 'edits)))
-      (should (eq policy (niwa-implementation-policy-validate policy)))))
+    (let ((policy (list :model-provider label :reasoning-effort nil)))
+      (should (equal policy (niwa-implementation-policy-validate policy)))))
 
   :doc "rejects malformed, duplicate, missing and unknown fields"
   (dolist (policy
            '(t (:model-provider "A:b")
-             (:model-provider "A:b" :permission-mode edits :permission-mode ask)
+             (:model-provider "A:b" :reasoning-effort low :reasoning-effort high)
              (:model-provider "A:b" :reasoning-effort nil :unknown edits)
-             (:model-provider " " :reasoning-effort nil :permission-mode edits)
-             (:model-provider "A: " :reasoning-effort nil :permission-mode edits)
-             (:model-provider " :b" :reasoning-effort nil :permission-mode edits)
-             (:model-provider "A:b" :reasoning-effort "high" :permission-mode edits)
-             (:model-provider "A:b" :reasoning-effort :high :permission-mode edits)
-             (:model-provider "A:b" :reasoning-effort high :permission-mode plan)))
+             (:model-provider " " :reasoning-effort nil)
+             (:model-provider "A: " :reasoning-effort nil)
+             (:model-provider " :b" :reasoning-effort nil)
+             (:model-provider "A:b" :reasoning-effort "high")
+             (:model-provider "A:b" :reasoning-effort :high)))
     (should-error (niwa-implementation-policy-validate policy))))
 
 (niwa-deftest niwa-implementation-policy-from-selection ()
@@ -66,9 +64,9 @@
   (test)
   :doc "projects accepted choices without context, skills or Goal budget"
   (should
-   (equal '(:model-provider "A:b" :reasoning-effort nil :permission-mode edits)
+   (equal '(:model-provider "A:b" :reasoning-effort nil)
           (niwa-implementation-policy-from-selection
-           '(:location here :context current :execution goal :mode edits
+           '(:location here :context current :execution goal
              :model-provider "A:b" :goal-token-budget 123 :skills (skill))))))
 
 (niwa-deftest niwa-implementation-policy-model ()
@@ -81,7 +79,7 @@
         (let ((model
                (niwa-implementation-policy-model
                 (list :model-provider "Implementation:scope-implementation"
-                      :reasoning-effort effort :permission-mode 'edits))))
+                      :reasoning-effort effort))))
           (should (eq 'scope-implementation (plist-get model :model)))
           (should (eq (gptel-get-backend "Implementation")
                       (plist-get model :backend)))
@@ -92,18 +90,16 @@
   (niwa-implementation-test--with-models
     (let ((niwa-model-fallback-provider "Baseline:scope-baseline"))
       (dolist (policy
-               '((:model-provider "Missing:model" :reasoning-effort nil
-                  :permission-mode edits)
+               '((:model-provider "Missing:model" :reasoning-effort nil)
                  (:model-provider "Implementation:scope-implementation"
-                  :reasoning-effort impossible :permission-mode edits)))
+                  :reasoning-effort impossible)))
         (should-error (niwa-implementation-policy-model policy))))))
 
 (niwa-deftest niwa-implementation-policy-current ()
   ,test
   (test)
   :doc "projects only active root Goals and honors captured request ownership"
-  (let* ((policy '(:model-provider "A:b" :reasoning-effort low
-                  :permission-mode edits))
+  (let* ((policy '(:model-provider "A:b" :reasoning-effort low))
          (goal (niwa-goal--create :status 'active :implementation-policy policy))
          (session (niwa-session--create :goal goal)))
     (with-temp-buffer
@@ -136,7 +132,7 @@
     (with-temp-buffer
       (let ((session (niwa-session--create
                       :model-provider "Baseline:scope-baseline"
-                      :reasoning-effort 'high :permission-mode 'ask)))
+                      :reasoning-effort 'high)))
         (setq-local niwa--session session
                     gptel-backend (gptel-get-backend "Baseline")
                     gptel-model 'scope-baseline
@@ -144,7 +140,7 @@
                     niwa-model-workloads nil
                     niwa--pending-implementation-policy
                     '(:model-provider "Implementation:scope-implementation"
-                      :reasoning-effort low :permission-mode edits))
+                      :reasoning-effort low))
         (let* ((gptel-use-tools nil)
                (fsm (gptel-request
                      "Implement" :system nil :dry-run t
@@ -155,7 +151,6 @@
           (should (eq 'low (plist-get info :reasoning-effort)))
           (should (eq niwa--pending-implementation-policy
                       (plist-get info :niwa-pending-implementation-policy)))
-          (should (plist-member info :niwa-pending-permission-mode))
           (let ((original niwa--pending-implementation-policy)
                 (replacement (copy-tree niwa--pending-implementation-policy)))
             (setq-local niwa--pending-implementation-policy replacement)
@@ -167,7 +162,6 @@
         (should (eq 'scope-baseline gptel-model))
         (should (eq 'high gptel-reasoning-effort))
         (should (equal "Baseline:scope-baseline" (niwa-session-model-provider session)))
-        (should (eq 'ask (niwa-session-permission-mode session)))
         (should (eq 'high (niwa-session-reasoning-effort session))))))
 
   :doc "Goal turns use stored choices and inactive chat uses the latest baseline"
@@ -177,7 +171,7 @@
                     :status 'active
                     :implementation-policy
                     '(:model-provider "Implementation:scope-implementation"
-                      :reasoning-effort nil :permission-mode edits)))
+                      :reasoning-effort nil)))
              (session (niwa-session--create :goal goal)))
         (niwa-session-set-root-buffer session (current-buffer))
         (setq-local niwa--session session
@@ -200,14 +194,14 @@
   :doc "owning skill fields keep model precedence without changing accepted choices"
   (niwa-implementation-test--with-models
     (with-temp-buffer
-      (setq-local niwa--session (niwa-session--create :permission-mode 'ask)
+      (setq-local niwa--session (niwa-session--create)
                   gptel-backend (gptel-get-backend "Baseline")
                   gptel-model 'scope-baseline
                   gptel-reasoning-effort 'low
                   niwa-model-workloads nil
                   niwa--pending-implementation-policy
                   '(:model-provider "Implementation:scope-implementation"
-                    :reasoning-effort nil :permission-mode edits)
+                    :reasoning-effort nil)
                   niwa-skills--pending-request-context
                   (list :model (niwa-model-resolve-provider "Baseline:scope-baseline")
                         :effort 'high))
@@ -217,7 +211,6 @@
       (should-not (plist-get niwa--pending-implementation-policy :reasoning-effort))
       (should (equal "Implementation:scope-implementation"
                      (plist-get niwa--pending-implementation-policy :model-provider)))
-      (should (eq 'edits (niwa-permission-mode-effective niwa--session)))
       (should (eq 'low gptel-reasoning-effort)))))
 
 (niwa-deftest niwa-view--status-strip/implementation-model
@@ -225,10 +218,10 @@
   (let* ((data (generate-new-buffer " *implementation-status-data*"))
          (view (generate-new-buffer " *implementation-status-view*"))
          (policy '(:model-provider "Implementation:scope-implementation"
-                   :reasoning-effort nil :permission-mode edits))
+                   :reasoning-effort nil))
          (goal (niwa-goal--create :status 'active :turns-run 0
                                      :implementation-policy policy))
-         (session (niwa-session--create :name "scope" :permission-mode 'ask
+         (session (niwa-session--create :name "scope"
                                           :goal goal)))
     (unwind-protect
         (progn
@@ -247,8 +240,7 @@
                 (setq-local niwa--current-request
                             (niwa-request--create
                              :session session :implementation-policy policy
-                             :model-policy '(:model scope-implementation)
-                             :permission-mode-override 'edits)))
+                             :model-policy '(:model scope-implementation))))
               (should (string-search "scope-implementation" (niwa-view--status-strip)))
               (with-current-buffer data (setq-local niwa--current-request nil))
               (should (string-search "scope-baseline" (niwa-view--status-strip)))
@@ -258,10 +250,10 @@
       (when (buffer-live-p data) (kill-buffer data)))))
 
 (niwa-deftest niwa-system--effective-prompt-report/implementation-policy
-  (:doc "reports actual implementation model, effort and mode without changing defaults")
+  (:doc "reports actual implementation model and effort without changing defaults")
   (niwa-implementation-test--with-models
     (with-temp-buffer
-      (let ((session (niwa-session--create :permission-mode 'ask
+      (let ((session (niwa-session--create
                                              :reasoning-effort 'high)))
         (setq-local niwa--session session
                     gptel-backend (gptel-get-backend "Baseline")
@@ -272,17 +264,16 @@
                     niwa-model-workloads nil
                     niwa--pending-implementation-policy
                     '(:model-provider "Implementation:scope-implementation"
-                      :reasoning-effort nil :permission-mode edits))
+                      :reasoning-effort nil))
         (let* ((report (niwa-system--effective-prompt-report (current-buffer)))
                (context (plist-get (car (plist-get report :sections)) :body)))
           (should (string-search "Backend: Implementation" context))
           (should (string-search "Model: scope-implementation" context))
-          (should (string-search "Reasoning effort: default" context))
-          (should (string-search "Permission mode: edits" context)))
+          (should (string-search "Reasoning effort: default" context)))
         (should (eq 'scope-baseline gptel-model))
         (should (eq 'high gptel-reasoning-effort))
         (should (eq 'high (niwa-session-reasoning-effort session)))
-        (should (eq 'ask (niwa-session-permission-mode session)))))))
+        ))))
 
 (provide 'test-niwa-implementation-policy)
 ;;; test-niwa-implementation-policy.el ends here

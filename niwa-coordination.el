@@ -67,29 +67,6 @@
 ;; `niwa-pending-inputs'
 (defvar niwa-view--turn-guest-attribution)
 (defvar niwa-view--pending-guest-attribution)
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer request invocation))
-(defconst niwa-coordination--mode-rank '(ask edits full-auto)
-  "Permission modes, narrowest first.")
-
-;; `niwa-cockpit'
-(declare-function niwa-cockpit-workspace-context "niwa-cockpit"
-                  (workspace &optional origin-buffer))
-(autoload 'niwa-cockpit-workspace-context "niwa-cockpit")
-;; `niwa-collaboration'
-(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration"
-                  (data-buffer))
-;; `niwa-transcript'
-(declare-function niwa-transcript-audit-buffer-spans "niwa-transcript" (kind))
-;; `niwa-workspace-permissions'
-(declare-function niwa-workspace-permissions-open "niwa-workspace-permissions"
-                  (&optional context))
-(autoload 'niwa-workspace-permissions-open "niwa-workspace-permissions")
-(declare-function niwa-workspace-permissions-pending-count
-                  "niwa-workspace-permissions" (workspace))
-(autoload 'niwa-workspace-permissions-pending-count "niwa-workspace-permissions")
-
 (defun niwa-coordination--file (workspace)
   "Return WORKSPACE's coordination record file."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "coordination.eld"))
@@ -241,40 +218,6 @@ mail that woke them says otherwise.  A roster is never consulted."
                      (buffer-local-value 'niwa-view--turn-guest-attribution
                                          buffer))))))
 
-(defun niwa-coordination-turn-capped-p (session)
-  "Return non-nil when SESSION's running turn is a delegation root's capped one.
-Only the workspace chat and its tasks are reserved; an ordinary session's turns
-are never capped here."
-  (and (niwa-coordination-reserved-p (niwa-session-workspace session)
-                                     (niwa-session-session-id session))
-       (not (eq 'owner (niwa-coordination-turn-kind session)))))
-
-(defvar niwa-turn-settled-functions)
-(declare-function niwa-current-turn "niwa-turn" (session))
-
-(defvar-local niwa-coordination--capped-settled-turn nil
-  "Reserved turn number of the last capped turn that settled in this buffer.")
-
-(defun niwa-coordination--note-settled-turn (_outcome)
-  "Remember the settling turn when it was capped.
-Runs from `niwa-turn-settled-functions' ahead of the hooks that consume the
-turn's attribution."
-  (when-let* ((session (bound-and-true-p niwa--session))
-              ((niwa-coordination-turn-capped-p session)))
-    (setq niwa-coordination--capped-settled-turn
-          (niwa-current-turn session))))
-
-(defun niwa-coordination-goal-continuation-blocked-p (session)
-  "Return non-nil when SESSION's Goal may not continue on its own now.
-The last turn to settle was a collaborator's: its text is in context, so
-only a later turn of the owner's resumes the Goal.  No state outlives that
-next turn."
-  (when-let* ((buffer (niwa-session-root-buffer session))
-              ((buffer-live-p buffer))
-              (turn (buffer-local-value 'niwa-coordination--capped-settled-turn
-                                        buffer)))
-    (<= (or (niwa-session-turn-count session) 0) turn)))
-
 (defun niwa-coordination--origin (session)
   "Return the origin record for a request SESSION makes now."
   (let ((kind (niwa-coordination-turn-kind session))
@@ -295,21 +238,12 @@ next turn."
      (t (list :kind 'owner)))))
 
 (defun niwa-coordination-delegate-denial (session)
-  "Return why SESSION may not delegate, or nil when it may.
-Only the workspace chat and the tasks it delegated to are authorised; an
-ordinary root never is.  The running turn's own provenance decides, never who
-happens to be connected: a full guest's prompt may launch as a collaborator
-\(`niwa-coordination--origin'), a revoked one or a continuation of one may not.
-An unreadable record denies."
+  "Return why SESSION is not a workspace chat or task, or nil."
   (let ((ids (niwa-coordination-reserved-ids (niwa-session-workspace session))))
     (cond
      ((eq ids :unknown) "The workspace coordination record is unreadable")
      ((not (member (niwa-session-session-id session) ids))
-      "Delegate is only for the workspace chat and its tasks")
-     ((eq 'invalid (niwa-coordination-turn-kind session))
-      "This turn was written through a link that no longer holds")
-     ((eq 'continuation (niwa-coordination-turn-kind session))
-      "This turn continues a collaborator's work"))))
+      "Delegate is only for the workspace chat and its tasks"))))
 
 (defun niwa-coordination-share-warning (target)
   "Return the forwarding warning for sharing TARGET, or nil.
@@ -327,27 +261,8 @@ menu.  Ordinary sessions share exactly as before."
     (concat "This is the workspace chat.  Anyone holding its link sees its "
             "earlier discussion and future task reports.  A full link can "
             "also queue prompts and start tasks from the approved menu as a "
-            "collaborator, within a narrowed permission mode and without "
-            "changing policy.  Forwarding a link gives its holder the same "
+            "collaborator. Forwarding a link gives its holder the same "
             "access until you stop or restart sharing.")))
-
-(defun niwa-coordination-cap-turn (data-buffer attribution)
-  "Narrow DATA-BUFFER's next request unless ATTRIBUTION is an owner's.
-A collaborator's prompt, or a wake carrying a collaborator's mail, runs in the
-narrowest mode (`ask') whatever the session's baseline: the existing request
-override, so it never widens anything."
-  (when-let* (((buffer-live-p data-buffer))
-              (session (buffer-local-value 'niwa--session data-buffer))
-              ((niwa-coordination-reserved-p (niwa-session-workspace session)
-                                             (niwa-session-session-id session)))
-              ((not (eq 'owner (niwa-coordination--attribution-kind
-                                data-buffer attribution))))
-              ((> (or (cl-position (niwa-permission-mode-effective session data-buffer)
-                                   niwa-coordination--mode-rank)
-                      0)
-                  0)))
-    (with-current-buffer data-buffer
-      (setq niwa--pending-permission-mode 'ask))))
 
 (defun niwa-coordination-event-attribution (session)
   "Return attribution keys for a wake of SESSION.
@@ -365,13 +280,10 @@ Capped when collaborator mail waits."
                                 (when-let* ((data (buffer-local-value 'niwa--data-buffer buffer)))
                                   (and (buffer-live-p data)
                                        (buffer-local-value 'niwa--session data)))))))
-    (and (niwa-coordination-turn-capped-p session) 'owner)))
-
-(defconst niwa-coordination-capped-tools
-  '("Schedule" "CreateGoal" "Monitor" "Agent" "Bash" "Eval" "WriteStdin")
-  "Tools a capped turn may not use.
-Each can start unattended re-entry: a schedule, a goal, a monitor, a background
-agent, or a yielded execution whose completion wakes the chat as the owner.")
+    (and (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                       (niwa-session-session-id session))
+         (not (eq 'owner (niwa-coordination-turn-kind session)))
+         'owner)))
 
 (defun niwa-coordination-room-owner-only-p (room)
   "Return non-nil when every card in ROOM is the owner link's alone.
@@ -395,29 +307,6 @@ can be shared, so a room started cold asks the record once and never again."
                        t)))
         (plist-put room :chat-room-p chat)
         chat))))
-
-(defun niwa-coordination-goal-denial (session)
-  "Return why SESSION's running turn may not change a Goal, or nil."
-  (when (and (niwa-coordination-reserved-p (niwa-session-workspace session)
-                                           (niwa-session-session-id session))
-             (not (eq 'owner (niwa-coordination-turn-kind session))))
-    "A collaborator's turn cannot change a Goal"))
-
-(defun niwa-coordination--requester-scope (session)
-  "Return SESSION's effective mode now, from its own data buffer.
-This includes the narrower scope of the turn running in that buffer, whichever
-buffer is current when the caller asks."
-  (niwa-permission-mode-effective session (niwa-session-root-buffer session)))
-
-(defun niwa-coordination--within-ceiling-p (requester-mode target-session)
-  "Return non-nil when TARGET-SESSION is no more permissive than REQUESTER-MODE.
-REQUESTER-MODE is the snapshot from `niwa-coordination--requester-scope', taken
-before any task buffer is entered; the target's is its own session mode, never
-a silent full-auto."
-  (<= (or (cl-position (niwa-permission-mode-effective target-session)
-                       niwa-coordination--mode-rank)
-          0)
-      (or (cl-position requester-mode niwa-coordination--mode-rank) 0)))
 
 (defun niwa-coordination--request-id ()
   "Return a new request id."
@@ -506,30 +395,14 @@ it owes no report."
       (user-error "Task %s still has an outstanding request" task-id))
     own))
 
-(defun niwa-coordination-launch-task (workspace name launch-request &optional ceiling)
-  "Start a new root session in WORKSPACE named NAME per LAUNCH-REQUEST.
-Applies the resolved preset, sets `ask' before any dispatch, then the
-resolved provider/effort, and saves the session before anything is sent to
-it.  CEILING, when non-nil, is the narrowest permission mode
-\(`niwa-coordination--mode-rank') the new task may run at; a session-delegated
-launch passes its own effective scope so it cannot escalate.  A
-workspace-authorized launch with no delegating session (for example a
-Workspace Inbox start rule) passes nil and skips that check.  Return
-\(LAUNCH . TASK-ID).  A ceiling breach kills the created buffer and signals
-`user-error' before anything else observes it."
+(defun niwa-coordination-launch-task (workspace name launch-request)
+  "Start a root session in WORKSPACE named NAME per LAUNCH-REQUEST.
+Save its resolved preset, provider and effort before dispatch.  Return the
+resolved launch paired with the task id."
   (let* ((launch (niwa-launch-resolve launch-request))
          (buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace)))
          (task-id (with-current-buffer buffer
                     (niwa-preset-apply (plist-get launch :preset) buffer)
-                    ;; Narrowest mode, set and saved before any dispatch: the
-                    ;; global default or the requester never lifts it.
-                    (niwa-permission-mode-set-raw 'ask)
-                    (when (and ceiling
-                               (not (niwa-coordination--within-ceiling-p ceiling niwa--session)))
-                      (let (kill-buffer-query-functions)
-                        (when-let* ((view niwa--view-buffer)) (kill-buffer view))
-                        (kill-buffer buffer))
-                      (user-error "A delegated task would be more permissive than this session; not started"))
                     (niwa-model-set-session-provider
                      niwa--session
                      (niwa-model-resolve-provider (plist-get launch :provider))
@@ -550,26 +423,14 @@ Workspace Inbox start rule) passes nil and skips that check.  Return
 Without TASK-ID, start a new root with the launch LAUNCH-REQUEST allows
 \(`niwa-launch-resolve'); a rejection signals before anything is created or
 sent.  With TASK-ID, a task SESSION launched earlier, send a follow-up to that
-same session, which keeps its own preset, model and permissions.  The
+same session, which keeps its own preset and model.  The
 assignment reaches the root as mail in its own mailbox.  Return the stored
 request record."
   (let* ((workspace (niwa-session-workspace session))
          (id (niwa-coordination--request-id))
-         (scope (niwa-coordination--requester-scope session))
          (origin (niwa-coordination--origin session)))
     (if task-id
-        (let ((own (progn
-                     (when (eq 'collaborator (plist-get origin :kind))
-                       (user-error "A collaborator can start new tasks, not steer existing ones"))
-                     (niwa-coordination--follow-up-target session task-id))))
-          (unless (niwa-coordination--within-ceiling-p
-                   scope (buffer-local-value 'niwa--session
-                                               (or (niwa-coordination--session-buffer
-                                                    workspace task-id)
-                                                   (user-error "Task %s is unavailable"
-                                                               task-id))))
-            (user-error "Task %s is more permissive than this session; not sent"
-                        task-id))
+        (let ((own (niwa-coordination--follow-up-target session task-id)))
           (when (cl-some #'identity (cl-loop for (_key value) on launch-request
                                              by #'cddr collect value))
             (user-error "A follow-up keeps the task's own setup"))
@@ -577,7 +438,7 @@ request record."
                                       (plist-get own :launch) origin))
       (let* ((result (niwa-coordination-launch-task
                       workspace (format "Task %s" (substring id 2 8))
-                      launch-request scope)))
+                      launch-request)))
         (niwa-coordination--request workspace session id (cdr result) assignment
                                     (car result) origin)))))
 
@@ -785,10 +646,7 @@ Interactively use the current workspace."
 (defun niwa-coordination-show-status (workspace)
   "Show WORKSPACE's chat and delegated requests beside the selected window.
 The buttons open the live roots.  No window is replaced and no buffer is
-selected, so a refusal can point at the task without disturbing the caller.
-A `waiting for you' button, shown only while at least one permission
-request is pending, opens the same local cockpit Delegate's owner surface
-uses; computing its count opens or selects nothing on its own."
+selected, so a refusal can point at the task without disturbing the caller."
   (with-current-buffer (get-buffer-create "*niwa tasks*")
     (let ((inhibit-read-only t))
       (erase-buffer)
@@ -797,15 +655,6 @@ uses; computing its count opens or selects nothing on its own."
        'action (lambda (_) (niwa-coordination-workspace-chat workspace))
        'follow-link t)
       (insert "\n")
-      (let ((count (niwa-workspace-permissions-pending-count workspace)))
-        (when (> count 0)
-          (insert-text-button
-           (format "%d waiting for you" count)
-           'action (lambda (_)
-                     (niwa-workspace-permissions-open
-                      (niwa-cockpit-workspace-context workspace)))
-           'follow-link t)
-          (insert "\n")))
       (insert "\n" (propertize "Tasks" 'face 'bold) "\n")
       (let* ((navigation (niwa-coordination-navigation workspace))
              (ids (cdr-safe navigation)))
@@ -858,7 +707,6 @@ file-existence check."
     (niwa-coordination-replay niwa--session)))
 
 (add-hook 'niwa-session-start-hook #'niwa-coordination--on-session-start)
-(add-hook 'niwa-turn-settled-functions #'niwa-coordination--note-settled-turn -90)
 
 (provide 'niwa-coordination)
 ;;; niwa-coordination.el ends here

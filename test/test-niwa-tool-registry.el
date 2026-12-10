@@ -1006,8 +1006,7 @@
                               (require 'niwa-structs)
                               (setq-local niwa--session
                                           (niwa-session--create
-                                           :name "cold-registry"
-                                           :permission-mode 'ask))
+                                           :name "cold-registry"))
                               (defvar cold-registry-calls 0)
                               ,(if wrapped
                                    '(niwa-define-tool

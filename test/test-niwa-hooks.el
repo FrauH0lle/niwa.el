@@ -189,7 +189,6 @@
          (niwa-hooks-context-frozen-p t))
     (unwind-protect
         (dolist (case '((PreToolUse :tool-name "Read")
-                        (PermissionRequest :tool-name "Read")
                         (PermissionDenied :tool-name "Read")
                         (PostToolUse :tool-name "Read")
                         (PostToolUseFailure :tool-name "Read")
@@ -758,7 +757,7 @@
 				   "\"hooks\":[{\"type\":\"command\",\"command\":\"echo ok\"}]}]}}"))
 			 (with-temp-file (file-name-concat root ".niwa" "hooks.el")
 			   (prin1
-			    '((PermissionRequest
+			    '((PostToolUseFailure
 			       ((:matcher "*"
 					  :hooks ((:type elisp
 							 :function niwa-hooks-test--deny-fn))))))
@@ -771,7 +770,7 @@
 			 (let (diagnostics)
 			   (niwa-test--with-captured-diagnostics diagnostics
 			     (should-not
-			      (assq 'PermissionRequest
+			      (assq 'PostToolUseFailure
 				    (niwa-hooks-effective-rules
 				     session workspace))))
 			   (should (string-match-p "is not trusted" diagnostics)))
@@ -789,7 +788,7 @@
 				       'PermissionDenied '(:tool-name "Bash") rules))))
 			   (should (assq 'PreToolUse rules))
 			   (should (assq 'PostToolUse rules))
-			   (should (assq 'PermissionRequest rules))
+			   (should (assq 'PostToolUseFailure rules))
 			   (should (assq 'PermissionDenied rules))
 			   (should (eq 'user
 				       (plist-get defcustom-handler :source)))
@@ -836,41 +835,25 @@
          (workspace (niwa-hooks-test--workspace root))
          (niwa-user-dir user-dir)
          (niwa-hooks-require-project-trust t)
-         (permissions (file-name-concat root ".niwa" "permissions.eld"))
          (skill (file-name-concat root ".niwa" "skills" "demo" "SKILL.md"))
          (script (file-name-concat root ".niwa" "hooks" "a.sh"))
          listing answer)
     (require 'niwa-skills-core)
-    (require 'niwa-permission-persistence)
+
     (unwind-protect
         (progn
-          ;; The failing order: the user reviews the permission file the
-          ;; warning names, but trust also covers hooks, scripts and skills.
           (niwa-hooks-test--write-script root "a.sh" "1")
           (niwa-hooks-test--write-command-config root "sh .niwa/hooks/a.sh")
-          (with-temp-file permissions
-            (prin1 '(:rules (("Bash" :pattern "make deploy" :action allow))
-                     :resource-grants nil)
-                   (current-buffer)))
           (make-directory (file-name-directory skill) t)
           (with-temp-file skill
             (insert "---\ndescription: Demo\nallowed-tools: Read\n---\nBody"))
-          ;; Both warnings name everything the recovery command trusts.
           (let (diagnostics)
             (niwa-test--with-captured-diagnostics diagnostics
-              (niwa-permission-validate-persistent-stores workspace)
-              (niwa-permission-persistent-authority workspace 'workspace)
               (niwa-skills-scan root '(".niwa/skills") workspace))
-            (should (string-match-p "untrusted .*permissions\\.eld"
-                                    diagnostics))
             (should (string-match-p "skill .*SKILL\\.md is not trusted"
                                     diagnostics))
-            (should (= 2 (cl-count-if
-                          (lambda (line)
-                            (string-search
-                             "trusts all project hooks, skills and permissions"
-                             line))
-                          (split-string diagnostics "\n")))))
+            (should (string-search "trusts all project hooks and skills"
+                                   diagnostics)))
           (cl-letf (((symbol-function 'yes-or-no-p)
                      (lambda (_prompt)
                        (setq listing (with-current-buffer "*niwa trust*"
@@ -881,20 +864,16 @@
             (let ((sections
                    (mapcar (lambda (heading)
                              (string-search heading listing))
-                           '("Permissions:" "Hooks and their scripts:"
+                           '("Hooks and their scripts:"
                              "Skills and their scripts:"))))
               (should (cl-every #'integerp sections))
-              (should (equal sections (sort (copy-sequence sections) #'<)))
-              ;; Each path is listed under its own category.
-              (should (< (nth 0 sections) (string-search permissions listing)
-                         (nth 1 sections)))
-              (should (< (nth 1 sections)
+              (should (< (nth 0 sections)
                          (string-search (file-name-concat root ".niwa"
                                                           "hooks.json")
                                         listing)
                          (string-search script listing)
-                         (nth 2 sections)))
-              (should (< (nth 2 sections) (string-search skill listing))))
+                         (nth 1 sections)
+                         (string-search skill listing))))
             (should-not (file-exists-p (niwa-hooks--trust-file)))
             (should-not (plist-get (niwa-hooks-project-file-snapshot
                                     workspace skill)
@@ -1015,7 +994,7 @@
          (niwa-hooks-require-project-trust t)
          ;; A directory name that would forge a category and a path.
          (skill (file-name-concat root ".niwa" "skills"
-                                  "x\nPermissions:\n  /fake‮"
+                                  "x\nHooks and their scripts:\n  /fake‮"
                                   "SKILL.md"))
          listing)
     (require 'niwa-skills-core)
@@ -1030,11 +1009,11 @@
                        t)))
             (niwa-test--with-captured-messages nil
               (niwa-hooks-trust-project workspace t)))
-          (should (= 1 (cl-count "Permissions:" (split-string listing "\n")
+          (should (= 1 (cl-count "Hooks and their scripts:" (split-string listing "\n")
                                  :test #'equal)))
           (should-not (string-match-p "\n  /fake" listing))
           (should-not (string-search "‮" listing))
-          (should (string-search "x\\u000APermissions:\\u000A  /fake\\u202E"
+          (should (string-search "x\\u000AHooks and their scripts:\\u000A  /fake\\u202E"
                                  listing))
           ;; The real path, not its display form, is what was trusted.
           (should (plist-get (niwa-hooks-project-file-snapshot workspace skill)
@@ -3831,28 +3810,6 @@ Return the words the hook scripts logged to ROOT's log file."
 					'("later"))))
 		     (delete-directory root t))))
 
-(niwa-deftest niwa-hooks-run-event/permission-request-terminal
-		 (:quiet t :doc "stops later PermissionRequest hooks after fail-closed stop decisions")
-		 (let* ((root (make-temp-file "niwa-hooks-pr-terminal" t))
-			(session (niwa-hooks-test--session root))
-			(niwa-hook-rules
-			 '((PermissionRequest
-			    ((:matcher "Edit"
-				       :hooks ((:type elisp
-						      :function niwa-hooks-test--stop-fn)
-					       (:type elisp
-						      :function niwa-hooks-test--allow-fn))))))))
-		   (unwind-protect
-		       (let ((decision
-			      (niwa-hooks-test--await
-			       (lambda (cb)
-				 (niwa-hooks-run-event
-				  'PermissionRequest
-				  '(:tool-name "Edit")
-				  cb session)))))
-			 (should (equal decision
-					'(:continue nil :stop-reason "stop"))))
-		     (delete-directory root t))))
 
 (niwa-deftest niwa-hooks-run-event/command-block
 		 (:quiet t :doc "maps exit-code 2 to event-specific blocking decisions")

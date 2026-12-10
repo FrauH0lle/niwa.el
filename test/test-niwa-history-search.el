@@ -25,16 +25,14 @@
 
 (defun test-niwa-history-search--count-programs (sessions-directory thunk)
   "Call THUNK, classifying each control program by the paths it names.
-Source programs name only SESSIONS-DIRECTORY paths.  Helper programs name
-only paths in the scratch root the external helper most recently allocated.
-Return a plist with `:source' and `:helper' counts, allocated `:scratches',
-`:other' operations for any program outside both or mixing them, and THUNK's
+Source programs name only SESSIONS-DIRECTORY paths.
+Return a plist with the `:source' count, allocated `:scratches',
+`:other' operations for programs outside the sessions, and THUNK's
 `:value'.  The classification is by location, so publication writes in the
 source sessions count against the source budget whatever their verb."
   (let ((native-program (symbol-function 'niwa-session-control-fs-run-program))
         (native-temp (symbol-function 'make-temp-file))
         (source 0)
-        (helper 0)
         scratches other value)
     (cl-letf (((symbol-function 'make-temp-file)
                (lambda (prefix &optional dir-flag suffix text)
@@ -53,24 +51,18 @@ source sessions count against the source budget whatever their verb."
                                        path sessions-directory))
                                     paths))
                      (cl-incf source))
-                    ((and paths scratches
-                          (cl-every (lambda (path)
-                                      (test-niwa-history-search--path-under-p
-                                       path (car scratches)))
-                                    paths))
-                     (cl-incf helper))
                     (t (push operations other))))
                  (funcall native-program operations lock-directory))))
       (setq value (funcall thunk)))
-    (list :source source :helper helper :scratches (nreverse scratches)
+    (list :source source :scratches (nreverse scratches)
           :other (nreverse other) :value value)))
 
 (defun test-niwa-history-search--check-batched-query
     (sessions-directory query source-budget seen-scratches)
   "Run QUERY once and check its programs against SOURCE-BUDGET.
 QUERY returns the search result text.  Each query must find every canary,
-stay within the source budget and pay for one fresh helper scratch root not
-in SEEN-SCRATCHES: one creation program and one cleanup program.  Return
+stay within the source budget and remove its fresh helper scratch root not
+in SEEN-SCRATCHES.  Return
 SEEN-SCRATCHES extended with this query's root."
   (let* ((counts (test-niwa-history-search--count-programs
                   sessions-directory query))
@@ -83,7 +75,6 @@ SEEN-SCRATCHES extended with this query's root."
     (should (= 1 (length scratches)))
     (should-not (member (car scratches) seen-scratches))
     (should-not (file-exists-p (car scratches)))
-    (should (= 2 (plist-get counts :helper)))
     (append seen-scratches scratches)))
 
 (niwa-deftest niwa-history-search-start (:quiet t)
@@ -272,26 +263,20 @@ SEEN-SCRATCHES extended with this query's root."
       (niwa-execution-teardown-all)
       (delete-directory root t)
       (niwa-workspace-clear-registry)))
-  :doc "local projection helpers honor a remote requesting session's sandbox preference"
-  (let* ((root (make-temp-file "niwa-history-sandbox-context-" t))
+  :doc "local projection helpers stay local for a remote requesting session"
+  (let* ((root (make-temp-file "niwa-history-remote-context-" t))
          (workspace (test-niwa-session-persistence--make-file-workspace root))
          (source (test-niwa-history-search--source workspace "policy" "Policy needle.\n"))
          (owner (generate-new-buffer " *history-policy-owner*"))
          (session (niwa-session--create
-                   :workspace workspace :permission-mode 'ask :sandbox-mode 'off
+                   :workspace workspace
                    :execution-target (niwa-execution-target-create
                                       "/ssh:history.invalid:/workspace/")))
          (request (niwa-request--create :origin "/root" :session session))
-         (niwa-sandbox-mode 'required)
-         (native-prepare (symbol-function 'niwa-sandbox-prepare-start))
          (native-process (symbol-function 'niwa-execution--start-process))
-         modes launches result cancel)
+         launches result cancel)
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa-sandbox-prepare-start)
-                   (lambda (&rest args)
-                     (push (nth 7 args) modes)
-                     (apply native-prepare args)))
-                  ((symbol-function 'niwa-execution--start-process)
+        (cl-letf (((symbol-function 'niwa-execution--start-process)
                    (lambda (callback name command workdir timeout helper-session origin teardown)
                      (push (list (file-remote-p workdir) helper-session) launches)
                      (funcall native-process callback name command workdir timeout
@@ -308,7 +293,6 @@ SEEN-SCRATCHES extended with this query's root."
                      '(:path "history://saved" :pattern "*")))))
           (with-timeout (10 (ert-fail "History policy callback timed out"))
             (while (not result) (accept-process-output nil 0.01)))
-          (should (equal modes '(off)))
           (should (equal launches '((nil nil))))
           (should (string-search "segment-0001.chat.org" (plist-get result :result)))
           (should-not (string-search "Error:" (plist-get result :result))))

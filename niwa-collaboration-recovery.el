@@ -141,23 +141,7 @@ A nil BACKEND refreshes every owner."
   (niwa-collaboration-recovery-auth-changed nil nil))
 (add-hook 'niwa-claude-code-maintenance-changed-hook #'niwa-collaboration-recovery-runtime-changed)
 
-(defun niwa-collaboration-recovery--apply-preset (name buffer session)
-  "Apply preset NAME in BUFFER without changing SESSION's permission authority.
-Permission and sandbox modes keep both SESSION's slots and BUFFER's own
-bindings, including the absence of one."
-  (let ((saved (mapcar (lambda (symbol)
-                         (let ((local (local-variable-p symbol buffer)))
-                           (list symbol local (and local (buffer-local-value symbol buffer)))))
-                       '(niwa-permission-mode niwa-sandbox-mode)))
-        (mode (niwa-session-permission-mode session))
-        (sandbox (niwa-session-sandbox-mode session)))
-    (unwind-protect (niwa-preset-apply name buffer)
-      (setf (niwa-session-permission-mode session) mode
-            (niwa-session-sandbox-mode session) sandbox)
-      (with-current-buffer buffer
-        (pcase-dolist (`(,symbol ,local ,value) saved)
-          (if local (set (make-local-variable symbol) value)
-            (kill-local-variable symbol)))))))
+
 
 (defun niwa-collaboration-recovery-handle (room peer frame)
   "Apply the closed recovery action in FRAME for an authenticated ROOM owner."
@@ -206,7 +190,7 @@ bindings, including the absence of one."
           ("preset"
            (let ((name (and (stringp value) (intern-soft value))))
              (unless (assq name niwa-preset--registry) (user-error "Preset is unavailable"))
-             (niwa-collaboration-recovery--apply-preset name buffer session)))
+             (niwa-preset-apply name buffer)))
           ("history"
            (unless (member (or value "root")
                            (niwa-collaboration-recovery--recoverable-histories session))

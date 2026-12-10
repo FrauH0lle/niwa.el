@@ -2248,7 +2248,7 @@ alone.  The agent stays retained, as after `InterruptAgent'."
     (session task-name message callback
              &key role agent context model effort model-policy working-directory
              description on-invocation result-handler
-             skill-permission-rules skill-hook-rules parent-tool-use-id)
+             skill-hook-rules parent-tool-use-id)
   "Prepare and spawn TASK-NAME with MESSAGE asynchronously in SESSION.
 CALLBACK receives a success, error, or aborted outcome plist.  Return an
 idempotent cancellation thunk for the unpublished preparation transaction.
@@ -2320,7 +2320,6 @@ the caller's optional override, without changing shared resource authority."
                           resolved-agent (or description task-name) message
                           :context-snapshot context-snapshot
                           :model-policy model-policy
-                          :skill-permission-rules skill-permission-rules
                           :prepared-turn (plist-get prepared :turn)
                           :start-hook-audits
                           (plist-get prepared :start-hook-audits)
@@ -2399,7 +2398,6 @@ the caller's optional override, without changing shared resource authority."
             (niwa-agent-runtime-prepare-task
              resolved-agent (or description task-name) message
              (niwa-agent-record-path record) #'prepared
-             :skill-permission-rules skill-permission-rules
              :cancelled-p (lambda () cancelled)))
         (error (fail (error-message-string err))))
       (lambda ()

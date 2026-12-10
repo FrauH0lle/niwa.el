@@ -12,8 +12,6 @@
 (require 'niwa-artifact-backend)
 (require 'niwa-execution)
 (require 'niwa-execution-target)
-(require 'niwa-permission-queue)
-(require 'niwa-permissions)
 (require 'niwa-plan-mode)
 (require 'niwa-queue)
 (require 'niwa-session-artifacts)
@@ -315,15 +313,6 @@
            (session (niwa-session-create "main" ws))
            (outcomes nil)
            (request (test-niwa-request--begin-in-memory session)))
-      (setf (niwa-session-permission-queue session)
-            (list (list :kind 'generic
-                        :tool-name "Read"
-                        :origin "/root"
-                        :request-id (niwa-request-id request)
-                        :session session
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'permission outcome) outcomes)))))
       (setf (niwa-session-pending-plan-approval session)
             (list :body "# Plan"
                         :chat-buffer (current-buffer)
@@ -333,9 +322,8 @@
                           (push (cons 'plan outcome) outcomes))))
       (niwa-test--with-captured-messages nil
         (test-niwa-request--begin-in-memory session))
-      (should (null (niwa-session-permission-queue session)))
       (should (null (niwa-session-pending-plan-approval session)))
-      (should (equal '((plan . aborted) (permission . aborted))
+      (should (equal '((plan . aborted))
                      outcomes))))
 
   :doc "probes an unprobed remote target before admitting the request"
@@ -391,13 +379,10 @@
                     checked (or buffer (current-buffer)))
                    t))
                 ((symbol-function
-                  'niwa-permission-invalidate-target-grants)
-                 (lambda (_session) (push 'invalidate calls) t))
-                ((symbol-function
                   'niwa-session-artifacts-publish-sidecar-state)
                  (lambda (_session _root-buffer) (push 'publish calls) t)))
         (should (niwa-request-p (niwa-request-begin session))))
-      (should (equal '(probe lease invalidate)
+      (should (equal '(probe lease)
                      (nreverse calls)))
       (should (equal "new-incarnation"
                      (niwa-execution-target-incarnation target)))
@@ -406,7 +391,7 @@
       (should-not
        (niwa-execution-target-incarnation-changed-p target))))
 
-  :doc "commits a replacement incarnation only with revoked exact grants"
+  :doc "publishes a replacement incarnation before admitting a request"
   (let* ((local-root
           (file-name-as-directory
            (make-temp-file "niwa-incarnation-ack-" t)))
@@ -425,7 +410,6 @@
                    'project remote-root remote-root "incarnation-ack"))
                  (_identity
                   (niwa-workspace-identity-ensure remote-root))
-                 (grant-path (file-name-concat remote-root "granted.el"))
                  (session-id "main-incarnation-ack")
                  (session-dir
                   (file-name-as-directory
@@ -446,9 +430,6 @@
               (setf (niwa-execution-target-incarnation target)
                     "old-incarnation")
               (setf (niwa-execution-target-support-tier target) 'supported
-                    (niwa-session-sandbox-mode session) 'off
-                    (niwa-session-resource-grants session)
-                    (list (list :path grant-path :access 'read))
                     (niwa-session-session-id session) session-id
                     (niwa-session-save-path session) session-dir
                     (niwa-session-created-at session) "created"
@@ -500,20 +481,14 @@
                                (t "Linux\n"))))
                            0)))
                 (let ((readiness
-                       (niwa-execution-target-probe target t 'off)))
+                       (niwa-execution-target-probe target t)))
                   (should (eq 'ready (plist-get readiness :status)))))
-              ;; Anything persisting reentrantly after the probe still sees
-              ;; the old baseline paired with the old exact grant.  The
-              ;; grant sits under the target's probed HOME, so the sidecar
-              ;; carries it home-abbreviated.
+              ;; The probe leaves the published baseline unchanged.
               (let ((pre-ack
                      (niwa-session-codec-serialize session)))
                 (should
                  (equal "old-incarnation"
-                        (plist-get pre-ack :target-incarnation)))
-                (should
-                 (equal '((:path "~/granted.el" :access read))
-                        (plist-get pre-ack :resource-grants))))
+                        (plist-get pre-ack :target-incarnation))))
               (should (equal "old-incarnation"
                              (niwa-execution-target-incarnation target)))
               (should (equal replacement-incarnation
@@ -538,27 +513,21 @@
                 (should
                  (equal replacement-incarnation
                         (plist-get sidecar :target-incarnation)))
-                (should-not (plist-get sidecar :resource-grants))
                 (should
                  (equal replacement-incarnation
                         (niwa-execution-target-incarnation
-                         (niwa-session-execution-target reloaded))))
-                (should-not
-                 (niwa-session-resource-grants reloaded)))
+                         (niwa-session-execution-target reloaded)))))
               (should-not
                (niwa-execution-target-incarnation-changed-p target))
               (should-not
                (niwa-execution-target-observed-incarnation target))
               ;; A replacement after request admission is fenced again at
               ;; the next mutating-tool boundary, not deferred to a new turn.
-              (setf (niwa-session-resource-grants session)
-                    (list (list :path grant-path :access 'read)))
               (niwa-execution-target--record-incarnation
                target "second-incarnation")
               (with-current-buffer buffer
                 (niwa-session-artifacts-assert-new-mutation-authority
                  session))
-              (should-not (niwa-session-resource-grants session))
               (should (equal "second-incarnation"
                              (niwa-execution-target-incarnation target)))
               (should-not
@@ -589,9 +558,7 @@
                      :execution-target target
                      :working-directory "/docker:dev:/workspace/"
                      :session-id "failed-replacement"
-                     :save-path "/tmp/niwa-failed-replacement/"
-                     :resource-grants
-                     '((:path "/docker:dev:/outside.el" :access read))))
+                     :save-path "/tmp/niwa-failed-replacement/"))
            (fail-publication t))
       (setq-local niwa--session session)
       (setf (niwa-execution-target-readiness target) '(:status ready)
@@ -612,10 +579,6 @@
               (niwa-session-artifacts-check-target-incarnation
                checked (current-buffer))
               t))
-           ((symbol-function 'niwa-permission-invalidate-target-grants)
-            (lambda (checked)
-              (setf (niwa-session-resource-grants checked) nil)
-              t))
            ((symbol-function
              'niwa-session-artifacts-publish-sidecar-state)
             (lambda (checked _root-buffer)
@@ -632,7 +595,6 @@
                        (niwa-execution-target-incarnation target)))
         (should (equal "new-incarnation"
                        (niwa-execution-target-observed-incarnation target)))
-        (should-not (niwa-session-resource-grants session))
         (should (niwa-session-pending-publication session))
         (should-error (niwa-request-begin session) :type 'user-error)
         (setf (niwa-session-pending-publication session) nil
@@ -642,43 +604,6 @@
          (niwa-execution-target-incarnation-changed-p target))
         (should-not
          (niwa-execution-target-observed-incarnation target)))))
-
-  :doc "keeps replacement unacknowledged when grant invalidation fails"
-  (with-temp-buffer
-    (let* ((target (niwa-execution-target-create
-                    "/docker:dev:/workspace/"))
-           (workspace (niwa-workspace--create
-                       :type 'project :id "remote"
-                       :root "/docker:dev:/workspace/" :name "remote"))
-           (session (niwa-session--create
-                     :name "main" :workspace workspace
-                     :execution-target target
-                     :working-directory "/docker:dev:/workspace/")))
-      (setf (niwa-execution-target-readiness target) '(:status ready)
-            (niwa-execution-target-incarnation target) "old-incarnation"
-            (niwa-execution-target-observed-incarnation target)
-            "new-incarnation"
-            (niwa-execution-target-incarnation-changed-p target) t)
-      (setq-local niwa--session session)
-      (cl-letf (((symbol-function 'niwa-execution-target-probe)
-                 #'ignore)
-                ((symbol-function
-                  'niwa-session-artifacts-assert-mutation-authority)
-                 (lambda (checked &optional buffer)
-                   (niwa-session-artifacts-check-target-incarnation
-                    checked (or buffer (current-buffer)))
-                   t))
-                ((symbol-function
-                  'niwa-permission-invalidate-target-grants)
-                 (lambda (_session) (user-error "Publication failed"))))
-        (should-error (niwa-request-begin session) :type 'user-error))
-      (should
-       (niwa-execution-target-incarnation-changed-p target))
-      (should (equal "old-incarnation"
-                     (niwa-execution-target-incarnation target)))
-      (should (equal "new-incarnation"
-                     (niwa-execution-target-observed-incarnation target)))
-      (should-not niwa--current-request)))
 
   :doc "blocks a remote request with one aggregated readiness error"
   (with-temp-buffer
@@ -692,8 +617,7 @@
                      :execution-target target
                      :working-directory "/ssh:user@host:/srv/project/")))
       (setf (niwa-execution-target-readiness target)
-            `(:status blocked :reason missing-dependencies
-              :sandbox-mode ,(niwa-sandbox-mode-effective session)
+            '(:status blocked :reason missing-dependencies
               :missing-dependencies (rg bash)))
       (let ((message
              (condition-case err
@@ -714,24 +638,19 @@
                    (ert-fail "local request unexpectedly probed"))))
         (should (niwa-request-p (niwa-request-begin session))))))
 
-  :doc "invalidates local project grants, publishes the replacement, and admits later requests"
+  :doc "publishes the local replacement and admits later requests"
   (let* ((root (file-name-as-directory
                 (make-temp-file "niwa-local-incarnation-" t)))
          (workspace (niwa-workspace-get-or-create
                      'project "local-incarnation" root "local-incarnation"))
          (session (niwa-session-create "main" workspace))
          (buffer (generate-new-buffer " *local-incarnation-root*"))
-         (grant-path (file-name-concat root "granted.el"))
          save-path)
     (unwind-protect
         (progn
-          (with-temp-file grant-path
-            (insert "granted"))
           (setf (niwa-execution-target-incarnation
                  (niwa-session-execution-target session))
-                "old-incarnation"
-                (niwa-session-resource-grants session)
-                (list (list :path grant-path :access 'read)))
+                "old-incarnation")
           (with-current-buffer buffer
             (org-mode)
             (setq-local niwa--session session)
@@ -749,13 +668,11 @@
                      (goto-char (point-min))
                      (read (current-buffer)))))
               (should (equal "old-incarnation"
-                             (plist-get sidecar :target-incarnation)))
-              (should (plist-get sidecar :resource-grants)))
+                             (plist-get sidecar :target-incarnation))))
             (cl-letf (((symbol-function
                         'niwa-execution-target--local-incarnation)
                        (lambda () "new-incarnation")))
               (should (niwa-request-p (niwa-request-begin session)))
-              (should-not (niwa-session-resource-grants session))
               (should-not
                (niwa-execution-target-incarnation-changed-p
                 (niwa-session-execution-target session)))
@@ -767,8 +684,7 @@
                        (goto-char (point-min))
                        (read (current-buffer)))))
                 (should (equal "new-incarnation"
-                               (plist-get sidecar :target-incarnation)))
-                (should-not (plist-get sidecar :resource-grants)))
+                               (plist-get sidecar :target-incarnation))))
               ;; A later request must see the acknowledged replacement as
               ;; the current baseline and remain admissible.
               (niwa-request-end)
@@ -993,23 +909,6 @@
 (niwa-deftest niwa-request-cancel ()
   ,test
   (test)
-  :doc "cancels only an explicit request's scoped permission entries"
-  (let* ((session (niwa-session--create))
-         (request
-          (niwa-request--create
-           :id "request-1"
-           :session session
-           :origin "/root/worker"))
-         swept)
-    (cl-letf (((symbol-function 'niwa-permission-queue-sweep-request)
-               (lambda (request-id actual-session &optional _no-render)
-                 (setq swept (list request-id actual-session)))))
-      (niwa-request-cancel request))
-    (should
-     (equal
-      "request-1"
-      (car swept)))
-    (should (eq session (cadr swept))))
   :doc "late and nested cancellation registrations settle without reopening the request"
   (let ((request (niwa-request--create)) fired)
     (niwa-request-push-canceller
@@ -1031,9 +930,7 @@
     (let ((niwa--current-request ambient))
       (niwa-request-push-canceller
        request (lambda () (setq fired t)))
-      (cl-letf (((symbol-function 'niwa-permission-queue-sweep-request)
-                 #'ignore))
-        (niwa-request-cancel request))
+      (niwa-request-cancel request)
       (should fired)
       (should (eq ambient niwa--current-request)))))
 
@@ -1048,32 +945,13 @@
     ,test)
   (test)
 
-  :doc "request end sweeps only request-owned permissions and keeps plan approvals"
+  :doc "request end keeps plan approvals"
   (with-temp-buffer
     (let* ((ws (niwa-workspace-get-or-create
                 'file "/tmp/p1/" "/tmp/p1/" "p1"))
            (session (niwa-session-create "main" ws)))
-      (let* ((outcomes nil)
-             (request (niwa-request-begin session)))
-        (setf (niwa-session-permission-queue session)
-            (list (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root"
-                        :request-id (niwa-request-id request)
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'main-permission outcome)
-                                outcomes)))
-                  (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root"
-                        :request-id "other-request"
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'agent-permission outcome)
-                                outcomes)))))
+      (let ((outcomes nil))
+        (niwa-request-begin session)
         (setf (niwa-session-pending-plan-approval session)
               (list :body "# Plan"
                           :chat-buffer (current-buffer)
@@ -1081,94 +959,9 @@
                           :callback
                           (lambda (outcome)
                             (push (cons 'plan outcome) outcomes))))
-        (cl-letf (((symbol-function 'niwa-permission-queue--render-entry)
-                   #'ignore))
-          (niwa-request-end))
-        (should (= 1 (length (niwa-session-permission-queue session))))
-        (should (equal "other-request"
-                       (plist-get (car (niwa-session-permission-queue session))
-                                  :request-id)))
-        (should (niwa-session-pending-plan-approval session))
-        (should (equal '((main-permission . aborted))
-                       outcomes))
         (niwa-request-end)
-        (should (equal '((main-permission . aborted))
-                       outcomes)))))
-
-  :doc "request end renders a surviving permission when the swept entry was visible"
-  (with-temp-buffer
-    (let* ((ws (niwa-workspace-get-or-create
-                'file "/tmp/p1/" "/tmp/p1/" "p1"))
-           (session (niwa-session-create "main" ws)))
-      (let* ((outcomes nil)
-             (rendered nil)
-             (request (niwa-request-begin session)))
-        (setf (niwa-session-permission-queue session)
-            (list (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root"
-                        :request-id (niwa-request-id request)
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'main-permission outcome)
-                                outcomes)))
-                  (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root/verifier"
-                        :request-id "other-request"
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'agent-permission outcome)
-                                outcomes)))))
-        (cl-letf (((symbol-function 'niwa-permission-queue--render-entry)
-                   (lambda (entry)
-                     (push (plist-get entry :origin) rendered))))
-          (niwa-request-end))
-        (should (equal '("/root/verifier") rendered))
-        (should (equal '((main-permission . aborted))
-                       outcomes)))))
-
-  :doc "agent request end sweeps only that agent's permission entries"
-  (with-temp-buffer
-    (let* ((ws (niwa-workspace-get-or-create
-                'file "/tmp/p1/" "/tmp/p1/" "p1"))
-           (session (niwa-session-create "main" ws))
-           (agent (niwa-agent--create :name "verifier"))
-           (inv (niwa-agent-invocation-create agent))
-           (outcomes nil)
-           request)
-      (setf (niwa-agent-invocation-agent-id inv) "verifier--abc")
-      (setf (niwa-agent-invocation-path inv) "/root/verifier")
-      (setq-local niwa--agent-invocation inv)
-      (setq request (niwa-request-begin session))
-      (setf (niwa-session-permission-queue session)
-            (list (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root"
-                        :request-id "root-request"
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'main-permission outcome)
-                                outcomes)))
-                  (list :kind 'generic
-                        :tool-name "Read"
-                        :session session
-                        :origin "/root/verifier"
-                        :request-id (niwa-request-id request)
-                        :callback
-                        (lambda (outcome)
-                          (push (cons 'agent-permission outcome)
-                                outcomes)))))
-      (niwa-request-end)
-      (should (= 1 (length (niwa-session-permission-queue session))))
-      (should (equal "/root"
-                     (plist-get (car (niwa-session-permission-queue session))
-                                :origin)))
-      (should (equal '((agent-permission . aborted))
-                     outcomes)))))
+        (should (niwa-session-pending-plan-approval session))
+        (should-not outcomes)))))
 
 
 (provide 'test-niwa-turn-request)

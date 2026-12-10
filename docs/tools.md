@@ -140,8 +140,7 @@ flowchart TD
 
 This shows the common execution path and its two output consumers. Validation,
 resource preparation, hooks, or the handler can terminate a call with a failure;
-permission denial cannot reach mutation capture or the handler. Permission hooks
-and user decisions are detailed in [Permissions](permissions.md#decision-flow).
+native integrity checks can refuse an unsafe mutation.
 Provider projection adds hook context and repair feedback, persists oversized
 output when declared, queues any Goal-budget warning, then attaches render data
 and media. It does not feed that presentation back into the Eval bridge.
@@ -225,10 +224,8 @@ Eval children retain request authority with either a real gptel FSM or an extern
 request. The private asynchronous MCP transport owns connection cleanup and
 pending call and hook-control cancellation. Every server socket lives under one
 owner-only directory, `$XDG_RUNTIME_DIR/niwa-mcp-UID` (else under
-`temporary-file-directory`), fixed for the Emacs session once first created;
-local Bubblewrap confinement mounts an empty tmpfs over it, so confined
-children cannot call tools with a turn's authority. When that directory cannot
-be created no server can exist, and confinement runs without the mask.
+`temporary-file-directory`), fixed for the Emacs session once first created.
+When that directory cannot be created no server can exist.
 Internal failures answer the request's own id; blank lines and JSON-RPC
 responses get no reply.
 
@@ -543,7 +540,7 @@ temporary, undisplayed Info buffer, leaving the user's Info buffer and window
 layout alone even when a live chat redraws during navigation. A `value` read always
 asks for permission; library source must resolve inside a local load-path
 directory (see
-[Permissions](permissions.md#introspection-source-reads)).
+[Permissions](permissions.md)).
 
 WebSearch queries DuckDuckGo's HTML endpoint, independent of EWW's
 `eww-search-prefix`, with two searches active at a time. It parses
@@ -1063,7 +1060,7 @@ WebFetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 the retained agent resource keeps the complete latest settled payload and
 terminal outcome.
 
-## External helper confinement
+## External helper execution
 
 Native tool implementations launch short-lived external helpers through the
 `niwa-execution.el` facade, backed by the same opaque process owner used by
@@ -1094,33 +1091,11 @@ callers are:
 Mention expansion still waits synchronously for its directory listing and
 PDF page count.
 
-The caller supplies a structured argv, authorized read paths, and explicit
-writable artifact directories. The facade adds a private scratch working
-directory, applies `niwa-sandbox-mode`, and removes the scratch directory
-after the callback. The process owner handles timeout/process-group cleanup
-and streams output into a bounded temporary disk spool rather than an Emacs
-process buffer. The one-shot terminal result contains the captured output and
-structured exit, timeout, output-limit, byte, and wall-time facts. In
-`best-effort`, an unavailable initial confinement probe permits disclosed direct
-execution. Once confined preparation begins, preparation and launcher failures
-return without retrying the helper. `required` refuses an unavailable backend
-and `off` runs directly.
-
-Local Linux protected-directory scans yield through owned native `find` children
-before managed Bash or a one-shot helper launches. The execution scheduler keeps
-its admission slot during preparation. Cancellation and owner teardown stop the
-discovery child; changed authority, a dead source buffer or replaced discovery
-root refuses launch. Results belong only to that attempt. Path resolution and
-mount planning still run in the editor; custom glob walks and remote discovery
-retain their synchronous path. Discovery has a 30-second child timeout and the
-ordinary output bound; a failed or incomplete scan never permits direct execution.
-
-Bubblewrap capability probes are cached independently per execution target.
-Local probes use the short `niwa-sandbox-probe-timeout`; remote probes use
-`niwa-sandbox-remote-probe-timeout` (10 seconds by default) so transport
-latency does not silently disable best-effort confinement. A successful local
-probe also caches the kernel's Landlock ABI, which decides whether confined
-commands get the [host socket restriction](permissions.md#child-confinement).
+The caller supplies a structured argv and an execution target. The helper
+runs directly in its working directory. The process owner handles timeout and
+process-group cleanup, and captures output into a bounded temporary disk spool.
+The terminal result carries the captured output and structured exit, timeout,
+output-limit, byte, and elapsed-time facts.
 
 All operating-system children receive deterministic defaults for UTF-8 locale,
 no color, terminal mode, and pagers, plus `NIWA_EXECUTION=1`. An invocation
@@ -1139,20 +1114,10 @@ output; `niwa-tool-fs-search.el` owns Glob/Grep execution and private
 resource-output rewriting. Diff generation belongs to the shared Utilities
 owner, while pre-turn file snapshots belong to Pipeline.
 
-The current external-helper inventory is `diff`; `rg` for Read directory
-listings, Glob, and Grep; `pdfinfo` and `pdftoppm`; and ImageMagick's `magick`
-or `convert`. Their sandbox facts stay out of successful model-visible results.
-Directory Read does not follow descendant symbolic links beyond its authorized
-root.
-Materially non-default facts are aggregated per owning tool invocation and
-persisted in its hidden render-data as a durable warning; additional read-only
-mounts stay silent.
-Helpers that consume target files stage scratch on that target.  Unified diff
-presentation is deliberately local because it compares two already-local
-content snapshots; an ambient remote session never sends its local temporary
-files to the target's `diff` process.
-Native filesystem permission checks remain the authorization boundary; helper
-confinement limits effects after that authorization.
+External helpers include `diff`, `rg`, `pdfinfo`, `pdftoppm`, and ImageMagick's
+`magick` or `convert`. Directory Read does not follow descendant symbolic links
+beyond its root. Helpers consuming target files stage scratch on that target.
+Unified diff presentation runs locally because both content snapshots are local.
 
 Glob and Grep keep the helper's private scratch working directory and pass
 absolute authorized search roots to ripgrep. Both narrow a
@@ -1173,19 +1138,16 @@ the model which path or expression fields to narrow before retrying.
 
 ## Managed Bash execution
 
-`niwa-tool-exec.el` owns Bash/Eval tool registration, execution lifecycle,
-and rendering. Bash classification and reusable rules live in
-`niwa-bash-policy.el`; execution-specific permission normalization and
-prompt adaptation live in `niwa-tool-exec-permission.el`.
+`niwa-tool-exec.el` owns Bash execution and rendering. Bash runs directly on
+the session's execution target. Read-only classification selects the overlapping
+reader lane; it does not grant or deny execution.
 
 Bash source normally runs through `bash -lc`, so login-shell initialization
 contributes to the requested command's output. Analyzer-proven read-only calls
 instead use `bash --noprofile --norc -p -c` to avoid startup-file and environment
 side effects. Both forms begin the script by unsetting `CDPATH`, after any
-login initialization and on every launch path (confined or direct, local or
-remote), so a `cd NAME` always means the current directory's `NAME`, as the
-[Ask resource check](permissions.md) assumes. If a login profile made `CDPATH`
-readonly, the script prints why and exits with status 126 without running the
+login initialization, so `cd NAME` starts in the current directory. If a login
+profile made `CDPATH` readonly, the script prints why and exits with status 126 without running the
 command. Managed Bash has no automatic timeout; use
 the native `timeout` command when the command itself needs a deadline. On Unix,
 Emacs places each child in a dedicated process group, and niwa sends TERM
@@ -1239,15 +1201,11 @@ WriteStdin advertises a static 250-300000ms union range. Empty polls default
 to 5000ms and use 5000-300000ms; input writes default to 250ms and use
 250-30000ms. These mode-dependent bounds remain handler policy because they
 depend on `chars`. `WriteStdin` sends ordinary input only to
-PTYs. Unconfined Ctrl-C is
-written through PTYs or signals pipe-mode process groups; confined Ctrl-C
-instead signals the foreground process group once across Bubblewrap's session
-boundary.
+PTYs. Ctrl-C is written through a PTY or signals the pipe-mode process group.
 Every observation returns only the newly unread output. `ListExecutions`
 exposes only the caller's yielded handles, and `StopExecution` terminates only
 a handle owned by that caller. Input and stop inherit that execution authority
-without another prompt, while explicit deny rules and permission hooks still
-apply. Successful empty-input `WriteStdin` polls remain model-visible but do
+from the same owner. Successful empty-input `WriteStdin` polls remain model-visible but do
 not create separate view rows, whether they return no output, new output, or
 terminal facts: the initiating Bash row owns that output and status. Actual input,
 Ctrl-C, and stop actions remain compact linked interactions with their
@@ -1273,8 +1231,7 @@ explicit running, failure, interruption or lost state, and elapsed time. Its
 output disclosure starts collapsed while live and stays collapsed on settlement
 unless the reader explicitly opened it; expansion shows the exact full command
 above the bounded output. Execution ID, working directory, output counts, and
-routine exit facts belong in expanded details, while consequential sandbox
-disclosures and truncation remain visible.
+routine exit facts belong in expanded details; truncation remains visible.
 Canonical live and terminal output is displayed verbatim, including lines that
 resemble a model-facing `<bash-execution .../>` envelope. Only a rendered tool
 result whose hidden data marks an appended model-facing envelope has that
@@ -1305,9 +1262,7 @@ tool-boundary projection handle source arrival. Repeated progress does not
 rebuild an unchanged transcript in search of an absent source.
 Terminal settlement replaces the original row's hidden render-data side channel
 in the authoritative transcript with the bounded whole-artifact head-and-tail
-preview plus exit, outcome, duration, omitted-output facts, and any noteworthy
-sandbox summary. Polling, input, and stop tools never duplicate that disclosure
-on their own rows. The provider
+preview plus exit, outcome, duration, and omitted-output facts. The provider
 scrubber keeps that durable UI state model-hidden, while transcript persistence
 keeps it stable across cache turnover and resume. Parallel completion may beat
 gptel's insertion of the original row; a bounded data-buffer queue retains that
@@ -1331,10 +1286,8 @@ itself still arrives through the ordinary mailbox delivery (the native
 inbox or the Claude Code turn-start batch). A stop by the user or the model
 does not wake. A result the model already read, at its next step, through
 `WriteStdin`, or through `StopExecution`, does not wake again, and several
-completions while idle start one turn. The wake is a new request, so it runs
-under the session's current permission settings and sticky Plan restrictions,
-never a request-scoped override from the turn that started the command. It
-waits like a queued follow-up (see [view](view.md) for the idle-work order and
+completions while idle start one turn. The wake starts a new request and keeps
+sticky Plan. It waits like a queued follow-up (see [view](view.md) for the idle-work order and
 holds); a failed save means no wake, and a wake that cannot start leaves the
 mail unread for the next turn. After a restart the result is still delivered
 but no longer wakes. Agent-owned
@@ -1478,8 +1431,8 @@ timers, and spools remain transient.
 At most 64 managed Bash processes may be live in one session. The sixty-fifth
 is refused before spawn without evicting existing work. Foreground work remains
 owned by its initiating request; yielding detaches it from later request aborts
-without changing its session, model owner, sandbox boundary, working directory,
-or resource grants. Shell-native background operators are rejected because
+without changing its session, model owner, or working directory.
+Shell-native background operators are rejected because
 they would bypass this lifecycle. Remaining descendants are terminated when
 the managed shell exits: the captured process group is signalled once and then
 force-killed after a single bounded cleanup interval, and the record settles
@@ -1502,9 +1455,7 @@ same request-first execution-context resolver.
 transport. Set any combination of `NIWA_TEST_SSH_ROOT`,
 `NIWA_TEST_DOCKER_ROOT`, and `NIWA_TEST_PODMAN_ROOT` to existing writable
 TRAMP directories; authentication and target/container startup remain external
-to the suite. Unset transports skip independently. Once configured, each
-transport must also pass `required` Bubblewrap readiness and its exact-grant
-case; unavailable confinement fails that release gate.
+to the suite. Unset transports skip independently.
 
 ```bash
 NIWA_TEST_SSH_ROOT=/ssh:user@host:/srv/project/ \
@@ -1541,13 +1492,9 @@ for any owner other than `/root`.
 
 The required arguments are `command` and a non-empty `description`, shown on
 every event. `timeout_ms` defaults to 300000 (five minutes) and must be an integer
-from 1000 to 3600000. `sandbox_permissions`, `additional_permissions`, and
-`justification` have the same meanings as Bash. There is no `tty` argument:
-stdin is closed at launch. Monitor uses Bash's permission rules, request-scoped
-authority, approval/review path, and Plan restrictions; the tool name does not
-grant additional execution authority. It also preserves Bash's read-only
-startup hardening described above rather than unconditionally using a login
-shell. Any stdout emitted by the selected shell's startup is event output.
+from 1000 to 3600000. There is no `tty` argument: stdin is closed at launch.
+Monitor launches directly, like Bash, and uses the same shell startup rules.
+Any stdout emitted by the selected shell's startup is event output.
 
 After scheduler admission and launch, Monitor yields immediately, releasing its
 scheduler slot. The initial result contains execution metadata, not a second
@@ -1668,7 +1615,7 @@ or an unsupported effort is a tool error, never a silent fallback. The entry
 keeps them, `list` shows the resolved `BACKEND:MODEL` and effort where they
 differ from the session's (a tier such as `fast` is not shown as written), and the
 woken turn runs on them as a request-local override: the session's saved
-selection, preset and current permission mode are untouched, and the next turn
+selection and preset are untouched, and the next turn
 uses the session's model again. A turn answers its unread mail as one request,
 so the override applies only when every unread root record is a wake-up asking
 for the same model and effort; any other mail in the batch keeps the session's
@@ -1721,18 +1668,13 @@ There is no default expiry; an optional `expires` drops runs after it, and
 schedule stores a base `preset` (default `niwa-implement`) and one
 implementation policy in the strict shape accepted plans and Goals use: the
 exact `BACKEND:MODEL` and effort resolved at creation from `model` and
-`effort` (default the session's selection) and `permission_mode` (default
-the session's current mode). A workspace holds at most 50 active or paused
-schedules, counting a change that reactivates a finished or expired one; the
-tool checks this before showing the card and the store again under its lock.
-
-Creating or changing one always asks the user through a
-[`schedule` card](permissions.md#prompt-queues), also in Full Access; the tool
-result arrives when they answer, and a declined or aborted card stores nothing.
+`effort` (default the session's selection). A workspace holds at most 50 active
+or paused schedules, including a change that reactivates a finished or expired
+one. The store checks the limit under its lock.
 `change` takes the `id` and only the fields to change; a schedule keeps its
 timing and next run unless `when` is given, and a change that raced another
 one is refused. `cancel` with a workspace schedule's `id` deletes it and its
-run history without a card, since it removes authority.
+run history.
 
 The workspace state holds the schedules
 (`.niwa/schedules/ID/schedule.eld`) and one record per run
@@ -1748,11 +1690,11 @@ its first request awaits admission or its session is busy. A run open
 elsewhere blocks while its first request is unsettled and the lease is
 current. An expired lease lets the next firing proceed; it does not prove
 the old run failed. When a run starts, the session is
-created without a window, its own preset, model, effort and permission mode set
-to the approved ones, saved, and the prompt submitted as a quiet
+created without a window, its preset, model and effort set to the schedule's
+choices, saved, and the prompt submitted as a quiet
 `workspace-schedule` turn (annotated when it starts at least a minute late).
 Every later turn in the session, such as a wake-up, Monitor or Goal turn,
-therefore runs under the approved policy too, until someone changes the
+therefore uses those choices too, until someone changes the
 selection in that session; global defaults and other sessions are untouched.
 The record then holds `launched` and the session id, or `setup-error` with the
 error when the session could not start. A one-shot schedule is `finished`
@@ -1760,17 +1702,7 @@ after its run; one whose next run would pass its expiry is `expired`. While a
 run's first request is in flight, [Notify](#notify) receipts belong to the
 schedule, so identical text from consecutive runs is suppressed for 24 hours.
 
-A run is unattended, and the approved `schedule` card covers only the schedule
-itself. A later ask the run's permission mode does not settle, such as an
-uncertain Bash command or live Eval, queues like any other
-[prompt](permissions.md#prompt-queues) and waits for a person. By default
-it waits without a deadline: the run's first request stays unsettled, so the run
-stays open and blocks the schedule's next firing, which records `skipped`,
-until someone answers or aborts it. To let such runs settle without a person,
-set `niwa-permission-queue-timeout` to a number of seconds. The unanswered
-queue then expires and denies each ask, and the run can finish; see
-[Absence timeout](permissions.md#absence-timeout). The option is off by
-default and applies to every root session, not only schedule runs.
+A run is unattended and uses the deployment’s normal tool access.
 
 Use `M-x niwa-schedules-list-open` (Standing jobs in the workspace menu)
 to see the cadence, run time, expiry and status. A one-time job shows its
@@ -1826,25 +1758,13 @@ The slice-1 acceptance contract is:
 Direct bearer shares are the exception to "only the owner", by design.  A view
 link shows the chat's earlier discussion and future reports and can neither steer
 nor launch.  A full link queues prompts and launches tasks from the owner's
-approved menu *as a collaborator*; it cannot change policy, widen permissions,
-steer an existing task or reach a task room.  An owner link is the owner only
-when it authenticated as one.  `/collab` and the share panel warn that forwarding
-a link gives its holder the same access.
+configured menu. An owner link is the owner only when it authenticated as one.
+`/collab` and the share panel warn what access forwarding a link grants. Once
+work is admitted, the sender does not change the tools available to the turn.
 
-**Who has it.**  Only the workspace chat and the tasks delegated to are offered
-the tool, and the handler refuses every other root, including a forged call
-from an ordinary session.  It is hidden from a turn written through a link that no longer holds, and from
-a continuation of a collaborator's work; a guest merely being connected neither
-grants nor removes it.  It is also unavailable under Plan mode (visibility, the permission decision and the
-handler each refuse `start` and `report`), to child agents, and when the
-coordination record is unreadable.  It is not read-only: Ask and Edits show an
-approval card, full-auto allows it, and a valid collaborator's `start` is the
-one call preapproved (see Collaborator turns).  A new task always starts in the narrowest
-mode, never inheriting full-auto, and a follow-up to a task is refused when the
-task's permission mode is wider than the requester's current one.  The task's
-`ask` mode is set on its session before any dispatch and saved, whatever the
-global default is, and the requester's mode is the one in force in its own data
-buffer when it asks, including the narrower scope of the running turn.
+**Who has it.** Only the workspace chat and delegated tasks are offered the
+tool. The handler refuses other roots, including ordinary sessions. It is
+unavailable to child agents and when the coordination record is unreadable.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the
@@ -1892,47 +1812,9 @@ never delegated.
 owner link.  View and full links neither list them nor open a guessed id, and an
 unreadable record hides every session from them.
 
-**Collaborator turns.**  A momentary roster is not provenance.  The turn's own
-attribution (`niwa-view--turn-guest-attribution`, a `guest-prompt` carrying the
-guest's role and the admitting room id, set where the prompt is inserted and
-persisted in the transcript) decides.  A full guest's turn may `start` a new task
-even after the guest disconnects; the request record keeps an `:origin`
-(collaborator, name, room) that also rides on the report mail.  Stopping,
-rotating or restarting sharing changes the room id and revokes the grant: the
-tool is then refused for that turn, though the attribution stays.  Guest names
-are self-chosen labels, not identities.
-
-The turn runs capped: the request-scoped mode override narrows it to `ask`
-whatever the baseline (full-auto included) and never widens it.  A valid full
-link needs no owner card for `start`: where only the mode would ask, the shared
-permission chain (`niwa-check-permission--tail-decision`) asks
-`niwa-tool-delegate-collaborator-decision`, which allows a new task only while
-the turn is a live collaborator's (the admitting room still holds; a disconnect
-alone does not matter), no task is being steered, Plan mode is off and the launch
-resolves from the owner's menu; an out-of-menu launch is denied.  Explicit deny,
-ask and allow rules, Plan and one-shot policy decide first, so an owner's
-`Delegate` ask rule still asks, and the handler checks the grant again at
-dispatch, so a share stopped in between refuses the launch.  Any other call, the
-owner's own included, takes the ordinary path: Ask and Edits show the owner's
-approval card, and so do all other approvals, which only an owner link answers
-(a guest cannot approve any other launch or permission change).  The
-gate is the room's, not the producer's: in the workspace chat's room
-(`niwa-collaboration--audience-peer-p`) every permission, plan, patch and Ask
-card is shown to and answerable by an owner link only, whoever's turn raised it.
-`Schedule`, `CreateGoal`, `Monitor`, `Agent`, `Bash`, `Eval` and `WriteStdin` are
-denied for the capped turn so it creates no unattended re-entry (a yielded
-execution's completion would wake the chat as the owner); a collaborator's turn
-also cannot start or change a Goal, including by `/goal`.  The chat coordinates;
-a launched task does the running.  A wake carrying a collaborator's report mail
-is capped the same way and may not launch or steer.  An active Goal does not
-continue by itself after a capped turn settles (`niwa-goal-continue-if-idle`
-answers `collaborator`): its next automatic turn would run as the owner on the
-collaborator's text.  The Goal stays active, and the owner's next turn resumes it;
-no state outlives that turn.
-
-Rooms do not survive a restart and each start draws a new room id, so after a
-restart (or a stop and restart of sharing) a persisted collaborator turn finds no
-matching room and holds no grant; the attribution stays in the transcript.
+**Admission.** The host rechecks admission before a queued prompt starts.
+Attribution records where input came from; it does not set a tool ceiling.
+See [Tool execution and trust](permissions.md).
 
 **Handoff and access.**  The workspace is not a confidentiality boundary
 between the owner and a worker.  Delegation grants no new read access, guest

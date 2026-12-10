@@ -182,7 +182,6 @@
      (let* ((root (niwa-session-save-path session))
             (niwa-execution-mailbox-delivery-function
              #'niwa-tool-exec-handle-execution-event)
-            (niwa-sandbox-mode 'off)
             (gate (file-name-concat (file-local-name root) "producer-go"))
             records)
        (unwind-protect
@@ -199,7 +198,7 @@
                   :command (list "sh" "-c"
                                  "while [ ! -f \"$1\" ]; do sleep .02; done; printf 'first\n'; sleep 60"
                                  "sh" gate)
-                  :workdir root :writable-roots (list root)
+                  :workdir root
                   :artifact-directory
                   (niwa-tool-exec--execution-artifact-directory session nil)))
                (test-niwa-execution--wait (lambda () (= 2 (length records))))

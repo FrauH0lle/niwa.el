@@ -634,38 +634,20 @@ process killed there would; the read that follows completes it."
            (three (funcall uuid (test-niwa-instruction-store--note source "three")))
            (path (niwa-instruction-store-path workspace))
            (legacy (niwa-instruction-store--legacy-path workspace))
-           (mode (lambda (id)
-                   (plist-get (test-niwa-instruction-store--stored
-                               workspace id 'niwa-note-settings)
-                              :permission-mode)))
-           (niwa-instruction-store--warned nil)
            ;; A refused change would leave its request text here.
            (kill-ring nil)
            record)
       (niwa-instruction-store-sync workspace)
-      ;; The store as a client before `state/' left it.  Its provenance is
-      ;; unknown, so a mode above the default is dropped, `ask' kept.
       (setq record (test-niwa-instruction-store--record workspace))
-      (test-niwa-instruction-store--edit-record
-       record one 'niwa-note-settings '(:permission-mode full-auto))
-      (test-niwa-instruction-store--edit-record
-       record two 'niwa-note-settings '(:permission-mode ask))
-      (write-region (niwa-instruction-store--print record) nil path nil 'silent)
       (rename-file path legacy)
       (should-not (niwa-instruction-store--current-hash workspace))
       (should (eq 'ok (plist-get (test-niwa-instruction-store--adopt workspace crash)
                                  :status)))
       (should-not (file-exists-p legacy))
-      (should-not (funcall mode one))
-      (should (eq 'ask (funcall mode two)))
-      (should (assq 'legacy-modes niwa-instruction-store--warned))
       (should (niwa-instruction-store--current-hash workspace))
-      ;; An older client, still holding the migrated record, edits TWO,
-      ;; raises its mode and deletes THREE.
+      ;; An older client edits TWO and deletes THREE.
       (let ((old (copy-tree record)))
         (test-niwa-instruction-store--edit-record old two 'niwa-note-text "edited")
-        (test-niwa-instruction-store--edit-record
-         old two 'niwa-note-settings '(:permission-mode full-auto))
         (dolist (entry (plist-get old :files))
           (setcdr entry (plist-put (cdr entry) :instructions
                                    (cl-remove three (plist-get (cdr entry) :instructions)
@@ -679,9 +661,7 @@ process killed there would; the read that follows completes it."
       (test-niwa-instruction-store--adopt workspace crash)
       (should (equal "edited" (test-niwa-instruction-store--stored-text workspace two)))
       (should-not (file-exists-p legacy))
-      ;; The raised mode is not imported: the store's own value stays.
-      (should-not (funcall mode one))
-      (should (eq 'ask (funcall mode two)))
+      (should (equal "one" (test-niwa-instruction-store--stored-text workspace one)))
       (should-not (test-niwa-instruction-store--stored-text workspace three))
       (should-not kill-ring)
       ;; Control: an unreadable legacy file is left in place.

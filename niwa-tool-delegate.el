@@ -17,8 +17,6 @@
 
 (declare-function niwa-current-origin "niwa-tools" ())
 (declare-function niwa-plan-read-only-p "niwa-agents" ())
-(declare-function niwa-permission--decision "niwa-permissions"
-                  (outcome via &rest props))
 
 (defun niwa-tool-delegate--arg (args key)
   "Return ARGS' non-empty value for KEY, or nil."
@@ -34,27 +32,6 @@
                     (intern workload))
         :model (niwa-tool-delegate--arg args :model)
         :effort (niwa-tool-delegate--arg args :effort)))
-
-(defun niwa-tool-delegate-collaborator-decision (args)
-  "Return the decision for a collaborator's Delegate start with ARGS, or nil.
-Called by the shared permission chain only where the mode alone would ask: a
-full link's valid turn in the workspace chat may launch a new task from the
-owner's menu without an owner card.  Explicit deny, ask and allow rules, Plan
-mode and one-shot policy all decide before it.  The owner's own calls,
-follow-ups, other actions and a revoked or continued turn get nil, and the
-handler checks the grant again at dispatch."
-  (when-let* ((session (bound-and-true-p niwa--session))
-              ((equal (plist-get args :action) "start"))
-              ((niwa-tool-delegate--arg args :assignment))
-              ((not (niwa-tool-delegate--arg args :task_session)))
-              ((not (niwa-plan-read-only-p)))
-              ((eq 'collaborator (niwa-coordination-turn-kind session)))
-              ((not (niwa-coordination-delegate-denial session))))
-    (condition-case err
-        (progn (niwa-launch-resolve (niwa-tool-delegate--launch-request args))
-               (niwa-permission--decision 'allow 'collaborator-preapproval))
-      (niwa-launch-rejected
-       (niwa-permission--decision 'deny 'launch-menu :reason (cadr (cdr err)))))))
 
 (defun niwa-tool-delegate--request-json (request)
   "Return REQUEST's model-facing route and status."

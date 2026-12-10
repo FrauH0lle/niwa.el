@@ -16,8 +16,9 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-transport)
 (require 'niwa-chat)
+(require 'niwa-permission-rules)
 (require 'niwa-workspace)
-(require 'niwa-permissions)
+
 (require 'niwa-context-summary)
 (require 'niwa-utilities)
 (require 'niwa-agent-control)
@@ -652,103 +653,6 @@
             (puthash 3 '(:name "Owner" :writable t :owner t) guests)
             (should (offered chat))))))))
 
-(niwa-deftest niwa-tool-delegate/never-widens-the-requesters-permission-ceiling ()
-  (niwa-coordination-test--with-workspace
-    (let* ((chat (niwa-coordination-chat workspace))
-           (session (buffer-local-value 'niwa--session chat))
-           (niwa-permission-mode 'full-auto))
-      ;; Even a full-auto requester starts its task in the narrowest mode: the
-      ;; model choice and the preset never grant authority.
-      (setf (niwa-session-permission-mode session) 'full-auto)
-      (let* ((started (niwa-coordination-test--tool
-                       chat '(:action "start" :assignment "Investigate #42."
-                              :model "co-test:co-other")))
-             (id (plist-get started :request_id))
-             (task (niwa-coordination--live-buffer (plist-get started :task_session)))
-             (task-session (buffer-local-value 'niwa--session task)))
-        (should (eq 'ask (niwa-permission-mode-effective task-session)))
-        (niwa-test--await 5 "The task never received its request"
-          (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
-        (niwa-coordination-report task-session "Done.")
-        (niwa-test--await 5 "The report never arrived"
-          (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
-        (niwa-abort task)
-        ;; The owner later widens the task and narrows the chat: the chat can
-        ;; no longer steer it.
-        (setf (niwa-session-permission-mode task-session) 'full-auto
-              (niwa-session-permission-mode session) 'ask)
-        (should-error (niwa-coordination-test--tool
-                       chat `(:action "start" :assignment "More."
-                              :task_session ,(plist-get started :task_session)))
-                      :type 'user-error)
-        (should (= 1 (length (niwa-coordination-requests workspace))))
-        ;; At the same ceiling the follow-up is accepted.
-        (setf (niwa-session-permission-mode session) 'full-auto)
-        (should (niwa-coordination-test--tool
-                 chat `(:action "start" :assignment "More."
-                        :task_session ,(plist-get started :task_session))))))))
-
-(niwa-deftest niwa-tool-delegate/a-new-task-is-persisted-in-ask-whatever-the-default ()
-  (niwa-coordination-test--with-workspace
-    (let ((old (default-toplevel-value 'niwa-permission-mode))
-          task-id)
-      (unwind-protect
-          (progn
-            ;; The real global default, not a dynamic binding, is full-auto.
-            (set-default-toplevel-value 'niwa-permission-mode 'full-auto)
-            (let* ((chat (niwa-coordination-chat workspace))
-                   (session (buffer-local-value 'niwa--session chat)))
-              (setf (niwa-session-permission-mode session) 'full-auto)
-              (let* ((request (niwa-coordination-test--delegate session "Look."))
-                     (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
-                (setq task-id (plist-get request :recipient-id))
-                ;; The slot itself says ask, so neither the default nor a reopen
-                ;; can lift it before the first dispatch.
-                (should (eq 'ask (niwa-session-permission-mode
-                                  (buffer-local-value 'niwa--session task))))
-                (niwa-abort task)
-                (let (kill-buffer-query-functions)
-                  (kill-buffer (buffer-local-value 'niwa--view-buffer task))
-                  (kill-buffer task))
-                (let ((reopened (niwa-coordination--session-buffer workspace task-id)))
-                  (should (eq 'ask (niwa-session-permission-mode
-                                    (buffer-local-value 'niwa--session reopened))))
-                  (should (eq 'ask (niwa-permission-mode-effective
-                                    (buffer-local-value 'niwa--session reopened))))))))
-        (set-default-toplevel-value 'niwa-permission-mode old)))))
-
-(niwa-deftest niwa-tool-delegate/a-follow-up-obeys-the-running-requests-scope ()
-  (niwa-coordination-test--with-workspace
-    (let* ((chat (niwa-coordination-chat workspace))
-           (session (buffer-local-value 'niwa--session chat))
-           (request (niwa-coordination-test--delegate session "Look."))
-           (task-id (plist-get request :recipient-id))
-           (task (niwa-coordination--live-buffer task-id)))
-      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
-      (niwa-test--await 5 "The report never arrived"
-        (eq 'delivered (plist-get (niwa-coordination--get workspace (plist-get request :id))
-                                  :status)))
-      (niwa-abort task)
-      ;; The owner's baseline is full-auto and so is the task's, but the turn that
-      ;; asks for the follow-up runs narrowed to ask.
-      (setf (niwa-session-permission-mode session) 'full-auto
-            (niwa-session-permission-mode (buffer-local-value 'niwa--session task))
-            'full-auto)
-      (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
-        (niwa-view-composer-insert "Go on.")
-        (niwa-view-send))
-      (niwa-test--await 5 "The chat turn never started"
-        (buffer-local-value 'niwa--current-request chat))
-      (setf (niwa-request-permission-mode-override
-             (buffer-local-value 'niwa--current-request chat))
-            'ask)
-      ;; Called from an unrelated buffer: the scope must come from the request
-      ;; in the requester's data buffer, not from whatever buffer is current.
-      (with-temp-buffer
-        (should-error (niwa-coordination-delegate session "More." nil task-id)
-                      :type 'user-error))
-      (should (= 1 (length (niwa-coordination-requests workspace)))))))
-
 (niwa-deftest niwa-coordination-reserved-ids/reread-only-when-the-record-changes ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
@@ -1110,15 +1014,10 @@ Return the segment number it ends in."
         ;; The turn the guest wrote is guest-driven whoever is connected now.
         (should (eq 'collaborator (niwa-coordination-turn-kind session)))
         (should-not (string-search "Legacy guest assignment." (car payloads)))
-        ;; Stopping the room takes away new launches, not the turn itself.
+        ;; Stopping the room does not interrupt an admitted turn.
         (let ((running (buffer-local-value 'niwa--current-request chat)))
           (niwa-collaboration-stop-session chat)
           (should (eq running (buffer-local-value 'niwa--current-request chat))))
-        (should-not (offered))
-        (should-error (niwa-coordination-test--tool
-                       chat '(:action "start" :assignment "x"))
-                      :type 'user-error)
-        (should-not (niwa-coordination-requests workspace))
         ;; Once the guest's turn ends nothing guest-written is running; whether
         ;; the settle hook has already consumed the attribution depends on which
         ;; collaboration modules are loaded, so only the next turn is asserted.
@@ -1159,7 +1058,6 @@ Return the segment number it ends in."
       (niwa-session-artifacts-save session chat nil t)
       (let* ((request (niwa-coordination-test--delegate session "Investigate #42."))
              (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
-             (task-session (buffer-local-value 'niwa--session task))
              (root-dir (niwa-workspace-root workspace))
              (files (cl-remove-if-not
                      (lambda (file)
@@ -1177,14 +1075,6 @@ Return the segment number it ends in."
           (should (cl-some (lambda (f) (string-match-p "/\\.publications/.*\\.data\\'" f))
                            relative)))
         (dolist (file files)
-          ;; None is protected from reads, and none is outside the task's root.
-          (should-not (niwa-permission-rules-path-protected-p file nil 'read))
-          (let ((facts (niwa-permission--preflight
-                        "Read" :tool-struct (niwa-tool-get "Read") :path file
-                        :session task-session :workspace-root root-dir
-                        :mode (niwa-permission-mode-effective task-session))))
-            (should-not (plist-get facts :workspace-boundary-p))
-            (should-not (plist-get facts :early-decision)))
           ;; The real Read tool returns the text files and refuses the binary ones.
           (let ((outcome (condition-case err
                              (niwa-coordination-test--run-tool

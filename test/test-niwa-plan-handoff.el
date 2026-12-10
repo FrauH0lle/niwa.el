@@ -23,7 +23,7 @@
 (require 'niwa-goal)
 (require 'niwa-interaction-prompt)
 (require 'niwa-mention-bindings)
-(require 'niwa-permissions)
+
 (require 'niwa-presets)
 (require 'niwa-prompt-submission)
 (require 'niwa-session-artifacts)
@@ -486,7 +486,7 @@
              session buffer
              (list :selection
                    '(:location here :context summary
-                   :execution direct :mode ask
+                   :execution direct
                    :instructions "Use $tdd exactly.")
                    :accepted
                    (list :path "local/plans/accepted.md"
@@ -529,47 +529,45 @@
                      "niwa [/tmp/explicit/worktree]: No accepted plan implementation to retry")))))
 
 (niwa-deftest niwa-plan-handoff-selection-valid-p
-  (:doc "accepts exactly the supported location/context/mode matrix")
+  (:doc "accepts exactly the supported location/context/execution matrix")
   ,test
   (test)
   (dolist (selection
-           '((:location here :context current :execution direct :mode ask)
-             (:location here :context fresh :execution direct :mode edits)
+           '((:location here :context current :execution direct)
+             (:location here :context fresh :execution direct)
              (:location worktree :context summary :execution direct
-                        :mode full-auto
                         :skills ((:name "alpha"
                                   :source-file "/tmp/alpha/SKILL.md"))
                         :instructions "Run tests"
                         :model-provider "OpenAI:gpt-5"
                         :reasoning-effort high)
-             (:location here :context current :execution goal :mode ask
+             (:location here :context current :execution goal
                         :goal-token-budget 1000)
-             (:location here :context fresh :execution goal :mode ask)
-             (:location here :context summary :execution goal :mode ask)
-             (:location worktree :context fresh :execution goal :mode ask)
-             (:location worktree :context summary :execution goal :mode ask)
-             (:location worktree :context current :execution direct :mode ask)))
+             (:location here :context fresh :execution goal)
+             (:location here :context summary :execution goal)
+             (:location worktree :context fresh :execution goal)
+             (:location worktree :context summary :execution goal)
+             (:location worktree :context current :execution direct)))
     (should (niwa-plan-handoff-selection-valid-p selection)))
   (dolist (selection
-           '((:location elsewhere :context current :execution direct :mode ask)
-             (:location here :context current :execution other :mode ask)
-             (:location here :context current :execution direct :mode plan)
-             (:location here :context current :execution goal :mode ask
+           '((:location elsewhere :context current :execution direct)
+             (:location here :context current :execution other)
+             (:location here :context current :execution goal
                         :goal-token-budget 0)
-             (:location here :context current :execution goal :mode ask
+             (:location here :context current :execution goal
                         :goal-token-budget "1000")))
     (should-not (niwa-plan-handoff-selection-valid-p selection)))
 
   :doc "rejects malformed implementation extras"
   (dolist
       (selection
-       '((:location here :context current :execution direct :mode ask
+       '((:location here :context current :execution direct
                     :skills ((:name "alpha" :source-file "relative")))
-         (:location here :context current :execution direct :mode ask
+         (:location here :context current :execution direct
                     :instructions 42)
-         (:location here :context current :execution direct :mode ask
+         (:location here :context current :execution direct
                     :model-provider openai)
-         (:location here :context current :execution direct :mode ask
+         (:location here :context current :execution direct
                     :reasoning-effort "high")))
     (should-not (niwa-plan-handoff-selection-valid-p selection))))
 
@@ -579,8 +577,7 @@
   (test)
   (let ((record
          '(:step submit
-           :selection (:location here :context current :execution direct
-                       :mode ask :model-provider "OpenAI:gpt-5")
+           :selection (:location here :context current :execution direct :model-provider "OpenAI:gpt-5")
            :accepted (:path "plans/accepted.md" :hash "h"))))
     (should (equal (plist-get record :selection)
                    (niwa-plan-handoff--validate-record record)))
@@ -590,8 +587,7 @@
   (should-error
    (niwa-plan-handoff--validate-record
     '(:step submit
-      :selection (:location here :context current :execution direct
-                  :mode ask :model-provider "OpenAI:gpt-5")
+      :selection (:location here :context current :execution direct :model-provider "OpenAI:gpt-5")
       :accepted (:path "../escape.md" :hash "h")))))
 
 (niwa-deftest niwa-plan-handoff--dispatch-submission
@@ -608,8 +604,7 @@
                           (niwa-goal--create
                            :id "reserved" :status 'active
                            :implementation-policy
-                           '(:model-provider "Test:model" :reasoning-effort nil
-                             :permission-mode edits))))
+                           '(:model-provider "Test:model" :reasoning-effort nil))))
                (fsm (gptel-make-fsm :info nil))
                (draft "> quoted\nsecond line")
                dispatched)
@@ -647,7 +642,7 @@
                              (setq dispatched t)
                              fsm)))
                   (niwa-plan-handoff--dispatch-submission
-                   session data '(:goal-id "reserved") (list :execution execution :mode 'edits
+                   session data '(:goal-id "reserved") (list :execution execution
                                           :model-provider "Test:model")
                    nil "Implement"
                    (niwa-prompt-submission-create
@@ -671,7 +666,7 @@
          (data-buffer (generate-new-buffer " *plan-submit-data*"))
          (view-buffer (generate-new-buffer " *plan-submit-view*"))
          (selection
-          '(:location here :context current :execution direct :mode edits
+          '(:location here :context current :execution direct
             :model-provider "OpenAI:gpt-5" :reasoning-effort high
             :instructions "Use $alpha"))
          (record

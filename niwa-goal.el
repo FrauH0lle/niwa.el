@@ -62,11 +62,6 @@
   "niwa-pending-inputs")
 (autoload 'niwa-view--run-follow-up-drain "niwa-pending-inputs")
 
-;; `niwa-permission-queue'
-(declare-function niwa-permission-absence-held-p
-                  "niwa-permission-queue" (session))
-(autoload 'niwa-permission-absence-held-p "niwa-permission-queue")
-
 ;; `niwa-plan'
 (declare-function niwa-plan-artifact-path-p "niwa-plan" (path))
 (declare-function niwa-plan-read-artifact "niwa-plan"
@@ -169,14 +164,9 @@ Their sum outlasts a short network outage such as a dropped Wi-Fi link.")
 Each entry is (GOAL . TOUCHED).  Touching GOAL revokes its claim even if
 its durable contents later return to their original values.")
 
-(declare-function niwa-coordination-goal-denial "niwa-coordination" (session))
-
 (defun niwa-goal--assert-mutation-authority (session &optional buffer)
   "Require SESSION mutation authority before changing Goal state.
 BUFFER defaults to the current buffer."
-  (when-let* (((fboundp 'niwa-coordination-goal-denial))
-              (denial (niwa-coordination-goal-denial session)))
-    (user-error "%s" denial))
   (niwa-session-artifacts-assert-mutation-authority
    session (or buffer (current-buffer))))
 
@@ -281,7 +271,7 @@ inherits the effective default; explicit nil means unlimited."
                       (lambda (key)
                         (equal (plist-get stored key)
                                (plist-get implementation-policy key)))
-                      '(:model-provider :reasoning-effort :permission-mode)))
+                      '(:model-provider :reasoning-effort)))
           (error "Reserved Goal %s has a conflicting implementation policy" id)))
       (unless (memq (niwa-goal-status current) '(active paused))
         (error "Reserved Goal %s has terminal status %s"
@@ -398,8 +388,7 @@ never discloses session storage paths."
 
 (defun niwa-goal--pending-interaction-p (session)
   "Return non-nil when SESSION has a pending user interaction."
-  (or (niwa-session-permission-queue session)
-      (niwa-session-pending-plan-approval session)
+  (or (niwa-session-pending-plan-approval session)
       (and (buffer-live-p niwa--view-buffer)
            (niwa-view-interaction-pending-p niwa--view-buffer))))
 
@@ -408,9 +397,6 @@ never discloses session storage paths."
   (when-let* ((budget (niwa-goal-token-budget goal)))
     (or (niwa-goal-tokens-incomplete-p goal)
         (>= (niwa-goal-tokens-used goal) budget))))
-
-(declare-function niwa-coordination-goal-continuation-blocked-p "niwa-coordination"
-                  (session))
 
 (defun niwa-goal-continue-if-idle
     (&optional session buffer prompt-submission)
@@ -426,11 +412,6 @@ Return `dispatched' on dispatch or the deterministic blocking gate symbol."
      ((not goal) 'no-goal)
      ((not (eq (niwa-goal-status goal) 'active)) 'inactive)
      ((buffer-local-value 'niwa--current-request buffer) 'request)
-     ;; A collaborator's turn never continues itself as the owner's.
-     ((and (fboundp 'niwa-coordination-goal-continuation-blocked-p)
-           (niwa-coordination-goal-continuation-blocked-p session))
-      'collaborator)
-     ((niwa-permission-absence-held-p session) 'absence)
      ((or (niwa-session-pending-steering session)
           (niwa-session-pending-input-paused session))
       'pending-input)

@@ -79,7 +79,7 @@
                   "niwa-view-composer" (info data-buffer))
 (autoload 'niwa-view--agent-fsm-p "niwa-view-composer")
 (declare-function niwa-view--composer-mode-badge
-                  "niwa-view-composer" (&optional mode))
+                  "niwa-view-composer" ())
 (autoload 'niwa-view--composer-mode-badge "niwa-view-composer")
 (declare-function niwa-view-composer-buffer "niwa-view-composer" (&optional view))
 (autoload 'niwa-view-composer-buffer "niwa-view-composer")
@@ -624,7 +624,7 @@ Only activity is animated; FRAME selects its display palette."
          (separator (propertize " · " 'face 'niwa-view-spinner))
          (notice
           (when (and attention (> room 4))
-            (let* ((available (- room 3))
+            (let* ((available (- room (if (string-empty-p badge) 0 3)))
                    (hint " · C-c C-j")
                    (text (concat "⚠ " attention hint)))
               (when (> (string-width text) available)
@@ -650,12 +650,13 @@ Only activity is animated; FRAME selects its display palette."
               (put-text-property 0 1 'face 'warning text)
               text))))
     (when notice
-      (setq badge (concat badge separator notice)
+      (setq badge (concat badge (unless (string-empty-p badge) separator) notice)
             room (- width (string-width badge))))
     (if (and status (>= room 13))
-        (concat badge separator
-                (niwa-view--format-spinner-line
-                 status nil display-status (- room 3) frame))
+        (let ((divider (unless (string-empty-p badge) separator)))
+          (concat badge divider
+                  (niwa-view--format-spinner-line
+                   status nil display-status (- room (length divider)) frame)))
       (concat badge "\n"))))
 
 (defun niwa-view--spinner-active-p ()

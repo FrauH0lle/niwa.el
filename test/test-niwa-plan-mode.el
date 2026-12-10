@@ -20,7 +20,7 @@
 (require 'niwa-pending-inputs)
 (require 'niwa-view-agent)
 (require 'niwa-view-render)
-(require 'niwa-permissions)
+
 (require 'niwa-prompt-submission)
 (require 'niwa-reminders)
 (require 'niwa-session-persistence)
@@ -65,31 +65,30 @@
            (niwa-plan-mode--context-description 'summary))))
 
 (niwa-deftest niwa-plan-mode-enter
-  (:doc "enters Plan without changing the underlying permission mode")
+  (:doc "rearms the Plan reminder only when entering a new Plan episode")
   ,test
   (test)
   (let* ((reminder (niwa-reminders-make-plan-mode))
          (session (niwa-session--create
                    :reminders (list reminder)
-                   :name "test" :permission-mode 'full-auto)))
+                   :name "test")))
     (setf (niwa-reminder-last-fired reminder) 5)
     (niwa-plan-mode-enter session)
     (should-not (niwa-reminder-last-fired reminder))
     (setf (niwa-reminder-last-fired reminder) 6)
     (niwa-plan-mode-enter session)
     (should (= 6 (niwa-reminder-last-fired reminder)))
-    (should (niwa-session-plan-mode session))
-    (should (eq 'full-auto (niwa-session-permission-mode session))))
+    (should (niwa-session-plan-mode session)))
 
   :doc "rejects every unfinished Goal status without changing state"
   (dolist (status '(active paused blocked))
     (let ((session
            (niwa-session--create
-            :name "test" :permission-mode 'edits
+            :name "test"
             :goal (niwa-goal--create :status status))))
       (should-error (niwa-plan-mode-enter session) :type 'user-error)
       (should-not (niwa-session-plan-mode session))
-      (should (eq 'edits (niwa-session-permission-mode session)))))
+      ))
 
   :doc "allows a completed Goal to remain as history"
   (let ((session
@@ -108,7 +107,7 @@
 
   :doc "re-entering an active Plan preserves its proposal selection"
   (let* ((selection '(:location here :context current
-                      :execution goal :mode edits))
+                      :execution goal))
          (session
           (niwa-session--create
            :name "test" :plan-mode t
@@ -119,18 +118,17 @@
                               :selection)))))
 
 (niwa-deftest niwa-plan-mode-exit
-  (:doc "leaves Plan without changing the underlying permission mode")
+  (:doc "clears the session's Plan state")
   ,test
   (test)
   (let ((session (niwa-session--create
-                  :name "test" :permission-mode 'edits :plan-mode t)))
+                  :name "test" :plan-mode t)))
     (niwa-plan-mode-exit session)
-    (should-not (niwa-session-plan-mode session))
-    (should (eq 'edits (niwa-session-permission-mode session))))
+    (should-not (niwa-session-plan-mode session)))
 
   :doc "cancels a proposal into a draft and discards its selection"
   (let* ((selection '(:location here :context current
-                      :execution goal :mode edits))
+                      :execution goal))
          (session (niwa-session--create
                    :name "test" :plan-mode t
                    :plan-metadata
@@ -154,21 +152,18 @@
   ,test
   (test)
   (niwa-skills-test--with-model-backends
-    (let ((session (niwa-session--create
-                    :name "test" :permission-mode 'edits)))
-      (with-temp-buffer
-        (setq-local niwa-goal-token-budget 1234
-                    gptel-backend (gptel-get-backend "Balanced")
-                    gptel-model 'balanced-model
-                    gptel-reasoning-effort 'high)
-        (should (equal '(:location here :context current
-                         :execution direct :mode edits
-                         :model-provider "Balanced:balanced-model"
-                         :reasoning-effort high
-                         :goal-token-budget 1234
-                         :skills nil :instructions nil)
-                       (niwa-plan-mode--default-selection session))))
-      (should (eq 'edits (niwa-session-permission-mode session)))))
+    (with-temp-buffer
+      (setq-local niwa-goal-token-budget 1234
+                  gptel-backend (gptel-get-backend "Balanced")
+                  gptel-model 'balanced-model
+                  gptel-reasoning-effort 'high)
+      (should (equal '(:location here :context current
+                       :execution direct
+                       :model-provider "Balanced:balanced-model"
+                       :reasoning-effort high
+                       :goal-token-budget 1234
+                       :skills nil :instructions nil)
+                     (niwa-plan-mode--default-selection)))))
 
   :doc "resolves implementation policy independently of planning without mutation"
   (niwa-skills-test--with-model-backends
@@ -192,7 +187,7 @@
           (setq-local niwa-model-workloads
                       (cons '(planning :provider "Missing:planner")
                             (and (car case) (list (car case)))))
-          (let ((selection (niwa-plan-mode--default-selection session)))
+          (let ((selection (niwa-plan-mode--default-selection)))
             (should (equal (cadr case) (plist-get selection :model-provider)))
             (should (eq (caddr case) (plist-get selection :reasoning-effort)))))
         (should (eq 'balanced-model gptel-model))
@@ -212,7 +207,7 @@
                           (:tier balanced :provider "Fast:fast-model")))
           (setq-local niwa-model-workloads
                       (list (cons 'plan-implementation policy)))
-          (should-error (niwa-plan-mode--default-selection session)
+          (should-error (niwa-plan-mode--default-selection)
                         :type 'user-error))
         (should-not (niwa-session-plan-metadata session))))))
 
@@ -221,7 +216,7 @@
   ,test
   (test)
   (let* ((selection '(:location here :context current
-                      :execution direct :mode edits))
+                      :execution direct))
          (session (niwa-session--create
                    :name "test" :plan-mode t
                    :plan-metadata
@@ -272,19 +267,18 @@
   (dolist (failure '(goal-save submission))
     (let* ((session
             (niwa-session--create
-             :name "test" :plan-mode t :permission-mode 'ask))
+             :name "test" :plan-mode t))
            (chat-buffer (generate-new-buffer " *plan-committed-failure*"))
            (selection
             (list :location 'here :context 'current
                   :execution (if (eq failure 'goal-save) 'goal 'direct)
-                  :mode 'edits :model-provider "Test:test-model"))
+                  :model-provider "Test:test-model"))
            (outcome (list :accept t :selection selection))
            (entry
             (niwa-plan-mode--approval-entry
              "# Accepted" chat-buffer session selection))
            (archives 0)
            (saves 0)
-           (transitions 0)
            (submissions 0)
            (submission-fails (eq failure 'submission)))
       (unwind-protect
@@ -307,10 +301,6 @@
                     (cl-incf saves)
                     (when (and (eq failure 'goal-save) (= saves 1))
                       (error "Reservation save failed"))))
-                 ((symbol-function 'niwa-permission-mode-transition)
-                  (lambda (_mode)
-                    (cl-incf transitions)
-                    (ert-fail "Implementation changed the session mode")))
                  ((symbol-function 'niwa-plan-handoff--submit)
                   (lambda (&rest _)
                     (cl-incf submissions)
@@ -326,14 +316,10 @@
               (should (eq 'accepted (plist-get metadata :status)))
               (should (string-match-p "failed"
                                       (plist-get retry :failure)))
-              (should (= 0 transitions))
               (should (= 2 saves))
               (should (= (if (eq failure 'goal-save) 0 1) submissions)))
             (setq submission-fails nil)
             (niwa-retry-plan-implementation session chat-buffer)
-            (should (eq 'ask
-                        (niwa-session-permission-mode session)))
-            (should (= 0 transitions))
             (should (= 3 saves))
             (should (= (if (eq failure 'goal-save) 1 2) submissions))
             (should (= 1 archives))))
@@ -342,8 +328,7 @@
 (niwa-deftest niwa-plan-approval-render
   (:quiet t :doc "a failing renderer keeps the proposal restorable")
   (let* ((selection '(:location here :context current :execution direct
-                      :mode ask :model-provider "Test:test-model"
-                      :reasoning-effort nil))
+                      :model-provider "Test:test-model" :reasoning-effort nil))
          (session
           (niwa-session--create
            :name "test" :plan-mode t
@@ -364,15 +349,15 @@
       (should (equal selection (plist-get metadata :selection))))))
 
 (niwa-deftest niwa-plan-mode--render-approval
-  (:doc "renders and toggles execution without applying Mode before acceptance")
+  (:doc "renders and edits implementation options before acceptance")
   ,test
   (test)
   (let* ((session (niwa-session--create
-                   :name "test" :permission-mode 'edits))
+                   :name "test"))
          (data-buffer (generate-new-buffer " *plan-approval-data*"))
          (view-buffer (generate-new-buffer " *plan-approval-view*"))
          (selection
-          (let ((value (niwa-plan-mode--default-selection session)))
+          (let ((value (niwa-plan-mode--default-selection)))
             (plist-put value :model-provider "OpenAI:gpt-5")
             (plist-put value :reasoning-effort 'low)
             value))
@@ -417,7 +402,6 @@
                             "Location    Here"
                             "Context     Current — full planning transcript"
                             "Execution   Direct — one implementation turn"
-                            "Mode        Edits"
                             "Model       OpenAI:gpt-5 · effort low"
                             "Skills      None"
                             "Instructions None"))
@@ -434,7 +418,6 @@
             (dolist (key-row '(("l" . "  Location")
                                ("c" . "  Context")
                                ("e" . "  Execution")
-                               ("m" . "  Mode")
                                ("M" . "  Model")
                                ("s" . "  Skills")
                                ("i" . "  Instructions")
@@ -452,10 +435,6 @@
                        (flatten-tree
                         (get-text-property
                          position 'font-lock-face body))))))
-            (should (eq (lookup-key keymap (kbd "m"))
-                        (lookup-key keymap (kbd "TAB"))))
-            (should (eq (lookup-key keymap (kbd "m"))
-                        (lookup-key keymap (kbd "<tab>"))))
             (should-not (lookup-key keymap (kbd "b")))
             ;; The Budget row is held, inert, so cycling `e' keeps the height.
             (should (string-match-p "^   Budget      Goal execution only$" body))
@@ -502,10 +481,7 @@
             (should (eq 'fresh (plist-get selection :context)))
             (call-interactively (lookup-key keymap (kbd "l")))
             (call-interactively (lookup-key keymap (kbd "c")))
-            (call-interactively (lookup-key keymap (kbd "m")))
             (should rerendered)
-            (should (eq 'full-auto (plist-get selection :mode)))
-            (should (eq 'edits (niwa-session-permission-mode session)))
             (let (checked)
               (cl-letf (((symbol-function 'niwa-plan-handoff-assert-worktree-ready)
                          (lambda (checked-session buffer)
@@ -517,7 +493,6 @@
               (should (eq 'worktree (plist-get accepted :location)))
               (should (eq 'summary (plist-get accepted :context)))
               (should (eq 'goal (plist-get accepted :execution)))
-              (should (eq 'full-auto (plist-get accepted :mode)))
               (should (equal "plan/topic" (plist-get accepted :branch)))
               (should (equal "OpenAI:gpt-5"
                              (plist-get accepted :model-provider)))
@@ -530,7 +505,7 @@
   (let* ((session (niwa-session--create :name "test"))
          (data-buffer (generate-new-buffer " *plan-model-data*"))
          (view-buffer (generate-new-buffer " *plan-model-view*"))
-         (selection (niwa-plan-mode--default-selection session))
+         (selection (niwa-plan-mode--default-selection))
          (entry (niwa-plan-mode--approval-entry
                  "# Plan" data-buffer session selection))
          descriptor outcome)
@@ -564,7 +539,7 @@
   (let* ((session (niwa-session--create :name "test"))
          (data-buffer (generate-new-buffer " *plan-extras-data*"))
          (view-buffer (generate-new-buffer " *plan-extras-view*"))
-         (selection (niwa-plan-mode--default-selection session))
+         (selection (niwa-plan-mode--default-selection))
          (entry (niwa-plan-mode--approval-entry
                  "# Plan" data-buffer session selection))
          (skill (niwa-skill--create
@@ -613,7 +588,7 @@
            (data-buffer (generate-new-buffer " *plan-goal-budget-data*"))
            (view-buffer (generate-new-buffer " *plan-goal-budget-view*"))
            (selection (list :location 'here :context 'current
-                            :execution 'goal :mode 'ask
+                            :execution 'goal
                             :goal-token-budget (car case)))
            (entry (niwa-plan-mode--approval-entry
                    "# Plan" data-buffer session selection))
@@ -646,7 +621,7 @@
          (data-buffer (generate-new-buffer " *plan-edit-budget-data*"))
          (view-buffer (generate-new-buffer " *plan-edit-budget-view*"))
          (selection '(:location here :context current
-                      :execution goal :mode ask :goal-token-budget 100))
+                      :execution goal :goal-token-budget 100))
          (entry (niwa-plan-mode--approval-entry
                  "# Plan" data-buffer session selection))
          (input " 200000 ")
@@ -708,7 +683,7 @@
          (data-buffer (generate-new-buffer " *plan-dirty-data*"))
          (view-buffer (generate-new-buffer " *plan-dirty-view*"))
          (selection '(:location worktree :context fresh
-                      :execution direct :mode ask))
+                      :execution direct))
          (entry (niwa-plan-mode--approval-entry
                  "# Plan" data-buffer session selection))
          descriptor outcome)
@@ -754,7 +729,7 @@
          (data-buffer (generate-new-buffer " *plan-blocked-data*"))
          (view-buffer (generate-new-buffer " *plan-blocked-view*"))
          (selection (list :location 'worktree :context 'current
-                          :execution 'direct :mode 'ask
+                          :execution 'direct
                           :model-provider "Test:model"))
          (entry (niwa-plan-mode--approval-entry
                  "# Plan" data-buffer session selection))
@@ -817,7 +792,7 @@
          (skills '("alpha-long-skill-name" "beta-long-skill-name"
                    "gamma-long-skill-name"))
          (selection (list :location 'here :context 'current
-                          :execution 'direct :mode 'ask
+                          :execution 'direct
                           :model-provider model
                           :instructions "Preserve the first requirement.\nAlso verify recovery."
                           :skills (mapcar (lambda (name) (list :name name))
@@ -872,8 +847,8 @@
   :doc "cycling a setting preserves a multiline leading-> composer draft"
   (niwa-view-test--with-buffers
     (let* ((session (niwa-session--create
-                     :name "test" :permission-mode 'edits))
-           (selection (niwa-plan-mode--default-selection session))
+                     :name "test"))
+           (selection (niwa-plan-mode--default-selection))
            (entry (niwa-plan-mode--approval-entry
                    "# Plan" data-buf session selection))
            (draft "> first line\nsecond line")
@@ -898,7 +873,7 @@
   :doc "hides, rebuilds, reopens, and cancels a pending approval"
   (niwa-view-test--with-buffers
     (let* ((selection '(:location here :context current
-                        :execution direct :mode ask
+                        :execution direct
                         :goal-token-budget nil))
            (session
             (niwa-session--create
@@ -968,7 +943,7 @@
   :doc "loads the queue helpers its renderer and settlement need"
   (niwa-view-test--with-buffers
     (let* ((selection '(:location here :context current
-                        :execution direct :mode ask
+                        :execution direct
                         :goal-token-budget nil))
            (session
             (niwa-session--create
@@ -1088,7 +1063,7 @@
                    :name "test"  :plan-mode t
                    :plan-metadata
                    '(:selection (:location here :context current
-                                 :execution goal :mode edits
+                                 :execution goal
                                  :model-provider "Chosen:model" :reasoning-effort low
                                  :goal-token-budget 2468)))))
     (unwind-protect
@@ -1122,7 +1097,7 @@
                           (niwa-session-pending-plan-approval session)
                           :body)))
           (should (equal '(:location here :context current
-                           :execution goal :mode edits
+                           :execution goal
                            :model-provider "Chosen:model" :reasoning-effort low
                            :goal-token-budget 2468)
                          (plist-get
@@ -1211,7 +1186,7 @@
          (plan "# Restored plan")
          (hash (niwa-plan-hash plan))
          (selection '(:location here :context current
-                      :execution goal :mode edits
+                      :execution goal
                       :model-provider "OpenAI:gpt-5"
                       :reasoning-effort nil
                       :goal-token-budget 1357))
@@ -1262,7 +1237,7 @@
            (list :path "local/plans/current.md" :hash hash :status 'proposed
                  :proposal-id (list 1 2 hash)
                  :selection '(:location here :context current
-                              :execution direct :mode ask)))))
+                              :execution direct)))))
     (unwind-protect
         (progn
           (make-directory (file-name-directory path) t)
@@ -1309,7 +1284,7 @@
            (list :path "local/plans/current.md" :hash hash :status 'proposed
                  :proposal-id (list 1 2 hash)
                  :selection '(:location here :context current
-                              :execution direct :mode ask)))))
+                              :execution direct)))))
     (unwind-protect
         (progn
           (make-directory (file-name-directory path) t)
@@ -1332,16 +1307,14 @@
   (test)
   (let* ((save-dir (make-temp-file "niwa-plan-direct-" t))
          (session (test-niwa-session-persistence--leased-session save-dir
-                   :name "test"
-                   :permission-mode 'edits :plan-mode t))
+                   :name "test" :plan-mode t))
          (data-buffer (generate-new-buffer " *plan-direct-data*"))
          (view-buffer (generate-new-buffer " *plan-direct-view*"))
          hook-input implementation request-fsm)
     (unwind-protect
         (progn
           (with-current-buffer data-buffer
-            (setq-local niwa--session session
-                        niwa-permission-mode 'edits))
+            (setq-local niwa--session session))
           (cl-letf (((symbol-function 'niwa-view--interaction-target-buffer)
                      (lambda (_buffer) view-buffer))
                     ((symbol-function 'niwa-view--submit-planned-input)
@@ -1362,7 +1335,7 @@
              "# Accepted\n\nDo it." data-buffer session
              '(:accept t
                :selection (:location here :context current
-                           :execution direct :mode full-auto
+                           :execution direct
                            :model-provider "OpenAI:gpt-5"))))
           (let* ((metadata (niwa-session-plan-metadata session))
                  (accepted
@@ -1371,10 +1344,7 @@
                  (address (niwa-plan-resource-address
                            (plist-get metadata :accepted-path))))
             (should-not (niwa-session-plan-mode session))
-            (should (eq 'edits
-                        (niwa-session-permission-mode session)))
-            (should (equal '(:model-provider "OpenAI:gpt-5" :reasoning-effort nil
-                             :permission-mode full-auto)
+            (should (equal '(:model-provider "OpenAI:gpt-5" :reasoning-effort nil)
                            (plist-get implementation :implementation-policy)))
             (should (eq 'accepted (plist-get metadata :status)))
             (should-not (plist-member metadata :verification-pending))
@@ -1400,8 +1370,7 @@
   :doc "constructs Here Goal with immutable contract and canonical kickoff"
   (let* ((save-dir (make-temp-file "niwa-plan-goal-" t))
          (session (test-niwa-session-persistence--leased-session save-dir
-                   :name "test"
-                   :permission-mode 'edits :plan-mode t))
+                   :name "test" :plan-mode t))
          (data-buffer (generate-new-buffer " *plan-goal-data*"))
          (view-buffer (generate-new-buffer " *plan-goal-view*"))
          (niwa-goal-token-budget 1234)
@@ -1410,7 +1379,6 @@
         (progn
           (with-current-buffer data-buffer
             (setq-local niwa--session session
-                        niwa-permission-mode 'edits
                         niwa-goal-token-budget 1234))
           (cl-letf (((symbol-function 'niwa-view--interaction-target-buffer)
                      (lambda (_buffer) view-buffer))
@@ -1442,7 +1410,7 @@
              "Free-form accepted plan." data-buffer session
              '(:accept t
                :selection (:location here :context current
-                           :execution goal :mode full-auto
+                           :execution goal
                            :goal-token-budget 4321
                            :model-provider "OpenAI:gpt-5"))))
           (let* ((metadata (niwa-session-plan-metadata session))
@@ -1458,10 +1426,8 @@
             (should (equal (plist-get metadata :accepted-path)
                            (niwa-goal-plan-reference goal)))
             (should (= 4321 (niwa-goal-token-budget goal)))
-            (should (equal '(:model-provider "OpenAI:gpt-5" :reasoning-effort nil
-                             :permission-mode full-auto)
+            (should (equal '(:model-provider "OpenAI:gpt-5" :reasoning-effort nil)
                            (niwa-goal-implementation-policy goal)))
-            (should (eq 'edits (niwa-session-permission-mode session)))
             (should (= 1234 (buffer-local-value 'niwa-goal-token-budget data-buffer)))
             (should-not (plist-member metadata :accepted-absolute-path))
             (should (string-match-p (regexp-quote address) hook-input))
@@ -1481,11 +1447,10 @@
       (niwa-workspace-clear-registry)
       (delete-directory save-dir t)))
 
-  :doc "Worktree acceptance preserves the source Mode and validated branch"
+  :doc "Worktree acceptance records the validated branch and fork point"
   (let* ((save-dir (make-temp-file "niwa-plan-worktree-accept-" t))
          (session (test-niwa-session-persistence--leased-session save-dir
-                   :name "source"
-                   :permission-mode 'ask :plan-mode t))
+                   :name "source" :plan-mode t))
          (data-buffer (generate-new-buffer " *plan-worktree-accept*"))
          dispatched)
     (unwind-protect
@@ -1496,22 +1461,18 @@
                     ((symbol-function 'niwa-plan-handoff--latest-fork-point-id)
                      (lambda (_session _buffer) "plan-reply"))
                     ((symbol-function 'niwa-plan-handoff--dispatch-accepted)
-                     (lambda (_session _buffer) (setq dispatched t)))
-                    ((symbol-function 'niwa-permission-mode-transition)
-                     (lambda (_mode)
-                       (ert-fail "Worktree acceptance changed source Mode"))))
+                     (lambda (_session _buffer) (setq dispatched t))))
             (niwa-plan-mode--approval-callback
              "# Accepted" data-buffer session
              '(:accept t
                :selection (:location worktree :context fresh
-                           :execution goal :mode full-auto
+                           :execution goal
                            :goal-token-budget 7000
                            :branch "plan/topic"))))
           (let ((retry
                  (plist-get (niwa-session-plan-metadata session)
                             :implementation-retry)))
             (should dispatched)
-            (should (eq 'ask (niwa-session-permission-mode session)))
             (should (eq 'prepare-worktree (plist-get retry :step)))
             ;; The fork point is the reply that proposed the plan.
             (should (equal "plan-reply" (plist-get retry :fork-point-id)))
@@ -1529,7 +1490,7 @@
 
   :doc "feedback preserves Plan and selection while requiring a replacement"
   (let* ((selection '(:location here :context current
-                      :execution goal :mode edits
+                      :execution goal
                       :goal-token-budget 4321))
          (session (niwa-session--create
                    :name "test" :plan-mode t
@@ -1554,7 +1515,7 @@
                    :plan-metadata
                    '(:status proposed :proposal-id (1 2 "h")
                      :selection (:location here :context current
-                                 :execution goal :mode ask
+                                 :execution goal
                                  :goal-token-budget 4321)))))
     (niwa-plan-mode--approval-callback
      "# Plan" (current-buffer) session 'aborted)
@@ -1623,7 +1584,7 @@
          (niwa-session--create
           :name "main"
           :plan-metadata '(:status proposed :proposal-id (1 2 "h")
-                           :selection (:mode edits)))))
+                           :selection (:execution goal)))))
     (niwa-plan-mode--demote-proposal session nil)
     (should (eq 'draft
                 (plist-get (niwa-session-plan-metadata session) :status)))
@@ -1644,12 +1605,6 @@
       (should (equal "first\n\nsecond"
                      (niwa-plan-mode--assistant-prose 1 16))))))
 
-(niwa-deftest niwa-plan-mode--next-mode
-  (:doc "cycles implementation permission modes")
-  ,test
-  (test)
-  (should (eq 'edits (niwa-plan-mode--next-mode 'ask)))
-  (should (eq 'ask (niwa-plan-mode--next-mode 'full-auto))))
 
 (niwa-deftest niwa-plan-mode--next-context
   (:doc "cycles every context, at either location")
@@ -1675,7 +1630,7 @@
   (test)
   (let* ((session (niwa-session--create :name "main"))
          (selection '(:location here :context current
-                      :execution direct :mode ask))
+                      :execution direct))
          (entry
           (niwa-plan-mode--approval-entry
            "# Plan" (current-buffer) session selection)))
@@ -1747,7 +1702,7 @@
   (test)
   (let* ((session
           (niwa-session--create
-           :name "main" :plan-mode t :permission-mode 'ask))
+           :name "main" :plan-mode t))
          (chat-buffer (generate-new-buffer " *niwa-plan-accept-data*"))
          (view-buffer (generate-new-buffer " *niwa-plan-accept-view*"))
          status dispatched)
@@ -1764,7 +1719,7 @@
                    (lambda (&rest _) (setq dispatched t))))
           (niwa-plan-mode--accept
            "# Plan" chat-buffer session
-           '(:location here :context current :execution direct :mode edits))
+           '(:location here :context current :execution direct))
           (should-not (niwa-session-plan-mode session))
           (should dispatched)
           (should (equal '("Preparing implementation..." plan-preparation)

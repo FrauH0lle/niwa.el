@@ -412,8 +412,11 @@ See `niwa-workspace-inbox--write' for why this goes through
   (cl-position permission '(draft-only reviewed allow)))
 
 (defconst niwa-workspace-inbox-disclosure
-  "A session that can post publicly can also read this workspace's project memory and files; anything it can read may appear in its reply.  Read-only access protects them from edits, not from disclosure."
-  "Caveat shown before the owner authorizes public replies.")
+  "Messages matching this connection's rules start work here without asking you.
+That work runs like your own prompts: files, shell, network and live Lisp in
+this Emacs.  Anything it can read may appear in a reply.  Replies post only
+as the connection's Outbox settings allow."
+  "Disclosure shown when the owner accepts Inbox settings.")
 
 (defun niwa-workspace-inbox-connection-settings (workspace connection)
   "Return the active settings for CONNECTION in WORKSPACE, or nil.

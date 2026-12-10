@@ -17,7 +17,7 @@
 (require 'niwa-goal)
 (require 'niwa-interaction-prompt)
 (require 'niwa-pending-inputs)
-(require 'niwa-permissions)
+
 (require 'niwa-chat)
 (require 'niwa-prompt-submission)
 (require 'niwa-session-artifacts)
@@ -58,7 +58,7 @@
          (current-path (file-name-concat save-dir "local" "plans" "current.md"))
          (body "# Immutable accepted plan")
          (selection '(:location here :context fresh
-                      :execution direct :mode full-auto
+                      :execution direct
                       :model-provider "Test:test-model"))
          (record
           (list :step 'prepare-context :selection selection
@@ -67,7 +67,7 @@
                       :hash (niwa-plan-hash body))))
          (session
           (test-niwa-session-persistence--leased-session save-dir
-           :name "test"  :permission-mode 'ask
+           :name "test"
            :plan-metadata
            (list :status 'accepted :implementation-retry record)))
          (data-buffer (generate-new-buffer " *plan-fresh-data*"))
@@ -106,10 +106,9 @@
                     ((symbol-function 'niwa--implement-plan)
                      (lambda (action)
                        (cl-incf attempts)
-                       (should (eq 'full-auto
-                                   (plist-get (plist-get action :implementation-policy)
-                                              :permission-mode)))
-                       (should (eq 'ask (niwa-session-permission-mode session)))
+                       (should (equal "Test:test-model"
+                                      (plist-get (plist-get action :implementation-policy)
+                                                 :model-provider)))
                        (when (= attempts 1)
                          (error "Transport refused"))
                        (setq request-fsm (gptel-make-fsm :info nil)))))
@@ -149,7 +148,7 @@
   (let* ((record
           '(:step prepare-context
             :selection (:location here :context fresh
-                        :execution direct :mode edits
+                        :execution direct
                         :model-provider "Test:test-model")
             :accepted (:path "local/plans/accepted-20260813-120000.md"
                        :hash "hash")))
@@ -181,12 +180,12 @@
          (goal (niwa-goal--create
                 :id "reserved" :status 'paused :reason "session resumed"
                 :implementation-policy
-                '(:model-provider "Test:test-model" :reasoning-effort nil :permission-mode edits)
+                '(:model-provider "Test:test-model" :reasoning-effort nil)
                 :plan-reference "local/plans/accepted-20260813-120000.md"))
          (record
           (list :step 'submit :goal-id "reserved"
                 :selection '(:location here :context current
-                              :execution goal :mode edits
+                              :execution goal
                               :model-provider "Test:test-model")
                 :accepted
                 (list :path "local/plans/accepted-20260813-120000.md"
@@ -244,7 +243,7 @@
          (record
           (list :step 'submit :goal-id "reserved"
                 :selection '(:location here :context current
-                              :execution goal :mode edits
+                              :execution goal
                               :model-provider "Test:test-model")
                 :accepted
                 (list :path "local/plans/accepted-20260813-120000.md"
@@ -299,7 +298,7 @@
          (record
           (list :step 'submit :goal-id "reserved"
                 :selection '(:location here :context current
-                              :execution goal :mode edits
+                              :execution goal
                               :model-provider "Test:test-model")
                 :accepted
                 (list :path "local/plans/accepted-20260813-120000.md"
@@ -374,7 +373,7 @@
          (accepted-path (file-name-concat save-dir "local" "plans" "accepted-20260813-120000.md"))
          (body "# Accepted plan\n\nImplement the endpoint.")
          (selection '(:location here :context summary
-                      :execution direct :mode edits
+                      :execution direct
                       :model-provider "Test:test-model"))
          (record
           (list :step 'prepare-summary :selection selection
@@ -542,7 +541,7 @@
                       :goal-id "reserved"
                       :selection
                       (list :location 'worktree :context 'current :execution 'goal
-                            :mode 'edits :model-provider "test-backend:test-model"
+                            :model-provider "test-backend:test-model"
                             :branch "plan/topic"
                             :skills
                             (list (list :name "local"

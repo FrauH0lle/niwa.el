@@ -101,23 +101,6 @@
         (funcall successor)
         (should (= 2 (length outcomes))))))
 
-  :doc "permission denial is an MCP error and never reaches the handler"
-  (niwa-engine-test--with-session
-    (let ((calls 0) delivered)
-      (niwa-mcp-tools-call
-       request buffer
-       (niwa-tool--create
-        :name "Denied" :read-only-p t
-        :check-permission-async
-        (lambda (_tool _args callback) (funcall callback 'deny))
-        :handler (lambda (_args) (cl-incf calls) '(:result "bad")))
-       nil "toolu_denied"
-       (lambda (result outcome) (setq delivered (list result outcome))))
-      (niwa-test--await 3 "Refusal did not finish" delivered)
-      (should (= calls 0))
-      (should (eq t (plist-get (car delivered) :isError)))
-      (should (eq 'permission-denied (plist-get (cadr delivered) :reason)))))
-
   :doc "child wait cancellation clears waiting activity without cancelling siblings"
   (niwa-engine-test--with-session
     (let* ((child (generate-new-buffer " *waiting-child*"))
@@ -216,7 +199,9 @@
              "toolu_child_patch"
              (lambda (result outcome) (setq delivered (list result outcome))))
             (niwa-test--await 3 "Child Plan refusal did not finish" delivered)
-            (should (eq 'permission-denied (plist-get (cadr delivered) :reason)))
+            (should (eq 'error (plist-get (cadr delivered) :status)))
+            (should (string-search "Plan patches must target session-owned work"
+                                   (plist-get (cadr delivered) :result)))
             (should (equal "child-owned evidence\n"
                            (with-temp-buffer
                              (insert-file-contents path) (buffer-string)))))

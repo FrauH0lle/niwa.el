@@ -20,7 +20,7 @@
 (require 'niwa-chat)
 (require 'niwa-execution-target)
 (require 'niwa-hooks)
-(require 'niwa-permission-log)
+
 (require 'niwa-prompt-submission)
 (require 'niwa-session-durability)
 (require 'niwa-session-recovery)
@@ -172,15 +172,6 @@ The caller releases the lease, removes DIRECTORY and clears the workspace regist
     (setf (niwa-session-working-directory session)
           (file-name-as-directory
            (file-name-concat root "packages" "api")))
-    (setf (niwa-session-permission-mode session) 'ask)
-    (setf (niwa-session-sandbox-mode session) 'required)
-    (setf (niwa-session-permission-rules session)
-          '(("Read"  :path "/tmp/foo/**" :action allow)
-            ("Bash"  :pattern "git log*" :action allow)
-            ("Write" :path "/tmp/bar"    :action deny)))
-    (setf (niwa-session-resource-grants session)
-          '((:path "/tmp/exact-read" :access read)
-            (:path "/tmp/exact-write" :access write)))
     (setf (niwa-session-turn-count session) 5)
     (setf (niwa-session-last-task-write-turn session) 4)
     (setf (niwa-session-task-status-notes session)
@@ -253,7 +244,7 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
          (target (niwa-session-execution-target session))
          (target-incarnation
           (progn
-            (niwa-execution-target-probe target t 'off)
+            (niwa-execution-target-probe target t)
             (niwa-execution-target-incarnation target)))
          (session-id "main-remote-restore")
          (session-dir
@@ -384,7 +375,6 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
                :prompt-index nil
                :chapters nil
                :file-snapshots nil
-               :ptc-checkpoints nil
                :workspace-instruction-hashes nil
                :agent-transcripts nil
                :agent-registry nil

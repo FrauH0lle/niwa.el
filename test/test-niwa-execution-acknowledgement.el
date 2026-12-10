@@ -12,7 +12,6 @@
 (require 'niwa-agent-control)
 (require 'niwa-execution)
 (require 'niwa-execution-process)
-(require 'niwa-sandbox)
 (require 'niwa-structs)
 (require 'niwa-transport)
 (require 'helpers
@@ -143,7 +142,6 @@ which would never produce the mailbox delivery these cases hold."
   :doc "keeps output, identity and the claim until success, then serves polls"
   (let* ((root (make-temp-file "niwa-ack-complete-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          events held calls initial id record pending-error)
     (unwind-protect
         (let ((niwa-execution-event-functions
@@ -191,7 +189,6 @@ which would never produce the mailbox delivery these cases hold."
   :doc "a failed acknowledgement restores the record and a retry reuses its identity"
   (let* ((root (make-temp-file "niwa-ack-retry-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          held ids initial id record)
     (unwind-protect
         (let ((niwa-execution-mailbox-delivery-function
@@ -225,7 +222,6 @@ which would never produce the mailbox delivery these cases hold."
   :doc "a failed delivery leaves the output claimable by its owner"
   (let* ((root (make-temp-file "niwa-ack-fail-poll-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          held initial id)
     (unwind-protect
         (let ((niwa-execution-mailbox-delivery-function
@@ -399,7 +395,6 @@ Return (RECORD ID HELD-ACK-CELL) once the terminal event awaits its ack."
   :doc "an owner stop keeps a finished pending delivery and success retires it"
   (let* ((root (make-temp-file "niwa-ack-owner-stop-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function nil))
     (unwind-protect
         (pcase-let ((`(,record ,id ,held)
@@ -422,7 +417,6 @@ Return (RECORD ID HELD-ACK-CELL) once the terminal event awaits its ack."
   :doc "an owner stop keeps the output unread when the delivery then fails"
   (let* ((root (make-temp-file "niwa-ack-owner-stop-fail-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function nil))
     (unwind-protect
         (pcase-let ((`(,record ,id ,held)
@@ -443,7 +437,6 @@ Return (RECORD ID HELD-ACK-CELL) once the terminal event awaits its ack."
   :doc "ending the session discards a pending delivery and its late ack is inert"
   (let* ((root (make-temp-file "niwa-ack-session-end-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function nil)
          (events nil)
          (niwa-execution-event-functions
@@ -513,7 +506,6 @@ is pushed onto the list variable named by ACKNOWLEDGEMENTS' cell."
    (lambda (session _buffer)
      (let* ((root (niwa-workspace-root (niwa-session-workspace session)))
             (go (file-name-concat root "go"))
-            (niwa-sandbox-mode 'off)
             (acknowledgements (list nil))
             (events nil)
             (latch (symbol-function 'niwa-session-durability-set-unsettled-mutation))

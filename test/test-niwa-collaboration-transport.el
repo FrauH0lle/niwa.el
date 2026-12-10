@@ -413,7 +413,7 @@
     ;; challenge and a sequence number past it, is still refused.
     (should (equal "notice"
                    (plist-get (niwa-collaboration--transport-refusal
-                               transport 1 '(:t "set-mode" :challenge "c" :seq 50
+                               transport 1 '(:t "prompt" :challenge "c" :seq 50
                                              :nonce "socket-b"))
                               :t)))
     (should (eq t (niwa-collaboration--transport-refusal

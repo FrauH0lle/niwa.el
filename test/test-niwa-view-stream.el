@@ -28,7 +28,7 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-execution-transcript)
 (require 'niwa-plugin-registry)
-(require 'niwa-permission-review)
+
 (require 'niwa-structs)
 (require 'niwa-tool-exec)
 (require 'niwa-tool-render-data)
@@ -91,7 +91,7 @@ instead."
   (declare (indent 0) (debug t))
   `(let ((data-buf (generate-new-buffer " *niwa-stream-data*"))
          (view-buf (generate-new-buffer " *niwa-stream-view*"))
-         (niwa-permission-mode 'ask)
+
          (niwa-user-dir
           (file-name-as-directory
            (make-temp-file "niwa-view-stream-user-" t)))
@@ -292,79 +292,6 @@ render would see once gptel has written the batch."
 (niwa-deftest niwa-view-stream-handle-pipeline-event (:quiet t)
   ,test
   (test)
-  :doc "real dispatch binds identical pre-hook rows before reverse reviewer callbacks"
-  (niwa-view-stream-test--with-buffers
-    (let* ((niwa-view-tool-boundary-render-delay 0)
-          (niwa-permission-reviewer 'auto)
-          (niwa-permission-rules '(("ApprovalProbe" :action ask)))
-          (room (list :data-buffer data-buf :guests (make-hash-table :test #'eql)
-                      :tool-call-occurrences (make-hash-table :test #'equal)))
-          (niwa-collaboration--rooms (niwa-test-room-registry room))
-          replies handlers outcomes)
-      (with-current-buffer data-buf
-        (insert "Run ApprovalProbe for this task.\n")
-        (setq-local niwa--session
-                    (niwa-session--create :permission-mode 'ask :root-buffer data-buf)))
-      (niwa-view-stream-test--begin-live-turn view-buf data-buf)
-      (with-current-buffer view-buf
-        (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4))
-      (niwa-view-stream-test--batch data-buf
-                                      '((:name "ApprovalProbe") (:name "ApprovalProbe")))
-      (cl-letf (((symbol-function 'niwa-permission-review--model)
-                 (lambda (_ callback &optional _stream) (push callback replies) #'ignore))
-                ((symbol-function 'niwa-hooks-run-event)
-                 (lambda (_event _payload callback &rest _) (funcall callback nil))))
-        (let ((tool (niwa-tool--create
-                     :name "ApprovalProbe" :read-only-p t :async-p t
-                     :handler (lambda (callback _)
-                                (push (cons (niwa-pipeline-active-tool-use-id) callback)
-                                      handlers)))))
-          (with-current-buffer data-buf
-            (dolist (id '("first" "second"))
-              (niwa-pipeline-run-tool-outcome
-               tool (lambda (value) (push value outcomes)) nil (list :tool-use-id id))))
-          (funcall (car replies) "{\"decision\":\"allow-once\",\"reason\":\"Second only\"}")
-          (let ((records (niwa-collaboration--tool-records (plist-get room :records))))
-            (should (= 2 (length records)))
-            (should-not (plist-get (plist-get (car records) :presentation) :approval))
-            (should (equal "Second only"
-                           (plist-get (plist-get (cadr records) :presentation) :approval))))
-          (with-current-buffer view-buf
-            (should (= 2 (length niwa-view--pending-tool-calls)))
-            (should-not (niwa-view--permission-approval-reason
-                         (nth 3 (car niwa-view--pending-tool-calls))))
-            (should (equal "Second only" (niwa-view--permission-approval-reason
-                                          (nth 3 (cadr niwa-view--pending-tool-calls)))))
-            (should (string-search "Auto-approved · once" (buffer-string))))
-          (funcall (cdr (assoc "second" handlers)) '(:result "Error: failed" :status error))
-          (let ((records (niwa-collaboration--tool-records (plist-get room :records))))
-            (should (equal "running" (plist-get (car records) :status)))
-            (should (equal "failed" (plist-get (cadr records) :status)))
-            (should (equal "Second only"
-                           (plist-get (plist-get (cadr records) :presentation) :approval))))
-          (with-current-buffer view-buf
-            ;; The failed call keeps its place, marked failed, until its
-            ;; result reaches the transcript; its approval stays factual.
-            (should (= 2 (length niwa-view--pending-tool-calls)))
-            (should (eq 'error (plist-get (nth 3 (cadr niwa-view--pending-tool-calls))
-                                          :settled)))
-            (should (string-search "× ApprovalProbe  Auto-approved · once"
-                                   (buffer-string)))
-            (should (string-search "● ApprovalProbe" (buffer-string))))
-          (funcall (cadr replies) "{\"decision\":\"allow-once\",\"reason\":\"First only\"}")
-          (funcall (cdr (assoc "first" handlers)) '(:result "done"))))
-      (should (= 2 (length outcomes)))
-      ;; Both calls are finished; gptel's post-tool hooks retire them.
-      (with-current-buffer view-buf
-        (should (cl-every (lambda (entry) (plist-get (nth 3 entry) :settled))
-                          niwa-view--pending-tool-calls)))
-      (with-current-buffer data-buf
-        (dotimes (_ 2) (niwa-view-stream-post-tool '(:name "ApprovalProbe"))))
-      (with-current-buffer view-buf
-        (should-not niwa-view--pending-tool-calls)
-        (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
-        (should (= 4 (niwa-view-stream-test--draft-offset))))))
-
   :doc "binds hook rows to pipeline args that list omitted optionals in spec order"
   (niwa-view-stream-test--with-buffers
     (let* ((niwa-view-tool-boundary-render-delay 0)
@@ -3513,7 +3440,7 @@ turn's later text, live and after reconstruction."
       (should-not (string-search "Working" (buffer-string)))
       (should (eq t (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame)))
       (niwa-view--stop-spinner)
-      (should (string-prefix-p "[ask]" (niwa-view-test--rail-text)))
+      (should (string-empty-p (niwa-view-test--rail-text)))
       (should-not (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame))
       (should-not niwa-view--spinner-status)
       (should-not niwa-view--spinner-timer)))
@@ -3896,7 +3823,7 @@ turn's later text, live and after reconstruction."
         (should (= (niwa-view-stream-test--draft-offset) point-before)))
       (niwa-view--stop-spinner)))
 
-  :doc "spinner tick preserves point on a visible permission prompt"
+  :doc "spinner tick preserves point on a visible question"
   (let ((niwa-view-spinner-animate nil))
     (niwa-view-stream-test--with-buffers
       (save-window-excursion
@@ -3906,20 +3833,20 @@ turn's later text, live and after reconstruction."
             (goto-char (point-min))
             (insert (make-string 10 ?\n))))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "Permission Request\nTool: Read\nPath: .git/HEAD\n"
+         (list :kind 'ask :id 'question :count 1
+               :body "Question\nRead the rest?\n"
                :keymap (make-sparse-keymap)
-               :entry 'permission-entry :activate #'ignore))
+               :entry 'question-entry :activate #'ignore))
         (niwa-view--start-spinner "Working...")
         (goto-char (overlay-start (niwa-view-zone-region 'interaction)))
         (search-forward "Read")
-        (let ((permission-point (point)))
+        (let ((question-point (point)))
           (save-excursion
             (goto-char (point-min))
             (forward-line 2)
             (set-window-start (selected-window) (point) t))
-          (goto-char permission-point)
-          (set-window-point (selected-window) permission-point))
+          (goto-char question-point)
+          (set-window-point (selected-window) question-point))
         (redisplay t)
         (should (> (window-start) (point-min)))
         (should (>= (window-end nil t) (point-max)))
@@ -4324,7 +4251,7 @@ turn's later text, live and after reconstruction."
        '(:name "Agent"
          :args (:task_name "explore" :message "Inspect."))))
     (with-current-buffer view-buf
-      (should (string-prefix-p "[ask]" (niwa-view-test--rail-text)))
+      (should (string-empty-p (niwa-view-test--rail-text)))
       (should-not niwa-view--spinner-status)
       (should-not (string-match-p "Calling Agent"
                                   (buffer-substring-no-properties
@@ -4453,7 +4380,7 @@ turn's later text, live and after reconstruction."
                                (buffer-substring-no-properties
                                 (point-min) (point-max)))))
       (with-current-buffer view-buf
-        (should (string-prefix-p "[ask]" (niwa-view-test--rail-text)))
+        (should (string-empty-p (niwa-view-test--rail-text)))
         (should-not niwa-view--spinner-status)
         (let ((text (buffer-substring-no-properties
                      (point-min) (niwa-view-transcript-tail))))
@@ -5118,13 +5045,13 @@ turn's later text, live and after reconstruction."
       (niwa-view-stream-test--insert-data data-buf "Partial response.\n" 'response)
       (with-current-buffer view-buf
         (niwa-view--interaction-register
-         (list :kind 'permission
-               :id 'permission
+         (list :kind 'ask
+               :id 'question
                :count 1
-               :body "\npermission\n"
+               :body "\nquestion\n"
                :keymap (make-sparse-keymap)
-               :help-echo "Permission"
-               :entry 'permission-entry
+               :help-echo "Question"
+               :entry 'question-entry
                :activate #'ignore))
         (setq niwa-view--data-turn-start data-turn-start)
         (setq niwa-view--in-flight-turn-start
@@ -5265,8 +5192,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((session (niwa-session--create
                     :name "test"
-                    :workspace nil
-                    :permission-mode 'ask)))
+                    :workspace nil)))
       (with-current-buffer data-buf
         (setq-local niwa--session session))
       (with-current-buffer view-buf
@@ -5294,7 +5220,6 @@ turn's later text, live and after reconstruction."
                            :name "test"
                            :workspace nil
                            :save-path tmp
-                           :permission-mode 'ask
                            :plan-metadata
                            (list :path "local/plans/current.md"
                                  :status 'accepted))))
@@ -7489,7 +7414,7 @@ turn's later text, live and after reconstruction."
     (with-current-buffer view-buf
       (niwa-view-test--insert-composer-draft "> draft\nsecond" 4)
       (let ((lines (count-lines (point-min) (niwa-view-transcript-tail))))
-        (should (equal "[ask]" (niwa-view-test--rail-text)))
+        (should (string-empty-p (niwa-view-test--rail-text)))
         (with-current-buffer (niwa-view-composer-buffer view-buf)
           (should (= 2 (line-number-at-pos (niwa-view-composer-draft-start view-buf)))))
         (should-not (niwa-view--spinner-active-p))
@@ -7517,16 +7442,16 @@ turn's later text, live and after reconstruction."
     (niwa-view-stream-test--with-visible-view
       (niwa-view-test--insert-composer-draft "keep typing" 3)
       (niwa-view--interaction-register
-       '(:kind permission :id approval :count 1 :body "Approve" :activate ignore))
+       '(:kind ask :id question :body "Continue?" :activate ignore))
       (should (= 3 (niwa-view-stream-test--draft-offset)))
       (let ((reader (selected-window)))
-        (should (string-search "⚠ 1 permission · C-c C-j" (niwa-view-test--rail-text)))
+        (should (string-search "⚠ 1 question · C-c C-j" (niwa-view-test--rail-text)))
         (should (eq reader (selected-window)))
         (select-window (niwa-view-composer-window reader))
         (execute-kbd-macro (kbd "C-c C-j"))
         (should (eq reader (selected-window)))
-        (should (eq 'approval (get-text-property (point) 'niwa-view-zone-id))))
-      (niwa-view--interaction-unregister 'approval)
+        (should (eq 'question (get-text-property (point) 'niwa-view-zone-id))))
+      (niwa-view--interaction-unregister 'question)
       (should-not (string-search "⚠" (niwa-view-test--rail-text)))
       (should (equal "keep typing" (niwa-view-composer-draft-text)))))
 
@@ -7534,7 +7459,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--with-visible-view
       (niwa-view--interaction-register
-       '(:kind permission :id approval :count 1 :body "Approve" :activate ignore))
+       '(:kind ask :id question :body "Continue?" :activate ignore))
       (niwa-view-pair-hide view-buf)
       (let* ((wide (selected-window))
              (narrow (split-window wide -24 'right))
@@ -7562,21 +7487,21 @@ turn's later text, live and after reconstruction."
                    (window-point wide-composer)))))))
 
 (niwa-deftest niwa-view--format-composer-rail
-  (:doc "Narrow rails sacrifice activity before mode and pending attention.")
+  (:doc "Narrow rails sacrifice activity before the Plan badge and pending attention.")
   (let ((niwa-view-spinner-style 'static))
     (dolist (width '(1 3 5 10 16 24 40 80))
       (let ((rail (niwa-view--format-composer-rail
-                   "[full-auto]" "2 permissions" width
+                   "[Plan]" "2 questions" width
                    "Reading a very long file name\nwith details"
                    "Reading a very long file name\nwith details · 1m 20s")))
         (should (= 1 (cl-count ?\n rail)))
         (should (<= (string-width (string-trim-right rail)) width))))
     (let ((rail (niwa-view--format-composer-rail
-                 "[edits]" "2 permissions" 40 "Working..." "Working... · 2s")))
-      (should (string-prefix-p "[edits] · ⚠ 2 permissions · C-c C-j" rail))
+                 "[Plan]" "2 questions" 40 "Working..." "Working... · 2s")))
+      (should (string-prefix-p "[Plan] · ⚠ 2 questions · C-c C-j" rail))
       (should-not (string-match-p "Working" rail)))
     (let ((rail (niwa-view--format-composer-rail
-                 "[edits]" nil 80 "Working..." "Working... · 2s")))
+                 "[Plan]" nil 80 "Working..." "Working... · 2s")))
       (should (eq (get-text-property (string-search "·" rail) 'face rail)
                   (get-text-property (string-search "·" rail 10) 'face rail))))))
 

@@ -80,27 +80,20 @@
   (test-niwa-collaboration-recovery--with-owner
     (should-error (niwa-collaboration-recovery-handle room 1 '(:action "update"))
                   :type 'user-error))
-  :doc "a replacement preset keeps permission and sandbox modes, including unset ones"
+  :doc "a replacement preset resolves a missing-preset blocker"
   (test-niwa-collaboration-recovery--with-owner
     (let ((niwa-preset--registry nil)
           (gptel--known-presets nil))
       (niwa-define-preset test-recovery-preset
-        :description "Recovery"
-        :permission-mode 'full-auto)
-      (should (assq 'niwa-permission-mode
-                    (plist-get (alist-get 'test-recovery-preset niwa-preset--registry)
-                               :settings)))
+        :description "Recovery")
       (setf (niwa-session-preset-name session) 'missing)
       (niwa-recovery-report session "preset" 'configuration "Preset missing is unavailable" t)
-      (kill-local-variable 'niwa-permission-mode)
       (cl-letf (((symbol-function 'niwa-agents--setup-for-request) #'ignore)
                 ((symbol-function 'niwa-preset--setup-catalog) #'ignore)
                 ((symbol-function 'niwa-preset--setup-extras) #'ignore))
         (niwa-collaboration-recovery-handle
          room 1 '(:action "preset" :value "test-recovery-preset")))
       (should (eq 'test-recovery-preset (niwa-session-preset-name session)))
-      (should-not (local-variable-p 'niwa-permission-mode))
-      (should (eq 'full-auto (niwa-session-permission-mode session)))
       (should-not (niwa-recovery-blocker session)))))
 
 (defmacro test-niwa-collaboration-recovery--with-owner (&rest body)

@@ -156,7 +156,6 @@
   :doc "yields immediately, separates stderr, flushes final partial and notifies once"
   (let* ((root (make-temp-file "niwa-monitor-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          initial events progress)
     (unwind-protect
         (let ((niwa-execution-mailbox-delivery-function
@@ -169,7 +168,7 @@
            (lambda (observation) (setq initial observation))
            :kind 'monitor :description "changes" :session session :owner "/root"
            :owner-context session :command '("sh" "-c" "printf 'warning\\n' >&2; printf 'one\\n'; sleep .4; printf partial")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts"))
           (should initial)
           (should (eq 'running (plist-get (plist-get initial :facts) :state)))
@@ -200,7 +199,6 @@
   :doc "a process that exits inside startup still yields and sends one terminal notice"
   (let* ((root (make-temp-file "niwa-monitor-early-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (start (symbol-function 'niwa-execution-process-start))
          initial events)
     (unwind-protect
@@ -215,7 +213,7 @@
              (lambda (observation) (push observation initial))
              :kind 'monitor :description "quick" :session session :owner "/root"
              :owner-context session :command '("sh" "-c" "printf done")
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts")))
           (test-niwa-execution--wait (lambda () events))
           (should (= 1 (length initial)))
@@ -236,7 +234,6 @@
   :doc "a silent monitor with a live tool observer never arms a progress clock"
   (let* ((root (make-temp-file "niwa-monitor-quiet-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-progress-delay 0.01)
          (niwa-execution-progress-interval 0.01)
          initial events)
@@ -248,7 +245,6 @@
            :kind 'monitor :description "silent" :tool-use-id "quiet-tool"
            :session session :owner "/root" :owner-context session
            :command '("sh" "-c" "sleep 5") :workdir root
-           :writable-roots (list root)
            :artifact-directory (file-name-concat root "artifacts"))
           (let* ((id (plist-get (plist-get initial :facts) :execution-id))
                  (record (gethash id (niwa-execution--state-records
@@ -270,7 +266,6 @@
          (started (file-name-concat root "monitor-started"))
          (stop (file-name-concat root "monitor-stop"))
          (completed (file-name-concat root "exclusive-completed"))
-         (niwa-sandbox-mode 'off)
          monitor-initial exclusive-result events)
     (unwind-protect
         (let ((niwa-execution-mailbox-delivery-function
@@ -286,7 +281,7 @@
            (list "sh" "-c"
                  "touch \"$1\"; while [ ! -e \"$2\" ]; do sleep .02; done"
                  "monitor-scheduler" started stop)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory (file-name-concat root "artifacts"))
           (test-niwa-execution--wait (lambda () monitor-initial))
           (should (eq 'running
@@ -301,7 +296,7 @@
              (lambda (observation) (setq exclusive-result observation))
              :session session :owner "/root" :owner-context session
              :command (list "sh" "-c" "touch \"$1\"" "exclusive" completed)
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts")
              :yield-time-ms nil)
             (test-niwa-execution--wait
@@ -328,7 +323,6 @@
   (dolist (mode '(expiry flood stop teardown))
     (let* ((root (make-temp-file "niwa-monitor-stop-" t))
            (session (test-niwa-execution--session root))
-           (niwa-sandbox-mode 'off)
            initial events stopped)
       (unwind-protect
           (let ((niwa-execution-mailbox-delivery-function
@@ -341,7 +335,7 @@
                             (if (eq mode 'flood)
                                 "i=0; while test $i -lt 102; do printf 'line\\n'; i=$((i+1)); done; sleep 5"
                               "printf partial; sleep 5"))
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts"))
             (let* ((id (plist-get (plist-get initial :facts) :execution-id))
                    (record (gethash id (niwa-execution--state-records
@@ -393,7 +387,6 @@
   (dolist (termination '(exited timed-out))
     (let* ((root (make-temp-file "niwa-monitor-final-" t))
            (session (test-niwa-execution--session root))
-           (niwa-sandbox-mode 'off)
            initial events)
       (unwind-protect
           (let ((niwa-execution-mailbox-delivery-function
@@ -405,7 +398,7 @@
              :command (list "sh" "-c"
                             (concat "i=0; while test $i -lt 100; do printf 'line\\n'; i=$((i+1)); done; printf tail"
                                     (when (eq termination 'timed-out) "; sleep 5")))
-             :workdir root :writable-roots (list root)
+             :workdir root
              :artifact-directory (file-name-concat root "artifacts"))
             (test-niwa-execution--wait
              (lambda () (cl-find 'terminal events :key (lambda (e) (plist-get e :type)))))

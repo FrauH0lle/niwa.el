@@ -14,7 +14,7 @@
 ;; The shared fixture macros below let-bind these product variables, and a
 ;; macro expands in its consumer, so their owners must be loaded here rather
 ;; than in every consumer.
-(require 'niwa-permission-mode)
+
 (require 'niwa-plugin-registry)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
@@ -64,10 +64,6 @@
 
 ;; `niwa-execution-process'
 (defvar niwa-execution-process--child-kill-delay)
-
-;; `niwa-permission-log'
-(declare-function niwa-permission-log-path "niwa-permission-log"
-                  (session))
 
 ;; `niwa-transcript-audit'
 (declare-function niwa--read-hook-audit-record "niwa-transcript-audit"
@@ -183,20 +179,6 @@ A muted call returns the text it would have shown, as `message' does."
             (while (not done) (accept-process-output nil 0.01)))
           result)
       (when (functionp cancel) (funcall cancel)))))
-
-(defun niwa-test--permission-log-entries (session)
-  "Read permission log entries for SESSION."
-  (let ((file (niwa-permission-log-path session))
-        entries)
-    (when (and file (file-exists-p file))
-      (with-temp-buffer
-        (insert-file-contents file)
-        (goto-char (point-min))
-        (condition-case nil
-            (while t
-              (push (read (current-buffer)) entries))
-          (end-of-file nil))))
-    (nreverse entries)))
 
 (defun niwa-test--hook-audit-records (text)
   "Return hook audit records parsed from TEXT."
@@ -457,14 +439,6 @@ target is gone, which is slow, noisy, and order dependent."
     (niwa-view--release-markdown-fontify-buffer))
   (when (boundp 'niwa-skills--frontmatter-cache)
     (clrhash niwa-skills--frontmatter-cache))
-  ;; A probe a test cancels mid-flight caches a non-answer that only the next
-  ;; launch retries.  Later real-Bubblewrap cases read the cache directly and
-  ;; would silently skip, so drop non-answers as launches do; keep definitive
-  ;; results to avoid re-probing every case.
-  (when (bound-and-true-p niwa-sandbox--probe-cache)
-    (setq niwa-sandbox--probe-cache
-          (cl-remove-if (lambda (entry) (plist-get (cdr entry) :retry-on-execution))
-                        niwa-sandbox--probe-cache)))
   ;; A paced stream starts the Emacs-wide pause guard on first use.
   (when (bound-and-true-p niwa-transport--pause-guard)
     (delete-process niwa-transport--pause-guard)
@@ -1009,8 +983,6 @@ A fixture session has no durable home, so the production abort's save would
 only report a failure the test never asked for."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
-      (when (fboundp 'niwa-permission-queue-abort-all)
-        (niwa-permission-queue-abort-all))
       (when (fboundp 'niwa-plan-approval-abort)
         (niwa-plan-approval-abort)))))
 
@@ -1043,7 +1015,7 @@ tests use the real measurement function, including images and clipping."
   (declare (indent 0) (debug t))
   `(let ((data-buf (generate-new-buffer " *test-data*"))
          (view-buf (generate-new-buffer " *test-view*"))
-         (niwa-permission-mode 'ask)
+
          (niwa-user-dir (file-name-as-directory
                             (make-temp-file "niwa-view-user-" t)))
          (niwa-plugin-extra-roots nil))

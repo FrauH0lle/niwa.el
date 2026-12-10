@@ -120,23 +120,6 @@
 (defvar niwa-model-tiers)
 (defvar niwa-model-workloads)
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer))
-(declare-function niwa-permission-mode-label "niwa-permission-mode"
-                  (&optional mode))
-(declare-function niwa-permission-mode-transition
-                  "niwa-permission-mode" (mode))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-(autoload 'niwa-permission-mode-label "niwa-permission-mode")
-(autoload 'niwa-permission-mode-transition "niwa-permission-mode")
-(defvar niwa-permission-mode)
-
-;; `niwa-permissions-list'
-(declare-function niwa-permissions-list-open "niwa-permissions-list"
-                  (&optional context))
-(autoload 'niwa-permissions-list-open "niwa-permissions-list")
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-draft "niwa-plan-mode" ())
 (declare-function niwa-plan-approval-render
@@ -380,28 +363,6 @@ layout widths in `niwa-menu--layout-widths' assume this bound.")
   "Return a padded cockpit row for LABEL and state VALUE."
   (format "%-10s %s" label (niwa-menu--value (niwa-menu--fit value) face)))
 
-(defun niwa-menu--mode-symbol (&optional session data-buffer surface-buffer)
-  "Return the effective permission mode for the cockpit context."
-  (let ((context (unless (and session data-buffer surface-buffer)
-                   (condition-case nil
-                       (niwa-menu--context)
-                     (user-error nil)))))
-    (setq session
-          (or session
-              (and context (niwa-cockpit-context-session context))))
-    (setq data-buffer
-          (or data-buffer
-              (and context (niwa-cockpit-context-data-buffer context))))
-    (setq surface-buffer
-          (or surface-buffer
-              (and context (niwa-cockpit-context-view-buffer context))
-              data-buffer))
-    (niwa-permission-mode-effective session data-buffer surface-buffer)))
-
-(defun niwa-menu--mode-label (&optional mode)
-  "Return the cockpit label for permission MODE."
-  (niwa-permission-mode-label mode))
-
 (defun niwa-menu--model-label ()
   "Return the current model label."
   (niwa-model-current-label
@@ -493,17 +454,12 @@ The complete target and durability state lives in the session info panel."
          (workspace (niwa-cockpit-context-workspace context))
          (target (and session
                       (niwa-session-execution-target session)))
-         (mode (niwa-menu--mode-symbol
-                session data-buffer
-                (niwa-cockpit-context-view-buffer context)))
          (request-state (niwa-request-state-label data-buffer)))
     (concat
      (niwa-menu--face "niwa" 'transient-heading)
      " "
      (niwa-menu--value
       (or (and session (niwa-session-name session)) "unknown"))
-     " · "
-     (niwa-menu--value (niwa-menu--mode-label mode))
      " · "
      (niwa-menu--value
       request-state
@@ -844,9 +800,7 @@ unavailable until it changes."
          (data-buffer (niwa-cockpit-context-data-buffer context))
          (session (niwa-cockpit-context-session context))
          (workspace (niwa-cockpit-context-workspace context))
-         (target (and session (niwa-session-execution-target session)))
-         (mode (niwa-menu--mode-symbol
-                session data-buffer (niwa-cockpit-context-view-buffer context))))
+         (target (and session (niwa-session-execution-target session))))
     (list
      :title "Session info"
      :subtitle (or (and session (niwa-session-name session)) "unknown")
@@ -856,7 +810,6 @@ unavailable until it changes."
       (list :id 'request :title "Request"
             :body (niwa-report-fields
                    (list "State" (niwa-request-state-label data-buffer))
-                   (list "Mode" (niwa-menu--mode-label mode))
                    (list "Preset" (or (and session (niwa-session-preset-name session)) "none"))))
       (list :id 'model :title "Model"
             :body (niwa-report-fields
@@ -894,22 +847,6 @@ unavailable until it changes."
       (if shown
           (format "%d/%d" shown total)
         (format "live (%d)" total))))))
-
-(defun niwa-menu--mode-description ()
-  "Return the top-level mode row description."
-  (let ((context (niwa-menu--context)))
-    (niwa-menu--state-description
-     "Mode"
-     (let* ((session (niwa-cockpit-context-session context))
-            (permission
-             (niwa-menu--mode-label
-              (niwa-menu--mode-symbol
-               session
-               (niwa-cockpit-context-data-buffer context)
-               (niwa-cockpit-context-view-buffer context)))))
-       (if (niwa-session-plan-mode session)
-           (format "Plan/%s" permission)
-         permission)))))
 
 (defun niwa-menu--model-description ()
   "Return the top-level model row description."
@@ -1192,47 +1129,8 @@ The resolved policy table lives in the preset info panel."
                           (seq-filter (lambda (policy) (eq (car policy) kind)) policies) "")))
            '(tier workload)))))
 
-(defun niwa-menu--mode-choice-description (mode detail)
-  "Return the MODE surface row with DETAIL and current-state marker."
-  (let* ((context (niwa-menu--context))
-         (session (niwa-cockpit-context-session context))
-         (current (and (not (niwa-session-plan-mode session))
-                       (eq mode
-                           (niwa-menu--mode-symbol
-                            session
-                            (niwa-cockpit-context-data-buffer context)
-                            (niwa-cockpit-context-view-buffer context)))))
-         (label (niwa-menu--mode-label mode)))
-    (niwa-menu--mode-row label detail current)))
-
-(defun niwa-menu--mode-row (label detail current)
-  "Return a mode-surface row for LABEL and DETAIL.
-CURRENT marks the row as the active choice.  The marker trails the
-descriptions so they stay aligned and read as a comparison."
-  (string-trim-right
-   (format "%-10s %-40s %s"
-           (if current (niwa-menu--value label) label)
-           detail
-           (if current (niwa-menu--value "current" 'warning) ""))))
-
-(defun niwa-menu--mode-ask-description ()
-  "Return the ask mode row description."
-  (niwa-menu--mode-choice-description
-   'ask "prompt for edits and uncertain execution"))
-
-(defun niwa-menu--mode-edits-description ()
-  "Return the edits mode row description."
-  (niwa-menu--mode-choice-description
-   'edits "automatic edits and confined execution"))
-
-(defun niwa-menu--mode-full-auto-description ()
-  "Return the full-auto mode row description."
-  (niwa-menu--mode-choice-description 'full-auto "Full Access, no confinement or prompts"))
-
-(defun niwa-menu--mode-plan-description ()
-  "Return the Plan mode row description.
-Plan is orthogonal to the permission mode, so it reads as its own on/off
-state rather than as a fourth permission choice."
+(defun niwa-menu--plan-description ()
+  "Return the Plan mode row description."
   (let* ((session (niwa-cockpit-context-session
                    (niwa-menu--context)))
          (current (niwa-session-plan-mode session)))
@@ -1241,27 +1139,7 @@ state rather than as a fourth permission choice."
             (if current
                 (niwa-menu--value "on" 'warning)
               (niwa-menu--inactive-value "off"))
-            "inspect and discuss, no edits")))
-
-(defun niwa-menu--mode-surface-description ()
-  "Return the one-line mode surface header."
-  (let* ((context (niwa-menu--context))
-         (session (niwa-cockpit-context-session context))
-         (permission
-          (niwa-menu--mode-label
-           (niwa-menu--mode-symbol
-            session
-            (niwa-cockpit-context-data-buffer context)
-            (niwa-cockpit-context-view-buffer context)))))
-    (concat
-     (niwa-menu--face "Mode" 'transient-heading)
-     "  permission "
-     (niwa-menu--value permission)
-     " · Plan "
-     (if (niwa-session-plan-mode session)
-         (niwa-menu--value "on" 'warning)
-       (niwa-menu--inactive-value "off")))))
-
+            "inspect and experiment in a draft")))
 
 ;;
 ;;; Inapt predicates
@@ -1283,12 +1161,6 @@ state rather than as a fourth permission choice."
 
 ;;
 ;;; Mode surface
-
-(defun niwa-menu--set-mode (mode)
-  "Set the current session permission MODE."
-  (niwa-cockpit-call-in-data
-   (niwa-menu--context) #'niwa-permission-mode-transition mode)
-  (force-mode-line-update t))
 
 (defun niwa-menu--enter-plan ()
   "Enter Plan mode for the current cockpit session."
@@ -1398,11 +1270,8 @@ asked, such as a collaboration guest's turn."
        (niwa-menu--setup 'niwa-menu--navigate))
       ('session-info
        (niwa-menu--open-session-info))
-      ('mode
-       (niwa-menu--setup 'niwa-menu--mode))
-      ('permissions
-       (niwa-cockpit-call-in-data
-        context #'niwa-permissions-list-open context))
+      ('plan
+       (niwa-menu--setup 'niwa-menu--plan))
       ('memory
        (niwa-cockpit-call-in-data context #'niwa-memory-list-open context))
       ('model
@@ -1551,15 +1420,10 @@ nothing to restore."
          (target (if (eq origin data-buffer) view-buffer data-buffer)))
     (switch-to-buffer target)))
 
-(defun niwa-menu--open-mode ()
-  "Open the mode cockpit surface."
+(defun niwa-menu--open-plan ()
+  "Open the Plan cockpit surface."
   (interactive)
-  (niwa-menu-open 'mode))
-
-(defun niwa-menu--open-permissions ()
-  "Open the permissions cockpit surface."
-  (interactive)
-  (niwa-menu-open 'permissions))
+  (niwa-menu-open 'plan))
 
 (defun niwa-menu--open-memory ()
   "Open the workspace memory proposals cockpit."
@@ -1779,11 +1643,10 @@ nothing to restore."
         :sections (list (list :id 'help-0 :title "Session cockpit"
 			      :body (string-join (list "The transient menu is the live key reference for session commands.") "\n"))
 			(list :id 'help-1 :title "Slash commands that open UI"
-			      :body (string-join (list "/plugin, /plugin list       Plugins" "/skills, /skills list       Skills" "/mode                       Mode" "/model                      Model" "Cockpit G / P               Goal / Preset model team" "Cockpit u                   Remembered permission authority" "Cockpit A                   Artifacts (attached/in project)" "Cockpit n                   New whiteboard or document" "/collab, Cockpit S          Share links, status, lobby" "Cockpit i                   Session info panel" "/usage, Cockpit U           Subscription usage" "/tools, /tools list         Tools" "/ps                         Background work" "/stop [EXECUTION_ID]        Stop one execution, or all when omitted" "/worktree, /worktree status Worktree" "/help                       Help") "\n"))
+			      :body (string-join (list "/plugin, /plugin list       Plugins" "/skills, /skills list       Skills" "/model                      Model" "Cockpit G / P               Goal / Preset model team" "Cockpit A                   Artifacts (attached/in project)" "Cockpit n                   New whiteboard or document" "/collab, Cockpit S          Share links, status, lobby" "Cockpit i                   Session info panel" "/usage, Cockpit U           Subscription usage" "/tools, /tools list         Tools" "/ps                         Background work" "/stop [EXECUTION_ID]        Stop one execution, or all when omitted" "/worktree, /worktree status Worktree" "/help                       Help") "\n"))
 			(list :id 'help-2 :title "Direct slash commands"
-			      :body (string-join (list "/plugin enable NAME, disable NAME, reload, update NAME" "/plugin install TARGET, remove NAME, uninstall NAME, hooks ..." "/skills enable NAME, disable NAME, help NAME" "/mode MODE, /model MODEL" "/worktree create [NAME] [--for \"purpose\"] [--clean]" "/goal OBJECTIVE, /goal budget N|none, /goal edit|pause|resume|clear" "/compact, /remember [focus], /review, /verify, /edits, /clear, /init ..., /tokens") "\n"))
-			(list :id 'help-3 :title "Modes"
-			      :body (string-join (list "ask       Prompt for edits and uncertain execution." "edits     Automatic native edits and confined Bash/fresh Eval." "full-auto Full Access: no confinement or permission prompts.") "\n"))
+			      :body (string-join (list "/plugin enable NAME, disable NAME, reload, update NAME" "/plugin install TARGET, remove NAME, uninstall NAME, hooks ..." "/skills enable NAME, disable NAME, help NAME" "/model MODEL" "/worktree create [NAME] [--for \"purpose\"] [--clean]" "/goal OBJECTIVE, /goal budget N|none, /goal edit|pause|resume|clear" "/compact, /remember [focus], /review, /verify, /clear, /init ..., /tokens") "\n"))
+
 			(list :id 'help-4 :title "View and data buffers"
 			      :body (string-join (list "The view buffer owns the composer, compact transcript, and status strip." "The data buffer owns raw gptel state, tools, model, and transcript data." "The cockpit resolves the view/data pair once and routes actions to the owning buffer." "Cockpit N opens Navigate: [ / ] / g inspect session segments," "n / p move through displays, C-n / C-p through queries, TAB folds a section." "The raw data buffer keeps gptel header behavior for the gptel menu.") "\n")))))
 
@@ -1863,13 +1726,11 @@ The value is `wide', `medium' or `narrow'; see
 (transient-define-group niwa-menu--configure-group
   ["Configure"
    :pad-keys t
-   ("m" niwa-menu--open-mode
-    :description niwa-menu--mode-description)
+   ("m" "Plan…" niwa-menu--open-plan)
    ("M" niwa-menu--open-model
     :description niwa-menu--model-description)
    ("P" niwa-menu--open-preset
     :description niwa-menu--preset-summary)
-   ("u" "Permissions" niwa-menu--open-permissions)
    ("G" niwa-menu--open-goal
     :description niwa-menu--goal-summary)])
 
@@ -2104,29 +1965,20 @@ match the ones the view buffer itself binds."
   (niwa-menu--context)
   (niwa-menu--setup 'niwa-menu--navigate))
 
-(transient-define-prefix niwa-menu--mode ()
-  "Permission mode cockpit surface."
-  [:description niwa-menu--mode-surface-description
-   ["Permission mode"
-    :pad-keys t
-    ("k" (lambda () (interactive) (niwa-menu--set-mode 'ask))
-     :description niwa-menu--mode-ask-description)
-    ("e" (lambda () (interactive) (niwa-menu--set-mode 'edits))
-     :description niwa-menu--mode-edits-description)
-    ("f" (lambda () (interactive) (niwa-menu--set-mode 'full-auto))
-     :description niwa-menu--mode-full-auto-description)]
-   ["Conversation"
+(transient-define-prefix niwa-menu--plan ()
+  "Plan cockpit surface."
+  ["Plan"
     :pad-keys t
     ("p" niwa-menu--enter-plan
-     :description niwa-menu--mode-plan-description)
+     :description niwa-menu--plan-description)
     ("d" "New private Plan"
      (lambda ()
        (interactive)
        (niwa-cockpit-call-in-data (niwa-menu--context) #'niwa-plan-draft)))
-    ("q" "Back" niwa-menu)]]
+    ("q" "Back" niwa-menu)]
   (interactive)
   (niwa-menu--context)
-  (niwa-menu--setup 'niwa-menu--mode))
+  (niwa-menu--setup 'niwa-menu--plan))
 
 (transient-define-prefix niwa-menu--model-selection ()
   "Shared caller-owned model-selection surface."

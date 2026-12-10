@@ -29,9 +29,6 @@
 (declare-function niwa-agent-invocation-runtime-settled-p
                   "niwa-agents" (cl-x) t)
 
-;; `niwa-execution-telemetry'
-(defvar niwa-execution-telemetry-summary-cell)
-
 ;; `niwa-execution-spool'
 (declare-function niwa-execution-spool-compress "niwa-execution-spool" (path))
 (autoload 'niwa-execution-spool-compress "niwa-execution-spool")
@@ -41,52 +38,10 @@
 (autoload 'niwa-execution-target-remote-p "niwa-execution-target")
 (autoload 'niwa-execution-target-workspace-root "niwa-execution-target")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer request invocation))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
-;; `niwa-permission-persistence'
-(declare-function niwa-permission-persistent-authority
-                  "niwa-permission-persistence" (workspace scope))
-(autoload 'niwa-permission-persistent-authority "niwa-permission-persistence")
-
-;; `niwa-permission-rules'
-(defvar niwa-permission-rules)
-
 ;; `niwa-resource'
 (declare-function niwa-resource-artifact-address
                   "niwa-resource" (path session))
 (autoload 'niwa-resource-artifact-address "niwa-resource")
-
-;; `niwa-sandbox'
-(declare-function niwa-sandbox--record-launch-failure
-                  "niwa-sandbox" (child-result &optional workdir))
-(declare-function niwa-sandbox-cleanup "niwa-sandbox" (preparation))
-(declare-function niwa-sandbox-launch-failed-p
-                  "niwa-sandbox" (preparation child-result))
-(declare-function niwa-sandbox-mode-effective
-                  "niwa-sandbox" (&optional session permission-mode))
-(declare-function niwa-sandbox-prepare
-                  "niwa-sandbox"
-                  (command workdir writable-roots &optional
-                           additional-permissions sandbox-permissions mode
-                           temporary-root candidates scope))
-(declare-function niwa-sandbox-prepare-start
-                  "niwa-sandbox"
-                  (callback start-process command workdir writable-roots
-                            &optional additional-permissions sandbox-permissions
-                            mode temporary-root scope))
-(declare-function niwa-sandbox-strip-marker
-                  "niwa-sandbox" (preparation child-result))
-(autoload 'niwa-sandbox--record-launch-failure "niwa-sandbox")
-(autoload 'niwa-sandbox-cleanup "niwa-sandbox")
-(autoload 'niwa-sandbox-launch-failed-p "niwa-sandbox")
-(autoload 'niwa-sandbox-mode-effective "niwa-sandbox")
-(autoload 'niwa-sandbox-prepare "niwa-sandbox")
-(autoload 'niwa-sandbox-prepare-start "niwa-sandbox")
-(autoload 'niwa-sandbox-strip-marker "niwa-sandbox")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-assert-mutation-authority
@@ -218,9 +173,6 @@ row redraws a second.")
   finished-p
   kind
   last-byte-newline-p
-  marker
-  marker-buffer
-  marker-seen-p
   (monitor-count 0)
   monitor-after
   monitor-inflight
@@ -251,19 +203,12 @@ row redraws a second.")
   pipeline-facts-function
   pipeline-marker
   permission-approvals
-  preparation-cancel
   progress-timer
   progress-emitted-at
   read-offset
   retained-p
   retire-timer
-  sandbox-facts
-  sandbox-preparation
   scheduler-lease
-  service-active-p
-  service-call-p
-  service
-  active-call
   started-at
   stop-p
   termination
@@ -600,8 +545,7 @@ whose remote work is long finished recovers on its own."
 
 (defun niwa-execution--notify-state-change (record)
   "Notify observers that RECORD's session execution set changed."
-  (when (or (niwa-execution--record-execution-id record)
-            (eq (niwa-execution--record-kind record) 'service))
+  (when (niwa-execution--record-execution-id record)
     (let* ((origin (niwa-execution--record-origin record))
            (session (niwa-execution--origin-session origin))
            (data-buffer (niwa-execution--origin-data-buffer origin)))
@@ -642,9 +586,6 @@ The process spool remains owned by RECORD until registry cleanup."
         (niwa-execution--record-progress-timer record) nil
         (niwa-execution--record-retire-timer record) nil
         (niwa-execution--record-yield-timer record) nil)
-  (when-let* ((cancel (niwa-execution--record-preparation-cancel record)))
-    (setf (niwa-execution--record-preparation-cancel record) nil)
-    (funcall cancel))
   (when-let* ((child (niwa-execution--record-child record)))
     (niwa-execution-process-release child t)))
 
@@ -740,123 +681,6 @@ SCOPE overrides SESSION's diagnostic ownership for sessionless helpers."
          child)))
 
 
-(defun niwa-execution--preparation-authority (session roots &optional request invocation)
-  "Snapshot mutable launch authority for SESSION and local discovery ROOTS.
-Only scalar policy and path facts are copied, never live runtime objects.
-Compare snapshots with `equal'.  A deep copy, unlike printed text, cannot
-depend on the printer state of the context that takes it."
-  (let* ((policy-session (or session
-                             (and request (niwa-request-session request))
-                             (and invocation
-                                  (niwa-agent-invocation-parent-session invocation))))
-         (authority (and session (niwa-execution--mutation-target session)))
-         (workspace (and authority (niwa-session-workspace authority))))
-    (cl-labels ((snapshot (value)
-                  ;; `copy-tree' retains mutable strings, including rule and
-                  ;; grant paths.  A later in-place edit must not rewrite the
-                  ;; authority captured before asynchronous preparation.
-                  (cond ((consp value)
-                         (let (items)
-                           (while (consp value)
-                             (push (snapshot (car value)) items)
-                             (setq value (cdr value)))
-                           (nconc (nreverse items) (snapshot value))))
-                        ((stringp value) (copy-sequence value))
-                        ((vectorp value) (vconcat (mapcar #'snapshot value)))
-                        (t value))))
-      (snapshot
-       (list
-        (niwa-permission-mode-effective session nil nil request invocation)
-        (niwa-sandbox-mode-effective
-         policy-session (niwa-permission-mode-effective session nil nil request invocation))
-        (and (boundp 'niwa-memory-dirs) niwa-memory-dirs)
-        (and (boundp 'niwa-workspace-additional-roots)
-             niwa-workspace-additional-roots)
-        temporary-file-directory
-        (and (boundp 'niwa-permission-rules) niwa-permission-rules)
-        (and authority (niwa-session-permission-rules authority))
-        (and authority (niwa-session-resource-grants authority))
-        (and workspace (niwa-permission-persistent-authority workspace 'global))
-        (and workspace (niwa-permission-persistent-authority workspace 'workspace))
-        (mapcar (lambda (root)
-                  (let ((attributes (file-attributes root)))
-                    (list (file-truename root)
-                          (file-attribute-inode-number attributes)
-                          (file-attribute-device-number attributes))))
-                roots))))))
-
-(defun niwa-execution--prepare
-    (callback command workdir roots additional permissions session owner
-              &optional temporary-root teardown settlement required)
-  "Prepare COMMAND under owned, cancellable discovery for SESSION and OWNER.
-CALLBACK receives preparation facts.  ROOTS, ADDITIONAL, PERMISSIONS and
-TEMPORARY-ROOT describe confinement.  TEARDOWN owns discarded preparation.
-SETTLEMENT permits terminal snapshot work after producer cancellation; request
-identity, owner liveness, target and policy must still remain unchanged.
-REQUIRED forces confinement independently of the permission mode."
-  (let* ((buffer (current-buffer))
-         (request niwa--current-request)
-         (invocation niwa--agent-invocation)
-         ;; A local snapshot can omit the execution SESSION while retaining
-         ;; its caller's live policy.  Capture identity, not policy values.
-         (policy-session (or session
-                             (and request (niwa-request-session request))
-                             (and invocation
-                                  (niwa-agent-invocation-parent-session invocation))
-                             niwa--session))
-         (target (and session (niwa-session-execution-target session)))
-         snapshot abandoned)
-    (cl-labels
-        ((valid-p ()
-           (condition-case nil
-               (and (buffer-live-p buffer)
-                    (niwa-execution--owner-admissible-p invocation)
-                    (or (null request)
-                        (and (or settlement (not (niwa-request-cancelled-p request)))
-                             (eq request (buffer-local-value
-                                          'niwa--current-request buffer))))
-                    (eq target (and session (niwa-session-execution-target session)))
-                    (equal snapshot
-                           (with-current-buffer buffer
-                             (niwa-execution--preparation-authority
-                              policy-session (cons workdir roots) request invocation))))
-             (error nil))))
-      (niwa-sandbox-prepare-start
-       (lambda (preparation)
-         (unless abandoned
-           (if (and snapshot (not (valid-p)))
-               (progn
-                 (niwa-sandbox-cleanup preparation)
-                 (funcall callback
-                          '(:state refused :error "Execution authority changed during preparation; submit the operation again"
-                            :facts (:sandbox refused :refused t))))
-             (with-current-buffer buffer (funcall callback preparation)))))
-       (lambda (argv receive)
-         (unless snapshot
-           (setq snapshot (niwa-execution--preparation-authority
-                           policy-session (cons workdir roots) request invocation)))
-         (let ((child (niwa-execution--start-process
-                       (lambda (result)
-                         (if (valid-p)
-                             (with-current-buffer buffer (funcall receive result))
-                           (funcall receive
-                                    '(:exit-code -1 :error (error "Execution authority changed")))))
-                       "niwa-protected-discovery" argv workdir 30
-                       session owner
-                       (lambda ()
-                         (setq abandoned t)
-                         (when teardown (funcall teardown)))
-                       (niwa-diagnostic-scope policy-session))))
-           (lambda ()
-             (when child (niwa-execution-process-stop child 'aborted)))))
-       command workdir roots additional permissions
-       (if required 'required
-         (niwa-sandbox-mode-effective
-          policy-session
-          (niwa-permission-mode-effective policy-session nil nil request invocation)))
-       temporary-root (niwa-diagnostic-scope policy-session)))))
-
-
 ;;
 ;;; Managed Bash interface
 
@@ -875,9 +699,6 @@ REQUIRED forces confinement independently of the permission mode."
    :tty (niwa-execution--record-tty-p record)
    :spool-path spool-path
    :pipeline-marker (niwa-execution--record-pipeline-marker record)
-   :filter-function
-   (lambda (_child chunk)
-     (niwa-execution--managed-filter record chunk))
    :output-function
    (lambda (_child chunk)
      (niwa-execution--managed-append record chunk))
@@ -942,26 +763,6 @@ retained in the transcript and output artifacts."
       (setf (niwa-execution--record-unread-chars record) chars
             (niwa-execution--record-unread-head record) head
             (niwa-execution--record-unread-tail record) tail))))
-
-(defun niwa-execution--managed-filter (record chunk)
-  "Remove RECORD's private sandbox marker from CHUNK."
-  (unless (niwa-execution--record-finished-p record)
-    (let ((marker (niwa-execution--record-marker record)))
-      (when (and marker
-                 (not (eq (niwa-execution--record-marker-buffer record)
-                          :done)))
-        (setq chunk
-              (concat (or (niwa-execution--record-marker-buffer record) "")
-                      chunk))
-        (if-let* ((newline (string-search "\n" chunk)))
-            (let ((first (substring chunk 0 newline)))
-              (setf (niwa-execution--record-marker-buffer record) :done)
-              (when (equal first marker)
-                (setf (niwa-execution--record-marker-seen-p record) t)
-                (setq chunk (substring chunk (1+ newline)))))
-          (setf (niwa-execution--record-marker-buffer record) chunk)
-          (setq chunk "")))
-      chunk)))
 
 (defun niwa-execution--managed-append (record chunk &optional stderr)
   "Record bounded CHUNK in RECORD's previews, framing stdout, not STDERR."
@@ -1191,9 +992,8 @@ settles: it is no longer waiting for admission."
   (cond
    ((niwa-execution--record-finished-p record) 'completed)
    ((niwa-execution--record-stop-p record) 'stopping)
-   ((or (niwa-execution--record-service record)
-        (when-let* ((child (niwa-execution--record-child record)))
-          (niwa-execution-process-launch-attempted-p child)))
+   ((when-let* ((child (niwa-execution--record-child record)))
+      (niwa-execution-process-launch-attempted-p child))
     'running)
    (t 'queued)))
 
@@ -1247,7 +1047,6 @@ execution's progress cost."
                             pipeline-codes)
                  (error '(:pipeline-classification unavailable)))))))
     (list :kind (or (niwa-execution--record-kind record) 'bash)
-          :eval-mode (and (niwa-execution--record-service-call-p record) 'sandbox)
           :description (niwa-execution--record-description record)
           :expires-at (niwa-execution--record-expires-at record)
           :event-count (and (eq (niwa-execution--record-kind record) 'monitor)
@@ -1564,10 +1363,6 @@ PROJECT-UNCONSUMED includes RANGE's omission in facts before commitment."
            (plist-get (niwa-execution--origin-tool-args
                        (niwa-execution--record-origin record))
                       :compound-profile-misses))
-          :sandbox-facts (niwa-execution--record-sandbox-facts record)
-          :sandbox-summary
-          (niwa-execution-telemetry-context-summary
-           (niwa-execution--record-telemetry-context record))
           :permission-approvals
           (niwa-execution--copy-value
            (niwa-execution--record-permission-approvals record))
@@ -1725,32 +1520,13 @@ Return `pending' while acknowledgement is outstanding, else nil."
           (niwa-execution--record-observer-timer record) nil)
     (funcall callback (niwa-execution--observation record))))
 
-(defun niwa-execution--sandbox-launch-result (record)
-  "Return the terminal child-result subset used for sandbox launch checks."
+(defun niwa-execution--child-result (record)
+  "Return the terminal child-result subset for RECORD."
   (list :exit-code (niwa-execution--record-exit-code record)
         :output (niwa-execution--read-output record)
         :termination (niwa-execution--termination record)
         :timed-out-p (niwa-execution--record-timed-out-p record)
         :error (niwa-execution--record-error-data record)))
-
-(defun niwa-execution--mark-direct-fallback (session preparation)
-  "Mark PREPARATION's facts when SESSION runs directly for lack of a sandbox."
-  (when (and (eq (plist-get preparation :state) 'unrestricted)
-             (eq (plist-get (plist-get preparation :facts) :sandbox)
-                 'unavailable))
-    (plist-put preparation :facts
-               (niwa-execution-telemetry-mark-direct-fallback
-                session (plist-get preparation :facts)))))
-
-(defun niwa-execution--settle-sandbox (preparation child-result workdir)
-  "Clean up PREPARATION and return its launch-failure facts, or nil.
-CHILD-RESULT is the terminal result, or nil when the command is known to
-have started.  A confined launcher that failed before the command started
-is recorded as a retryable backend failure for WORKDIR's target."
-  (prog1 (and child-result
-              (niwa-sandbox-launch-failed-p preparation child-result)
-              (niwa-sandbox--record-launch-failure child-result workdir))
-    (niwa-sandbox-cleanup preparation)))
 
 (defun niwa-execution--release-scheduler (record)
   "Release RECORD's scheduler lease exactly once."
@@ -1764,29 +1540,6 @@ DEFER delivers in a later event-loop turn, for a process that ended on its
 own and settles from a timer.  Stops, aborts and teardown deliver before
 returning: their callers expect the outcome settled."
   (unless (niwa-execution--record-finished-p record)
-    (let* ((preparation
-            (niwa-execution--record-sandbox-preparation record))
-           (launch-failed
-            (and preparation
-                 (niwa-execution--settle-sandbox
-                  preparation
-                  ;; A seen marker proves the command started.
-                  (and (eq (plist-get preparation :state) 'confined)
-                       (not (niwa-execution--record-marker-seen-p record))
-                       (let ((result (niwa-execution--sandbox-launch-result
-                                      record))
-                             (held (niwa-execution--record-marker-buffer
-                                    record)))
-                         ;; The filter holds an unterminated first line back
-                         ;; from the spool; it is the launcher's last word.
-                         (if (stringp held)
-                             (plist-put result :output
-                                        (concat (plist-get result :output)
-                                                held))
-                           result)))
-                  (niwa-execution--record-workdir record)))))
-      (when launch-failed
-        (setf (niwa-execution--record-sandbox-facts record) launch-failed))
       ;; A short-lived monitor can exit inside process startup (notably TRAMP).
       ;; It still has an execution identity and owes one terminal mailbox notice.
       (when (and (eq (niwa-execution--record-kind record) 'monitor)
@@ -1806,24 +1559,12 @@ returning: their callers expect the outcome settled."
               (niwa-execution--collect-stderr record)
               (setf (niwa-execution--record-terminal-result record)
                     (condition-case err
-                        (funcall function (niwa-execution--sandbox-launch-result record))
+                        (funcall function (niwa-execution--child-result record))
                       (error (list :output (format "Execution result failed: %s" err)
                                    :outcome 'failure)))))
           (setf (niwa-execution--record-result-function record) nil)
           (niwa-execution--teardown-record record)))
       (niwa-execution--settle-mutation record)
-      (let* ((facts (niwa-execution--record-sandbox-facts record))
-             (refused-p (plist-get facts :refused))
-             (started-p
-              (and (not refused-p)
-                   (not launch-failed)
-                   (when-let* ((child (niwa-execution--record-child
-                                      (or (niwa-execution--record-service record)
-                                          record))))
-                     (niwa-execution-process-launch-attempted-p child)))))
-        (niwa-execution-telemetry-record-sandbox-attempt
-         (niwa-execution--record-telemetry-context record)
-         facts started-p refused-p))
       (apply #'niwa-execution--telemetry
              record 'execution-finished
              :exit-code (niwa-execution--record-exit-code record)
@@ -1838,11 +1579,8 @@ returning: their callers expect the outcome settled."
                                 t)
              :timed-out (and (niwa-execution--record-timed-out-p record)
                              t)
-             (append
-              (niwa-execution-telemetry-context-properties
-               (niwa-execution--record-telemetry-context record))
-              (niwa-execution-telemetry-safe-facts
-               (niwa-execution--record-sandbox-facts record))))
+             (niwa-execution-telemetry-context-properties
+              (niwa-execution--record-telemetry-context record)))
       (niwa-execution--notify-state-change record)
       (niwa-execution--release-runtime record)
       (niwa-execution--release-scheduler record)
@@ -1902,7 +1640,7 @@ returning: their callers expect the outcome settled."
                       (lambda ()
                         (setf (niwa-execution--record-delivery-pending-p record) nil))
                       (and defer 0)))
-          (funcall deliver))))))
+          (funcall deliver)))))
 
 (defun niwa-execution--publish-yielded-artifact (record)
   "Publish RECORD's spool without moving a file still being appended.
@@ -1933,7 +1671,6 @@ process-filter appends use the published path."
   (unless (or (niwa-execution--record-finished-p record)
               (niwa-execution--record-yielded-p record))
     (when (or (eq (niwa-execution--record-kind record) 'monitor)
-              (niwa-execution--record-service record)
               (niwa-execution-process-live-p
                (niwa-execution--record-child record)))
       (niwa-execution--publish-yielded-artifact record)
@@ -2031,16 +1768,9 @@ process-filter appends use the published path."
          :coding 'utf-8-unix
          :separate-stderr (eq (niwa-execution--record-kind record) 'monitor)
          :timeout (when (eq (niwa-execution--record-kind record) 'monitor)
-                    (/ (niwa-execution--record-timeout-ms record) 1000.0))
-         :confined
-         (eq 'bubblewrap
-             (plist-get (niwa-execution--record-sandbox-facts record)
-                        :sandbox)))
+                    (/ (niwa-execution--record-timeout-ms record) 1000.0)))
         (when (niwa-execution-process-live-p child)
-          (apply #'niwa-execution--telemetry
-                 record 'execution-started
-                 (niwa-execution-telemetry-safe-facts
-                  (niwa-execution--record-sandbox-facts record)))))
+          (niwa-execution--telemetry record 'execution-started)))
     (error
      (if (and (niwa-execution--record-mutation-armed-p record)
               (niwa-execution-process-launch-attempted-p
@@ -2051,53 +1781,16 @@ process-filter appends use the published path."
      (setf (niwa-execution--record-exit-code record) -1)
      (niwa-execution--finish-managed record))))
 
-(defun niwa-execution--start-admitted (record preparation)
-  "Start scheduler-admitted RECORD from PREPARATION."
-  (niwa-execution--mark-direct-fallback
-   (niwa-execution--origin-session (niwa-execution--record-origin record))
-   preparation)
-  (apply #'niwa-execution--telemetry
-         record 'execution-admitted
-         :queue-duration-ms
-         (round (* 1000.0
-                   (- (float-time)
-                      (niwa-execution--record-started-at record))))
-         :preparation-state (plist-get preparation :state)
-         (niwa-execution-telemetry-safe-facts
-          (plist-get preparation :facts)))
-  (when (eq (plist-get preparation :state) 'unrestricted)
-    (apply #'niwa-execution--telemetry
-           record 'execution-unrestricted
-           :reason-class (plist-get (plist-get preparation :facts) :sandbox)
-           (niwa-execution-telemetry-safe-facts
-            (plist-get preparation :facts))))
-  (pcase (plist-get preparation :state)
-    ('refused
-     (setf (niwa-execution--record-error-data record)
-           (list 'error (plist-get preparation :error))
-           (niwa-execution--record-exit-code record) -1
-           (niwa-execution--record-sandbox-facts record)
-           (plist-get preparation :facts)
-           (niwa-execution--record-termination record) 'spawn-failed)
-     (niwa-execution--finish-managed record))
-    ((or 'unrestricted 'confined)
-     (setf (niwa-execution--record-marker record)
-           (plist-get preparation :marker)
-           (niwa-execution--record-marker-buffer record)
-           (unless (plist-get preparation :marker) :done)
-           (niwa-execution--record-sandbox-facts record)
-           (plist-get preparation :facts)
-           (niwa-execution--record-sandbox-preparation record)
-           preparation)
-     (niwa-execution--arm-mutation record)
-     (niwa-execution--launch-managed
-      record (plist-get preparation :command))
-     (unless (niwa-execution--record-finished-p record)
-       (niwa-execution--arm-managed-timers record)))
-    (_
-     (niwa-execution--cleanup-record record)
-     (error "Unknown sandbox preparation state: %s"
-            (plist-get preparation :state)))))
+(defun niwa-execution--start-admitted (record command)
+  "Launch COMMAND for scheduler-admitted RECORD."
+  (niwa-execution--telemetry
+   record 'execution-admitted
+   :queue-duration-ms
+   (round (* 1000.0 (- (float-time) (niwa-execution--record-started-at record)))))
+  (niwa-execution--arm-mutation record)
+  (niwa-execution--launch-managed record command)
+  (unless (niwa-execution--record-finished-p record)
+    (niwa-execution--arm-managed-timers record)))
 
 (defun niwa-execution--owner-admissible-p (owner-context)
   "Return non-nil when OWNER-CONTEXT may still start queued execution work."
@@ -2121,15 +1814,8 @@ process-filter appends use the published path."
               (niwa-execution--record-stop-p record))
     (setf (niwa-execution--record-stop-p record) t
           (niwa-execution--record-termination record) reason)
-    (cond
-     ((niwa-execution--record-service record)
-      (niwa-execution-service-stop (niwa-execution--record-service record)))
-     ((niwa-execution--record-preparation-cancel record)
-      (setf (niwa-execution--record-exit-code record) -1)
-      (niwa-execution--finish-managed record))
-     (t
-      (niwa-execution-process-stop
-       (niwa-execution--record-child record) reason)))))
+    (niwa-execution-process-stop
+     (niwa-execution--record-child record) reason)))
 
 (defun niwa-execution--abort-request-record (record)
   "Abort queued or foreground RECORD for its originating request."
@@ -2145,9 +1831,7 @@ process-filter appends use the published path."
 
 (cl-defun niwa-execution-start-bash
     (callback &key session data-buffer owner owner-context request
-              command workdir
-              writable-roots temporary-root
-              additional-permissions sandbox-permissions artifact-directory
+              command workdir artifact-directory
               outcome-function result-function teardown-function
               read-only-p tool-args tool-use-id tty
               pipeline-marker pipeline-facts-function
@@ -2157,10 +1841,8 @@ process-filter appends use the published path."
 
 SESSION, canonical OWNER, and OWNER-CONTEXT fix the control boundary.
 OWNER-CONTEXT is the durable mailbox object captured at spawn.
-REQUEST owns the foreground lifetime only.  Remaining confinement arguments
-match the one-shot interface; TEMPORARY-ROOT is the writable temporary
-directory that protected-path discovery skips.  ARTIFACT-DIRECTORY owns the
-spool after yield.
+REQUEST owns the foreground lifetime only.  WORKDIR selects the child cwd.
+ARTIFACT-DIRECTORY owns the spool after yield.
 OUTCOME-FUNCTION derives canonical outcome from exit code and termination.
 RESULT-FUNCTION receives terminal child facts and returns :output and :outcome.
 Its result is frozen before TEARDOWN-FUNCTION releases caller-owned resources.
@@ -2206,11 +1888,7 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
               niwa-execution-live-limit)
       (signal 'niwa-execution-limit
               (list "A session may have at most 64 live Bash processes")))
-    (let* ((invocation (and (buffer-live-p data-buffer)
-                            (buffer-local-value 'niwa--agent-invocation data-buffer)))
-           (permission-mode (niwa-permission-mode-effective
-                             session data-buffer nil request invocation))
-           (raw-command (plist-get tool-args :command))
+    (let* ((raw-command (plist-get tool-args :command))
            (command-text (and (stringp raw-command) raw-command))
            (command-properties
             (and command-text
@@ -2220,8 +1898,7 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
            (telemetry-context
             (niwa-execution-telemetry-context-create
              :session session :execution-id id :tool-use-id tool-use-id
-             :owner (or owner "/root") :invocation owner-context
-             :pipeline-summary-cell niwa-execution-telemetry-summary-cell))
+             :owner (or owner "/root")))
            (resource-command
             (and command-text
                  (listp command)
@@ -2242,7 +1919,7 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
             (niwa-execution--record-create
              :callback callback :execution-id id
              :kind kind :description description :timeout-ms timeout-ms
-             :marker-buffer nil :newline-count 0
+             :newline-count 0
              :origin
              (niwa-execution--origin-create
               :data-buffer data-buffer
@@ -2292,35 +1969,7 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
                       admitted-lease)
                 (condition-case err
                     (with-current-buffer (or data-buffer (current-buffer))
-                      (let ((niwa--current-request request)
-                            (niwa--agent-invocation invocation))
-                        (unless (eq permission-mode
-                                    (niwa-permission-mode-effective
-                                     session data-buffer nil request invocation))
-                          (signal 'niwa-execution-error
-                                  '("Permission mode changed while execution was queued; submit the operation again")))
-                        (let ((cancel
-                               (niwa-execution--prepare
-                                (lambda (preparation)
-                                  (unless (niwa-execution--record-finished-p record)
-                                    (setf (niwa-execution--record-preparation-cancel record) nil)
-                                    (condition-case failure
-                                        (progn
-                                          (unless (niwa-execution--owner-admissible-p owner-context)
-                                            (error "Execution owner is terminal"))
-                                          (niwa-execution--start-admitted record preparation))
-                                      (error
-                                       (niwa-sandbox-cleanup preparation)
-                                       (setf (niwa-execution--record-error-data record) failure
-                                             (niwa-execution--record-exit-code record) -1
-                                             (niwa-execution--record-termination record) 'spawn-failed)
-                                       (niwa-execution--finish-managed record)))))
-                                command workdir writable-roots additional-permissions
-                                sandbox-permissions session owner temporary-root)))
-                          (unless (or (niwa-execution--record-finished-p record)
-                                      (niwa-execution-process-launch-attempted-p
-                                       (niwa-execution--record-child record)))
-                            (setf (niwa-execution--record-preparation-cancel record) cancel)))))
+                      (niwa-execution--start-admitted record command))
                   (error
                    (setf (niwa-execution--record-error-data record) err
                          (niwa-execution--record-exit-code record) -1
@@ -2463,7 +2112,6 @@ after WAIT-MS while the process remains live."
 (defun niwa-execution--user-snapshot (record)
   "Return an immutable user-authority snapshot for live RECORD."
   (let* ((origin (niwa-execution--record-origin record))
-         (sandbox-facts (niwa-execution--record-sandbox-facts record))
          (facts
           (plist-put
            (niwa-execution--facts record)
@@ -2482,9 +2130,7 @@ after WAIT-MS while the process remains live."
             :output-preview-truncated-p
             (> (or (niwa-execution--record-output-chars record) 0)
                niwa-execution-inline-output-limit)
-            :artifact-path (niwa-execution--spool-path record)
-            :sandbox-state (or (plist-get sandbox-facts :sandbox) 'pending)
-            :sandbox-facts sandbox-facts)))))
+            :artifact-path (niwa-execution--spool-path record))))))
 
 (defun niwa-execution-list-user (session)
   "Return immutable snapshots for every live execution in SESSION."
@@ -2545,9 +2191,6 @@ after WAIT-MS while the process remains live."
             (list "Interrupting managed execution is unavailable on Windows")))
   (let ((record
          (niwa-execution--user-live-record session execution-id)))
-    (when (niwa-execution--record-service-call-p record)
-      (signal 'niwa-execution-input-error
-              '("Sandbox Eval cannot be interrupted in place; stop it instead")))
     (unless (niwa-execution-process-launch-attempted-p
              (niwa-execution--record-child record))
       (signal 'niwa-execution-input-error
@@ -2568,19 +2211,13 @@ after WAIT-MS while the process remains live."
                (niwa-execution--state-records state)))
     records))
 
-(defun niwa-execution--idle-service-p (record)
-  "Return non-nil when RECORD is a service with no call in flight."
-  (and (eq (niwa-execution--record-kind record) 'service)
-       (not (niwa-execution--record-service-active-p record))))
-
 (defun niwa-execution-owner-live-p (session owner)
   "Return non-nil when OWNER has an unsettled execution in SESSION."
   (when-let* ((state (and session
                           (niwa-session-execution-state session))))
     (let (live-p)
       (dolist (record (niwa-execution--state-record-list state))
-         (when (and (not (niwa-execution--idle-service-p record))
-                    (not (niwa-execution--record-delivery-state record))
+         (when (and (not (niwa-execution--record-delivery-state record))
                     (equal (niwa-execution--origin-owner
                             (niwa-execution--record-origin record))
                            owner))
@@ -2596,9 +2233,8 @@ not active work and cannot keep session transfer or history changes blocked."
 (defun niwa-execution--live-records (session)
   "Return SESSION records with a process or result delivery outstanding."
   (seq-filter (lambda (record)
-                (and (not (niwa-execution--idle-service-p record))
-                     (or (not (niwa-execution--record-finished-p record))
-                         (niwa-execution--record-delivery-pending-p record))))
+                (or (not (niwa-execution--record-finished-p record))
+                    (niwa-execution--record-delivery-pending-p record)))
               (niwa-execution--state-record-list
                (and session (niwa-session-execution-state session)))))
 
@@ -2639,10 +2275,7 @@ A monitor waiting for events is live but not working."
          (maphash (lambda (_id record)
                     (when (and (not (eq (niwa-execution--record-kind record)
                                         'monitor))
-                               (or (niwa-execution--managed-live-p record)
-                                   (and (eq (niwa-execution--record-kind record) 'service)
-                                        (niwa-execution--record-service-active-p record)
-                                        (not (niwa-execution--record-finished-p record)))))
+                               (niwa-execution--managed-live-p record))
                       (throw 'working t)))
                   (niwa-execution--state-records state))))
      niwa-execution--sessions)
@@ -2676,10 +2309,7 @@ MANAGED-LIVE-P records whether RECORD was user-visible before teardown."
   (unless (niwa-execution--record-finished-p record)
     (if managed-live-p
         (niwa-execution--finish-managed record)
-      (setf (niwa-execution--record-finished-p record) t)
-      (when-let* ((preparation
-                   (niwa-execution--record-sandbox-preparation record)))
-        (niwa-sandbox-cleanup preparation))))
+      (setf (niwa-execution--record-finished-p record) t)))
   (niwa-execution--release-scheduler record)
   (niwa-execution--cleanup-record record)
   (niwa-execution--teardown-record record))
@@ -2721,8 +2351,6 @@ instead discards it, and the late acknowledgement then finds it gone."
 	(when-let* ((lease
                      (niwa-execution--record-scheduler-lease record)))
           (niwa-execution-scheduler-cancel lease))
-	(when-let* ((service (niwa-execution--record-service record)))
-          (niwa-execution-service-stop service))
 	(if (when-let* ((child (niwa-execution--record-child record)))
               (niwa-execution-process-launch-attempted-p child))
             (if managed-live-p
@@ -2751,8 +2379,7 @@ Return the number of executions selected."
         records)
     (when state
       (dolist (record (niwa-execution--state-record-list state))
-         (when (and (not (niwa-execution--idle-service-p record))
-                    (equal owner
+         (when (and (equal owner
                            (niwa-execution--origin-owner
                             (niwa-execution--record-origin record)))
                     (or (null invocation)
@@ -2886,398 +2513,22 @@ foreground state.  Yielded terminal output still goes to its owner mailbox."
            #'niwa-execution--record-finished-p
            (niwa-execution--state-record-list state))))
     (dolist (record records)
-      (if (eq (niwa-execution--record-kind record) 'service)
-          (progn
-            (when-let* ((call (niwa-execution--record-active-call record)))
-              (niwa-execution--stop-user-record call))
-            (niwa-execution-service-stop record))
-        (niwa-execution--stop-user-record record)))
+      (niwa-execution--stop-user-record record))
     (length records)))
 
 
 ;;
-;;; Confined services and one-shot interface
-
-(cl-defun niwa-execution-start-service-call
-    (callback start &key session owner owner-context data-buffer request tool-args
-              tool-use-id permission-approvals workdir (yield-time-ms 10000))
-  "Admit a childless Eval call and invoke START with its opaque handle.
-CALLBACK receives ordinary execution observations.  START binds a service
-and eventually settles the handle.  SESSION, OWNER and OWNER-CONTEXT fix
-authority; DATA-BUFFER, TOOL-ARGS, TOOL-USE-ID and PERMISSION-APPROVALS fix
-presentation.  REQUEST owns foreground cancellation.  WORKDIR and
-YIELD-TIME-MS have the managed execution meaning."
-  (unless session (error "Sandbox Eval requires an active session"))
-  (let ((state (niwa-execution--state-for-session session)))
-    (dolist (record (niwa-execution--state-record-list state))
-      (when (and (niwa-execution--record-service-call-p record)
-                 (not (niwa-execution--record-finished-p record))
-                 (equal owner (niwa-execution--origin-owner
-                               (niwa-execution--record-origin record))))
-        (if (niwa-execution--record-yielded-p record)
-            (error "Sandbox is busy; running execution_id: %s"
-                   (niwa-execution--record-execution-id record))
-          (error "Sandbox is busy; its current call is still starting or running in the foreground"))))
-    (niwa-session-artifacts-assert-new-mutation-authority
-     (niwa-execution--mutation-target session))
-    (when (niwa-execution-mutation-refused-p session)
-      (error "%s" niwa-execution-mutation-blocked-message))
-    (when (>= (niwa-execution--managed-count state) niwa-execution-live-limit)
-      (signal 'niwa-execution-limit '("Session execution limit reached")))
-    (let* ((id (niwa-execution--next-id state))
-           (record (niwa-execution--record-create
-                    :kind 'eval :service-call-p t :mutating-p t
-                    :execution-id id :token id :callback callback
-                    :workdir workdir :started-at (float-time)
-                    :telemetry-context
-                    (niwa-execution-telemetry-context-create
-                     :session session :execution-id id :tool-use-id tool-use-id
-                     :owner owner :invocation owner-context)
-                    :output-chars 0 :output-head "" :output-tail "" :read-offset 0
-                    :yield-time-ms yield-time-ms
-                    :permission-approvals (niwa-execution--copy-value permission-approvals)
-                    :origin (niwa-execution--origin-create
-                             :session session :owner owner :owner-context owner-context
-                             :data-buffer data-buffer :tool-args tool-args :tool-use-id tool-use-id)))
-           (invocation (and (buffer-live-p data-buffer)
-                            (buffer-local-value 'niwa--agent-invocation data-buffer)))
-           (mode (niwa-permission-mode-effective session data-buffer nil request invocation)))
-      (puthash id record (niwa-execution--state-records state))
-      (niwa-execution--notify-state-change record)
-      (let ((lease
-             (niwa-execution-scheduler-submit
-              (niwa-execution--state-scheduler state) 'exclusive
-              (lambda (lease)
-                (setf (niwa-execution--record-scheduler-lease record) lease)
-                (condition-case err
-                    (progn
-                      (unless (eq mode (niwa-permission-mode-effective
-                                        session data-buffer nil request invocation))
-                        (error "Permission mode changed while Eval was queued; submit again"))
-                      (with-current-buffer (or data-buffer (current-buffer))
-                        (let ((niwa--current-request request)
-                              (niwa--agent-invocation invocation))
-                          (funcall start record))))
-                  (error
-                   (niwa-execution-service-call-settle
-                    record (list :output (error-message-string err) :outcome 'failure)))))
-              (lambda () (and (niwa-execution--owner-admissible-p owner-context)
-                              (not (niwa-execution-mutation-blocked-p session))))
-              (lambda (lease) (niwa-execution--reject-owner-record record lease))
-              (niwa-diagnostic-scope session))))
-        (unless (or (niwa-execution--record-finished-p record)
-                    (niwa-execution--record-scheduler-lease record))
-          (setf (niwa-execution--record-scheduler-lease record) lease)))
-      (when request
-        (niwa-request-push-canceller
-         request (lambda () (niwa-execution--abort-request-record record))))
-      record)))
-
-(defun niwa-execution-service-bind-call (service call)
-  "Bind opaque SERVICE to CALL, refusing any other in-flight call."
-  (unless (and (niwa-execution-service-live-p service)
-               (not (niwa-execution--record-finished-p call)))
-    (error "Sandbox call has ended"))
-  (when-let* ((active (niwa-execution--record-active-call service)))
-    (unless (eq active call) (error "Sandbox already has a call")))
-  (setf (niwa-execution--record-active-call service) call
-        (niwa-execution--record-service call) service
-        (niwa-execution--record-sandbox-facts call)
-        (plist-get (niwa-execution--record-sandbox-preparation service) :facts))
-  ;; Preparation still belongs to the foreground request.  Start the yield
-  ;; clock only at READY, just as fresh Eval does after launching its child.
-  (when (and (niwa-execution-process-launch-attempted-p
-              (niwa-execution--record-child service))
-             (not (niwa-execution--record-yield-timer call)))
-    (niwa-execution--arm-managed-timers call)))
-
-(defun niwa-execution-service-call-settle (call result)
-  "Settle opaque CALL once with formatted RESULT (:output and :outcome)."
-  (unless (niwa-execution--record-finished-p call)
-    (when-let* ((service (niwa-execution--record-service call)))
-      (when (eq call (niwa-execution--record-active-call service))
-        (setf (niwa-execution--record-active-call service) nil)))
-    (setf (niwa-execution--record-terminal-result call) result
-          (niwa-execution--record-exit-code call)
-          (if (eq (plist-get result :outcome) 'success) 0 -1)
-          (niwa-execution--record-termination call)
-          (or (niwa-execution--record-termination call) 'exited))
-    (niwa-execution--finish-managed call)))
-
-(cl-defun niwa-execution-start-service
-    (ready receive closed &key session owner command workdir writable-roots
-           temporary-root)
-  "Start an always-confined session service and return its opaque handle.
-READY receives the handle after launch; RECEIVE receives (HANDLE CHUNK).
-CLOSED receives terminal facts exactly once, including preparation failure.
-SESSION and OWNER fix its lifetime.  COMMAND, WORKDIR, WRITABLE-ROOTS and
-TEMPORARY-ROOT describe its default confinement, without remembered grants.
-The caller bounds protocol output; the service has no spool or periodic watch.
-Preparation counts as active work until the caller settles its first call."
-  (unless session (error "A service requires an active session"))
-  (when (or (file-remote-p workdir)
-            (niwa-execution-target-remote-p
-             (niwa-session-execution-target session)))
-    (error "Sandbox services require a local target"))
-  (niwa-session-artifacts-assert-new-mutation-authority
-   (niwa-execution--mutation-target session))
-  (let* ((record (niwa-execution--record-create
-                  :kind 'service :service-active-p t :workdir workdir
-                  :token (gensym "service-")
-                  :origin (niwa-execution--origin-create
-                           :session session :owner owner
-                           :data-buffer (current-buffer))))
-         (state (niwa-execution--state-for-session session)))
-    (setf
-     (niwa-execution--record-teardown-function record)
-     (lambda ()
-       (niwa-sandbox-cleanup
-        (niwa-execution--record-sandbox-preparation record))
-       (niwa-execution--notify-state-change record)
-       (when-let* ((call (niwa-execution--record-active-call record)))
-         (unless (niwa-execution--record-termination call)
-           (setf (niwa-execution--record-termination call)
-                 (niwa-execution--record-termination record))))
-       (unwind-protect
-           (funcall closed
-                    (list :error (niwa-execution--record-error-data record)
-                          :termination (niwa-execution--record-termination record)))
-         (when-let* ((call (niwa-execution--record-active-call record)))
-           (niwa-execution-service-call-settle
-            call (list :output
-                       (concat "Sandbox ended."
-                               (when (niwa-execution-process-launch-attempted-p
-                                      (niwa-execution--record-child record))
-                                 " Earlier definitions are gone."))
-                       :outcome 'failure)))))
-     (niwa-execution--record-child record)
-     (niwa-execution-process-create
-      :service t :workdir workdir
-      :diagnostic-scope (niwa-diagnostic-scope session)
-      :output-function (lambda (_child chunk) (funcall receive record chunk))
-      :terminal-function
-      (lambda (_child result)
-        (unless (niwa-execution--record-finished-p record)
-          (setf (niwa-execution--record-finished-p record) t
-                (niwa-execution--record-error-data record) (plist-get result :error)
-                (niwa-execution--record-termination record) (plist-get result :termination))
-          (niwa-execution--cleanup-record record)
-          (niwa-execution--teardown-record record)))))
-    (puthash (niwa-execution--record-token record) record
-             (niwa-execution--state-records state))
-    (niwa-execution--notify-state-change record)
-    (condition-case err
-        (let ((cancel
-               (niwa-execution--prepare
-                (lambda (preparation)
-                  (if (niwa-execution--record-finished-p record)
-                      (niwa-sandbox-cleanup preparation)
-                    (setf (niwa-execution--record-preparation-cancel record) nil
-                          (niwa-execution--record-sandbox-preparation record) preparation)
-                    (if (not (eq (plist-get preparation :state) 'confined))
-			(progn
-                          (setf (niwa-execution--record-error-data record)
-				(list 'error (format "Sandbox requires confinement: %s. Use fresh Eval instead."
-                                                     (plist-get preparation :error))))
-                          (niwa-execution-service-stop record))
-                      (when (niwa-execution-process-start
-                             (niwa-execution--record-child record)
-                             :name "niwa-service" :command (plist-get preparation :command)
-                             :coding 'utf-8-unix :confined t)
-			(funcall ready record)))))
-                command workdir writable-roots nil nil session owner
-                temporary-root (lambda () (niwa-execution-service-stop record)) nil t)))
-          (cond
-           ((niwa-execution--record-finished-p record)
-            (when cancel (funcall cancel)))
-           ((not (niwa-execution-process-launch-attempted-p
-                  (niwa-execution--record-child record)))
-            (setf (niwa-execution--record-preparation-cancel record) cancel))))
-      (error
-       (setf (niwa-execution--record-error-data record) err)
-       (niwa-execution-service-stop record)))
-    record))
-
-(defun niwa-execution-service-live-p (service)
-  "Return whether opaque SERVICE is preparing or owns a live child."
-  (and service (not (niwa-execution--record-finished-p service))))
-
-(defun niwa-execution-service-set-active (service active)
-  "Mark opaque SERVICE's foreground call ACTIVE, or settled when nil."
-  (when active
-    (unless (niwa-execution-service-live-p service) (error "Service has ended"))
-    (niwa-session-artifacts-assert-new-mutation-authority
-     (niwa-execution--mutation-target
-      (niwa-execution--origin-session (niwa-execution--record-origin service)))))
-  (setf (niwa-execution--record-service-active-p service) active)
-  (niwa-execution--notify-state-change service))
-
-(defun niwa-execution-service-write (service text)
-  "Send protocol TEXT to opaque SERVICE's writable pipe."
-  (unless (and (niwa-execution-service-live-p service)
-               (niwa-execution-process-write
-                (niwa-execution--record-child service) text))
-    (error "Service pipe is closed")))
-
-(defun niwa-execution-service-stop (service)
-  "Stop opaque SERVICE, including its process group and pending preparation."
-  (when (niwa-execution-service-live-p service)
-    (niwa-execution--discard-record service 'service-stopped)))
-
-(defun niwa-execution-stop-services (session)
-  "Stop all services in SESSION before changing its history or control."
-  (dolist (record (niwa-execution--state-record-list
-                   (niwa-session-execution-state session)))
-    (when (eq (niwa-execution--record-kind record) 'service)
-      (niwa-execution-service-stop record))))
+;;; One-shot interface
 
 (cl-defun niwa-execution-start-one-shot
-    (callback &key name command workdir writable-roots
-              temporary-root timeout additional-permissions sandbox-permissions
-              session owner teardown-function settlement)
-  "Start one confined COMMAND and call CALLBACK with terminal facts.
-Return an idempotent cancellation function covering discovery and execution.
-NAME, WORKDIR, WRITABLE-ROOTS, TEMPORARY-ROOT, TIMEOUT, ADDITIONAL-PERMISSIONS,
-SANDBOX-PERMISSIONS, SESSION and OWNER describe the authorized child.
-TEARDOWN-FUNCTION releases caller resources on lifecycle destruction.
-SETTLEMENT permits terminal snapshot work after producer cancellation, without
-relaxing request identity, owner, target or policy validation."
-  (let (preparation-cancel child-cancel settled preparing)
-    (setq preparing t)
-    (cl-labels ((discard ()
-                  (unless settled
-                    (setq settled t)
-                    (when teardown-function (funcall teardown-function)))))
-      (setq preparation-cancel
-            (niwa-execution--prepare
-             (lambda (preparation)
-               (unless settled
-                 (setq preparing nil
-                       child-cancel
-                       (niwa-execution--start-prepared-one-shot
-                              (lambda (result)
-                                (unless settled
-                                  (setq settled t)
-                                  (funcall callback result)))
-                              preparation :name name :command command
-                              :workdir workdir :timeout timeout :session session
-                              :owner owner :teardown-function #'discard))))
-             command workdir writable-roots additional-permissions
-             sandbox-permissions session owner temporary-root #'discard settlement))
-      (lambda ()
-        (unless settled
-          (if preparing
-              (progn
-                (setq settled t)
-                (when preparation-cancel (funcall preparation-cancel))
-                (funcall callback
-                         '(:exit-code -1 :output "" :output-bytes 0
-                           :termination aborted :timed-out-p nil
-                           :output-limit-p nil :wall-time-seconds 0.0)))
-            (when child-cancel (funcall child-cancel))))))))
-
-(cl-defun niwa-execution--start-prepared-one-shot
-    (callback preparation &key name command workdir timeout session owner
-              teardown-function)
-  "Launch PREPARATION and deliver terminal facts through CALLBACK.
-NAME, COMMAND, WORKDIR, TIMEOUT, SESSION and OWNER describe the child and
-its telemetry.  TEARDOWN-FUNCTION handles owner destruction without delivery."
-  (let* ((invocation
-          niwa--agent-invocation)
-         (telemetry-context
-          (niwa-execution-telemetry-context-create
-           :session session :owner owner :invocation invocation
-           :pipeline-summary-cell niwa-execution-telemetry-summary-cell
-           :span-event 'child-process
-           :span-properties
-           (list :name name :owner owner
-                 :command-hash
-                 (secure-hash 'sha256 (format "%S" command)))))
-         (attempt-recorded-p nil)
-         (started-p nil)
-         child
-         (current-facts nil)
-         (_ (niwa-execution--mark-direct-fallback session preparation)))
-    (cl-labels
-        ((record-attempt ()
-           (unless attempt-recorded-p
-             (setq attempt-recorded-p t)
-             (niwa-execution-telemetry-record-sandbox-attempt
-              telemetry-context current-facts started-p
-              (plist-get current-facts :refused))))
-         (finish (child-result facts)
-           (setq current-facts facts)
-           (record-attempt)
-           (apply #'niwa-execution-telemetry-finish
-                  telemetry-context
-                  :outcome (if (zerop (or (plist-get child-result :exit-code)
-                                          -1))
-                               'success
-                             'error)
-                  :exit-code (plist-get child-result :exit-code)
-                  :output-bytes (plist-get child-result :output-bytes)
-                  :timed-out (and (plist-get child-result :timed-out-p) t)
-                  (niwa-execution-telemetry-safe-facts facts))
-           (funcall callback
-                    (let ((result (copy-sequence child-result)))
-                      (setq result (plist-put result :sandbox-facts facts))
-                      (plist-put result :sandbox-summary
-                                 (niwa-execution-telemetry-context-summary
-                                  telemetry-context)))))
-         (teardown ()
-           (record-attempt)
-           (niwa-sandbox-cleanup preparation)
-           (when teardown-function
-             (funcall teardown-function))))
-      (pcase (plist-get preparation :state)
-        ('refused
-         (setq current-facts (plist-get preparation :facts))
-         (record-attempt)
-         (apply #'niwa-execution-telemetry-finish
-                telemetry-context :outcome 'refused
-                (niwa-execution-telemetry-safe-facts
-                 (plist-get preparation :facts)))
-         (funcall
-          callback
-          (list :exit-code -1
-                :output ""
-                :output-bytes 0
-                :timed-out-p nil
-                :output-limit-p nil
-                :wall-time-seconds 0.0
-                :error (list 'error (plist-get preparation :error))
-                :sandbox-facts (plist-get preparation :facts)
-                :sandbox-summary
-                (niwa-execution-telemetry-context-summary
-                 telemetry-context)))
-         nil)
-        ((or 'unrestricted 'confined)
-         (setq current-facts (plist-get preparation :facts))
-         (when (eq (plist-get preparation :state) 'unrestricted)
-           (niwa-execution-telemetry-record
-            telemetry-context 'execution-unrestricted
-            (append
-             (list :name name :owner owner
-                   :reason-class (plist-get current-facts :sandbox))
-             (niwa-execution-telemetry-safe-facts current-facts))))
-         (setq started-p
-               (setq child
-                     (niwa-execution--start-process
-                      (lambda (child-result)
-                        (let ((failure (niwa-execution--settle-sandbox
-                                        preparation child-result workdir)))
-                          (setq started-p (not failure)
-                                current-facts (or failure current-facts))
-                          (finish (niwa-sandbox-strip-marker
-                                   preparation child-result)
-                                  current-facts)))
-                      name (plist-get preparation :command) workdir timeout
-                      session owner #'teardown))))
-        (_ (error "Unknown sandbox preparation state: %s"
-                  (plist-get preparation :state))))
-      (lambda ()
-        (when child
-          (niwa-execution-process-stop child 'aborted))))))
+    (callback &key name command workdir timeout session owner teardown-function)
+  "Start COMMAND in WORKDIR and call CALLBACK with terminal facts.
+NAME, TIMEOUT, SESSION and OWNER configure the child.  TEARDOWN-FUNCTION
+releases caller resources on owner destruction.  Return a cancellation function."
+  (let ((child (niwa-execution--start-process
+                callback name command workdir timeout session owner teardown-function)))
+    (lambda ()
+      (when child (niwa-execution-process-stop child 'aborted)))))
 
 (defun niwa-execution--owner-teardown-result ()
   "Return structured settlement for a synchronously discarded child."
@@ -3286,9 +2537,8 @@ its telemetry.  TEARDOWN-FUNCTION handles owner destruction without delivery."
     :error (error "Execution owner was torn down")))
 
 (cl-defun niwa-execution-run-one-shot
-    (&key name command workdir writable-roots timeout
-          additional-permissions sandbox-permissions session owner)
-  "Run one confined COMMAND synchronously and return terminal facts.
+    (&key name command workdir timeout session owner)
+  "Run COMMAND synchronously and return terminal facts.
 
 All keyword arguments follow `niwa-execution-start-one-shot'."
   (let (done result)
@@ -3297,9 +2547,7 @@ All keyword arguments follow `niwa-execution-start-one-shot'."
        (setq result child-result
              done t))
      :name name :command command :workdir workdir
-     :writable-roots writable-roots :timeout timeout
-     :additional-permissions additional-permissions
-     :sandbox-permissions sandbox-permissions :session session :owner owner
+     :timeout timeout :session session :owner owner
      :teardown-function
      (lambda ()
        (setq result (niwa-execution--owner-teardown-result)
@@ -3313,18 +2561,16 @@ All keyword arguments follow `niwa-execution-start-one-shot'."
 ;;; External helper interface
 
 (cl-defun niwa-execution-start-helper
-    (callback name command read-paths writable-roots
-              &key timeout session owner teardown-callback settlement)
+    (callback name command _read-paths _writable-roots
+              &key timeout session owner teardown-callback ((:settlement _settlement)))
   "Start external helper COMMAND and call CALLBACK when it settles.
 Return the helper's idempotent cancellation function.
 
-READ-PATHS are mounted read-only.  WRITABLE-ROOTS are explicit artifact
-directories.  A private writable scratch directory is the helper's working
+A private scratch directory is the helper's working
 directory and is removed before CALLBACK runs -- except on a busy remote
 transport, where removal waits for the connection rather than nesting
 inside the command already running on it.  Nothing reads the scratch after
-the helper exits.  SETTLEMENT permits terminal snapshot work after producer
-cancellation, retaining all other launch-authority checks."
+the helper exits."
   (let* ((target (and session
                       (niwa-session-execution-target session)))
          (remote-root
@@ -3336,18 +2582,6 @@ cancellation, retaining all other launch-authority checks."
               (make-nearby-temp-file
                (file-name-concat remote-root ".niwa-helper-") t)
             (make-temp-file "niwa-helper-" t)))
-         (roots
-          (delete-dups
-           (mapcar (lambda (path)
-                     (file-name-as-directory (expand-file-name path)))
-                   (cons scratch writable-roots))))
-         (permissions
-          (and read-paths
-               (list :file-system
-                     (mapcar (lambda (path)
-                               (list :path (expand-file-name path)
-                                     :access 'read))
-                             (delete-dups read-paths)))))
          finished
          (cleanup
           (lambda ()
@@ -3378,9 +2612,8 @@ cancellation, retaining all other launch-authority checks."
            (funcall cleanup)
            (funcall callback child-result))
          :name name :command command :workdir scratch
-         :writable-roots roots :timeout timeout
-         :additional-permissions permissions :session session :owner owner
-         :teardown-function teardown :settlement settlement)
+         :timeout timeout :session session :owner owner
+         :teardown-function teardown)
       (error
        (funcall cleanup)
        (signal (car err) (cdr err))))))

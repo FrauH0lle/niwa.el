@@ -26,7 +26,6 @@
          (owners '("niwa-workspace.el"
                    "niwa-turn.el"
                    "niwa-instruction-registry.el"
-                   "niwa-permission-persistence.el"
                    "niwa-file-state.el"))
          (cases
           '((workspace
@@ -66,15 +65,6 @@
                (require 'niwa-instruction-registry)
                (niwa--clear-instruction-state
                 (niwa-workspace--create :type 'file :id "cold"))))
-            (permission-persistence-consumer
-             (progn
-               (require 'niwa-structs)
-               (require 'niwa-permission-persistence)
-               (niwa-permission-persistence-file
-                (niwa-workspace--create
-                 :type 'file :id "cold" :root default-directory) 'workspace)
-               (unless (featurep 'niwa-workspace)
-                 (error "Permission consumer did not load Workspace"))))
             (file-state-consumer
              (progn
                (require 'niwa-file-state)

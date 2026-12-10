@@ -44,12 +44,11 @@ Key features:
 - Persistent sessions per workspace with resume, true in-place Rewind,
   Conversation and Worktree Forks, and workspace input history.
 - SSH, Docker, and Podman project workspaces through Emacs TRAMP, with tools,
-  processes, hooks, sandboxing, and session state kept on one execution target.
+  processes, hooks, and session state kept on one execution target.
 - Interactive inline diff previews with approve/reject/edit workflow directly in
   the chat view.
-- Unified permission system covering Bash, file paths, web domains, and
-  sub-agent dispatch, with `ask` / `edits` / `full-auto` modes.
-- Project and user hooks for prompt, permission, tool, compaction, turn, and
+- Direct tool execution, with admission for shared input and exact Outbox approval.
+- Project and user hooks for prompt, tool, compaction, turn, and
   sub-agent lifecycle automation.
 - Conversation compaction that rotates segments rather than mutating the live
   buffer, so older turns stay browsable on disk.
@@ -75,10 +74,7 @@ Key features:
   browser collaboration (the self-hosted relay lives in `relay/`)
 - [ripgrep](https://github.com/BurntSushi/ripgrep) for search tools and `@file`
   directory listings
-- [Bubblewrap](https://github.com/containers/bubblewrap) on Linux for Bash child confinement
-- Python 3 for safely opening and writing authorized file-tool paths
-- Optional: a kernel with Landlock ABI 9 or newer, to keep
-  confined commands away from host Unix sockets without an exact exception
+- Python 3 for safely opening and writing file-tool paths
 - Optional: [mcp.el](https://github.com/lizqwerscott/mcp.el) for `@mcp` mentions
 - Optional: Poppler (`pdftoppm`) for rendering selected PDF pages with `Read`
 - Optional: Node 22.4 or newer on the Emacs host for
@@ -87,8 +83,7 @@ Key features:
   compression options in `Read`
 
 Remote Linux targets require `rg`, `bash`, `setsid`, and `python3`.  Git is
-required only for Git-backed workflows, Bubblewrap follows the configured
-sandbox mode, and media converters remain optional.  Niwa probes these
+required only for Git-backed workflows, and media converters remain optional.  Niwa probes these
 capabilities but does not install target dependencies.
 
 On a remote workspace, another package doing remote I/O from a process
@@ -246,8 +241,8 @@ The rest of this README is intentionally manual-style. The main moving parts are
 - Notes provide the overlay-based workflow for attaching comments to ordinary
   buffers.
 - The chat view provides the interactive gptel-backed workbench for ongoing
-  conversations, tool calls, permissions, previews, agents, and slash commands.
-- Tools, permissions, inline previews, hooks, skills, agents, sessions,
+  conversations, tool calls, previews, agents, and slash commands.
+- Tools, inline previews, hooks, skills, agents, sessions,
   compaction, memory, and `@` mentions are documented below, with deeper design
   notes linked from [Documentation](#documentation).
 
@@ -358,9 +353,9 @@ deduplicates notes already included as descendants.
 Notes already sharing a conversation reopen it together; notes belonging to
 different conversations must be sent separately. Each conversation is a normal
 saved session with its own history and Rewind. There is no separate Discuss or
-Implement action: the session's permission mode decides whether edits are allowed.
+Implement action.
 Choose `S` in the Actions row for a settings transient: base preset, the existing
-chat model/effort selector, and permission mode. Before send, settings persist
+and the chat model/effort selector. Before send, settings persist
 on the note without contacting a model; afterward they change its live session.
 The base preset defaults to `niwa-implement` and remains changeable. A durable
 note layer keeps isolation, input recording and conversation keys across preset
@@ -633,7 +628,7 @@ them within its retention limits.
 | Custom Variable               | Variable Description                                             |
 |-------------------------------|------------------------------------------------------------------|
 | `niwa-default-chat-preset` | Default preset when `niwa` is invoked without prefix arg.     |
-| `niwa-user-dir`            | Global user-state directory for skills, memory, plugins, config, and permissions. Set before niwa loads. |
+| `niwa-user-dir`            | Global user-state directory for skills, memory, plugins, and config. Set before niwa loads. |
 
 ### Sessions
 
@@ -676,11 +671,7 @@ per workspace as `.niwa/input-history.eld`.
 ### Schedules, worktrees, shared items, artifacts and rooms
 
 - **Workspace schedules.** Ask the model to schedule a recurring or one-off
-  job; the `Schedule` tool shows an approval card, and each run starts a new
-  session with the approved policy. `M-x niwa-schedules-list-open` lists the
-  jobs and their run history. An unattended run that needs an ask its
-  permission mode does not settle waits for you; set
-  `niwa-permission-queue-timeout` to let it expire. See
+  job. `M-x niwa-schedules-list-open` lists jobs and run history. See
   [`docs/tools.md`](docs/tools.md#workspace-schedules).
 - **Worktrees.** `/worktree status`, `/worktree list` and
   `/worktree create [NAME] [--for "purpose"] [--clean]` manage linked Git
@@ -718,10 +709,9 @@ The explicit Data view action still switches between the rendered view and
 authoritative transcript; ordinary menu and cockpit navigation never exposes
 the internal data buffer as a side effect.
 
-`Shift-TAB` cycles the session permission mode from the input prompt. During a
-running root turn, `C-c RET` sends steering at its next interaction boundary;
+During a running root turn, `C-c RET` sends steering at its next interaction boundary;
 `C-c TAB` queues a separate follow-up turn. `C-c C-w` retracts the newest pending
-entry into an empty composer, including its mentions and attachment grants,
+entry into an empty composer, including its mentions and attachments,
 without opening a cockpit or pausing delivery. `d` or `DEL` on a pending summary
 row drops that entry directly. Entries already being dispatched cannot be
 retracted or deleted. `C-c C-u` still clears the draft.
@@ -731,8 +721,7 @@ message, in order, then queued follow-ups drain normally. The same key clears
 the pending-input failure hold after a genuine failure; it explicitly retries
 retained input. Resume requires an idle session and an empty composer. Dropping
 a local file into the view
-inserts an `@file` mention and grants a one-shot exact-file `Read` permission for
-the next send.
+inserts an `@file` mention for the next send.
 
 The **composer** is a separate draft buffer docked below the transcript, in
 both graphical and terminal Emacs. Press `C-c C-SPC` to switch between them,
@@ -758,7 +747,6 @@ to visit a pending card in the transcript, or `C-c RET` to send the draft.
 | `niwa-view-arm-worktree-fork`     | Arm a Worktree Fork at the assistant turn at point.      |
 | `niwa-view-rewind-at-point`       | Rewind in place to the assistant turn at point.          |
 | `niwa-view-switch-conversation-variant-at-point` | Switch variants at the fork point under point. |
-| `niwa-view-cycle-permission-mode` | Cycle the current session's permission mode.             |
 | `niwa-pending-inputs-open`       | Open Pending Inputs (`C-c C-e`), then select an entry to manage. |
 | `niwa-pending-inputs-edit`       | Edit the selected Pending Inputs entry in the composer; save updates it, cancel restores the prior draft. |
 | `niwa-pending-inputs-clear`      | Confirm and clear all pending steering and follow-ups (`C-c C-q`). |
@@ -960,8 +948,7 @@ the plan and code and creates one unsent note per step, anchored beside the
 relevant code, in one NoteWrite batch. It does not edit code or prepare changes.
 Its reply lists the note numbers and steps; open `M-x niwa-notes-list` to
 take, send, edit or delete each note. Taking a note invites Buddy to watch while
-you implement it. As with Direct, acceptance exits Plan without changing the
-session's stored permission mode; the selected Mode applies only to this turn.
+you implement it. As with Direct, acceptance exits Plan.
 See [Plan mode](docs/plan-mode.md#acceptance-and-recovery) for handoff and retry
 behavior. `/buddy` remains a separate way to share a brief without accepting a
 plan or creating step notes.
@@ -978,7 +965,7 @@ Other gptel backends still allow `/btw` during streaming and follow-ups after ab
 
 niwa comes with its own set of tools which are used by the LLM to process the
 user's request. Each tool flows through a single pipeline that handles
-permissions, validation, file snapshots, oversized-result persistence, and
+validation, hooks, file snapshots, oversized-result persistence, and
 display rendering.
 
 ### Available Tools
@@ -1004,10 +991,9 @@ task-focused generated background), `ListAgents` (inspect retained paths),
 `WaitAgent` (wait for mail, steering, or timeout), `InterruptAgent` (abort one current turn without removing
 the agent), and `ToolSearch` (retrieve a specialist's full contract)
 
-**Execution:** `Bash` (with permission system, see below), `Eval` (Emacs Lisp
-evaluation in the running editor or a new, unconfined batch process.
-Live Eval optionally preserves the window layout and can call Niwa tools
-through `niwa-call-tool`.)
+**Execution:** `Bash` for shell commands, `Monitor` for stdout events, and
+`Eval` for Lisp in the running editor or a new batch process. Live Eval can
+call Niwa tools through `niwa-call-tool`.
 
 **Web:** `WebSearch`, `WebFetch` (native EWW/SHR retrieval, including
 YouTube descriptions and transcripts)
@@ -1015,7 +1001,7 @@ YouTube descriptions and transcripts)
 **Skills:** `Skill` (invoke an active skill by name from the model side)
 
 **Emacs introspection:** `EmacsDescribe` (a symbol's or library's documentation,
-source, location, manual section, or global value; values always ask),
+source, location, manual section, or global value),
 `EmacsFind` (function, command, variable, and library name search),
 `EmacsManual` (Info manuals)
 
@@ -1099,7 +1085,7 @@ root turn receives request-local Goal context and is accounted to the Goal. Whil
 active and idle, the session continues with a generic continuation turn until
 the model calls `UpdateGoal` with `blocked`, or with `complete` and an
 independent verifier confirms it. Goal state never
-changes tool permissions.
+changes which tools are offered.
 
 Bare `/goal` opens the Goal cockpit. Use `/goal edit <objective>`,
 `/goal budget <N|none>`, `/goal pause`, `/goal resume [steering]`, and
@@ -1128,157 +1114,25 @@ adversarially, run or recommend relevant checks when allowed, and finish with a
 `VERDICT: PASS`, `VERDICT: FAIL`, or `VERDICT: PARTIAL` line. Its output is
 inserted as-is rather than parsed as review JSON.
 
-Both commands receive Git inspection grants for read-only commands (`git diff`,
-`git status`, `git log`, `git show`, `git merge-base`, `git rev-parse`,
-`git ls-files`, `git cat-file`), plus `head` for bounded object inspection and
-the explicit `git --no-pager diff ...` form. Review adds a local deny rule for
-other Bash commands; verify leaves validation commands to the normal permission
-policy.
-
 While the agent runs, the parent view shows a live inline `Review` or `Verify`
 handle with transcript status and tool-call counts. The final response remains
 the readable agent summary.
 
-### ApplyPatch Review
+### Applying patches
 
-The model submits one Codex-style `ApplyPatch` payload for Add, Update, Delete,
-and Move operations across multiple files. In `ask` mode, one aggregate review
-appears in the view before anything is written. `TAB` expands individual files;
-Update hunks can be independently selected, edited with `e`, or annotated with
-multiline feedback using `f`. Add, Delete, and Move remain indivisible.
+`ApplyPatch` validates its baseline and applies changes as one rollback-backed
+transaction. A suggested Note change is still reviewed separately before Apply.
 
-The primary action changes between Apply selected, Request revision, and Reject
-patch. Application validates the captured baseline again and commits all
-selected changes as one rollback-backed transaction. Under `edits` and
-`full-auto`, or when a direct rule allows every affected path, the same
-validation and transaction run without the interactive review.
+### Tool access
 
-### Permission System
-
-![Bash tool](.assets/images/bash-permission.png)
-
-A single decision chain governs every tool dispatch — file reads/writes, Bash
-commands, web fetches, sub-agent spawns. Permission rules live on the unified
-`niwa-permission-rules` alist with the form
-`(TOOL-NAME &key SPECIFIER VALUE :action ACTION)`. One specifier per rule:
-
-| Key        | Matches                | Used by                            |
-|------------|------------------------|------------------------------------|
-| `:path`    | path (glob, `~` exp.)  | `Read`, `ApplyPatch`, `Glob`, …    |
-| `:pattern` | command string (glob)  | `Bash`                             |
-| `:domain`  | host name (glob)       | `WebFetch`, `WebSearch`            |
-| `:name`    | free-form name (glob)  | `Agent` (`task_name`)              |
-
-Precedence: specifier rules outrank generic; within a group `deny > ask >
-allow`. `niwa-protected-paths` maps globs to `read-only` or `inaccessible`.
-The defaults keep `.git/` readable but immutable and hide `~/.ssh/` and
-`~/.gnupg/` plus common AWS, Azure, Google Cloud, and Kubernetes credential
-directories. These protections apply in Ask and Edits; Full Access removes
-these defaults while retaining explicit hard denies.
-
-**Permission modes** (`niwa-permission-mode`):
-
-- `ask` — allow recognized inspection and prompt for edits and uncertain Bash
-  or Eval execution.
-- `edits` — automatically apply native edits inside allowed roots and run Bash
-  with required confinement. Ordinary native reads include all
-  OS-readable paths except configured credential masks. Eval and additional
-  authority require approval. Missing confinement refuses execution.
-- `full-auto` — **Full Access** under the target's OS account: unrestricted
-  filesystem/network execution, native operations and live Eval, without
-  permission cards or automatic review. Ordinary ask rules and default protected
-  paths do not limit it. Explicit hard denies, Plan, validation and ownership
-  checks remain effective.
-
-Configuration, interactive commands, and persisted sessions use only these
-three values.
-
-When set inside a chat buffer, the mode is scoped to that session; set from any
-other buffer it updates the global default.
-
-```emacs-lisp
-(setopt niwa-permission-rules
-        '(("Bash" :pattern "echo"     :action allow) ; bare command
-          ("Bash" :pattern "echo *"   :action allow) ; with args
-          ("Bash" :pattern "ls"       :action allow)
-          ("Bash" :pattern "ls *"     :action allow)
-          ("Bash" :pattern "git log*" :action allow) ; trailing wildcard
-          ("Bash" :pattern "rm *"     :action deny)  ; explicit deny
-          ("Read" :path "~/notes/**"  :action allow) ; allow outside workspace
-          ("WebFetch" :domain "*.example.com" :action allow)))
-```
-
-Use space-boundary patterns (`"ls"` + `"ls *"`) rather than unbounded globs
-like `"ls*"` to avoid accidentally matching unrelated commands such as `lsof`.
-
-**Bash analysis**: niwa classifies each request as `read-only`, `dangerous`,
-`complex`, or `unknown`.  It uses the Bash Tree-sitter grammar when available
-through normal Emacs configuration and otherwise uses a conservative scanner.
-Dynamic shell syntax always classifies as complex.  Direct user-authored
-session, persistent, and global patterns may deliberately authorize dangerous
-or complex forms; rules delegated by a skill or request may not.  Explicit
-denies remain final.  Argument-aware policies recognize narrow read-only forms
-of find, ripgrep, base64, sed, and awk; output options, mutation, and
-helper execution remain unknown and therefore prompt in `ask`. Edits relies on
-required confinement rather than syntax classification for automatic execution.
-
-**Dangerous commands** (`niwa-bash-dangerous-commands`): command names that
-contribute the `dangerous` class (e.g., `rm`, `sudo`, `dd`, `chmod`, `curl`).
-
-**Child confinement** (`niwa-sandbox-mode`): Edits requires Bubblewrap;
-Full Access disables confinement. Ask uses this configured preference without
-changing it when the permission mode changes. Bash uses
-Bubblewrap on Linux when available. Niwa finds `bwrap` through the current
-executable path and probes the real namespace profile before first use. Each
-probe attempt is time-bounded and retains at most 64 KiB of diagnostics. If the
-host rejects only a fresh `/proc` mount, Niwa retains filesystem, process,
-and network confinement while using the host `/proc` view and discloses that
-fact as `proc: host`. The confined profile exposes the host read-only, reopens
-allowed roots writable, uses the session working directory, and gives
-descendants fresh process and network namespaces. On kernels with Landlock ABI
-9, local commands also cannot connect to pre-existing host Unix sockets except
-the Git SSH broker, the Wayland display, and exact socket write grants.
-Writable directories do not grant socket access; sockets created by the command
-remain usable by it and its descendants. Elsewhere results disclose `host sockets:
-reachable`. `best-effort` selects direct
-execution when the initial confinement probe is unavailable and reports
-unrestricted filesystem and network access; `required` refuses instead; `off`
-runs directly with the same unrestricted disclosure. Once confined preparation
-begins, preparation and launcher failures return without retrying. Every child result
-includes the active confinement facts. Protected glob matches are resolved to
-concrete paths after writable roots are mounted: read-only paths are rebound
-immutable, inaccessible paths are hidden, Git directory pointer targets follow
-`.git`, and writable symlink ambiguity refuses execution. Custom entries use
-the same alist shape, for example `(("~/public-metadata/**" . read-only)
-          ("~/.credentials/**" . inaccessible))`.
-
-**Approval reviewer** (`niwa-permission-reviewer`): `user` displays ordinary
-permission cards; `auto` first asks the `guardian` model workload to approve one
-invocation, deny it, or defer. It receives actual root user intent and the complete
-requested authority. It never creates persistent grants. Errors, uncertainty
-and `niwa-permission-review-timeout` (20 seconds) fall back to the user.
-Full Access bypasses review. See [the reviewer contract](docs/guardian-prompts.md).
-
-Persistent rules accepted via the prompt's "always" choices are saved to
-`.niwa/permissions.eld` per workspace. A project store you did not write
-yourself applies its deny and ask rules at once, but its allow rules and grants
-only after `M-x niwa-hooks-trust-project`.
-
-Add `:network t` to a Bash or fresh-Eval rule to authorize network access
-together with the matching operation. An unqualified operation rule leaves
-network isolated. Authority prompts grant every requested capability to the
-current invocation, while their Command, Network, and path checkboxes
-independently choose what a session or `Always in this workspace` outcome
-remembers. Session authority survives save/resume; workspace authority is
-shared by that workspace's sessions. Open `u Permissions` from the session
-cockpit for a table of operation rules, network-qualified rules, and exact or
-recursive resource grants by scope; `d` revokes the selected row without
-changing the others.
+Tools run directly with the deployment's access. Room and Inbox admission
+control which input can start work, and exact Outbox approval controls what
+can be posted. See [Tool execution and access](docs/permissions.md).
 
 ### Hooks
 
 Hooks let user or project configuration run automation around prompts, tool
-calls, permission prompts, compaction, and sub-agent lifecycle events. They are
+calls, compaction, and sub-agent lifecycle events. They are
 intended for local guardrails and workflow glue: block risky commands, inject
 project context, run formatters after edits, annotate failed tools, or stop an
 agent spawn that violates project policy.
@@ -1306,8 +1160,7 @@ Available events:
 | `SessionStart`        | session creation or resume                    | source            | add session context                   |
 | `UserPromptSubmit`    | before a view prompt is sent                  | none              | block, rewrite, or add context        |
 | `UserPromptExpansion` | before a user-invoked skill prompt is sent    | none              | block, rewrite, or add context        |
-| `PreToolUse`          | after validation, before permission           | tool name         | block, ask, rewrite args, add context |
-| `PermissionRequest`   | before a permission prompt                    | tool name         | allow, deny, or force ask             |
+| `PreToolUse`          | after validation, before execution           | tool name         | block, rewrite args, add context |
 | `PermissionDenied`    | after a tool is denied                        | tool name         | explain or log the denial             |
 | `PostToolUse`         | after a successful tool result is shaped      | tool name         | add context or replace result         |
 | `PostToolUseFailure`  | after an `Error:` tool result                 | tool name         | add recovery hints or replace result  |
@@ -1330,8 +1183,7 @@ Common decision fields:
 | `:continue nil` / `"continue": false`           | Stop the current operation where supported.              |
 | `:stop-reason` / `"stopReason"`                 | User-facing reason for a block.                          |
 | `:additional-context` / `"additionalContext"`   | Model-visible context to inject.                         |
-| `:permission-decision` / `"permissionDecision"` | `allow`, `deny`, or `ask`.                               |
-| `:permission-reason` / `"permissionReason"`     | Reason shown to the model/user for permission decisions. |
+| `:permission-reason` / `"permissionReason"`     | Reason shown for a blocked tool call. |
 | `:updated-input` / `"updatedInput"`             | Replace a prompt or, for `PreToolUse`, tool arguments.   |
 | `:updated-result` / `"updatedResult"`           | Replace a post-tool result.                              |
 
@@ -1356,18 +1208,6 @@ Example project `.niwa/hooks.json`:
 ```json
 {
   "hooks": {
-    "PermissionRequest": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ".niwa/hooks/allow-safe-git.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
     "PreCompact": [
       {
         "matcher": "auto",
@@ -1393,20 +1233,6 @@ payload="$(cat)"
 if printf '%s' "$payload" | grep -q '"command"[[:space:]]*:[[:space:]]*"rm -rf'; then
   printf '{"continue":false,"stopReason":"rm -rf is blocked by project hooks"}\n'
 fi
-```
-
-Example `PermissionRequest` shell helper using `jq`:
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-cmd="$(jq -r '.tool_input.command // ""')"
-case "$cmd" in
-  "git status"*|"git diff"*|"git log"*)
-    printf '{"permissionDecision":"allow","permissionReason":"read-only git command"}\n'
-    ;;
-esac
 ```
 
 Example user-level Elisp hook:
@@ -1441,7 +1267,7 @@ Example agent-local hook:
 
 Hook context injected by `UserPromptSubmit` is shown in the chat view as a
 collapsed `◇ hook context added` disclosure. Tool calls blocked by
-`PreToolUse` or `PermissionRequest` show the blocking event and reason on the
+`PreToolUse` shows the blocking event and reason on the
 tool summary line. Hook run details are kept in the session hook log and, once a
 session is materialized on disk, appended to `<session>/hook-log.eld`.
 
@@ -1451,7 +1277,7 @@ Useful commands:
 |-------------------------------|----------------------------------------------------------|
 | `niwa-hooks-list`          | Show effective hooks for the current session.            |
 | `niwa-hooks-run-dry`       | Preview which hooks match an event without running them. |
-| `niwa-hooks-trust-project` | Trust the project's hooks, permissions and skills by hash. |
+| `niwa-hooks-trust-project` | Trust the project's hooks and skills by hash. |
 
 ### Examples
 
@@ -1468,13 +1294,8 @@ Useful commands:
 
 | Custom Variable                            | Variable Description                                                     |
 |--------------------------------------------|--------------------------------------------------------------------------|
-| `niwa-permission-rules`                 | Unified permission rules (path / pattern / domain / name specifiers).    |
-| `niwa-permission-mode`                  | Default permission mode (`ask` / `edits` / `full-auto`).                  |
-| `niwa-sandbox-mode`                     | Child confinement (`best-effort` / `required` / `off`).                   |
 | `niwa-protected-paths`                  | Protected path globs mapped to `read-only` or `inaccessible`.             |
 | `niwa-bash-dangerous-commands`          | Command names classified as dangerous by Bash analysis.                  |
-| `niwa-permission-reviewer`              | Permission decisions: `user`, or `auto` review before a human card. |
-| `niwa-permission-review-timeout`         | Seconds before automatic review falls back to a human card. |
 | `niwa-eval-expression-display-limit`    | Lines of an `Eval` expression to show in the confirmation prompt.        |
 | `niwa-model-tiers`                      | Default named provider/effort tier map inherited by session presets.     |
 | `niwa-model-workloads`                  | Default tier/provider/effort policy per model workload.                  |
@@ -1506,7 +1327,6 @@ A skill can:
   model-side `Skill` tool call.
 - Inline its body into the current request, or fork into a sub-agent (with
   `context: fork` and an optional `agent: <name>`).
-- Augment permissions for the duration of the invocation via `allowed-tools`.
 - Select model and reasoning effort when a single leading inline command owns
   the next request, or when a fork command owns its child request. Inline
   command stacks, instruction mentions, and model-side inline calls retain the
@@ -1516,7 +1336,7 @@ User skill invocations may block chat input while asynchronous preparation or an
 awaited fork completes.
 
 Built-in local slash commands include `/help`, `/clear`, `/tokens`, `/usage`, `/model`,
-`/compact`, `/btw`, `/buddy`, `/mode`, `/edits`, `/goal`, `/init`, `/prompt`,
+`/compact`, `/btw`, `/buddy`, `/goal`, `/init`, `/prompt`,
 `/review`, and `/verify`.
 `/prompt` toggles a read-only preview of the session's configured system
 prompt on both engines. Press `q` in the report to return to the chat.
@@ -1603,7 +1423,7 @@ that can be checked into version control. `AGENTS.local.md` is loaded after
 
 When a prompt profile selects memory, the first 200 lines of each configured
 memory index are included. Main and worker profiles select it;
-Explorer, verifier, reviewer, guardian, and context-summary requests do not. The default
+Explorer, verifier, reviewer and context-summary requests do not. The default
 memory roots are `.niwa/memory/`,
 `.agents/memory/`, `memory/` under `niwa-user-dir` (default
 `~/.niwa/`), and `~/.agents/memory/`.
@@ -1637,8 +1457,7 @@ above the user prompt.
 - `@file:path` / `@file:{path with spaces}` — file or directory contents (with
   optional `#L<start>[-<end>]` to pin a line range). Directories are expanded as
   gitignore-filtered recursive listings, and supported media files are attached
-  through gptel media when the backend supports them. Goes through the `Read`
-  permission check.
+  through gptel media when the backend supports them.
 - `@agent:name` — asks the main agent to start a child via
   `Agent(task_name="name", message=…)`.
 - `@mcp:server:uri` — attaches an MCP resource via mcp.el.
@@ -1661,10 +1480,9 @@ or external setup encrypts them.
 
 | Path | Purpose |
 |------|---------|
-| `.niwa/sessions/` | Persisted chat sessions, segments, sidecars, snapshots, permission logs, hook logs, and agent transcripts. |
+| `.niwa/sessions/` | Persisted chat sessions, segments, sidecars, snapshots, hook logs, and agent transcripts. |
 | `.niwa/input-history.eld` | Workspace chat input history. |
 | `.niwa/memory/`, `.agents/memory/` | Memory index and topic files. |
-| `.niwa/permissions.eld` | Persistent permission decisions. |
 | `.niwa/state/` | niwa's local state: notes, plugin activation, journal, media, plugin data. Never commit it. Plugin hook consent lives in `niwa-user-dir`. |
 | `<session>/tool-results/` | Oversized tool outputs saved outside the transcript. |
 | `.niwa/hooks.el`, `.niwa/hooks.json` | Project hook configuration. |
@@ -1684,11 +1502,8 @@ run it with `--user` to rename user-level data files.
 and does the same for an untracked legacy `.niwa/plugins.eld`; a Git-tracked
 `.niwa/plugins.eld` stays where it is and remains the activation source. The
 migration script above covers session data.
-Project authority now needs explicit trust: the allow rules, grants and safe
-variables in `.niwa/permissions.eld`, and the hooks and `allowed-tools` of
-project skills, stay inactive until you run `M-x niwa-hooks-trust-project`.
-That command lists every project permission store, hook file with its scripts,
-and skill it would trust; review them before agreeing. Plugins ask for hook
+Project hooks need explicit trust. Run `M-x niwa-hooks-trust-project` to see
+the project hook files, scripts, and skills it would trust. Plugins ask for hook
 consent again. Project trust is recorded under each machine's
 `niwa-user-dir`, so repeat the review on each client that opens the
 workspace rather than copying approval files between machines.
@@ -1703,8 +1518,8 @@ The maintained detail docs live in [`docs/`](docs/):
   and input history.
 - [`docs/tools.md`](docs/tools.md) — tool pipeline, renderers, groups, and
   oversized-result persistence.
-- [`docs/permissions.md`](docs/permissions.md) — permission decision chain,
-  bucket precedence, Bash/Eval handling, and sub-agent propagation.
+- [`docs/permissions.md`](docs/permissions.md) — admission, Outbox,
+  and the deployment boundary.
 - [`docs/agents.md`](docs/agents.md) — built-in agents, retained asynchronous execution,
   mailboxes, task status, and review flow.
 - [`docs/preview.md`](docs/preview.md) — inline diff preview behavior and
@@ -1712,7 +1527,7 @@ The maintained detail docs live in [`docs/`](docs/):
 - [`docs/mentions.md`](docs/mentions.md) — `@note`, `@ref`, `@file`, `@agent`, and
   `@mcp` expansion.
 - [`docs/skills.md`](docs/skills.md) — `SKILL.md` discovery, local slash
-  commands, `$skill` invocation, model-side `Skill`, permissions, and forked skills.
+  commands, `$skill` invocation, model-side `Skill`, and forked skills.
 - [`docs/hooks.md`](docs/hooks.md) — hook configuration, trust model, events,
   dry runs, and logs.
 - [`docs/sessions.md`](docs/sessions.md) — persisted session layout, resume,

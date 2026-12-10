@@ -13,7 +13,7 @@
           "niwa-engine-test-support"))
 (require 'niwa-plan-handoff)
 (require 'niwa-bash-policy)
-(require 'niwa-permissions)
+
 (require 'niwa-view-composer)
 (require 'niwa-journal-capture)
 (require 'gptel-openai)
@@ -33,7 +33,7 @@ publication callbacks and durable owner races must use project storage."
            (niwa-model-set-session-provider
             session (niwa-model-resolve-provider "Fast:fast-model") buffer)
            (niwa-model-set-session-effort session 'high buffer)
-           (niwa-permission-mode-set-raw 'ask)
+
            (let* ((selection (list :location 'here :context 'current :execution 'goal
                                    :mode 'full-auto :model-provider "Balanced:balanced-model"
                                    :reasoning-effort nil :goal-token-budget 200))

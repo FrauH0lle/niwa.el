@@ -13,7 +13,6 @@
           "helpers"))
 (require 'niwa-memory-investigation)
 (require 'niwa-memory-scope)
-(require 'niwa-sandbox)
 
 (defun niwa-test-investigation-reach--documents (state root path contents)
   "Collect STATE's ROOT/PATH document iterator with CONTENTS."
@@ -33,7 +32,6 @@
   :doc "root tools reach sibling and nested directories despite 253 root entries"
   (let* ((directory (make-temp-file "niwa-investigation-reach-" t))
          (niwa-memory-dirs '("memory"))
-         (niwa-sandbox-mode 'off)
          (workspace (niwa-workspace--create :root directory))
          state)
     (unwind-protect

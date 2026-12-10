@@ -29,7 +29,7 @@
               (let* ((session (niwa-session--create
                                :name "Plan" :working-directory root))
                      (selection (list :location 'worktree :context 'current
-                                      :execution 'direct :mode 'edits
+                                      :execution 'direct
                                       :model-provider "OpenAI:gpt-5"))
                      (entry (niwa-plan-mode--approval-entry
                              "# Implement" data-buf session selection))
@@ -89,7 +89,7 @@
     (niwa-view-test--with-buffers
       (let* ((session (niwa-session--create :name "Plan"))
              (selection (list :location 'here :context 'current
-                              :execution 'direct :mode 'edits
+                              :execution 'direct
                               :model-provider "OpenAI:gpt-5"))
              (entry (niwa-plan-mode--approval-entry
                      "# Implement here" data-buf session selection))
@@ -123,7 +123,7 @@
              (entry (niwa-plan-mode--approval-entry
                      "# Complete plan" data-buf session
                      (list :location location :context 'current
-                           :execution 'direct :mode 'edits
+                           :execution 'direct
                            :model-provider "OpenAI:gpt-5"
                            :instructions instructions)))
              remote)

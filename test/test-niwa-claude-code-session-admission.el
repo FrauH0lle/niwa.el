@@ -27,10 +27,10 @@
       (niwa-model-set-session-provider
        session (niwa-model-resolve-provider "Claude Code:haiku") buffer)
       (niwa-model-set-session-effort session nil buffer)
-      (niwa-permission-mode-set-raw 'ask)
+
       (setq-local gptel-system-prompt "Native admission fixture" gptel-tools nil)
       (let* ((policy '(:model-provider "Claude Code:sonnet"
-                      :reasoning-effort high :permission-mode edits))
+                      :reasoning-effort high))
              (goal (niwa-goal-create "Implement accepted outcome"
                                         :session session :implementation-policy policy))
              (check (symbol-function 'niwa-request-assert-target-ready))
@@ -67,7 +67,7 @@
                            ('policy
                             (setf (niwa-goal-implementation-policy goal)
                                   '(:model-provider "Claude Code:sonnet"
-                                    :reasoning-effort nil :permission-mode full-auto)))
+                                    :reasoning-effort nil)))
                            ('resume (niwa-goal-resume)))
                          ;; Baseline remains live even while startup is on stack.
                          (should (equal "opus" (gptel--model-name gptel-model)))
@@ -92,11 +92,8 @@
                                   '("opus" medium)))
                            launches))
             (should (equal expected (niwa-request-implementation-policy owner)))
-            (should (eq (plist-get expected :permission-mode)
-                        (niwa-request-permission-mode-override owner)))
             (should (equal goal-id (plist-get (niwa-engine-info owner) :niwa-goal-id)))
-            (should (eq (or (plist-get expected :permission-mode) 'ask)
-                        (niwa-permission-mode-effective session buffer nil owner))))
+            )
           (should (equal "Claude Code:opus" (niwa-session-model-provider session)))
           (should (eq 'medium (niwa-session-reasoning-effort session)))
           (should (equal "opus" (gptel--model-name gptel-model)))
@@ -112,11 +109,11 @@
     ;; hook.  Keep insertion/pause as a portable-project control too.
     (niwa-engine-test--with-claude-session :file-workspace (not (equal case '(insertion pause)))
       (niwa-request-end)
-      (niwa-permission-mode-set-raw 'ask)
+
       (setq-local gptel-system-prompt "Goal insertion fixture" gptel-tools nil)
       (let* ((change (cadr case))
              (policy '(:model-provider "Claude Code:sonnet"
-                      :reasoning-effort high :permission-mode full-auto))
+                      :reasoning-effort high))
              (goal (niwa-goal-create "Accepted kickoff" :session session
                                         :implementation-policy policy))
              (submission (niwa-prompt-submission-create :session session))

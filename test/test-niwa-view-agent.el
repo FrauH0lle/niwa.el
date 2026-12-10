@@ -657,27 +657,6 @@
   (should (equal ""
                  (niwa-view-agent--handle-badge '(:status banana)))))
 
-(niwa-deftest niwa-view-agent--blocked-reason
-  (:doc "reports a permission queue blocking a canonical path")
-  ,test
-  (test)
-
-  :doc "reports a pending permission"
-  (let ((session (niwa-view-agent-test--session)))
-    (setf (niwa-session-permission-queue session)
-          '((:origin "/root/worker")))
-    (should
-     (equal "permission"
-            (niwa-view-agent--blocked-reason
-             "/root/worker" session))))
-
-  :doc "ignores unrelated paths"
-  (let ((session (niwa-view-agent-test--session)))
-    (setf (niwa-session-permission-queue session)
-          '((:origin "/root/worker")))
-    (should-not
-     (niwa-view-agent--blocked-reason "/root/other" session))))
-
 (niwa-deftest niwa-view-agent-ownership ()
   ,test
   (test)

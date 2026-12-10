@@ -15,7 +15,7 @@
 (require 'gptel-gemini)
 (require 'niwa-structs)
 (require 'niwa-workspace)
-(require 'niwa-permissions)
+
 (require 'niwa-pipeline)
 (require 'niwa-tool-registry)
 (require 'niwa-reminders)
@@ -1123,30 +1123,6 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
         (setq-local niwa--session ctx)))
     (cons buf (gptel-make-fsm :info info))))
 
-(niwa-deftest niwa-tools--handle-agent-turn-terminal ()
-  ,test
-  (test)
-  :doc "sweeps only the settling retained-agent request"
-  (let* ((session (niwa-tools-test--make-session))
-         (invocation (niwa-agent-invocation--create
-                      :parent-session session
-                      :path "/root/worker"))
-         (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
-         (buf (car buf+fsm))
-         (fsm (cdr buf+fsm))
-         swept)
-    (unwind-protect
-        (progn
-          (plist-put (gptel-fsm-info fsm)
-                     :niwa-request-id "request-worker-1")
-          (cl-letf
-              (((symbol-function 'niwa-permission-queue-sweep-request)
-                (lambda (request-id actual-session &optional _no-render)
-                  (setq swept (list request-id actual-session)))))
-            (niwa-tools--handle-agent-turn-terminal fsm))
-          (should (equal "request-worker-1" (car swept)))
-          (should (eq session (cadr swept))))
-      (kill-buffer buf))))
 
 (niwa-deftest niwa-tools--handle-plan-tool-filter
   (:before-each (progn (niwa-tool-clear-registry)

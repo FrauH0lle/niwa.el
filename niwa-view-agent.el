@@ -321,15 +321,6 @@ resolved agent configuration, not the parent or summary-generation model."
                      'font-lock-face 'niwa-view-handle-error))
         (_ "")))))
 
-(defun niwa-view-agent--blocked-reason (path session)
-  "Return the visible blocked reason for canonical PATH in SESSION, or nil."
-  (when (and path session)
-    (when (cl-some (lambda (entry)
-                     (equal (plist-get entry :origin) path))
-                   (niwa-session-permission-queue session))
-      "permission")))
-
-
 ;;;; Aggregate state and keymaps
 
 (defvar-local niwa-view--agent-refresh-pending nil
@@ -509,19 +500,13 @@ growing header, and hover details are built only when shown."
                    (buffer-local-value 'niwa--agent-invocation data-buf))))
     (when (and (plist-get info :live-buffer)
                (niwa-agent-invocation-p inv))
-      (let* ((started (niwa-agent-invocation-started-at inv))
-             (session (and (buffer-live-p data-buf)
-                           (buffer-local-value 'niwa--session data-buf)))
-             (blocked-reason
-              (niwa-view-agent--blocked-reason
-               niwa-view--agent-path session)))
+      (let ((started (niwa-agent-invocation-started-at inv)))
         (setq info
               (append
                (list :status
                      (niwa-agent-invocation-transcript-status inv)
                      :calls (niwa-agent-invocation-call-count inv)
-                     :reason (niwa-agent-invocation-terminal-reason inv)
-                     :blocked-reason blocked-reason)
+                     :reason (niwa-agent-invocation-terminal-reason inv))
                (when started
                  (list :elapsed
                        (float-time

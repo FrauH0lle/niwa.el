@@ -11,14 +11,12 @@
 (require 'niwa-agents)
 (require 'niwa-execution-transcript)
 (require 'niwa-permission-rules)
-(require 'niwa-permissions)
+
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
 (require 'niwa-skills-prompt)
 (require 'niwa-structs)
-(require 'niwa-tool-exec-permission)
 (require 'niwa-tool-ui)
 (require 'niwa-tool-repair)
 (require 'niwa-tool-render-data)
@@ -459,12 +457,12 @@
             (with-current-buffer buffer
               (should (eq session niwa--session))
               (should (equal worktree default-directory))
-              (should (equal worktree (niwa-tool-exec-permission-default-directory)))))
+              (should (equal worktree (niwa-conversation-working-directory)))))
           ;; A shell-local cd is not a session-directory mutation.
           (with-current-buffer child-buffer
             (should (zerop (call-process "bash" nil nil nil "-c"
                                         (format "cd %s" (shell-quote-argument root)))))
-            (should (equal worktree (niwa-tool-exec-permission-default-directory)))))
+            (should (equal worktree (niwa-conversation-working-directory)))))
       (dolist (buffer (list grandchild-buffer child-buffer parent))
         (when (buffer-live-p buffer) (kill-buffer buffer)))
       (delete-directory root t)))
@@ -608,7 +606,7 @@
 		     (when (buffer-live-p parent-buf) (kill-buffer parent-buf))
 		     (delete-directory root t)))
 
-		 :doc "shares root policy by reference through nested agent buffers"
+			 :doc "shares the root session by reference through nested agent buffers"
 		 (let* ((root (file-name-as-directory
 			       (make-temp-file "niwa-agent-policy-" t)))
 			(workspace (niwa-workspace--create
@@ -629,15 +627,8 @@
 			  :agent-id "verifier--policy"))
 			worker-buf
 			nested-buf)
-		   (setf (niwa-session-permission-mode session) 'full-auto)
-		   (setf (niwa-session-sandbox-mode session) 'required)
-		   (setf (niwa-session-permission-rules session)
-			 '(("Edit" :path "/tmp/protected/**" :action deny)))
-		   (setf (niwa-session-resource-grants session)
-			 '((:path "/tmp/protected/read.txt" :access read)))
 		   (unwind-protect
-		       (let ((niwa-protected-paths
-			      '(("/tmp/protected/**" . inaccessible))))
+			       (progn
 			 (with-current-buffer parent-buf
 			   (setq-local niwa--session session)
 			   (setq-local niwa--workspace workspace))
@@ -651,34 +642,7 @@
 			 (dolist (buffer (list worker-buf nested-buf))
 			   (should
 			    (eq session
-			        (buffer-local-value 'niwa--session buffer))))
-			 (with-current-buffer nested-buf
-			   (should
-			    (eq 'off
-			        (niwa-sandbox-mode-effective niwa--session)))
-			   (should
-			    (eq 'deny
-			        (niwa-check-permission
-			         "Edit"
-			         :path "/tmp/protected/write.txt"
-			         :session-rules
-			         (niwa-session-permission-rules niwa--session)
-			         :mode
-			         (niwa-session-permission-mode niwa--session)
-			         :resource-grants
-			         (niwa-session-resource-grants niwa--session))))
-			   (should
-			    (eq 'allow
-			        (niwa-check-permission
-			         "Read"
-			         :path "/tmp/protected/read.txt"
-			         :resource-access 'read
-			         :session-rules
-			         (niwa-session-permission-rules niwa--session)
-			         :mode
-			         (niwa-session-permission-mode niwa--session)
-			         :resource-grants
-			         (niwa-session-resource-grants niwa--session))))))
+				        (buffer-local-value 'niwa--session buffer)))))
 		     (when (buffer-live-p nested-buf) (kill-buffer nested-buf))
 		     (when (buffer-live-p worker-buf) (kill-buffer worker-buf))
 		     (when (buffer-live-p parent-buf) (kill-buffer parent-buf))

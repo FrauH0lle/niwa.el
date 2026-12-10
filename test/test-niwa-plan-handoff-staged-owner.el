@@ -108,7 +108,6 @@
                               (should (eq fsm (niwa-request-fsm request)))
                               (should (equal (niwa-request-id request) (plist-get info :niwa-request-id)))
                               (should (equal policy (niwa-request-implementation-policy request)))
-                              (should (eq 'full-auto (niwa-request-permission-mode-override request)))
                               (should (eq 'balanced-model (plist-get info :model)))
                               (should (plist-member info :reasoning-effort))
                               (should-not (plist-get info :reasoning-effort))
@@ -121,7 +120,6 @@
                             (should-not niwa-skills--pending-request-context)
                             (should (equal "Fast:fast-model" (niwa-session-model-provider session)))
                             (should (eq 'low (niwa-session-reasoning-effort session)))
-                            (should (eq 'ask (niwa-session-permission-mode session)))
                             ;; Actual public ordinary input works after admission
                             ;; and settlement, with the new baseline effort.
                             (with-current-buffer view
@@ -134,7 +132,6 @@
                               (should (eq 'fast-model (plist-get (gptel-fsm-info fsm) :model)))
                               (should (eq 'low (plist-get (gptel-fsm-info fsm) :reasoning-effort)))
                               (should-not (niwa-request-implementation-policy request))
-                              (should-not (niwa-request-permission-mode-override request))
                               (gptel--fsm-transition fsm 'DONE)
                               (niwa-test--await 5 "Staged API baseline follow-up did not settle"
                                 (not (niwa-turn-busy-p buffer))))))
@@ -210,7 +207,6 @@
                   (should (equal '("sonnet" nil) (cdar launches)))
                   (let ((request (caar launches)))
                     (should (equal policy (niwa-request-implementation-policy request)))
-                    (should (eq 'full-auto (niwa-request-permission-mode-override request)))
                     (should (equal "sonnet" (gptel--model-name (plist-get (niwa-engine-info request) :model))))
                     (should (plist-member (niwa-engine-info request) :reasoning-effort))
                     (should-not (plist-get (niwa-engine-info request) :reasoning-effort)))
@@ -229,7 +225,6 @@
                     (should (eq 'fast-model (plist-get (gptel-fsm-info fsm) :model)))
                     (should (eq 'low (plist-get (gptel-fsm-info fsm) :reasoning-effort)))
                     (should-not (niwa-request-implementation-policy request))
-                    (should-not (niwa-request-permission-mode-override request))
                     (gptel--fsm-transition fsm 'DONE)
                     (niwa-test--await 5 "Native staged baseline follow-up did not settle"
                       (not (niwa-turn-busy-p buffer))))))

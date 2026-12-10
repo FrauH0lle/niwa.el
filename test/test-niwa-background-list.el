@@ -45,10 +45,7 @@
         :output-bytes 42
         :output-lines 3
         :output-tail ">>> ready"
-        :artifact-path artifact
-        :sandbox-state 'bubblewrap
-        :sandbox-facts
-        '(:sandbox bubblewrap :filesystem workspace-write :network isolated)))
+        :artifact-path artifact))
 
 (defun niwa-background-list-test--agent ()
   "Return one active agent row as `niwa-view-agent-active-rows' builds it."
@@ -133,7 +130,7 @@
     (should (equal "bash" (aref row 0)))
     (should (equal "Python REPL" (aref row 2)))
     (should (equal "/root/explorer" (aref row 3)))
-    (should (equal "exec-000007 · PTY · 42 bytes · sandbox bubblewrap" (aref row 5))))
+    (should (equal "exec-000007 · PTY · 42 bytes" (aref row 5))))
   :doc "monitor rows use events and expiry, not elapsed time"
   (let* ((item '(:id "watch-1" :execution-id "watch-1" :kind monitor :owner "/root"
                  :description "Build failures" :command "tail -F build.log"
@@ -230,11 +227,9 @@
                (lambda () session))
               ((symbol-function 'niwa-execution--user-live-record)
                (lambda (_session _id) record)))
-      (dolist (case '((windows-nt nil "unavailable on Windows")
-                      (gnu/linux t "Sandbox Eval cannot be interrupted in place; stop it instead")
-                      (gnu/linux nil "Execution has not started")))
-        (pcase-let ((`(,system-type ,service ,reason) case))
-          (setf (niwa-execution--record-service-call-p record) service)
+      (dolist (case '((windows-nt "unavailable on Windows")
+                      (gnu/linux "Execution has not started")))
+        (pcase-let ((`(,system-type ,reason) case))
           (should (string-search reason (error-message-string
                                          (should-error (niwa-background-list-interrupt)
                                                        :type 'user-error))))))

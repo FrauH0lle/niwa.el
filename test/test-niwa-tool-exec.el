@@ -22,7 +22,6 @@
 (require 'niwa-execution-target)
 (require 'niwa-hooks)
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-sleep)
 (require 'niwa-session-rewind)
 (require 'niwa-session-control-transfer)
@@ -283,51 +282,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                            :model-result-envelope-p))
     (should (= 0 (plist-get (plist-get envelope :render-data)
                             :exit-code))))
-  :doc "adds recovery guidance only to failed confined commands"
-  (let* ((guidance
-          "This command ran with network/path confinement. If confinement caused the failure, retry with `with_additional_permissions` and request only the required network or exact path capability. Use `require_escalated` only when additive permissions cannot represent the requirement.")
-         (failed
-          (niwa-tool-exec--observation-envelope
-           '(:output "network failed"
-                     :facts (:state completed :termination exited :exit-code 1
-                                    :outcome failure :wall-time-seconds 0.1
-                                    :output-bytes 14 :output-lines 1
-                                    :omitted-output-bytes 0 :tty nil)
-                     :sandbox-facts
-                     (:sandbox bubblewrap :filesystem workspace-write
-                               :network isolated))))
-         (semantic
-          (niwa-tool-exec--observation-envelope
-           '(:output ""
-                     :facts (:state completed :termination exited :exit-code 1
-                                    :outcome no-match :wall-time-seconds 0.1
-                                    :output-bytes 0 :output-lines 0
-                                    :omitted-output-bytes 0 :tty nil)
-                     :sandbox-facts
-                     (:sandbox bubblewrap :filesystem workspace-write
-                               :network isolated)))))
-    (should (string-search guidance (plist-get failed :result)))
-    (should-not (string-search guidance (plist-get semantic :result))))
-  :doc "directs a required-mode refusal to a new full escalation request"
-  (let ((result
-         (plist-get
-          (niwa-tool-exec--observation-envelope
-           '(:output ""
-                     :error (error "Bubblewrap unavailable")
-                     :facts (:state completed :termination spawn-failed :exit-code -1
-                                    :outcome failure :wall-time-seconds 0.0
-                                    :output-bytes 0 :output-lines 0
-                                    :omitted-output-bytes 0 :tty nil)
-                     :sandbox-facts
-                     (:sandbox unavailable :filesystem unrestricted
-                               :network unrestricted :refused t)))
-          :result)))
-    (should
-     (string-search
-      "Only a new invocation with `require_escalated`"
-      result))
-    (should-not
-     (string-search "`with_additional_permissions`" result))))
+)
 
 (niwa-deftest niwa-tool-exec--bash-outcome ()
   ,test
@@ -499,17 +454,12 @@ A synchronous result must come with exactly one matching acknowledgement."
                             '(:output "failed command"
                                       :facts (:execution-id "exec-1"
                                             :state completed :termination exited
-                                            :outcome failure :exit-code 2)
-                                      :sandbox-facts
-                                      (:sandbox bubblewrap :filesystem workspace-write
-                                                :network isolated)))))
+                                            :outcome failure :exit-code 2)))))
                 ((symbol-function 'niwa-telemetry-record) #'ignore))
         (niwa-tool-exec--write-stdin
          (lambda (value) (setq result value))
          '(:execution_id "exec-1" :chars "answer\n" :yield_time_ms 1000))))
     (should (string-prefix-p "failed command" (plist-get result :result)))
-    (should (string-search niwa-tool-exec--sandbox-recovery-guidance
-                           (plist-get result :result)))
     (should (eq 'error (plist-get result :status)))
     (should (plist-get (plist-get result :render-data) :control-succeeded-p))
     (should (eq 'failure (plist-get (plist-get result :render-data) :outcome)))
@@ -908,54 +858,6 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (zerop (apply #'process-file (car (plist-get captured :command))
                            nil t nil (cdr (plist-get captured :command)))))
       (should (string-prefix-p "text & more\n$(sleep 1 &)\n" (buffer-string)))))
-  :doc "the launched shell ignores a CDPATH from the user's environment"
-  (let* ((root (file-name-as-directory (make-temp-file "niwa-cdpath-" t)))
-         (work (file-name-concat root "work"))
-         (alt (file-name-concat root "alt"))
-         (process-environment (cons (concat "CDPATH=" alt) process-environment)))
-    (unwind-protect
-        (progn
-          (make-directory (file-name-concat work "sub") t)
-          (make-directory (file-name-concat alt "sub") t)
-          ;; Read-only (`bash -p') and ordinary (`bash -lc') launches.
-          (dolist (source '("cd sub && pwd" "cd sub && echo \"$PWD\""))
-            (let (captured)
-              (cl-letf (((symbol-function 'niwa-execution-start-bash)
-                         (lambda (&rest args) (setq captured (cdr args)))))
-                (niwa-tool-exec-test--call-bash #'ignore (list :command source)))
-              (with-temp-buffer
-                (let ((default-directory (file-name-as-directory work)))
-                  (should (zerop (apply #'process-file
-                                        (car (plist-get captured :command))
-                                        nil t nil
-                                        (cdr (plist-get captured :command))))))
-                (should (string-prefix-p
-                         (concat (file-truename (file-name-concat work "sub")) "\n")
-                         (buffer-string)))))))
-      (delete-directory root t)))
-  :doc "a readonly CDPATH from a login profile stops the ordinary launch"
-  (let* ((root (file-name-as-directory (make-temp-file "niwa-cdpath-ro-" t)))
-         (marker (file-name-concat root "ran"))
-         (process-environment (cons (concat "HOME=" root) process-environment))
-         captured)
-    (unwind-protect
-        (progn
-          (write-region "readonly CDPATH=/nonexistent\n" nil
-                        (file-name-concat root ".bash_profile") nil 'silent)
-          (cl-letf (((symbol-function 'niwa-execution-start-bash)
-                     (lambda (&rest args) (setq captured (cdr args)))))
-            (niwa-tool-exec-test--call-bash
-             #'ignore (list :command (format "touch %s" marker))))
-          (should (equal '("bash" "-lc") (butlast (plist-get captured :command))))
-          (with-temp-buffer
-            (let ((default-directory root))
-              (should (= 126 (apply #'process-file
-                                    (car (plist-get captured :command))
-                                    nil t nil
-                                    (cdr (plist-get captured :command))))))
-            (should (string-match-p "CDPATH is readonly" (buffer-string))))
-          (should-not (file-exists-p marker)))
-      (delete-directory root t)))
   :doc "still rejects executable backgrounding within expanding heredocs"
   (should-error
    (niwa-tool-exec-test--call-bash
@@ -1018,7 +920,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should captured)
       (should-not (plist-get captured :read-only-p))
       (should (equal '("bash" "-lc") (butlast (plist-get captured :command))))
-      (should (string-prefix-p (concat niwa-tool-exec--unset-cdpath source)
+      (should (string-prefix-p source
                                (car (last (plist-get captured :command)))))
       (with-temp-buffer
         (should (zerop (apply #'process-file (car (plist-get captured :command))
@@ -1028,20 +930,6 @@ A synchronous result must come with exactly one matching acknowledgement."
                  (lambda (&rest keys) (setq captured (cdr keys)))))
         (niwa-tool-exec-test--call-bash #'ignore '(:command "false | cat")))
       (should (plist-get captured :read-only-p))))
-  :doc "launches a default call with its matching remembered profile"
-  (let* ((session
-          (niwa-session--create
-           :name "profile"
-           :permission-rules
-           '(("Bash" :pattern "npx test" :network t :action allow))))
-         (niwa--session session)
-         captured)
-    (cl-letf (((symbol-function 'niwa-execution-start-bash)
-               (lambda (&rest args) (setq captured args))))
-      (niwa-tool-exec--bash #'ignore '(:command "npx test")))
-    (should
-     (equal '(:network t)
-            (plist-get (cdr captured) :additional-permissions))))
   :doc "forwards only proven read-only analysis to scheduler admission"
   (let (read-only unknown)
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
@@ -1087,9 +975,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                (lambda (&rest args) (setq captured args))))
       (niwa-tool-exec-test--call-bash
        #'ignore '(:command "printf prompt" :tty t)))
-    (should (eq t (plist-get (cdr captured) :tty)))
-    (should-not (plist-get (cdr captured) :additional-permissions))
-    (should-not (plist-get (cdr captured) :sandbox-permissions)))
+    (should (eq t (plist-get (cdr captured) :tty))))
   :doc "normalizes JSON false PTY mode and rejects non-booleans"
   (let (captured)
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
@@ -1101,60 +987,6 @@ A synchronous result must come with exactly one matching acknowledgement."
      (niwa-tool-exec-test--call-bash
       #'ignore '(:command "printf invalid" :tty "yes"))
      :type 'error))
-  :doc "passes approved network authority to the child launcher"
-  (let (captured result)
-    (cl-letf (((symbol-function
-                'niwa-execution-start-bash)
-               (lambda (&rest args)
-                 (setq captured args)
-                 (funcall (car args)
-                          '(:output "ok"
-                                    :facts (:state completed :termination exited
-                                                   :exit-code 0 :outcome success
-                                                   :wall-time-seconds 0.1 :output-bytes 2
-                                                   :output-lines 1 :omitted-output-bytes 0
-                                                   :tty nil)
-                                    :sandbox-facts
-                                    (:sandbox bubblewrap
-                                              :filesystem workspace-write
-                                              :network unrestricted))))))
-      (niwa-tool-exec-test--call-bash
-       (lambda (envelope)
-         (setq result (niwa-tool-exec-test--handler-result envelope)))
-       '(:command "curl https://example.test"
-                  :sandbox_permissions "with_additional_permissions"
-                  :additional_permissions (:network t)
-                  :justification "Download the requested page?")))
-    (should (equal '(:network t)
-                   (plist-get (cdr captured) :additional-permissions)))
-    (should (string-match-p "network: unrestricted" result)))
-  :doc "passes approved full escalation to the child launcher"
-  (let (captured result)
-    (cl-letf (((symbol-function
-                'niwa-execution-start-bash)
-               (lambda (&rest args)
-                 (setq captured args)
-                 (funcall (car args)
-                          '(:output "ok"
-                                    :facts (:state completed :termination exited
-                                                   :exit-code 0 :outcome success
-                                                   :wall-time-seconds 0.1 :output-bytes 2
-                                                   :output-lines 1 :omitted-output-bytes 0
-                                                   :tty nil)
-                                    :sandbox-facts
-                                    (:sandbox escalated
-                                              :filesystem unrestricted
-                                              :network unrestricted))))))
-      (niwa-tool-exec-test--call-bash
-       (lambda (envelope)
-         (setq result (niwa-tool-exec-test--handler-result envelope)))
-       '(:command "emacs --batch -Q"
-                  :sandbox_permissions "require_escalated"
-                  :justification "Run without confinement?")))
-    (should-not (plist-get (cdr captured) :additional-permissions))
-    (should (eq 'require-escalated
-                (plist-get (cdr captured) :sandbox-permissions)))
-    (should (string-match-p "sandbox: escalated" result)))
   :doc "passes large output intact to the shared pipeline"
   (let ((output (concat (make-string 550000 ?h)
                         (make-string 50000 ?t)))
@@ -1207,25 +1039,6 @@ A synchronous result must come with exactly one matching acknowledgement."
         (accept-process-output nil 0.1)))
     (should (string-match-p "exit_code=\"42\"" result))
     (should-not (string-match-p "Command failed" result)))
-  :doc "discloses automatic unrestricted fallback"
-  (let ((niwa-sandbox-mode 'best-effort)
-        (niwa-sandbox--probe-cache
-         '((nil . (:available nil
-                              :reason "test confinement unavailable"))))
-        result done)
-    (niwa-tool-exec-test--call-bash
-     (lambda (r)
-       (setq result (niwa-tool-exec-test--handler-result r)
-             done t))
-     (list :command "printf fallback"))
-    (with-timeout (5 (error "Timed out"))
-      (while (not done)
-        (accept-process-output nil 0.1)))
-    (should (string-prefix-p "fallback" result))
-    (should (string-match-p "sandbox: unavailable" result))
-    (should (string-match-p "filesystem: unrestricted" result))
-    (should (string-match-p "network: unrestricted" result))
-    (should (string-match-p "test confinement unavailable" result)))
   :doc "read-only launch ignores startup files and inherited shell functions"
   (let* ((home (make-temp-file "niwa-bash-reading-" t))
          (startup (file-name-concat home "startup"))
@@ -1268,8 +1081,7 @@ A synchronous result must come with exactly one matching acknowledgement."
           (with-timeout (5 (error "Timed out"))
             (while (not done)
               (accept-process-output nil 0.1)))
-          (should (string-prefix-p "loaded\n" result))
-          (should (string-match-p "\n\\[sandbox: " result)))
+          (should (string-prefix-p "loaded\n" result)))
       (delete-directory home t)))
   :doc "runs from the session working directory when current buffer is elsewhere"
   (let* ((root (make-temp-file "niwa-bash-cwd-" t))
@@ -1302,194 +1114,10 @@ A synchronous result must come with exactly one matching acknowledgement."
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
 
-(niwa-deftest niwa-tool-exec--sandbox-writable-roots ()
-  ,test
-  (test)
-  :doc "sandbox root fallback:
-`niwa-tool-exec--sandbox-writable-roots' includes work and temp directories"
-  (let ((roots
-         (niwa-tool-exec--sandbox-writable-roots default-directory)))
-    (should
-     (cl-some (lambda (root)
-                (or (string-equal
-                     (file-truename root) (file-truename default-directory))
-                    (file-in-directory-p default-directory root)))
-              roots))
-    (should (member (file-name-as-directory
-                     (expand-file-name temporary-file-directory))
-                    roots)))
-  :doc "uses the target temporary directory for remote confinement"
-  (let* ((workdir "/ssh:user@host:/srv/project/")
-         (target (niwa-execution-target-create workdir))
-         (workspace (niwa-workspace--create :root workdir))
-         (session (niwa-session--create
-                   :workspace workspace
-                   :execution-target target
-                   :working-directory workdir))
-         (temporary-file-directory "/client/private/tmp/"))
-    (setf (niwa-execution-target-environment target)
-          '(("HOME" . "/home/user") ("TMPDIR" . "/var/tmp/niwa")))
-    (with-temp-buffer
-      (setq-local niwa--session session)
-      (let ((roots (niwa-tool-exec--sandbox-writable-roots workdir)))
-        (should (member "/ssh:user@host:/var/tmp/niwa/" roots))
-        (should-not (member "/client/private/tmp/" roots))
-        (should (cl-every #'file-remote-p roots))))))
-
-(niwa-deftest niwa-tool-exec--sandbox-disclosure ()
-  ,test
-  (test)
-  :doc "normal disclosure:
-`niwa-tool-exec--sandbox-disclosure' appends active execution boundaries"
-  (should
-   (equal
-    (niwa-tool-exec--sandbox-disclosure
-     "ok" '(:sandbox-facts
-            (:sandbox bubblewrap :filesystem workspace-write :network isolated)))
-    "ok\n\n[sandbox: bubblewrap; filesystem: workspace-write; network: isolated]"))
-  :doc "system SSH ownership failure: explains namespace mapping and an approved fresh retry"
-  (dolist (path '("/etc/ssh/ssh_config"
-                  "/etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf"))
-    (let* ((output (format "Bad owner or permissions on %s\n" path))
-           (text (niwa-tool-exec--sandbox-disclosure
-                  output '(:sandbox-facts (:sandbox bubblewrap)) nil t)))
-      (should (string-prefix-p output text))
-      (should (string-search "overflow UID (often 65534)" text))
-      (should (string-search "does not prove a namespace cause" text))
-      (should (string-search "`ssh -G`" text))
-      (should (string-search "grants do not change UID mapping" text))
-      (should (string-search "fetch-only transport" text))
-      (should (string-search "`require_escalated`" text))
-      (should (string-search "invocation-only approval" text))
-      (should (string-search "no retry is automatic" text))
-      (should (string-search "Keep SSH ownership" text))
-      (should-not (string-search niwa-tool-exec--sandbox-recovery-guidance text))))
-  :doc "system SSH ownership hint: stays scoped to a failed confined system-config diagnostic"
-  (dolist (case '(("Bad owner or permissions on /home/user/.ssh/config\n" bubblewrap t nil)
-                  ("Bad owner or permissions on /etc/ssh/ssh_config-other\n" bubblewrap t nil)
-                  ("quoted: Bad owner or permissions on /etc/ssh/ssh_config\n" bubblewrap t nil)
-                  ("Permission denied (publickey).\n" bubblewrap t nil)
-                  ("Bad owner or permissions on /etc/ssh/ssh_config\n" escalated t nil)
-                  ("Bad owner or permissions on /etc/ssh/ssh_config\n" bubblewrap nil nil)
-                  ("Bad owner or permissions on /etc/ssh/ssh_config\n" bubblewrap t t)))
-    (pcase-let ((`(,output ,sandbox ,failed ,suppressed) case))
-      (let ((text (niwa-tool-exec--sandbox-disclosure
-                   output `(:sandbox-facts (:sandbox ,sandbox)) suppressed failed)))
-        (should (string-prefix-p output text))
-        (should-not (string-search "overflow UID" text)))))
-  :doc "hidden session bus failure: names keyring tools and an approved fresh escalation"
-  (let* ((output (concat "could not read the token: failed to read \"token\" "
-                         "from the operating system keyring: dial unix "
-                         "/run/user/1000/bus: connect: no such file or directory\n"))
-         (text (niwa-tool-exec--sandbox-disclosure
-                output '(:sandbox-facts (:sandbox bubblewrap)) nil t)))
-    (should (string-prefix-p output text))
-    (should (string-search "session D-Bus is hidden" text))
-    (should (string-search "`glab`" text))
-    (should (string-search "`/run/user` are refused" text))
-    (should (string-search "`require_escalated`" text))
-    (should (string-search "no retry is automatic" text))
-    (should-not (string-search niwa-tool-exec--sandbox-recovery-guidance text)))
-  :doc "hidden session bus hint: stays scoped to a failed confined bus diagnostic"
-  (dolist (case '(("dial unix /run/user/1000/bus: connect\n" escalated t nil)
-                  ("dial unix /run/user/1000/bus: connect\n" bubblewrap nil nil)
-                  ("dial unix /run/user/1000/bus: connect\n" bubblewrap t t)
-                  ("dial unix /run/user/1000/bus-proxy: connect\n" bubblewrap t nil)
-                  ("dial unix /run/user/1000/pulse/native: connect\n" bubblewrap t nil)))
-    (pcase-let ((`(,output ,sandbox ,failed ,suppressed) case))
-      (let ((text (niwa-tool-exec--sandbox-disclosure
-                   output `(:sandbox-facts (:sandbox ,sandbox)) suppressed failed)))
-        (should (string-prefix-p output text))
-        (should-not (string-search "session D-Bus is hidden" text)))))
-  :doc "authority preparation refusal:
-invalid grants retain the specific reason and do not prescribe full escalation"
-  (let ((text
-         (niwa-tool-exec--sandbox-disclosure
-          "Exact directory access cannot be confined: /example/cache"
-          '(:sandbox-facts (:sandbox refused :refused t :filesystem none
-                                    :network none
-                                    :reason "Exact directory access cannot be confined: /example/cache"))
-          nil t)))
-    (should (string-match-p "Exact directory access cannot be confined" text))
-    (should-not (string-match-p "unavailable" text))
-    (should-not (string-match-p "require_escalated" text)))
-  :doc "first fallback disclosure:
-`niwa-tool-exec--sandbox-disclosure' includes one model-visible note"
-  (should
-   (string-search
-    "Confinement was unavailable, so this invocation ran directly."
-    (niwa-tool-exec--sandbox-disclosure
-     "ok" '(:sandbox-facts
-            (:sandbox unavailable :filesystem unrestricted
-                      :network unrestricted :first-direct-fallback t)))))
-  :doc "suppressed unrestricted disclosure:
-`niwa-tool-exec--sandbox-disclosure' warns without contaminating substitution"
-  (let (warning)
-    (cl-letf (((symbol-function 'display-warning)
-               (lambda (_type message &optional _level _buffer-name)
-                 (setq warning message))))
-      (should
-       (equal
-        (niwa-tool-exec--sandbox-disclosure
-         "literal"
-         '(:sandbox-facts
-           (:sandbox off :filesystem unrestricted
-                     :network unrestricted :reason "disabled"))
-         t)
-        "literal"))
-      (should (string-match-p "without confinement" warning))
-      (should (string-match-p "network: unrestricted" warning))))
-  :doc "suppressed fallback disclosure:
-the execution boundary owns the session's single unavailable warning"
-  (let (warning)
-    (cl-letf (((symbol-function 'display-warning)
-               (lambda (&rest _) (setq warning t))))
-      (should
-       (equal
-        "literal"
-        (niwa-tool-exec--sandbox-disclosure
-         "literal"
-         '(:sandbox-facts
-           (:sandbox unavailable :filesystem unrestricted
-                     :network unrestricted :first-direct-fallback t))
-         t)))
-      (should-not warning))))
-
 (niwa-deftest niwa-tool-exec--register
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "registers the shared execution escalation vocabulary for Bash"
-  (let* ((tool (niwa-tool-get "Bash"))
-         (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
-         (sandbox
-          (seq-find (lambda (arg)
-                      (equal "sandbox_permissions" (plist-get arg :name)))
-                    args))
-         (additional
-          (seq-find (lambda (arg)
-                      (equal "additional_permissions" (plist-get arg :name)))
-                    args))
-         (justification
-          (seq-find (lambda (arg)
-                      (equal "justification" (plist-get arg :name)))
-                    args))
-         (filesystem
-          (plist-get (plist-get additional :properties) :file_system)))
-    (should (equal ["use_default" "with_additional_permissions"
-                    "require_escalated"]
-                   (plist-get sandbox :enum)))
-    (should (equal "boolean"
-                   (plist-get (plist-get (plist-get additional :properties)
-                                         :network)
-                              :type)))
-    (dolist (access '(:read :write))
-      (let ((schema (plist-get (plist-get filesystem :properties) access)))
-        (should (equal "array" (plist-get schema :type)))
-        (should (equal "string"
-                       (plist-get (plist-get schema :items) :type)))))
-    (should (equal "string" (plist-get justification :type)))
-    (should (plist-get justification :optional)))
   :doc "registers managed Bash lifecycle tools and yield schema"
   (let* ((bash (niwa-tool-get "Bash"))
          (args (gptel-tool-args (niwa-tool-gptel-tool bash)))
@@ -1523,52 +1151,6 @@ the execution boundary owns the session's single unavailable warning"
     (should (equal ":yield_time_ms" (symbol-name (nth 4 captured))))
     (should (= 12345 (nth 5 captured)))
     (should-not (plist-member captured :yield-time-ms)))
-  :doc "execution control inherits authority without becoming read-only"
-  (dolist (name '("WriteStdin" "StopExecution"))
-    (let ((tool (niwa-tool-get name)))
-      (should-not (niwa-tool-read-only-p tool))
-      (dolist (mode '(ask edits full-auto))
-        (should
-         (eq 'allow
-             (niwa-check-permission
-              name :tool-struct tool :content nil :mode mode))))
-      (let ((niwa-permission-rules `((,name :action deny))))
-        (should
-         (eq 'deny
-             (niwa-check-permission
-              name :tool-struct tool :content nil :mode 'full-auto))))))
-  :doc "one-shot execution control asks for PTY input but not containment"
-  (let ((write-stdin (niwa-tool-get "WriteStdin"))
-        (stop (niwa-tool-get "StopExecution"))
-        (niwa-permission-rules nil)
-        (niwa-protected-paths nil))
-    (should
-     (eq 'ask
-         (niwa-check-permission
-          "WriteStdin" :tool-struct write-stdin
-          :content '(:execution_id "exec-1" :chars "yes\n")
-          :mode 'edits :one-shot-mutations-p t)))
-    (should
-     (eq 'allow
-         (niwa-check-permission
-          "StopExecution" :tool-struct stop
-          :content '(:execution_id "exec-1")
-          :mode 'edits :one-shot-mutations-p t)))
-    (dolist (chars (list nil "" "\C-c"))
-      (should
-       (eq 'allow
-           (niwa-check-permission
-            "WriteStdin" :tool-struct write-stdin
-            :content `(:execution_id "exec-1" :chars ,chars)
-            :mode 'edits :one-shot-mutations-p t))))
-    (dolist (name '("WriteStdin" "StopExecution"))
-      (let ((niwa-permission-rules `((,name :action deny))))
-        (should
-         (eq 'deny
-             (niwa-check-permission
-              name :tool-struct (niwa-tool-get name)
-              :content '(:execution_id "exec-1" :chars "\C-c")
-              :mode 'edits :one-shot-mutations-p t))))))
   :doc "registers Eval mode and preserve_ui optional arguments"
   (let* ((tool (niwa-tool-get "Eval"))
          (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
@@ -1629,16 +1211,14 @@ the execution boundary owns the session's single unavailable warning"
   (let (reply)
     (niwa-tool-exec-test--call-eval
      (lambda (result) (setq reply result))
-     '(:expression "(+ 1 2)" :mode "live" :reset :json-false
-       :preserve_ui t :yield_time_ms 10000 :sandbox_permissions "use_default"
-       :additional_permissions (:network :json-false :file_system (:read [] :write []))))
+     '(:expression "(+ 1 2)" :mode "live"
+       :preserve_ui t :yield_time_ms 10000))
     (should (string-search "Result:\n3" (plist-get reply :result)))
     (should-not (plist-get (plist-get reply :render-data) :execution-id)))
   :doc "rejects batch TTY"
   (should-error (niwa-tool-exec-test--call-eval #'ignore '(:expression "1" :mode "batch" :tty t)))
   :doc "batch yielding polls the same result as inline completion and labels Eval"
-  (let* ((niwa-sandbox-mode 'off)
-         (temporary-file-directory default-directory)
+  (let* ((temporary-file-directory default-directory)
          (niwa-execution-mailbox-delivery-function nil)
          events inline yielded final listed
          (niwa-execution-event-functions
@@ -1696,8 +1276,7 @@ the execution boundary owns the session's single unavailable warning"
       (should-not (directory-files default-directory nil "\\`niwa-eval-batch-"))))
   :doc "bounds large yielded values in polls, mail and durable output, but not inline"
   (dolist (delivery '(inline poll mailbox))
-    (let* ((niwa-sandbox-mode 'off)
-           (niwa-execution-inline-output-limit 1024)
+    (let* ((niwa-execution-inline-output-limit 1024)
            (niwa-execution-mailbox-delivery-function
             (and (eq delivery 'mailbox) #'niwa-tool-exec-handle-execution-event))
            events initial final
@@ -1739,8 +1318,7 @@ the execution boundary owns the session's single unavailable warning"
               (should (string-search preview payload))
               (should (< (length payload) (+ niwa-execution-inline-output-limit 1000)))))))))
   :doc "yielded batch calls stream messages into a running poll"
-  (let ((niwa-sandbox-mode 'off)
-        (niwa-execution-mailbox-delivery-function nil)
+  (let ((niwa-execution-mailbox-delivery-function nil)
         yielded polled)
     (niwa-tool-exec-test--call-eval
      (lambda (result) (setq yielded result))
@@ -1760,7 +1338,6 @@ the execution boundary owns the session's single unavailable warning"
   :doc "batch stop retains streamed messages and teardown removes temporary files"
   (dolist (action '(stop teardown))
     (let* ((temporary-file-directory default-directory)
-           (niwa-sandbox-mode 'off)
            (niwa-execution-mailbox-delivery-function nil)
            yielded stopped)
       (niwa-tool-exec-test--call-eval
@@ -1790,8 +1367,7 @@ the execution boundary owns the session's single unavailable warning"
         (should-not (niwa-execution-process-live-p child))
         (should-not (directory-files default-directory nil "\\`niwa-eval-batch-")))))
   :doc "batch independent completion delivers its formatted result and offers a root wake"
-  (let* ((niwa-sandbox-mode 'off)
-         (niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
+  (let* ((niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
          yielded offered)
     (cl-letf (((symbol-function 'niwa-pending-inputs-offer-idle-work)
                (lambda (buffer) (push buffer offered))))
@@ -2055,31 +1631,6 @@ the execution boundary owns the session's single unavailable warning"
     (should (= 1 child-starts))
     (should (string-match-p "Result:\n9" result))
     (should-not (string-match-p "without child-process confinement" result)))
-  :doc "failed confined batch mode includes explicit retry guidance"
-  (let (result)
-    (cl-letf (((symbol-function 'niwa-tool-exec--eval-read-batch-result)
-               (lambda (_file)
-                 '(:status error :error "error: (\"Fresh failure\")")))
-              ((symbol-function 'niwa-execution-start-bash)
-               (lambda (callback &rest args)
-                 (let ((result (funcall (plist-get args :result-function)
-                                        '(:exit-code 1 :output "" :termination exited))))
-                   (funcall (plist-get args :teardown-function))
-                 (funcall
-                  callback
-                  (list :result (plist-get result :output)
-                        :facts '(:kind eval :state completed :outcome failure)
-                        :sandbox-facts
-                        '(:sandbox bubblewrap :filesystem workspace-write
-                                   :network isolated)))))))
-      (niwa-tool-exec-test--call-eval
-       (lambda (envelope)
-         (setq result (niwa-tool-exec-test--handler-result envelope)))
-       (list :expression "(error \"batch failure\")" :mode "batch")))
-    (should
-     (string-search
-      "retry with `with_additional_permissions`"
-      result)))
   :doc "pipeline settles both batch launch failure forms as errors"
   (progn
     (let* ((workspace (niwa-workspace--create :root default-directory))
@@ -2162,7 +1713,7 @@ the execution boundary owns the session's single unavailable warning"
     (should (string-match-p "Result:\n42" result)))
   :doc "batch final messages are bounded even without a result file"
   (dolist (tail '("42" "(kill-emacs 42)"))
-    (let ((niwa-sandbox-mode 'off) result)
+    (let (result)
       (niwa-tool-exec-test--call-eval
        (lambda (reply) (setq result (plist-get reply :result)))
        (list :mode "batch" :expression
@@ -2239,7 +1790,6 @@ the execution boundary owns the session's single unavailable warning"
          (niwa--current-request
           (niwa-request--create
            :origin "/root/agent_eval" :session session))
-         (niwa-sandbox-mode 'off)
          callback-result record)
     (unwind-protect
         (progn

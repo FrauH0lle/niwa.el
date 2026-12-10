@@ -8,7 +8,6 @@
 
 (require 'cl-lib)
 (require 'niwa-execution)
-(require 'niwa-sandbox)
 (require 'niwa-structs)
 (require 'helpers
          (file-name-concat
@@ -25,8 +24,7 @@
   ,test
   (test)
   :doc "cleans its private working directory after asynchronous settlement"
-  (let ((niwa-sandbox-mode 'off)
-        result done)
+  (let (result done)
     (niwa-execution-start-helper
      (lambda (child-result)
        (setq result child-result
@@ -38,33 +36,8 @@
     (let ((scratch (string-trim (plist-get result :output))))
       (should (string-match-p "niwa-helper-" scratch))
       (should-not (file-exists-p scratch))))
-  :doc "declares read paths, artifact roots, and a private writable scratch root"
-  (let* ((root (make-temp-file "niwa-helper-profile-" t))
-         (input (file-name-concat root "input"))
-         captured)
-    (unwind-protect
-        (progn
-          (with-temp-file input (insert "input"))
-          (cl-letf (((symbol-function 'niwa-execution-start-one-shot)
-                     (lambda (callback &rest args)
-                       (setq captured args)
-                       (funcall callback
-                                '(:exit-code 0 :output ""
-                                  :timed-out-p nil)))))
-            (niwa-execution-start-helper
-             #'ignore "niwa-test-helper-profile" '("true") (list input)
-             (list root)))
-          (should (member (file-name-as-directory root)
-                          (plist-get captured :writable-roots)))
-          (should
-           (equal (list :file-system
-                        (list (list :path input :access 'read)))
-                  (plist-get captured :additional-permissions)))
-          (should-not (file-exists-p (plist-get captured :workdir))))
-      (delete-directory root t)))
   :doc "returns an idempotent canceller for a sessionless helper"
-  (let* ((niwa-sandbox-mode 'off)
-         (root (make-temp-file "niwa-helper-cancel-" t))
+  (let* ((root (make-temp-file "niwa-helper-cancel-" t))
          (marker (file-name-concat root "started"))
          result (settlements 0) cancel scratch)
     (unwind-protect
@@ -101,7 +74,7 @@
 (niwa-deftest niwa-execution-run-helper ()
   ,test
   (test)
-  :doc "preserves helper output, artifact writes, and confinement facts"
+  :doc "preserves helper output and artifact writes"
   (let* ((root (make-temp-file "niwa-helper-run-" t))
          (input (file-name-concat root "input"))
          (output (file-name-concat root "output"))
@@ -109,7 +82,6 @@
                    "main" (test-niwa-execution-helper--workspace root))))
     (unwind-protect
         (progn
-          (setf (niwa-session-sandbox-mode session) 'off)
           (with-temp-file input (insert "helper-input"))
           (let ((result
                  (niwa-execution-run-helper
@@ -120,9 +92,6 @@
                   (list input) (list root) :session session)))
             (should (= 0 (plist-get result :exit-code)))
             (should (equal "helper-input" (plist-get result :output)))
-            (should (eq 'off
-                        (plist-get (plist-get result :sandbox-facts)
-                                   :sandbox)))
             (should-not (processp (niwa-session-execution-state session)))
             (should-not (plist-member result :process))
             (should (equal "helper-output"
@@ -130,24 +99,12 @@
                              (insert-file-contents output)
                              (buffer-string))))))
       (delete-directory root t)))
-  :doc "required confinement refuses a helper before execution"
-  (let ((niwa-sandbox-mode 'required)
-        (niwa-sandbox--probe-cache
-         '((nil . (:available nil :reason "test unavailable")))))
-    (let ((result
-           (niwa-execution-run-helper
-            "niwa-test-helper-required" '("true") nil nil)))
-      (should (= -1 (plist-get result :exit-code)))
-      (should (string-match-p "test unavailable"
-                              (error-message-string
-                               (plist-get result :error))))))
   :doc "owner teardown settles the caller and removes helper scratch"
   (let* ((root (make-temp-file "niwa-helper-teardown-" t))
          (session (niwa-session-create
                    "main" (test-niwa-execution-helper--workspace root)
                    root))
          (temporary-file-directory (file-name-as-directory root))
-         (niwa-sandbox-mode 'off)
          result)
     (unwind-protect
         (progn

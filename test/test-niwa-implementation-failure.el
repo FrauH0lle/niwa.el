@@ -27,9 +27,9 @@
         (niwa-model-set-session-provider
          session (niwa-model-resolve-provider "Fast:fast-model") buffer)
         (niwa-model-set-session-effort session 'high buffer)
-        (niwa-permission-mode-set-raw 'ask)
+
         (let* ((policy '(:model-provider "Balanced:balanced-model"
-                        :reasoning-effort nil :permission-mode full-auto))
+                        :reasoning-effort nil))
                (niwa-model-fallback-provider "Fallback:fallback-model")
                (gptel-use-curl t) (gptel-use-tools nil) (gptel-use-context nil)
                (niwa-journal-enabled nil)
@@ -71,7 +71,6 @@
             (should (eq (gptel-get-backend "Fast") gptel-backend))
             (should (eq 'fast-model gptel-model))
             (should (eq 'low gptel-reasoning-effort))
-            (should (eq 'ask (niwa-session-permission-mode session)))
             (should-not niwa--pending-implementation-policy)
             (should (equal policy (niwa-request-implementation-policy owner)))
             (when goal
@@ -87,7 +86,6 @@
               (should (eq 'fast-model (plist-get (gptel-fsm-info ordinary) :model)))
               (should (eq 'low (plist-get (gptel-fsm-info ordinary) :reasoning-effort)))
               (should-not (niwa-request-implementation-policy niwa--current-request))
-              (should-not (niwa-request-permission-mode-override niwa--current-request))
               (gptel--fsm-transition ordinary 'ABRT)
               (niwa-test--await 5 "Ordinary follow-up did not settle"
                 (not (niwa-turn-busy-p buffer))))))))))

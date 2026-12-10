@@ -47,7 +47,6 @@
    editing-test-workspace-root))
 (unless (niwa-session-codec-portable-authority-p editing-test-session)
   (error "Browser acceptance requires the normal project lease"))
-(setf (niwa-session-permission-mode editing-test-session) 'full-auto)
 (puthash (niwa-execution-target-identity (niwa-session-execution-target editing-test-session))
          t niwa-session-durability--disclosed-targets)
 (setq niwa-collaboration-relay-url (getenv "NIWA_EDITING_RELAY"))
@@ -102,7 +101,7 @@
                         workspace (niwa-workspace-schedule-propose
                                    `(:name ,(if other "Other job" "Workspace drill") :when "2h"
                                      :prompt "Private job prompt" :policy
-                                     (:model-provider "test:fixture" :permission-mode full-auto :reasoning-effort nil)))))
+                                     (:model-provider "test:fixture" :reasoning-effort nil)))))
                   (now (niwa-schedule-now)))
              (setq result (append result (niwa-collaboration--schedule-time-fields (plist-get job :due) now)))
              (unless other

@@ -244,19 +244,6 @@
         (should (string-search "different workspace" (plist-get outcome :result))))
       (with-current-buffer (find-buffer-visiting file)
         (should (eq other niwa--workspace)))))
-  :doc "prepared suggestions respect ApplyPatch hard-deny path rules even in Plan"
-  (niwa-tool-note-test--workspace
-    (setf (niwa-session-plan-mode session) t
-          (niwa-session-permission-rules session)
-          (list (list "ApplyPatch" :path file :action 'deny)))
-    (let ((outcome (niwa-tool-note-test--write
-                    data-buf
-                    (vector (list :action "create" :file_path file :start_line 2
-                                  :prepared_change
-                                  "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")))))
-      (should (eq 'error (plist-get outcome :status)))
-      (should (string-search "Prepared change is denied" (plist-get outcome :result)))
-      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))))
   :doc "partial failure reports already-created UUIDs and persists those notes once"
   (niwa-tool-note-test--workspace
     (let ((outcome (niwa-tool-note-test--write

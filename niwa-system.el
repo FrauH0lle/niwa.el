@@ -48,17 +48,6 @@
                   "niwa-resource" (context &optional scheme))
 (autoload 'niwa-resource-completion-metadata "niwa-resource")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer request invocation))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-mode-effective
-                  "niwa-sandbox" (&optional session permission-mode))
-(autoload 'niwa-sandbox-mode-effective "niwa-sandbox")
-
 ;; `niwa-skills-invoke'
 (declare-function niwa-skills-request-model-policy "niwa-skills-invoke" ())
 (autoload 'niwa-skills-request-model-policy "niwa-skills-invoke")
@@ -1036,8 +1025,6 @@ to conversation delivery, leaving only the stable system contract."
            (gptel-model (plist-get policy :model))
            (effort (plist-get policy :effort))
            (gptel-reasoning-effort effort)
-           (permission-mode (niwa-permission-mode-effective session data-buffer))
-           (sandbox-mode (niwa-sandbox-mode-effective session permission-mode))
            (preset (niwa-session-preset-name session))
            (profile (niwa-system--prompt-profile-for-preset preset))
            (prompt (niwa-system--effective-system-prompt))
@@ -1079,10 +1066,7 @@ to conversation delivery, leaving only the stable system contract."
 							 (insert (format "Reasoning effort: %s\nWorking directory: %s\n"
                                          (or effort "default")
 									 (niwa-session-working-directory session)))
-							 (insert (format "Permission mode: %s\nEffective sandbox: %s\nSandbox preference: %s\n"
-									 permission-mode
-                                                                 sandbox-mode
-									 (niwa-session-sandbox-mode session)))
+
                                  (when external
                                    (insert "Claude Code receives Niwa's instructions as a custom system prompt; its runtime additions and MCP tool schema are not shown.\n"))
 							 (buffer-string)))

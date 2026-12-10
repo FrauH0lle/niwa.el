@@ -50,8 +50,8 @@ metadata, human fallback, saved rules, hook approval and mode transitions cannot
 claim reviewer approval. Provider messages and ToolCall guest values exclude
 these records, and permission policy never reads them as authority.
 
-See [the reviewer contract](../guardian-prompts.md) and
-[ADR 0080](0080-do-not-depend-on-guardian-availability.md).
+See [ADR 0080](0080-do-not-depend-on-guardian-availability.md).
+The runtime described here was retired; see [tool execution and access](../permissions.md).
 
 ## Decision history
 

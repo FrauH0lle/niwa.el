@@ -11,10 +11,11 @@
 (require 'niwa-structs)
 (require 'niwa-agents)
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
+(require 'niwa-hooks)
+(require 'niwa-tool-repair-diagnostics)
 (require 'niwa-tool-media)
 (require 'niwa-tool-render-data)
-(require 'niwa-permissions)
+
 (require 'niwa-skills-core)
 (require 'niwa-execution)
 (require 'niwa-execution-target)
@@ -30,15 +31,10 @@
 (require 'niwa-view)
 (require 'niwa-session-durability)
 (require 'niwa-session-persistence)
-(require 'niwa-permission-log)
+
 (require 'niwa-permission-rules)
-(require 'niwa-permission-prompt)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
+
+
 (require 'niwa-telemetry)
 ;; gptel-request needed for niwa-define-tool tests
 (require 'gptel-request nil t)
@@ -683,53 +679,7 @@ cover, so the permission step's warning about it is captured here."
 		    (niwa-pipeline--step-normalize-paths
 		     context #'ignore #'ignore)
 		    :type 'niwa-execution-target-error))
-		 :doc "authorization and handler observe one identical path"
-		 (let* ((root (file-name-as-directory
-				 (make-temp-file "niwa-normalize-" t)))
-			(workspace (niwa-workspace--create
-			            :type 'project :id root :root root))
-			(session (niwa-session--create
-				  :name "path-normalization"
-				  :workspace workspace
-				  :working-directory root
-				  :permission-mode 'full-auto))
-			(niwa--session session)
-			(process-environment
-			 (cons (concat "NIWA_TEST_ROOT=" (directory-file-name root))
-			       process-environment))
-			(expected (file-name-concat root "secret"))
-			(get-path-values nil)
-			handler-value
-			(tool (niwa-tool--create
-			       :name "PathEcho"
-			       :category "niwa"
-			       :handler (lambda (args)
-					  (setq handler-value
-						(plist-get args :file_path))
-					  '(:result "ok"))
-			       :args '((file_path path :required "Path"))
-			       :get-path (lambda (args)
-					   (let ((path (plist-get args :file_path)))
-					     (push path get-path-values)
-					     path))
-			       :read-only-p t
-			       :async-p nil))
-			result)
-		   (niwa-tool-register tool)
-		   (unwind-protect
-		       (with-temp-buffer
-			 (niwa-pipeline-run-tool
-			  tool (lambda (value) (setq result value))
-			  '(:file_path "$NIWA_TEST_ROOT/secret"))
-			 (should (equal "ok" result))
-			 (should get-path-values)
-			 ;; The decision chain must see the substituted target, not the
-			 ;; literal "$NIWA_TEST_ROOT/secret" the handler would resolve.
-			 (should (seq-every-p (lambda (value) (equal expected value))
-					      get-path-values))
-			 (should (equal expected handler-value)))
-		     (niwa-tool-clear-registry)
-		     (delete-directory root t))))
+)
 
 ;;
 ;;; Handler step
@@ -1060,52 +1010,6 @@ cover, so the permission step's warning about it is captured here."
                      (should (eq (plist-get record :type) 'tool-permission))
                      (should (equal (plist-get record :event) "PreToolUse"))
                      (should (equal (plist-get record :outcome) "deny"))))
-		 :doc "PreToolUse-denied Bash diagnostics use sanitized command summary"
-			 (let* ((dir (file-name-as-directory
-				      (make-temp-file "niwa-permission-log-" t)))
-				(session (niwa-session--create
-					  :name "test" :save-path dir))
-				(tool (niwa-tool--create
-				       :name "Bash"
-				       :get-pattern (lambda (args)
-						      (plist-get args :command))))
-				(context (list :tool tool
-					       :args '(:command "printf SECRET_TOKEN")
-					       :session session))
-				(niwa-permission-log-enabled t)
-				failure
-				failure-context)
-			   (unwind-protect
-			       (progn
-				 (cl-letf (((symbol-function 'niwa-hooks-run-event)
-					    (lambda (_event _payload callback &rest _)
-					      (funcall callback
-						       '(:continue nil
-							 :stop-reason "blocked")))))
-				   (niwa-pipeline--step-pre-tool-hooks
-				    context #'ignore
-				    (lambda (reason &optional ctx _kind)
-				      (setq failure reason failure-context ctx))))
-				 (should (equal failure "blocked by PreToolUse: blocked"))
-                                 (let ((record (car (plist-get failure-context
-                                                               :hook-audit-records))))
-                                   (should (eq (plist-get record :type)
-                                               'tool-permission))
-                                   (should (equal (plist-get record :event)
-                                                  "PreToolUse"))
-                                   (should (equal (plist-get record :outcome)
-                                                  "deny")))
-                                 (let ((entry (car (niwa-test--permission-log-entries
-						    session))))
-				   (should (eq 'permission-decision
-					       (plist-get entry :event)))
-				   (should (eq 'deny (plist-get entry :outcome)))
-				   (should (eq 'pre-tool-hook (plist-get entry :via)))
-				   (should (equal "printf"
-						  (plist-get entry :specifier-value)))
-				   (should-not (equal "printf SECRET_TOKEN"
-						      (plist-get entry :specifier-value)))))
-			     (delete-directory dir t)))
 			 :doc "fails without continuing when updated input is invalid"
 		 (let* ((tool (niwa-tool--create
 			       :name "Write"
@@ -1579,7 +1483,6 @@ cover, so the permission step's warning about it is captured here."
            (session (niwa-session--create
                      :name "patch-resource" :workspace workspace
                      :save-path save-path :working-directory root
-                     :permission-mode 'full-auto
                      :touched-files (make-hash-table :test #'equal)))
            (buffer (generate-new-buffer " *niwa-pipeline-patch-resource*")))
    :before-each
@@ -1740,28 +1643,10 @@ cover, so the permission step's warning about it is captured here."
                      (buffer-string))))))
 
   :doc "A malformed mixed proposal leaves both ordinary and local targets unchanged"
-  (let ((permission-called nil)
-        (handler-called nil)
-        result
-        (tool (niwa-tool--create
-               :name "ApplyPatch"
-               :handler (lambda (callback args)
-                          (setq handler-called t)
-                          (niwa-tool-patch-handler callback args))
-               :args '((patch string :required "Patch"))
-               :read-only-p nil
-               :async-p t
-               :groups '(edit)
-               :snapshot-p t
-               :get-paths #'niwa-tool-patch--get-paths)))
+  (let ((tool (niwa-tool-ensure "ApplyPatch")) result)
     (cl-letf (((symbol-function 'niwa-hooks-run-event)
                (lambda (_event _payload callback &rest _)
-                 (funcall callback nil)))
-              ((symbol-function
-                'niwa-check-permission-async-with-metadata)
-               (lambda (_name callback &rest _)
-                 (setq permission-called t)
-                 (funcall callback '(:outcome allow :raw-outcome allow)))))
+                 (funcall callback nil))))
       (with-current-buffer buffer
         (setq-local default-directory root
                     niwa--workspace workspace
@@ -1779,52 +1664,11 @@ cover, so the permission step's warning about it is captured here."
                          "*** End Patch")
                        "\n")))))
     (should (string-match-p "Error:" result))
-    (should permission-called)
     (should-not (file-exists-p local-path))
     (should (equal "old\n"
                    (with-temp-buffer
                      (insert-file-contents ordinary-path)
                    (buffer-string)))))
-
-  :doc "Denied local proposals do not materialize session state"
-  (let ((permission-called nil)
-        result
-        (tool (niwa-tool--create
-               :name "ApplyPatch"
-               :handler (lambda (_callback _args)
-                          '(:result "unexpected"))
-               :args '((patch string :required "Patch"))
-               :read-only-p nil
-               :async-p t
-               :groups '(edit)
-               :snapshot-p t
-               :get-paths #'niwa-tool-patch--get-paths)))
-    (setf (niwa-session-save-path session) nil)
-    (cl-letf (((symbol-function 'niwa-hooks-run-event)
-               (lambda (_event _payload callback &rest _)
-                 (funcall callback nil)))
-              ((symbol-function
-                'niwa-check-permission-async-with-metadata)
-               (lambda (_name callback &rest _)
-                 (setq permission-called t)
-                 (funcall callback '(:outcome deny :raw-outcome deny)))))
-      (with-current-buffer buffer
-        (setq-local default-directory root
-                    niwa--workspace workspace
-                    niwa--session session)
-        (niwa-pipeline-run-tool
-         tool (lambda (value) (setq result value))
-         (list :patch (string-join
-                       '("*** Begin Patch"
-                         "*** Add File: work://notes/denied.txt"
-                         "+denied"
-                         "*** End Patch")
-                       "\n")))))
-    (should permission-called)
-    (should (string-match-p "Error:" result))
-    (should-not (niwa-session-save-path session))
-    (should-not (file-exists-p (file-name-concat root "local" "notes"
-                                                 "denied.txt"))))
 
   :doc "Plan permits add update delete and move within session-owned working files"
   (let* ((tool (niwa-tool-ensure "ApplyPatch"))
@@ -1989,9 +1833,7 @@ cover, so the permission step's warning about it is captured here."
            :name "unknown-remote"
            :file-cache (niwa-test-file-cache-create)))
          session
-         mutation-permission-called
          mutation-handler-called
-         read-permission-called
          read-handler-called
          (mutating-tool
           (niwa-tool--create
@@ -2042,9 +1884,7 @@ cover, so the permission step's warning about it is captured here."
                    read-tool nil)))
           (should (string-match-p
                    "unknown remote outcome" mutation-result))
-          (should-not mutation-permission-called)
           (should-not mutation-handler-called)
-          (should read-permission-called)
           (should read-handler-called)
           (should (equal read-result "read")))
       (when session
@@ -2076,7 +1916,7 @@ cover, so the permission step's warning about it is captured here."
            :handler (lambda (_args)
                       (ert-fail "Cross-target hook rewrite reached handler"))))
          (niwa-hooks-persist-log nil)
-         (niwa-permission-mode 'ask)
+
          (niwa-protected-paths nil)
          json result)
     (unwind-protect
@@ -2142,7 +1982,7 @@ cover, so the permission step's warning about it is captured here."
          (niwa-workspace-additional-roots
           (list (cons remote-root (list remote-extra))))
          (niwa-memory-dirs nil)
-         (niwa-permission-mode 'ask)
+
          (niwa-protected-paths nil)
          result)
     (unwind-protect
@@ -2153,16 +1993,14 @@ cover, so the permission step's warning about it is captured here."
                   (niwa-session-create
                    "remote-additional-root" workspace remote-root))
             (niwa-execution-target-probe
-             (niwa-session-execution-target session) nil 'off)
+             (niwa-session-execution-target session) nil)
             (with-temp-buffer
               (setq-local default-directory remote-root)
               (setq-local niwa--workspace workspace)
               (setq-local niwa--session session)
-              (let ((niwa-permission-log-enabled t))
-                (setq result
-                      (test-niwa-pipeline--run-tool-and-wait
-                       tool (list :file_path native-path)))
-                (should-not (niwa-pq-test--requested-p session)))))
+              (setq result
+                    (test-niwa-pipeline--run-tool-and-wait
+                     tool (list :file_path native-path)))))
           (should (equal "same-target" result))
           (should (equal remote-path seen-path)))
       (delete-directory root t)
@@ -2356,303 +2194,10 @@ cover, so the permission step's warning about it is captured here."
         (should-not permission-called)
         (should-not post-called))))
 
-  :doc "Read authorizes a workspace symlink as its outside target"
-  (let* ((root (file-name-as-directory
-                (make-temp-file "niwa-pipeline-symlink-root-" t)))
-         (outside (file-name-as-directory
-                   (make-temp-file "niwa-pipeline-symlink-outside-" t)))
-         (secret (file-name-concat outside "secret.txt"))
-         (link (file-name-concat root "innocent.txt"))
-         (workspace
-          (niwa-workspace--create
-           :type 'project :id root :root root :name "symlink-root"))
-         (tool
-          (niwa-tool--create
-           :name "Read"
-           :handler #'niwa-tool-fs-read :async-p t
-           :args '((file_path path :required "Path"))
-           :groups '(read)
-           :read-only-p t
-           :get-path (lambda (args) (plist-get args :file_path))))
-         (niwa-permission-rules
-          (list (list "Read" :path secret :action 'deny)))
-         (niwa-protected-paths nil)
-         (niwa-permission-mode 'full-auto)
-         results)
-    (unwind-protect
-        (progn
-          (write-region "TOP-SECRET\n" nil secret nil 'silent)
-          (make-symbolic-link secret link)
-          (with-temp-buffer
-            (setq-local default-directory root)
-            (setq-local niwa--workspace workspace)
-            (dolist (path (list secret link))
-              (let (result)
-                (niwa-pipeline-run-tool
-                 tool (lambda (value) (setq result value))
-                 (list :file_path path))
-                (push result results))))
-          (should
-           (cl-every
-            (lambda (result)
-              (string-prefix-p "Error: Permission denied" result))
-            results)))
-      (delete-directory root t)
-      (delete-directory outside t)))
-  :doc "remote Read authorizes a symlink as its target-native destination"
-  (let* ((root (file-name-as-directory
-                (make-temp-file "niwa-pipeline-remote-root-" t)))
-         (outside (file-name-as-directory
-                   (make-temp-file "niwa-pipeline-remote-outside-" t)))
-         (secret (file-name-concat outside "secret.txt"))
-         (link (file-name-concat root "innocent.txt"))
-         (tool
-          (niwa-tool--create
-           :name "Read"
-           :handler #'niwa-tool-fs-read :async-p t
-           :args '((file_path path :required "Path"))
-           :groups '(read)
-           :read-only-p t
-           :get-path (lambda (args) (plist-get args :file_path))))
-         (niwa-protected-paths nil)
-         results)
-    (unwind-protect
-        (progn
-          (write-region "REMOTE-SECRET\n" nil secret nil 'silent)
-          (make-symbolic-link secret link)
-          (niwa-test--with-local-shell-tramp '("read-link")
-            (let* ((remote-root
-                    (format "/niwamock:read-link:%s" root))
-                   (remote-secret
-                    (format "/niwamock:read-link:%s" secret))
-                   (remote-link
-                    (format "/niwamock:read-link:%s" link))
-                   (target
-                    (niwa-execution-target-create remote-root))
-                   (workspace
-                    (niwa-workspace--create
-                     :type 'project :id remote-root :root remote-root
-                     :name "remote-symlink-root"
-                     :file-cache (niwa-test-file-cache-create)))
-                   (session
-                    (niwa-session--create
-                     :name "remote-symlink" :workspace workspace
-                     :execution-target target
-                     :working-directory remote-root
-                     :permission-mode 'full-auto
-                     :permission-rules
-                     (list (list "Read" :path remote-secret
-                                 :action 'deny)))))
-              (niwa-execution-target-probe target nil 'off)
-              (with-temp-buffer
-                (setq-local default-directory remote-root)
-                (setq-local niwa--workspace workspace)
-                (setq-local niwa--session session)
-                (dolist (path (list remote-secret remote-link))
-                  (let (result)
-                    (niwa-pipeline-run-tool
-                     tool (lambda (value) (setq result value))
-                     (list :file_path path))
-                    (push result results))))))
-          (should
-           (cl-every
-            (lambda (result)
-              (string-prefix-p "Error: Permission denied" result))
-            results)))
-      (delete-directory root t)
-      (delete-directory outside t)))
-  :doc "Glob and Grep authorize a symlink root as its outside directory"
-  (let* ((root (file-name-as-directory
-                (make-temp-file "niwa-pipeline-search-root-" t)))
-         (outside-directory (file-name-as-directory
-                         (make-temp-file
-                          "niwa-pipeline-search-outside-" t)))
-         (outside (directory-file-name outside-directory))
-         (link (file-name-concat root "search-root"))
-         (workspace
-          (niwa-workspace--create
-           :type 'project :id root :root root :name "search-symlink-root"))
-         (session
-          (niwa-session--create
-           :name "search-symlink" :workspace workspace
-           :working-directory root :permission-mode 'full-auto
-           :sandbox-mode 'off
-           :permission-rules
-           (list (list "Glob" :path outside :action 'deny)
-                 (list "Grep" :path outside :action 'deny))))
-         (glob
-          (niwa-tool--create
-           :name "Glob" :handler #'niwa-tool-fs-search-glob
-           :args '((pattern string :required "Pattern")
-                   (path path :optional "Root"))
-           :async-p t :read-only-p t :groups '(read)
-           :get-path (lambda (args) (plist-get args :path))))
-         (grep
-          (niwa-tool--create
-           :name "Grep" :handler #'niwa-tool-fs-search-grep
-           :args '((pattern string :required "Pattern")
-                   (path path :optional "Root"))
-           :async-p t :read-only-p t :groups '(read)
-           :get-path (lambda (args) (plist-get args :path))))
-         (niwa-protected-paths nil)
-         results)
-    (unless (executable-find "rg")
-      (ert-skip "rg is required"))
-    (unwind-protect
-        (progn
-          (write-region "needle\n" nil
-                        (file-name-concat outside "found.el")
-                        nil 'silent)
-          (make-symbolic-link outside link)
-          (with-temp-buffer
-            (setq-local default-directory root)
-            (setq-local niwa--workspace workspace)
-            (setq-local niwa--session session)
-            (dolist (entry (list (cons glob '(:pattern "*.el"))
-                          (cons grep '(:pattern "needle"))))
-              (dolist (path (list outside link))
-                (push
-                 (test-niwa-pipeline--run-tool-and-wait
-                  (car entry)
-                  (append (copy-sequence (cdr entry))
-                          (list :path path)))
-                 results))))
-          (should
-           (cl-every
-            (lambda (result)
-              (string-prefix-p "Error: Permission denied" result))
-            results)))
-      (delete-directory root t)
-      (delete-directory outside t)))
-  :doc "ApplyPatch authorizes a nonexistent symlink tail as its destination"
-  (let* ((root (file-name-as-directory
-                (make-temp-file "niwa-pipeline-patch-root-" t)))
-         (outside (file-name-as-directory
-                   (make-temp-file "niwa-pipeline-patch-outside-" t)))
-         (link (file-name-concat root "linked"))
-         (destination
-          (file-name-concat outside "new" "sub" "created.txt"))
-         (workspace
-          (niwa-workspace--create
-           :type 'project :id root :root root :name "patch-symlink-root"
-           :file-cache (niwa-test-file-cache-create)))
-         (session
-          (niwa-session--create
-           :name "patch-symlink" :workspace workspace
-           :working-directory root :permission-mode 'full-auto
-           :permission-rules
-           (list (list "ApplyPatch" :path destination
-                       :action 'deny))))
-         (tool
-          (niwa-tool--create
-           :name "ApplyPatch"
-           :handler #'niwa-tool-patch-handler
-           :args '((patch string :required "Patch"))
-           :async-p t :groups '(edit reviewed-edit) :snapshot-p t
-           :get-paths #'niwa-tool-patch--get-paths))
-         (patch
-          (string-join
-           '("*** Begin Patch"
-             "*** Add File: linked/new/sub/created.txt"
-             "+created"
-             "*** End Patch")
-           "\n"))
-         (niwa-permission-rules nil)
-         (niwa-protected-paths nil)
-         result)
-    (unwind-protect
-        (progn
-          (make-symbolic-link outside link)
-          (with-temp-buffer
-            (setq-local default-directory root)
-            (setq-local niwa--workspace workspace)
-            (setq-local niwa--session session)
-            (setq result
-                  (test-niwa-pipeline--run-tool-and-wait
-                   tool (list :patch patch))))
-          (should
-           (string-prefix-p "Error: Permission denied" result))
-          (should-not (file-exists-p destination)))
-      (delete-directory root t)
-      (delete-directory outside t)))
-  :doc "ApplyPatch keeps its authorized destination across review delay"
-  (niwa-view-test--with-buffers
-    (let* ((root (file-name-as-directory
-                  (make-temp-file "niwa-pipeline-review-root-" t)))
-           (outside-a (file-name-as-directory
-                       (make-temp-file
-                        "niwa-pipeline-review-a-" t)))
-           (outside-b (file-name-as-directory
-                       (make-temp-file
-                        "niwa-pipeline-review-b-" t)))
-           (link (file-name-concat root "linked"))
-           (destination-a
-            (file-name-concat outside-a "new" "created.txt"))
-           (destination-b
-            (file-name-concat outside-b "new" "created.txt"))
-           (workspace
-            (niwa-workspace--create
-             :type 'project :id root :root root
-             :name "review-symlink-root"
-             :file-cache (niwa-test-file-cache-create)))
-           (session
-            (niwa-session--create
-             :name "review-symlink" :workspace workspace
-             :working-directory root :permission-mode 'ask
-             :resource-grants
-             (list (list :path destination-a :access 'write))))
-           (tool
-            (niwa-tool--create
-             :name "ApplyPatch"
-             :handler #'niwa-tool-patch-handler
-             :args '((patch string :required "Patch"))
-             :async-p t :groups '(edit reviewed-edit) :snapshot-p t
-             :get-paths #'niwa-tool-patch--get-paths))
-           (patch
-            (string-join
-             '("*** Begin Patch"
-               "*** Add File: linked/new/created.txt"
-               "+authorized"
-               "*** End Patch")
-             "\n"))
-           (niwa-permission-rules nil)
-           (niwa-protected-paths nil)
-           result)
-      (unwind-protect
-          (progn
-            (make-symbolic-link outside-a link)
-            (with-current-buffer data-buf
-              (setq-local default-directory root)
-              (setq-local niwa--workspace workspace)
-              (setq-local niwa--session session)
-              (niwa-pipeline-run-tool
-               tool (lambda (value) (setq result value))
-               (list :patch patch)))
-            (should-not result)
-            (delete-file link)
-            (make-symbolic-link outside-b link)
-            (with-current-buffer view-buf
-              (goto-char (point-min))
-              (search-forward "[ Apply 1 change in 1 file ]")
-              (backward-char 2)
-              (let ((command (key-binding (kbd "RET"))))
-                (should (eq command #'niwa-patch-review-submit))
-                (call-interactively command)))
-            (should (string-search "Applied patch" result))
-            (should
-             (equal "authorized\n"
-                    (with-temp-buffer
-                      (insert-file-contents destination-a)
-                      (buffer-string))))
-            (should-not (file-exists-p destination-b)))
-        (delete-directory root t)
-        (delete-directory outside-a t)
-        (delete-directory outside-b t))))
   :doc "side tool lifecycle audit uses the durable target without content"
 		 (let* ((parent (niwa-session--create :name "parent"))
 			(side (niwa-session--create
-			       :name "side" :audit-session parent
-			       :permission-mode 'full-auto))
+			       :name "side" :audit-session parent))
 			(tool (niwa-tool--create
 			       :name "PrivateEcho"
 			       :handler (lambda (_args) '(:result "private-result"))
@@ -2677,87 +2222,9 @@ cover, so the permission step's warning about it is captured here."
 			(string-match-p
 			 (regexp-opt '("/private/path" "private-result"))
 			 (prin1-to-string (nth 2 call)))))))
-		 :doc "side permission decisions forward only whitelisted audit fields"
-		 (let* ((root (make-temp-file "niwa-side-audit-" t))
-			(workspace (niwa-workspace--create
-				    :type 'project :id "audit" :root root
-				    :name "audit"))
-			(path (file-name-concat root "private"))
-			(parent (niwa-session--create
-				 :name "parent" :workspace workspace))
-			(side (niwa-session--create
-			       :name "side" :audit-session parent
-			       :workspace workspace :working-directory root
-			       :permission-mode 'full-auto))
-			(tool (niwa-tool--create
-			       :name "PrivateEdit"
-			       :handler (lambda (_args) '(:result "changed"))
-			       :args '((file_path string :required "Path"))
-			       :get-path (lambda (args) (plist-get args :file_path))))
-			(niwa-protected-paths nil)
-			calls result)
-		   (unwind-protect
-		       (progn
-			 (with-temp-buffer
-			   (setq-local niwa--session side)
-			   (cl-letf (((symbol-function 'niwa-telemetry-record)
-				      (lambda (session event &rest props)
-					(push (list session event props) calls))))
-			     (niwa-pipeline-run-tool
-			      tool (lambda (value) (setq result value))
-			      (list :file_path path))))
-			 (should (equal "changed" result))
-			 (let ((call
-				(cl-find-if
-				 (lambda (entry)
-				   (and (eq parent (car entry))
-					(eq 'permission-decision (cadr entry))))
-				 calls)))
-			   (should call)
-			   (should (eq 'btw
-				       (plist-get (nth 2 call) :conversation-scope)))
-			   (should (eq :path
-				       (plist-get (nth 2 call) :specifier-key)))
-			   (should-not (plist-member (nth 2 call) :specifier-value))
-			   (should-not
-			    (string-match-p (regexp-quote path)
-					    (prin1-to-string (nth 2 call))))))
-		     (delete-directory root t)))
-		 :doc "one-shot request prompts for mutations without storing authority"
-		 (let* ((workspace (niwa-workspace--create
-				   :type 'project :id temporary-file-directory
-				   :root temporary-file-directory))
-				(session (niwa-session--create
-					  :name "one-shot" :workspace workspace
-					  :permission-mode 'edits))
-			(request (niwa-request--create
-				  :session session
-				  :one-shot-mutations-p t
-				  :skill-permission-rules
-				  '(("Edit" :action allow))))
-			(tool (niwa-tool--create
-			       :name "Edit"
-			       :handler (lambda (_args) '(:result "changed"))))
-			(niwa-permission-rules nil)
-			(niwa-protected-paths nil)
-			entry result)
-		   (with-temp-buffer
-		     (setq-local niwa--session session)
-		     (setq-local niwa--current-request request)
-		     (niwa-pq-test--with-view-here view
-		       (niwa-pipeline-run-tool
-			tool (lambda (value) (setq result value)) nil)
-		       (let ((card (niwa-pq-test--card view)))
-			 (setq entry (plist-get card :entry))
-			 ;; Even a non-UI reusable outcome must collapse to once.
-			 (niwa-pq-test--answer-captured card 'allow-session))))
-		   (should (plist-get entry :once-only))
-		   (should (equal "changed" result))
-		   (should-not (niwa-session-permission-rules session)))
 		 :doc "normal sessions omit per-step telemetry spans"
 		 (let* ((session (niwa-session--create
-				  :name "normal-telemetry"
-				  :permission-mode 'full-auto))
+				  :name "normal-telemetry"))
 			(tool (niwa-tool--create
 			       :name "QuietEcho"
 			       :handler (lambda (_args) '(:result "done"))
@@ -2774,141 +2241,9 @@ cover, so the permission step's warning about it is captured here."
 			tool (lambda (value) (setq result value)) nil)))
 		   (should (equal "done" result))
 		   (should-not started))
-		 :doc "direct native-edit allow reaches the handler as auto-apply authority"
-		 (let* ((root (file-name-as-directory
-			       (make-temp-file "niwa-direct-edit-" t)))
-			(path (file-name-concat root "file.txt"))
-			(workspace
-			 (niwa-workspace--create
-			  :type 'project :id "direct-edit" :root root
-			  :name "direct-edit" :file-cache nil))
-			(session
-			 (niwa-session--create
-			  :name "direct-edit" :workspace workspace
-			  :permission-mode 'ask
-			  :permission-rules '(("Edit" :action allow))))
-			(auto-apply-p nil)
-			(tool
-			 (niwa-tool--create
-			  :name "Edit" :groups '(edit)
-			  :get-path (lambda (args) (plist-get args :file_path))
-			  :handler
-			  (lambda (callback _args)
-			    (setq auto-apply-p
-				  (and
-				   (boundp 'niwa-pipeline--auto-apply-edit-p)
-				   (symbol-value
-				    'niwa-pipeline--auto-apply-edit-p)))
-			    (funcall callback '(:result "done")))
-			  :async-p t))
-			(niwa-permission-rules nil)
-			(niwa-protected-paths nil)
-			permission-context
-			handler-context)
-		   (unwind-protect
-		       (with-temp-buffer
-			 (setq-local niwa--workspace workspace)
-			 (setq-local niwa--session session)
-			 (setq-local default-directory root)
-			 (cl-letf
-			     (((symbol-function 'niwa--all-allowed-roots)
-			       (lambda (&optional _buffer) (list root))))
-                           (niwa-tool-permission-step
-			    (list :tool tool
-				  :args (list :file_path path)
-				  :session session
-				  :workspace workspace
-				  :buffer (current-buffer))
-			    (lambda (context)
-			      (setq permission-context context))
-			    #'ert-fail)
-			   (niwa-pipeline--step-handler
-			    permission-context
-			    (lambda (context) (setq handler-context context))
-			    #'ert-fail))
-			 (should (equal "done"
-					(plist-get handler-context :result)))
-			 (should auto-apply-p))
-		     (delete-directory root t)))
-		 :doc "allowed-root ApplyPatch goes directly to its mandatory review"
-		 (niwa-view-test--with-buffers
-		   (let* ((root (file-name-as-directory
-				 (make-temp-file "niwa-pipeline-patch-ret-" t)))
-			  (path (file-name-concat root "test.el"))
-			  (workspace
-			   (niwa-workspace--create
-			    :type 'project :id root :root root :name "patch-ret"
-			    :file-cache (niwa-test-file-cache-create)))
-			  (session
-			   (niwa-session--create
-			    :name "patch-ret" :workspace workspace
-			    :working-directory root :permission-mode 'ask))
-			  (patch
-			   (string-join
-			    '("*** Begin Patch"
-			      "*** Update File: test.el"
-			      "@@"
-			      "-(defun hello-world ())"
-			      "+(defun hello-world ()"
-			      "+  (interactive)"
-			      "+  (message \"Hello, world!\"))"
-			      "*** End Patch")
-			    "\n"))
-			  (tool (or (niwa-tool-get "ApplyPatch" "niwa")
-				    (progn
-				      (niwa-tool-patch-register)
-				      (niwa-tool-get "ApplyPatch" "niwa"))))
-			  (niwa-permission-rules nil)
-			  (niwa-protected-paths nil)
-			  file-buffer
-			  result)
-		     (unwind-protect
-			 (progn
-			   (with-temp-file path
-			     (insert "(defun hello-world ())\n"))
-			   (setq file-buffer (find-file-noselect path))
-			   (with-current-buffer data-buf
-			     (setq-local default-directory root
-					 niwa--workspace workspace
-					 niwa--session session)
-			     (niwa-pipeline-run-tool
-			      tool (lambda (value) (setq result value))
-			      (list :patch patch)))
-			   (with-current-buffer view-buf
-			     (goto-char (point-min))
-			     (should-not (search-forward "Permission Request" nil t))
-			     (goto-char (point-min))
-			     (search-forward "M test.el")
-			     (niwa-patch-review-toggle-fold)
-			     (should (string-search "- │ (defun hello-world ())"
-						    (buffer-string)))
-			     (should (string-search "Keys:" (buffer-string)))
-			     (goto-char (point-min))
-			     (search-forward "[ Apply 1 change in 1 file ]")
-			     (backward-char 2)
-			     (let ((command (key-binding (kbd "RET"))))
-			       (should (eq command #'niwa-patch-review-submit))
-			       (call-interactively command)))
-			   (should (string-search "Applied patch" result))
-			   (should
-			    (equal
-			     "(defun hello-world ()\n  (interactive)\n  (message \"Hello, world!\"))\n"
-			     (with-temp-buffer
-			       (insert-file-contents path)
-			       (buffer-string))))
-			   (should
-			    (equal
-			     "(defun hello-world ()\n  (interactive)\n  (message \"Hello, world!\"))\n"
-			     (with-current-buffer file-buffer (buffer-string))))
-			   (should (verify-visited-file-modtime file-buffer)))
-		       (when (buffer-live-p file-buffer)
-			 (with-current-buffer file-buffer (set-buffer-modified-p nil))
-			 (kill-buffer file-buffer))
-		       (when (file-directory-p root) (delete-directory root t)))))
 		 :doc "request cancellation settles an active pipeline exactly once"
 		 (let* ((session (niwa-session--create
-				  :name "cancel-pipeline"
-				  :permission-mode 'full-auto))
+				  :name "cancel-pipeline"))
 			(tool (niwa-tool--create
 			       :name "NeverReturns"
 			       :handler (lambda (_callback _args) nil)
@@ -3342,10 +2677,7 @@ cover, so the permission step's warning about it is captured here."
                         (session
                          (niwa-session--create
                           :name "path-repair"
-                          :workspace workspace
-                          :permission-mode 'ask
-                          :resource-grants
-                          (list (list :path expected :access 'write))))
+                          :workspace workspace))
                         (request (niwa-request--create
                                   :file-snapshots (make-hash-table :test #'equal)))
                         (niwa--session session)
@@ -3413,135 +2745,6 @@ cover, so the permission step's warning about it is captured here."
 		   (niwa-pipeline-run-tool
 		    tool (lambda (r) (setq result r)) '(:msg "async hello"))
 		   (should (equal result "async hello")))
-		 :doc "network escalation is a separate audited retry without hidden replay"
-		 (let* ((root (make-temp-file "niwa-network-retry-" t))
-			(workspace (niwa-workspace--create
-			            :type 'project :id root :root root))
-			(session (niwa-session--create
-				  :name "network-retry"
-				  :workspace workspace
-				  :execution-target
-				  (niwa-execution-target-create root)
-				  :save-path root
-				  :permission-mode 'full-auto))
-			(niwa--session session)
-			(niwa-permission-log-enabled t)
-			(niwa-permission-rules nil)
-			launches first-result second-result)
-		   (niwa-tool-exec--register)
-		   (unwind-protect
-		       (let ((tool (niwa-tool-get "Bash")))
-			 (cl-letf
-			     (((symbol-function
-				'niwa-execution-start-bash)
-			       (lambda (callback &rest keys)
-				 (let ((additional-permissions
-					(plist-get keys :additional-permissions)))
-				   (push additional-permissions launches)
-				 (funcall
-				  callback
-				  (if additional-permissions
-				      '(:output "downloaded"
-					:facts
-					(:state completed :termination exited
-					 :exit-code 0 :outcome success
-					 :wall-time-seconds 0.1 :output-bytes 10
-					 :output-lines 1 :omitted-output-bytes 0
-					 :tty nil)
-					:sandbox-facts
-					(:sandbox bubblewrap
-					 :filesystem workspace-write
-					 :network unrestricted))
-				    '(:output "network denied"
-				      :facts
-				      (:state completed :termination exited
-				       :exit-code 7 :outcome failure
-				       :wall-time-seconds 0.1 :output-bytes 14
-				       :output-lines 1 :omitted-output-bytes 0
-				       :tty nil)
-				      :sandbox-facts
-				      (:sandbox bubblewrap
-				       :filesystem workspace-write
-				       :network isolated))))))))
-			   (niwa-pipeline-run-tool
-			    tool (lambda (result) (setq first-result result))
-				    '(:command "pwd" :description "Probe isolated network launch"))
-			   (should (= 1 (length launches)))
-			   (should (string-match-p "network denied" first-result))
-			   (should (string-match-p "network: isolated" first-result))
-			   (niwa-pipeline-run-tool
-			    tool (lambda (result) (setq second-result result))
-			    '(:command "pwd"
-				      :description "Probe authorized network retry"
-			      :sandbox_permissions "with_additional_permissions"
-			      :additional_permissions (:network t)
-			      :justification "Reach the requested service?"))
-			   (should (= 2 (length launches)))
-			   (should (equal '((:network t) nil) launches))
-			   (should (string-match-p "downloaded" second-result))
-			   (should (string-match-p "network: unrestricted"
-					   second-result)))
-			 (let* ((entries
-                                 (niwa-test--permission-log-entries session))
-				(classifier-entries
-				 (seq-filter
-				  (lambda (entry)
-				    (eq 'bash-classifier (plist-get entry :via)))
-				  entries))
-				(network-entry
-				 (seq-find
-				  (lambda (entry)
-				    (eq 'sandbox-network (plist-get entry :via)))
-				  entries)))
-			   (should (= 2 (length classifier-entries)))
-			   (should (eq 'allow (plist-get network-entry :outcome)))
-			   (should
-			    (equal '(:network t)
-				   (plist-get network-entry
-					      :additional-permissions)))))
-		     (niwa-tool-clear-registry)
-		     (delete-directory root t)))
-		 :doc "filesystem authority does not authorize its Bash consumer"
-		 (let* ((root (make-temp-file "niwa-resource-authority-" t))
-			(secret (file-name-concat root "secret"))
-			(workspace (niwa-workspace--create
-			            :type 'project :id root :root root))
-			(session (niwa-session--create
-				  :name "resource-authority"
-				  :workspace workspace
-				  :execution-target
-				  (niwa-execution-target-create root)
-				  :save-path root
-				  :permission-mode 'ask
-				  :resource-grants
-				  (list (list :path secret :access 'read))))
-			(niwa--session session)
-			(niwa-permission-rules nil)
-			enqueued-kinds launched result)
-		   (niwa-tool-exec--register)
-		   (unwind-protect
-		       (let ((tool (niwa-tool-get "Bash")))
-			 (cl-letf
-			     (((symbol-function 'niwa-execution-start-one-shot)
-			       (lambda (&rest _args) (setq launched t))))
-			   (niwa-pq-test--with-session-view session view
-			     (niwa-pipeline-run-tool
-			      tool (lambda (value) (setq result value))
-			      (list :command (format "custom-reader %s" secret)
-				    :description "Probe Bash resource authority"
-				    :sandbox_permissions "with_additional_permissions"
-				    :additional_permissions
-				    (list :file_system (list :read (vector secret)))
-				    :justification "Read the requested secret?"))
-			     (let ((card (niwa-pq-test--card view)))
-			       (setq enqueued-kinds
-				     (list (plist-get (plist-get card :entry) :kind)))
-			       (niwa-pq-test--press card "d"))))
-			 (should (equal '(bash) enqueued-kinds))
-			 (should-not launched)
-			 (should (string-match-p "Permission denied" result)))
-		     (niwa-tool-clear-registry)
-		     (delete-directory root t)))
 		 :doc "tool handlers default to the workspace root"
 		 (let* ((root (make-temp-file "niwa-tool-root-" t))
 			(other (make-temp-file "niwa-tool-other-" t))
@@ -3666,14 +2869,12 @@ cover, so the permission step's warning about it is captured here."
 		 (let* ((tmpdir (make-temp-file "niwa-test-ws-" t))
 			(ws (niwa-workspace--create
 			     :type 'project :id tmpdir :root tmpdir))
-			(save-path (file-name-as-directory
-				    (file-name-concat tmpdir ".niwa" "sessions" "main")))
+
 			(niwa--session (niwa-session--create
-					   :name "main"
+					   :name "main" :session-id "temp-callback"
 					   :workspace ws
 					   :execution-target
-					   (niwa-execution-target-create tmpdir)
-					   :save-path save-path))
+					   (niwa-execution-target-create tmpdir)))
 			;; Handler mimics Grep/Glob: all work, including the callback,
 			;; runs inside `with-temp-buffer'.  If step-persist were
 			;; reading `current-buffer' it would see the temp buffer and
@@ -3697,7 +2898,8 @@ cover, so the permission step's warning about it is captured here."
                            (while (not result) (accept-process-output nil 0.01)))
 			 (should (string-prefix-p "<persisted-output>" result))
 			 (should (directory-files
-				  (file-name-concat save-path "tool-results")
+				  (file-name-concat (niwa-session-save-path niwa--session)
+                                                              "tool-results")
 				  nil "\\.txt$")))
 		     (delete-directory tmpdir t)))
 		 :doc "once-fire guard: signal escaping after next-cont recursion delivered success drops the late error"
@@ -3929,7 +3131,7 @@ cover, so the permission step's warning about it is captured here."
 		 (progn
 		   (let ((niwa-permission-rules '(("TestEcho" :action allow)))
 			 (niwa-protected-paths nil)
-			 (niwa-permission-mode 'ask)
+
 			 result)
 		     (niwa-define-tool
 		      :name "TestEcho"
@@ -3951,7 +3153,7 @@ cover, so the permission step's warning about it is captured here."
 		 (progn
 		   (let ((niwa-permission-rules '(("TestStrict" :action allow)))
 			 (niwa-protected-paths nil)
-			 (niwa-permission-mode 'ask)
+
 			 result)
 		     (niwa-define-tool
 		      :name "TestStrict"
@@ -4558,55 +3760,7 @@ cover, so the permission step's warning about it is captured here."
                          (cdr (niwa-tool-render-data-extract
 			       (plist-get out :result) nil "toolu_1"))
 			 :status))))
-		 :doc "omits read-only sandbox summaries beside existing data"
-		 (let* ((summary
-			 '(:attempt-count 1 :started-count 1 :refused-count 0
-			   :sandbox bubblewrap :filesystem workspace-write
-			   :network isolated :proc fresh
-			   :additional-read-count 3 :additional-write-count 0))
-			(ctx (list :result "ok"
-				   :tool-use-id "toolu_1"
-				   :render-data '(:kind helper)
-				   :sandbox-summary-cell (list summary)))
-			out)
-		   (niwa-pipeline--step-attach-render-data
-		    ctx (lambda (c) (setq out c)) #'ignore)
-                   (let ((data (cdr (niwa-tool-render-data-extract
-				  (plist-get out :result) nil "toolu_1"))))
-		     (should (eq 'helper (plist-get data :kind)))
-		     (should-not (plist-member data :sandbox-summary))))
-		 :doc "serializes warning sandbox summaries beside existing data"
-		 (let* ((summary
-			 '(:attempt-count 1 :started-count 1 :refused-count 0
-			   :sandbox bubblewrap :filesystem workspace-write
-			   :network isolated :proc fresh
-			   :additional-read-count 0 :additional-write-count 1))
-			(ctx (list :result "ok"
-				   :tool-use-id "toolu_1"
-				   :render-data '(:kind helper)
-				   :sandbox-summary-cell (list summary)))
-			out)
-		   (niwa-pipeline--step-attach-render-data
-		    ctx (lambda (c) (setq out c)) #'ignore)
-                   (let ((data (cdr (niwa-tool-render-data-extract
-				  (plist-get out :result) nil "toolu_1"))))
-		     (should (eq 'helper (plist-get data :kind)))
-		     (should (equal summary
-				    (plist-get data :sandbox-summary)))))
-		 :doc "omits default sandbox summaries"
-		 (let ((ctx
-			(list
-			 :result "ok"
-			 :sandbox-summary-cell
-			 (list
-			  '(:attempt-count 1 :started-count 1 :refused-count 0
-			    :sandbox bubblewrap :filesystem workspace-write
-			    :network isolated :proc fresh
-			    :additional-read-count 0 :additional-write-count 0))))
-		       out)
-		   (niwa-pipeline--step-attach-render-data
-		    ctx (lambda (c) (setq out c)) #'ignore)
-		   (should (equal "ok" (plist-get out :result)))))
+)
 
 (niwa-deftest niwa-pipeline--step-attach-media-data ()
 		 ,test
@@ -5011,20 +4165,6 @@ cover, so the permission step's warning about it is captured here."
     (should (equal "abcdef" (plist-get outcome :raw-result)))
     (should (eq 'success (plist-get outcome :status)))
     (should (equal '(:kind sample) (plist-get outcome :render-data))))
-
-  :doc "classifies permission denial without parsing result text"
-  (let* ((tool (niwa-tool--create
-                :name "Denied"
-                :handler (lambda (_args) '(:result "unreachable"))
-                :check-permission-async
-                (lambda (_tool _args cont) (funcall cont 'deny))
-                :read-only-p t
-                :async-p nil))
-         outcome)
-    (niwa-pipeline-run-tool-outcome
-     tool (lambda (value) (setq outcome value)) nil)
-    (should (eq 'error (plist-get outcome :status)))
-    (should (eq 'permission-denied (plist-get outcome :reason))))
 
   :doc "carries caller-supplied nested identity"
   (let* ((tool (niwa-tool--create

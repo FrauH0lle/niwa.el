@@ -154,21 +154,6 @@
 ;;
 ;;; Prompt builder
 
-(niwa-deftest niwa-system-render-prompt-file ()
-  ,test
-  (test)
-  :doc "renders the canonical guardian prompt referenced by the manual"
-  (let ((guardian-doc
-         (with-temp-buffer
-           (insert-file-contents
-            (file-name-concat
-             (file-name-directory (locate-library "niwa"))
-             "docs" "guardian-prompts.md"))
-           (buffer-string))))
-    (let* ((prompt-path "prompts/permissions/approval-review-system.md")
-           (prompt (niwa-system-render-prompt-file prompt-path)))
-      (should-not (string-empty-p (string-trim prompt)))
-      (should (string-search prompt-path guardian-doc)))))
 
 (niwa-deftest niwa-inspect-effective-prompt ()
   ,test
@@ -204,8 +189,6 @@
             (setq-local niwa--session session)
             (setq-local niwa--workspace workspace)
             (setf (niwa-session-preset-name session) 'niwa-implement
-                  (niwa-session-permission-mode session) 'edits
-                  (niwa-session-sandbox-mode session) 'best-effort
                   (niwa-session-tool-catalog session)
                   '((("external" "LoadedInspect") . "Inspect loaded state")))
             (setq-local gptel-system-prompt (lambda () "EXACT LIVE PROMPT"))
@@ -215,24 +198,12 @@
             (let ((text (buffer-string)))
               (should buffer-read-only)
               (should (string-search "Preset: niwa-implement" text))
-              (should (string-search "Permission mode: edits" text))
-              (should (string-search "Effective sandbox: required" text))
-              (should (string-search "Sandbox preference: best-effort" text))
               (should (string-search "EXACT LIVE PROMPT" text))
               (should (string-search "/prompts/native.md" text))
               (should (string-search "External full description" text))
               (should-not (string-search "Loaded full description" text))
               (should (string-search "external gptel tool" text))
-              (should (string-search "Estimated total" text))))
-          (with-current-buffer data
-            (setq-local niwa--current-request
-                        (niwa-request--create
-                         :session session :permission-mode-override 'full-auto))
-            (let* ((report (niwa-system--effective-prompt-report data))
-                   (text (plist-get (car (plist-get report :sections)) :body)))
-              (should (string-search "Permission mode: full-auto" text))
-              (should (string-search "Effective sandbox: off" text))
-              (should (eq 'edits (niwa-session-permission-mode session))))))
+              (should (string-search "Estimated total" text)))))
       (when (buffer-live-p inspector) (kill-buffer inspector))
       (when (buffer-live-p data) (kill-buffer data))
       (niwa-tool-clear-registry)

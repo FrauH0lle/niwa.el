@@ -161,7 +161,7 @@ The current buffer is the owning view."
                        (niwa-view-composer-draft-start view-buf)
                        (niwa-view-composer-draft-end view-buf) property nil))))))
 
-  :doc "a status redraw beside a pending approval keeps the card, its row and the draft"
+  :doc "a status redraw beside a question keeps the card, its row and the draft"
   (niwa-view-test--with-buffers
     (save-window-excursion
       (delete-other-windows)
@@ -169,7 +169,7 @@ The current buffer is the owning view."
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
         (let* ((card (niwa-view--interaction-register
-                      '(:kind permission :id perm :body "Allow Bash?\n[y] yes [n] no")))
+                      '(:kind ask :id question :body "Continue?\n[y] yes [n] no")))
                (render (lambda (body)
                          (niwa-view-zone-reconcile
                           'status niwa-view--status-marker niwa-view--status-marker
@@ -177,7 +177,7 @@ The current buffer is the owning view."
                (card-state
                 (lambda ()
                   (let* ((start (text-property-any (point-min) (point-max)
-                                                   'niwa-view-interaction-id 'perm))
+                                                   'niwa-view-interaction-id 'question))
                          (end (next-single-property-change
                                start 'niwa-view-interaction-id nil (point-max))))
                     (list (buffer-substring-no-properties start end)
@@ -188,7 +188,7 @@ The current buffer is the owning view."
             (funcall render "one\ntwo\nthree")
             (funcall render "x")
             (should (equal before (funcall card-state)))
-            (should (eq card (gethash 'perm niwa-view--interaction-overlays)))
+            (should (eq card (gethash 'question niwa-view--interaction-overlays)))
             (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text)))
             (should (= offset (niwa-view-zone-preservation-test--caret-offset)))))))))
 

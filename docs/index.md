@@ -18,8 +18,8 @@ Good starting points:
 - [Claude subscription setup](https://github.com/FrauH0lle/niwa.el/blob/master/README.md#claude-promax-subscriptions) — use an installed Claude Pro/Max login through the guided setup.
 - [Architecture](architecture.md) — data structures, workspace context chain,
   gptel integration, persistence layout
-- [Tools](tools.md) and [Permissions](permissions.md) — the tool pipeline and
-  the permission decision chain
+- [Tools](tools.md) and [Tool execution and access](permissions.md) — the
+  tool pipeline, admission, and Outbox approval
 - [Agents](agents.md) — worker, explorer, verifier, reviewer
 - [Architecture Decision Records](adr/README.md) — why the design is what it is
 - [Instruction context delivery](architecture.md#retained-instruction-context) — stable policy and retained changing context.
@@ -55,19 +55,16 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`shared-editing.md`](shared-editing.md) — concurrent whiteboards and documents,
   native model tools, editor isolation, item leases, host saves, versions, and
   recovery
-- [`tools.md`](tools.md) — tool pipeline, hook ordering, permission checks,
+- [`tools.md`](tools.md) — tool pipeline, hook ordering, native state checks,
   mutation snapshots, result projection and persistence, `:wrap` /
   `:groups`, renderers and render-data side channel, oversized result
   persistence
-- [`permissions.md`](permissions.md) — permission decision chain,
-  bucket precedence, Bash/Eval specifics,
-  sub-agent permission propagation, example config
+- [`permissions.md`](permissions.md) — deployment boundary, input admission,
+  Outbox approval, and local workflow controls
 - [`workspace-providers.md`](workspace-providers.md) — configuring the GitHub issue
   connection, polling, reviewed replies, and the public-posting caveat
 - [Workspace super-agent handoff](../handoffs/workspace-super-agent/README.md) — where to resume,
   static design snapshots, verified behavior, manual acceptance and next proposals
-- [`guardian-prompts.md`](guardian-prompts.md) — trusted guardian
-  prompts, untrusted evidence boundaries, response contracts, examples
 - [`agents.md`](agents.md) — worker/explorer/verifier/reviewer,
   retained asynchronous spawning, canonical paths, mailboxes, waits,
   tree-wide capacity, and task status

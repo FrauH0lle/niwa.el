@@ -42,14 +42,12 @@
 
 
 ;;
-;;; Permission helpers
+;;; Source resolution
 
-(defun niwa-tool-introspect--library-source-check (_tool input)
-  "Allow INPUT only when it names source inside a local `load-path'."
-  (let ((name (plist-get input :symbol))
-        source
-        unsafe-predecessor-p)
-    (if (and (stringp name)
+(defun niwa-tool-introspect--library-source-path (name)
+  "Return canonical source for NAME inside a local `load-path' entry."
+  (let (source unsafe-predecessor-p)
+    (when (and (stringp name)
              (not (string-empty-p name))
              (not (file-name-absolute-p name))
              (null (file-name-directory name))
@@ -79,8 +77,7 @@
                              (setq unsafe-predecessor-p t))
                            (throw 'resolved nil))))))))
                (and source (not unsafe-predecessor-p))))
-        'allow
-      '(deny . "Library must resolve inside a local load-path entry"))))
+      source)))
 
 (defun niwa-tool-introspect--describe-kind (args)
   "Return the kind EmacsDescribe ARGS address: function, variable or library.
@@ -93,18 +90,6 @@ for a source read.  Return nil when nothing matches."
      ((and symbol (fboundp symbol)) 'function)
      ((and symbol (boundp symbol)) 'variable)
      ((member (plist-get args :aspect) '("source" "location")) 'library))))
-
-(defun niwa-tool-introspect--describe-check (_tool input)
-  "Decide EmacsDescribe INPUT's own permission, or nil for ordinary policy.
-A value read always asks: variables can hold auth tokens and other private
-state.  A library source read must resolve inside a local `load-path', so it
-never reads a remote or escaping file.  A library location only searches
-local directories and reads no file, so ordinary policy covers it."
-  (pcase (plist-get input :aspect)
-    ("value" 'ask)
-    ("source"
-     (when (eq 'library (niwa-tool-introspect--describe-kind input))
-       (niwa-tool-introspect--library-source-check nil input)))))
 
 (defun niwa-tool-introspect--present (value)
   "Return VALUE when it is a non-empty string, else nil."
@@ -208,7 +193,9 @@ local directories and reads no file, so ordinary policy covers it."
 (defun niwa-tool-introspect--library-source (library-name)
   "Return the source code of LIBRARY-NAME as a string."
   (with-temp-buffer
-    (insert-file-contents (find-library-name library-name))
+    (insert-file-contents
+     (or (niwa-tool-introspect--library-source-path library-name)
+         (error "Library must resolve inside a local load-path entry")))
     (buffer-string)))
 
 (defun niwa-tool-introspect--source (symbol &optional type)
@@ -396,7 +383,6 @@ Source is preferred over compiled files within one directory."
    :groups (elisp)
    :read-only-p t
    :max-result-size 50000
-   :check-permission #'niwa-tool-introspect--describe-check
    :render-transform #'niwa-tool-introspect--render-transform
    :renderer '((success . niwa-tool-introspect--render)))
 

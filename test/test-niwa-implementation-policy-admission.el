@@ -27,7 +27,7 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
        (niwa-request-end)
        (niwa-skills-test--with-model-backends
          (let* ((policy '(:model-provider "Balanced:balanced-model"
-                         :reasoning-effort nil :permission-mode full-auto))
+                         :reasoning-effort nil))
                 (global-budget (default-value 'niwa-goal-token-budget))
                 (gptel-use-curl t)
                 (gptel-use-tools nil)
@@ -37,7 +37,7 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
            (niwa-model-set-session-provider
             session (niwa-model-resolve-provider "Fast:fast-model") buffer)
            (niwa-model-set-session-effort session 'high buffer)
-           (niwa-permission-mode-set-raw 'ask)
+
            (setq-local niwa-goal-token-budget 4321 niwa-model-workloads nil)
            (setq goal (niwa-goal-create
                        "Implement accepted outcome" :session session
@@ -47,7 +47,6 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
              (niwa-test--with-captured-diagnostics nil ,@body))
            (should (equal "Fast:fast-model" (niwa-session-model-provider session)))
            (should (eq 'high (niwa-session-reasoning-effort session)))
-           (should (eq 'ask (niwa-session-permission-mode session)))
            (should (eq 'fast-model gptel-model))
            (should (eq (gptel-get-backend "Fast") gptel-backend))
            (should (eq 'high gptel-reasoning-effort))
@@ -104,7 +103,7 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
           ('policy
            (setf (niwa-goal-implementation-policy goal)
                  '(:model-provider "Balanced:balanced-model"
-                   :reasoning-effort high :permission-mode edits))))
+                   :reasoning-effort high))))
         (let* ((current-goal (niwa-session-goal session))
                (status (and current-goal (niwa-goal-status current-goal))))
           (funcall resume)
@@ -127,8 +126,6 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
           (should (eq (if expected 'balanced-model 'fast-model) (plist-get info :model)))
           (should (eq (if expected (plist-get expected :reasoning-effort) 'high)
                       (plist-get info :reasoning-effort)))
-          (should (eq (or (plist-get expected :permission-mode) 'ask)
-                      (niwa-permission-mode-effective session nil nil request)))
           (niwa-preparation-test--abort fresh)))))
 
   :doc "an older continuation cannot adopt, cancel or clear a replacement request"
@@ -187,7 +184,6 @@ An initial :file-workspace FORM selects file storage for policy-only cases."
         (let* ((info (gptel-fsm-info fsm))
                (continuation-policy (niwa-skills-request-model-policy)))
           (should (eq 'balanced-model (plist-get continuation-policy :model)))
-          (should (eq 'full-auto (niwa-permission-mode-effective session nil nil request)))
           (should (equal policy (niwa-request-implementation-policy request)))
           (should (eq 'balanced-model (plist-get info :model))))
         (niwa-preparation-test--abort fsm))))

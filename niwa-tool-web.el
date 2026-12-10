@@ -44,8 +44,6 @@
                   "niwa-session-artifacts" (session path content &optional coding))
 
 ;; `niwa-tool-permission'
-(declare-function niwa-tool-permission-decide-now
-                  "niwa-tool-permission" (tool-name args &optional buffer reason))
 
 ;; `niwa-tool-registry'
 (declare-function niwa-tool--positional-to-plist
@@ -462,24 +460,14 @@ terms to the query and filter the returned results."
 ;;
 ;;; Page and YouTube retrieval
 
-(defun niwa-tool-web--redirect-decision (buffer from target)
+(defun niwa-tool-web--redirect-decision (from target)
   "Return how WebFetch handles a redirect from FROM to TARGET.
-A target denied under BUFFER's current permission policy is an error,
-even on the same origin.  Otherwise a same-origin target
-\(`niwa-tool-web--same-origin-p') is followed and any other is handed
-back to the model, whose WebFetch call on it gets the ordinary permission
-check: a host name approved here could resolve to another peer at
-connect time, so a cross-origin redirect never connects."
-  (let ((host (niwa-tool-web--url-host from)))
-    (cond
-     ((eq 'deny (niwa-tool-permission-decide-now
-                 "WebFetch" (list :url target) buffer 'redirect))
-      (cons 'error (format "Redirect from %s to %s blocked: the target \
-host is denied by permission rules" host target)))
-     ((niwa-tool-web--same-origin-p from target) 'follow)
-     (t (cons 'result (format "REDIRECT: %s redirects to %s.  Redirects to \
-another host or port are not followed; call WebFetch with url=%S to \
-continue." host target target))))))
+A cross-origin redirect never connects; it must make a separate tool call."
+  (if (niwa-tool-web--same-origin-p from target)
+      'follow
+    (cons 'result (format "REDIRECT: %s redirects to %s. Redirects to \
+ another host or port are not followed; call WebFetch with url=%S to continue."
+                          (niwa-tool-web--url-host from) target target))))
 
 (defvar niwa-tool-web--accept "text/markdown, text/html;q=0.9, */*;q=0.8"
   "Accept header of WebFetch requests; servers able to send markdown do.")
@@ -711,7 +699,7 @@ their extracted text."
                  (niwa-tool-web--fetch-result url value context deliver)
                (error (funcall fail (error-message-string err)))))))
        :redirect (lambda (from target)
-                   (niwa-tool-web--redirect-decision buffer from target))
+                   (niwa-tool-web--redirect-decision from target))
        :accept niwa-tool-web--accept))))
 
 (defun niwa-tool-web--yt-fetch (callback video-id)

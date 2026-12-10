@@ -23,7 +23,6 @@
 (require 'gptel-openai)
 (require 'gptel-request)
 (require 'niwa)
-(require 'niwa-permission-rules)
 (require 'niwa-side-conversation)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-transfer)
@@ -952,80 +951,19 @@
                                  niwa--session) :type 'user-error)
                   (should-not (niwa-session-save-path niwa--session)))))))
       (delete-directory root t)))
-  :doc "applies the frozen active-request deny to fresh side file mentions"
-  (let* ((root (make-temp-file "niwa-btw-file-deny-" t))
-         (path (file-name-concat root "secret.txt"))
-         (workspace
-          (niwa-workspace--create
-           :type 'file :id root :root root :name "btw-file-deny"))
-         (session (niwa-session-create "main" workspace root))
-         side-view
-         request)
-    (unwind-protect
-        (progn
-          (with-temp-file path
-            (insert "SIDE FILE SECRET"))
-          (niwa-view-test--with-buffers
-            (with-current-buffer data-buf
-              (setq-local niwa--workspace workspace
-                          niwa--session session)
-              (insert "*** Parent prompt\nParent answer\n\n"
-                      "*** Active question\n")
-              (let* ((response-start (copy-marker (point) nil))
-                     (fsm
-                      (gptel-make-fsm
-                       :state 'TYPE
-                       :info
-                       (list :buffer data-buf
-                             :position response-start
-                             :niwa-model-context
-                             (buffer-substring (point-min) response-start)))))
-                (setq-local
-                 niwa--current-request
-                 (niwa-request--create
-                  :id "btw-file-deny" :session session :fsm fsm
-                  :skill-permission-rules
-                  '(("Read" :action deny))))))
-            (with-current-buffer view-buf
-              (setq-local niwa--session session)
-              (niwa-view-test--insert-composer-draft "/btw")
-              (cl-letf (((symbol-function 'pop-to-buffer)
-                         (lambda (buffer &rest _)
-                           (setq side-view buffer))))
-                (with-current-buffer (niwa-view-composer-buffer)
-                  (niwa-view-send))))
-            (cl-letf (((symbol-function 'gptel-send)
-                       (lambda (&optional _arg)
-                         (setq request
-                               (niwa-view-test--dry-run-request-data)))))
-              (with-current-buffer side-view
-                (niwa-view-test--insert-composer-draft "Inspect @file:secret.txt")
-                (with-current-buffer (niwa-view-composer-buffer)
-                  (niwa-side-conversation-send))))
-            (should request)
-            (should-not (string-match-p "SIDE FILE SECRET" request))
-            (should (string-match-p "permission denied" request))))
-      (when (file-directory-p root)
-        (delete-directory root t))))
-  :doc "closing aborts active provider work and a pending side permission"
+  :doc "closing aborts active provider work"
   (let* ((root (make-temp-file "niwa-btw-close-pending-" t))
-         (target (file-name-concat root "must-not-exist.txt"))
          (workspace
           (niwa-workspace--create
            :type 'file :id root :root root :name "btw-close-pending"))
          (session (niwa-session-create "main" workspace root))
-         side-view side-data side-session fsm result
-         (callback-count 0)
+         side-view side-data fsm
          (provider-aborts 0))
-    (setf (niwa-session-permission-mode session) 'ask
-          (niwa-session-sandbox-mode session) 'off)
     (unwind-protect
         (niwa-view-test--with-buffers
           (with-current-buffer data-buf
             (setq-local niwa--workspace workspace
-                        niwa--session session
-                        niwa-permission-rules nil
-                        niwa-protected-paths nil)
+                        niwa--session session)
             (insert "*** Parent prompt\n"
                     (propertize "Parent answer\n" 'gptel 'response)))
           (with-current-buffer view-buf
@@ -1038,25 +976,10 @@
                 (niwa-view-send))))
           (setq side-data
                 (buffer-local-value 'niwa--data-buffer side-view)
-                side-session
-                (buffer-local-value 'niwa--session side-data)
                 fsm (gptel-make-fsm
                      :state 'TOOL :info (list :buffer side-data)))
           (with-current-buffer side-data
-            (niwa-side-conversation--handle-wait fsm)
-            (let ((niwa-permission-reviewer 'user))
-              (niwa-pipeline-run-tool
-               (niwa-tool-ensure "Bash")
-               (lambda (value)
-                 (cl-incf callback-count)
-                 (setq result value))
-               (list :description "Probe side conversation permission" :command
-                     (format "printf pending > %s"
-                             (shell-quote-argument target))))))
-          (should (= 1 (length
-                        (niwa-session-permission-queue side-session))))
-          (should-not result)
-          (should-not (file-exists-p target))
+            (niwa-side-conversation--handle-wait fsm))
           (let ((gptel--request-alist (list (list 'provider fsm))))
             (cl-letf (((symbol-function 'gptel-abort)
                        (lambda (buffer)
@@ -1066,16 +989,10 @@
               (with-current-buffer side-view
                 (niwa-side-conversation-close))))
           (should (= 1 provider-aborts))
-          (should (= 1 callback-count))
-          (should (string-prefix-p "Error:" result))
-          (should-not (niwa-session-permission-queue side-session))
           (should-not (buffer-live-p side-view))
           (should-not (buffer-live-p side-data))
-          (should-not (file-exists-p target))
           (with-current-buffer data-buf
             (should-not niwa-side-conversation--side-buffer)))
-      (when side-session
-        (niwa-execution-teardown-session side-session))
       (when (file-directory-p root)
         (delete-directory root t))))
   :doc "closing a side stops its still-running Bash process group"
@@ -1088,15 +1005,11 @@
          (niwa-execution-process--child-kill-delay 0.05)
          side-view side-data side-session fsm result pid)
     (skip-unless (not (eq system-type 'windows-nt)))
-    (setf (niwa-session-permission-mode session) 'ask
-          (niwa-session-sandbox-mode session) 'off)
     (unwind-protect
         (niwa-view-test--with-buffers
           (with-current-buffer data-buf
             (setq-local niwa--workspace workspace
-                        niwa--session session
-                        niwa-permission-rules nil
-                        niwa-protected-paths nil)
+                        niwa--session session)
             (insert "*** Parent prompt\n"
                     (propertize "Parent answer\n" 'gptel 'response)))
           (with-current-buffer view-buf
@@ -1115,38 +1028,23 @@
                      :state 'TOOL :info (list :buffer side-data)))
           (with-current-buffer side-data
             (niwa-side-conversation--handle-wait fsm)
-            (let ((niwa-permission-reviewer 'user))
-              (niwa-pipeline-run-tool
-               (niwa-tool-ensure "Bash")
-               (lambda (value) (setq result value))
-               (list
-                :description "Probe side conversation cancellation"
-                :command
-                (format
-                 "sh -c %s first %s"
-                 (shell-quote-argument
-                  "sleep 30 & child=$!; printf '%s' \"$child\" > \"$1\"; wait")
-                 (shell-quote-argument pid-file))
-                :yield_time_ms 30000)))
-            (let* ((entry
-                    (car (niwa-session-permission-queue side-session)))
-                   (interaction-id
-                    (niwa-queue--entry-metadata-get
-                     entry :interaction-id)))
-              (should entry)
-              (should (plist-get entry :once-only))
-              (with-current-buffer side-view
-                (let ((overlay
-                       (gethash interaction-id
-                                niwa-view--interaction-overlays)))
-                  (should (overlayp overlay))
-                  (niwa--prompt--settle overlay 'allow-once)))))
+            (niwa-pipeline-run-tool
+             (niwa-tool-ensure "Bash")
+             (lambda (value) (setq result value))
+             (list
+              :description "Probe side conversation cancellation"
+              :command
+              (format
+               "sh -c %s first %s"
+               (shell-quote-argument
+                "sleep 30 & child=$!; printf '%s' \"$child\" > \"$1\"; wait")
+               (shell-quote-argument pid-file))
+              :yield_time_ms 30000)))
           (test-niwa-execution--wait
            (lambda ()
              (or result
                  (file-readable-p pid-file)
                  (niwa-execution-session-live-p side-session))))
-          (should-not (niwa-session-permission-queue side-session))
           (test-niwa-execution--wait
            (lambda () (or result (file-readable-p pid-file))))
           (should-not result)
@@ -1170,196 +1068,6 @@
         (niwa-execution-teardown-session side-session))
       (when (file-directory-p root)
         (delete-directory root t))))
-  :doc "Ask-mode Bash mutation still allows once without storing authority"
-  (let* ((root (make-temp-file "niwa-btw-bash-once-" t))
-         (target (file-name-concat root "approved.txt"))
-         (workspace
-          (niwa-workspace--create
-           :type 'file :id root :root root :name "btw-bash-once"))
-         (session (niwa-session-create "main" workspace root))
-         side-view side-data side-session fsm result)
-    (setf (niwa-session-permission-mode session) 'ask
-          (niwa-session-permission-rules session)
-          '(("Bash" :action allow))
-          (niwa-session-sandbox-mode session) 'off)
-    (unwind-protect
-        (niwa-view-test--with-buffers
-          (with-current-buffer data-buf
-            (setq-local niwa--workspace workspace
-                        niwa--session session
-                        niwa-permission-rules nil
-                        niwa-protected-paths nil)
-            (insert "*** Parent prompt\n"
-                    (propertize "Parent answer\n" 'gptel 'response)))
-          (with-current-buffer view-buf
-            (setq-local niwa--session session)
-            (niwa-view-test--insert-composer-draft "/btw")
-            (cl-letf (((symbol-function 'pop-to-buffer)
-                       (lambda (buffer &rest _)
-                         (setq side-view buffer))))
-              (with-current-buffer (niwa-view-composer-buffer)
-                (niwa-view-send))))
-          (setq side-data
-                (buffer-local-value 'niwa--data-buffer side-view)
-                side-session
-                (buffer-local-value 'niwa--session side-data)
-                fsm (gptel-make-fsm
-                     :state 'TOOL :info (list :buffer side-data)))
-          (with-current-buffer side-data
-            (niwa-side-conversation--handle-wait fsm)
-            (let ((niwa-permission-reviewer 'user))
-              (niwa-pipeline-run-tool
-               (niwa-tool-ensure "Bash")
-               (lambda (value) (setq result value))
-               (list :description "Probe approved side effect" :command
-                     (format "printf 'APPROVED SIDE EFFECT' > %s"
-                             (shell-quote-argument target))))))
-          (should-not result)
-          (should-not (file-exists-p target))
-          (let* ((entry
-                  (car (niwa-session-permission-queue side-session)))
-                 (interaction-id
-                  (niwa-queue--entry-metadata-get
-                   entry :interaction-id)))
-            (should entry)
-            (should (plist-get entry :once-only))
-            (with-current-buffer side-view
-              (let ((overlay
-                     (gethash interaction-id
-                              niwa-view--interaction-overlays))
-                    (text
-                     (buffer-substring-no-properties
-                      (point-min) (niwa-view-transcript-tail))))
-                (should (overlayp overlay))
-                (should (overlay-get overlay 'niwa-permission-prompt))
-                (should (string-search "allow once" text))
-                (should-not
-                 (string-search "remember selected profile" text))
-                (niwa--prompt--settle overlay 'allow-once))))
-          (test-niwa-execution--wait (lambda () result))
-          (should-not (string-prefix-p "Error:" result))
-          (should
-           (equal "APPROVED SIDE EFFECT"
-                  (with-temp-buffer
-                    (insert-file-contents target)
-                    (buffer-string))))
-          (should-not (niwa-session-permission-queue side-session))
-          (should
-           (equal '(("Bash" :action allow))
-                  (niwa-session-permission-rules side-session)))
-          (should
-           (equal '(("Bash" :action allow))
-                  (niwa-session-permission-rules session)))
-          (should-not (niwa-session-resource-grants side-session))
-          (should-not
-           (niwa-permission-persistence-load-rules workspace))
-          (should-not
-           (niwa-permission-persistence-load-resource-grants workspace))
-          (with-current-buffer side-data
-            (niwa-side-conversation--handle-terminal fsm)))
-      (when (buffer-live-p side-view)
-        (kill-buffer side-view))
-      (when side-session
-        (niwa-execution-teardown-session side-session))
-      (when (file-directory-p root)
-        (delete-directory root t))))
-  :doc "ApplyPatch reviews in Edits and applies automatically in Full Access"
-  (dolist (mode '(edits full-auto))
-    (let* ((root (make-temp-file "niwa-btw-patch-review-" t))
-           (path (file-name-concat root "target.txt"))
-           (workspace
-            (niwa-workspace--create
-             :type 'file :id root :root root :name "btw-patch-review"
-             :file-cache (niwa-test-file-cache-create)))
-           (session (niwa-session-create "main" workspace root))
-           (patch
-            (string-join
-             '("*** Begin Patch"
-               "*** Update File: target.txt"
-               "@@"
-               "-before"
-               "+after"
-               "*** End Patch")
-             "\n"))
-           side-view side-data side-session fsm result)
-      (setf (niwa-session-permission-mode session) mode
-            (niwa-session-permission-rules session)
-            '(("ApplyPatch" :action allow)))
-      (unwind-protect
-          (progn
-            (with-temp-file path (insert "before\n"))
-            (niwa-view-test--with-buffers
-              (with-current-buffer data-buf
-                (setq-local niwa--workspace workspace
-                            niwa--session session
-                            niwa-permission-rules nil
-                            niwa-protected-paths nil)
-                (insert "*** Parent prompt\n"
-                        (propertize "Parent answer\n" 'gptel 'response)))
-              (with-current-buffer view-buf
-                (setq-local niwa--session session)
-                (niwa-view-test--insert-composer-draft "/btw")
-                (cl-letf (((symbol-function 'pop-to-buffer)
-                           (lambda (buffer &rest _)
-                             (setq side-view buffer))))
-                  (with-current-buffer (niwa-view-composer-buffer)
-                    (niwa-view-send))))
-              (setq side-data
-                    (buffer-local-value 'niwa--data-buffer side-view)
-                    side-session
-                    (buffer-local-value 'niwa--session side-data)
-                    fsm (gptel-make-fsm
-                         :state 'TOOL :info (list :buffer side-data)))
-              (with-current-buffer side-data
-                (niwa-side-conversation--handle-wait fsm)
-                (niwa-pipeline-run-tool
-                 (niwa-tool-ensure "ApplyPatch")
-                 (lambda (value) (setq result value))
-                 (list :patch patch)))
-              (should-not (niwa-session-permission-queue side-session))
-              (if (eq mode 'full-auto)
-                  (with-current-buffer side-view
-                    (should result)
-                    (should-not niwa--prompt-overlays)
-                    (should-not
-                     (string-search
-                      "Permission Request"
-                      (buffer-substring-no-properties
-                       (point-min) (niwa-view-transcript-tail)))))
-                (should-not result)
-                (should
-                 (equal "before\n"
-                        (with-temp-buffer
-                          (insert-file-contents path)
-                          (buffer-string))))
-                (with-current-buffer side-view
-                  (let ((text
-                         (buffer-substring-no-properties
-                          (point-min) (niwa-view-transcript-tail))))
-                    (should-not (string-search "Permission Request" text))
-                    (should (string-search "ApplyPatch ·" text))
-                    (should (string-search "M target.txt" text))
-                    (should (= 1 (length niwa--prompt-overlays))))
-                  (goto-char (point-min))
-                  (search-forward "[ Apply 1 change in 1 file ]")
-                  (backward-char 2)
-                  (should (eq #'niwa-patch-review-submit
-                              (key-binding (kbd "RET"))))
-                  (niwa-patch-review-submit)))
-              (should (string-search "Applied patch" result))
-              (should
-               (equal "after\n"
-                      (with-temp-buffer
-                        (insert-file-contents path)
-                        (buffer-string))))
-              (with-current-buffer side-data
-                (niwa-side-conversation--handle-terminal fsm))))
-        (when (buffer-live-p side-view)
-          (kill-buffer side-view))
-        (when side-session
-          (niwa-execution-teardown-session side-session))
-        (when (file-directory-p root)
-          (delete-directory root t)))))
   :doc "settles a side request when an earlier terminal handler fails"
   (let* ((workspace
           (niwa-workspace--create
@@ -1414,8 +1122,6 @@
          (changed-temp "/tmp/niwa-btw-changed-temp/")
          side-view
          fsm)
-    (setf (niwa-session-permission-rules session)
-          '(("Read" :action allow)))
     (niwa-view-test--with-buffers
       (with-current-buffer data-buf
         (setq-local niwa--workspace workspace
@@ -1424,8 +1130,6 @@
                     gptel-model 'frozen-model
                     gptel-reasoning-effort 'low
                     gptel-system-prompt "Base system"
-                    niwa-permission-rules
-                    '(("Bash" :pattern "danger*" :action deny))
                     niwa-protected-paths
                     '(("/frozen/**" . inaccessible))
                     niwa-memory-dirs (list frozen-memory)
@@ -1472,11 +1176,7 @@
                               "</system-reminder>\n"))))
           (setq-local niwa--current-request
                       (niwa-request--create
-                       :id "btw-active" :session session :fsm fsm
-                       :skill-permission-rules
-                       '(("Read" :action deny)
-                         ("Bash" :action ask)
-                         ("WebFetch" :action allow))))))
+                       :id "btw-active" :session session :fsm fsm))))
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view-test--insert-composer-draft "/btw")
@@ -1521,9 +1221,6 @@
                                      :reasoning-effort)))))
           (should (string-match-p "Effective system" gptel-system-prompt))
           (should-not (string-match-p "Base system" gptel-system-prompt))
-          (should niwa-permission--context-frozen-p)
-          (should (equal '(("Bash" :pattern "danger*" :action deny))
-                         niwa-permission-rules))
           (should (equal '(("/frozen/**" . inaccessible))
                          niwa-protected-paths)))
         (with-current-buffer side-data
@@ -1531,21 +1228,6 @@
                  (gptel-make-fsm
                   :state 'WAIT :info (list :buffer side-data))))
             (niwa-side-conversation--handle-wait side-fsm)
-            (should
-             (equal '(("Read" :action deny))
-                    (niwa-request-skill-permission-rules
-                     niwa--current-request)))
-            (should
-             (eq 'deny
-                 (niwa-check-permission
-                  "Read"
-                  :request-rules
-                  (niwa-request-skill-permission-rules
-                   niwa--current-request)
-                  :session-rules
-                  (niwa-session-permission-rules niwa--session)
-                  :session niwa--session
-                  :path "/tmp/inherited-deny.txt")))
             (niwa-side-conversation--handle-terminal side-fsm))
           (should (string-match-p
                    "inherited parent turn is incomplete"
@@ -1555,23 +1237,13 @@
                                       (point-min) (point-max)))))))))
       (with-current-buffer data-buf
         (setq-local gptel-model 'changed-model
-                    niwa-permission-rules
-                    '(("Bash" :action allow))
                     niwa-memory-dirs (list changed-memory)
-                    temporary-file-directory changed-temp)
-        (setf (niwa-request-skill-permission-rules
-               niwa--current-request)
-              '(("Read" :action allow))))
+                    temporary-file-directory changed-temp))
       (should
        (eq 'active-model
            (buffer-local-value
             'gptel-model
             (buffer-local-value 'niwa--data-buffer side-view))))
-      (should
-       (equal '(("Bash" :pattern "danger*" :action deny))
-              (buffer-local-value
-               'niwa-permission-rules
-               (buffer-local-value 'niwa--data-buffer side-view))))
       (with-current-buffer
           (buffer-local-value 'niwa--data-buffer side-view)
         (let ((roots (niwa--all-allowed-roots (current-buffer)))
@@ -1583,10 +1255,6 @@
           (should-not (member changed-memory roots))
           (should-not (member changed-temp roots))
           (niwa-side-conversation--handle-wait second-fsm)
-          (should
-           (equal '(("Read" :action deny))
-                  (niwa-request-skill-permission-rules
-                   niwa--current-request)))
           (niwa-side-conversation--handle-terminal second-fsm)))))
   :doc "freezes parent tool-safety hooks without inheriting workflow hooks"
   (let* ((root (make-temp-file "niwa-btw-hooks-" t))
@@ -1976,36 +1644,6 @@
           (niwa-session-persistence-checkpoint-buffer side-data)
           (should-not (niwa-session-save-path side-session)))
       (delete-directory root t))))
-
-(niwa-deftest niwa-side-conversation/cold-order ()
-  ,test
-  (test)
-  :doc "preserves explicit sandbox policy in the formerly failing case order"
-  (let ((source (file-name-concat
-                 (file-name-directory (locate-library "niwa"))
-                 "test/test-niwa-side-conversation.el")))
-    (with-temp-buffer
-      (let ((status
-             (call-process
-              (expand-file-name invocation-name invocation-directory)
-              nil t nil "--batch" "-Q" "--eval"
-              (prin1-to-string
-               `(progn
-                  (setq load-path ',load-path)
-                  (load ,source nil t)
-                  (dolist (name '(niwa-side-conversation--interrupted-boundary/test
-                                  niwa-view-send/btw/test@1
-                                  niwa-view-send/btw/test@13
-                                  niwa-view-send/btw/test@17))
-                    (let ((result (ert-run-test (ert-get-test name))))
-                      (unless (ert-test-passed-p result)
-                        (signal
-                         (car (ert-test-result-with-condition-condition result))
-                         (cdr (ert-test-result-with-condition-condition result)))))))))))
-        (ert-info ((buffer-string))
-          (should (equal 0 status))
-          (should (equal "" (buffer-string))))))))
-
 
 (niwa-deftest niwa-view-thumbnail--end-session/side-conversation ()
   ,test

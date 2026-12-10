@@ -456,33 +456,6 @@ the room.  START replaces the child's room dial."
       ;; An owner is a writer as well, never instead.
       (should (plist-get (gethash 1 guests) :writable)))))
 
-(niwa-deftest niwa-collaboration--handle-set-mode
-  (:doc "changes permission mode for an owner and refuses everyone else")
-  (let* ((guests (make-hash-table :test #'eql))
-         (room (list :transport 'transport :guests guests
-                     :data-buffer (current-buffer)))
-         transitions published)
-    (puthash 1 (list :name "Owner" :writable t :owner t :ready t) guests)
-    (puthash 2 (list :name "Writer" :writable t :ready t) guests)
-    (cl-letf (((symbol-function 'niwa-permission-mode-transition)
-               (lambda (mode) (push mode transitions) mode))
-              ((symbol-function 'niwa-collaboration--publish-status)
-               (lambda (_room) (setq published (1+ (or published 0)))))
-              ((symbol-function 'niwa-collaboration--room-data-buffer)
-               (lambda (_room) (current-buffer))))
-      (niwa-test--with-captured-messages nil
-        ;; A writable guest without the owner token changes nothing.
-        (niwa-collaboration--handle-set-mode room 2 '(:mode "full-auto"))
-        (should-not transitions)
-        ;; So does an owner naming a mode that does not exist.
-        (niwa-collaboration--handle-set-mode room 1 '(:mode "yolo"))
-        (should-not transitions)
-        (niwa-collaboration--handle-set-mode room 1 '(:mode "edits"))
-        (niwa-collaboration--handle-set-mode room 1 '(:mode "full-auto"))
-        (should (equal '(full-auto edits) transitions))
-        ;; Every accepted change reaches the whole room's status strip.
-        (should (= 2 published))))))
-
 (niwa-deftest niwa-collaboration--handle-new-session
   (:doc "grants owners, asks for writers, and deduplicates exact requests")
   (let* ((guests (make-hash-table :test #'eql))

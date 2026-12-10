@@ -28,9 +28,6 @@
                   (binding origin &optional identity-only))
 (autoload 'niwa-note-draft-directory "niwa-note-draft")
 
-;; `niwa-sandbox'
-(defvar niwa-sandbox-mode)
-
 (defun niwa-agent-path-p (path)
   "Return non-nil when PATH is a canonical address in an agent tree."
   (and (stringp path)
@@ -154,10 +151,6 @@ workspace."
   task-status-notes ; alist: owner -> plist with :note/:updated-turn/:updated-at
   last-task-write-turn ; integer or nil: turn of last task tool write
   touched-files     ; hash-table: filepath -> niwa-file-interaction
-  permission-rules  ; session-scoped permission rules
-  resource-grants   ; session-scoped exact or recursive path/access grants
-  permission-mode   ; current permission mode
-  sandbox-mode      ; current child-process confinement policy
   plan-mode         ; non-nil during a sticky Plan conversation
   preset-name       ; selected niwa preset symbol
   model-provider    ; exact "BACKEND:MODEL" session selector or nil
@@ -192,7 +185,6 @@ workspace."
   hook-log-pending   ; transient hook diagnostics awaiting persistence
   repair-log         ; transient bounded tool-input repair telemetry
   repair-log-pending ; transient repair diagnostics awaiting persistence
-  permission-log-pending ; transient diagnostics awaiting materialization
   telemetry-pending  ; queued telemetry entries, newest first
   hook-context-pending ; transient hook context injected into the next prompt
   execution-state   ; transient opaque state owned by `niwa-execution'
@@ -256,19 +248,6 @@ workspace."
   ;; Session-lifetime; see also dynamic let-bound depth counter
   ;; `niwa-skills--invoke-depth' for recursion bookkeeping.
   invoked-skills
-  ;; heterogeneous FIFO permission queue.  Entries are
-  ;; plists with :kind (`generic' / `bash' / `eval'), :request-id,
-  ;; :origin (the canonical requesting agent path), :callback (continuation
-  ;; receiving the queue's outcome vocabulary), and kind-specific
-  ;; fields.  Transient runtime state -- never persisted to the
-  ;; sidecar; empty at every completed-turn boundary because
-  ;; pending tool calls are not recoverable.
-  permission-queue
-  ;; Transient absence-timeout state for `permission-queue': nil, a plist
-  ;; (:timer TIMER :deadline TIME) while an unanswered-queue deadline is
-  ;; armed, or (:expired-at TIME :count N) while the session holds for a
-  ;; user message after that deadline expired.  Never persisted.
-  permission-absence
   ;; The single transient Plan approval interaction descriptor, or nil.
   pending-plan-approval
   ;; Plan artifact metadata.  Goal plan paths are recorded here.
@@ -535,14 +514,6 @@ DRAFT is a validated private checkout binding; NOTE-CONVERSATION marks a Note."
      :working-directory directory
      :touched-files (make-hash-table :test #'equal)
      :mentions-shown (make-hash-table :test #'equal)
-     :permission-mode
-     (if (boundp 'niwa-permission-mode)
-         (default-toplevel-value 'niwa-permission-mode)
-       'ask)
-     :sandbox-mode
-     (if (boundp 'niwa-sandbox-mode)
-         (default-toplevel-value 'niwa-sandbox-mode)
-       'best-effort)
      :last-observed-date (format-time-string "%F")
      :agent-types-snapshot :uninitialized
      :turn-count 0)))
@@ -626,9 +597,7 @@ Return the copied entry with a stable session-local identity and category."
   "Store opaque execution-module STATE on SESSION."
   (setf (niwa-session-execution-state session) state))
 
-(defun niwa-session--set-sandbox-mode (session mode)
-  "Store child confinement MODE on SESSION."
-  (setf (niwa-session-sandbox-mode session) mode))
+
 
 (defun niwa-session--set-dropped-file-grants (session paths)
   "Replace SESSION's pending dropped-file grants with PATHS."
@@ -737,11 +706,9 @@ its workspace identity or resource authority.  BUFFER defaults to current."
 (defvar-local niwa--pending-implementation-policy nil
   "Accepted implementation policy waiting for request admission.")
 
-(defvar-local niwa--pending-permission-mode nil
-  "Mode-only permission override waiting for request admission.")
+
 
 (put 'niwa--pending-implementation-policy 'permanent-local t)
-(put 'niwa--pending-permission-mode 'permanent-local t)
 
 (cl-defstruct (niwa-request (:constructor niwa-request--create))
   "Per-request state, scoped to a single LLM request/response cycle.
@@ -753,7 +720,6 @@ Created at request start, cleared in the termination handler."
   context           ; request-owned workflow context for external engines
   model-policy      ; frozen effective backend/model/effort, independent of selection
   implementation-policy ; accepted full policy captured at admission, or nil
-  permission-mode-override ; scoped canonical authority, or nil for live baseline
   workspace-instruction-hashes ; isolated request's acknowledged path instructions
   file-snapshots    ; hash-table: filepath -> original content at request start
   file-operations   ; alist: path -> checked local edit pair or an attribution gap
@@ -770,7 +736,6 @@ Created at request start, cleared in the termination handler."
   ;; Exact read-only accepted-plan authority derived for an active Goal turn.
   goal-plan-read-path
   ;; Rules accumulated by an owning skill die with the request struct.
-  skill-permission-rules
   ;; Closed nested-tool restriction accumulated from owning command skills.
   (bridge-tools :unrestricted)
   ;; User-attached `niwa-skill-invocation-record' structs.

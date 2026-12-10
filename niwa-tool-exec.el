@@ -5,7 +5,6 @@
 ;; Bash and Eval lifecycle adapters, result formatting, and rendering.
 ;; Registration lives in `niwa-tool-exec-registration'.
 ;; `niwa-execution' owns their operating-system children;
-;; `niwa-tool-exec-permission' and `niwa-bash-policy' own authorization.
 
 ;;; Code:
 
@@ -17,14 +16,11 @@
 (require 'niwa-agent-control)
 (require 'niwa-agent-runtime)
 (require 'niwa-bash-analysis)
-(require 'niwa-bash-policy)
 (require 'niwa-eval-capture)
 (require 'niwa-eval-bridge)
 (require 'niwa-execution)
 (require 'niwa-pipeline)
-(require 'niwa-sandbox)
 (require 'niwa-telemetry)
-(require 'niwa-tool-exec-permission)
 (require 'niwa-turn)
 (require 'niwa-utilities)
 (require 'niwa-workspace)
@@ -104,7 +100,7 @@ unsaved readers use the execution module's temporary spool instead."
                   nil read-only-p)))
       (file-name-concat root "executions"))))
 
-(defun niwa-tool-exec--sandbox-temporary-root (workdir)
+(defun niwa-tool-exec--temporary-root (workdir)
   "Return the execution target's temporary directory for WORKDIR."
   (let* ((session niwa--session)
          (target (and session (niwa-session-execution-target session))))
@@ -116,129 +112,6 @@ unsaved readers use the execution module's temporary spool instead."
              "/tmp")
          workdir)
       temporary-file-directory)))
-
-(defun niwa-tool-exec--sandbox-writable-roots (workdir)
-  "Return writable child-confinement roots for WORKDIR."
-  (let* ((session niwa--session)
-         (target (and session (niwa-session-execution-target session)))
-         (remote (and target
-                      (niwa-execution-target-remote-p target)))
-         (temporary-root (niwa-tool-exec--sandbox-temporary-root workdir))
-         (roots
-         (condition-case nil
-              (niwa--all-allowed-roots (current-buffer))
-            (error nil))))
-    (when remote
-      (setq roots
-            (cl-remove-if-not
-             (lambda (root)
-               (equal (file-remote-p root)
-                      (file-remote-p workdir)))
-             roots)))
-    (delete-dups
-     (append (or roots
-                 (list (file-name-as-directory (expand-file-name workdir))))
-             (list (file-name-as-directory
-                    (expand-file-name temporary-root)))))))
-
-(defconst niwa-tool-exec--unset-cdpath
-  (concat "builtin unset CDPATH 2>/dev/null || { builtin printf '%s\\n' "
-          "'niwa: CDPATH is readonly in this shell, so cd targets cannot be "
-          "checked; the command did not run' >&2; builtin exit 126; }; ")
-  "Script prefix that unsets CDPATH, or stops when a profile made it readonly.
-Ask's resource check resolves `cd NAME' as ./NAME.")
-
-(defconst niwa-tool-exec--sandbox-recovery-guidance
-  (concat
-   "This command ran with network/path confinement. If confinement caused "
-   "the failure, retry with `with_additional_permissions` and request only "
-   "the required network or exact path capability. Use `require_escalated` "
-   "only when additive permissions cannot represent the requirement.")
-  "Model guidance appended to failed confined child results.")
-
-(defun niwa-tool-exec--sandbox-disclosure
-    (text child-result &optional suppress-p failed-p scope)
-  "Append CHILD-RESULT confinement facts and recovery guidance to TEXT.
-SUPPRESS-P hides model-facing disclosure.  FAILED-P identifies a failed tool
-operation rather than a successful or semantic non-error result.
-SCOPE identifies the workspace for local suppressed-disclosure warnings."
-  (let ((facts (plist-get child-result :sandbox-facts)))
-    (cond
-     ((not facts) text)
-     (suppress-p
-     (when (and (eq (plist-get facts :filesystem) 'unrestricted)
-                (not (eq (plist-get facts :sandbox) 'unavailable)))
-        (niwa--warn-once
-         (niwa-diagnostic-scope scope)
-         'exec-skill-unconfined
-         "Skill shell expansion ran without confinement: %s"
-         (niwa-sandbox-status-text facts)))
-     text)
-     (t
-      (string-join
-       (delq
-        nil
-        (list
-         (unless (string-empty-p (or text "")) text)
-         (when (plist-get facts :first-direct-fallback)
-           "Confinement was unavailable, so this invocation ran directly.")
-         (concat "[" (niwa-sandbox-status-text facts) "]")
-         (when (and failed-p (plist-get facts :git-common-directories))
-           (format
-            (concat "Linked Git shared metadata (objects and refs): %s. "
-                    "A grant to only the worktree's index directory does not "
-                    "include these locations. This location information does "
-                    "not establish the cause of the child failure.")
-            (string-join (plist-get facts :git-common-directories) ", ")))
-         (cond
-          ((and failed-p (eq (plist-get facts :sandbox) 'refused))
-           (concat
-            "The command did not run. Resolve the reported resource or "
-            "grant-preparation problem before submitting a new invocation."))
-          ((and failed-p (plist-get facts :refused))
-           (concat
-            "Confinement is required but unavailable. Only a new invocation "
-            "with `require_escalated` and a justification can request direct "
-            "execution."))
-          ((and failed-p (eq (plist-get facts :sandbox) 'bubblewrap)
-                (string-match-p
-                 (concat "^Bad owner or permissions on /etc/ssh/ssh_config"
-                         "\\(?:\\.d/[^\r\n]+\\)?\r?$")
-                 (or text "")))
-           (concat
-            "OpenSSH rejected system SSH configuration ownership. "
-            "Bubblewrap's user namespace can map host root-owned files to "
-            "the overflow UID (often 65534); read access does not make that "
-            "owner acceptable to OpenSSH. This diagnostic alone does not "
-            "prove a namespace cause: compare ownership and a non-connecting "
-            "`ssh -G` check on the host. Network or exact-path grants do not "
-            "change UID mapping. Git fetches from the workspace repository's "
-            "SSH remotes do not need this: a local confined command naming "
-            "`git` reaches them through the fetch-only transport. If "
-            "confirmed and the operation is still needed, submit a new Bash "
-            "invocation with "
-            "`require_escalated` "
-            "and a justification, requesting invocation-only approval to run "
-            "on the execution target outside confinement. Command approval "
-            "still applies; no retry is automatic. Keep SSH ownership and "
-            "configuration checks intact; do not bypass configuration or "
-            "change its permissions to work around the namespace."))
-          ((and failed-p (eq (plist-get facts :sandbox) 'bubblewrap)
-                (string-match-p "/run/user/[0-9]+/bus\\(?:[^[:alnum:]_.-]\\|\\'\\)"
-                                (or text "")))
-           (concat
-            "The session D-Bus is hidden from confined commands, because its "
-            "systemd manager would run commands outside confinement. Tools "
-            "that read credentials from the keyring over it, such as `gh`, "
-            "`glab` and `secret-tool`, cannot authenticate here, and grants "
-            "for paths at, below or above `/run/user` are refused. If the "
-            "user's task needs such a tool, submit a new Bash invocation with "
-            "`require_escalated` and a justification, requesting "
-            "invocation-only approval to run outside confinement. Command "
-            "approval still applies; no retry is automatic."))
-          ((and failed-p (eq (plist-get facts :sandbox) 'bubblewrap))
-           niwa-tool-exec--sandbox-recovery-guidance))))
-       "\n\n")))))
 
 (defun niwa-tool-exec--execution-facts-xml (facts)
   "Return compact model-visible XML derived from canonical FACTS."
@@ -401,84 +274,16 @@ Upstream SIGPIPE is benign when a downstream stage succeeded."
             :pipeline-outcome (if failures 'failure outcome)
             :pipeline-classification 'observed))))
 
-(defun niwa-tool-exec--compound-profile-hint (observation)
-  "Explain unattached segment profiles in a failed confined OBSERVATION.
-Only path-related denial output selects a captured matching fact.  This is
-matching information, not a diagnosis inferred from untrusted child output."
-  (let* ((facts (plist-get observation :facts))
-         (output (or (plist-get observation :output) ""))
-         (workdir (plist-get facts :workdir))
-         (case-fold-search t)
-         selected)
-    (when (and (eq (plist-get facts :state) 'completed)
-               (eq (plist-get facts :termination) 'exited)
-               (eq (plist-get facts :outcome) 'failure)
-               (not (plist-get observation :error))
-               (eq (plist-get (plist-get observation :sandbox-facts) :sandbox) 'bubblewrap))
-      (dolist (miss (plist-get observation :compound-profile-misses))
-        (let* ((path (file-local-name (plist-get miss :path)))
-               (relative (and workdir (file-relative-name (plist-get miss :path) workdir)))
-               (paths (delete-dups (delq nil (list path
-                                                   (and relative
-                                                        (not (string-prefix-p "../" relative))
-                                                        relative))))))
-          (when (and (< (length selected) 3)
-                     (cl-some
-                      (lambda (line)
-                        (and (string-match-p
-                              "\\b\\(?:Read-only file system\\|Permission denied\\|Operation not permitted\\)\\b"
-                              line)
-                             (let ((case-fold-search nil))
-                               (cl-some (lambda (path)
-                                          (string-match-p
-                                           (concat "\\(?:\\`\\|[\"'`:[:space:]=]\\)"
-                                                   (unless (file-name-absolute-p path) "\\(?:\\./\\)?")
-                                                   (regexp-quote (directory-file-name path))
-                                                   "\\(?:/\\|[\"'`:[:space:]]\\|\\'\\)")
-                                           line)) paths))))
-                      (split-string (substring output 0 (min (length output) 16384)) "\n" t)))
-            (push miss selected))))
-      (when selected
-        (let ((print-escape-newlines t)
-              (print-escape-control-characters t))
-          (cl-flet ((excerpt (text width)
-                      (prin1-to-string
-                       (truncate-string-to-width
-                        (if (> (length text) width)
-                            (concat (substring text 0 (- width 3)) "...")
-                          text)
-                        width nil nil "..."))))
-            (concat
-             "Command-scoped filesystem profile not attached: "
-             (mapconcat
-              (lambda (miss)
-                (format (concat "segment %s matches %s rule %s (path %s), "
-                                "but another command in the line is neither read-only "
-                                "nor allowed by a direct rule")
-                        (excerpt (plist-get miss :segment) 120)
-                        (substring (symbol-name (plist-get miss :bucket)) 1)
-                        (excerpt (plist-get miss :pattern) 100)
-                        (excerpt (file-local-name (plist-get miss :path)) 160)))
-              (nreverse selected) "; ")
-             ". Segment profiles attach only when the rest of the line is read-only or "
-             "allowed. This does not establish the failure cause. "
-             "Use separate Bash calls or a fresh invocation with explicit, justified authority; "
-             "inspect prior effects first. No grant or retry is automatic.")))))))
-
 (defun niwa-tool-exec--observation-envelope
-    (observation &optional suppress-sandbox-disclosure-p force-success-p scope)
+    (observation &optional output-only-p force-success-p)
   "Return a handler envelope for managed OBSERVATION.
 
-SUPPRESS-SANDBOX-DISCLOSURE-P preserves trusted internal expansion behavior.
+OUTPUT-ONLY-P omits execution facts for trusted internal skill expansion.
 FORCE-SUCCESS-P makes control-tool completion successful independently of the
-stopped command's outcome.  SCOPE owns any local diagnostic report."
+stopped command's outcome."
   (let* ((facts (plist-get observation :facts))
          (output (or (plist-get observation :output) ""))
          (error-data (plist-get observation :error))
-         (failed-p
-          (and (not force-success-p)
-               (eq (plist-get facts :state) 'completed)
-               (eq (plist-get facts :outcome) 'failure)))
          (body (if (plist-get observation :result)
                    (plist-get observation :result)
                  (if error-data
@@ -489,22 +294,14 @@ stopped command's outcome.  SCOPE owns any local diagnostic report."
                                    (mapconcat #'number-to-string stages ", ")
                                    (mapconcat #'number-to-string
                                               (plist-get facts :pipeline-exit-codes) " ")))))))
-         (with-sandbox
-          (string-join
-           (delq nil
-                 (list (niwa-tool-exec--sandbox-disclosure
-                        body observation suppress-sandbox-disclosure-p failed-p scope)
-                       (and failed-p (not suppress-sandbox-disclosure-p)
-                            (niwa-tool-exec--compound-profile-hint observation))))
-           "\n\n"))
          (result
-          (if (or suppress-sandbox-disclosure-p
+          (if (or output-only-p
                   (and (eq (plist-get facts :kind) 'eval)
                        (not force-success-p)
                        (eq (plist-get facts :state) 'completed)))
-              with-sandbox
-            (concat with-sandbox
-                    (unless (string-empty-p with-sandbox) "\n\n")
+              body
+            (concat body
+                    (unless (string-empty-p body) "\n\n")
                     (niwa-tool-exec--execution-facts-xml facts))))
          (status
           (cond
@@ -522,10 +319,8 @@ stopped command's outcome.  SCOPE owns any local diagnostic report."
           :status status
           :render-data
           (append (copy-sequence facts)
-                  (list :sandbox-facts
-                        (plist-get observation :sandbox-facts)
-                        :model-result-envelope-p
-                        (not suppress-sandbox-disclosure-p))))))
+                  (list :model-result-envelope-p
+                        (not output-only-p))))))
 
 (defun niwa-tool-exec--facts-meta (facts &rest keys)
   "Return the mailbox metadata plist of FACTS restricted to KEYS.
@@ -643,8 +438,7 @@ wakes an idle model once secured; a stopped one does not."
            (plist-get event :owner)
            (plist-get
             (niwa-tool-exec--observation-envelope
-             observation (plist-get args :suppress-sandbox-disclosure-p) nil
-             (niwa-diagnostic-scope (plist-get event :session)))
+             observation (plist-get args :output-only-p))
             :result)
            (plist-get facts :execution-id) wake meta secured))
          (t
@@ -653,8 +447,7 @@ wakes an idle model once secured; a stopped one does not."
            (plist-get event :owner)
            (plist-get
             (niwa-tool-exec--observation-envelope
-             observation (plist-get args :suppress-sandbox-disclosure-p) nil
-             (niwa-diagnostic-scope (plist-get event :session)))
+             observation (plist-get args :output-only-p))
             :result)
            meta secured))))))
     (_
@@ -702,41 +495,26 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
                 (error "Shell-native background execution is not supported; use yield_time_ms")))
            (read-only-p (eq (plist-get analysis :class) 'read-only))
            (session (niwa-queue--current-session))
-           (workdir (niwa-tool-exec-permission-default-directory))
-           (temporary-root (niwa-tool-exec--sandbox-temporary-root workdir))
+           (workdir (niwa-conversation-working-directory))
+           (temporary-root (niwa-tool-exec--temporary-root workdir))
            (pipeline-marker (make-temp-name "pipeline_"))
            (launch-command
-            ;; Inside the script, so it holds on every launch path and after
-            ;; a login profile: `cd NAME' then means ./NAME, as policy assumes.
-            (let ((unset-cdpath niwa-tool-exec--unset-cdpath))
-              (if read-only-p
-                  ;; -p suppresses startup files and inherited shell functions
-                  ;; and shell-option variables.  It grants no OS authority.
-                  (list "bash" "--noprofile" "--norc" "-p" "-c"
-                        (concat
-                         unset-cdpath
-                         (niwa-tool-exec--pipeline-source
-                          (niwa-bash-analysis-prepare-read-only
-                           command analysis
-                           (niwa-execution-target-native-path
-                            (and session (niwa-session-execution-target session))
-                            temporary-root))
-                          pipeline-marker command)))
-                (append (if (and session (niwa-session-draft session))
-                            ;; Login or BASH_ENV startup can redirect the draft cwd.
-                            '("bash" "--noprofile" "--norc" "-p" "-c")
-                          '("bash" "-lc"))
-                        (list (concat unset-cdpath
-                                      (niwa-tool-exec--pipeline-source
-                                       command pipeline-marker command)))))))
-           (permission-context
-            (niwa-tool-exec-permission-current-context "Bash" args session))
-           (sandbox-request
-            (niwa-tool-exec-permission-effective-sandbox-request
-             args "Bash" command nil permission-context))
-           (profile-misses
-            (niwa-tool-exec-permission-compound-profile-misses
-             command analysis sandbox-request permission-context))
+            (if read-only-p
+                ;; Keep startup files and inherited functions out of the reader lane.
+                (list "bash" "--noprofile" "--norc" "-p" "-c"
+                      (niwa-tool-exec--pipeline-source
+                       (niwa-bash-analysis-prepare-read-only
+                        command analysis
+                        (niwa-execution-target-native-path
+                         (and session (niwa-session-execution-target session))
+                         temporary-root))
+                       pipeline-marker command))
+              (append (if (and session (niwa-session-draft session))
+                          ;; Login or BASH_ENV startup can redirect the draft cwd.
+                          '("bash" "--noprofile" "--norc" "-p" "-c")
+                        '("bash" "-lc"))
+                      (list (niwa-tool-exec--pipeline-source
+                             command pipeline-marker command)))))
            (invocation
             niwa--agent-invocation)
            (owner (niwa-current-origin))
@@ -750,25 +528,19 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
          (funcall
           callback
           (niwa-tool-exec--observation-envelope
-           observation (plist-get args :suppress-sandbox-disclosure-p) nil
-           (niwa-diagnostic-scope session))))
+           observation (plist-get args :output-only-p))))
        :session session :data-buffer (current-buffer)
        :owner owner :request niwa--current-request
        :kind (or kind 'bash) :description (plist-get args :description)
        :timeout-ms (or (plist-get args :timeout_ms) 300000)
        :owner-context (or invocation session)
-       :tool-args (if (or profile-misses (plist-member args :compound-profile-misses))
-                      (plist-put (copy-sequence args) :compound-profile-misses profile-misses)
-                    args)
+       :tool-args args
        :tool-use-id (niwa-pipeline-active-tool-use-id)
-       :permission-approvals (niwa-pipeline-active-permission-approvals)
        :command launch-command
        :pipeline-marker pipeline-marker
        :pipeline-facts-function
        (lambda (codes) (niwa-tool-exec--pipeline-facts command codes))
        :workdir workdir
-       :writable-roots (niwa-tool-exec--sandbox-writable-roots workdir)
-       :temporary-root temporary-root
        :outcome-function
        (lambda (exit-code termination)
          (niwa-tool-exec--bash-outcome analysis exit-code termination))
@@ -776,11 +548,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
        :tty (eq tty t)
        :yield-time-ms yield-time-ms
        :artifact-directory
-       (niwa-tool-exec--execution-artifact-directory session read-only-p)
-       :additional-permissions
-       (plist-get sandbox-request :additional-permissions)
-       :sandbox-permissions
-       (plist-get sandbox-request :sandbox-permissions)))))
+       (niwa-tool-exec--execution-artifact-directory session read-only-p)))))
 
 (defun niwa-tool-exec--write-stdin (callback args)
   "Poll or write to one owner-scoped yielded execution from ARGS."
@@ -945,7 +713,7 @@ WORKDIR and LOAD-PATH-VALUE configure the child Emacs."
     (callback expression result-format args)
   "Evaluate EXPRESSION in a child process and call CALLBACK.
 ARGS carries the original tool arguments, including the yield interval."
-  (let* ((workdir (niwa-tool-exec-permission-default-directory))
+  (let* ((workdir (niwa-conversation-working-directory))
          (session (niwa-queue--current-session))
          (owner (niwa-current-origin))
          (script-file (make-temp-file "niwa-eval-batch-" nil ".el"))
@@ -1022,7 +790,6 @@ ARGS carries the original tool arguments, including the yield interval."
            (list (niwa--emacs-executable)
                  "-Q" "--batch" "-l" script-file)
            :workdir workdir
-           :sandbox-permissions 'require-escalated
            :session session
            :owner owner
            :teardown-function cleanup))
@@ -1047,11 +814,11 @@ ARGS carries the original tool arguments, including the yield interval."
                       ((niwa-execution-target-remote-p target)))
             (error "Batch Eval is unavailable for remote sessions; use Live Eval or Bash on the execution target"))
           (niwa-tool-exec--eval-batch callback expression result-format args))
-      (let ((default-directory (niwa-tool-exec-permission-default-directory)))
+      (let ((default-directory (niwa-conversation-working-directory)))
         (niwa-eval-bridge-run
          callback (lambda (used-bridge-p)
                     (niwa-tool-exec--eval-live used-bridge-p expression result-format))
-         (niwa-tool-exec-permission-eval-preserve-ui-p args))))))
+         (not (eq (plist-get args :preserve_ui) :json-false)))))))
 
 
 ;;
@@ -1200,11 +967,7 @@ the full command, bounded output and execution details."
                             'running)
                        (plist-get render-data :status)
                        (and (string-prefix-p "Error:" result) 'error)))
-           (result (if (plist-get render-data :execution-output)
-                       (niwa-tool-exec--sandbox-disclosure
-                        (plist-get render-data :execution-output) render-data
-                        nil (eq status 'error))
-                     result)))
+           (result (or (plist-get render-data :execution-output) result)))
       (list :header (format "%s: %s %s"
                             (or name "Eval")
                             mode

@@ -1,12 +1,8 @@
 # Plan mode
 
-Plan mode is a sticky planning workflow independent of the session's stored
-`ask`, `edits`, or `full-auto` permission mode. Enter it with `/plan`,
-`/plan PROMPT`, the cockpit, or `C-<tab>` in the composer. `Shift-TAB` in
-the composer continues to cycle only
-`ask` -> `edits` -> `full-auto` -> `ask`,
-including while Plan is active. The composer displays both dimensions as
-`[Plan · MODE]`. A session with an unfinished Goal cannot enter Plan; a
+Plan mode is a sticky planning workflow. Enter it with `/plan`,
+`/plan PROMPT`, the cockpit, or `C-<tab>` in the composer. The composer
+displays `[Plan]`. A session with an unfinished Goal cannot enter Plan; a
 completed Goal is historical and does not block it.
 
 `/plan PROMPT` enters Plan and sends `PROMPT` through the ordinary
@@ -33,8 +29,7 @@ Inspect the omitted inputs before relying on a build in the copy.
 
 Use the ordinary Bash and ApplyPatch tools to run experiments there and return
 a plan. Keep an ApplyPatch proposal to draft files or to session-owned `work://`
-files, not both. Ordinary permission and confinement settings still apply;
-Eval and the other Plan tool restrictions remain. The draft is **not a
+files, not both. The draft is **not a
 sandbox**: commands capable of naming outside paths or services can still have
 effects there. Opening and resuming show the draft's cwd. An unavailable or
 invalid draft does not resume as the original checkout.
@@ -86,28 +81,16 @@ The rules below describe sticky Plan on the checkout. The exception for Bash
 and ApplyPatch in a verified private copy is described under
 [Private Plan experiments](#private-plan-experiments).
 
-Reading commands are allowed in Plan, not just native Read/Glob/Grep. Bash
-uses the shared read-only classification for file reading, searching, listing,
-comparison, path inspection and supported Git inspection. Pipes and `&&`,
-`||`, `;` compositions are allowed when every component is read-only. For
-example, `git status --short && git diff --stat` needs neither a broad Bash
-allow rule nor `.git` write authority. Read-only execution is hardened against
-shell startup and Git helpers; unsafe helper-dependent worktree inspection
-refuses rather than silently executing helpers. Explicit denials and ordinary
-resource permissions still apply. Unknown commands, output-file options,
-mutating compounds and unsupported shell constructs remain blocked.
-This rule is shared by standalone/sticky Plan and retained agents in a planning
-session. See [Bash specifics](permissions.md#bash-specifics).
+Bash runs directly in the Plan draft. The draft is a working copy, not a
+confinement boundary. See [Tool execution and access](permissions.md).
 
 Plan requests expose `ApplyPatch` for session-only `work://` descendants,
 including retained agents, so durable plans and notes can be updated through
 the ordinary `ApplyPatch` path. Before materialization, the pipeline denies any
 proposal with an ordinary, shared, memory, or bare endpoint tree-wide; this includes
 mixed local/ordinary and ordinary-only proposals, and neither local nor
-ordinary targets are touched. Permission modes and explicit allow rules cannot
-widen this workflow boundary. Other edit tools and `Eval` remain unavailable:
-arbitrary Emacs Lisp cannot be classified reliably as read-only, including in
-a child process. Resource-address completion remains side-effect free. See
+ordinary targets are touched by that patch. This is target selection, not
+confinement. Resource-address completion remains side-effect free. See
 [`address-to-resource.md`](address-to-resource.md#execution-target-and-plan-mode).
 
 Plan can delegate. `Agent` and the other agent tools stay available, so the
@@ -213,13 +196,11 @@ The approval interaction has these axes:
   request.
 - Execution: Direct, Goal, or Buddy (Implement myself with notes).
 - Budget: a positive Goal token limit, or Unlimited.
-- Mode: Ask, Edits, or Full-auto.
 - Model: the proposal-local implementation backend/model and reasoning effort.
 - Skills: canonical user-invocable skills attached to implementation.
 - Instructions: free-form multiline implementation-only guidance.
 
-Keys are `l` for Location, `c` for Context, `e` for Execution, `m` or `TAB`
-for Mode, `M` for the proposal-local Implementation model selector, `s` to
+Keys are `l` for Location, `c` for Context, `e` for Execution, `M` for the proposal-local Implementation model selector, `s` to
 toggle skills, `i` to edit implementation instructions, and—when Goal is
 selected—`b` for Budget. The ordinary `/model` cockpit remains session-level.
 The instructions editor saves with `C-c C-c` and cancels with `C-c C-k`.
@@ -288,7 +269,7 @@ proposals, and on acceptance sets only the new Goal's budget, not the
 persisted selection. Later preset changes do not replace that selection.
 `M` changes only that implementation snapshot; choosing a model that cannot
 support the selected effort resets effort to its default. Cancellation, Plan exit, and
-acceptance all leave the ordinary session model, effort, and permission mode
+acceptance all leave the ordinary session model and effort
 unchanged. Every implementation target and retry uses the accepted snapshot
 within its implementation scope.
 
@@ -304,12 +285,11 @@ Open `M-x niwa-notes-list` to take, send, edit or delete each one; taking invite
 [Buddy's watch](buddy.md#workspace-dial-and-taken-notes) while you implement it.
 This choice uses the same Location, Context, model, skill and retry machinery as
 Direct. It also exits sticky Plan, although NoteWrite creation is allowed there,
-so the accepted handoff does not retain the planning proposal guidance. The
-session's stored permission mode remains unchanged.
+so the accepted handoff does not retain the planning proposal guidance.
 
 ### Implementation-scoped policy
 
-The accepted Model, effort, and Mode form one strict implementation policy.
+The accepted model and effort form one strict implementation policy.
 Direct and Buddy capture it on their one request; retries reuse the same
 accepted selection rather than resolving new defaults. Goal stores it on the
 durable Goal and uses it for every active ordinary root Goal turn, including
@@ -323,12 +303,7 @@ Worktree fork copies the planning session's ordinary defaults and preset; the
 accepted selection is not installed as that baseline. Summary, control, and unrelated child
 requests do not inherit an ambient Goal implementation policy.
 
-Children started from an implementation turn inherit its permission-mode
-override for that child turn, including nested delegation, but retain their
-own model workload resolution. The override changes mode-based decisions only:
-current hard denies, shared permission rules, grants, and workflow ceilings
-remain effective. Views, permission logs, and reminders report effective
-request settings without changing stored defaults. There is no session-policy
+Children still resolve their own model workloads. There is no session-policy
 snapshot/restore cycle; user changes to the baseline remain intact.
 
 The exact backend/model and effort must resolve at dispatch. An unavailable

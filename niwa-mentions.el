@@ -56,14 +56,6 @@
 (autoload 'niwa-note-mentions-handle "niwa-note-mentions")
 (autoload 'niwa-note-mentions-resolve "niwa-note-mentions")
 
-;; `niwa-permissions'
-(declare-function niwa-check-permission
-                  "niwa-permissions" (tool-name &rest args))
-(declare-function niwa-permission--invocation-context
-                  "niwa-permissions" (&rest args))
-(autoload 'niwa-check-permission "niwa-permissions")
-(autoload 'niwa-permission--invocation-context "niwa-permissions")
-
 ;; `niwa-notes'
 (declare-function niwa-notes-open "niwa-notes" (workspace))
 
@@ -553,30 +545,6 @@ media encoding.  Staged bytes expire with REQUEST.  No chat buffer's
       ;; Ollama's `:images' setter replaces the list cell, not PROMPT.
       (car prompts))))
 
-(defun niwa-mentions--allowed-roots (info)
-  "Return allowed roots for INFO."
-  (let ((chat-buffer (plist-get info :chat-buffer))
-        (workspace-root (plist-get info :workspace-root)))
-    (or (and chat-buffer
-             (buffer-live-p chat-buffer)
-             (fboundp 'niwa--all-allowed-roots)
-             (ignore-errors
-               (niwa--all-allowed-roots chat-buffer)))
-        (and workspace-root (list workspace-root)))))
-
-(defun niwa-mentions-read-permission-context (info path)
-  "Return the normalized Read permission context for mention INFO at PATH."
-  (let* ((session (plist-get info :session))
-         (chat-buffer (or (plist-get info :chat-buffer) (current-buffer))))
-    (with-current-buffer chat-buffer
-      (niwa-permission--invocation-context
-       :tool-name "Read" :session session
-       :workspace (and session (niwa-session-workspace session))
-       :request niwa--current-request
-       :buffer chat-buffer :path path
-       :workspace-root (plist-get info :workspace-root)
-       :allowed-roots (niwa-mentions--allowed-roots info)))))
-
 (defun niwa--handle-file-mention (info)
   "Handler for @file:path mentions.
 See `niwa-mention-handlers' for the INFO plist shape.
@@ -619,8 +587,6 @@ optional strings from the `#L<start>[-<end>]' suffix."
                          (expand-file-name save-path))))
               (when (string-prefix-p root expanded)
                 (substring expanded (length root))))))
-         (permission-context
-          (niwa-mentions-read-permission-context info expanded))
          (display-path (concat path range-label))
          (dedup-key (cons 'file (cons expanded range-label)))
          (deny-placeholder
@@ -650,11 +616,6 @@ to the user."
      ;; nothing to authorize for a token that names no lines.
      (range-invalid
       (funcall deny-placeholder "invalid line range"))
-     ((not (eq 'allow
-               (niwa-check-permission
-                "Read"
-                :normalized-context permission-context)))
-      (funcall deny-placeholder "permission denied"))
      ((if artifact-logical
           (not
            (and (niwa-session-publication-logical-path-p

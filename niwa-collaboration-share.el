@@ -71,9 +71,7 @@ and walks away with write authority."
      (pcase which
        ('owner
         (propertize
-         (concat "OWNER link — full control, and additionally the two\n"
-                 "authorities that otherwise need you at the keyboard:\n"
-                 "changing permission mode and creating a session.\n")
+         "OWNER link — full control, and creating sessions.\n"
          'face 'error))
        ('full
         (propertize

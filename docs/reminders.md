@@ -170,7 +170,7 @@ sample boundaries; see [Agents](agents.md) for their sample accounting.
 
 ## Implemented reminders
 
-### Session state and mode guidance (evaluated from current state)
+### Session workflow guidance (evaluated from current state)
 
 - **Plan-mode workflow:** the first delivered `plan-mode` reminder
   describes read-only project inspection, unavailable Eval, session-only
@@ -181,12 +181,6 @@ sample boundaries; see [Agents](agents.md) for their sample accounting.
   use a one-line reference with exact tags and a recovery pointer to
   [Proposal guidance](plan-mode.md#proposal-guidance). A new sticky Plan episode
   rearms the template; feedback does not.
-- **Mode constraints:** one advisory on initial delivery and each effective
-  permission-mode or reviewer wording change, including request overrides and
-  returning to Ask. Unchanged advisories never repeat. Full Access, default
-  protected paths, unconstrained live Eval, remaining hard denies/Plan/integrity
-  checks, and deliberate destructive calls are disclosed together. There are no separate
-  full-auto entry/exit reminders.
 - **Fork provenance:** the sparse (interval 20) `fork-provenance`
   reminder regenerates a fork's provenance from durable session slots
   via `niwa-session-fork-provenance-body`: source session and, for

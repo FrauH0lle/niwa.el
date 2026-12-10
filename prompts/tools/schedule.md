@@ -32,7 +32,7 @@ schedules.
 - The woken turn finishes without notifying the user; call `Notify` in it when
   the user should hear the result.
 - A wake-up waits for a running turn and for the user's draft or pending
-  decisions, and runs with the session's current permissions.
+  decisions.
 - `list` shows pending and expired wake-ups; `cancel` removes one by `id`.
   `change` takes a pending wake-up's `id` and only the fields to change; a new
   `when` is timed from now. At most 50 may be pending.
@@ -46,12 +46,10 @@ schedules.
 - `create` with `target: "workspace"` needs `name`, `when` and `note`, the
   first message of every run; write it for a fresh session that knows nothing
   of this conversation. Optional: `preset` (default `niwa-implement`),
-  `model`, `effort` and `permission_mode` (default this session's), and
+  `model` and `effort` (default this session's), and
   `expires` (no default; `never` on `change` removes it).
-- The user approves every creation and `change` on a card, even in Full
-  Access; the result arrives after they answer. A declined card stores
-  nothing. `change` takes the `id` and only the fields to change.
+- `change` takes the `id` and only the fields to change.
 - Each run is a new session named after the schedule and run time. A run due
   while the previous one is still working is skipped. Runs finish quietly;
   the prompt should say when to call `Notify`.
-- `cancel` deletes a workspace schedule by its `id` without a card.
+- `cancel` deletes a workspace schedule by its `id`.

@@ -12,13 +12,6 @@
 (eval-when-compile
   (require 'cl-lib))
 
-;; `niwa-agents'
-(declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
-(declare-function niwa-agent-invocation-sandbox-summary-cell
-                  "niwa-agents" (cl-x) t)
-(autoload 'niwa-agent-invocation-p "niwa-agents")
-(autoload 'niwa-agent-invocation-sandbox-summary-cell "niwa-agents")
-
 ;; `niwa-execution-target'
 (autoload 'niwa-execution-target-native-path "niwa-execution-target")
 (autoload 'niwa-execution-target-prefix "niwa-execution-target")
@@ -41,49 +34,27 @@
   (make-hash-table :test #'equal :weakness 'key)
   "Weak set of native resource report paths claimed by live runs.")
 
-(defvar niwa-execution-telemetry--fallback-sessions
-  (make-hash-table :test #'eq :weakness 'key)
-  "Weak set of sessions that already reported direct sandbox fallback.")
-
-(defvar niwa-execution-telemetry-summary-cell nil
-  "Dynamically bound cell collecting child confinement for one tool call.")
-
 (cl-defstruct (niwa-execution-telemetry--context
                (:constructor niwa-execution-telemetry--context-create))
   "Private telemetry state for one execution."
-  agent-summary-cell
   execution-id
   owner
-  pipeline-summary-cell
   resource-report-path
-  sandbox-summary-cell
   session
   span
   tool-use-id)
 
 (cl-defun niwa-execution-telemetry-context-create
-    (&key session execution-id tool-use-id owner invocation
-          pipeline-summary-cell span-event span-properties)
+    (&key session execution-id tool-use-id owner span-event span-properties)
   "Create an opaque telemetry context for one execution."
   (niwa-execution-telemetry--context-create
-   :agent-summary-cell
-   (and invocation
-        (niwa-agent-invocation-p invocation)
-        (niwa-agent-invocation-sandbox-summary-cell invocation))
    :execution-id execution-id
    :owner owner
-   :pipeline-summary-cell pipeline-summary-cell
-   :sandbox-summary-cell (list nil)
    :session session
    :span (and span-event session
               (apply #'niwa-telemetry-start
                      session span-event span-properties))
    :tool-use-id tool-use-id))
-
-(defun niwa-execution-telemetry-context-summary (context)
-  "Return a copy of CONTEXT's sandbox summary."
-  (copy-tree
-   (car (niwa-execution-telemetry--context-sandbox-summary-cell context))))
 
 (defun niwa-execution-telemetry-context-properties (context)
   "Return profiler properties currently available from CONTEXT."
@@ -106,94 +77,6 @@
   "Finish CONTEXT's optional telemetry span with PROPERTIES."
   (when-let* ((span (niwa-execution-telemetry--context-span context)))
     (apply #'niwa-telemetry-finish span properties)))
-
-(defun niwa-execution-telemetry-safe-facts (facts)
-  "Return the non-sensitive confinement subset of sandbox FACTS."
-  (list :sandbox (plist-get facts :sandbox)
-        :filesystem (plist-get facts :filesystem)
-        :network (plist-get facts :network)
-        :proc (plist-get facts :proc)
-        :protected-path-count (plist-get facts :protected-paths)
-        :additional-read-count (plist-get facts :additional-filesystem-read)
-        :additional-write-count (plist-get facts :additional-filesystem-write)))
-
-(defun niwa-execution-telemetry--merge-sandbox-summary
-    (summary facts started-p refused-p)
-  "Merge one logical child attempt into SUMMARY.
-FACTS contains non-sensitive confinement facts.  STARTED-P records whether the
-requested command started, and REFUSED-P records a policy refusal."
-  (let* ((attempts (1+ (or (plist-get summary :attempt-count) 0)))
-         (started (+ (or (plist-get summary :started-count) 0)
-                     (if started-p 1 0)))
-         (refused (+ (or (plist-get summary :refused-count) 0)
-                     (if refused-p 1 0)))
-         (sandbox (plist-get facts :sandbox))
-         (filesystem (plist-get facts :filesystem))
-         (network (plist-get facts :network))
-         (proc (plist-get facts :proc))
-         (current-sandbox (plist-get summary :sandbox))
-         (current-filesystem (plist-get summary :filesystem))
-         (current-network (plist-get summary :network)))
-    (list
-     :attempt-count attempts
-     :started-count started
-     :refused-count refused
-     :sandbox
-     (cond
-      ((eq current-sandbox 'refused) current-sandbox)
-      ((eq sandbox 'refused) sandbox)
-      ((and current-sandbox (not (eq current-sandbox 'bubblewrap)))
-       current-sandbox)
-      (sandbox sandbox)
-      (t current-sandbox))
-     :filesystem
-     (cond
-      ((or (eq current-filesystem 'unrestricted)
-           (eq filesystem 'unrestricted))
-       'unrestricted)
-      ((or (eq current-filesystem 'unavailable)
-           (eq filesystem 'unavailable))
-       'unavailable)
-      (filesystem filesystem)
-      (t current-filesystem))
-     :network
-     (cond
-      ((or (eq current-network 'unrestricted)
-           (eq network 'unrestricted))
-       'unrestricted)
-      ((or (eq current-network 'unavailable)
-           (eq network 'unavailable))
-       'unavailable)
-      (network network)
-      (t current-network))
-     :proc (if (or (eq (plist-get summary :proc) 'host)
-                   (eq proc 'host))
-               'host
-             (or proc (plist-get summary :proc)))
-     :additional-read-count
-     (+ (or (plist-get summary :additional-read-count) 0)
-        (or (plist-get facts :additional-filesystem-read) 0))
-     :additional-write-count
-     (+ (or (plist-get summary :additional-write-count) 0)
-        (or (plist-get facts :additional-filesystem-write) 0)))))
-
-(defun niwa-execution-telemetry-record-sandbox-attempt
-    (context facts started-p refused-p)
-  "Record one logical child attempt from FACTS in CONTEXT."
-  (let (seen)
-    (dolist (cell
-             (list
-              (niwa-execution-telemetry--context-sandbox-summary-cell
-               context)
-              (niwa-execution-telemetry--context-pipeline-summary-cell
-               context)
-              (niwa-execution-telemetry--context-agent-summary-cell
-               context)))
-      (when (and (consp cell) (not (memq cell seen)))
-        (push cell seen)
-        (setcar cell
-                (niwa-execution-telemetry--merge-sandbox-summary
-                 (car cell) facts started-p refused-p))))))
 
 (defun niwa-execution-telemetry-sandbox-summary-class (summary)
   "Return SUMMARY's disclosure class, or nil for the default boundary.
@@ -308,30 +191,6 @@ untargeted command full once made cleanups count as complete suites."
        (niwa-execution-telemetry--context-resource-report-path context)
        report)
       (append (list time-program "-v" "-o" report "--") command))))
-
-(defun niwa-execution-telemetry-mark-direct-fallback (session facts)
-  "Mark and warn for SESSION's first direct fallback in FACTS.
-
-FACTS are always marked, because an unconfined run is a fact about the
-run whether or not a session owns it.  Only the warning is session-scoped:
-a nil SESSION is not a session that can be warned about.  Helpers that must
-run beside Emacs rather than on the target unbind the session on purpose --
-`niwa-generate-diff' is one -- and warning for those announces a
-fallback for \"this session\" when no session is in hand, filed under a
-hash key that is not a session either, so the one warning the session is
-promised arrives twice.  The owning session still warns on its own first
-unconfined child."
-  (if (and session
-           (gethash session niwa-execution-telemetry--fallback-sessions))
-      facts
-    (when session
-      (puthash session t niwa-execution-telemetry--fallback-sessions)
-      (niwa-diagnostic-warning
-       (niwa-diagnostic-scope session)
-       'niwa
-       "Sandbox unavailable; this session is falling back to direct execution"
-       :warning))
-    (plist-put (copy-sequence facts) :first-direct-fallback t)))
 
 (defun niwa-execution-telemetry-record
     (context event props &optional audit)

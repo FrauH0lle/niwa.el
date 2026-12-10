@@ -338,7 +338,6 @@ With SETTLE, the canceller lets the real terminal settlement run as well."
                     (agent nil)
                     (own nil)
                     (messages nil))
-         (setf (niwa-session-sandbox-mode owner) 'off)
          (test-niwa-execution--start-managed
           owner (niwa-session-working-directory owner) '("sleep" "30"))
          (should (niwa-execution-session-live-p owner))
@@ -797,7 +796,6 @@ With SETTLE, the canceller lets the real terminal settlement run as well."
                   (niwa-session-transfer-prompt-timeout 2)
                   (now (float-time))
                   (records nil))
-       (setf (niwa-session-sandbox-mode owner) 'off)
        (niwa-session-control-transfer-register-root-buffer owner buffer)
        (unwind-protect
            (cl-letf (((symbol-function 'niwa-session-durability-target-time)
@@ -810,7 +808,7 @@ With SETTLE, the canceller lets the real terminal settlement run as well."
                   :owner-context owner :yield-time-ms 10
                   :command (if records '("sleep" "60")
                              (list "sh" "-c" "sleep 300 & echo $! > \"$1\"; wait" "sh" pid-file))
-                  :workdir root :writable-roots (list root)
+                  :workdir root
                   :artifact-directory (file-name-concat root "artifacts"))
                  (test-niwa-execution--wait (lambda () initial))
                  (let ((facts (plist-get initial :facts)))
@@ -919,7 +917,6 @@ With SETTLE, the canceller lets the real terminal settlement run as well."
               (root (niwa-session-working-directory owner))
               (pid-file (file-name-concat root "takeback-child.pid"))
               (initial (progn
-                         (setf (niwa-session-sandbox-mode owner) 'off)
                          (test-niwa-execution--start-managed
                           owner root (list "sh" "-c" "echo $$ > \"$1\"; exec sleep 30"
                                            "takeback" pid-file))))

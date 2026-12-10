@@ -27,7 +27,6 @@
 (require 'niwa-mention-bindings)
 (require 'niwa-overlay-ui)
 (require 'niwa-pending-inputs)
-(require 'niwa-permission-mode)
 (require 'niwa-prompt-submission)
 (require 'niwa-skills-input)
 (require 'niwa-skills-ui)
@@ -126,14 +125,6 @@
 (defvar niwa-view--pending-guest-attribution)
 (defvar niwa-view--pending-input-edit)
 (defvar niwa-view--turn-guest-attribution)
-
-;; `niwa-permission-mode'
-(defvar niwa-permission-mode)
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-absence-clear
-                  "niwa-permission-queue" (session))
-(autoload 'niwa-permission-absence-clear "niwa-permission-queue")
 
 ;; `niwa-plan-handoff'
 (declare-function niwa-plan-handoff-reserved-goal-id
@@ -406,59 +397,20 @@ draft starts where the prompt ends."
   :group 'niwa)
 
 
-(defun niwa-view--effective-permission-mode ()
-  "Return the permission mode to apply to the current view buffer."
-  (niwa-permission-mode-effective
-   niwa--session
-   (and (buffer-live-p niwa--data-buffer)
-        niwa--data-buffer)
-   (current-buffer)))
-
-(defun niwa-view--permission-mode-display (mode)
-  "Return (LABEL FACE) for permission MODE."
-  (list
-   (niwa-permission-mode-label mode)
-   (pcase mode
-     ('edits 'niwa-view-permission-mode-edits)
-     ('full-auto 'niwa-view-permission-mode-full-auto)
-     (_ 'niwa-view-permission-mode-ask))))
-
 (defun niwa-view--plan-mode-p ()
   "Return non-nil when the current view's session is in Plan mode."
   (and niwa--session
        (niwa-session-plan-mode niwa--session)))
 
-(defconst niwa-view--permission-mode-cycle
-  '(ask edits full-auto)
-  "Permission states cycled by `niwa-view-cycle-permission-mode'.")
-
-(defun niwa-view--next-permission-mode (&optional mode)
-  "Return the permission mode after MODE in the view cycle.
-Nil and unknown modes are treated as `ask'."
-  (let* ((current (if (memq mode niwa-view--permission-mode-cycle)
-                      mode
-                    'ask))
-         (tail (cdr (memq current niwa-view--permission-mode-cycle))))
-    (or (car tail)
-        (car niwa-view--permission-mode-cycle))))
-
-(defun niwa-view--composer-mode-badge (&optional mode)
-  "Return the composer's mode badge for the permanent rail.
-MODE defaults to the effective permission mode.  Editing and Plan retain
-their distinct labels."
-  (pcase-let* ((`(,label ,face)
-                (niwa-view--permission-mode-display
-                 (or mode (niwa-view--effective-permission-mode)))))
-    (cond
-     (niwa-view--pending-input-edit
-      (propertize
-       (format "[Editing %s]"
-               (plist-get niwa-view--pending-input-edit :label))
-       'font-lock-face 'niwa-view-input-prompt))
-     ((niwa-view--plan-mode-p)
-      (propertize (format "[Plan · %s]" label)
-                  'font-lock-face 'niwa-view-plan-mode))
-     (t (propertize (format "[%s]" label) 'font-lock-face face)))))
+(defun niwa-view--composer-mode-badge ()
+  "Return the draft editing or Plan badge for the composer rail."
+  (cond
+   (niwa-view--pending-input-edit
+    (propertize (format "[Editing %s]" (plist-get niwa-view--pending-input-edit :label))
+                'font-lock-face 'niwa-view-input-prompt))
+   ((niwa-view--plan-mode-p)
+    (propertize "[Plan]" 'font-lock-face 'niwa-view-plan-mode))
+   (t "")))
 
 (defvar-local niwa-view--input-hint nil
   "Cached hint line above the composer prompt, or nil.")
@@ -1173,8 +1125,6 @@ ALLOW-ARMED-FORK permits submission of an already armed session fork."
   "M-n" #'niwa-view-history-next
   "M-p" #'niwa-view-history-previous
   "M-r" #'niwa-view-history-search
-  "<backtab>" #'niwa-view-cycle-permission-mode
-  "S-TAB" #'niwa-view-cycle-permission-mode
   "<remap> <switch-to-buffer>" #'niwa-view-pair-switch-buffer)
 
 (defvar-keymap niwa-view--side-conversation-keymap
@@ -1480,28 +1430,8 @@ overriding read-only protections."
     (unless niwa-view--agent-transcript-p
       (niwa-view--render-request-progress))))
 
-(defun niwa-view-cycle-permission-mode ()
-  "Cycle the current session's permission mode from the view buffer."
-  (interactive)
-  (let* ((data-buf (and niwa--data-buffer
-                        (buffer-live-p niwa--data-buffer)
-                        niwa--data-buffer))
-         (session (or niwa--session
-                      (and data-buf
-                           (buffer-local-value 'niwa--session data-buf)))))
-    (unless (and data-buf session)
-      (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No niwa session for permission mode cycling"))
-    (let ((next
-           (niwa-view--next-permission-mode
-            (or (niwa-session-permission-mode session) 'ask))))
-      (with-current-buffer data-buf
-        (niwa-permission-mode-transition next))
-      (message "niwa: permission mode %s"
-               (car (niwa-view--permission-mode-display next)))
-      next)))
-
 (defun niwa-view-toggle-plan-mode ()
-  "Toggle Plan for the current session without changing permissions."
+  "Toggle Plan for the current session."
   (interactive)
   (let* ((data-buf (and niwa--data-buffer
                         (buffer-live-p niwa--data-buffer)
@@ -2033,20 +1963,7 @@ SELECTED-SKILLS explicitly names the skills to apply to literal INPUT."
         ;; below run asynchronously, and only this entry is still holding
         ;; the draft the user actually submitted.
         (submitted-draft (niwa-view--visible-draft)))
-    ;; A recorded message ends a wait for the user after a permission queue
-    ;; expired.  `after-insert' runs only once the prompt is durably recorded,
-    ;; before its request starts; a rejected submission keeps the wait.  A
-    ;; DISPATCH callback owns its own acceptance, as steering does.  Queued
-    ;; follow-ups cannot reach here while it holds.
-    (let* ((caller-after-insert after-insert)
-           (after-insert
-            (if dispatch
-                after-insert
-              (lambda ()
-                (niwa-permission-absence-clear session)
-                (when caller-after-insert
-                  (funcall caller-after-insert)))))
-           (plan
+    (let ((plan
             (unless inert-skills
               (with-current-buffer data-buffer
                 (niwa-skills-input-refresh-bound-input input session)
@@ -2443,10 +2360,7 @@ INPUT is the original composer text, including the slash command."
            (niwa-view--clear-submitted-input submitted-draft))
          (with-current-buffer data-buffer
            (niwa-goal-start
-           (niwa-prompt-submission-input submission) submission)
-          ;; The Goal's first turn is scheduled, not started, so the wait
-          ;; ends before it runs; a refused start keeps the wait.
-          (niwa-permission-absence-clear niwa--session)))))))
+            (niwa-prompt-submission-input submission) submission)))))))
 
 (defun niwa-view--join-hook-contexts (&rest contexts)
   "Return CONTEXTS joined as separate hook context blocks."

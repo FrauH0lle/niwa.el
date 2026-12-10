@@ -12,7 +12,6 @@
 (require 'niwa-pin)
 (require 'niwa-agents)
 (require 'niwa-execution)
-(require 'niwa-sandbox)
 (require 'niwa-reminders)
 (require 'niwa-system)
 (require 'niwa-view)
@@ -1269,8 +1268,7 @@ An error result is signalled, as a Read that failed before waiting does."
         (should (string-match-p "PDF page images" (cadr err))))))
   :doc "errors when PDF page extraction needs missing pdftoppm"
   (test-niwa-tool-fs-read--with-file ".pdf" "%PDF-1.4\n"
-    (let ((orig-executable-find (symbol-function 'executable-find))
-          (niwa-sandbox--probe-cache nil))
+    (let ((orig-executable-find (symbol-function 'executable-find)))
       (cl-letf (((symbol-function 'gptel--model-capable-p)
                  (lambda (cap &optional _model) (eq cap 'media)))
                 ((symbol-function 'gptel--model-mime-capable-p)

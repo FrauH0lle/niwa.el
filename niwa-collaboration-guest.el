@@ -102,8 +102,6 @@
                   "niwa-collaboration-owner" (room peer frame))
 (declare-function niwa-collaboration--handle-session-models
                   "niwa-collaboration-owner" (room peer))
-(declare-function niwa-collaboration--handle-set-mode
-                  "niwa-collaboration-owner" (room peer frame))
 (declare-function niwa-collaboration--handle-history-action
                   "niwa-collaboration-owner" (room peer frame))
 (autoload 'niwa-collaboration--handle-history-action "niwa-collaboration-owner")
@@ -115,8 +113,6 @@
                   "niwa-collaboration-owner" (room peer frame))
 (autoload 'niwa-collaboration--handle-fork "niwa-collaboration-owner")
 (autoload 'niwa-collaboration--handle-session-models
-  "niwa-collaboration-owner")
-(autoload 'niwa-collaboration--handle-set-mode
   "niwa-collaboration-owner")
 (autoload 'niwa-collaboration--owner "niwa-collaboration-owner")
 
@@ -151,9 +147,6 @@
 (autoload 'niwa-coordination-navigation "niwa-coordination")
 (declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
 (autoload 'niwa-coordination-navigation-kind "niwa-coordination")
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-redraw "niwa-permission-queue" (session))
 
 ;; `niwa-side-conversation'
 (declare-function niwa-side-conversation-mutation-warning-pending-p
@@ -621,21 +614,9 @@ shows the option among the rest rather than guessing by position."
               (niwa-collaboration--room-list))))
 
 (defun niwa-collaboration--presenting-rooms (overlay)
-  "Return the rooms that present OVERLAY: its own and the workspace chat's.
-A permission card is also mirrored into its workspace's chat room, whose
-owner-only audience decides who sees and answers it; a session already shared
-keeps its own room and audience."
-  (let ((own (niwa-collaboration--room-for-overlay overlay)))
-    (delq nil
-          (list own
-                (when-let* (((overlay-get overlay 'niwa-permission-prompt))
-                            (chat (niwa-collaboration--chat-room-for-session
-                                   (plist-get (overlay-get
-                                               overlay
-                                               'niwa-view-interaction-entry)
-                                              :session)))
-                            ((not (eq chat own))))
-                  chat)))))
+  "Return the rooms that present OVERLAY."
+  (when-let* ((room (niwa-collaboration--room-for-overlay overlay)))
+    (list room)))
 
 (defun niwa-collaboration--ui-request-frame (request-id overlay &optional room)
   "Return the ui-request frame for OVERLAY under REQUEST-ID.
@@ -773,41 +754,6 @@ must not collect a decision it may not see by reconnecting."
            room peer
            (niwa-collaboration--ui-request-frame request-id overlay room)))))))
 
-(defun niwa-collaboration-retire-permission-requests (session entries &optional decided)
-  "Retire SESSION's expired permission ENTRIES from guest surfaces.
-Remove registry entries before sending frames, without invoking any answer
-callback.  Each affected guest receives one nonterminal batch notice, unless
-DECIDED says the entries were answered elsewhere rather than expired."
-  ;; Expiring a local queue must not load the optional sharing subsystem.
-  (when (featurep 'niwa-collaboration)
-    (dolist (room (niwa-collaboration--room-list))
-      (when (or (eq session (plist-get room :session))
-                (eq room (niwa-collaboration--chat-room-for-session session)))
-        (let ((requests (plist-get room :ui-requests))
-              retired audience)
-          (maphash
-           (lambda (request-id overlay)
-             (when (memq (overlay-get overlay 'niwa-view-interaction-entry)
-                         entries)
-               (let ((peers (niwa-collaboration--audience-peers room overlay)))
-                 (push (cons request-id peers) retired)
-                 (dolist (peer peers)
-                   (cl-pushnew peer audience)))
-               (remhash request-id requests)))
-           requests)
-          (dolist (request retired)
-            (dolist (peer (cdr request))
-              (niwa-collaboration--transport-send
-               (plist-get room :transport) peer
-               (list :t "ui-request-end" :reqId (car request)))))
-          (dolist (peer (unless decided audience))
-            (niwa-collaboration--transport-send
-             (plist-get room :transport) peer
-             (list :t "notice" :message
-                   (format "%d permission %s expired; nothing was approved."
-                           (length entries)
-                           (if (= 1 (length entries)) "request" "requests"))))))))))
-
 (defun niwa-collaboration--questionnaire-answers (answers)
   "Normalize ANSWERS atomically within the shared guest input budget.
 Each answer is text or a list of selected texts.  Return nil for invalid
@@ -833,14 +779,6 @@ input; the questionnaire handler validates the shape for each question."
                          answers)))
             (when (<= bytes niwa-collaboration--max-prompt-bytes)
               normalized)))))))
-
-(defun niwa-collaboration--parent-warning-owed-p (overlay outcome)
-  "Return non-nil when OUTCOME would approve OVERLAY's mutation unwarned.
-The parent became active after the card was shown, so its warning is still owed."
-  (and (eq outcome 'allow-once)
-       (let ((entry (overlay-get overlay 'niwa-view-interaction-entry)))
-         (and (plist-get entry :mutation-p)
-              (niwa-side-conversation-mutation-warning-pending-p entry)))))
 
 (defun niwa-collaboration--handle-ui-response (room peer frame)
   "Settle the ui-request answered by writable guest PEER through FRAME.
@@ -909,15 +847,6 @@ answer can execute the same path the host key binding would."
                       handler))))))
           (cond
            ((null outcome))
-           ((niwa-collaboration--parent-warning-owed-p overlay outcome)
-            ;; Like the native key: show the warning, settle nothing.
-            (niwa-permission-queue-redraw
-             (plist-get (overlay-get overlay 'niwa-view-interaction-entry)
-                        :session))
-            (niwa-collaboration--transport-send
-             (plist-get room :transport) peer
-             (list :t "notice" :message
-                   "Parent activity changed; inspect the updated request before approving.")))
            (t
             (message "niwa: interaction answered by guest %s"
                      (plist-get guest :name))
@@ -1568,8 +1497,6 @@ returns; for the room's own types the value is unspecified."
     ("retract" (niwa-collaboration--handle-retract room peer frame))
     ("ui-response"
      (niwa-collaboration--handle-ui-response room peer frame))
-    ("set-mode"
-     (niwa-collaboration--handle-set-mode room peer frame))
     ("fork" (niwa-collaboration--handle-fork room peer frame))
     ((or "rewind" "retry-turn")
      (niwa-collaboration--handle-history-action room peer frame))

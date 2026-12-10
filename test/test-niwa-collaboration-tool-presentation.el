@@ -312,20 +312,7 @@
            (child (aref (plist-get (plist-get nested :presentation) :children) 0)))
       (should (string-match-p "Sandbox:.*sandbox disabled"
                               (plist-get child :header)))
-      (should (equal "script value" (plist-get nested :result)))))
-  :doc "default strict sandbox needs no additional guest disclosure"
-  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
-    (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
-                          :renderer #'niwa-tool-exec--render-bash))
-    (let ((presentation
-           (niwa-collaboration-tool-presentation
-            '(:name "Bash" :args (:command "true") :result ""
-              :render-data (:state completed :status success :outcome success
-                            :sandbox-summary
-                            (:attempt-count 1 :started-count 1 :sandbox bubblewrap
-                             :filesystem workspace-write :network isolated))))))
-      (should-not (string-match-p "Sandbox:" (plist-get presentation :header))))))
+      (should (equal "script value" (plist-get nested :result))))))
 
 (niwa-deftest niwa-collaboration--tool-segment-records-pending-terminal
   (:doc "completion before original row insertion uses durable pending terminal facts")
@@ -461,8 +448,6 @@
          (parsed '(:name "Bash" :result "yielded"
                    :args (:command "sleep 10")
                    :render-data (:execution-id "exec-1" :state running
-                                 :permission-approvals
-                                 ((:source reviewer :outcome allow-once :reason "Retained approval"))
                                  :status success :execution-output "stale output")))
          (original (copy-tree parsed)))
     (cl-letf (((symbol-function 'niwa-execution-list-user)
@@ -476,8 +461,6 @@
         (should (= 1 (cl-count :status (plist-get live :render-data))))
         (let ((record (niwa-collaboration--tool-record live "tool")))
           (should (equal "running" (plist-get record :status)))
-          (should (equal "Retained approval"
-                         (plist-get (plist-get record :presentation) :approval)))
           (should (equal "fresh poll output" (plist-get record :result)))
           (should (equal "$ sleep 10\n\nfresh poll output\n\nDetails: running · exec-1"
                          (plist-get (plist-get record :presentation) :body))))

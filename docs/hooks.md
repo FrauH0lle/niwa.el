@@ -31,8 +31,7 @@ Supported events and their control effects:
 | `SessionStart` | root context epoch begins | source (`startup`, `resume`, `clear`, `compact`, `rewind`, `restore`, `fork`) | add context only |
 | `UserPromptSubmit` | before a root or retained-agent task input is sent | none | block, add context, rewrite prompt |
 | `UserPromptExpansion` | before a user `$skill` expansion reaches the model | none | block, add context, rewrite prompt |
-| `PreToolUse` | after validation, before permission | tool name | deny, ask, stop the turn, add context, rewrite args |
-| `PermissionRequest` | once before any permission card enters the shared queue | tool name | allow, deny, ask |
+| `PreToolUse` | after validation, before execution | tool name | deny, stop the turn, add context, rewrite args |
 | `PermissionDenied` | once after a final tool denial | tool name | add feedback/context only |
 | `PostToolUse` | after handler and result shaping | tool name | stop the turn, add context, replace result, mark feedback |
 | `PostToolUseFailure` | after a handler reports or signals failure | tool name | stop the turn, add context, replace result |
@@ -102,8 +101,7 @@ trusted project `.agents/hooks.el`, trusted project `.agents/hooks.json`,
 trusted project `.niwa/hooks.el`, trusted project
 `.niwa/hooks.json`, session, request, and agent invocation. Command-skill
 hooks are folded into the owned request or agent invocation. Deny decisions
-remain restrictive across all layers;
-allow decisions do not override existing explicit permission denies.
+remain restrictive across all layers.
 
 Within a file layer, `.el` runs before `.json` when both exist.  Ordering only
 matters for hooks that rewrite tool input or results, so this order is kept
@@ -364,7 +362,7 @@ The tool pipeline shape is:
 validate
 -> PreToolUse hooks
 -> normalize paths and prepare addressed resources
--> permission / PermissionRequest hooks
+-> native state and draft checks
 -> capture mutation coverage and optional snapshot
 -> handler and render transform
 -> PostToolUse / PostToolUseFailure hooks
@@ -372,13 +370,10 @@ validate
    Goal warnings, and render/media attachment
 ```
 
-Running `PreToolUse` after validation means hooks see normalized args and
-do not need to duplicate schema checks.  Running it before permission lets
-project policy deny early and lets `PermissionRequest` hooks participate
-in every permission-card path.  Generic, Bash, Eval, and sandbox-authority
-requests all fire it once before shared queue admission.  Hook allow or deny
-settles the pending request without creating a card; displaying or
-re-evaluating an admitted card does not rerun the hook.
+`PreToolUse` sees validated arguments and may block the call, add advice,
+or rewrite arguments. Rewritten arguments are validated again. Bash command
+review is opt-in: configure a `PreToolUse` hook for Bash. A hook cannot grant
+authority or send a call to a permission queue.
 
 `PostToolUse` runs after the handler and render transform, before provider
 projection, and receives `:raw-result`, `:tool-response`, and `:result`.
@@ -565,9 +560,8 @@ commands run on the target and must not run unless the workspace hook config
 is trusted. By default:
 
 - user defcustom and user `.agents/hooks.*` / `.niwa/hooks.*` files are trusted.
-- project `.agents/hooks.*`, `.niwa/hooks.*`, and `SKILL.md` hook and
-  `allowed-tools` declarations are ignored until the user trusts them for that
-  workspace.
+- project `.agents/hooks.*`, `.niwa/hooks.*`, and `SKILL.md` hook declarations
+  are ignored until the user trusts them for that workspace.
 - trust state lives under user state. Each record holds a workspace id, a
   project hook file's path and hash, and the hash of each project script
   that file's commands name. A script hash counts only for the record that
@@ -630,24 +624,15 @@ is trusted. By default:
   hook files and skill manifests only, so removed sources are no longer
   trusted.
 
-Permission decisions are audit-surfaced by outcome.  `deny` and forced
-`ask` decisions are visible on the affected tool attempt because they
-change control flow.  `allow` decisions remain in hook logs unless they
-suppress a permission prompt that would otherwise have been shown.
+Hook denials are shown on the affected tool attempt.
 
 Project Lisp configuration is read as data with reader evaluation disabled;
 loading it does not evaluate arbitrary forms. A trusted `:function` declaration
 can invoke an existing Elisp function, which then runs with full in-process
 authority. Trust the handler implementation as well as its configuration.
 
-Hooks may tighten policy.  They should not silently weaken explicit
-permission denies.  A `PreToolUse` or `PermissionRequest` allow can skip a
-prompt only when the normal permission resolver would not return an
-explicit deny.  An `ask` still emits `PermissionRequest` once before a
-`PreToolUse` allow suppresses queue admission.  Every final policy, user,
-`PermissionRequest`, or
-`PreToolUse` denial emits one `PermissionDenied` payload carrying the
-original `:permission-provenance`.
+`PermissionDenied` observes refusals from `PreToolUse` and native state-path
+checks. It may add feedback but cannot unblock the call.
 
 ## Emacs API
 
@@ -662,7 +647,6 @@ Control/argument hooks:
 - `niwa-user-prompt-submit-functions`
 - `niwa-user-prompt-expansion-functions`
 - `niwa-pre-tool-use-functions`
-- `niwa-permission-request-functions`
 - `niwa-permission-denied-functions`
 - `niwa-post-tool-use-functions`
 - `niwa-pre-compact-functions`
@@ -724,17 +708,14 @@ captured when the hook was dispatched, restores that state on completion,
 and cannot overwrite or restore across a newer request or agent status.
 Events with no matching handlers do not create progress activity.  Blocking
 decisions are always surfaced with the event name and hook-provided reason.
-For tool calls blocked by `PreToolUse` or `PermissionRequest`, the compact
-tool line includes a second line such as `blocked by PreToolUse: reason`.
+For tool calls blocked by `PreToolUse`, the compact tool line includes a
+second line such as `blocked by PreToolUse: reason`.
 
 Useful commands:
 
 - `niwa-hooks-list`: show effective hooks for the current session.
-- `niwa-hooks-trust-project`: trust the current project's hook files and
-  skill manifests, and the allow authority of its `.niwa/permissions.eld`.
-  Interactively it first lists every file to be trusted, grouped as
-  permissions, hooks and their scripts, and skills and their scripts, and
-  records nothing if the user declines.
+- `niwa-hooks-trust-project`: trust the current project's hook files, skill
+  manifests, and their scripts. It lists every file before recording trust.
 - `niwa-hooks-run-dry`: show which native and declarative hooks would
   run for an event/matcher target without executing Elisp or shell
   handlers.

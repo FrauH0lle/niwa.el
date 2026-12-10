@@ -876,7 +876,7 @@ blocked transition."
 
 (cl-defun niwa-agent-runtime-prepare-task
     (agent description prompt path callback
-           &key skill-permission-rules cancelled-p)
+           &key cancelled-p)
   "Prepare one new AGENT task asynchronously and call CALLBACK.
 PATH is the reserved canonical child path.  CALLBACK receives an outcome
 plist carrying either `:turn' and `:start-hook-audits' or `:error'."
@@ -893,9 +893,6 @@ plist carrying either `:turn' and `:start-hook-audits' or `:error'."
           (and session (niwa-current-turn session))
           (niwa-agent-invocation-plan-read-only invocation)
           (niwa-plan-read-only-p session))
-    (when skill-permission-rules
-      (setf (niwa-agent-invocation-skill-permission-rules invocation)
-            skill-permission-rules))
     (cl-labels
         ((cancelled () (and cancelled-p (funcall cancelled-p)))
          (finish (outcome)
@@ -1012,7 +1009,7 @@ Return a marker at the start of the turn's Agent Task heading."
 
 (cl-defun niwa-agent-runtime-dispatch
     (agent description prompt
-           &key context-snapshot model-policy skill-permission-rules
+           &key context-snapshot model-policy
            prepared-turn start-hook-audits
            on-invocation path frozen-configuration
            retained-id retained-buffer retained-transcript
@@ -1094,9 +1091,6 @@ conversation's optional execution directory, never a resource grant."
      :agent-type agent-type
      :retained (and retained-p t)
      :parent-turn (niwa-agent-invocation-parent-turn invocation))
-    (when skill-permission-rules
-      (setf (niwa-agent-invocation-skill-permission-rules invocation)
-            skill-permission-rules))
     (let* ((niwa--conversation-working-directory working-directory)
            (configuration
             (or frozen-configuration

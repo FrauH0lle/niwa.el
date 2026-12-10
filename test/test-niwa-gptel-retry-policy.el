@@ -42,7 +42,7 @@ Bind request, backend, fsm, state and info for assertions."
   `(let ((niwa-user-dir
           (file-name-as-directory (make-temp-file "niwa-retry-view-user-" t)))
          (niwa-plugin-extra-roots nil)
-         (niwa-permission-mode 'ask))
+         )
      (unwind-protect
          (test-niwa-retry-policy--with-live
            (let ((data-buf (current-buffer))

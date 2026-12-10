@@ -23,7 +23,7 @@
                                  :key "fixture" :models '(media-text-only)))
              (baseline (niwa-model-resolve-provider baseline-label))
              (policy '(:model-provider "Claude Code:sonnet"
-                       :reasoning-effort high :permission-mode edits))
+                       :reasoning-effort high))
              (file (file-name-concat root "accepted.png"))
              (data "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=")
              (prompt (if (eq route 'mention) (format "Describe @file:{%s}" file)
@@ -36,7 +36,7 @@
           (let ((coding-system-for-write 'no-conversion))
             (write-region (point-min) (point-max) file nil 'silent)))
         (niwa-model-set-session-provider session baseline buffer)
-        (niwa-permission-mode-set-raw 'ask)
+
         (setq-local gptel-system-prompt "Captured media fixture" gptel-tools nil)
         (when (eq route 'context)
           (setq-local gptel-use-context t
@@ -74,8 +74,6 @@
         (should (eq (plist-get baseline :model) gptel-model))
         (should-not (niwa-session-reasoning-effort session))
         (should-not gptel-reasoning-effort)
-        (should (eq 'ask (niwa-session-permission-mode session)))
-        (should (eq 'ask niwa-permission-mode))
         (should-not niwa--current-request)
         (should-not niwa--pending-implementation-policy)))))
 
@@ -152,7 +150,7 @@
            (baseline-label "API steering fixture:api-steering-text")
            (baseline (niwa-model-resolve-provider baseline-label))
            (policy '(:model-provider "API steering fixture:api-steering-vision"
-                     :reasoning-effort nil :permission-mode edits))
+                     :reasoning-effort nil))
            (effective (niwa-implementation-policy-model policy))
            (file (file-name-concat root "api-steering.png"))
            (data "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS1sAAAAASUVORK5CYII=")
@@ -165,7 +163,7 @@
         (let ((coding-system-for-write 'no-conversion))
           (write-region (point-min) (point-max) file nil 'silent)))
       (niwa-model-set-session-provider session baseline buffer)
-      (niwa-permission-mode-set-raw 'ask)
+
       (should-not (gptel--model-mime-capable-p "image/png" gptel-model))
       (should (gptel--model-mime-capable-p "image/png" (plist-get effective :model)))
       (setq-local niwa--pending-implementation-policy policy)
@@ -209,8 +207,7 @@
         (should (eq (plist-get baseline :model) gptel-model))
         (should-not (niwa-session-reasoning-effort session))
         (should-not gptel-reasoning-effort)
-        (should (eq 'ask (niwa-session-permission-mode session)))
-        (should (eq 'ask niwa-permission-mode))))))
+        ))))
 
 (provide 'test-niwa-implementation-native-media)
 ;;; test-niwa-implementation-native-media.el ends here

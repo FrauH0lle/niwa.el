@@ -368,7 +368,7 @@
            (docs (file-name-concat root "docs"))
            (blocked (file-name-concat root "private-scratch-parent"))
            (workspace (niwa-workspace--create :root root))
-           (session (niwa-session--create :workspace workspace :permission-mode 'full-auto))
+           (session (niwa-session--create :workspace workspace))
            (niwa-resource--source-dir root)
            (make-temp (symbol-function 'make-temp-file))
            (scratch-attempts 0)

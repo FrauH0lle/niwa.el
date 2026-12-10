@@ -16,8 +16,6 @@
 (autoload 'niwa-tool-exec--render-eval "niwa-tool-exec")
 (autoload 'niwa-tool-exec--stop-execution "niwa-tool-exec")
 (autoload 'niwa-tool-exec--write-stdin "niwa-tool-exec")
-(autoload 'niwa-tool-exec-permission-check-bash-async "niwa-tool-exec-permission")
-(autoload 'niwa-tool-exec-permission-check-eval-async "niwa-tool-exec-permission")
 
 (defun niwa-tool-exec--register ()
   "Register managed execution and Eval tools."
@@ -34,36 +32,10 @@
                          "Milliseconds to wait before yielding a still-running command. Defaults to 10000; range 250-30000."
                          :minimum 250 :maximum 30000)
           (tty boolean :optional
-               "Allocate a PTY and retain stdin for prompts or REPL input. Defaults to false.")
-          (sandbox_permissions string :optional
-                               "Child-execution authority: use_default, with_additional_permissions, or require_escalated for a complete confinement bypass."
-                               :enum ["use_default"
-                                      "with_additional_permissions"
-                                      "require_escalated"])
-          (additional_permissions object :optional
-                                  "Capabilities requested in addition to the default confinement profile."
-                                  :properties
-                                  (:network
-                                   (:type boolean
-                                          :description "Allow network access for this invocation.")
-                                   :file_system
-                                   (:type object
-                                          :description "Exact filesystem paths to reopen inside confinement."
-                                          :properties
-                                          (:read
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring read access.")
-                                           :write
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring write access.")))))
-          (justification string :optional
-                         "Concise user-facing reason for a non-default permission request."))
+               "Allocate a PTY and retain stdin for prompts or REPL input. Defaults to false."))
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission-async #'niwa-tool-exec-permission-check-bash-async
    :get-pattern (lambda (input) (plist-get input :command))
    :renderer #'niwa-tool-exec--render-bash)
 
@@ -78,36 +50,10 @@
                        "Short description of what is being watched, shown on every event.")
           (timeout_ms integer :optional
                       "Monitor lifetime in milliseconds. Defaults to 300000 (5 minutes); re-arm explicitly after expiry."
-                      :minimum 1000 :maximum 3600000)
-          (sandbox_permissions string :optional
-                               "Child-execution authority: use_default, with_additional_permissions, or require_escalated for a complete confinement bypass."
-                               :enum ["use_default"
-                                      "with_additional_permissions"
-                                      "require_escalated"])
-          (additional_permissions object :optional
-                                  "Capabilities requested in addition to the default confinement profile."
-                                  :properties
-                                  (:network
-                                   (:type boolean
-                                          :description "Allow network access for this invocation.")
-                                   :file_system
-                                   (:type object
-                                          :description "Exact filesystem paths to reopen inside confinement."
-                                          :properties
-                                          (:read
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring read access.")
-                                           :write
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring write access.")))))
-          (justification string :optional
-                         "Concise user-facing reason for a non-default permission request."))
+                      :minimum 1000 :maximum 3600000))
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission-async #'niwa-tool-exec-permission-check-bash-async
    :get-pattern (lambda (input) (plist-get input :command))
    :renderer #'niwa-tool-exec--render-bash)
 
@@ -126,12 +72,6 @@
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission
-   (lambda (_tool args)
-     (let ((chars (plist-get args :chars)))
-       (if (or (null chars) (equal chars "") (equal chars "\C-c"))
-           '(:outcome allow :raw-outcome allow :via execution-control)
-         'allow)))
    :renderer #'niwa-tool-exec--render-bash)
 
   (niwa-define-tool
@@ -153,9 +93,6 @@
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission
-   (lambda (_tool _args)
-     '(:outcome allow :raw-outcome allow :via execution-control))
    :renderer #'niwa-tool-exec--render-bash)
 
   (niwa-define-tool
@@ -173,17 +110,6 @@
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission-async
-   (lambda (tool args continue)
-     ;; Preserve the existing review for unconfined child execution until
-     ;; the shared permission layer is removed.
-     (niwa-tool-exec-permission-check-eval-async
-      tool (if (equal (plist-get args :mode) "batch")
-               (append (list :mode "fresh" :sandbox_permissions "require_escalated"
-                             :justification "Batch Eval starts an unconfined Emacs process.")
-                       args)
-             args)
-      continue))
    :renderer #'niwa-tool-exec--render-eval))
 
 (provide 'niwa-tool-exec-registration)

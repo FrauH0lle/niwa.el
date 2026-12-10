@@ -15,7 +15,6 @@
 (require 'niwa-execution-telemetry)
 (require 'niwa-permission-rules)
 (require 'niwa-resource)
-(require 'niwa-sandbox)
 (require 'niwa-structs)
 (require 'niwa-telemetry)
 (require 'niwa-transport)
@@ -34,71 +33,6 @@
 
 ;;
 ;;; One-shot execution
-
-(defun test-niwa-execution--settle-cases (run session)
-  "Check sandbox settlement through RUN, called with SESSION and a command.
-RUN returns the terminal result after its child settles.  One-shot and
-managed children must settle each preparation the same way."
-  (let (cleaned attempts preparation probed)
-    (cl-letf (((symbol-function 'display-warning) #'ignore)
-              ((symbol-function 'niwa-sandbox-prepare)
-               (lambda (&rest _) (copy-tree preparation)))
-              ((symbol-function 'niwa-sandbox-cleanup)
-               (lambda (prepared) (push (plist-get prepared :marker) cleaned)))
-              ((symbol-function
-                'niwa-execution-telemetry-record-sandbox-attempt)
-               (lambda (_context facts started refused)
-                 (push (list facts (and started t) (and refused t))
-                       attempts))))
-      ;; A confined command that started keeps its facts and loses the marker.
-      (setq preparation
-            '(:state confined :marker "niwa-settle-mark"
-              :command ("sh" "-c" "printf 'niwa-settle-mark\\nstarted'")
-              :facts (:sandbox bubblewrap :network isolated)))
-      (let ((output (plist-get (funcall run session '("true")) :output)))
-        (should (string-match-p "started" output))
-        (should-not (string-match-p "niwa-settle-mark" output)))
-      (should (equal '("niwa-settle-mark") cleaned))
-      (should (equal '((:sandbox bubblewrap :network isolated) t nil)
-                     (car attempts)))
-      (should-not (plist-get (cdr (assoc nil niwa-sandbox--probe-cache))
-                             :retry-on-execution))
-      (setq probed (copy-tree niwa-sandbox--probe-cache))
-      ;; A launcher that failed before the command is a retryable refusal.
-      (setq preparation
-            '(:state confined :marker "niwa-settle-missing"
-              :command ("sh" "-c" "printf 'no bwrap'; exit 125")
-              :facts (:sandbox bubblewrap :network isolated)))
-      (funcall run session '("true"))
-      (should (equal "niwa-settle-missing" (car cleaned)))
-      (pcase-let ((`(,facts ,started ,refused) (car attempts)))
-        (should (plist-get facts :refused))
-        (should-not started)
-        (should refused))
-      (let ((probe (cdr (assoc nil niwa-sandbox--probe-cache))))
-        (should (plist-get probe :retry-on-execution))
-        (should-not (plist-get probe :available))
-        (should (string-match-p "no bwrap" (plist-get probe :reason))))
-      ;; A marker without its newline still proves the command started.
-      (setq niwa-sandbox--probe-cache (copy-tree probed)
-            preparation
-            '(:state confined :marker "niwa-settle-bare"
-              :command ("sh" "-c" "printf niwa-settle-bare; exit 3")
-              :facts (:sandbox bubblewrap :network isolated)))
-      (funcall run session '("true"))
-      (should (equal '((:sandbox bubblewrap :network isolated) t nil)
-                     (car attempts)))
-      (should (equal probed niwa-sandbox--probe-cache))
-      ;; Unavailable sandboxing runs directly and marks the fallback.
-      (setq preparation
-            '(:state unrestricted :command ("sh" "-c" "printf direct")
-              :facts (:sandbox unavailable :reason "test")))
-      (should (string-match-p
-               "direct" (plist-get (funcall run session '("true")) :output)))
-      (pcase-let ((`(,facts ,started ,refused) (car attempts)))
-        (should (plist-get facts :first-direct-fallback))
-        (should started)
-        (should-not refused)))))
 
 (niwa-deftest niwa-execution--diagnostic-scope ()
   ,test
@@ -365,7 +299,6 @@ managed children must settle each preparation the same way."
   (let ((original-make-process (symbol-function 'make-process))
         (original-accept-process-output
          (symbol-function 'accept-process-output))
-        (niwa-sandbox-mode 'off)
         done result)
     (cl-letf (((symbol-function 'make-process)
                (lambda (&rest args)
@@ -380,8 +313,7 @@ managed children must settle each preparation the same way."
                done t))
        :name "niwa-test-immediate-exit"
        :command '("sh" "-c" "printf immediate")
-       :workdir temporary-file-directory
-       :writable-roots (list temporary-file-directory))
+       :workdir temporary-file-directory)
       (with-timeout (2 (error "Immediate child did not settle"))
         (while (not done)
           (funcall original-accept-process-output nil 0.01)))
@@ -393,7 +325,6 @@ managed children must settle each preparation the same way."
          (gate (file-name-concat root "finish"))
          (original-make-process (symbol-function 'make-process))
          (schedule (symbol-function 'niwa--run-periodic-timer))
-         (niwa-sandbox-mode 'off)
          process watch watch-timer done result)
     (unwind-protect
         (cl-letf (((symbol-function 'make-process)
@@ -417,7 +348,7 @@ managed children must settle each preparation the same way."
              :command (list "sh" "-c"
                             "printf recovered; while test ! -e \"$1\"; do sleep .01; done; exit 7"
                             "missed-sentinel" gate)
-             :workdir root :writable-roots (list root))))
+             :workdir root)))
           (should watch)
           ;; The watch must not settle a live child; suppressing the sentinel
           ;; must leave an exited child unsettled until the captured check runs.
@@ -435,158 +366,28 @@ managed children must settle each preparation the same way."
       (when watch-timer (niwa--ui-timer-cancel watch-timer))
       (when (and process (process-live-p process)) (delete-process process))
       (delete-directory root t)))
-  :doc "passes the session sandbox policy to the child boundary"
-  ;; A private directory: protected-path discovery walks the workdir, and
-  ;; parallel test workers churn the shared temporary directory under it.
-  (let ((session (niwa-session--create :sandbox-mode 'required))
-        (niwa-sandbox-mode 'off)
-        (workdir (file-name-as-directory
-                  (make-temp-file "niwa-one-shot-mode-" t)))
-        captured-mode done)
-    (unwind-protect
-        (cl-letf (((symbol-function 'niwa-sandbox-prepare)
-                   (lambda (command _workdir _roots
-                                    &optional _additional _permissions mode
-                                    _temporary-root _candidates _scope)
-                     (setq captured-mode mode)
-                     (list :state 'unrestricted
-                           :command command
-                           :facts '(:sandbox off
-                                    :filesystem unrestricted
-                                    :network unrestricted)))))
-          (niwa-execution-start-one-shot
-           (lambda (_child-result) (setq done t))
-           :name "niwa-test-session-sandbox-mode"
-           :command '("true")
-           :workdir workdir
-           :writable-roots (list workdir)
-           :session session)
-          (with-timeout (2 (error "Process did not exit"))
-            (while (not done)
-              (accept-process-output nil 0.01))))
-      (delete-directory workdir t))
-    (should (eq 'required captured-mode)))
-  :doc "shares one terminal contract for direct and confined child attempts"
-  (skip-unless (plist-get (niwa-sandbox-probe) :available))
-  (dolist (mode '(off required))
-    (dolist (cancel-p '(nil t))
-      (let* ((root (make-temp-file "niwa-one-shot-contract-" t))
-             (ready (file-name-concat root "ready"))
-             (protected (file-name-concat root "protected-missing"))
-             (niwa-protected-paths
-              `((,(concat protected "/**") . inaccessible)))
-             (niwa-sandbox-mode mode)
-             (niwa-execution-process--child-kill-delay 0.05)
-             (niwa-execution-telemetry-summary-cell (list nil))
-             (settlements 0)
-             result cancel callback-saw-placeholder)
-        (unwind-protect
-            (progn
-              (setq cancel
-                    (niwa-execution-start-one-shot
-                     (lambda (value)
-                       (cl-incf settlements)
-                       (setq result value
-                             callback-saw-placeholder
-                             (file-exists-p protected)))
-                     :name "niwa-one-shot-contract"
-                     :command
-                     (list "sh" "-c"
-                           (if cancel-p
-                               "printf ready; touch ready; exec sleep 30"
-                             "printf ready; touch ready; printf done"))
-                     :workdir root :writable-roots (list root)))
-              (should (functionp cancel))
-              (when cancel-p
-                (test-niwa-execution--wait
-                 (lambda () (file-exists-p ready)))
-                (when (eq mode 'required)
-                  (should (file-directory-p protected)))
-                (funcall cancel)
-                (funcall cancel))
-              (test-niwa-execution--wait (lambda () result))
-              (ert-info ((format "mode=%S cancel=%S result=%S" mode cancel-p result))
-                (should-not (plist-get result :error)))
-              (should (= 1 settlements))
-              (should-not callback-saw-placeholder)
-              (should (equal (if cancel-p "ready" "readydone")
-                             (plist-get result :output)))
-              (if cancel-p
-                  (should (eq 'aborted (plist-get result :termination)))
-                (should (= 0 (plist-get result :exit-code))))
-              (let ((summary (plist-get result :sandbox-summary)))
-                (should (= 1 (plist-get summary :attempt-count)))
-                (should (= 1 (plist-get summary :started-count)))
-                (should (= 0 (plist-get summary :refused-count)))
-                (should (eq (if (eq mode 'off) 'off 'bubblewrap)
-                            (plist-get summary :sandbox)))
-                (should (equal summary
-                               (car niwa-execution-telemetry-summary-cell))))
-              (funcall cancel)
-              (should (= 1 settlements)))
-          (niwa-execution-teardown-all)
-          (delete-directory root t))))))
+)
 
 (niwa-deftest niwa-execution-run-one-shot ()
   ,test
   (test)
-  :doc "edits refuses an unavailable sandbox while full-auto starts directly"
-  (let* ((root (make-temp-file "niwa-mode-launch-" t))
-         (session (niwa-session--create
-                   :name "mode-launch" :working-directory root
-                   :sandbox-mode 'best-effort :permission-mode 'edits))
-         (niwa-sandbox--probe-cache
-          '((nil . (:available nil :reason "Test backend unavailable")))))
-    (unwind-protect
-        (progn
-          (let ((result
-                 (niwa-execution-run-one-shot
-                  :name "niwa-mode-refusal" :command '("sh" "-c" "touch marker")
-                  :workdir root :writable-roots (list root) :session session)))
-            (should (plist-get result :error))
-            (should-not (file-exists-p (file-name-concat root "marker")))
-            (should (= 0 (plist-get (plist-get result :sandbox-summary)
-                                   :started-count))))
-          (setf (niwa-session-permission-mode session) 'full-auto)
-          (let ((result
-                 (niwa-execution-run-one-shot
-                  :name "niwa-mode-direct" :command '("sh" "-c" "touch marker")
-                  :workdir root :writable-roots nil :session session)))
-            (should (= 0 (plist-get result :exit-code)))
-            (should (file-exists-p (file-name-concat root "marker")))
-            (should (eq 'unrestricted
-                        (plist-get (plist-get result :sandbox-summary)
-                                   :filesystem)))
-            (should (eq 'unrestricted
-                        (plist-get (plist-get result :sandbox-summary)
-                                   :network)))))
-      (niwa-execution-teardown-session session)
-      (delete-directory root t)))
   :doc "returns complete output and structured terminal facts"
-  (let ((niwa-sandbox-mode 'off))
+  (progn
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-success"
             :command '("sh" "-c" "printf 'hello'; printf ' world' >&2")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (= 0 (plist-get result :exit-code)))
       (should (equal "hello world" (plist-get result :output)))
       (should-not (plist-get result :timed-out-p))
       (should-not (plist-get result :output-limit-p))
       (should (numberp (plist-get result :wall-time-seconds)))
-      (should
-       (equal '(:attempt-count 1 :started-count 1 :refused-count 0
-                :sandbox off :filesystem unrestricted
-                :network unrestricted :proc nil
-                :additional-read-count 0 :additional-write-count 0)
-              (plist-get result :sandbox-summary)))
       (should-not (plist-member result :process))))
   :doc "owner teardown settles a synchronous one-shot caller"
   (let* ((root (make-temp-file "niwa-one-shot-teardown-" t))
          (session (niwa-session-create
                    "main" (test-niwa-execution--workspace root) root))
-         (niwa-sandbox-mode 'off)
          result)
     (unwind-protect
         (progn
@@ -598,7 +399,7 @@ managed children must settle each preparation the same way."
                 (niwa-execution-run-one-shot
                  :name "niwa-test-owner-teardown"
                  :command '("sh" "-c" "sleep 30")
-                 :workdir root :writable-roots (list root)
+                 :workdir root
                  :session session :owner "agent-a"))
           (should (= -1 (plist-get result :exit-code)))
           (should (string-match-p
@@ -607,118 +408,44 @@ managed children must settle each preparation the same way."
       (niwa-execution-teardown-session session)
       (delete-directory root t)))
   :doc "counts raw output bytes independently of decoded characters"
-  (let ((niwa-sandbox-mode 'off))
+  (progn
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-byte-count"
             :command '("sh" "-c" "printf '\\303\\244'")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (equal (string #xe4) (plist-get result :output)))
       (should (= 2 (plist-get result :output-bytes)))))
   :doc "reports spawn failure without exposing a process"
-  (let ((niwa-sandbox-mode 'off))
+  (progn
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-failed-spawn"
             :command '("/definitely/missing/niwa-executable")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (= -1 (plist-get result :exit-code)))
       (should (plist-get result :error))
       (should-not (plist-member result :process))))
-  :doc "refuses a failed confined launcher without retrying unrestricted"
-  (let* ((root (make-temp-file "niwa-fallback-proof-" t))
-         (replayed (file-name-concat root "replayed"))
-         (niwa-sandbox--probe-cache nil)
-         (niwa-execution--orphan-state nil)
-         result)
-    (unwind-protect
-        (cl-letf (((symbol-function 'display-warning) #'ignore)
-                  ((symbol-function 'niwa-sandbox-prepare)
-                   (lambda (&rest _)
-                     (list
-                      :state 'confined :marker "not-emitted"
-                      :command '("sh" "-c" "exit 125")
-                      :facts
-                      '(:sandbox bubblewrap :filesystem workspace-write
-                        :network isolated)))))
-          (setq result
-                (niwa-execution-run-one-shot
-                 :name "niwa-test-fallback-proof"
-                 :command (list "sh" "-c" "printf replayed > \"$1\"" "fixture" replayed)
-                 :workdir root :writable-roots (list root)))
-          (should-not (file-exists-p replayed))
-          (should (= 125 (plist-get result :exit-code)))
-          (should
-           (plist-get (plist-get result :sandbox-facts)
-                      :refused)))
-      (delete-directory root t)))
-  :doc "never replays a command after a signal, timeout, or emitted marker"
-  (let* ((root (make-temp-file "niwa-fallback-uncertain-" t))
-         (niwa-execution-process--child-kill-delay 0.05))
-    (unwind-protect
-        (dolist
-            (case
-             `(("signal" ("sh" "-c" "kill -TERM $$") nil)
-               ("timeout" ("sh" "-c" "sleep 30") 0.05)
-               ("command" ("sh" "-c" "printf '%s\\n' command-started; exit 7")
-                nil)))
-          (pcase-let* ((`(,name ,launcher ,timeout) case)
-                       (replayed (file-name-concat root name))
-                       (marker (if (equal name "command")
-                                   "command-started"
-                                 "not-emitted")))
-            (cl-letf (((symbol-function 'niwa-sandbox-prepare)
-                       (lambda (&rest _)
-                         (list
-                          :state 'confined :marker marker
-                          :command launcher
-                          :facts
-                          '(:sandbox bubblewrap :filesystem workspace-write
-                            :network isolated)))))
-              (niwa-execution-run-one-shot
-               :name (format "niwa-test-no-replay-%s" name)
-               :command (list "sh" "-c" "printf replayed > \"$1\"" "fixture" replayed)
-               :workdir root :writable-roots (list root)
-               :timeout timeout))
-            (should-not (file-exists-p replayed))))
-      (delete-directory root t)))
-  :doc "settles each sandbox preparation like a managed record"
-  (let* ((root (make-temp-file "niwa-one-shot-settle-" t))
-         (niwa-sandbox--probe-cache nil)
-         (niwa-execution--orphan-state nil))
-    (unwind-protect
-        (test-niwa-execution--settle-cases
-         (lambda (_session command)
-           (niwa-execution-run-one-shot
-            :name "niwa-test-settle" :command command
-            :workdir root :writable-roots (list root)))
-         nil)
-      (delete-directory root t)))
   :doc "applies stable child defaults while allowing command overrides"
-  (let ((niwa-sandbox-mode 'off))
+  (progn
     (let ((defaults
            (niwa-execution-run-one-shot
             :name "niwa-test-environment"
             :command
             '("sh" "-c"
               "printf '%s' \"$NO_COLOR|$TERM|$LC_ALL|$LANG|$COLORTERM|$PAGER|$GIT_PAGER|$GH_PAGER|$NIWA_EXECUTION\"")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory)))
+            :workdir temporary-file-directory))
           (override
            (niwa-execution-run-one-shot
             :name "niwa-test-environment-override"
             :command '("sh" "-c" "PAGER=less; printf '%s' \"$PAGER\"")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (equal "1|dumb|C.UTF-8|C.UTF-8||cat|cat|cat|1"
                      (plist-get defaults :output)))
       (should (equal "less" (plist-get override :output)))))
   :doc "terminates a timed-out command and its process group"
   (let* ((root (make-temp-file "niwa-execution-timeout-" t))
          (pid-file (file-name-concat root "child.pid"))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          result pid)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -735,7 +462,6 @@ managed children must settle each preparation the same way."
                           "sleep 30 & child=$!; printf '%s' \"$child\" > \"$1\"; wait"
                           "niwa-test-timeout" pid-file)
                     :workdir root
-                    :writable-roots (list root)
                     :timeout 0.1))))
           (should (plist-get result :timed-out-p))
           (should (file-readable-p pid-file))
@@ -747,7 +473,6 @@ managed children must settle each preparation the same way."
   :doc "drains local descendants after the main process exits normally"
   (let* ((root (make-temp-file "niwa-execution-normal-exit-" t))
          (pid-file (file-name-concat root "child.pid"))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          result pid)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -762,8 +487,7 @@ managed children must settle each preparation the same way."
                         "trap '' HUP; sleep 30 </dev/null >/dev/null 2>&1 & "
                         "child=$!; printf '%s' \"$child\" > \"$1\"; exit 0")
                        "niwa-test-normal-exit" pid-file)
-                 :workdir root
-                 :writable-roots (list root)))
+                 :workdir root))
           (should (= 0 (plist-get result :exit-code)))
           (should (file-readable-p pid-file))
           (setq pid (test-niwa-execution--read-pid pid-file))
@@ -772,70 +496,41 @@ managed children must settle each preparation the same way."
         (ignore-errors (signal-process pid 'KILL)))
       (delete-directory root t)))
   :doc "spools large output without retaining a process buffer"
-  (let ((niwa-sandbox-mode 'off)
-        (niwa-execution-process-output-limit (* 2 1024 1024)))
+  (let ((niwa-execution-process-output-limit (* 2 1024 1024)))
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-large-output"
             :command
             '("sh" "-c"
               "printf head; head -c 1048576 /dev/zero | tr '\\0' x; printf tail")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (= 0 (plist-get result :exit-code)))
       (should (= (+ 8 1048576) (length (plist-get result :output))))
       (should (string-prefix-p "head" (plist-get result :output)))
       (should (string-suffix-p "tail" (plist-get result :output)))
       (should-not (get-buffer " *niwa-test-large-output*"))))
   :doc "enforces the output spool cap and reports the limit"
-  (let ((niwa-sandbox-mode 'off)
-        (niwa-execution-process-output-limit 4096)
+  (let ((niwa-execution-process-output-limit 4096)
         (niwa-execution-process--child-kill-delay 0.05))
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-output-cap"
             :command
             '("sh" "-c" "head -c 100000 /dev/zero | tr '\\0' x")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (plist-get result :output-limit-p))
       (should (= 4096 (string-bytes (plist-get result :output))))))
   :doc "allows output exactly equal to the configured spool cap"
-  (let ((niwa-sandbox-mode 'off)
-        (niwa-execution-process-output-limit 4096))
+  (let ((niwa-execution-process-output-limit 4096))
     (let ((result
            (niwa-execution-run-one-shot
             :name "niwa-test-exact-output-cap"
             :command '("sh" "-c" "head -c 4096 /dev/zero | tr '\\0' x")
-            :workdir temporary-file-directory
-            :writable-roots (list temporary-file-directory))))
+            :workdir temporary-file-directory)))
       (should (= 0 (plist-get result :exit-code)))
       (should-not (plist-get result :output-limit-p))
       (should (= 4096 (plist-get result :output-bytes)))))
-  :doc "does not plant Git or workspace metadata in the system temporary root"
-  (progn
-    (skip-unless (plist-get (niwa-sandbox-probe) :available))
-    (let* ((root (make-temp-file "niwa-one-shot-temporary-root-" t))
-           (temporary-file-directory (file-name-as-directory root))
-           (niwa-sandbox-mode 'required))
-      (unwind-protect
-          (let ((result
-                 (niwa-execution-run-one-shot
-                  :name "niwa-test-temporary-root"
-                  :command
-                  (list "sh" "-c"
-                        (concat "for path in .git .niwa; do "
-                                "test ! -e \"$path\" || printf '%s\\n' \"$path\"; done"))
-                  :workdir root :writable-roots (list root))))
-            ;; Observe the mounted tree while the child is alive, not just
-            ;; after synthetic mount-target cleanup has removed an empty .git.
-            (should (= 0 (plist-get result :exit-code)))
-            (should (equal "" (plist-get result :output)))
-            (should (eq 'bubblewrap
-                        (plist-get (plist-get result :sandbox-facts) :sandbox)))
-            (should-not (file-exists-p (file-name-concat root ".git")))
-            (should-not (file-exists-p (file-name-concat root ".niwa"))))
-        (delete-directory root t)))))
+)
 
 
 ;;
@@ -877,7 +572,6 @@ managed children must settle each preparation the same way."
   :doc "unread preview of a yielded execution names its readable artifact"
   (let* ((root (make-temp-file "niwa-execution-marker-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-inline-output-limit 20)
          (finish (file-name-concat root "finish"))
          initial final id)
@@ -887,7 +581,7 @@ managed children must settle each preparation the same way."
      :command (list "sh" "-c"
                     "sleep 0.2; printf '%0300d' 0; while test ! -e \"$1\"; do sleep .01; done"
                     "marker" finish)
-     :workdir root :writable-roots (list root)
+     :workdir root
      :artifact-directory
      (file-name-concat (niwa-session-save-path session)
                        "tool-results" "executions")
@@ -974,7 +668,6 @@ managed children must settle each preparation the same way."
          (gate (file-name-concat root "finish"))
          (session (test-niwa-execution--session root))
          (request (niwa-request--create :session session))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial abandoned final id)
     (unwind-protect
@@ -1014,7 +707,6 @@ managed children must settle each preparation the same way."
   :doc "lists yielded executions for the canonical owner only"
   (let* ((root (make-temp-file "niwa-managed-list-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          one two)
     (unwind-protect
@@ -1048,7 +740,6 @@ managed children must settle each preparation the same way."
   :doc "tracks unsettled processes only for their captured owner"
   (let* ((root (make-temp-file "niwa-managed-owner-live-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial id)
     (unwind-protect
@@ -1073,7 +764,6 @@ managed children must settle each preparation the same way."
   (let* ((root (make-temp-file "niwa-managed-stop-" t))
          (session (test-niwa-execution--session root))
          (pid-file (file-name-concat root "child.pid"))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial polled stopped id pid)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -1106,7 +796,6 @@ managed children must settle each preparation the same way."
   :doc "force-kills a PTY process group that ignores TERM"
   (let* ((root (make-temp-file "niwa-managed-pty-kill-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.05)
          initial stopped id)
     (skip-unless (not (eq system-type 'windows-nt)))
@@ -1140,7 +829,6 @@ managed children must settle each preparation the same way."
   :doc "stops root, sub-agent, and already-stopping executions session-wide"
   (let* ((root (make-temp-file "niwa-managed-stop-all-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-process--child-kill-delay 0.2)
          main main-id)
     (unwind-protect
@@ -1169,7 +857,6 @@ managed children must settle each preparation the same way."
       (let* ((root (make-temp-file "niwa-deferred-teardown-" t))
              (session (test-niwa-execution--session root))
              (release (file-name-concat root "release"))
-             (niwa-sandbox-mode 'off)
              (finish (symbol-function 'niwa-execution--finish-managed))
              (callbacks 0) observation torn-down key mail pending-after-teardown
              (niwa-execution-mailbox-delivery-function
@@ -1196,7 +883,7 @@ managed children must settle each preparation the same way."
                :command (list "sh" "-c"
                               "while [ ! -e \"$1\" ]; do sleep 0.01; done; printf done"
                               "wait-for-release" release)
-               :workdir root :writable-roots (list root)
+               :workdir root
                :artifact-directory root :yield-time-ms (and yielded 1))
               (when yielded
                 (test-niwa-execution--wait (lambda () observation))
@@ -1221,7 +908,6 @@ managed children must settle each preparation the same way."
   (:doc "forced completion without a mailbox clears delivery work but stays pollable")
   (let* ((root (make-temp-file "niwa-stopped-no-mailbox-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function nil)
          initial id record)
     (unwind-protect
@@ -1248,7 +934,6 @@ managed children must settle each preparation the same way."
   :doc "a command that ends on its own delivers after its settlement returns"
   (let* ((root (make-temp-file "niwa-managed-deferred-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          (settling nil)
          (finish (symbol-function 'niwa-execution-process--finish))
          observation delivered-while-settling live-before-delivery)
@@ -1266,7 +951,7 @@ managed children must settle each preparation the same way."
                    delivered-while-settling settling))
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "printf done")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms nil)
           (test-niwa-execution--wait (lambda () observation))
           (should-not delivered-while-settling)
@@ -1294,7 +979,7 @@ managed children must settle each preparation the same way."
            :command '("sh" "-c" "while test ! -e release; do sleep 0.02; done; printf done")
            :tool-use-id "reviewed-command"
            :permission-approvals approvals
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms 10)
           ;; Invocation metadata must be snapshotted, including string leaves.
           (aset (plist-get (car approvals) :reason) 0 ?X)
@@ -1321,95 +1006,9 @@ managed children must settle each preparation the same way."
           (should (equal "done" (plist-get terminal :whole-output))))
       (niwa-execution-teardown-session session)
       (delete-directory root t)))
-  :doc "queued full-access work cannot launch after a restrictive mode change"
-  (let* ((root (make-temp-file "niwa-queued-mode-" t))
-         (session (test-niwa-execution--session root))
-         first second
-         (settlements 0))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-permission-mode session) 'full-auto)
-          (niwa-execution-start-bash
-           (lambda (value) (setq first value))
-           :session session :owner "main" :owner-context session
-           :command '("sh" "-c" "touch ready; while test ! -e release; do sleep 0.02; done")
-           :workdir root :writable-roots (list root)
-           :artifact-directory root :yield-time-ms nil)
-          (test-niwa-execution--wait
-           (lambda () (file-exists-p (file-name-concat root "ready"))))
-          (niwa-execution-start-bash
-           (lambda (value) (setq second value) (cl-incf settlements))
-           :session session :owner "main" :owner-context session
-           :command '("sh" "-c" "touch obsolete-authority")
-           :sandbox-permissions 'require-escalated
-           :workdir root :writable-roots (list root)
-           :artifact-directory root :yield-time-ms nil)
-          (setf (niwa-session-permission-mode session) 'edits)
-          (write-region "release" nil (file-name-concat root "release") nil 'silent)
-          (test-niwa-execution--wait (lambda () (and first second)))
-          (should (= 1 settlements))
-          (should (= -1 (plist-get (plist-get second :facts) :exit-code)))
-          (should-not (file-exists-p (file-name-concat root "obsolete-authority"))))
-      (niwa-execution-teardown-session session)
-      (delete-directory root t)))
-  :doc "settles a failed confined launcher once without a replacement process"
-  (let* ((root (make-temp-file "niwa-managed-fallback-" t))
-         (session (test-niwa-execution--session root))
-         (niwa-sandbox--probe-cache nil)
-         (niwa-execution--orphan-state nil)
-         (callbacks 0)
-         result)
-    (unwind-protect
-        (cl-letf (((symbol-function 'display-warning) #'ignore)
-                  ((symbol-function 'niwa-sandbox-prepare)
-                   (lambda (&rest _)
-                     (list
-                      :state 'confined :marker "not-emitted"
-                      :command '("sh" "-c" "exit 125")
-                      :facts
-                      '(:sandbox bubblewrap :filesystem workspace-write
-                        :network isolated)))))
-          (niwa-execution-start-bash
-           (lambda (value)
-             (setq callbacks (1+ callbacks)
-                   result value))
-           :session session :owner "main" :owner-context session
-           :command '("sh" "-c" "printf direct")
-           :tool-args '(:command "printf direct")
-           :workdir root :writable-roots (list root)
-           :artifact-directory root :yield-time-ms nil)
-          (test-niwa-execution--wait (lambda () result))
-          (accept-process-output nil 0.1)
-          (should (= 1 callbacks))
-          (should (= 125 (plist-get (plist-get result :facts) :exit-code)))
-          (should-not (string-match-p "direct" (plist-get result :output))))
-      (niwa-execution-teardown-session session)
-      (delete-directory root t)))
-  :doc "settles each sandbox preparation like a one-shot child"
-  (let* ((root (make-temp-file "niwa-managed-settle-" t))
-         (session (test-niwa-execution--session root))
-         (niwa-sandbox--probe-cache nil)
-         (niwa-execution--orphan-state nil))
-    (unwind-protect
-        (test-niwa-execution--settle-cases
-         (lambda (session command)
-           (let (result)
-             (niwa-execution-start-bash
-              (lambda (value) (setq result value))
-              :session session :owner "main" :owner-context session
-              :command command :tool-args '(:command "true")
-              :workdir root :writable-roots (list root)
-              :artifact-directory root :yield-time-ms nil)
-             (test-niwa-execution--wait (lambda () result))
-             result))
-         session)
-      (niwa-execution-teardown-session session)
-      (delete-directory root t)))
-
   :doc "passes raw command text and argv to native resource capture"
   (let* ((root (make-temp-file "niwa-managed-resource-" t))
          (session (test-niwa-execution--session root))
-         (niwa-sandbox-mode 'off)
          captured result)
     (unwind-protect
         (cl-letf
@@ -1423,53 +1022,12 @@ managed children must settle each preparation the same way."
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "printf ok")
            :tool-args '(:command "printf ok")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms nil)
           (test-niwa-execution--wait (lambda () result))
           (should (car captured))
           (should (equal '("printf ok" ("sh" "-c" "printf ok"))
                          (cdr captured))))
-      (niwa-execution-teardown-session session)
-      (delete-directory root t)))
-
-  :doc "delayed admission uses the data buffer's frozen protected-path policy"
-  (let* ((root (make-temp-file "niwa-managed-policy-" t))
-         (session (test-niwa-execution--session root))
-         (data-buffer (generate-new-buffer " *niwa-policy-source*"))
-         (original-policy (default-value 'niwa-protected-paths))
-         (frozen-policy '(("/frozen/**" . inaccessible)))
-         (ambient-policy '(("/ambient/**" . read-only)))
-         admission captured-policy)
-    (unwind-protect
-        (progn
-          (with-current-buffer data-buffer
-            (setq-local niwa-protected-paths frozen-policy))
-          (cl-letf
-              (((symbol-function 'niwa-execution-scheduler-submit)
-                (lambda (_scheduler _mode start &optional _admit-p _reject _scope)
-                  (setq admission start)
-                  nil))
-               ((symbol-function 'niwa-sandbox-prepare)
-                (lambda (&rest _)
-                  (setq captured-policy (copy-tree niwa-protected-paths))
-                  '(:state refused :error "test refusal"
-                    :facts (:sandbox refused :filesystem unavailable
-                            :network unavailable :refused t)))))
-            (niwa-execution-start-bash
-             #'ignore
-             :session session :data-buffer data-buffer
-             :owner "main" :owner-context session
-             :command '("ignored") :tool-args '(:command "ignored")
-             :workdir root :writable-roots (list root)
-             :artifact-directory root :yield-time-ms nil)
-            (should admission)
-            (setq-default niwa-protected-paths ambient-policy)
-            (with-temp-buffer
-              (funcall admission nil)))
-          (should (equal frozen-policy captured-policy)))
-      (setq-default niwa-protected-paths original-policy)
-      (when (buffer-live-p data-buffer)
-        (kill-buffer data-buffer))
       (niwa-execution-teardown-session session)
       (delete-directory root t)))
 
@@ -1489,7 +1047,7 @@ managed children must settle each preparation the same way."
            (lambda (value) (setq result value))
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "printf blocked")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory root :yield-time-ms nil)
           (should (funcall admissible))
           (setf (niwa-execution--state-unknown-outcome state)
@@ -1514,7 +1072,7 @@ managed children must settle each preparation the same way."
            (niwa-execution-start-bash
             #'ignore :session session :owner "main"
             :command '("sh" "-c" "printf blocked")
-            :workdir root :writable-roots (list root)
+            :workdir root
             :artifact-directory root :yield-time-ms nil)
            :type 'niwa-execution-error)
           (niwa-execution-acknowledge-unknown session)
@@ -1605,7 +1163,6 @@ managed children must settle each preparation the same way."
          (artifact-directory
           (file-name-concat (niwa-session-save-path session)
                             "tool-results" "executions"))
-         (niwa-sandbox-mode 'off)
          (temporary-artifact-directory (file-name-concat root "artifacts"))
          (finish (file-name-concat root "finish"))
          (finish-yielded (file-name-concat root "finish-yielded"))
@@ -1633,7 +1190,7 @@ managed children must settle each preparation the same way."
                :command (list "sh" "-c"
                               "printf first; while test ! -e \"$1\"; do sleep .01; done; printf second"
                               "artifact-address" finish)
-               :workdir root :writable-roots (list root)
+               :workdir root
                :artifact-directory artifact-directory :yield-time-ms 10)))
           (test-niwa-execution--wait (lambda () initial))
           (should (eq 'running (plist-get (plist-get initial :facts) :state)))
@@ -1657,7 +1214,7 @@ managed children must settle each preparation the same way."
            :command (list "sh" "-c"
                           "while test ! -e \"$1\"; do sleep .01; done; printf yielded"
                           "artifact-address" finish-yielded)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory temporary-artifact-directory :yield-time-ms 10)
           (test-niwa-execution--wait (lambda () yielded))
           (should (eq 'running (plist-get (plist-get yielded :facts) :state)))
@@ -1668,7 +1225,7 @@ managed children must settle each preparation the same way."
            :session session :owner "main" :owner-context session
            :command '("sh" "-c" "printf foreground")
            :tool-args '(:command "printf foreground")
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory temporary-artifact-directory
            :yield-time-ms nil)
           (test-niwa-execution--wait (lambda () foreground))
@@ -1679,7 +1236,7 @@ managed children must settle each preparation the same way."
            :command (list "sh" "-c"
                           "while test ! -e \"$1\"; do sleep .01; done; printf pending"
                           "artifact-address" finish-pending)
-           :workdir root :writable-roots (list root)
+           :workdir root
            :artifact-directory temporary-artifact-directory
            :yield-time-ms nil)
           (let* ((state (niwa-session-execution-state session))

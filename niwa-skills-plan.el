@@ -359,7 +359,6 @@ function uses recorded extents and never scans TEXT."
         command-bodies
         command-inputs
         instruction-attachments
-        permission-rules
         (bridge-tools :unrestricted)
         hook-rules
         (seen-attachments (make-hash-table :test #'equal))
@@ -385,10 +384,7 @@ function uses recorded extents and never scans TEXT."
                      (niwa-skill-plan-entry-skill entry)
                      (or (plist-get outcome :body) ""))
                     command-inputs)
-              (setq permission-rules
-                    (append permission-rules
-                            (plist-get context :permission-rules))
-                    bridge-tools
+              (setq bridge-tools
                     (niwa-skills-intersect-bridge-tools
                      bridge-tools
                      (plist-get context :bridge-tools))
@@ -418,7 +414,6 @@ function uses recorded extents and never scans TEXT."
           :command-bodies (nreverse command-bodies)
           :command-inputs (nreverse command-inputs)
           :instruction-attachments (nreverse instruction-attachments)
-          :permission-rules permission-rules
           :bridge-tools bridge-tools
           :hook-rules hook-rules
           :single-command-context single-command-context)))
@@ -454,8 +449,7 @@ function uses recorded extents and never scans TEXT."
                            main-input)))
            "\n\n"))
          (request-context
-          (list :permission-rules (plist-get aggregate :permission-rules)
-                :bridge-tools (plist-get aggregate :bridge-tools)
+          (list :bridge-tools (plist-get aggregate :bridge-tools)
                 :hook-rules (plist-get aggregate :hook-rules)
                 :invoked-skills (plist-get prepared :invoked-skills))))
     (when (= (plist-get aggregate :command-count) 1)

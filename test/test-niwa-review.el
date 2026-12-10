@@ -454,73 +454,7 @@
          (outcome `(:status ok :kind fork :result ,raw :agent-id "reviewer--1")))
     (should (eq outcome (niwa-review-transform-outcome "review" outcome)))))
 
-(niwa-deftest niwa-review--permission-rules ()
-  ,test
-  (test)
-  :doc "allow git inspection while denying other Bash commands"
-  (let ((rules (niwa-review--permission-rules)))
-    (should (eq 'allow
-                (niwa-permission-rules-action
-                 rules "Bash" :pattern "git diff --stat")))
-    (should (eq 'deny
-                (niwa-permission-rules-action
-                 rules "Bash" :pattern "make test"))))
 
-  :doc "verify grants git inspection without denying validation commands"
-  (let ((rules (niwa-review--verify-permission-rules)))
-    (should (eq 'allow
-                (niwa-permission-rules-action
-                 rules "Bash" :pattern "git diff --stat")))
-    (should (null
-             (niwa-permission-rules-action
-              rules "Bash" :pattern "make test")))))
-
-(niwa-deftest niwa-review--bash-permissions ()
-  ,test
-  (test)
-  :doc "allow common reviewer git inspection commands"
-  (let* ((rules (niwa-review--permission-rules))
-         (context (list :mode 'ask :buckets
-                        (list (cons :defcustom rules))))
-         (niwa-bash-dangerous-commands nil))
-    (cl-labels ((decide (command)
-                  (niwa-bash-policy-check-permission
-                   command :permission-context context)))
-      (should
-       (eq 'allow
-           (decide
-            "git show --stat --oneline --decorate --no-renames 52e4748 && git show --format=fuller --no-ext-diff --unified=80 --no-renames 52e4748")))
-      (should
-       (eq 'allow
-           (decide
-            "git rev-parse 52e4748 && git diff --stat 52e4748^ 52e4748")))
-      (should
-       (eq 'allow
-           (decide "git --no-pager diff --name-only 52e4748^ 52e4748")))
-      (should
-       (eq 'allow
-           (decide "git --no-pager diff --name-only '52e4748^' 52e4748")))
-      (should
-       (eq 'allow
-           (decide "git cat-file -p 52e4748 | head")))
-      (should
-       (eq 'allow
-           (decide
-            "git diff --stat HEAD~2 HEAD~1 && git diff --unified=80 HEAD~2 HEAD~1 -- niwa-review.el")))))
-
-  :doc "deny commands outside the reviewer inspection allowlist"
-  (let* ((rules (niwa-review--permission-rules))
-         (context (list :mode 'ask :buckets
-                        (list (cons :defcustom rules))))
-         (niwa-bash-dangerous-commands nil))
-    (cl-labels ((decide (command)
-                  (niwa-bash-policy-check-permission
-                   command :permission-context context)))
-      (should (eq 'deny (decide "git checkout main")))
-      (should (eq 'deny (decide "GIT_EXTERNAL_DIFF=sh git diff HEAD")))
-      (should (eq 'deny (decide "head /etc/passwd")))
-      (should (eq 'deny (decide "head -n 5 ~/.authinfo")))
-      (should (eq 'deny (decide "make test"))))))
 
 (niwa-deftest niwa-review--ensure-dispatch-deps ()
   ,test
@@ -693,8 +627,6 @@
               (should (equal "none" (plist-get captured-options :context)))
               (should (equal "Verify Goal completion"
                              (plist-get captured-options :description)))
-              (should (equal (niwa-review--verify-permission-rules)
-                             (plist-get captured-options :skill-permission-rules)))
               (funcall (plist-get captured-options :result-handler)
                        '(:outcome completed :payload "evidence\nVERDICT: FAIL"
                                   :sender "/root/verify" :usage 42))
@@ -772,9 +704,6 @@
                              (plist-get captured-options :description)))
               (should (functionp
                        (plist-get captured-options :on-invocation)))
-              (should (equal (niwa-review--permission-rules)
-                             (plist-get captured-options
-                                        :skill-permission-rules)))
               (should-not outcomes)
               (should (= 1 (length (niwa-request-cancellers
                                     niwa--current-request))))
@@ -825,9 +754,6 @@
             (should (equal "verifier"
                            (niwa-agent-name
                             (plist-get captured-options :agent))))
-            (should (equal (niwa-review--verify-permission-rules)
-                           (plist-get captured-options
-                                      :skill-permission-rules)))
             (funcall (plist-get captured-options :result-handler)
                      '(:outcome interrupted :payload "stopped"
                        :sender "/root/verify"))

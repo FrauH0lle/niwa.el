@@ -34,20 +34,6 @@
 (autoload 'niwa-pending-inputs-offer-idle-work "niwa-pending-inputs")
 (autoload 'niwa-view--pending-inputs-render "niwa-pending-inputs")
 
-;; `niwa-permission-queue'
-(declare-function niwa-permission-absence-hold
-                  "niwa-permission-queue" (session))
-(declare-function niwa-permission-queue-redraw
-		  "niwa-permission-queue" (session))
-(autoload 'niwa-permission-queue-redraw "niwa-permission-queue")
-(autoload 'niwa-permission-absence-hold "niwa-permission-queue")
-
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-approval-render "niwa-plan-mode"
 		  (&optional session))
@@ -180,10 +166,6 @@ buffer; its retained-agent blocker would otherwise never be released."
        :interaction-id id
        :kind (plist-get metadata :kind)
        :origin (plist-get metadata :origin)
-       :permission-mode-base (niwa-session-permission-mode session)
-       :permission-mode-effective
-       (niwa-permission-mode-effective
-        session niwa--data-buffer (current-buffer))
        :duration-ms
        (round (* 1000.0
                  (- (float-time) (plist-get metadata :opened-at))))))
@@ -225,7 +207,7 @@ while the owner waits for the other, settlement-blocking interactions."
   (if (plist-member descriptor :active-work-paused)
       (plist-get descriptor :active-work-paused)
     (memq (plist-get descriptor :kind)
-          '(ask permission plan preview request))))
+          '(ask plan preview request))))
 
 (defun niwa-view--interaction-active-work-paused-p ()
   "Return non-nil when the current view awaits actionable user input."
@@ -330,7 +312,6 @@ With ACTIONABLE, omit queued inputs and the trailing pending label."
         (plans 0)
         (requests 0)
         (asks 0)
-        (permissions 0)
         (pending-inputs 0)
         parts)
     (when (hash-table-p niwa-view--interaction-descriptors)
@@ -342,7 +323,6 @@ With ACTIONABLE, omit queued inputs and the trailing pending label."
              ('plan (cl-incf plans count))
              ('request (cl-incf requests (max 1 count)))
              ('ask (cl-incf asks (max 1 count)))
-             ('permission (cl-incf permissions count))
              ('pending-input
               (cl-incf pending-inputs count)))))
        niwa-view--interaction-descriptors))
@@ -350,9 +330,6 @@ With ACTIONABLE, omit queued inputs and the trailing pending label."
       (when session
         (when (niwa-session-pending-plan-approval session)
           (setq plans (max plans 1)))
-        (setq permissions
-              (max permissions
-                   (length (niwa-session-permission-queue session))))
         (setq pending-inputs
               (max
                pending-inputs
@@ -372,9 +349,6 @@ With ACTIONABLE, omit queued inputs and the trailing pending label."
                     requests "request" "requests"))
                  (when (> asks 0)
                    (niwa-view--interaction-plural asks "question" "questions"))
-                 (when (> permissions 0)
-                   (niwa-view--interaction-plural
-                    permissions "permission" "permissions"))
                  (when (and (not actionable) (> pending-inputs 0))
                    (niwa-view--interaction-plural
                     pending-inputs "input" "inputs")))))
@@ -643,7 +617,7 @@ approvals as needed."
                  (seq-filter
                   (lambda (pair)
                     (memq (plist-get (cdr pair) :kind)
-                          '(preview plan request ask permission)))
+                          '(preview plan request ask)))
                   (niwa-view--interaction-descriptor-pairs))))
          (pair (or (cadr (member (assoc current pairs) pairs)) (car pairs)))
          (bounds (and pair (niwa-view-zone-fragment-bounds
@@ -734,13 +708,13 @@ VISITS preserves explicit visitors captured before a full view reset."
 
 ;; Rebuilds, prompt settlement, and queue settlement all close interactions
 ;; here, so this is the one place that sees the last blocker go.  The offered
-;; work rechecks every gate when its timer runs, so a permission sibling
+;; Work rechecks every gate when its timer runs, so a pending interaction
 ;; rendered by the same settlement still holds it.
 (defun niwa-view--interaction-offer-idle-work ()
   "Offer this root view's queued idle work when no interaction is pending.
 Queued follow-ups and an active Goal wait while an interaction is pending,
 and nothing else resumes them once the user settles it while the root
-session is idle -- for example a child agent's permission card or a Plan
+session is idle -- for example a child agent's question or a Plan
 approval."
   (when (and (not niwa-view--agent-transcript-p)
              (buffer-live-p niwa--data-buffer)
@@ -749,20 +723,6 @@ approval."
                                      niwa--data-buffer))
              (not (niwa-view-interaction-pending-p)))
     (niwa-pending-inputs-offer-idle-work niwa--data-buffer)))
-
-(defun niwa-view--permission-absence-render (hold)
-  "Register the notice for HOLD, the session's expired-queue wait.
-The notice only informs: it has no controls and does not pause active work."
-  (let ((count (or (plist-get hold :count) 0)))
-    (niwa-view--interaction-register
-     (list :kind 'permission-absence
-           :id 'permission-absence
-           :active-work-paused nil
-           :body
-           (format "\n%s expired at %s without a response; nothing was approved.\nSend a message to resume permission prompts.\n"
-                   (niwa-view--interaction-plural
-                    count "permission request" "permission requests")
-                   (format-time-string "%H:%M" (plist-get hold :expired-at)))))))
 
 (defun niwa-view--interaction-rebuild (&optional owned visits)
   "Rebuild interaction-zone descriptors from live preview and queue state.
@@ -787,10 +747,6 @@ explicit visitors captured before that writer removed the old zone."
                 (niwa-view--interaction-register descriptor))
               (when (niwa-session-pending-plan-approval session)
                 (niwa-plan-approval-render session))
-              (when (niwa-session-permission-queue session)
-                (niwa-permission-queue-redraw session))
-              (when-let* ((hold (niwa-permission-absence-hold session)))
-                (niwa-view--permission-absence-render hold))
               (when (or (niwa-session-pending-steering session)
                         (niwa-session-pending-follow-ups session)
                         (niwa-session-pending-input-failure-paused session))
@@ -860,10 +816,6 @@ The separator rule and width-fitted cards are sized when rendered."
          :interaction-id id
          :kind (plist-get descriptor :kind)
          :origin (plist-get descriptor :origin)
-         :permission-mode-base (niwa-session-permission-mode session)
-         :permission-mode-effective
-         (niwa-permission-mode-effective
-          session niwa--data-buffer (current-buffer))
          :active-work-paused
          (and (niwa-view--interaction-pauses-active-work-p descriptor) t)
          :pending-count
@@ -872,11 +824,9 @@ The separator rule and width-fitted cards are sized when rendered."
                    niwa-view--interaction-descriptors))))))
     (unless existing-overlay
       (let ((origin (plist-get descriptor :origin))
-            (kind (plist-get descriptor :kind))
             (session (niwa-view--session)))
         (when (and session origin
-                   (not (equal origin "/root"))
-                   (not (eq kind 'permission)))
+                   (not (equal origin "/root")))
           (overlay-put
            overlay 'niwa-agent-activity-release
            (niwa-agent-control-block-turn

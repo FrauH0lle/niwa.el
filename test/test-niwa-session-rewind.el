@@ -1347,7 +1347,7 @@ them are set, so the committing save keeps them."
          (local-root
           (file-name-as-directory
            (make-temp-file "niwa-remote-rewind-" t)))
-         buffer stopped)
+         buffer)
     (unwind-protect
         (niwa-test--with-local-shell-tramp (list host)
           (cl-destructuring-bind (workspace session session-dir segment)
@@ -1382,12 +1382,7 @@ them are set, so the committing save keeps them."
                     (old-head
                      (plist-get (niwa-session-publication session) :head)))
                 (cl-letf
-                    (((symbol-function 'niwa-execution-stop-services)
-                      (lambda (owner)
-                        (should (eq owner session))
-                        (should (= 1 (niwa-session-turn-count owner)))
-                        (setq stopped t)))
-                     ((symbol-function
+                    (((symbol-function
                        'niwa-session-rewind--stage-rewind)
                       (lambda (_session candidate actual-target staging-path
                                staging-buffer &rest _)
@@ -1408,7 +1403,6 @@ them are set, so the committing save keeps them."
                   (should
                    (niwa-session-rewind--commit-rewind
                     session buffer target nil nil)))
-                (should stopped)
                 (should
                  (equal generation
                         (plist-get (niwa-session-lease session)

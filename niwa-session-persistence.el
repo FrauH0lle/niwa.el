@@ -92,11 +92,6 @@
 (declare-function niwa-memory-pass-stop-all "niwa-memory-pass" ())
 (defvar niwa-memory-pass--inhibit-scheduling)
 
-;; `niwa-permission-log'
-(declare-function niwa-permission-log-flush "niwa-permission-log" (session))
-
-;; `niwa-sandbox'
-(defvar niwa-sandbox-mode)
 
 ;; `niwa-schedule'
 (declare-function niwa-schedule-restore-session "niwa-schedule" (session buffer))
@@ -453,18 +448,15 @@ reads live."
            (when (fboundp 'niwa-hooks-flush-log)
              (niwa-hooks-flush-log session))
            (when (fboundp 'niwa-tool-repair-flush-log)
-             (niwa-tool-repair-flush-log session))
-           (when (fboundp 'niwa-permission-log-flush)
-             (niwa-permission-log-flush session)))))
+             (niwa-tool-repair-flush-log session)))))
     ;; Only reserve when a log actually has something.  Each flush already
-    ;; returns early on an empty queue, and reserving for four of those
+    ;; returns early on an empty queue, and reserving for three of those
     ;; would renew the lease -- target I/O, and a warning when the lease
-    ;; cannot be renewed -- to write nothing at all.  The four queues are
+    ;; cannot be renewed -- to write nothing at all.  The three queues are
     ;; struct slots, so asking costs nothing.
     (if (or (niwa-session-telemetry-pending session)
             (niwa-session-hook-log-pending session)
             (niwa-session-repair-log-pending session)
-            (niwa-session-permission-log-pending session)
             (niwa-session-publication-diagnostic-backlog-p session))
         (niwa-session-publication-call-with-diagnostic-batch
          session flush)
@@ -1499,11 +1491,6 @@ mentions-shown reset to empty hash tables on load."
     (setf (niwa-session-save-path session)
           (file-name-as-directory session-dir)
           (niwa-session-publication session) publication)
-    ;; Workspace relocation: rewrite path-bearing fields if the saved
-    ;; root no longer matches the current workspace's root.
-    (when had-sidecar-p
-      (niwa-session-artifacts-reconcile-relocation
-       session (plist-get sidecar :workspace)))
     (let* ((buf-name     (niwa-session-buffer-name
                           (niwa-session-name session)
                           workspace))

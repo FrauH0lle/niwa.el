@@ -14,19 +14,21 @@
 (require 'niwa-view)
 (require 'niwa-view-composer)
 (require 'niwa-view-interaction)
+(require 'niwa-pending-inputs)
+(require 'niwa-view-control-transfer)
 (require 'niwa-view-render)
 (require 'niwa-view-stream)
 (require 'niwa-transcript)
 (require 'niwa-structs)
 (require 'niwa-pipeline)
-(require 'niwa-permissions)
+
 (require 'niwa-tool-registry)
 (require 'niwa-workspace)
 (require 'niwa-session-persistence)
 (require 'niwa-turn)
 (require 'niwa-tool-ui)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-prompt)
+
+
 (require 'niwa-goal)
 (require 'niwa-agents)
 (require 'niwa-agent-control)
@@ -78,23 +80,6 @@
       (should (= (window-point composer) (+ (niwa-view-composer-draft-start view-buf) 4)))
       (should (equal (niwa-view-composer-draft-text view-buf t) "> quoted\nsecond line"))
       (should-not (buffer-local-value 'niwa-view--interaction-focus-return view-buf))))
-
-  :doc "permission approval returns to the saved composer position"
-  (niwa-view-test--with-buffers
-    (switch-to-buffer view-buf)
-    (let ((composer (test-niwa-view-interaction--select-draft "> draft\nnext" 3))
-          outcome)
-      (with-current-buffer data-buf
-        (niwa-permission--prompt-async-with-content
-         "Allow operation?\n" nil (lambda (value) (setq outcome value))))
-      (should (= 3 (test-niwa-view-interaction--caret-offset view-buf)))
-      (niwa-view-jump-to-interaction)
-      (should (get-text-property (point) 'niwa-prompt-focus))
-      (call-interactively (key-binding (kbd "RET")))
-      (should (eq outcome 'allow-once))
-      (should (eq composer (selected-window)))
-      (should (= 3 (test-niwa-view-interaction--caret-offset view-buf)))
-      (should (equal (niwa-view-composer-draft-text view-buf t) "> draft\nnext"))))
 
   :doc "Ask keeps focus through answer redraw and returns after submission"
   (niwa-view-test--with-buffers
@@ -213,7 +198,7 @@
   (niwa-view-test--with-buffers
     (switch-to-buffer view-buf)
     (niwa-view-test--insert-composer-draft "draft" 2)
-    (test-niwa-view-interaction--card 'oldest 'permission 1)
+    (test-niwa-view-interaction--card 'oldest 'ask 1)
     (test-niwa-view-interaction--card 'middle 'plan 1)
     (test-niwa-view-interaction--card 'newest 'ask 1)
     (test-niwa-view-interaction--card 'queued 'pending-input 1)
@@ -265,44 +250,6 @@
       (should-error (niwa-view-jump-to-interaction) :type 'user-error)
       (should (eq composer (selected-window)))
       (should (= 0 (test-niwa-view-interaction--caret-offset view-buf))))))
-
-(niwa-deftest niwa-view--permission-absence-render
-  (:doc "the expired-queue notice informs without disturbing the composer")
-  ,test
-  (test)
-
-  :doc "the hold shows one notice, keeps the draft, and clearing removes it"
-  (niwa-view-test--with-buffers
-    (let ((niwa-permission-queue-timeout 3600)
-          (session (niwa-session--create :name "absence")))
-      (switch-to-buffer view-buf)
-      (with-current-buffer data-buf
-        (setq-local niwa--session session))
-      (setf (niwa-session-root-buffer session) data-buf)
-      (with-current-buffer view-buf
-        (setq-local niwa--session session)
-        (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4)
-        (setf (niwa-session-permission-absence session)
-              (list :expired-at (float-time) :count 3))
-        (niwa-view--interaction-rebuild)
-        (should (string-match-p "3 permission requests expired at"
-                                (buffer-string)))
-        (should (string-match-p "Send a message to resume"
-                                (buffer-string)))
-        (should (niwa-view-interaction-pending-p))
-        (should-not (niwa-view--interaction-active-work-paused-p))
-        (should (equal (niwa-view-composer-draft-text view-buf t) "> quoted\nsecond line"))
-        (should (= 4 (test-niwa-view-interaction--caret-offset view-buf)))
-        (niwa-view--interaction-rebuild)
-        (should (= 2 (length (split-string
-                              (buffer-string)
-                              "permission requests expired at"))))
-        (niwa-permission-absence-clear session)
-        (should-not (string-match-p "permission requests expired"
-                                    (buffer-string)))
-        (should-not (niwa-view-interaction-pending-p))
-        (should (equal (niwa-view-composer-draft-text view-buf t) "> quoted\nsecond line"))
-        (should (= 4 (test-niwa-view-interaction--caret-offset view-buf)))))))
 
 (niwa-deftest niwa-view-interaction-ownership ()
   ,test
@@ -434,7 +381,7 @@
   ,test
   (test)
   :doc "classifies actionable kinds and honors explicit overrides"
-  (dolist (kind '(ask permission plan preview request))
+  (dolist (kind '(ask plan preview request))
     (should (niwa-view--interaction-pauses-active-work-p
              (list :kind kind))))
   (should-not
@@ -511,7 +458,7 @@
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text view-buf t)))
           (should (= 4 (test-niwa-view-interaction--caret-offset view-buf)))))))
 
-  :doc "acquires one blocker per non-permission interaction identity"
+  :doc "acquires one blocker per interaction identity"
   (niwa-view-test--with-buffers
     (let* ((session (niwa-session--create :name "interaction-state"))
            (invocation
@@ -532,10 +479,6 @@
          '(:kind ask :id ask :origin "/root/worker" :body "updated"))
         (should (eq 'interaction-blocked
                     (niwa-agent-record-activity record)))
-        (should (= 1 (length (niwa-agent-record-blockers record))))
-        (niwa-view--interaction-register
-         '(:kind permission :id permission :origin "/root/worker"
-           :body "permission"))
         (should (= 1 (length (niwa-agent-record-blockers record)))))))
 
   :doc "actionable interactions pause active time without changing the draft"
@@ -553,7 +496,7 @@
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view-test--insert-composer-draft draft 4)
-        (dolist (kind '(ask permission plan preview request))
+        (dolist (kind '(ask plan preview request))
           (niwa-view--interaction-register
            (list :kind kind :id kind :origin "/root" :body "prompt"))
           (should (niwa-request-active-work-pause-started-at request))
@@ -635,42 +578,6 @@
         (should (eq 'running (niwa-agent-record-activity record)))
         (should-not (niwa-agent-record-blockers record))))))
 
-(niwa-deftest niwa-view--interaction-lifecycle-close
-  (:doc "records base and effective permission modes at open and close")
-  (niwa-view-test--with-buffers
-    (let ((session (niwa-session--create
-                    :name "interaction-telemetry"
-                    :permission-mode 'full-auto))
-          events)
-      (with-current-buffer data-buf
-        (setq-local niwa--session session))
-      (with-current-buffer view-buf
-        (setq-local niwa--session session)
-        (cl-letf (((symbol-function 'niwa-telemetry-record)
-                   (lambda (_session event &rest props)
-                     (push (cons event props) events))))
-          (niwa-view--interaction-register
-           '(:kind permission :id permission :origin "/root" :body "allow"))
-          (niwa-view--interaction-unregister 'permission)
-          (niwa-view--interaction-register
-           '(:kind preview :id fork :active-work-paused nil :body "fork"))
-          (niwa-view--interaction-unregister 'fork))
-        (let ((opened 0))
-          (dolist (event events)
-            (should (eq 'full-auto
-                        (plist-get (cdr event) :permission-mode-base)))
-            (should (eq 'full-auto
-                        (plist-get (cdr event) :permission-mode-effective)))
-            (when (eq (car event) 'interaction-opened)
-              (cl-incf opened)
-              (pcase (plist-get (cdr event) :kind)
-                ('permission
-                 (should (plist-get (cdr event) :active-work-paused)))
-                ('preview
-                 (should-not
-                  (plist-get (cdr event) :active-work-paused))))))
-          (should (= 2 opened)))
-        (should (assq 'interaction-closed events))))))
 
 (niwa-deftest niwa-view--interaction-delete-overlay ()
   ,test
@@ -737,7 +644,7 @@
       (test-niwa-view-interaction--card 'queued 'pending-input 1)
       (test-niwa-view-interaction--card 'old 'plan 1)
       (test-niwa-view-interaction--card 'mid 'ask 1)
-      (test-niwa-view-interaction--card 'new 'permission 1)
+      (test-niwa-view-interaction--card 'new 'ask 1)
       (cl-flet ((order ()
                   (sort (list 'queued 'old 'mid 'new)
                         :key #'test-niwa-view-interaction--card-start)))
@@ -771,7 +678,7 @@
             (offset (- (point) (test-niwa-view-interaction--card-start
                                 'visited))))
         ;; A lower-ranked kind under the former per-kind ordering.
-        (test-niwa-view-interaction--card 'arrived 'permission 5)
+        (test-niwa-view-interaction--card 'arrived 'ask 5)
         (should (< (test-niwa-view-interaction--card-start 'arrived)
                    (test-niwa-view-interaction--card-start 'visited)))
         (should (= row (count-screen-lines
@@ -840,24 +747,24 @@
   ,test
   (test)
 
-  :doc "permission and plan descriptors materialize as real text"
+  :doc "question and plan descriptors materialize as real text"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (let ((map (make-sparse-keymap)))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 2
-               :body "\npermission\n" :keymap map
-               :help-echo "Permission" :entry 'permission-entry
+         (list :kind 'ask :id 'question :count 2
+               :body "\nquestion\n" :keymap map
+               :help-echo "Question" :entry 'question-entry
                :activate #'ignore))
         (niwa-view--interaction-register
          (list :kind 'plan :id 'plan :count 1
                :body "\nplan\n" :keymap map
                :help-echo "Plan" :entry 'plan-entry
                :activate #'ignore)))
-      (should (equal "1 plan · 2 permissions pending"
+      (should (equal "1 plan · 2 questions pending"
                      (niwa-view--interaction-count-label)))
       (goto-char (point-min))
-      (search-forward "1 plan · 2 permissions pending"
+      (search-forward "1 plan · 2 questions pending"
                       (niwa-view-transcript-tail))
       (should (eq 'interaction (get-text-property
                                 (match-beginning 0)
@@ -867,8 +774,8 @@
                               'niwa-view-zone-id)))
       (should (overlayp (niwa-view-zone-region 'interaction)))
       (should (string-match-p "plan" (buffer-string)))
-      (should (string-match-p "permission" (buffer-string)))
-      (should (string-match-p "plan\n\npermission" (buffer-string)))
+      (should (string-match-p "question" (buffer-string)))
+      (should (string-match-p "plan\n\nquestion" (buffer-string)))
       (maphash
        (lambda (_id overlay)
          (should (< (overlay-start overlay) (overlay-end overlay)))
@@ -896,22 +803,22 @@
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 2
-               :body "permission\n" :entry 'permission-entry
+         (list :kind 'ask :id 'question :count 2
+               :body "question\n" :entry 'question-entry
                :activate #'ignore))
         (goto-char (point-min))
-        (search-forward "1 plan · 2 permissions pending")
+        (search-forward "1 plan · 2 questions pending")
         (let* ((plan-position (match-beginning 0))
-               (permission-position
+               (question-position
                 (+ plan-position (length "1 plan · 2 ")))
                (map (get-text-property plan-position 'keymap)))
           (should (eq 'niwa-view--show-pending-plan
                       (lookup-key map (kbd "RET"))))
           (should (lookup-key map [mouse-1]))
           (should (eq 'link (get-text-property plan-position 'face)))
-          (should-not (get-text-property permission-position 'keymap))
+          (should-not (get-text-property question-position 'keymap))
           (should-not
-           (get-text-property permission-position
+           (get-text-property question-position
                               'niwa-view-pending-plan))))))
 
   :doc "shared activation does not call interaction descriptor callbacks"
@@ -919,13 +826,13 @@
     (with-current-buffer view-buf
       (let ((called nil))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "permission needs an explicit outcome\n"
+         (list :kind 'ask :id 'question :count 1
+               :body "question needs an explicit outcome\n"
                :keymap (make-sparse-keymap)
-               :entry 'permission-entry
+               :entry 'question-entry
                :activate (lambda () (setq called t))))
         (goto-char (point-min))
-        (search-forward "permission needs" (niwa-view-transcript-tail))
+        (search-forward "question needs" (niwa-view-transcript-tail))
         (should-error (niwa-view-activate-at-point) :type 'user-error)
         (should-not called))))
 
@@ -981,33 +888,33 @@
       (let ((raw (test-niwa-view-interaction--raw-bytes
                   #xe2 #x80 #x9c ?x #xe2 #x80 #x9d)))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body (concat "\npermission " raw "\n")
+         (list :kind 'ask :id 'question :count 1
+               :body (concat "\nquestion " raw "\n")
                :keymap (make-sparse-keymap)
-               :entry 'permission-entry
+               :entry 'question-entry
                :activate #'ignore)))
-      (should (string-match-p "permission “x”" (buffer-string)))))
+      (should (string-match-p "question “x”" (buffer-string)))))
 
   :doc "ignores interaction markers that drift before the status zone"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (set-marker niwa-view--interaction-marker (point-min))
       (niwa-view--interaction-register
-       (list :kind 'permission :id 'permission :count 1
-             :body "\npermission below status\n"
+       (list :kind 'ask :id 'question :count 1
+             :body "\nquestion below status\n"
              :keymap (make-sparse-keymap)
-             :entry 'permission-entry
+             :entry 'question-entry
              :activate #'ignore))
       (let* ((text (buffer-substring-no-properties
                     (point-min) (niwa-view-transcript-tail)))
              (header (string-trim-right
                       (niwa-view--header-string data-buf)))
              (header-pos (string-search header text))
-             (permission-pos (string-search "permission below status"
+             (question-pos (string-search "question below status"
                                             text)))
         (should header-pos)
-        (should permission-pos)
-        (should (< header-pos permission-pos))
+        (should question-pos)
+        (should (< header-pos question-pos))
         (should (>= (overlay-start
                      (niwa-view-zone-region 'interaction))
                     (marker-position niwa-view--status-marker))))))
@@ -1027,20 +934,20 @@
         (set-marker niwa-view--status-marker (point-min))
         (set-marker niwa-view--interaction-marker (point-min))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "\npermission below header\n"
+         (list :kind 'ask :id 'question :count 1
+               :body "\nquestion below header\n"
                :keymap (make-sparse-keymap)
-               :entry 'permission-entry
+               :entry 'question-entry
                :activate #'ignore))
         (let* ((text (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail)))
                (header "niwa")
                (header-pos (string-search header text))
-               (permission-pos (string-search "permission below header"
+               (question-pos (string-search "question below header"
                                               text)))
           (should header-pos)
-          (should permission-pos)
-          (should (< header-pos permission-pos))
+          (should question-pos)
+          (should (< header-pos question-pos))
           (should (>= (overlay-start
                        (niwa-view-zone-region 'interaction))
                       (niwa-view--header-end-position)))))))
@@ -1050,9 +957,9 @@
     (niwa-view-test--with-buffers
       (with-current-buffer view-buf
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "permission\n" :keymap (make-sparse-keymap)
-               :entry 'permission-entry :activate #'ignore))
+         (list :kind 'ask :id 'question :count 1
+               :body "question\n" :keymap (make-sparse-keymap)
+               :entry 'question-entry :activate #'ignore))
         (niwa-view--start-spinner "Working...")
         (should (overlayp (niwa-view-zone-region 'interaction)))
         (should (string-search "Working" (niwa-view-test--rail-text)))
@@ -1062,19 +969,19 @@
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view--interaction-register
-       (list :kind 'permission :id 'permission :count 1
-             :body "permission prompt\n" :keymap (make-sparse-keymap)
-             :entry 'permission-entry :activate #'ignore))
+       (list :kind 'plan :id 'plan :count 1
+             :body "Plan prompt\n" :keymap (make-sparse-keymap)
+             :entry 'plan-entry :activate #'ignore))
       (niwa-view--interaction-clear-for-rebuild)
       (let ((text (buffer-substring-no-properties
                    (point-min) (niwa-view-transcript-tail))))
-        (should-not (string-match-p "permission prompt" text))
+        (should-not (string-match-p "Plan prompt" text))
         (should (= 0 (hash-table-count
                       niwa-view--interaction-descriptors)))
         (should (= 0 (hash-table-count
                       niwa-view--interaction-overlays))))))
 
-  :doc "status redraw stays above existing permission interaction"
+  :doc "status redraw stays above existing question interaction"
   (niwa-view-test--with-buffers
     (let* ((ws (niwa-workspace--create
                 :type 'project :id "/tmp/view-interaction-order/"
@@ -1086,10 +993,10 @@
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "permission prompt\n"
+         (list :kind 'ask :id 'question :count 1
+               :body "question prompt\n"
                :keymap (make-sparse-keymap)
-               :entry 'permission-entry
+               :entry 'question-entry
                :activate #'ignore))
         (cl-letf (((symbol-function 'niwa-view--agent-status-collect)
                    (lambda ()
@@ -1106,9 +1013,9 @@
             (goto-char (point-min))
             (search-forward "Blocked   agent    /root/verifier")
             (setq agent-pos (match-beginning 0))
-            (search-forward "1 permission pending")
+            (search-forward "1 question pending")
             (setq separator-pos (match-beginning 0))
-            (search-forward "permission prompt")
+            (search-forward "question prompt")
             (setq prompt-pos (match-beginning 0)))
           (should (eq 'status (get-text-property
                                agent-pos
@@ -1121,159 +1028,31 @@
           (should (eq :separator (get-text-property
                                   separator-pos 'niwa-view-zone-id)))
           (should (< agent-pos separator-pos))
-          (let ((permission-overlay
-                 (gethash 'permission niwa-view--interaction-overlays)))
-            (should (overlayp permission-overlay))
-            (should (<= separator-pos (overlay-start permission-overlay))))
+          (let ((question-overlay
+                 (gethash 'question niwa-view--interaction-overlays)))
+            (should (overlayp question-overlay))
+            (should (<= separator-pos (overlay-start question-overlay))))
           (should (<= separator-pos prompt-pos))))))
-
-  :doc "permission prompt appears below existing agent status"
-  (niwa-view-test--with-buffers
-    (let* ((ws (niwa-workspace--create
-                :type 'project :id "/tmp/view-interaction-after-status/"
-                :root "/tmp/view-interaction-after-status/"
-                :name "view-interaction-after-status"))
-           (session (niwa-session-create "main" ws))
-           (outcomes nil))
-      (with-current-buffer data-buf
-        (setq-local niwa--session session)
-        (setq-local niwa--view-buffer view-buf))
-      (with-current-buffer view-buf
-        (setq-local niwa--session session)
-        (cl-letf (((symbol-function 'niwa-view--agent-status-collect)
-                   (lambda ()
-                     (list (list :path "/root/verifier"
-                                 :status 'blocked
-                                 :role "verifier"
-                                 :description "Verify tracked diff"
-                                 :calls 19)))))
-          (niwa-view--render-agent-status))
-        (should (string-match-p
-                 "Blocked   agent    /root/verifier"
-                 (buffer-substring-no-properties
-                  (point-min) (niwa-view-transcript-tail)))))
-      (with-current-buffer data-buf
-        (niwa-permission-request
-         (list :kind 'generic
-               :tool-name "Read"
-               :specifier-key :path
-               :specifier-value "/tmp/after-status.txt"
-               :include-always nil
-               :origin "/root/verifier"
-               :callback (lambda (outcome) (push outcome outcomes)))
-         session))
-      (with-current-buffer view-buf
-        (should-not outcomes)
-        (let* ((text (buffer-substring-no-properties
-                      (point-min) (niwa-view-transcript-tail)))
-               (agent-pos (string-search
-                           "Blocked   agent    /root/verifier" text))
-               (permission-pos (string-search "Permission Request" text)))
-          (should agent-pos)
-          (should permission-pos)
-          (should (< agent-pos permission-pos))
-          (should (string-search "1 permission pending" text))
-          (goto-char (point-min))
-          (search-forward "1 permission pending" (niwa-view-transcript-tail))
-          (should (eq :separator (get-text-property
-                                  (match-beginning 0)
-                                  'niwa-view-zone-id)))))))
-
-  :doc "permission queue renders only the FIFO head while request progress is visible"
-  (let ((niwa-view-spinner-animate nil))
-    (niwa-view-test--with-buffers
-      (let ((session (niwa-session--create
-                      :name "test"
-                      :workspace nil
-                      :permission-rules nil
-                      :permission-mode 'ask
-                      :permission-queue nil
-                      :pending-plan-approval nil))
-            outcomes)
-        (with-current-buffer data-buf
-          (setq-local niwa--session session)
-          (setq-local niwa--view-buffer view-buf))
-        (with-current-buffer view-buf
-          (setq-local niwa--session session)
-          (niwa-view--start-spinner "Working..."))
-        (cl-letf (((symbol-function 'niwa--prompt-block-face)
-                   (lambda () 'ask)))
-          (with-current-buffer data-buf
-            (dolist (path '("/tmp/one.el" "/tmp/two.el" "/tmp/three.el"))
-              (let ((captured-path path))
-                (niwa-permission-request
-                 (list :kind 'generic
-                       :tool-name "Read"
-                       :specifier-key :path
-                       :specifier-value captured-path
-                       :include-always nil
-                       :origin "/root"
-                       :callback
-                       (lambda (outcome)
-                         (push (cons captured-path outcome) outcomes)))
-                 session)))))
-        (with-current-buffer view-buf
-          (cl-labels
-              ((display-text ()
-                 (buffer-substring-no-properties
-                  (point-min) (niwa-view-transcript-tail)))
-               (head-overlay ()
-                 (let* ((entry (car (niwa-session-permission-queue
-                                     session)))
-                        (id (niwa-queue--entry-metadata-get
-                             entry :interaction-id)))
-                   (and id (gethash id niwa-view--interaction-overlays))))
-               (settle-head ()
-                 (niwa--prompt--settle (head-overlay) 'allow-once))
-               (should-show (count visible-path hidden-paths)
-                 (let ((text (display-text)))
-                   (should (= 1 (niwa-view-test--count-substring
-                                 "Permission Request" text)))
-                   (should (string-search
-                            (format "%d permission%s pending"
-                                    count (if (= count 1) "" "s"))
-                            text))
-                   (should (string-search visible-path text))
-                   (dolist (path hidden-paths)
-                     (should-not (string-search path text))))))
-            (should-show 3 "/tmp/one.el" '("/tmp/two.el" "/tmp/three.el"))
-            (settle-head)
-            (should-show 2 "/tmp/two.el" '("/tmp/one.el" "/tmp/three.el"))
-            (settle-head)
-            (should-show 1 "/tmp/three.el" '("/tmp/one.el" "/tmp/two.el"))
-            (settle-head)
-            (let ((text (display-text)))
-              (should (= 0 (niwa-view-test--count-substring
-                            "Permission Request" text)))
-              (should-not (string-search "permission pending" text))
-              (should-not (string-search "permissions pending" text))
-              (should-not (string-search "/tmp/one.el" text))
-              (should-not (string-search "/tmp/two.el" text))
-              (should-not (string-search "/tmp/three.el" text)))
-            (should (equal '(("/tmp/three.el" . allow-once)
-                             ("/tmp/two.el" . allow-once)
-                             ("/tmp/one.el" . allow-once))
-                           outcomes)))))))
 
   :doc "render removes interaction fragment text from a dead region overlay"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view--interaction-register
-       (list :kind 'permission :id 'old-permission :count 1
-             :body "old permission prompt\n" :keymap (make-sparse-keymap)
+       (list :kind 'plan :id 'old-plan :count 1
+             :body "old Plan prompt\n" :keymap (make-sparse-keymap)
              :entry 'old-entry :activate #'ignore))
       (delete-overlay (niwa-view-zone-region 'interaction))
       (niwa-view--interaction-clear-for-rebuild)
       (niwa-view--interaction-register
-       (list :kind 'permission :id 'new-permission :count 1
-             :body "new permission prompt\n" :keymap (make-sparse-keymap)
+       (list :kind 'plan :id 'new-plan :count 1
+             :body "new Plan prompt\n" :keymap (make-sparse-keymap)
              :entry 'new-entry :activate #'ignore))
       (let ((text (buffer-substring-no-properties
                    (point-min) (niwa-view-transcript-tail))))
         (should (= 0 (niwa-view-test--count-substring
-                      "old permission prompt" text)))
+                      "old Plan prompt" text)))
         (should (= 1 (niwa-view-test--count-substring
-                      "new permission prompt" text))))))
+                      "new Plan prompt" text))))))
 
   :doc "clears stale interaction prompt overlays without settling"
   (niwa-view-test--with-buffers
@@ -1281,7 +1060,7 @@
       (let ((outcomes nil)
             (ov (make-overlay (point-min) (point-min)
                               (current-buffer) nil t)))
-        (overlay-put ov 'niwa-view-interaction-id 'stale-permission)
+        (overlay-put ov 'niwa-view-interaction-id 'stale-question)
         (overlay-put ov 'niwa-user-request t)
         (overlay-put ov 'niwa--callback
                      (lambda (outcome) (push outcome outcomes)))
@@ -1346,9 +1125,9 @@
              (composer (test-niwa-view-interaction--select-draft "> quoted\nsecond line" 4)))
         (with-current-buffer view-buf
           (let ((overlay (niwa-view--interaction-register
-                          (list :kind 'permission :id 'permission :count 1
-                                :body "\npermission\n" :keymap (make-sparse-keymap)
-                                :help-echo "Permission" :entry 'permission-entry
+                          (list :kind 'ask :id 'question :count 1
+                                :body "\nquestion\n" :keymap (make-sparse-keymap)
+                                :help-echo "Question" :entry 'question-entry
                                 :activate #'ignore))))
             (should (= (window-point view-window) (point-min)))
             (should (overlay-get overlay 'read-only))
@@ -1441,9 +1220,9 @@
         (setq niwa-view--in-flight-turn-start
               (copy-marker niwa-view--status-marker t))
         (niwa-view--interaction-register
-         (list :kind 'permission :id 'permission :count 1
-               :body "\npermission\n" :keymap map
-               :help-echo "Permission" :entry 'permission-entry
+         (list :kind 'ask :id 'question :count 1
+               :body "\nquestion\n" :keymap map
+               :help-echo "Question" :entry 'question-entry
                :activate #'ignore))
         (cl-letf (((symbol-function 'niwa-view--interaction-rebuild)
                    #'ignore))
@@ -1451,32 +1230,28 @@
         (let* ((text (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail)))
                (assistant-pos (string-match-p "Assistant" text))
-               (permission-pos (string-match-p "permission" text)))
+               (question-pos (string-match-p "question" text)))
           (should assistant-pos)
-          (should permission-pos)
-          (should (< assistant-pos permission-pos)))
+          (should question-pos)
+          (should (< assistant-pos question-pos)))
         (niwa-view--interaction-clear)
         (let ((text (buffer-substring-no-properties
                      (point-min) (niwa-view-transcript-tail))))
           (should (string-match-p "Assistant" text))
           (should (string-match-p "Working through it" text))
-          (should-not (string-match-p "permission" text))))))
+          (should-not (string-match-p "question" text))))))
 
-  :doc "rerender rebuilds from live queues without settling"
+  :doc "rerender rebuilds pending plan approval without settling"
   (niwa-view-test--with-buffers
       (let* ((session (niwa-session--create
                        :name "test"
                        :workspace nil
-                       :permission-rules nil
-                       :permission-mode 'ask
-                       :permission-queue nil
                        :pending-plan-approval nil))
              (request
               (niwa-request--create
                :session session
                :started-at (current-time)))
-             (plan-outcomes nil)
-             (permission-outcomes nil))
+             (plan-outcomes nil))
         (with-current-buffer data-buf
           (setq-local niwa--session session)
           (setq-local niwa--current-request request))
@@ -1495,15 +1270,6 @@
                             :callback
                             (lambda (outcome)
                               (push outcome plan-outcomes))))
-          (setf (niwa-session-permission-queue session)
-                (list (list :kind 'generic
-                            :tool-name "Read"
-                            :specifier-value "/tmp/file.txt"
-                            :include-always t
-                            :session session
-                            :callback
-                            (lambda (outcome)
-                              (push outcome permission-outcomes)))))
           (niwa-view--interaction-rebuild)
           (let ((pause-started
                  (niwa-request-active-work-pause-started-at request)))
@@ -1513,8 +1279,7 @@
                      pause-started
                      (niwa-request-active-work-pause-started-at request))))
           (should-not plan-outcomes)
-          (should-not permission-outcomes)
-          (should (equal "1 plan · 1 permission pending"
+          (should (equal "1 plan pending"
                          (niwa-view--interaction-count-label)))
           (let ((kinds nil))
             (maphash
@@ -1523,138 +1288,7 @@
                (should (plist-member descriptor :entry))
                (should (plist-get descriptor :activate)))
              niwa-view--interaction-descriptors)
-            (should (memq 'plan kinds))
-            (should (memq 'permission kinds))))))
-
-  :doc "nested authority prompt stays root-owned and preserves the active composer"
-  (niwa-view-test--with-buffers
-      (let* ((session (niwa-session--create
-                       :name "test"
-                       :workspace nil
-                       :permission-rules nil
-                       :permission-mode 'ask
-                       :permission-queue nil
-                       :pending-plan-approval nil))
-             (agent (niwa-agent--create :name "verifier"))
-             (inv (niwa-agent-invocation-create agent))
-             (agent-buf (generate-new-buffer " *test-agent-perm*"))
-             (origin "/root/worker/verifier")
-             (draft "> first line\nsecond line")
-             (point-offset (length "> first"))
-             (outcomes nil))
-        (unwind-protect
-            (progn
-              (setf (niwa-agent-invocation-agent-id inv)
-                    "verifier--0123456789abcdef0123456789abcdef")
-              (setf (niwa-agent-invocation-path inv) origin)
-              (setf (niwa-agent-invocation-parent-data-buffer inv)
-                    data-buf)
-              (setf (niwa-agent-invocation-parent-session inv)
-                    session)
-              (with-current-buffer data-buf
-                (setq-local niwa--session session)
-                (niwa-request-begin session))
-              (with-current-buffer view-buf
-                (setq-local niwa--session session)
-                (niwa-view-test--insert-composer-draft
-                 draft point-offset))
-              (setf (niwa-session-agent-registry session)
-                    (list
-                     (cons "/root/worker"
-                           (niwa-agent-record--create
-                            :path "/root/worker" :parent-path "/root"
-                            :activity 'idle))
-                     (cons origin
-                           (niwa-agent-record--create
-                            :path origin :parent-path "/root/worker"
-                            :activity 'running :invocation inv))))
-              (with-current-buffer agent-buf
-                (org-mode)
-                (setq-local niwa--session session)
-                (setq-local niwa--agent-invocation inv)
-                (setq-local niwa--view-buffer view-buf)
-                (niwa-request-begin session))
-              (cl-letf (((symbol-function 'niwa--prompt-block-face)
-                         (lambda () 'ask)))
-                (with-current-buffer agent-buf
-                  (niwa-permission-request
-                   (list :kind 'sandbox
-                         :tool-name "Bash"
-                         :detail "npx @emacs-eask/cli test"
-                         :sandbox-permissions 'additive
-                         :justification "Run the repository tests?"
-                         :show-operation-authority t
-                         :operation-pending-p nil
-                         :requested-additional-permissions '(:network t)
-                         :missing-additional-permissions '(:network t)
-                         :include-always nil
-                         :origin (niwa-current-origin)
-                         :request-id
-                         (niwa-request-id niwa--current-request)
-                         :callback
-                         (lambda (outcome)
-                           (push outcome outcomes)))
-                   session)))
-              (let* ((entry (car (niwa-session-permission-queue session)))
-                     (interaction-id
-                      (niwa-queue--entry-metadata-get
-                       entry :interaction-id)))
-                (should interaction-id)
-                (should (= 1 (niwa-agent-control--active-count session)))
-                (should (equal origin (plist-get entry :origin)))
-                (with-current-buffer view-buf
-                  (let ((overlay
-                         (gethash interaction-id
-                                  niwa-view--interaction-overlays)))
-                    (should overlay)
-                    (should
-                     (equal origin
-                            (overlay-get
-                             overlay 'niwa-view-interaction-origin))))
-                  (should (string-match-p
-                           "Invocation Authority Request"
-                           (buffer-substring-no-properties
-                            (point-min) (point-max))))
-                  (should (string-match-p
-                           (regexp-quote (format "from %s" origin))
-                           (buffer-substring-no-properties
-                            (point-min) (point-max))))
-                  (should (string= draft (niwa-view-composer-draft-text view-buf t)))
-                  (should (= point-offset (test-niwa-view-interaction--caret-offset view-buf)))
-                  (should-not niwa--prompt-overlays))
-                (with-current-buffer agent-buf
-                  (should-not
-                   (string-match-p
-                    "Invocation Authority Request"
-                    (buffer-substring-no-properties
-                     (point-min) (point-max)))))
-                (with-current-buffer data-buf
-                  (niwa-request-end))
-                (should-not outcomes)
-                (should (= 1 (niwa-agent-control--active-count session)))
-                (should (= 1 (length
-                              (niwa-session-permission-queue session))))
-                (with-current-buffer view-buf
-                  (should (gethash interaction-id
-                                   niwa-view--interaction-overlays))
-                  (cl-letf (((symbol-function 'niwa--prompt-block-face)
-                             (lambda () 'ask)))
-                    (niwa-view--full-rerender))
-                  (should-not outcomes)
-                  (should (= 1 (length
-                                (niwa-session-permission-queue
-                                 session))))
-                  (should (string-match-p
-                           "Invocation Authority Request"
-                           (buffer-substring-no-properties
-                            (point-min) (point-max))))
-                  (should (string= draft (niwa-view-composer-draft-text view-buf t)))
-                  (should (= point-offset (test-niwa-view-interaction--caret-offset view-buf))))
-                (with-current-buffer agent-buf
-                  (niwa-request-end))
-                (should (equal '(aborted) outcomes))))
-          (when (buffer-live-p agent-buf)
-            (kill-buffer agent-buf)))))
+            (should (equal '(plan) kinds))))))
 
   :doc "interaction target ignores transcript inspection view"
   (niwa-view-test--with-buffers
@@ -1702,9 +1336,8 @@
       (let* ((draft "> first line\nsecond line")
              (point-offset (length "> first"))
              ;; Arrival order differs from any per-kind ranking.
-             (kinds '(plan permission pending-input ask preview request))
+             (kinds '(plan pending-input ask preview request))
              (bodies '((pending-input . "follow-up body")
-                       (permission . "permission body")
                        (ask . "question body")
                        (request . "access body")
                        (plan . "plan body")
@@ -1737,12 +1370,11 @@
                (plan (string-search "plan body" text))
                (request (string-search "access body" text))
                (ask (string-search "question body" text))
-               (permission (string-search "permission body" text))
                (queued (string-search "follow-up body" text)))
           ;; Newest farthest from the composer; pending input pinned to it.
-          (should (< request preview ask permission plan queued)))
+          (should (< request preview ask plan queued)))
         (should (equal
-                 "1 preview · 1 plan · 1 request · 1 question · 1 permission · 1 input pending"
+                 "1 preview · 1 plan · 1 request · 1 question · 1 input pending"
                  (niwa-view--interaction-count-label)))
         (dolist (pair overlays)
           (let* ((kind (car pair))
@@ -1785,7 +1417,7 @@
   :doc "an unchanged rebuild leaves zone text, point, and overlays untouched"
   (niwa-view-test--with-buffers
     (let ((session (niwa-session--create :name "rebuild-noop"))
-          (descriptor '(:kind permission :id transfer-prompt :origin "/root"
+          (descriptor '(:kind control-transfer :id transfer-prompt :origin "/root"
                         :body "Grant control transfer?"))
           (draft "> quoted\nsecond line"))
       (with-current-buffer data-buf
@@ -1812,51 +1444,6 @@
                                          niwa-view--interaction-overlays)))
             (should (equal draft (niwa-view-composer-draft-text view-buf t))))))))
 
-  :doc "a queue rebuild does not toggle active progress through transfer UI"
-  (let ((niwa-view-spinner-animate nil))
-    (niwa-view-test--with-buffers
-      (let* ((session (niwa-session--create
-                       :name "rebuild-progress"
-                       :permission-mode 'ask))
-             (request (niwa-request--create
-                       :session session :started-at (current-time)))
-             (entry (list :kind 'generic
-                          :tool-name "Read"
-                          :specifier-value "/tmp/file.txt"
-                          :include-always nil
-                          :origin "/root"
-                          :session session
-                          :callback #'ignore)))
-        (setf (niwa-session-permission-queue session) (list entry))
-        (with-current-buffer data-buf
-          (setq-local niwa--session session
-                      niwa--current-request request))
-        (with-current-buffer view-buf
-          (setq-local niwa--session session)
-          (niwa-view--start-spinner "Working...")
-          (cl-letf (((symbol-function
-                      'niwa-view-control-transfer-current-descriptor)
-                     (lambda ()
-                       '(:kind control-transfer :id control-transfer
-                         :body "Transfer status")))
-                    ((symbol-function 'niwa-view--spinner-elapsed-label)
-                     (lambda () nil)))
-            (niwa-view--interaction-rebuild)
-            (goto-char (point-min))
-            (search-forward "Permission Request")
-            (let ((position (point))
-                  (tick (buffer-chars-modified-tick))
-                  (pause-started
-                   (niwa-request-active-work-pause-started-at request)))
-              (should pause-started)
-              (niwa-view--interaction-rebuild)
-              (should (= position (point)))
-              (should (= tick (buffer-chars-modified-tick)))
-              (should (equal
-                       pause-started
-                       (niwa-request-active-work-pause-started-at
-                        request)))))))))
-
   :doc "a producer error still reconciles the partially rebuilt zone"
   (niwa-view-test--with-buffers
     (let ((session (niwa-session--create :name "rebuild-error")))
@@ -1865,7 +1452,7 @@
       (with-current-buffer view-buf
         (setq-local niwa--session session)
         (niwa-view--interaction-register
-         '(:kind permission :id stale :body "stale permission"))
+         '(:kind plan :id stale :body "stale Plan"))
         (cl-letf (((symbol-function
                     'niwa-view-control-transfer-current-descriptor)
                    (lambda () (error "Producer failed"))))
@@ -1874,7 +1461,7 @@
         (should-not (gethash 'stale niwa-view--interaction-descriptors))
         (should-not (gethash 'stale niwa-view--interaction-overlays))
         (should-not (string-search
-                     "stale permission"
+                     "stale Plan"
                      (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail))))))))
 
@@ -1911,48 +1498,6 @@ TIMERS is a cons cell whose car holds captured `(FUNCTION . ARGS)' entries."
              (error "Loaded the agent transcript view")))))))
     (should (equal "" (buffer-string))))
 
-  :doc "a Goal held by a child agent's permission card continues once it is decided"
-  (niwa-view-test--with-buffers
-    (let* ((goal (niwa-goal--create
-                  :id "held" :objective "Ship" :status 'active
-                  :tokens-used 0 :time-used-seconds 0 :turns-run 0))
-           (session (niwa-session--create :name "held-goal" :goal goal))
-           (niwa-permission-reviewer 'user)
-           (timers (list nil))
-           outcome dispatched)
-      (with-current-buffer data-buf
-        (setq-local niwa--session session))
-      (with-current-buffer view-buf
-        (setq-local niwa--session session))
-      (switch-to-buffer view-buf)
-      (cl-letf (((symbol-function 'run-at-time)
-                 (lambda (_time _repeat function &rest args)
-                   (push (cons function args) (car timers))
-                   nil))
-                ((symbol-function 'niwa-transport-run-when-idle)
-                 (lambda (_key _path thunk &rest _) (funcall thunk) t))
-                ((symbol-function 'niwa--submit-generated-turn)
-                 (lambda (&rest _) (setq dispatched t))))
-        (with-current-buffer data-buf
-          (niwa-permission-request
-           (list :kind 'generic :tool-name "Read" :origin "/root/worker"
-                 :data-buffer data-buf
-                 :callback (lambda (value) (setq outcome value)))
-           session))
-        (should (niwa-session-permission-queue session))
-        (should (eq 'interaction
-                    (niwa-goal-continue-if-idle session data-buf)))
-        (test-niwa-view-interaction--run-deferred timers)
-        (should-not dispatched)
-        (with-current-buffer view-buf
-          (niwa-view-jump-to-interaction)
-          (should (get-text-property (point) 'niwa-prompt-focus))
-          (call-interactively (key-binding (kbd "RET"))))
-        (should (eq 'allow-once outcome))
-        (should-not (niwa-session-permission-queue session))
-        (test-niwa-view-interaction--run-deferred timers)
-        (should dispatched))))
-
   :doc "offers only once the last pending interaction closes"
   (niwa-view-test--with-buffers
     (let ((session (niwa-session--create :name "offer"))
@@ -1975,7 +1520,7 @@ TIMERS is a cons cell whose car holds captured `(FUNCTION . ARGS)' entries."
   :doc "a rebuild offers only when it drops an interaction"
   (niwa-view-test--with-buffers
     (let ((session (niwa-session--create :name "rebuild-offer"))
-          (descriptor '(:kind permission :id transfer :origin "/root"
+          (descriptor '(:kind control-transfer :id transfer :origin "/root"
                         :body "Grant control?"))
           offers)
       (with-current-buffer data-buf

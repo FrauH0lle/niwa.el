@@ -146,7 +146,6 @@
                     ("queued input" :pending-steering ("steering"))
                     ("queued input" :pending-follow-ups ("follow-up"))
                     ("a plan approval" :pending-plan-approval t)
-                    ("a permission prompt" :permission-queue (prompt))
                     ("an agent turn" :agent-reservations (reservation))))
       (let ((session (apply #'niwa-session--create
                             :root-buffer (current-buffer) (cdr case))))

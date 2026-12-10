@@ -1095,7 +1095,7 @@ When SESSION is non-nil, recheck its target without accepting replacement."
           (niwa-execution-target-restore-incarnation
            target (plist-get sidecar :target-incarnation)))
         (if (and (not session) (niwa-execution-target-remote-p target))
-            (let ((readiness (niwa-execution-target-probe target t 'off)))
+            (let ((readiness (niwa-execution-target-probe target t)))
               (unless (eq 'ready (plist-get readiness :status))
                 (user-error "Execution target is unavailable: %s"
                             (or (plist-get readiness :error) (plist-get readiness :reason)))))

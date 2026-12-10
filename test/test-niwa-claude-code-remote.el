@@ -38,8 +38,6 @@
                         default-directory root)
             (niwa-session-set-root-buffer session buffer)
             (test-niwa-execution-remote--accept-storage session)
-            (setf (niwa-session-permission-mode session) 'full-auto
-                  (niwa-session-sandbox-mode session) 'required)
             (niwa-session-artifacts-ensure-files session buffer)
             (write-region "target evidence\n" nil (file-name-concat root "input.txt") nil 'silent)
             ;; The adapter runs in the neutral conversation directory on the host.

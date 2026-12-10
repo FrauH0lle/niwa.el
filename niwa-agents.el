@@ -454,7 +454,6 @@ and render-data markers are runtime-only caches for cheap live updates."
   (tool-catalog nil :type list)
   (plan-read-only nil :type boolean)
   ;; Accepted implementation permission inherited by this invocation only.
-  permission-mode-override
   ;; Persistence
   (agent-id nil :type (or null string))
   (path nil :type (or null string))
@@ -474,7 +473,6 @@ and render-data markers are runtime-only caches for cheap live updates."
   ;; Rules accumulate across nested skills (additive); model/effort are
   ;; last-writer-wins.  A fork starts with only the fork skill's own rules;
   ;; the parent's request rules never propagate to a child.
-  (skill-permission-rules nil :type list)
   frozen-configuration
   ;; Skill-scoped selector, stored as (:tier TIER) or (:backend BACKEND :model
   ;; MODEL). The historical slot name is kept because request-scoped skill code
@@ -584,12 +582,6 @@ discovery without adding an availability reminder."
       (push (niwa-reminders-make-max-turns-warning) reminders))
     (niwa-agent-invocation--create
      :agent agent
-     :permission-mode-override
-     (if niwa--current-request
-         (niwa-request-permission-mode-override niwa--current-request)
-       (and niwa--agent-invocation
-            (niwa-agent-invocation-permission-mode-override
-             niwa--agent-invocation)))
      :reminders reminders
      :hook-rules (copy-sequence (niwa-agent-hook-rules agent))
      :turn-count 0

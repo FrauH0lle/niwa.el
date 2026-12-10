@@ -17,9 +17,8 @@ agent with your effective instructions and capabilities.
   even when copying parent context; specify ownership and the compact result needed.
 - **General-purpose (omit `role`)**: use for ordinary delegation, including
   research, implementation, debugging, and mixed tasks. The child inherits your
-  effective instructions, tools, model policy, and delegation capability, subject
-  to the same permission constraints. Choose a named role when its specialization
-  fits the assignment.
+  effective instructions, tools, model policy, and delegation capability.
+  Choose a named role when its specialization fits the assignment.
 - Effective role, instructions, tools, model/effort, and inherited request settings
   are frozen at spawn and reused on follow-ups.
 - `context` defaults to `none`. `summary` makes one disclosed summarization
@@ -36,8 +35,7 @@ agent with your effective instructions and capabilities.
   your execution directory. It must be in the session workspace or a registered
   Git worktree of the same repository on the same target. The child and its
   descendants use it for execution and relative file paths, including retained
-  follow-ups. Omit it to inherit your directory. This does not grant filesystem
-  authority or widen sandbox writable roots.
+  follow-ups. Omit it to inherit your directory.
 - The child runs independently and sends its terminal RESULT to its spawn parent,
   waking an idle parent. Use WaitAgent when you need
   to wait within your current turn. The child's path remains reserved for

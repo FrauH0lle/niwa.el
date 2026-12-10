@@ -37,8 +37,6 @@
 
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
-(declare-function niwa-agent-invocation-permission-mode-override
-                  "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-plan-read-only
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-require-path
@@ -142,20 +140,6 @@
 (autoload 'niwa-pending-inputs-schedule-held-input-delivery "niwa-pending-inputs")
 (autoload 'niwa-view--schedule-follow-up-drain "niwa-pending-inputs")
 
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer request invocation))
-(declare-function niwa-permission-mode-normalize
-                  "niwa-permission-mode" (mode))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-(autoload 'niwa-permission-mode-normalize "niwa-permission-mode")
-
-;; `niwa-permission-queue'
-(declare-function niwa-permission-queue-sweep-request
-                  "niwa-permission-queue"
-                  (request-id &optional session no-render))
-
 ;; `niwa-persistence'
 (declare-function niwa-instruction-store-owes-p
                   "niwa-persistence" (session))
@@ -180,11 +164,6 @@
                   "niwa-reminders" (buffer))
 (autoload 'niwa-reminders-restore-reserved-context "niwa-reminders")
 
-
-;; `niwa-sandbox'
-(declare-function niwa-sandbox-mode-effective
-                  "niwa-sandbox" (&optional session permission-mode))
-(autoload 'niwa-sandbox-mode-effective "niwa-sandbox")
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-assert-mutation-authority
@@ -423,7 +402,7 @@ caller for telemetry.  Return non-nil when this call made the request."
               (target (niwa-session-execution-target session)))
     (when (niwa-execution-target-remote-p target)
       (niwa-execution-target-probe
-       target nil (niwa-sandbox-mode-effective session))
+       target)
       (unless (niwa-execution-target-ready-p target)
         (user-error "Execution target is not ready: %s"
                     (niwa-execution-target-readiness-message target))))
@@ -462,7 +441,7 @@ from another session, a failed turn, or an open Pending Inputs cockpit."
 If `niwa--current-request' is already set, log a warning and replace
 it.  Signal instead if yielding checks or cancellation callbacks transfer
 ownership or start deferred settlement.  Return the new request struct.
-OPTIONS may explicitly supply `:permission-mode' and `:plan-read-only',
+OPTIONS may explicitly supply `:plan-read-only',
 including nil, instead of shared pending/session defaults.  Explicit mode
 does not consume pending mode.
 OPTIONS `:admitted' is called with the new request as soon as it owns the
@@ -522,16 +501,6 @@ recovery state alone."
   (let* ((implementation-policy
           (copy-tree (niwa-implementation-policy-validate
                       (niwa-implementation-policy-current session))))
-         (permission-mode-override
-          (when-let* ((mode
-                       (if (plist-member options :permission-mode)
-                           (plist-get options :permission-mode)
-                         (or niwa--pending-permission-mode
-                             (plist-get implementation-policy :permission-mode)
-                             (and niwa--agent-invocation
-                                  (niwa-agent-invocation-permission-mode-override
-                                   niwa--agent-invocation))))))
-            (niwa-permission-mode-normalize mode)))
          (origin (niwa-current-origin))
          (id (format "request-%s-%s"
                      (format-time-string "%Y%m%dT%H%M%S")
@@ -544,7 +513,6 @@ recovery state alone."
                    :id id
                    :session session
                    :implementation-policy implementation-policy
-                   :permission-mode-override permission-mode-override
                    :turn (1+ (or (niwa-session-turn-count session) 0))
                    :file-snapshots (make-hash-table :test #'equal)
                    :untracked-effects nil
@@ -572,8 +540,6 @@ recovery state alone."
       (funcall admitted request))
     (niwa--turn-resume-pending-input request)
     (setq niwa--pending-implementation-policy nil)
-    (unless (plist-member options :permission-mode)
-      (setq niwa--pending-permission-mode nil))
     ;; Emacs auto-saves only after input; an unattended turn needs its own
     ;; mid-turn checkpoints.
     (niwa-session-persistence-start-checkpoints)
@@ -589,13 +555,9 @@ recovery state alone."
     (when (equal origin "/root")
       (setf (niwa-session-agent-root-activity session) 'running))
     (niwa-telemetry-record
-     session 'request-queued :request-id id :origin origin
-     :permission-mode (niwa-permission-mode-effective session nil nil request)
-     :sandbox-mode (niwa-sandbox-mode-effective session))
+     session 'request-queued :request-id id :origin origin)
     (niwa-telemetry-record
-     session 'request-start :request-id id :origin origin
-     :permission-mode (niwa-permission-mode-effective session nil nil request)
-     :sandbox-mode (niwa-sandbox-mode-effective session))
+     session 'request-start :request-id id :origin origin)
     request))
 
 (defun niwa-request-call-owned (request buffer function &rest args)
@@ -610,17 +572,13 @@ Ignore delivery to a dead buffer, a cancelled request, or a replacement owner."
 
 (defun niwa-request-cancel (request &optional abort-plan-approval)
   "Cancel REQUEST terminally and drain its owned pending interactions.
-Queued permission prompts are swept only for REQUEST's identity.  Plan
+Plan
 approvals normally outlive the request that presented them; when
 ABORT-PLAN-APPROVAL is non-nil, abort it too."
   (when request
-    (let ((session (niwa-request-session request))
-          (request-id (niwa-request-id request)))
+    (let ((session (niwa-request-session request)))
       (setf (niwa-request-cancelled-p request) t)
       (niwa-request-drain-cancellers request)
-      (when (and request-id
-                 (fboundp 'niwa-permission-queue-sweep-request))
-        (niwa-permission-queue-sweep-request request-id session))
       (when (and abort-plan-approval
                  (fboundp 'niwa-plan-approval-abort))
         (niwa-plan-approval-abort session)))))
@@ -1417,11 +1375,7 @@ An older terminal callback must not clear a replacement submission."
         (when (and (plist-member info :niwa-pending-implementation-policy)
                    (eq niwa--pending-implementation-policy
                        (plist-get info :niwa-pending-implementation-policy)))
-          (setq niwa--pending-implementation-policy nil))
-        (when (and (plist-member info :niwa-pending-permission-mode)
-                   (eq niwa--pending-permission-mode
-                       (plist-get info :niwa-pending-permission-mode)))
-          (setq niwa--pending-permission-mode nil))))))
+          (setq niwa--pending-implementation-policy nil))))))
 
 (defvar niwa-workspace-schedule-run)
 (declare-function niwa-workspace-schedule--turn-settled "niwa-workspace-schedule" (outcome))

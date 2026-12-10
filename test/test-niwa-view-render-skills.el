@@ -10,7 +10,6 @@
                            "niwa-engine-test-support"))
 (require 'niwa-plan-handoff)
 (require 'niwa-pipeline)
-(require 'niwa-reminders)
 (require 'niwa-resource)
 (require 'niwa-skills-invoke)
 (require 'niwa-skills-plan)
@@ -49,12 +48,7 @@
                  nil (file-name-concat dir "SKILL.md") nil 'silent)))
             (niwa-model-set-session-provider
              session (niwa-model-resolve-provider "Claude Code:haiku") buffer)
-            (niwa-permission-mode-set-raw 'ask)
-            ;; This lightweight session omits ordinary installation defaults.
-            ;; Request-scoped policy does not run a session-mode transition to
-            ;; install the separate full-auto lifecycle reminder.
-            (niwa-session-ensure-reminder
-             session (niwa-reminders-make-mode-constraints))
+
             (setq-local gptel-system-prompt "Plan skill fixture" gptel-tools nil)
             (niwa-skills-install session buffer)
             (niwa-chat-install-request-hooks)
@@ -65,7 +59,7 @@
                               (niwa-plan-write-current plan session buffer) session))
                    (selection
                     (list :location 'here :context 'current :execution 'direct
-                          :mode 'full-auto :model-provider "Claude Code:sonnet"
+                          :model-provider "Claude Code:sonnet"
                           :reasoning-effort 'high
                           :skills
                           (list (list :name "alpha" :source-file source))
@@ -91,17 +85,12 @@
                 (should (equal '("sonnet" high) launch-policy))
                 (should
                  (equal '(:model-provider "Claude Code:sonnet"
-                          :reasoning-effort high :permission-mode full-auto)
+                          :reasoning-effort high)
                         (niwa-request-implementation-policy owner)))
-                (should (eq 'full-auto (niwa-request-permission-mode-override owner)))
-                (should (eq 'full-auto
-                            (niwa-permission-mode-effective session buffer nil owner)))
                 (should (equal "Claude Code:haiku" (niwa-session-model-provider session)))
                 (should-not (niwa-session-reasoning-effort session))
-                (should (eq 'ask (niwa-session-permission-mode session)))
                 (should (equal "haiku" (gptel--model-name gptel-model)))
                 (should-not gptel-reasoning-effort)
-                (should (eq 'ask niwa-permission-mode))
                 ;; Before polling the fixture, the request's user turn must
                 ;; already expose the attachments in the live view.
                 (with-current-buffer view
@@ -130,7 +119,6 @@
                   (should (string-search plan received))
                   (should (string-search "ALPHA ATTACHMENT BODY" received))
                   (should (string-search "BASE ATTACHMENT BODY" received))
-                  (should (string-search "Permission mode: `full-auto'" received))
                   (should-not (string-search "niwa-render-data" received)))
                 (should (eq 'success
                             (plist-get (niwa-engine-info owner) :niwa-acp-outcome)))
@@ -139,22 +127,17 @@
                 (should-not (niwa-session-goal session))
                 (should (equal "Claude Code:haiku" (niwa-session-model-provider session)))
                 (should-not (niwa-session-reasoning-effort session))
-                (should (eq 'ask (niwa-session-permission-mode session)))
                 (should (equal "haiku" (gptel--model-name gptel-model)))
                 (should-not gptel-reasoning-effort)
-                (should (eq 'ask niwa-permission-mode))
                 (with-current-buffer view
                   (should (= 1 (how-many "2 attached skills (base, alpha)"
                                          (point-min) (niwa-view-transcript-tail))))
-                  ;; The prompt record lists the native system prompt's changed
-                  ;; observation sections beside the trailing mode constraint.
                   (should (string-search
-                           (concat "10 system reminders (context-workspace-config, "
+                           (concat "9 system reminders (context-workspace-config, "
                                    "context-goal-policy, context-environment, "
                                    "context-active-goal, context-tools, "
                                    "context-skills, context-memory, "
-                                   "context-journal, context-resources, "
-                                   "mode-constraints)")
+                                   "context-journal, context-resources)")
                            (buffer-string)))
                   (should (string-search "ALPHA ATTACHMENT BODY" (buffer-string)))
                   (should (string-search "BASE ATTACHMENT BODY" (buffer-string)))
@@ -252,7 +235,7 @@
                                 (niwa-plan-write-current "# Retry plan" session buffer) session))
                      (selection
                       (list :location 'here :context 'current :execution 'direct
-                            :mode 'full-auto :model-provider "Claude Code:sonnet"
+                            :model-provider "Claude Code:sonnet"
                             :skills (list (list :name "alpha" :source-file source)))))
                 (if (eq unavailable 'missing)
                     (delete-file source)

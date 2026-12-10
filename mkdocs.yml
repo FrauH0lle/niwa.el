@@ -34,7 +34,6 @@ nav:
       - Context compaction: compaction.md
       - Context delivery and reminders: reminders.md
       - Lifecycle hooks: hooks.md
-      - Guardian prompts: guardian-prompts.md
       - Decision records: adr/README.md
   - Tool reference:
       - Files and search: tools/files.md

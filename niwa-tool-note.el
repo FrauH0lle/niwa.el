@@ -8,7 +8,6 @@
 
 (require 'niwa-tool-registry)
 (autoload 'niwa-tool-note-write "niwa-note-write")
-(autoload 'niwa-tool-note-check "niwa-note-write")
 
 (defun niwa-tool-note-register ()
   "Register the model's workspace note tool."
@@ -52,7 +51,6 @@ Send operations run together after the other operations and do not open a view."
                                 :tags (:type array :items (:type string))
                                 :prepared_change
                                 (:type string :description "Create only: an ApplyPatch-format suggestion, using ordinary source paths in this workspace. It waits for the user to apply; source is unchanged.")))))
-    :check-permission #'niwa-tool-note-check
     :groups (notes)))
 
 (provide 'niwa-tool-note)

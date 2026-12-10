@@ -11,7 +11,6 @@
           (file-name-directory (or buffer-file-name load-file-name
                                   byte-compile-current-file))
           "niwa-session-test-support"))
-(require 'niwa-sandbox)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-naming)
 (require 'niwa-session-publication)
@@ -993,7 +992,6 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                         (file-name-concat old-save-path "tool-results"))
                        (ready (file-name-concat tempdir "rename-ready"))
                        (release (file-name-concat tempdir "rename-release"))
-                       (niwa-sandbox-mode 'off)
                        initial blocked terminal execution-id)
                   (niwa-execution-start-bash
                    (lambda (value) (setq initial value))
@@ -1005,7 +1003,7 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                                  "while ! test -e \"$2\"; do sleep 0.01; done; "
                                  "printf after")
                          "rename-execution" ready release)
-                   :workdir tempdir :writable-roots (list tempdir)
+                   :workdir tempdir
                    :artifact-directory artifact-directory
                    :yield-time-ms 10)
                   (with-timeout (2 (error "Execution did not yield"))

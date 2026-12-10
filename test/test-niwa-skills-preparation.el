@@ -12,19 +12,14 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-bash-policy)
-(require 'niwa-permission-mode)
+
 (require 'niwa-permission-rules)
-(require 'niwa-permissions)
+
 (require 'niwa-pipeline)
 (require 'niwa-skills-core)
 (require 'niwa-skills-preparation)
 (require 'niwa-structs)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-queue-test-support
-         (file-name-concat
-          (file-name-directory
-           (or buffer-file-name load-file-name byte-compile-current-file))
-          "niwa-permission-queue-test-support"))
+
 (require 'niwa-tools)
 (require 'niwa-workspace)
 
@@ -58,50 +53,6 @@
   (should (null (niwa-skills-preparation-parse-arguments "")))
   (should (null (niwa-skills-preparation-parse-arguments "   "))))
 
-(niwa-deftest niwa-skills-preparation-substitute-rules ()
-  ,test
-  (test)
-  :doc "skill directory variables expand in rule specifiers, as in the skill text"
-  (let* ((session (niwa-skills-test--make-session))
-         (skill (niwa-skill--create :name "x" :source-dir "/tmp/x/"))
-         (rules '(("Bash" :pattern "python3 ${CLAUDE_SKILL_DIR}/scripts/probe.py"
-                   :action allow)
-                  ("Bash" :pattern "python3 ${NIWA_SKILL_DIR}scripts/other.py *"
-                   :action allow)
-                  ("Read" :path "${CLAUDE_SKILL_DIR}/data/**" :action allow))))
-    (should (equal '(("Bash" :pattern "python3 /tmp/x//scripts/probe.py" :action allow)
-                     ("Bash" :pattern "python3 /tmp/x/scripts/other.py *" :action allow)
-                     ("Read" :path "/tmp/x//data/**" :action allow))
-                   (niwa-skills-preparation-substitute-rules rules skill session)))
-    ;; The rule and the model-facing text name the same command.
-    (should (equal "python3 /tmp/x//scripts/probe.py"
-                   (niwa-skills-preparation-substitute
-                    "python3 ${CLAUDE_SKILL_DIR}/scripts/probe.py" "" session skill))))
-
-  :doc "other variables and plain rules stay as written"
-  (let* ((session (niwa-skills-test--make-session))
-         (skill (niwa-skill--create :name "x" :source-dir "/tmp/x/" :effort 'high))
-         (rules '(("Bash" :pattern "echo ${CLAUDE_SESSION_ID} ${CLAUDE_EFFORT} ${NIWA_EFFORT}"
-                   :action allow)
-                  ("Bash" :pattern "git status" :action allow)
-                  ("Read" :action allow))))
-    (should (equal rules (niwa-skills-preparation-substitute-rules rules skill session))))
-
-  :doc "the stored rules are not changed, so each preparation starts from the variable"
-  (let* ((session (niwa-skills-test--make-session))
-         (skill (niwa-skill--create :name "x" :source-dir "/tmp/x/"))
-         (rules (list (list "Bash" :pattern "run ${CLAUDE_SKILL_DIR}/a" :action 'allow)))
-         (before (copy-tree rules)))
-    (niwa-skills-preparation-substitute-rules rules skill session)
-    (should (equal before rules))
-    (should (equal (niwa-skills-preparation-substitute-rules rules skill session)
-                   (niwa-skills-preparation-substitute-rules rules skill session))))
-
-  :doc "a skill without a directory leaves the variable, never an empty path"
-  (let ((rules '(("Bash" :pattern "run ${CLAUDE_SKILL_DIR}/a" :action allow))))
-    (should (equal rules (niwa-skills-preparation-substitute-rules
-                          rules (niwa-skill--create :name "x") nil)))
-    (should (equal rules (niwa-skills-preparation-substitute-rules rules nil nil)))))
 
 (niwa-deftest niwa-skills-preparation-substitute ()
   ,test
@@ -345,10 +296,8 @@ configuration."
      ,@body))
 
 (defmacro niwa-skills-test--with-eval-allowed (&rest body)
-  "Run BODY with a deterministic trusted Eval allow rule."
-  `(let ((niwa-permission-mode 'full-auto)
-         (niwa-permission-rules '(("Eval" :action allow))))
-     ,@body))
+  "Run BODY."
+  `(progn ,@body))
 
 (defun niwa-skills-test--shell-injections-sync (text)
   "Drive `niwa-skills-preparation-expand-body' with TEXT synchronously.
@@ -436,25 +385,6 @@ Return the outcome plist produced by the async helper."
       (should (eq 'error (plist-get outcome :status)))
       (should (eq 'shell-failure (plist-get outcome :reason)))))
 
-  :doc "permission deny yields :status error :reason permission-denied"
-  (cl-letf (((symbol-function 'niwa-bash-policy-check-permission)
-             (lambda (_c &rest args)
-               (if (plist-get args :metadata-p)
-                   '(:outcome deny :raw-outcome deny :via rule)
-                 'deny))))
-    (let ((outcome (niwa-skills-test--shell-injections-sync "!`anything`")))
-      (should (eq 'error (plist-get outcome :status)))
-      (should (eq 'permission-denied (plist-get outcome :reason)))))
-
-  :doc "permission ask yields :status error :reason permission-denied"
-  (cl-letf (((symbol-function 'niwa-bash-policy-check-permission)
-             (lambda (_c &rest args)
-               (if (plist-get args :metadata-p)
-                   '(:outcome ask :raw-outcome ask :via rule)
-                 'ask))))
-    (let ((outcome (niwa-skills-test--shell-injections-sync "!`anything`")))
-      (should (eq 'error (plist-get outcome :status)))
-      (should (eq 'permission-denied (plist-get outcome :reason)))))
   :doc "inline !el`expr` is replaced with the printed return value"
   (niwa-skills-test--with-eval-allowed
     (let ((outcome (niwa-skills-test--shell-injections-sync
@@ -517,15 +447,6 @@ Return the outcome plist produced by the async helper."
       (should (eq 'error (plist-get outcome :status)))
       (should (eq 'elisp-failure (plist-get outcome :reason)))))
 
-  :doc "missing Eval allow denies without prompting"
-  (let ((niwa-permission-rules nil))
-    (niwa-pq-test--with-queue (session _data _view)
-      (let ((niwa-permission-log-enabled t)
-            (outcome (niwa-skills-test--shell-injections-sync
-                      "!el`(+ 1 2)`")))
-        (should (eq 'error (plist-get outcome :status)))
-        (should (eq 'permission-denied (plist-get outcome :reason)))
-        (should-not (niwa-pq-test--requested-p session)))))
   :doc "caller-provided inline elisp markers are not trusted"
   (niwa-skills-test--with-eval-allowed
     (let* ((skill (niwa-skill--create :name "x"))

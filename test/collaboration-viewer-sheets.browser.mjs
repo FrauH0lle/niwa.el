@@ -63,7 +63,7 @@ const answers = {
     if (frame.t !== 'hello') return;
     reply({t: 'welcome', proto: 5, readOnly: false, workspace: 'ws', project: 'proj', lobby: true, recordCount: 1, commands});
     reply({t: 'snapshot-chunk', records: [{id: 'u', kind: 'user', text: 'Hello'}], final: true});
-    reply({t: 'status', name: 'Feature work', busy: false, mode: 'edits', model: 'm', turnCount: 1});
+    reply({t: 'status', name: 'Feature work', busy: false, model: 'm', turnCount: 1});
     reply(tasks);
   },
 };

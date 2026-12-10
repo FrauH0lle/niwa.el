@@ -17,7 +17,6 @@
 
 ;; `niwa-side-conversation'
 (defvar niwa-side-conversation--frozen-context)
-(defvar niwa-side-conversation--frozen-request-denies)
 
 (cl-defstruct (niwa-claude-code-btw--fork
                (:constructor niwa-claude-code-btw--make-fork))
@@ -180,8 +179,6 @@ changes during startup, refuse rather than silently capture newer history."
           (progn
 	    (setf (niwa-request-one-shot-mutations-p request) t
 		  (niwa-request-ephemeral-p request) t
-		  (niwa-request-skill-permission-rules request)
-		  (copy-tree niwa-side-conversation--frozen-request-denies)
 		  (niwa-engine-info request)
 		  (append (niwa-engine-info request)
 			  (list :backend (plist-get policy :backend) :model model

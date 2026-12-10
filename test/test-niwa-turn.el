@@ -8,8 +8,8 @@
 
 (require 'gptel)
 (require 'niwa-hooks)
-(require 'niwa-permission-queue)
-(require 'niwa-permission-mode)
+
+
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
@@ -504,8 +504,7 @@
     (unwind-protect
         (progn
           (setf (niwa-session-turn-count session) 1
-                (niwa-session-agent-root-activity session) 'running
-                (niwa-session-permission-mode session) 'full-auto)
+                (niwa-session-agent-root-activity session) 'running)
           (with-current-buffer chat-buf
             (org-mode)
             (setq-local niwa--session session)
@@ -528,7 +527,7 @@
             (niwa-transport-cancel-pending)
             (with-current-buffer chat-buf
               (should-not (niwa-turn-busy-p))
-              (should (eq 'full-auto (niwa-session-permission-mode session))))
+              )
             (dolist (fsm fsms)
               (should-not (plist-get (gptel-fsm-info fsm)
                                      :niwa-turn-settled))
@@ -572,7 +571,6 @@
                    hook-events))
           (should (eq 'idle (niwa-session-agent-root-activity session)))
           ;; Lost implementation teardown cannot restore over a live baseline.
-          (should (eq 'full-auto (niwa-session-permission-mode session)))
           (should (= 1 (niwa-session-turn-count session)))
           (should-not (buffer-local-value
                        'niwa--turn-settlements-pending chat-buf))
@@ -1038,26 +1036,12 @@
                              (copy-marker (point-min)))
                  :status "HTTP/2 200"
                  :error '(:type "server_error" :message "Failed"))))
-         current-outcome
-         unrelated-outcome
          (cancellations 0)
          (records 0)
          (saves 0)
          (hooks 0)
          drained)
-    (setf (niwa-session-agent-registry session) registry
-          (niwa-session-permission-queue session)
-          (list
-           (list :kind 'generic
-                 :request-id "request-current"
-                 :origin "/root"
-                 :callback (lambda (outcome)
-                             (setq current-outcome outcome)))
-           (list :kind 'generic
-                 :request-id "request-unrelated"
-                 :origin "/root/agent"
-                 :callback (lambda (outcome)
-                             (setq unrelated-outcome outcome)))))
+    (setf (niwa-session-agent-registry session) registry)
     (niwa-request-push-canceller
      request (lambda () (cl-incf cancellations)))
     (unwind-protect
@@ -1086,9 +1070,6 @@
                     ((symbol-function 'niwa-goal-dispatch-after-turn)
                      #'ignore)
                     ((symbol-function
-                      'niwa-permission-queue--render-entry)
-                     #'ignore)
-                    ((symbol-function
                       'niwa-view--schedule-follow-up-drain)
                      (lambda (_fsm) (setq drained t))))
             (niwa--fail-turn fsm 'error))
@@ -1098,16 +1079,10 @@
           (should (= 1 records))
           (should (= 1 saves))
           (should (= 1 hooks))
-          (should (eq 'aborted current-outcome))
-          (should-not unrelated-outcome)
           (should (equal registry
                          (niwa-session-agent-registry session)))
           (should (eq 'idle
                       (niwa-session-agent-root-activity session)))
-          (let ((queue (niwa-session-permission-queue session)))
-            (should (= 1 (length queue)))
-            (should (equal "request-unrelated"
-                           (plist-get (car queue) :request-id))))
           (should-not drained))
       (kill-buffer chat-buf))))
 

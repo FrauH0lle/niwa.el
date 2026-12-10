@@ -12,9 +12,9 @@
 (require 'niwa-collaboration-owner)
 (require 'niwa-agent-control)
 (require 'niwa)
-(require 'niwa-permission-persistence)
+
 (require 'niwa-plugin-ui)
-(require 'niwa-permission-queue)
+
 (require 'niwa-goal)
 (require 'niwa-prompt-submission)
 (require 'niwa-schedule)
@@ -744,34 +744,18 @@
                  (let* ((target (niwa-execution-target-create
                                  "/ssh:user@host:/srv/project/"))
                         (session (niwa-session--create
-                                  :execution-target target
-                                  :sandbox-mode 'required))
+                                  :execution-target target))
                         seen)
                    (cl-letf (((symbol-function
                                'niwa-execution-target-probe)
-                              (lambda (actual refresh sandbox-mode)
+                              (lambda (actual refresh)
                                 (setq seen
-                                      (list actual refresh sandbox-mode))
+                                      (list actual refresh))
                                 '(:status ready))))
                      (should (equal '(:status ready)
                                     (niwa--probe-session-target
                                      session t))))
-                   (should (equal (list target t 'required) seen)))
-
-                 :doc "remote readiness uses effective confinement without changing preference"
-                 (dolist (pair '((edits off required) (full-auto required off)))
-                   (let* ((target (niwa-execution-target-create
-                                   "/ssh:user@host:/srv/project/"))
-                          (session (niwa-session--create
-                                    :execution-target target :permission-mode (car pair)
-                                    :sandbox-mode (cadr pair)))
-                          seen)
-                     (cl-letf (((symbol-function 'niwa-execution-target-probe)
-                                (lambda (_target _refresh sandbox)
-                                  (setq seen sandbox))))
-                       (niwa--probe-session-target session))
-                     (should (eq (caddr pair) seen))
-                     (should (eq (cadr pair) (niwa-session-sandbox-mode session)))))
+                   (should (equal (list target t) seen)))
 
                  :doc "does not probe local sessions"
                  (let* ((workspace (niwa-workspace--create
@@ -906,7 +890,6 @@
 			(session (niwa-session-create "main" workspace root))
 		 notified-workspace
 		 probed-session
-		 validated-workspace
 		 mutable-messages
 		 inspection-messages)
 		   (setf (niwa-session-plan-metadata session)
@@ -936,10 +919,6 @@
 				    #'ignore)
 				   ((symbol-function 'niwa-view--ensure)
 				    #'ignore)
-			   ((symbol-function
-			     'niwa-permission-validate-persistent-stores)
-				    (lambda (workspace)
-				      (setq validated-workspace workspace)))
 			   ((symbol-function 'niwa--run-session-start-hooks)
 			    #'ignore)
 			   ((symbol-function 'niwa--probe-session-target)
@@ -962,12 +941,11 @@
 			          (car (niwa-session-pending-reminders session))))
 			 (should (eq notified-workspace workspace))
 			 (should (eq probed-session session))
-			 (should (eq validated-workspace workspace))
 				 (should-not (org-entry-get (point-min) "GPTEL_MODEL"))
 				 (should-not (buffer-modified-p))
 			 (should (memq #'niwa-tool-repair-pre-tool-call
 				       gptel-pre-tool-call-functions))
-			 ;; niwa's permission pipeline confirms tool calls.
+			 ;; Niwa owns tool dispatch without gptel confirmation prompts.
 			 (should (local-variable-p 'gptel-confirm-tool-calls))
 			 (should-not gptel-confirm-tool-calls)
 			 (should (memq #'niwa-tool-repair-post-tool-call
@@ -1044,9 +1022,6 @@
 				   ((symbol-function 'niwa-view--ensure)
 				    (lambda (actual)
 				      (setq ensured-buffer actual)))
-				   ((symbol-function
-				     'niwa-permission-validate-persistent-stores)
-				    #'ignore)
 				   ((symbol-function
 				     'niwa--run-session-start-hooks)
 				    #'ignore)
@@ -1597,14 +1572,14 @@
                          sent-policy niwa--pending-implementation-policy))))
         (niwa--implement-plan
          (list :implementation-policy
-               '(:model-provider "Test:model" :reasoning-effort nil :permission-mode edits)
+               '(:model-provider "Test:model" :reasoning-effort nil)
                :display-text "Implement accepted plan as Goal"
                :prompt-submission submission)))
       (should (equal (niwa-prompt-submission-input submission)
                      sent-prompt))
       (should (equal "Implement accepted plan as Goal" sent-display))
       (should (eq submission sent-submission))
-      (should (equal '(:model-provider "Test:model" :reasoning-effort nil :permission-mode edits)
+      (should (equal '(:model-provider "Test:model" :reasoning-effort nil)
                      sent-policy))))
 
   :doc "stages prepared skill request context for the implementation turn"
@@ -1621,7 +1596,7 @@
                    (setq seen niwa-skills--pending-request-context))))
         (niwa--implement-plan
          (list :implementation-policy
-               '(:model-provider "Test:model" :reasoning-effort nil :permission-mode edits)
+               '(:model-provider "Test:model" :reasoning-effort nil)
                :prompt-submission submission
                :prepared-outcome prepared)))
       (should (equal '(:invoked-skills (alpha)) seen))))
@@ -1629,7 +1604,7 @@
   :doc "startup failure clears staged policy without changing the session baseline"
   (with-temp-buffer
     (org-mode)
-    (let ((session (niwa-session--create :permission-mode 'ask
+    (let ((session (niwa-session--create
                                            :model-provider "Baseline:model"))
           (submission (niwa-prompt-submission-create :input "Implement")))
       (setq-local niwa--session session)
@@ -1638,10 +1613,9 @@
         (should-error
          (niwa--implement-plan
           (list :implementation-policy
-                '(:model-provider "Test:model" :reasoning-effort nil :permission-mode edits)
+                '(:model-provider "Test:model" :reasoning-effort nil)
                 :prompt-submission submission))))
       (should-not niwa--pending-implementation-policy)
-      (should (eq 'ask (niwa-session-permission-mode session)))
       (should (equal "Baseline:model" (niwa-session-model-provider session))))))
 
 
@@ -1854,11 +1828,11 @@
   :doc "marks cancellation before cleanup while retaining pending settlement"
   (dolist (pending '(nil t))
     (with-temp-buffer
-      (let* ((session (niwa-session--create :permission-mode 'full-auto))
+      (let* ((session (niwa-session--create))
              (request (niwa-request--create :id "abort-reentry" :session session))
              (fsm (gptel-make-fsm))
              (gptel--request-alist nil)
-             observed outcomes)
+             observed)
         (setq-local niwa--session session
                     niwa--current-request request)
         (setf (gptel-fsm-info fsm)
@@ -1869,15 +1843,11 @@
          (lambda ()
            (push (niwa-request-cancelled-p request) observed)
            (niwa-request-push-canceller
-            request (lambda () (push 'nested observed)))
-           (niwa-permission-request
-            (list :kind 'generic :tool-name "Read" :request request
-                  :callback (lambda (outcome) (push outcome outcomes))) session)))
+            request (lambda () (push 'nested observed)))))
         (unwind-protect
             (progn
               (niwa-abort (current-buffer))
               (should (equal '(nested t) observed))
-              (should (equal '(aborted) outcomes))
               (should (niwa-request-cancelled-p request))
               (should-not (niwa-request-cancellers request))
               (should (eq (and pending request) niwa--current-request)))
@@ -1984,7 +1954,7 @@
       (delete-directory root t)))
 
 
-  :doc "flushes permission queues and the pending plan approval"
+  :doc "cancels the pending plan approval and compaction"
   (let ((root (file-name-as-directory
                (make-temp-file "niwa-chat-abort-" t))))
     (unwind-protect
@@ -1997,13 +1967,6 @@
             (setq-local niwa-compact-run-cancel
                         (lambda () (push '(compaction . aborted) outcomes)))
             (niwa-request-begin session)
-            (setf (niwa-session-permission-queue session)
-                  (list (list :kind 'generic
-                              :tool-name "Read"
-                              :session session
-                              :callback
-                              (lambda (outcome)
-                                (push (cons 'permission outcome) outcomes)))))
             (setf (niwa-session-pending-plan-approval session)
                   (list :body "# Plan"
                         :chat-buffer (current-buffer)
@@ -2012,13 +1975,12 @@
                         (lambda (outcome)
                           (push (cons 'plan outcome) outcomes))))
             (niwa-abort (current-buffer))
-            (should (null (niwa-session-permission-queue session)))
             (should (null (niwa-session-pending-plan-approval session)))
             (should (null niwa--current-request))
             (should (= 1 (length
                           (niwa-session-pending-reminders session))))
             (should (equal '((compaction . aborted)
-                             (plan . aborted) (permission . aborted))
+                             (plan . aborted))
                            outcomes))))
       (delete-directory root t)))
 
@@ -2167,7 +2129,7 @@
 
 
 ;;
-;;; Plan implementation permission mode
+;;; Final patch
 
 (niwa-deftest niwa--generate-final-patch ()
   ,test

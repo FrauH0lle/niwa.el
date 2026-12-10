@@ -20,7 +20,7 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-pending-inputs)
-(require 'niwa-permission-prompt)
+
 (require 'niwa-prompt-submission)
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
@@ -52,9 +52,9 @@
            (overlay (make-overlay 1 5))
            sent controls)
       (overlay-put overlay 'niwa--remote
-                   '(:body "Run rm -rf /tmp/x?"
-                     :options ((allow-once . "Allow once")
-                               (deny-once . "Deny"))
+                   '(:body "Apply the patch?"
+                     :options ((approve . "Apply")
+                               (deny . "Reject"))
                      :feedback t))
       (overlay-put overlay 'niwa-view-interaction-id 'patch-review)
       (puthash 1 (list :name "phone" :writable t :ready t
@@ -87,8 +87,8 @@
           (should (= 1 (car (car sent))))
           (let ((frame (cdr (car sent))))
             (should (equal "ui-request" (plist-get frame :t)))
-            (should (equal "Run rm -rf /tmp/x?" (plist-get frame :body)))
-            (should (equal '("Allow once" "Deny")
+            (should (equal "Apply the patch?" (plist-get frame :body)))
+            (should (equal '("Apply" "Reject")
                            (mapcar (lambda (option)
                                      (cdr (assoc "label" option)))
                                    (append (plist-get frame :options) nil))))
@@ -135,85 +135,6 @@
             (niwa-collaboration--on-prompt-created overlay)
             (should-not sent)))))))
 
-(niwa-deftest niwa-collaboration-retire-permission-requests
-  (:doc "retires the whole batch before sending, with one notice per affected guest")
-  (with-temp-buffer
-    (insert "prompt text")
-    (let* ((session (niwa-session--create))
-           (other-session (niwa-session--create))
-           (guests (make-hash-table :test #'eql))
-           (requests (make-hash-table :test #'eql))
-           (other-requests (make-hash-table :test #'eql))
-           (room (list :transport 'transport :session session :guests guests
-                       :data-buffer (current-buffer) :ui-requests requests))
-           (other-room (list :transport 'other :session other-session
-                             :guests guests :ui-requests other-requests))
-           (first (list :kind 'generic))
-           (second (list :kind 'bash))
-           (unshown (list :kind 'eval))
-           (unrelated (make-overlay 1 2))
-           (niwa-collaboration--rooms (niwa-test-room-registry room))
-           sent)
-      (puthash 'other-room other-room niwa-collaboration--rooms)
-      (puthash 1 '(:name "full" :writable t) guests)
-      (puthash 2 '(:name "readonly" :writable nil) guests)
-      (puthash 3 '(:name "owner" :writable t :owner t) guests)
-      (dolist (pair (list (cons 41 first) (cons 42 second)))
-        (let ((overlay (make-overlay 1 5)))
-          (overlay-put overlay 'niwa-view-interaction-entry (cdr pair))
-          (overlay-put overlay 'niwa--callback
-                       (lambda (_) (ert-fail "Retirement invoked an answer callback")))
-          (when (= (car pair) 42)
-            (overlay-put overlay 'niwa--remote '(:audience owner)))
-          (puthash (car pair) overlay requests)))
-      (puthash 43 unrelated requests)
-      (puthash 41 (gethash 41 requests) other-requests)
-      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
-                 (lambda (transport peer frame)
-                   ;; No transport callback may see a partially retired batch.
-                   (should-not (gethash 41 requests))
-                   (should-not (gethash 42 requests))
-                   (should (eq transport 'transport))
-                   (push (cons peer frame) sent)
-                   t)))
-        (niwa-collaboration-retire-permission-requests
-         session (list first second unshown))
-        (should (= 1 (hash-table-count requests)))
-        (should (eq unrelated (gethash 43 requests)))
-        (should (= 1 (hash-table-count other-requests)))
-        (should (= 5 (length sent)))
-        (should-not (assq 2 sent))
-        (dolist (peer '(1 3))
-          (let* ((frames (mapcar #'cdr (seq-filter (lambda (item) (= peer (car item))) sent)))
-                 (notices (seq-filter (lambda (frame) (equal "notice" (plist-get frame :t))) frames))
-                 (ends (seq-filter (lambda (frame) (equal "ui-request-end" (plist-get frame :t))) frames)))
-            (should (= 1 (length notices)))
-            (should (equal "3 permission requests expired; nothing was approved."
-                           (plist-get (car notices) :message)))
-            (should (equal (if (= peer 1) '(41) '(41 42))
-                           (sort (mapcar (lambda (frame) (plist-get frame :reqId)) ends) #'<)))))
-        ;; Repeated retirement is inert and cannot dismiss an unrelated Ask.
-        (setq sent nil)
-        (niwa-collaboration-retire-permission-requests session (list first second))
-        (should-not sent)
-        ;; A single expired request is announced in the singular.
-        (let ((overlay (make-overlay 1 5))
-              (single (list :kind 'generic)))
-          (overlay-put overlay 'niwa-view-interaction-entry single)
-          (puthash 44 overlay requests)
-          (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
-                     (lambda (_transport peer frame)
-                       (push (cons peer frame) sent)
-                       t)))
-            (niwa-collaboration-retire-permission-requests
-             session (list single)))
-          (should (equal "1 permission request expired; nothing was approved."
-                         (plist-get
-                          (cdr (seq-find (lambda (item)
-                                           (equal "notice" (plist-get (cdr item) :t)))
-                                         sent))
-                          :message))))))))
-
 (niwa-deftest niwa-collaboration--handle-ui-response
   ()
   ,test
@@ -231,7 +152,7 @@
            settled sent)
       (overlay-put overlay 'niwa--remote
                    (list :options
-                         (list '(allow-once . "Allow once")
+                         (list '(approve . "Approve")
                                (cons (lambda () (setq accepted t)) "Accept"))
                          :feedback t))
       (puthash 1 (list :name "phone" :writable t :ready t) guests)
@@ -267,7 +188,7 @@
           (should-not settled)
           (overlay-put overlay 'niwa--remote
                        (list :options
-                             (list '(allow-once . "Allow once")
+                             (list '(approve . "Approve")
                                    (cons (lambda () (setq accepted t))
                                          "Accept"))
                              :feedback t))
@@ -277,7 +198,7 @@
           (should-not settled)
           (niwa-collaboration--handle-ui-response
            room 1 (list :reqId 41 :option 0))
-          (should (eq 'allow-once settled))
+          (should (eq 'approve settled))
           ;; A function option runs instead of settling.
           (setq settled nil)
           (niwa-collaboration--handle-ui-response
@@ -505,27 +426,6 @@
                                options)))
         ;; No role means no field, so older viewers see the frame unchanged.
         (should-not (assoc "role" (nth 4 options)))))))
-
-(niwa-deftest niwa-collaboration-guest-permission-path
-  (:doc "publishes the authored symlink and canonical target on one path line")
-  (with-temp-buffer
-    (let* ((data (current-buffer))
-           (target (expand-file-name "config\nfile.el" default-directory))
-           (alias "linked\nconfig.el")
-           (entry (list :path target :authored-path alias)))
-      (org-mode)
-      (setq-local niwa--session (niwa-session--create :name "test"))
-      (with-temp-file target (insert "file contents"))
-      (make-symbolic-link target alias)
-      (with-temp-buffer
-        (niwa-view--setup (current-buffer) data)
-        (with-current-buffer data
-          (let* ((overlay (niwa-permission--prompt-async-attributed
-                           "Read" target nil "/root" #'ignore 1 entry))
-                 (frame (niwa-collaboration--ui-request-frame 42 overlay)))
-            (should (member (concat "Path: linked\\nconfig.el → "
-                                    (file-name-directory target) "config\\nfile.el")
-                            (split-string (plist-get frame :body) "\n")))))))))
 
 (provide 'test-niwa-collaboration-guest-remote)
 ;;; test-niwa-collaboration-guest-remote.el ends here

@@ -22,8 +22,7 @@
 		 (let* ((directory (make-temp-file "niwa-editing-tools-" t))
 			(workspace (niwa-workspace--create :root directory))
 			(session (niwa-session--create :save-path directory
-							  :workspace workspace :working-directory directory
-							  :permission-mode 'full-auto ))
+							  :workspace workspace :working-directory directory ))
 			(buffer (generate-new-buffer " *editing-tools-test*"))
 			(niwa-shared-editing--runtimes (make-hash-table :test #'equal))
 			(niwa-artifact-lease--held (make-hash-table :test #'equal))
@@ -83,21 +82,7 @@
 				   (should (eq 'error (plist-get reply :status)))
 				   (should (string-match-p "1 to 200 characters" (format "%s" (plist-get reply :result))))
 				   (should (= 2 (length (niwa-shared-editing-list workspace))))
-			   ;; Item leases, not the session's buffer, decide who may edit.
-			   (dolist (restriction '(plan deny))
-			     (setq reply nil)
-			     (setf (niwa-session-plan-mode session) (eq restriction 'plan)
-				   (niwa-session-permission-rules session)
-				   (when (eq restriction 'deny) '(("SharedCreate" :action deny))))
-			     (setq buffer-read-only (eq restriction 'read-only))
-			     (niwa-pipeline-run-tool-outcome tool (lambda (value) (setq reply value))
-								'(:kind "whiteboard" :title "Refused"))
-			     (let ((deadline (+ (float-time) 10)))
-			       (while (and (not reply) (< (float-time) deadline))
-				 (accept-process-output nil 0.05)))
-			     (should (memq (plist-get reply :status) '(error denied)))
-			     (should (= 2 (length (niwa-shared-editing-list workspace)))))
-			   (setq buffer-read-only nil)))
+))
 		     (niwa-shared-editing-stop)
 		     (niwa-artifact-lease-release-all)
 		     (when (buffer-live-p buffer) (kill-buffer buffer))
@@ -109,8 +94,7 @@
   `(let* ((directory (make-temp-file "niwa-editing-tools-" t))
           (workspace (niwa-workspace--create :root directory))
           (session (niwa-session--create :save-path directory
-                                            :workspace workspace :working-directory directory
-                                            :permission-mode 'full-auto ))
+                                            :workspace workspace :working-directory directory ))
           (buffer (generate-new-buffer " *editing-tools-test*"))
           (niwa-shared-editing--runtimes (make-hash-table :test #'equal))
           (niwa-artifact-lease--held (make-hash-table :test #'equal))
@@ -274,7 +258,6 @@
 (niwa-deftest niwa-tool-editing-search-long-lines
   (:doc "Grep searches full text beyond overview previews and rendering chunks" :quiet t)
   (niwa-tool-editing-test--with-session
-    (setf (niwa-session-sandbox-mode session) 'off)
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Search long text"))) :id))
            (address (concat "shared://" id))
@@ -301,7 +284,6 @@
 (niwa-deftest niwa-tool-editing-search-files-bounded
   (:doc "File-only shared matching short-circuits within a small helper output budget" :quiet t)
   (niwa-tool-editing-test--with-session
-    (setf (niwa-session-sandbox-mode session) 'off)
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Bounded files"))) :id))
            (path (concat "shared://" id "/elements/large")))
@@ -317,7 +299,6 @@
 (niwa-deftest niwa-tool-editing-search-read-location
   (:doc "Grep locations read the actual matching long shared content" :quiet t)
   (niwa-tool-editing-test--with-session
-    (setf (niwa-session-sandbox-mode session) 'off)
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Locations"))) :id))
            (address (concat "shared://" id "/elements/long"))
@@ -336,7 +317,6 @@
 (niwa-deftest niwa-tool-editing-search-read-context
   (:doc "Shared search maps later rows, context, modes and overview hits to Read" :quiet t)
   (niwa-tool-editing-test--with-session
-    (setf (niwa-session-sandbox-mode session) 'off)
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Later rows"))) :id))
            (address (concat "shared://" id)))
@@ -527,21 +507,7 @@
       (should (string-search "needs source"
                              (text (run "SharedEdit" (list :id id :action "image") 'error))))
       (should (string-search "0 elements" (text (run "Read" (list :file_path (concat "shared://" id))))))))
-  :doc "leaves the item unchanged when reading the source is denied or the session is planning"
-  (niwa-tool-editing-test--with-session
-    (let* ((file (niwa-tool-editing-test--png (file-name-concat directory "secret.png")))
-           (id (plist-get (parse (run "SharedCreate" '(:kind "whiteboard" :title "Guarded"))) :id))
-           (attempt (lambda ()
-                      (run "SharedEdit" (list :id id :action "image" :source file :x 0 :y 0)
-                           'error))))
-      (setf (niwa-session-permission-rules session)
-            (list (list "*" :path file :action 'deny)))
-      (funcall attempt)
-      (setf (niwa-session-permission-rules session) nil
-            (niwa-session-plan-mode session) t)
-      (funcall attempt)
-      (setf (niwa-session-plan-mode session) nil)
-      (should (string-search "0 elements" (text (run "Read" (list :file_path (concat "shared://" id)))))))))
+)
 
 (niwa-deftest niwa-tool-editing--save-image
   (:doc "SharedSaveImage writes a shared image to a new file" :quiet t)
@@ -582,7 +548,7 @@
                                      :file_path out)))
       (should (equal (niwa-tool-editing-test--bytes file)
                      (niwa-tool-editing-test--bytes out)))))
-  :doc "refuses sources it cannot serve, missing images, and a denied destination without writing"
+  :doc "refuses sources it cannot serve, missing images, and protected state"
   (niwa-tool-editing-test--with-session
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "whiteboard" :title "Empty"))) :id))
            (out (file-name-concat directory "never.png"))
@@ -592,9 +558,9 @@
       (should (string-search "SharedSaveImage reads shared://" (funcall refuse "/etc/hostname")))
       (should (string-search "SharedSaveImage reads shared://" (funcall refuse (concat "shared://" id))))
       (should (string-search "No image" (funcall refuse (format "shared://%s/images/missing" id))))
-      (setf (niwa-session-permission-rules session)
-            (list (list "*" :path out :action 'deny)))
-      (should (funcall refuse (format "shared://%s/view.png" id)))
+      (let ((niwa-protected-paths (list (cons out 'read-only))))
+        (should (string-search "Protected state"
+                               (funcall refuse (format "shared://%s/view.png" id)))))
       (should-not (file-exists-p out)))))
 
 (niwa-deftest niwa-tool-editing--register

@@ -406,6 +406,8 @@
           <p class="sheet-note">Each link is a bearer credential. You can
           hand out your own level of access or less, never more.</p>
           <div id="invite-tiers" class="invite-tiers"></div>
+          <p class="sheet-note">Prompts from full and owner links run with this session’s
+          tools on the host: files, shell, network and live Lisp in its Emacs.</p>
           <figure id="invite-qr" class="invite-qr" hidden>
             <div class="invite-qr-code"></div>
             <figcaption></figcaption>
@@ -470,13 +472,6 @@
                     aria-describedby="settings-effort-help"></select>
             <p id="settings-effort-help" class="settings-help">Used from the next turn. Default leaves the effort to the provider. Agents keep their own settings.</p>
           </section>
-          <section class="settings-group">
-            <h3 id="settings-mode-title" class="settings-heading">Permissions</h3>
-            <div id="settings-mode" class="settings-actions" role="group"
-                 aria-labelledby="settings-mode-title"></div>
-            <p id="settings-mode-help" class="settings-help"></p>
-            <p id="settings-plan" class="settings-help" hidden></p>
-          </section>
           <section id="settings-preset-group" class="settings-group">
             <label class="settings-heading" for="settings-preset">Preset</label>
             <div class="settings-row">
@@ -485,7 +480,7 @@
               <button id="settings-preset-apply" class="btn quiet" type="button"
                       title="Replace this session's model, tools and agents with the preset's">Apply<span class="settings-wide"> preset</span></button>
             </div>
-            <p class="settings-help">Replaces the model, tools and agents. Permissions stay.</p>
+            <p class="settings-help">Replaces the model, tools and agents.</p>
           </section>
           <section id="settings-account" class="settings-group" hidden>
             <h3 class="settings-heading">Account</h3>
@@ -496,7 +491,7 @@
                permission mode keeps its help and the rest shares this. -->
           <details class="settings-what">
             <summary>What these change</summary>
-            <p class="settings-help">Name: a manual name stays across clears; the session and its links stay the same. Model and effort: used from the next turn; Default leaves the effort to the provider, and agents keep their own. Preset: replaces the model, tools and agents; permissions stay. Account: signing in changes the credentials this Emacs host uses.</p>
+            <p class="settings-help">Name: a manual name stays across clears; the session and its links stay the same. Model and effort: used from the next turn; Default leaves the effort to the provider, and agents keep their own. Preset: replaces the model, tools and agents. Account: signing in changes the credentials this Emacs host uses.</p>
           </details>
           <menu class="sheet-actions">
             <button value="close" class="btn quiet" type="submit">Done</button>

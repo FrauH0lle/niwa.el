@@ -28,8 +28,8 @@
     (while (not (funcall predicate))
       (accept-process-output nil 0.02))))
 
-(defun test-niwa-process-stderr--run (workdir command &optional confined)
-  "Check separated COMMAND output in WORKDIR, optionally CONFINED."
+(defun test-niwa-process-stderr--run (workdir command)
+  "Check separated COMMAND output in WORKDIR."
   (let (result stdout stderr pipe buffer
         (terminals 0)
         (filtered 0)
@@ -53,7 +53,7 @@
                    (setq result value))))
           (should (niwa-execution-process-start
                    child :name "niwa-separated-output" :command command
-                   :coding 'utf-8-unix :separate-stderr t :confined confined))
+                   :coding 'utf-8-unix :separate-stderr t))
           (setq pipe (niwa-execution-process--child-stderr-process child)
                 buffer (niwa-execution-process--child-stderr-buffer child))
           ;; The stderr pipe decodes like stdout, not by the locale.
@@ -98,15 +98,6 @@
   (test-niwa-process-stderr--run
    temporary-file-directory
    (list "sh" "-c" test-niwa-process-stderr--script))
-  :doc "real Bubblewrap keeps stderr separate and cleans its pipe"
-  (progn
-    (skip-unless (executable-find "bwrap"))
-    (test-niwa-process-stderr--run
-     temporary-file-directory
-     (list "bwrap" "--ro-bind" "/" "/" "--proc" "/proc" "--dev" "/dev"
-           "--unshare-pid" "--die-with-parent" "sh" "-c"
-           test-niwa-process-stderr--script)
-     t))
   :doc "the TRAMP sh adapter keeps stderr in a target file, collected once"
   (niwa-test--with-local-shell-tramp nil
     (let ((niwa-transport-remote-direct-async nil)

@@ -19,7 +19,6 @@
 (require 'niwa-memory-list)
 (require 'niwa-menu)
 (require 'niwa-pending-inputs)
-(require 'niwa-permissions-list)
 (require 'niwa-plugin-ui)
 (require 'niwa-recovery)
 (require 'niwa-skills-ui)
@@ -146,8 +145,6 @@
   niwa-skills-list-open niwa-skills-list-mode
   :doc "plugins restores direct-entry layouts without reopening the menu"
   niwa-plugins-list-open niwa-plugins-list-mode
-  :doc "permissions restores direct-entry layouts without reopening the menu"
-  niwa-permissions-list-open niwa-permissions-list-mode
   :doc "artifacts restores direct-entry layouts without reopening the menu"
   niwa-artifacts-list-open niwa-artifacts-list-mode
   :doc "background work restores direct-entry layouts without reopening the menu"

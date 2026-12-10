@@ -30,7 +30,6 @@
 (require 'niwa-execution)
 (require 'niwa-execution-telemetry)
 (require 'niwa-turn)
-(require 'niwa-sandbox)
 (require 'niwa-execution-test-helpers
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
@@ -78,9 +77,6 @@
           (make-directory linked-subdir)
           (with-temp-file (file-name-concat linked-root "AGENTS.md")
             (insert "Linked checkout rules: LINKED-ONLY-CWD-RULE.\n"))
-          (setf (niwa-session-permission-mode session) 'full-auto
-                (niwa-session-permission-rules session) rules
-                (niwa-session-resource-grants session) grants)
           (with-current-buffer parent
             (setq-local niwa--session session niwa--workspace workspace
                         default-directory root gptel-tools (list provider)))
@@ -120,8 +116,6 @@
                                   session (niwa-agent-record-conversation-location record))
                                  'utf-8-unix)))
                        (should (equal session-root (niwa-session-working-directory session)))
-                       (should (eq rules (niwa-session-permission-rules session)))
-                       (should (eq grants (niwa-session-resource-grants session)))
                        child))))
               (let* ((child (launch parent "child" child-root child-root "child"))
                      (sibling (launch parent "sibling" nil session-root))

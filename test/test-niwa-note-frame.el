@@ -23,7 +23,7 @@
 (require 'niwa-hooks)
 (require 'niwa-mentions)
 (require 'niwa-menu)
-(require 'niwa-permission-queue)
+
 (require 'niwa-pipeline)
 (require 'niwa-review)
 (require 'niwa-session-persistence)

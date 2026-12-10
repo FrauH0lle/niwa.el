@@ -338,7 +338,6 @@ The current temporary buffer owns its lease cleanup."
         (with-temp-buffer
           (let* ((session (niwa-plan-test--session save-dir
                            :name "test"
-                           :permission-mode 'full-auto
                            :turn-count 4))
                  (markdown "# Plan\n\nDo it.")
                  (publishes 0)
@@ -370,7 +369,6 @@ The current temporary buffer owns its lease cleanup."
         (with-temp-buffer
           (let ((session (niwa-plan-test--session save-dir
                           :name "test"
-                          :permission-mode 'full-auto
                           :turn-count 4)))
             (let* ((result (niwa-plan-accept
                             "# Plan\n\nDo it." session (current-buffer)))

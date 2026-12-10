@@ -45,8 +45,7 @@
           (setq default-directory dir)
           (org-mode)
           (setq-local niwa--session session niwa--workspace workspace)
-          (setf (niwa-session-root-buffer session) buffer
-                (niwa-session-permission-mode session) 'full-auto)
+          (setf (niwa-session-root-buffer session) buffer)
           (gptel-mode 1)
           (niwa-session-artifacts-save session buffer)
           (write-region "ignored.txt\n" nil ".gitignore" nil 'silent)
@@ -185,8 +184,7 @@ With REOPEN, reload the settled conversation from its published head."
             (setq default-directory dir)
             (org-mode)
             (setq-local niwa--session session niwa--workspace workspace)
-            (setf (niwa-session-root-buffer session) buffer
-                  (niwa-session-permission-mode session) 'full-auto)
+            (setf (niwa-session-root-buffer session) buffer)
             (gptel-mode 1)
             (niwa-session-artifacts-save session buffer)
             (write-region "a=old\nhuman=old\nb=old\n" nil mixed nil 'silent)

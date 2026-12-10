@@ -9,7 +9,6 @@
 
 (require 'niwa-menu)
 (require 'niwa-notes)
-(require 'niwa-permission-mode)
 (require 'niwa-persistence)
 (require 'niwa-presets)
 (require 'niwa-session-control-transfer)
@@ -22,8 +21,8 @@
 
 (defun niwa-note-settings-apply (settings data)
   "Apply present keys in SETTINGS to the session owned by DATA.
-Apply the base preset first, then model provider, reasoning effort and
-permission mode.  A present nil effort selects the provider default."
+Apply the base preset first, then model provider and reasoning effort.
+A present nil effort selects the provider default."
   (unless (buffer-live-p data) (user-error "Note conversation is no longer available"))
   (with-current-buffer data
     (when (or buffer-read-only niwa-session--read-only-mode)
@@ -36,8 +35,6 @@ permission mode.  A present nil effort selects the provider default."
        niwa--session (niwa-model-resolve-provider (plist-get settings :provider)) data))
     (when (plist-member settings :effort)
       (niwa-model-set-session-effort niwa--session (plist-get settings :effort) data))
-    (when (plist-member settings :permission-mode)
-      (niwa-permission-mode-transition (plist-get settings :permission-mode)))
     (niwa-menu--refresh-plan-approval niwa--session))
   (force-mode-line-update t))
 
@@ -47,8 +44,7 @@ permission mode.  A present nil effort selects the provider default."
       (with-current-buffer data
         (list :preset (niwa-session-preset-name niwa--session)
               :provider (niwa-model-current-provider-label data)
-              :effort (bound-and-true-p gptel-reasoning-effort)
-              :permission-mode (niwa-permission-mode-effective niwa--session data)))
+              :effort (bound-and-true-p gptel-reasoning-effort)))
     (overlay-get (niwa-note-settings--note scope) 'niwa-note-settings)))
 
 (defun niwa-note-settings--update (scope values)
@@ -104,34 +100,23 @@ SEEN records parent names already visited to avoid cycles."
      :update (lambda (provider effort)
                (niwa-note-settings--update scope (list :provider provider :effort effort))))))
 
-(defun niwa-note-settings--permission ()
-  "Choose this note's permission mode using the chat's mode vocabulary."
-  (interactive)
-  (niwa-note-settings--update
-   (transient-scope)
-   (list :permission-mode
-         (niwa-permission-mode-normalize
-          (completing-read "Permission mode: " '("ask" "edits" "full-auto") nil t)))))
-
 (defun niwa-note-settings--description ()
   "Describe this note's current settings without opening a conversation."
   (let* ((scope (transient-scope))
          (settings (niwa-note-settings--values scope)))
-    (format "Note %s · %s\nBase: %s · Model: %s · Effort: %s · Permission: %s"
+    (format "Note %s · %s\nBase: %s · Model: %s · Effort: %s"
             (overlay-get (niwa-note-settings--note scope) 'niwa-id)
             (if (plist-get scope :data) "live session" "before first send")
             (or (plist-get settings :preset) 'niwa-implement)
             (or (plist-get settings :provider) "preset/default")
             (if (plist-member settings :effort)
-                (or (plist-get settings :effort) "default") "preset/default")
-            (or (plist-get settings :permission-mode) "preset/default"))))
+                (or (plist-get settings :effort) "default") "preset/default"))))
 
 (transient-define-prefix niwa-note-settings--menu ()
   "Settings for one note conversation."
   [:description niwa-note-settings--description
    ("p" "Base preset" niwa-note-settings--preset :transient t)
    ("m" "Model / effort" niwa-note-settings--model)
-   ("k" "Permission mode" niwa-note-settings--permission :transient t)
    ("q" "Close" transient-quit-one)])
 
 ;;;###autoload

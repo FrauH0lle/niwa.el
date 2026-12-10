@@ -322,8 +322,7 @@ Admission rechecks ownership and recovery before consuming the retry."
           (progn
             (niwa-request-begin
              niwa--session
-             (list :permission-mode (niwa-request-permission-mode-override old-request)
-                   :plan-read-only (niwa-request-plan-read-only old-request)
+             (list :plan-read-only (niwa-request-plan-read-only old-request)
                    :admitted
                    (lambda (admitted)
                      (setq request admitted)
@@ -348,7 +347,6 @@ Admission rechecks ownership and recovery before consuming the retry."
             (setq niwa-gptel-retry--failure nil)
             (setf (niwa-request-fsm request) fsm
                   (niwa-request-model-policy request) (niwa-request-model-policy old-request)
-                  (niwa-request-skill-permission-rules request) (niwa-request-skill-permission-rules old-request)
                   (niwa-request-bridge-tools request) (niwa-request-bridge-tools old-request)
                   (niwa-request-hook-rules request) (niwa-request-hook-rules old-request)
                   (niwa-request-one-shot-mutations-p request) (niwa-request-one-shot-mutations-p old-request))

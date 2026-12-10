@@ -19,7 +19,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-note-frame)
-(require 'niwa-permission-prompt)
+
 (require 'niwa-menu)
 (require 'niwa-recovery)
 (require 'niwa-report)

@@ -199,16 +199,12 @@ for each started turn; `niwa-schedule-test--settle' runs offered work."
     (niwa-schedule-test--settle)
     (should (= 1 (length submitted))))
 
-  :doc "the composer draft, a pending decision and a queued follow-up hold the wake"
+  :doc "the composer draft and pending input hold the wake"
   (dolist (hold
            (list (cons "draft"
                        (lambda (_session view)
                          (with-current-buffer view
                            (niwa-view-test--insert-composer-draft "> unsent\nsecond"))))
-                 (cons "permission"
-                       (lambda (session _view)
-                         (setf (niwa-session-permission-queue session)
-                               (list (list :id "p")))))
                  (cons "follow-up"
                        (lambda (session _view)
                          (niwa-session-set-pending-inputs

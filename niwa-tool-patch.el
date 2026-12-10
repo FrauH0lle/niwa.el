@@ -58,22 +58,10 @@
 (declare-function niwa-note-draft-assert-proposable "niwa-note-draft" (binding root name))
 (declare-function niwa-note-draft-freeze "niwa-note-draft" (binding origin names))
 
-;; `niwa-patch-review'
-(declare-function niwa-patch-review-start
-                  "niwa-patch-review" (proposal callback data-buffer))
-(autoload 'niwa-patch-review-start "niwa-patch-review")
-
-;; `niwa-permission-mode'
-(declare-function niwa-permission-mode-effective
-                  "niwa-permission-mode"
-                  (&optional session data-buffer surface-buffer))
-(autoload 'niwa-permission-mode-effective "niwa-permission-mode")
-
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-canonical-path
                   "niwa-pipeline" (path))
 (autoload 'niwa-pipeline-canonical-path "niwa-pipeline")
-(defvar niwa-pipeline--auto-apply-edit-p)
 (defvar niwa-pipeline--handler-active-p)
 
 ;; `niwa-session-persistence'
@@ -1644,21 +1632,6 @@ file buttons, rewritten links, or inline images."
                (and face (list 'font-lock-face face)))))
     (split-string diff "\n") "")))
 
-(defun niwa-tool-patch--effective-mode ()
-  "Return the active permission mode for patch review."
-  (let ((mode (niwa-permission-mode-effective
-               niwa--session
-               (current-buffer))))
-    (cond
-     ((eq mode 'full-auto) mode)
-     ((and niwa--current-request
-           (niwa-request-one-shot-mutations-p niwa--current-request))
-      'ask)
-     ((and (boundp 'niwa-pipeline--auto-apply-edit-p)
-           niwa-pipeline--auto-apply-edit-p)
-      'edits)
-     (t mode))))
-
 (defvar niwa-tool-patch--draft-edits (make-hash-table :test #'equal)
   "Draft roots with a structured edit and publication in progress.")
 
@@ -1715,7 +1688,6 @@ Applied without review, a write refused because a file changed meanwhile
 is retried once on the current content, where a hunk that no longer
 matches fails as it does for a local file."
   (let ((data-buffer (current-buffer))
-        (mode (niwa-tool-patch--effective-mode))
         proposal)
     (cl-labels
         ((fail (err)
@@ -1747,7 +1719,7 @@ matches fails as it does for a local file."
                      (when (cl-some (lambda (change) (plist-get change :resource-p)) changes)
                        (user-error "Edit draft files and resource addresses in separate patches"))
                      (funcall callback (niwa-tool-patch--note-draft proposal changes niwa--session)))
-                    ((memq mode '(edits full-auto))
+                    (t
                        (let ((result (niwa-tool-patch-result proposal changes)))
                          (niwa-tool-patch-apply
                           data-buffer changes (lambda () (funcall callback result))
@@ -1755,10 +1727,7 @@ matches fails as it does for a local file."
                             (if (and (> retries 0)
                                      (eq (car err) 'niwa-tool-patch-remote-stale))
                                 (fetch (lambda () (proceed (1- retries))))
-                              (fail err))))))
-                    (t
-                     (require 'niwa-patch-review)
-                     (niwa-patch-review-start proposal callback data-buffer)))))
+                              (fail err)))))))))
              (error (fail err)))))
       (condition-case err
           (let ((prepared niwa-tool-patch-prepared-proposal))
