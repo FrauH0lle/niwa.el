@@ -209,6 +209,51 @@
                                         :report)))
       (should-not (niwa-agent-control-context-mailbox session)))))
 
+(niwa-deftest niwa-coordination-replay/recovers-timed-out-report-acknowledgement ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test the fixture."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (mail-id (format "report:%s" id))
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+           (write (symbol-function 'niwa-coordination--write))
+           (pause (file-name-concat root "ack-write-paused"))
+           acknowledge warnings)
+      (niwa-test--await 5 "Task did not read assignment"
+        (niwa-coordination--assignment-consumed-p task id))
+      (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                 (lambda (recipient record done)
+                   (funcall enqueue recipient record
+                            (lambda (success error)
+                              (should success)
+                              (setq acknowledge (lambda () (funcall done success error))))))))
+        (niwa-coordination-report (buffer-local-value 'niwa--session task) "Exact report body."))
+      (niwa-test--await 5 "Report commit did not acknowledge" acknowledge)
+      (should (niwa-coordination-mail-seen-p chat mail-id))
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-coordination--write)
+                     (lambda (target store)
+                       (let ((niwa-session-control-fs--test-pause-file pause))
+                         (funcall write target store))))
+                    ((symbol-function 'niwa-diagnostic-warning)
+                     (lambda (_scope _category message &rest _) (push message warnings))))
+            (let ((inhibit-quit t)
+                  (niwa-session-control-fs--callback-reply-budget 0.5))
+              (funcall acknowledge))
+            (should (file-exists-p pause))
+            (should (eq 'delivering (plist-get (niwa-coordination--get workspace id) :status))))
+        (write-region "" nil (concat pause ".continue") nil 'silent))
+      (should (cl-some (lambda (message) (string-search "write outcome is unknown" message)) warnings))
+      (niwa-coordination-replay session)
+      (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+      (should-not (niwa-coordination-clear-blocker session))
+      (niwa-test--await 5 "Report did not reach the requester prompt"
+        (cl-some (lambda (payload) (string-search "Exact report body." payload)) payloads))
+      (should (= 1 (cl-count-if (lambda (payload) (string-search "Exact report body." payload))
+                                payloads))))))
+
 (niwa-deftest niwa-coordination-report/a-failed-commit-keeps-the-report-reported ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
@@ -797,8 +842,8 @@
   :doc "access denied on an ancestor of sessions"
   (niwa-coordination-test--unreachable-task-store nil))
 
-(defun niwa-coordination-test--unavailable-coordination-store (missing)
-  "Keep the requester with its coordination store MISSING or access denied."
+(defun niwa-coordination-test--unavailable-coordination-store (missing &optional premarker)
+  "Keep the requester with its store MISSING or denied, including PREMARKER stores."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
@@ -812,6 +857,9 @@
            (niwa-session-keep-recent-count 0))
       (niwa-test--await 5 "Assignment was not consumed" (= 1 (length payloads)))
       (let (kill-buffer-query-functions) (kill-buffer chat))
+      (when premarker
+        (delete-file (niwa-coordination--initialization-marker workspace))
+        (should (niwa-coordination--with-store workspace #'identity)))
       (unwind-protect
           (progn
             (if missing (rename-file directory offline)
@@ -828,7 +876,9 @@
   :doc "access denied on .niwa/state"
   (niwa-coordination-test--unavailable-coordination-store nil)
   :doc ".niwa/state moved while the sessions remain present"
-  (niwa-coordination-test--unavailable-coordination-store t))
+  (niwa-coordination-test--unavailable-coordination-store t)
+  :doc "a store read under lock is protected even if written before the marker existed"
+  (niwa-coordination-test--unavailable-coordination-store t t))
 
 (niwa-deftest niwa-coordination-report/retention-ignores-cached-tramp-absence ()
   (niwa-coordination-test--with-workspace

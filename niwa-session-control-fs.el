@@ -66,6 +66,12 @@ forever.")
 Tests that expect a lock refusal bind a smaller value instead of waiting out
 the production budget.")
 
+(defvar niwa-session-control-fs--callback-reply-budget 2
+  "Seconds a quit-inhibited callback can wait for a control helper reply.")
+
+(define-error 'niwa-session-control-fs-reply-timeout
+  "Control reply timed out; write outcome is unknown" 'file-error)
+
 (defconst niwa-session-control-fs--spelling-cache-limit 4096
   "How many canonical control spellings to remember before starting over.")
 
@@ -1347,8 +1353,9 @@ every five-second transfer poll would drown them.")
       (when (process-live-p process) (delete-process process)))
     (when (buffer-live-p (process-buffer process)) (kill-buffer (process-buffer process)))))
 
-(defun niwa-session-control-fs--helper-wait (process regexp &optional deadline)
-  "Wait for REGEXP at the tail of PROCESS output, bounded by DEADLINE."
+(defun niwa-session-control-fs--helper-wait (process regexp &optional deadline on-timeout)
+  "Wait for REGEXP at the tail of PROCESS output, bounded by DEADLINE.
+Call ON-TIMEOUT on expiry, defaulting to a lock acquisition error."
   (with-current-buffer (process-buffer process)
     (goto-char (point-max))
     (while (not (save-excursion
@@ -1363,7 +1370,8 @@ every five-second transfer poll would drown them.")
         (signal 'file-error (list "Control helper died; refusing to continue" (process-get process 'lock))))
       (let ((remaining (and deadline (- deadline (float-time)))))
         (when (and remaining (<= remaining 0))
-          (niwa-session-control-fs--lock-timeout (process-get process 'lock)))
+          (if on-timeout (funcall on-timeout)
+            (niwa-session-control-fs--lock-timeout (process-get process 'lock))))
         (accept-process-output process remaining nil 1))
       (goto-char (point-max)))
     (goto-char (match-beginning 0))))
@@ -1476,19 +1484,28 @@ Release acquired locks in reverse order on every exit."
   "Send FIELDS to PROCESS and collect its ordinary program reply in OUTPUT."
   (when (process-get process 'busy) (error "Control helper already in use"))
   (process-put process 'busy t)
-  (let (done)
+  (let* ((budget (and inhibit-quit niwa-session-control-fs--callback-reply-budget))
+         (deadline (and budget (+ (float-time) budget)))
+         (on-timeout (lambda () (signal 'niwa-session-control-fs-reply-timeout
+                                        (list (get 'niwa-session-control-fs-reply-timeout 'error-message)
+                                              (process-get process 'lock)))))
+         done)
     (unwind-protect
         (progn
           (with-current-buffer (process-buffer process) (erase-buffer))
-          (with-temp-buffer
-            (set-buffer-multibyte nil)
-            (insert (number-to-string (length fields)) "\n")
-            (dolist (field fields)
-              (when (string-search "\0" field) (error "NUL in control argument"))
-              (let ((bytes (if (multibyte-string-p field) (encode-coding-string field 'utf-8-unix) field)))
-                (insert (number-to-string (length bytes)) "\n" bytes)))
-            (niwa-session-control-fs--send-request-buffer process))
-          (niwa-session-control-fs--helper-wait process "end \\([0-9]+\\)\0\\'")
+          (cl-flet ((exchange ()
+                      (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert (number-to-string (length fields)) "\n")
+                        (dolist (field fields)
+                          (when (string-search "\0" field) (error "NUL in control argument"))
+                          (let ((bytes (if (multibyte-string-p field) (encode-coding-string field 'utf-8-unix) field)))
+                            (insert (number-to-string (length bytes)) "\n" bytes)))
+                        (niwa-session-control-fs--send-request-buffer process))
+                      (niwa-session-control-fs--helper-wait
+                       process "end \\([0-9]+\\)\0\\'" deadline on-timeout)))
+            (if budget (niwa-transport-call-with-deadline budget #'exchange on-timeout)
+              (exchange)))
           (with-current-buffer (process-buffer process)
             (let ((status (string-to-number (match-string 1))))
               (append-to-buffer output (point-min) (point))

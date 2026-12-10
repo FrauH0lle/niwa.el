@@ -94,5 +94,35 @@
   :doc "a writer with a dead lock helper cannot erase a later report"
   (niwa-coordination-test--concurrent-report t))
 
+(niwa-deftest niwa-coordination--update/retry-first-write ()
+  (let* ((workspace (niwa-workspace--create :root default-directory))
+         (directory (directory-file-name (file-name-directory (niwa-coordination--file workspace))))
+         (request '(:id "first" :status awaiting)))
+    (make-directory directory t)
+    (let ((mode (file-modes directory)))
+      (unwind-protect
+          (progn
+            (set-file-modes directory #o500)
+            (when (file-writable-p directory) (ert-skip "Can bypass file modes"))
+            (should-error (niwa-coordination--update workspace "first" (lambda (_) request))
+                          :type 'file-error))
+        (set-file-modes directory mode)))
+    (should-not (file-exists-p (niwa-coordination--file workspace)))
+    (should (equal request (niwa-coordination--update workspace "first" (lambda (_) request))))
+    (should (equal request (niwa-coordination--get workspace "first")))
+    (should (file-exists-p (niwa-coordination--initialization-marker workspace)))))
+
+(niwa-deftest niwa-coordination--update/quit-inhibited-write ()
+  (let* ((workspace (niwa-workspace--create :root default-directory))
+         (request '(:id "first" :status awaiting))
+         (log (with-current-buffer (messages-buffer) (copy-marker (point-max))))
+         (message-log-max t))
+    (let ((inhibit-quit t))
+      (should (equal request (niwa-coordination--update workspace "first" (lambda (_) request)))))
+    (with-current-buffer (messages-buffer)
+      (save-excursion
+        (goto-char log)
+        (should-not (search-forward "Blocking call to accept-process-output with quit inhibited" nil t))))))
+
 (provide 'test-niwa-coordination-transaction)
 ;;; test-niwa-coordination-transaction.el ends here

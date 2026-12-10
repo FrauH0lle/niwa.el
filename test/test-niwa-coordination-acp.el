@@ -231,9 +231,9 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
         (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
           (gptel--fsm-transition fsm))))))
 
-(defun niwa-coordination-acp-test--waiting-for-subtask (engine &optional outcome)
+(defun niwa-coordination-acp-test--waiting-for-subtask (engine &optional outcome close)
   "End a helper's turn on ENGINE before its subtask reaches OUTCOME.
-OUTCOME is nil for a report, `aborted', or `lost'."
+OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
@@ -278,10 +278,20 @@ OUTCOME is nil for a report, `aborted', or `lost'."
             (should (eq 'awaiting (plist-get (niwa-coordination--get workspace child-id) :status)))
             (if outcome
                 (progn
+                  (when close
+                    (let (kill-buffer-query-functions)
+                      (kill-buffer (buffer-local-value 'niwa--view-buffer task))
+                      (kill-buffer task))
+                    (should-not (niwa-coordination--live-buffer (plist-get request :recipient-id))))
                   (if (eq outcome 'aborted) (niwa-abort child)
                     (niwa-coordination-acp-test--finish-turn child finish))
                   (niwa-test--await 5 "Child did not settle"
                     (eq outcome (plist-get (niwa-coordination--get workspace child-id) :status)))
+                  (when close
+                    (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+                    (setq task (niwa-coordination--session-buffer workspace (plist-get request :recipient-id))
+                          helper (buffer-local-value 'niwa--session task))
+                    (should (buffer-live-p task)))
                   (should-not (niwa-turn-busy-p task))
                   (should-not (niwa-agent-control-context-mailbox helper))
                   (niwa-coordination-replay session)
@@ -315,6 +325,18 @@ OUTCOME is nil for a report, `aborted', or `lost'."
   (niwa-coordination-acp-test--waiting-for-subtask 'gptel 'lost)
   :doc "ACP child lost"
   (niwa-coordination-acp-test--waiting-for-subtask 'acp 'lost))
+
+(niwa-deftest niwa-coordination-report/reopen-releases-parent-after-child-loss ()
+  ,test
+  (test)
+  :doc "gptel child aborted"
+  (niwa-coordination-acp-test--waiting-for-subtask 'gptel 'aborted t)
+  :doc "ACP child aborted"
+  (niwa-coordination-acp-test--waiting-for-subtask 'acp 'aborted t)
+  :doc "gptel child lost"
+  (niwa-coordination-acp-test--waiting-for-subtask 'gptel 'lost t)
+  :doc "ACP child lost"
+  (niwa-coordination-acp-test--waiting-for-subtask 'acp 'lost t))
 
 (niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
   (niwa-coordination-test--with-workspace
