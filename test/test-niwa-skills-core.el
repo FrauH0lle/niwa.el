@@ -55,15 +55,13 @@
 (niwa-deftest niwa-skills--from-plist ()
   ,test
   (test)
-  :doc "normalizes absent, scalar, and list paths and allowed tools"
+  :doc "normalizes absent, scalar, and list paths"
   (dolist (pair '((nil . nil) ("ListSkills" . ("ListSkills"))
                   (("ListSkills" "Skill") . ("ListSkills" "Skill"))))
     (let ((skill (niwa-skills--from-plist
-                  "demo" (list :paths (car pair) :allowed-tools (car pair))
+                  "demo" (list :paths (car pair))
                   "/demo/SKILL.md" 'user)))
-      (should (equal (cdr pair) (niwa-skill-path-patterns skill)))
-      (should (equal (cdr pair) (niwa-skill-allowed-tools skill)))
-      )))
+      (should (equal (cdr pair) (niwa-skill-path-patterns skill))))))
 
 (niwa-deftest niwa-skills--coerce-context ()
   ,test
@@ -370,22 +368,13 @@ description: present
                                  (niwa-skills-scan root '("."))))))
       (delete-directory root t)))
 
-  :doc "ccs-compatible fields populate their slots"
+  :doc "compatible fields load while allowed-tools is silently ignored"
   (let* ((niwa-skills-include-bundled nil)
+         (niwa-hooks-require-project-trust t)
          (dir (make-temp-file "niwa-skills-test-" t))
-         ;; allowed-tools entries now go through the parser and need
-         ;; tool-registry hits; mock so the unrelated fields under
-         ;; test still load.
-         (fake-tools
-          `(("Read" . ,(niwa-tool--create
-                        :name "Read" :handler #'ignore
-                        :get-path (lambda (_) "")))
-            ("Grep" . ,(niwa-tool--create
-                        :name "Grep" :handler #'ignore
-                        :get-path (lambda (_) ""))))))
+         diagnostics)
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa-tool-get)
-                   (lambda (n &optional _c) (cdr (assoc n fake-tools)))))
+        (niwa-test--with-captured-diagnostics diagnostics
           (niwa-skills-test--write-skill
            dir "delegation"
            "name: delegation
@@ -402,15 +391,18 @@ paths:
 " "Delegation body")
           (let* ((skills (niwa-skills-scan dir '(".")))
                  (skill (car skills)))
+            (should (eq 'project (niwa-skill-source skill)))
             (should (eq 'fork (niwa-skill-context skill)))
             (should (equal "general-purpose" (niwa-skill-agent skill)))
-            (should (equal '("Read" "Grep") (niwa-skill-allowed-tools skill)))
+            (should-not (niwa-skill-warnings skill))
+            (should (equal "Delegation body" (niwa-skill-load-body skill)))
             (should (equal '("*.el") (niwa-skill-path-patterns skill)))
             ;; path-patterns => dormant until matched
             (should-not (niwa-skill-active-p skill))
             (should (niwa-skill-user-invocable-p skill))
             (should (niwa-skill-model-invocable-p skill))))
-      (delete-directory dir t)))
+      (delete-directory dir t))
+    (should (string-empty-p diagnostics)))
 
   :doc "bundled workflows are discoverable, while remember is a command"
   (niwa-tool-clear-registry)
@@ -465,18 +457,11 @@ paths:
     (should (eq 'bundled (niwa-skill-source worktree)))
     (should (niwa-skill-model-invocable-p worktree))
     (should-not (niwa-skill-user-invocable-p worktree))
-    (should (equal '("Bash(git rev-parse:*)"
-                     "Bash(git status:*)"
-                     "Bash(git check-ignore:*)"
-                     "Bash(git worktree list:*)"
-                     "Bash(printf:*)")
-                   (niwa-skill-allowed-tools worktree)))
     (should (string-match-p "best-effort and read-only" body))
     (should (string-match-p "git worktree list --porcelain" body))
     (should (string-match-p
              "You cannot invoke slash commands yourself" body))
-    ;; The artifact skill is bundled, user-invocable as /artifact, and
-    ;; carries the Eval grant its directory-lookup injection needs.
+    ;; The artifact skill is bundled and user-invocable as /artifact.
     (let* ((artifact (cl-find "artifact" skills
                               :key #'niwa-skill-name :test #'equal))
            (artifact-body (and artifact
@@ -485,7 +470,6 @@ paths:
       (should (eq 'bundled (niwa-skill-source artifact)))
       (should (niwa-skill-user-invocable-p artifact))
       (should (niwa-skill-model-invocable-p artifact))
-      (should (equal '("Eval") (niwa-skill-allowed-tools artifact)))
       (should (string-match-p "Self-contained, always" artifact-body))
       (should (string-match-p "niwa-artifact-store-directory"
                               artifact-body)))

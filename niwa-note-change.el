@@ -598,7 +598,8 @@ NOTE identifies the applying suggestion; WORKSPACE survives source deletion."
                  (niwa-note-change--commit
                   note record (lambda (live) (niwa-note-change--plan live selected review-snapshots)))
                  (funcall done)))
-    (niwa-patch-review-start proposal #'ignore data)
+    ;; No callback: Note Apply has no model turn to send comments to.
+    (niwa-patch-review-start proposal nil data)
     (let ((view (buffer-local-value 'niwa--view-buffer data)))
       (if (overlay-get note 'niwa-note-session-id)
           (niwa-note-conversation-display note view)

@@ -17,15 +17,13 @@
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "Monitor shares Bash authority with required description and bounded lifetime"
+  :doc "Monitor shares Bash rendering and requires a description with bounded lifetime"
   (let* ((tool (niwa-tool-get "Monitor"))
          (bash (niwa-tool-get "Bash"))
          (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
          (bash-args (gptel-tool-args (niwa-tool-gptel-tool bash)))
          (timeout (seq-find (lambda (arg) (equal "timeout_ms" (plist-get arg :name))) args)))
     (should (eq (niwa-tool-handler tool) #'niwa-tool-exec--monitor))
-    (should (eq (niwa-tool-check-permission-async tool)
-                (niwa-tool-check-permission-async bash)))
     (should (eq (niwa-tool-renderer tool) (niwa-tool-renderer bash)))
     (should (gptel-tool-async (niwa-tool-gptel-tool tool)))
     (should (= 1000 (plist-get timeout :minimum)))

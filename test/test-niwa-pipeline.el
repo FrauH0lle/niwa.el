@@ -1838,10 +1838,6 @@ cover, so the permission step's warning about it is captured here."
          (mutating-tool
           (niwa-tool--create
            :name "WriteThing" :read-only-p nil
-           :check-permission-async
-           (lambda (_tool _input cont)
-             (setq mutation-permission-called t)
-             (funcall cont 'allow))
            :handler
            (lambda (_args)
              (setq mutation-handler-called t)
@@ -1849,10 +1845,6 @@ cover, so the permission step's warning about it is captured here."
          (read-tool
           (niwa-tool--create
            :name "Read" :read-only-p t
-           :check-permission-async
-           (lambda (_tool _input cont)
-             (setq read-permission-called t)
-             (funcall cont 'allow))
            :handler
            (lambda (_args)
              (setq read-handler-called t)
@@ -1910,9 +1902,6 @@ cover, so the permission step's warning about it is captured here."
            :name "Read" :args '((file_path path :required "Path"))
            :groups '(read) :read-only-p t
            :get-path (lambda (args) (plist-get args :file_path))
-           :check-permission-async
-           (lambda (&rest _)
-             (ert-fail "Cross-target hook rewrite reached permission"))
            :handler (lambda (_args)
                       (ert-fail "Cross-target hook rewrite reached handler"))))
          (niwa-hooks-persist-log nil)
@@ -2694,7 +2683,6 @@ cover, so the permission step's warning about it is captured here."
                                                 (plist-get args :file_path))
                                           '(:result "updated"))
                                :args '((file_path path :required "File path"))
-                               :check-permission (lambda (_tool _args) 'allow)
                                :get-path (lambda (args)
                                            (let ((path (plist-get args :file_path)))
                                              (push path get-path-values)

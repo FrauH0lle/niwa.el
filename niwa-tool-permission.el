@@ -14,6 +14,10 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 
+;; `niwa-agents'
+(declare-function niwa-plan-read-only-p "niwa-agents" (&optional session))
+(autoload 'niwa-plan-read-only-p "niwa-agents")
+
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-draft-p "niwa-plan-mode" (session))
 (autoload 'niwa-plan-mode-draft-p "niwa-plan-mode")

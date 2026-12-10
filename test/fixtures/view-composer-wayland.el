@@ -44,12 +44,10 @@
              (select-window dock)
              ;; The negative control wraps onto a row the normal draft does not need.
              (setq-local window-size-fixed 'height))
-           (dolist (mode '(ask edits full-auto ask))
+           (dotimes (pass 4)
              (niwa-view--clear-input)
              (goto-char (point-max))
              (insert "> first\n" (make-string 200 ?a) "\nlast\n")
-             (with-current-buffer niwa-composer--view
-               (setq-local niwa-permission-mode mode))
              (niwa-view-refresh-input-prompt)
              (goto-char (niwa-view-composer-draft-start))
              (redisplay t)
@@ -62,7 +60,7 @@
                (setq last (posn-x-y (posn-at-point)))
                (forward-line 1)
                (redisplay t)
-               (push (list mode first second wrapped last (window-cursor-info)) alignment))
+               (push (list pass first second wrapped last (window-cursor-info)) alignment))
              ;; Sweep the right edge, including the natural wrap boundary.
              ;; Compare actual cursors, not overlay properties or columns.
              (let* ((overlay niwa-view--composer-display-overlay)
@@ -91,7 +89,7 @@
                    (setq untyped (niwa-test-composer--cursor))
                    (delete-char -1)
                    (setq restored (niwa-test-composer--cursor))
-                   (push (list mode delta reference populated always-present
+                   (push (list pass delta reference populated always-present
                                newline typed untyped restored)
                          edges)))))
            (setq result (list :compiled compiled :character-width (window-font-width)

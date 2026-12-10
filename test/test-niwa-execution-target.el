@@ -376,8 +376,7 @@
     (cl-letf (((symbol-function 'executable-find)
                (lambda (name &optional _remote)
                  (cl-incf lookups)
-                 (unless (equal name "bwrap")
-                   (concat "/usr/bin/" name))))
+                 (concat "/usr/bin/" name)))
               ((symbol-function 'process-file)
                (lambda (program _in destination _display &rest args)
                  (with-current-buffer destination
@@ -406,11 +405,9 @@
                        (niwa-execution-target-capability
                         target 'inotifywait)))
         (should-not
-         (niwa-execution-target-capability target 'bwrap))
-        (should-not
          (niwa-execution-target-missing-dependencies target)))
       (niwa-execution-target-probe target)
-      (should (= 6 lookups))))
+      (should (= 5 lookups))))
 
   :doc "caches container, VM or WSL detection for local and remote targets"
   (dolist (case '(("/ssh:user@host:/srv/project/" "podman\n" "podman")
@@ -476,7 +473,7 @@
                  "/docker:dev:/workspace/")))
     (cl-letf (((symbol-function 'executable-find)
                (lambda (name &optional _remote)
-                 (when (equal name "bwrap")
+                 (when (equal name "gio")
                    (concat "/usr/bin/" name))))
               ((symbol-function 'process-file)
                (lambda (program _in destination _display &rest _args)
@@ -654,9 +651,9 @@
                  0)))
       (niwa-execution-target-probe target)
       (niwa-execution-target-probe target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (niwa-execution-target-probe target t)
-      (should (= 12 lookups))))
+      (should (= 10 lookups))))
 
   :doc "blocks unsupported target methods without contacting them"
   (let ((target (niwa-execution-target-create
@@ -729,20 +726,20 @@
                 'niwa-execution-target--probe-incarnation)
                (lambda (_target _bash) incarnation)))
       (niwa-execution-target-probe target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (should (equal "first-incarnation"
                      (niwa-execution-target-incarnation target)))
       (niwa-execution-target-probe target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (setq connection 'second)
       (niwa-execution-target-probe target)
-      (should (= 12 lookups))
+      (should (= 10 lookups))
       (should-not
        (niwa-execution-target-incarnation-changed-p target))
       (setq connection 'third
             incarnation "replacement-incarnation")
       (niwa-execution-target-probe target)
-      (should (= 18 lookups))
+      (should (= 15 lookups))
       (should
        (niwa-execution-target-incarnation-changed-p target))
       (should (equal "first-incarnation"
@@ -829,18 +826,18 @@
                  (cl-incf fingerprints)
                  incarnation)))
       (niwa-execution-target-probe target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (should (= 1 fingerprints))
       ;; An unchanged target costs one target command and no capability,
       ;; environment, or sandbox work.
       (niwa-execution-target-observe-incarnation target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (should (= 2 fingerprints))
       (should-not
        (niwa-execution-target-incarnation-changed-p target))
       (setq incarnation "replacement-incarnation")
       (niwa-execution-target-observe-incarnation target)
-      (should (= 6 lookups))
+      (should (= 5 lookups))
       (should
        (niwa-execution-target-incarnation-changed-p target))
       (should (equal "first-incarnation"
@@ -1136,7 +1133,7 @@
   (cl-letf (((symbol-function 'executable-find)
              (lambda (_program &optional _remote) "/sbin/apk")))
     (let ((target (niwa-execution-target-create "/srv/project/")))
-      (should-not (niwa-execution-target--install-hint target '(bwrap))))))
+      (should-not (niwa-execution-target--install-hint target '(unknown))))))
 
 (niwa-deftest niwa-execution-target-readiness-message ()
   ,test

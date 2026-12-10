@@ -67,7 +67,6 @@ session backend, model, and reasoning effort."
     (explorer :tier fast)
     (verifier :tier balanced)
     (reviewer :tier strong)
-    (guardian :tier fast)
     (buddy :tier fast)
     (journal :tier balanced)
     (memory :tier balanced)

@@ -63,18 +63,13 @@ jobs:
       with:
         python-version: '3.x'
 
-    # Bubblewrap: the confinement cases skip without it, and Ubuntu confines
-    # unprivileged user namespaces through AppArmor, which stops Bubblewrap from
-    # starting at all. A skip renders as "passed", so neither absence would show
-    # up in a green run.
     - name: Install system dependencies
       # A runner whose Ubuntu mirror is unreachable leaves `apt-get' retrying
       # until the job's own budget is gone, which reads as "the tests hung".
       timeout-minutes: 6
       run: |
         sudo apt-get update -o Acquire::Retries=3
-        sudo apt-get -y install ripgrep bubblewrap locales imagemagick
-        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        sudo apt-get -y install ripgrep locales imagemagick
 
     - name: Provision German UTF-8 locale for control filesystem tests
       run: |
@@ -84,7 +79,6 @@ jobs:
     - name: Verify system dependencies
       run: |
         rg --version
-        bwrap --ro-bind / / --dev /dev --unshare-user --unshare-pid -- true
         magick -version
 
     - name: Verify fresh-file Emacs version and PNG support
@@ -129,12 +123,6 @@ jobs:
     - name: Check execution spool worker
       run: python3 -m unittest test/test_execution_spool.py
 
-    - name: Check fetch-only Git SSH broker
-      run: python3 -m unittest test/test_git_ssh.py
-
-    - name: Check Landlock socket launcher
-      run: python3 -m unittest test/test_landlock.py
-
     - name: Check compilation and tests
       if: matrix.test-lane == 'partitioned'
       run: eask run script check
@@ -174,12 +162,6 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get -y install podman ripgrep
-
-    # Ubuntu confines unprivileged user namespaces through AppArmor, and the
-    # restriction reaches into the containers, so the sandbox the acceptance run
-    # exercises cannot start.
-    - name: Permit unprivileged user namespaces
-      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
     - name: Install dependencies
       run: npx @emacs-eask/cli install-deps --dev

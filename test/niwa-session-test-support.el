@@ -52,11 +52,6 @@
 (declare-function gptel-get-tool "ext:gptel-request" (path))
 (declare-function gptel-make-fsm "ext:gptel-request" (&rest slots))
 
-;; `niwa-permissions'
-(declare-function niwa-permission-add-session-resource-grant
-                  "niwa-permissions"
-                  (session path access &optional recursive))
-
 ;; `niwa-session-persistence'
 (defvar niwa-session-persistence--summary-cache)
 

@@ -936,13 +936,25 @@ generating new model input."
                  receipt))))
     (error nil)))
 
+(defun niwa-workspace-inbox--root-mail-p (context message)
+  "Return non-nil if MESSAGE claims an Inbox sender in root CONTEXT."
+  (let ((sender (plist-get message :sender)))
+    (and (niwa-session-p context) (stringp sender)
+         (string-prefix-p "/inbox/" sender))))
+
+(defun niwa-workspace-inbox--recheck-wake (session message)
+  "Hold MESSAGE's wake if SESSION can no longer verify its Inbox admission."
+  (when (niwa-workspace-inbox--root-mail-p session message)
+    (let ((workspace (niwa-session-workspace session))
+          (receipt (niwa-workspace-inbox--dispatch-receipt session message)))
+      (unless (and receipt (niwa-workspace-inbox--admission-current-p workspace receipt))
+        (niwa-workspace-inbox--hold-dispatch workspace message)))))
+
 (defun niwa-workspace-inbox--claim-dispatch (context message)
   "Gate inbox-owned MESSAGE's first dispatch attempt in CONTEXT.
 Return non-nil to exclude an unverifiable or previously attempted message.
 Mark before engine uptake because a rendered receipt may not survive a crash."
-  (when (and (niwa-session-p context)
-             (stringp (plist-get message :sender))
-             (string-prefix-p "/inbox/" (plist-get message :sender)))
+  (when (niwa-workspace-inbox--root-mail-p context message)
     (let ((workspace (niwa-session-workspace context))
           (receipt (niwa-workspace-inbox--dispatch-receipt context message)))
       (cond
@@ -959,7 +971,8 @@ Mark before engine uptake because a rendered receipt may not survive a crash."
          workspace (plist-put (copy-sequence receipt) :attempted t))
         nil)))))
 
-(setq niwa-tools-mailbox-claim-function #'niwa-workspace-inbox--claim-dispatch)
+(setq niwa-agent-control-recheck-wake-function #'niwa-workspace-inbox--recheck-wake
+      niwa-tools-mailbox-claim-function #'niwa-workspace-inbox--claim-dispatch)
 
 (defun niwa-workspace-inbox--reoffer (workspace connection event-id recipient-id mail-id)
   "Offer acknowledged MAIL-ID to RECIPIENT-ID in WORKSPACE if still unread.

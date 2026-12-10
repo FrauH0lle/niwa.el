@@ -846,7 +846,16 @@
           (niwa-hooks-test--write-command-config root "sh .niwa/hooks/a.sh")
           (make-directory (file-name-directory skill) t)
           (with-temp-file skill
-            (insert "---\ndescription: Demo\nallowed-tools: Read\n---\nBody"))
+            (insert "---
+description: Demo
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: echo demo
+---
+Body"))
           (let (diagnostics)
             (niwa-test--with-captured-diagnostics diagnostics
               (niwa-skills-scan root '(".niwa/skills") workspace))

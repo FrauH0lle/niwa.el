@@ -123,6 +123,8 @@
                     (if (and (eq language 'bash) (eq parser 'heuristic))
                         nil
                       (funcall grammar-available language detail)))))
+              (should (string-match-p "Plan without a private draft requires read-only commands"
+                                      (run "echo unexpected > mutation")))
               (dolist (spec '(("git status --short" " M tracked.txt")
                               ("git diff --stat" "1 file changed")
                               ("git status --short && git diff --stat" "1 file changed")

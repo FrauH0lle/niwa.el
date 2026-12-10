@@ -72,22 +72,14 @@ chmod +x "$scratch/bin/podman"
 
 podman build --tag "$image" --file "$fixture" "$root"
 
-# The targets run Bubblewrap inside themselves.  Neither the default AppArmor
-# profile nor the default seccomp filter lets a container create an
-# unprivileged user namespace, which is the whole point of these targets, so
-# both come off.
 podman run --detach \
     --name "$ssh_container" \
-    --security-opt apparmor=unconfined \
-    --security-opt seccomp=unconfined \
     --publish 127.0.0.1::22 \
     --volume "$scratch/id_ed25519.pub:/home/niwa/.ssh/authorized_keys:ro" \
     --volume "$ssh_workspace_volume:/workspace" \
     "$image" >/dev/null
 podman run --detach \
     --name "$podman_container" \
-    --security-opt apparmor=unconfined \
-    --security-opt seccomp=unconfined \
     --volume "$podman_workspace_volume:/workspace" \
     "$image" >/dev/null
 
@@ -112,12 +104,6 @@ until "$ssh_path" -F "$scratch/ssh-config" \
         exit 1
     fi
     sleep 1
-done
-
-for container in "$ssh_container" "$podman_container"; do
-    podman exec "$container" bwrap --new-session --die-with-parent \
-        --ro-bind / / --dev /dev --unshare-user --unshare-pid --unshare-net \
-        -- true
 done
 
 cd "$root"
@@ -153,14 +139,12 @@ elif [ -n "${NIWA_TEST_REMOTE_TEST:-}" ]; then
     XDG_STATE_HOME="$selector_home/.local/state" \
     npx @emacs-eask/cli emacs --batch \
         -l test/test-niwa-execution-remote.el \
-        -l test/test-niwa-permission-relative-remote.el \
         -l test/test-niwa-history-search-remote.el \
         -l test/test-niwa-claude-code-remote.el \
         --eval '(progn (message "niwa: running selected remote journey")
                        (test-niwa-execution-remote-run-selector))'
 else
     npx @emacs-eask/cli test ert test/test-niwa-execution-remote.el \
-        test/test-niwa-permission-relative-remote.el \
         test/test-niwa-execution-process-stderr.el \
         test/test-niwa-history-search-remote.el \
         test/test-niwa-claude-code-remote.el

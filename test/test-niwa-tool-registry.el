@@ -38,7 +38,6 @@
     (should (equal '(read test) (niwa-tool-groups tool)))
     (should (null (niwa-tool-destructive-p tool)))
     (should (null (niwa-tool-async-p tool)))
-    (should (null (niwa-tool-check-permission tool)))
     (should (null (niwa-tool-get-path tool)))))
 
 
@@ -612,6 +611,15 @@
                   (niwa-define-tool
                     :wrap source :get-pths ignore)))
     (should-error (macroexpand form) :type 'error))
+
+  :doc "rejects retired permission properties even when nil"
+  (dolist (props '((:name "Retired" :handler #'ignore :description "Retired")
+                   (:wrap source)))
+    (dolist (key '(:check-permission :check-permission-async))
+      (let ((err (should-error (macroexpand `(niwa-define-tool ,@props ,key nil))
+                               :type 'error)))
+        (should (equal (error-message-string err)
+                       (format "Unknown tool property: %S" key))))))
 
   :doc "defaults category to niwa"
   (progn

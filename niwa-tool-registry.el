@@ -27,8 +27,6 @@
 ;;
 ;;; Error conditions
 ;;
-;; Part of the tool contract: a permission slot may signal a denial with its
-;; reason, and the pipeline reports failed steps as these conditions.
 
 (define-error 'niwa-pipeline-error "Pipeline error")
 (define-error 'niwa-permission-denied "Permission denied"
@@ -81,13 +79,6 @@ created as a side effect of registration and handles serialization."
   destructive-p     ; t or function: needs extra confirmation
   async-p           ; t if handler takes a callback
   ;; Permission integration
-  check-permission  ; function or nil: (tool-struct input) -> allow|deny|ask|nil,
-                    ;   may signal `niwa-permission-denied' with a REASON
-  check-permission-async ; function or nil: (tool-struct input cont) where cont
-                    ;   receives one of: 'allow, 'deny, (deny . REASON),
-                    ;   (feedback . TEXT), 'ask, 'aborted, nil.  Preferred over
-                    ;   the sync slot; `niwa-check-permission-async' adapts
-                    ;   the sync slot when only it is present.
   get-path          ; function or nil: (input) -> path this tool touches
   get-paths         ; function or nil: (input) -> every path this tool touches
   get-pattern       ; function or nil: (input) -> command string for :pattern rules
@@ -811,19 +802,6 @@ Optional (both forms):
   :destructive-p    BOOL-OR-FN   Needs extra confirmation
   :async-p          BOOL         Handler takes a callback as first arg
                                  (native only)
-  :check-permission FN           Custom permission check; sync form returning
-                                 `allow'/`deny'/`ask'/nil, may signal
-                                 `niwa-permission-denied' with a reason
-                                 string.  Kept for tools whose check is pure
-                                 data (introspection, Eval, Bash pattern
-                                 matching after sync validation).
-  :check-permission-async FN     Async permission check; signature
-                                 (tool-struct input cont) where cont receives
-                                 `allow', `deny', (deny . REASON),
-                                 (feedback . TEXT), `ask', `aborted', or nil
-                                 (fall through).  Preferred over the sync slot;
-                                 tools that prompt the user via their own
-                                 overlay UI (Bash, Eval) define this.
   :get-path         FN           Extract path from input for `:path' rules
   :get-paths        FN           Extract all paths from aggregate file input
   :get-pattern      FN           Extract command string from input for
@@ -858,8 +836,7 @@ The macro creates a `niwa-tool' struct, registers it, and calls
   (declare (indent 0) (debug t))
   (cl-loop for (key _value) on props by #'cddr
            unless (memq key
-                        '(:args :async-p :category :check-permission
-                          :check-permission-async :description :destructive-p
+                        '(:args :async-p :category :description :destructive-p
                           :display-arg :get-domain :get-name :get-path
                           :get-paths :get-pattern :groups :handler
                           :max-result-size :name :prompt :prompt-file
@@ -895,8 +872,6 @@ The macro creates a `niwa-tool' struct, registers it, and calls
          (snapshot-p (plist-get props :snapshot-p))
          (destructive-p (plist-get props :destructive-p))
          (async-p (plist-get props :async-p))
-         (check-permission (plist-get props :check-permission))
-         (check-permission-async (plist-get props :check-permission-async))
          (get-path (plist-get props :get-path))
          (get-paths (plist-get props :get-paths))
          (get-pattern (plist-get props :get-pattern))
@@ -933,8 +908,6 @@ The macro creates a `niwa-tool' struct, registers it, and calls
               :snapshot-p ,snapshot-p
               :destructive-p ,destructive-p
               :async-p ,async-p
-              :check-permission ,check-permission
-              :check-permission-async ,check-permission-async
               :get-path ,get-path
               :get-paths ,get-paths
               :get-pattern ,get-pattern
@@ -989,8 +962,6 @@ The macro creates a `niwa-tool' struct, registers it, and calls
          (read-only-p (plist-get props :read-only-p))
          (snapshot-p (plist-get props :snapshot-p))
          (destructive-p (plist-get props :destructive-p))
-         (check-permission (plist-get props :check-permission))
-         (check-permission-async (plist-get props :check-permission-async))
          (get-path (plist-get props :get-path))
          (get-paths (plist-get props :get-paths))
          (get-pattern (plist-get props :get-pattern))
@@ -1026,8 +997,6 @@ The macro creates a `niwa-tool' struct, registers it, and calls
       :read-only-p ,read-only-p
       :snapshot-p ,snapshot-p
       :destructive-p ,destructive-p
-      :check-permission ,check-permission
-      :check-permission-async ,check-permission-async
       :get-path ,get-path
       :get-paths ,get-paths
       :get-pattern ,get-pattern
@@ -1042,17 +1011,15 @@ The macro creates a `niwa-tool' struct, registers it, and calls
     (&key source category-override description-override summary
           prompt-override prompt-source groups read-only-p
           snapshot-p destructive-p
-          check-permission check-permission-async
           get-path get-paths get-pattern get-domain get-name
           max-result-size display-arg render-transform renderer)
   "Runtime helper: build and register a wrapped tool from SOURCE.
 
 SOURCE must be a `gptel-tool' struct.  CATEGORY-OVERRIDE,
 DESCRIPTION-OVERRIDE, SUMMARY, PROMPT-OVERRIDE, PROMPT-SOURCE, GROUPS,
-READ-ONLY-P, SNAPSHOT-P, DESTRUCTIVE-P, CHECK-PERMISSION,
-CHECK-PERMISSION-ASYNC, GET-PATH,
-GET-PATHS, GET-PATTERN, GET-DOMAIN, GET-NAME, MAX-RESULT-SIZE, DISPLAY-ARG,
-RENDER-TRANSFORM, and RENDERER mirror `niwa-define-tool'."
+READ-ONLY-P, SNAPSHOT-P, DESTRUCTIVE-P, GET-PATH, GET-PATHS, GET-PATTERN,
+GET-DOMAIN, GET-NAME, MAX-RESULT-SIZE, DISPLAY-ARG, RENDER-TRANSFORM,
+and RENDERER mirror `niwa-define-tool'."
   (unless (gptel-tool-p source)
     (error "`niwa-define-tool :wrap' expects a gptel-tool, got %S" source))
   (let* ((source-name (gptel-tool-name source))
@@ -1085,8 +1052,6 @@ RENDER-TRANSFORM, and RENDERER mirror `niwa-define-tool'."
              :snapshot-p snapshot-p
              :destructive-p destructive-p
              :async-p t
-             :check-permission check-permission
-             :check-permission-async check-permission-async
              :get-path get-path
              :get-paths get-paths
              :get-pattern get-pattern

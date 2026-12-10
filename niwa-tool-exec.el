@@ -56,6 +56,12 @@
 ;; `niwa-utilities'
 (autoload 'niwa--duration-label "niwa-utilities")
 
+;; `niwa-agents' and `niwa-plan-mode'
+(declare-function niwa-plan-read-only-p "niwa-agents" (&optional session))
+(declare-function niwa-plan-mode-draft-p "niwa-plan-mode" (session))
+(autoload 'niwa-plan-read-only-p "niwa-agents")
+(autoload 'niwa-plan-mode-draft-p "niwa-plan-mode")
+
 ;; `xml'
 (declare-function xml-escape-string "xml" (string &optional noerror))
 
@@ -495,6 +501,9 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
                 (error "Shell-native background execution is not supported; use yield_time_ms")))
            (read-only-p (eq (plist-get analysis :class) 'read-only))
            (session (niwa-queue--current-session))
+           (_ (when (and (not read-only-p) (niwa-plan-read-only-p session)
+                         (not (niwa-plan-mode-draft-p session)))
+                (user-error "Plan without a private draft requires read-only commands")))
            (workdir (niwa-conversation-working-directory))
            (temporary-root (niwa-tool-exec--temporary-root workdir))
            (pipeline-marker (make-temp-name "pipeline_"))

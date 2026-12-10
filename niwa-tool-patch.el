@@ -58,6 +58,10 @@
 (declare-function niwa-note-draft-assert-proposable "niwa-note-draft" (binding root name))
 (declare-function niwa-note-draft-freeze "niwa-note-draft" (binding origin names))
 
+;; `niwa-plan-mode'
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
+
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-canonical-path
                   "niwa-pipeline" (path))
@@ -1739,6 +1743,12 @@ matches fails as it does for a local file."
             (unless prepared
               (niwa-tool-patch-prepare-resources proposal))
             (niwa-tool-patch--materialize-resources proposal)
+            (when-let* (((not (plist-get proposal :session-only-p)))
+                        (draft (niwa-plan-mode-draft-root niwa--session)))
+              (dolist (op (plist-get proposal :operations))
+                (dolist (path (delq nil (list (niwa-tool-patch-physical-path op)
+                                             (niwa-tool-patch--physical-move-path op))))
+                  (niwa-note-draft-assert-path draft (file-truename path)))))
             (if (niwa-tool-patch-remote-p
                  (plist-get (car (plist-get proposal :operations)) :rel-path))
                 (progn

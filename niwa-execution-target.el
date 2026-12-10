@@ -26,7 +26,7 @@
   "Programs required for remote workspace execution.")
 
 (defconst niwa-execution-target--optional-capabilities
-  '(bwrap gio inotifywait)
+  '(gio inotifywait)
   "Programs whose availability enables optional target workflows.")
 
 (defconst niwa-execution-target--dependency-packages

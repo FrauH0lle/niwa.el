@@ -1225,6 +1225,17 @@ this mail together with its transcript repairs, not as a separate write."
             (niwa-agent-control--identify-record record)
             (push record (niwa-session-messages session))))))))
 
+(defvar niwa-agent-control-recheck-wake-function nil
+  "Function called with a root session and each waking mailbox record.
+It may clear stale wake flags but must not claim or consume the mail.")
+
+(defun niwa-agent-control-recheck-wakes (session)
+  "Let the producer recheck waking root mail before SESSION starts a turn."
+  (when niwa-agent-control-recheck-wake-function
+    (dolist (record (niwa-agent-control-context-mailbox session))
+      (when (plist-get record :wake)
+        (funcall niwa-agent-control-recheck-wake-function session record)))))
+
 (defun niwa-agent-control-wake-pending-p (session)
   "Return non-nil while SESSION's root mailbox holds an unread waking record.
 Reading the mailbox consumes the record, so a result the model already saw

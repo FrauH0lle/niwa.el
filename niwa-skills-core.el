@@ -155,12 +155,10 @@ USER-INVOCABLE-P and MODEL-INVOCABLE-P gate `$name' dispatch and
 the model-facing skills roster respectively.  CONTEXT is `inline'
 \\=(default) or `fork'.  AGENT names the agent type for fork
 execution; if omitted, the fork inherits from the immediate parent
-invocation.  ALLOWED-TOOLS holds the raw
-  frontmatter strings; ALLOWED-TOOL-RULES holds the parsed niwa
-  permission rules.  PTC-PRIMITIVES narrows the nested tools available to a
-  request-owning command; `:unrestricted' means the field was omitted.  MODEL
-  names a tier or BACKEND:MODEL provider for
-  a request-owning invocation.  EFFORT selects its reasoning effort.
+invocation.  BRIDGE-TOOLS narrows the nested tools available to a
+request-owning command; `:unrestricted' means the field was omitted.  MODEL
+names a tier or BACKEND:MODEL provider for a request-owning invocation.
+EFFORT selects its reasoning effort.
 ARGUMENT-HINT annotates completion UI.  ARGUMENT-NAMES holds the
 parsed `arguments' frontmatter as a list of names with numeric-only
 entries filtered out.  PATH-PATTERNS contains globs that trigger
@@ -190,7 +188,6 @@ skills."
   (model-invocable-p t)
   (context 'inline)
   agent
-  allowed-tools
   (bridge-tools :unrestricted)
   model
   effort
@@ -515,10 +512,10 @@ yaml.el false sentinel :false.  Anything else is treated as t."
   "Maximum allowed length for a skill invocation identifier.")
 
 (defconst niwa-skills-untrusted-warning
-  "Project skill hooks and allowed-tools are ignored until trusted.  \
+  "Project skill hooks are ignored until trusted.  \
 M-x niwa-hooks-trust-project trusts all project hooks and \
 skills together; review the files it lists before agreeing."
-  "Warning on a project skill whose authority waits for content trust.")
+  "Warning on a project skill whose hooks wait for content trust.")
 
 (defun niwa-skills--valid-name-p (name)
   "Return non-nil when NAME is a valid skill invocation identifier.
@@ -721,11 +718,9 @@ YAML parsing fails, attributing the warning to WORKSPACE."
           discovery-root diagnostic-scope)
   "Build a `niwa-skill' from NAME and PLIST parsed from SOURCE-FILE.
 SOURCE is the origin tag symbol.  SOURCE-FAMILY is `niwa', `agents',
-or nil.  PROJECT-TRUSTED-P authorizes the authority a project manifest
-widens, its hooks and `allowed-tools'; a trust key plist also binds the
-hooks' scripts.  NAME is
-the resolved invocation identifier (already
-validated by the caller).  Description fallback from the body is the
+or nil.  PROJECT-TRUSTED-P authorizes project hooks; a trust key plist
+also binds their scripts.  NAME is the resolved invocation identifier
+already validated by the caller.  Description fallback from the body is the
 caller's responsibility -- anything in PLIST's `:description' wins over
 the fallback.  PLUGIN-NAME records plugin ownership when SOURCE is
   `plugin'.  WORKSPACE owns persisted enablement.  DISCOVERY-ROOT is the
@@ -736,7 +731,6 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
          (disable-model (plist-get plist :disable-model-invocation))
          (user-invocable (plist-get plist :user-invocable))
          (context (niwa-skills--coerce-context (plist-get plist :context)))
-         (allowed-tools (plist-get plist :allowed-tools))
          (agent (plist-get plist :agent))
          (model (plist-get plist :model))
          (effort (plist-get plist :effort))
@@ -759,8 +753,7 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
              (list
               (format "Agent %s is ignored for inline skills; use context: fork to select an agent"
                       agent)))
-           (when (and untrusted-p
-                      (or declared-hooks allowed-tools))
+           (when (and untrusted-p declared-hooks)
              (list niwa-skills-untrusted-warning)))))
     (niwa-skills--warn-shell shell source-file (or diagnostic-scope workspace))
     (niwa-skill--create
@@ -778,7 +771,6 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
      :model-invocable-p (not (niwa-skills--coerce-bool disable-model nil))
      :context context
      :agent (and (stringp agent) agent)
-     :allowed-tools (ensure-list allowed-tools)
      :bridge-tools (niwa-skills--parse-bridge-tools plist source-file)
      :model (and model
                  (cond
@@ -938,13 +930,12 @@ DIAGNOSTIC-SCOPE supplies ownership for root-only scans."
               (setq plist (plist-put plist :description fallback))))
           ;; One notice per content version, as for project hook configs.
           (when (and snapshot (not (plist-get snapshot :trusted-p))
-                     (or (plist-get plist :hooks)
-                         (plist-get plist :allowed-tools)))
+                     (plist-get plist :hooks))
             (niwa--warn-once
              (niwa-diagnostic-scope (or diagnostic-scope workspace))
              (list 'skill-untrusted skill-file (plist-get snapshot :hash))
-             "Project skill %s is not trusted; its hooks and allowed-tools \
-are ignored.  M-x niwa-hooks-trust-project trusts all project hooks and skills together; \
+             "Project skill %s is not trusted; its hooks are ignored.  \
+M-x niwa-hooks-trust-project trusts all project hooks and skills together; \
 review the files it lists before agreeing"
              skill-file))
           (niwa-skills--from-plist
@@ -1141,14 +1132,14 @@ has no body text or cannot be read."
 
 (defun niwa-skill-load-current (skill)
   "Return SKILL with its body read from its SKILL.md now.
-A project skill is returned as a copy whose `allowed-tools' rules and
-hooks come from the same trust-checked read, so a manifest changed since
-discovery cannot run its new body under the grants of the version that
-was trusted.  Return nil when the file cannot be read or parsed."
+A project skill is returned as a copy whose hooks come from the same
+trust-checked read, so a manifest changed since discovery cannot run
+the previously trusted hooks.  Return nil when the file cannot be read
+or parsed."
   (let ((file (niwa-skill-source-file skill))
         (workspace (niwa-skill-workspace skill)))
     (if (not (and file (eq (niwa-skill-source skill) 'project)))
-        ;; Grants of other sources need no trust; keep their identity.
+        ;; Hooks of other sources need no project trust; keep their identity.
         (progn
           (when file (setf (niwa-skill-body skill) nil))
           (and (niwa-skill-load-body skill) skill))

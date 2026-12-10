@@ -1316,9 +1316,9 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                   (should (= x (aref (nth 5 row) 1)))))
               (should (= 20 (length (plist-get observed :edges))))
               (dolist (row (plist-get observed :edges))
-                (pcase-let ((`(,mode ,_delta ,reference ,populated ,_always
+                (pcase-let ((`(,pass ,_delta ,reference ,populated ,_always
                                     ,newline ,typed ,untyped ,restored) row))
-                  (let ((x (car (nth 1 (assq mode (plist-get observed :alignment))))))
+                  (let ((x (car (nth 1 (assq pass (plist-get observed :alignment))))))
                     (should (equal reference populated))
                     (should (equal reference restored))
                     (should (= x (car newline)))

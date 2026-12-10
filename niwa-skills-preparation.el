@@ -285,7 +285,7 @@ When AUTHOR-ONLY-P is non-nil, skip matches that overlap non-author text."
 
 (defconst niwa-skills-preparation--skill-dir-variables
   '("${CLAUDE_SKILL_DIR}" "${NIWA_SKILL_DIR}")
-  "Variables naming a skill's directory in its text and its `allowed-tools'.")
+  "Variables naming a skill's directory in its text.")
 
 (defun niwa-skills-preparation-substitute (text arguments session skill)
   "Return TEXT with skill placeholders expanded.

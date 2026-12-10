@@ -971,7 +971,7 @@
          (session (plist-get result :session)))
     (should (equal metadata (niwa-session-plan-metadata session))))
 
-  :doc "demotes a persisted active Goal to paused on session resume"
+  :doc "demotes a persisted active Goal and drops its retired permission mode"
   (let* ((goal '(:id "g1" :objective "Ship" :status active :reason nil
                  :implementation-policy
                  (:model-provider "Unavailable:implementer"
@@ -985,7 +985,7 @@
          (restored (niwa-session-goal (plist-get result :session))))
     (should (eq 'paused (niwa-goal-status restored)))
     (should (equal "session resumed" (niwa-goal-reason restored)))
-    (should (equal (plist-get goal :implementation-policy)
+    (should (equal '(:model-provider "Unavailable:implementer" :reasoning-effort high)
                    (niwa-goal-implementation-policy restored)))
     (should (= 9 (niwa-goal-tokens-used restored))))
 

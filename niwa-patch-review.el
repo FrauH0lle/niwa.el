@@ -243,7 +243,8 @@ OPERATION owns TARGET and is retained as interaction metadata."
   (let* ((stats (niwa-tool-patch-proposal-stats proposal))
          (operations (plist-get proposal :operations))
          (file-count (length operations))
-         (comments (plist-get stats :comments)))
+         (comments (plist-get stats :comments))
+         (feedback-p (plist-get proposal :callback)))
     (with-temp-buffer
       (let ((inhibit-read-only t))
         (cl-labels
@@ -487,7 +488,8 @@ OPERATION owns TARGET and is retained as interaction metadata."
                                                    'warning))))
                                 'mouse-face 'highlight
                                 'help-echo
-                                "SPC selects · TAB folds · e edits · f feedback"
+                                (concat "SPC selects · TAB folds · e edits"
+                                        (and feedback-p " · f feedback"))
                                 'niwa-patch-row hunk
                                 hunk-props)
                          (apply #'ins "\n"
@@ -543,7 +545,8 @@ OPERATION owns TARGET and is retained as interaction metadata."
                (plist-get operation :rel-path))))
           (ins "\n")
           (ins (concat "Keys: TAB fold · SPC select · RET visit · e edit"
-                       " · f feedback · C-c C-c apply · C-c C-k reject\n")
+                       (and feedback-p " · f feedback")
+                       " · C-c C-c apply · C-c C-k reject\n")
                'font-lock-face 'help-key-binding)
           (let ((primary (niwa-patch-review--primary-label proposal)))
             (ins (format "[ %s ]" primary)
@@ -714,14 +717,16 @@ same reason."
   "Settle PROPOSAL exactly once with OUTCOME."
   (unless (eq (plist-get proposal :state) 'settled)
     (plist-put proposal :state 'settled)
-    (funcall (plist-get proposal :callback)
-             (if (eq outcome 'aborted)
-                 '(:result "Error: Patch review aborted" :status error)
-               outcome))))
+    (when-let* ((callback (plist-get proposal :callback)))
+      (funcall callback
+               (if (eq outcome 'aborted)
+                   '(:result "Error: Patch review aborted" :status error)
+                 outcome)))))
 
 (defun niwa-patch-review-start (proposal callback data-buffer)
   "Stage PROPOSAL for review and settle it through CALLBACK.
-DATA-BUFFER is the tool-calling buffer whose view owns the interaction."
+DATA-BUFFER is the tool-calling buffer whose view owns the interaction.
+A nil CALLBACK has no one to send comments to, so feedback is hidden."
   (niwa-tool-patch-annotate-line-numbers proposal)
   (plist-put proposal :id
              (list 'patch-review (cl-incf niwa-patch-review--counter)))
@@ -754,12 +759,13 @@ DATA-BUFFER is the tool-calling buffer whose view owns the interaction."
                                  (niwa-patch-review--submit proposal))
                                "Apply patch"))
                    :feedback
-                   (lambda (text)
-                     (unless (memq (plist-get proposal :state)
-                                   '(submitting settled))
-                       (plist-put proposal :feedback text)
-                       (niwa-patch-review--deselect-all proposal)
-                       (niwa-patch-review--submit proposal))))))
+                   (and callback
+                        (lambda (text)
+                          (unless (memq (plist-get proposal :state)
+                                        '(submitting settled))
+                            (plist-put proposal :feedback text)
+                            (niwa-patch-review--deselect-all proposal)
+                            (niwa-patch-review--submit proposal)))))))
         (plist-put proposal :remote remote)
         (overlay-put overlay 'niwa--remote remote))
       (cl-pushnew overlay niwa--prompt-overlays :test #'eq)
@@ -911,6 +917,8 @@ on Update files and patch-level feedback leave selection untouched."
          (target (or hunk operation proposal)))
     (unless (and proposal target)
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No patch review at point"))
+    (unless (plist-get proposal :callback)
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "This review does not take feedback"))
     (plist-put target :feedback-original (plist-get target :feedback))
     (plist-put target :selected-original (plist-get target :selected))
     (plist-put target :feedback-draft (plist-get target :feedback))

@@ -276,7 +276,7 @@ before returning."
 
 (defun test-niwa-execution-remote--exercise-tools-and-resources
     (session root buffer)
-  "Exercise Bash, live Eval, an exact resource grant, and a target skill."
+  "Exercise Bash, live Eval, Read, and a target skill."
   (let* ((resource (file-name-concat root "explicit-resource.txt"))
          (skill-dir (file-name-concat root ".niwa" "skills"
                                       "remote-acceptance"))
@@ -293,8 +293,6 @@ before returning."
              "---\n"
              "Remote skill marker.\n")
      nil skill-file nil 'silent)
-    (with-current-buffer buffer
-      (niwa-permission-add-session-resource-grant session resource 'read))
     (should
      (string-match-p
       "resource needle"
@@ -2120,15 +2118,9 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
     (with-current-buffer buffer
       (niwa-session-artifacts-save session buffer t)
       (set-buffer-modified-p nil))
-    (let* ((old-incarnation
-            (niwa-execution-target-incarnation
-             (niwa-session-execution-target session)))
-           (grant (file-name-concat root "persisted-grant.txt")))
-      (write-region "grant\n" nil grant nil 'silent)
-      (niwa-permission-add-session-resource-grant session grant 'read)
-      (with-current-buffer buffer
-        (niwa-session-artifacts-save session buffer t)
-        (set-buffer-modified-p nil))
+    (let ((old-incarnation
+           (niwa-execution-target-incarnation
+            (niwa-session-execution-target session))))
       (niwa-session-durability-lease-release
        (niwa-session-save-path session) session)
       (kill-buffer buffer)
@@ -2154,11 +2146,8 @@ SCENARIO is `transfer', `crash-long', or `recovery'."
              (new-target (niwa-session-execution-target new-session)))
         (should (buffer-live-p restored))
         ;; Resume with an acquired lease settles the replacement as one
-        ;; transaction: it probes the fresh target, revokes exact
-        ;; target-scoped grants, commits a sidecar naming the new
-        ;; incarnation, and acknowledges the observation.  The restored
-        ;; session therefore carries the new incarnation with no pending
-        ;; replacement and no surviving grants.
+        ;; transaction: it probes the fresh target, commits a sidecar
+        ;; naming the new incarnation, and acknowledges the observation.
         (should-not
          (niwa-execution-target-incarnation-changed-p new-target))
         (should-not (equal old-incarnation

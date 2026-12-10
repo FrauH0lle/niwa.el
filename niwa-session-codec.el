@@ -352,15 +352,14 @@ are mapped below the opened workspace root before containment is checked."
                (stringp (plist-get plist :created-at))
                (stringp (plist-get plist :updated-at)))
         (error "Invalid Goal sidecar")))
-    (niwa-implementation-policy-validate
-     (plist-get plist :implementation-policy))
     (niwa-goal--create
      :id (plist-get plist :id)
      :objective (plist-get plist :objective)
      :status (plist-get plist :status)
      :reason (plist-get plist :reason)
      :reason-diagnostic (plist-get plist :reason-diagnostic)
-     :implementation-policy (copy-tree (plist-get plist :implementation-policy))
+     :implementation-policy (niwa-implementation-policy-validate
+                             (plist-get plist :implementation-policy))
      :token-budget (plist-get plist :token-budget)
      :tokens-used (plist-get plist :tokens-used)
      :tokens-incomplete-p (plist-get plist :tokens-incomplete-p)

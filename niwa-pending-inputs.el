@@ -43,6 +43,7 @@
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-context-mailbox
                   "niwa-agent-control" (context))
+(declare-function niwa-agent-control-recheck-wakes "niwa-agent-control" (session))
 (declare-function niwa-agent-control-root-waiting-p
                   "niwa-agent-control" (session))
 (declare-function niwa-agent-control-wake-root-user
@@ -1461,8 +1462,9 @@ runs in the current session."
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     ;; Authority admission can yield during target I/O.  A user draft,
-     ;; another turn, or a consumed wake must win over this stale offer.
+     (niwa-agent-control-recheck-wakes session)
+     ;; Authority and wake checks can yield during target I/O.  A user draft,
+     ;; another turn, or a cleared wake must win over this stale offer.
      (when (and (eq view-buffer
                     (niwa-pending-inputs--event-wake-view data-buffer))
                 (eq session (buffer-local-value 'niwa--session data-buffer)))

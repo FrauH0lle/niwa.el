@@ -111,6 +111,18 @@
                                :status) 'success))
               (should-not (file-exists-p (file-name-concat draft "not-applied.txt")))
               (should (equal "dirty seed\n" (test-niwa-plan-draft--read original))))
+            (let ((outside (file-name-concat checkout "escaped.txt"))
+                  result)
+              (niwa-tool-patch-handler
+               (lambda (value) (setq result value))
+               (list :patch (format (concat "*** Begin Patch\n*** Update File: experiment.txt\n"
+                                            "*** Move to: %s\n@@\n-Draft only\n+Moved\n*** End Patch")
+                                    outside)))
+              (should (eq 'error (plist-get result :status)))
+              (should (string-match-p "inside the private" (plist-get result :result)))
+              (should-not (file-exists-p outside))
+              (should (equal "Draft only\n" (test-niwa-plan-draft--read
+                                             (file-name-concat draft "experiment.txt")))))
             (let ((id (niwa-session-session-id niwa--session)))
               (niwa-session-artifacts-save niwa--session source)
               (kill-buffer (buffer-local-value 'niwa--view-buffer source))
