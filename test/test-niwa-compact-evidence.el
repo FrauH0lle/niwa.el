@@ -143,7 +143,26 @@
       (test-niwa-compact--insert-agent-task
        other "other" "Other task.")
       (insert "* Agent Task: unmarked\n\nUnmarked task.\n")
-      (should-not (niwa-compact-evidence-agent-task-heading invocation)))))
+      (should-not (niwa-compact-evidence-agent-task-heading invocation))))
+
+  :doc "ignores quoted, detached and prefix-sharing markers"
+  (with-temp-buffer
+    (org-mode)
+    (let ((invocation
+           (niwa-agent-invocation--create :path "/root/inspect"))
+          (longer
+           (niwa-agent-invocation--create :path "/root/inspect-2")))
+      (insert "#+begin_example\n,* Agent Task: quoted\n:PROPERTIES:\n"
+              ":NIWA_AGENT_PATH: /root/inspect\n:END:\n#+end_example\n"
+              ":PROPERTIES:\n:NIWA_AGENT_PATH: /root/inspect\n:END:\n")
+      (test-niwa-compact--insert-agent-task
+       longer "longer" "Longer path.")
+      (should-not (niwa-compact-evidence-agent-task-heading invocation))
+      (let ((heading (point)))
+        (test-niwa-compact--insert-agent-task
+         invocation "inspect" "Own task.")
+        (should (= heading
+                   (niwa-compact-evidence-agent-task-heading invocation)))))))
 
 (niwa-deftest niwa-compact-evidence-agent-summary-bounds ()
   ,test

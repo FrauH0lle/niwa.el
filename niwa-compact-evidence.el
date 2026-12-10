@@ -38,9 +38,6 @@
 (autoload 'niwa-session-artifacts-strip-summary-handoff-prefix
   "niwa-session-artifacts")
 
-;; `org'
-(declare-function org-find-property "org" (property &optional value))
-
 (defcustom niwa-compact-evidence-tail-turns 2
   "Target number of recent complete turns to preserve verbatim."
   :type 'natnum
@@ -572,12 +569,35 @@ compaction was in flight remain in place."
 
 The path property distinguishes the current task from ancestor task headings
 copied into the transcript by a context fork.  INVOCATION defaults to the
-current agent buffer's invocation."
+current agent buffer's invocation.
+
+Every continuation request asks, so this matches the drawer the agent
+runtime writes directly under the heading instead of parsing Org elements.
+A heading quoted inside a block is comma-escaped and cannot match."
   (when-let* ((invocation (or invocation
                               niwa--agent-invocation))
               (path (niwa-agent-invocation-require-path invocation)))
-    (require 'org)
-    (org-find-property niwa-agent-task-path-property path)))
+    (save-excursion
+      (save-match-data
+        (goto-char (point-min))
+        (let ((case-fold-search t)
+              (line (format "^[ \t]*:%s:[ \t]+%s[ \t]*$"
+                            (regexp-quote niwa-agent-task-path-property)
+                            (regexp-quote path)))
+              found)
+          (while (and (not found) (re-search-forward line nil t))
+            (save-excursion
+              (forward-line -1)
+              (while (and (not (bobp))
+                          (looking-at-p "^[ \t]*:[^ \t\n:]+:")
+                          (not (looking-at-p "^[ \t]*:PROPERTIES:[ \t]*$")))
+                (forward-line -1))
+              (when (and (looking-at-p "^[ \t]*:PROPERTIES:[ \t]*$")
+                         (not (bobp)))
+                (forward-line -1)
+                (when (looking-at-p "^\\*+[ \t]")
+                  (setq found (point))))))
+          found)))))
 
 (defun niwa-compact-evidence-agent-summary-bounds (&optional invocation)
   "Return INVOCATION's anchored agent-summary bounds, or nil."
