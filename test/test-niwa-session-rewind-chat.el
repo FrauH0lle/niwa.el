@@ -20,6 +20,113 @@
 (require 'niwa-session-rewind)
 (require 'niwa-session-rewind-review)
 (require 'niwa-tool-patch)
+(require 'niwa-turn)
+(require 'niwa-workspace-snapshot)
+
+(defun niwa-test-rewind-chat--workspace (engine &optional timeout)
+  "Exercise the real Git workspace review via ENGINE, optionally forcing TIMEOUT."
+  (unless (executable-find "git") (ert-skip "Git is unavailable"))
+  (pcase-let* ((`(,workspace . ,dir) (test-niwa-session-persistence--make-tempdir-workspace))
+               (niwa-sessions-directory (file-name-concat dir "conversations"))
+               (niwa-workspace-snapshot-directory (make-temp-file "niwa-rewind-state-" t))
+               (niwa-workspace-snapshot--timeout (if timeout 0 niwa-workspace-snapshot--timeout))
+               (gptel-backend (test-niwa-session-persistence--agent-backend))
+               (gptel-model 'test-model)
+               (session (niwa-session-create "main" workspace))
+               (buffer (generate-new-buffer " *workspace-rewind*"))
+               (mixed (file-name-concat dir "mixed.txt"))
+               (exact (file-name-concat dir "exact.txt"))
+               (human (file-name-concat dir "human.txt"))
+               (shell (file-name-concat dir "untracked.txt"))
+               (read-bytes #'niwa-session-artifacts-read-file-raw)
+               (dirty nil) (review nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory dir)
+          (org-mode)
+          (setq-local niwa--session session niwa--workspace workspace)
+          (setf (niwa-session-root-buffer session) buffer
+                (niwa-session-permission-mode session) 'full-auto)
+          (gptel-mode 1)
+          (niwa-session-artifacts-save session buffer)
+          (write-region "ignored.txt\n" nil ".gitignore" nil 'silent)
+          (write-region "committed\n" nil human nil 'silent)
+          (write-region "tool=old\nshell=old\n" nil mixed nil 'silent)
+          (write-region "exact=old\n" nil exact nil 'silent)
+          (with-temp-buffer
+            (dolist (args '(("init" "-q") ("add" "human.txt" "mixed.txt" "exact.txt" ".gitignore")
+                            ("-c" "user.email=test@localhost" "-c" "user.name=test" "-c" "commit.gpgsign=false"
+                             "commit" "--no-verify" "-qm" "fixture")))
+              (should (zerop (apply #'call-process "git" nil t nil args)))))
+          (write-region "human=dirty\n" nil human nil 'silent)
+          (write-region "untracked before\n" nil shell nil 'silent)
+          (write-region "ignored before\n" nil "ignored.txt" nil 'silent)
+          (write-region (make-string (1+ niwa-workspace-snapshot--max-bytes) ?x) nil "large.txt" nil 'silent)
+          (let* ((index (funcall read-bytes ".git/index"))
+                 (head (funcall read-bytes ".git/HEAD"))
+                 (refs (directory-files-recursively ".git/refs" "."))
+                 (ref-bytes (mapcar read-bytes refs))
+                 (objects (directory-files-recursively ".git/objects" "."))
+                 (request (niwa-request-begin session))
+                 (fsm (if (eq engine 'acp) request
+                        (gptel-make-fsm :info (list :buffer buffer :niwa-request-id (niwa-request-id request))))))
+            (unless timeout (should (plist-get (niwa-request-context request) :workspace-before)))
+            (should (string-prefix-p "Applied patch" (niwa-test-rewind-chat--patch engine mixed "tool=old" "tool=new")))
+            (should (string-prefix-p "Applied patch" (niwa-test-rewind-chat--patch engine exact "exact=old" "exact=new")))
+            (with-temp-buffer
+              (should (zerop (call-process
+                              "sh" nil t nil "-c"
+                              "printf 'tool=new\\nshell=new\\n' > mixed.txt; printf 'untracked after\\n' > untracked.txt; printf 'ignored after\\n' > ignored.txt"))))
+            (write-region "large after\n" nil "large.txt" t 'silent)
+            (niwa-request-note-untracked-effect request "Bash" "Outside exact tool records")
+            (niwa-test-rewind-chat--human-save human "human=dirty" "human=saved")
+            (insert "Rewind this turn\n" (propertize "Done.\n" 'gptel 'response))
+            (niwa--turn-commit fsm)
+            (niwa--turn-save fsm)
+            (should (plist-get (niwa-engine-info fsm) :niwa-turn-saved))
+            (unless timeout
+              (should (plist-get (niwa-request-context request) :workspace-after))
+              (should (niwa-workspace-snapshot-turns session 1))
+              (should (niwa-workspace-snapshot-available-p session 1)))
+            (niwa-request-end)
+            (let* ((rows (niwa-session-rewind-review-plan session 1))
+                   (candidates (seq-filter (lambda (row) (plist-get row :candidate)) rows)))
+              (setq review (niwa-session-rewind-review-create session (list :file-plan rows :surviving-turns 0 :discarded-turns 1)))
+              (if timeout
+                  (progn (should-not candidates)
+                         (should (string-search "Bash and Eval edits are uncovered" (with-current-buffer review (buffer-string)))))
+                (should (equal (mapcar (lambda (row) (plist-get row :path)) candidates) (list human mixed shell)))
+                (should (equal (mapcar (lambda (row) (plist-get row :after-text)) candidates)
+                               '("human=dirty\n" "tool=new\nshell=old\n" "untracked before\n")))
+                (should (string-search "Other workspace differences — unselected" (with-current-buffer review (buffer-string))))
+                (setq dirty (find-file-noselect shell))
+                (with-current-buffer dirty (goto-char (point-max)) (insert "unsaved\n"))
+                (should (seq-some (lambda (row) (equal (plist-get row :reason) "Visiting buffer has unsaved edits"))
+                                  (niwa-session-rewind-review-plan session 1)))
+                (should (with-current-buffer dirty (buffer-modified-p))))
+              (should (= 1 (cl-count-if (lambda (row) (and (plist-get row :after) (not (plist-get row :candidate)))) rows))))
+            (should (equal index (funcall read-bytes ".git/index")))
+            (should (equal head (funcall read-bytes ".git/HEAD")))
+            (should (equal ref-bytes (mapcar read-bytes refs)))
+            (should (equal objects (directory-files-recursively ".git/objects" ".")))
+            (should (equal "human=saved\n" (funcall read-bytes human)))
+            (should (equal "untracked after\n" (funcall read-bytes shell)))))
+      (when dirty (with-current-buffer dirty (set-buffer-modified-p nil)) (kill-buffer dirty))
+      (when review (kill-buffer review))
+      (kill-buffer buffer)
+      (delete-directory dir t)
+      (delete-directory niwa-workspace-snapshot-directory t))))
+
+(niwa-deftest niwa-workspace-snapshot-capture
+  ()
+  ,test
+  (test)
+  :doc "finds Bash-style and human saves in a dirty Git workspace via gptel"
+  (niwa-test-rewind-chat--workspace 'gptel)
+  :doc "finds the same unselected differences via ACP"
+  (niwa-test-rewind-chat--workspace 'acp)
+  :doc "keeps exact evidence and reports missing Bash coverage on timeout"
+  (niwa-test-rewind-chat--workspace 'gptel t))
 
 (defun niwa-test-rewind-chat--patch (engine path old new)
   "Apply PATH's OLD to NEW line replacement via ENGINE's real adapter."

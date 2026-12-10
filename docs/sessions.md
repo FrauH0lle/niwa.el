@@ -2929,7 +2929,7 @@ inspection, while `C-n`/`C-p` move through user queries. These navigation action
 neither transcript nor session state; Rewind remains a separate explicit
 operation.
 
-When discarded turns have captured file snapshots, Emacs offers **Conversation
+When discarded turns have captured file changes or workspace checkpoints, Emacs offers **Conversation
 only**, **Conversation and file review**, or Cancel. The confirmation names the
 boundary and turn counts. Conversation only does not read working files. The
 owner browser action is always conversation-only. Both options leave working
@@ -2946,14 +2946,19 @@ Rewind or its review does not modify A; if the file or its visiting buffer no
 longer matches the reviewed source, opening that comparison refuses. Close the
 review without saving A to leave the checkout as it was.
 
-Review selects only exact, operation-proven text updates to existing local
+Review prepares only exact, operation-proven text updates to existing local
 files. It starts at the newest discarded operation and stops at the first
 postimage mismatch. A matching suffix can still be prepared, with the older
 turns marked held. A live file matching the latest *preimage* does not let
 Rewind step past that operation: a person may have deliberately saved that
 version. Legacy snapshots, mixed or ambiguous paths, dirty buffers, links,
 remote files, and creations, deletions and binary changes are not selected.
-There is no force or automatic merge path. See
+The separate unselected candidate section lists saved differences seen between
+turn boundaries, including Bash, Eval and human saves. A candidate for the same
+file leaves the checked tool edit in place or reports that it cannot separate
+the changes. A candidate whose saved postimage no longer matches is held;
+creations and deletions are listed but not reversible from this review. There
+is no automatic file reversal. See
 [ADR 0131](adr/0131-rewind-reverts-recorded-changes.md) for proof and coverage.
 
 Rewind commits the conversation in place. Its candidate determines the

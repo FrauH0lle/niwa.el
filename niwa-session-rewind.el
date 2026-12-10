@@ -165,6 +165,7 @@
 ;; `niwa-session-rewind-review'
 (autoload 'niwa-session-rewind-review-create "niwa-session-rewind-review")
 (autoload 'niwa-session-rewind-review-plan "niwa-session-rewind-review")
+(autoload 'niwa-workspace-snapshot-available-p "niwa-workspace-snapshot")
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript--skip-leading-properties-drawer "niwa-transcript" (pos))
@@ -1131,8 +1132,11 @@ The prompt names the boundary and both sides of it, because naming only
 the selected turn leaves the reader to guess whether it survives."
   (let* ((target (plist-get impact :target))
          (plan (plist-get impact :file-plan))
-         (prepared (cl-count-if (lambda (entry) (plist-get entry :after)) plan)))
-    (format "Rewind %s %s S%d T%d: keep %d turn%s, discard %d (%s%sno checkout writes; %s)? "
+         (candidates (cl-count-if (lambda (entry) (plist-get entry :candidate)) plan))
+         (exact (cl-remove-if (lambda (entry) (or (plist-get entry :candidate)
+                                                 (plist-get entry :snapshot-gap))) plan))
+         (prepared (cl-count-if (lambda (entry) (plist-get entry :after)) exact)))
+    (format "Rewind %s %s S%d T%d: keep %d turn%s, discard %d (%s%s%sno checkout writes; %s)? "
             (niwa-session-name session)
             (if (eq (plist-get impact :boundary) 'after) "keeping" "to before")
             (plist-get target :segment)
@@ -1140,7 +1144,8 @@ the selected turn leaves the reader to guess whether it survives."
             (plist-get impact :surviving-turns)
             (if (= 1 (plist-get impact :surviving-turns)) "" "s")
             (plist-get impact :discarded-turns)
-            (if plan (format "%d file(s) prepared, %d held; " prepared (- (length plan) prepared)) "")
+            (if exact (format "%d file(s) prepared, %d held; " prepared (- (length exact) prepared)) "")
+            (if (> candidates 0) (format "%d snapshot candidate(s); " candidates) "")
             (if-let* ((gaps (plist-get impact :checkpoint-gaps)))
                 (format "%d coverage gap(s); " (length gaps)) "")
             (niwa-session-rewind--redo-availability session))))
@@ -1202,9 +1207,11 @@ preparation returns `:pending'; local history still completes synchronously."
       (niwa-instruction-store-sync (niwa-session-workspace session)))
     (let* ((turn (plist-get target :cum-turn))
            (first-discarded (if (eq boundary 'after) (1+ turn) turn))
-           (captured (cl-some (lambda (entry)
-                               (and (>= (car entry) first-discarded) (cdr entry)))
-                             (niwa-session-file-snapshots session)))
+           (captured (and (eq scope 'choose)
+                          (or (cl-some (lambda (entry)
+                                        (and (>= (car entry) first-discarded) (cdr entry)))
+                                      (niwa-session-file-snapshots session))
+                              (niwa-workspace-snapshot-available-p session first-discarded))))
            (head (plist-get (niwa-session-publication session) :head))
            (chosen-scope (if (eq scope 'choose)
                              (if captured (niwa-session-rewind--choose-scope target boundary)

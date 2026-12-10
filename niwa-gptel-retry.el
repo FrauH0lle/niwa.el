@@ -330,6 +330,9 @@ Admission rechecks ownership and recovery before consuming the retry."
                      (when (niwa-session-pending-input-p niwa--session)
                        (user-error "Resolve queued input first before retrying the failed turn"))
                      (setf (niwa-request-turn request) (niwa-request-turn old-request)
+                           (niwa-request-context request)
+                           (plist-put (niwa-request-context request) :workspace-before
+                                      (plist-get (niwa-request-context old-request) :workspace-before))
                              (niwa-request-file-snapshots request)
                              (copy-hash-table (niwa-request-file-snapshots old-request))
                              (niwa-request-file-operations request)

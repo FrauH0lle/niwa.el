@@ -659,6 +659,9 @@ that prompt's model turn."
       (niwa-session-artifacts--record-continuation
        session buffer fork-points))))
 
+(autoload 'niwa-workspace-snapshot-publish "niwa-workspace-snapshot")
+(autoload 'niwa-request-note-untracked-effect "niwa-turn")
+
 (defun niwa-session-artifacts--ensure-latest-fork-point
     (session buffer)
   "Attach a durable fork-point marker to SESSION's latest response in BUFFER.
@@ -688,16 +691,22 @@ too, after the response it finished with."
                        (plist-get prompt :pos)))
           (when (text-property-search-forward 'gptel 'response t)
             (goto-char (point-max))
-            (insert
-             (niwa--format-hook-audit-record
-              (list :type 'fork-point
-                    :fork-point-id
-                    (niwa-session-artifacts--new-fork-point-id session)
-                    :segment segment
-                    :turn (plist-get prompt :turn)
-                    :file-turn (plist-get prompt :file-turn)
-                    :cum-turn (plist-get prompt :cum-turn)
-                    :captured-file-turn (plist-get prompt :cum-turn))))
+            (let* ((id (niwa-session-artifacts--new-fork-point-id session))
+                   (request niwa--current-request)
+                   (context (and request (niwa-request-context request))))
+              (insert
+               (niwa--format-hook-audit-record
+                (list :type 'fork-point :fork-point-id id :segment segment
+                      :turn (plist-get prompt :turn) :file-turn (plist-get prompt :file-turn)
+                      :cum-turn (plist-get prompt :cum-turn)
+                      :captured-file-turn (plist-get prompt :cum-turn))))
+              (when (and (plist-get context :workspace-after)
+                         (equal (niwa-request-turn request) (plist-get prompt :cum-turn)))
+                (unless (niwa-workspace-snapshot-publish (plist-get context :workspace-before)
+                                                         (plist-get context :workspace-after) id
+                                                         (niwa-request-file-operations request))
+                  (niwa-request-note-untracked-effect request "Workspace snapshot"
+                                                      "Bash and Eval edits are uncovered"))))
             t))))))
 
 (defun niwa-session-artifacts--newer-prompt-p (candidate incumbent)

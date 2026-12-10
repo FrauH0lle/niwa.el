@@ -457,6 +457,8 @@ from another session, a failed turn, or an open Pending Inputs cockpit."
                (niwa-session-pending-steering session)))
       (niwa-session-set-pending-input-paused session nil))))
 
+(autoload 'niwa-workspace-snapshot-capture "niwa-workspace-snapshot")
+
 (defun niwa-request-begin (session &optional options)
   "Create a new request for SESSION, guarding against stale requests.
 
@@ -557,9 +559,16 @@ recovery state alone."
                            niwa--agent-invocation)))
                    :started-at (current-time)
                    :origin origin)))
-    (setf (niwa-request-context request)
-          (list :buffer (current-buffer) :niwa-request-id id
-                :niwa-request request))
+    (let* ((capture (and (eq (current-buffer) (niwa-session-root-buffer session))
+                         (not niwa--agent-invocation)
+                         (not (niwa-session-note-conversation session))
+                         (not (and (niwa-session-plan-mode session) (niwa-session-draft session)))))
+           (before (and capture (niwa-workspace-snapshot-capture session))))
+      (when (or niwa--current-request niwa--turn-settlements-pending)
+        (user-error "Request ownership changed during workspace capture"))
+      (setf (niwa-request-context request)
+            (list :buffer (current-buffer) :niwa-request-id id
+                  :workspace-capture capture :workspace-before before :niwa-request request)))
     (setq niwa--current-request request)
     (when-let* ((admitted (plist-get options :admitted)))
       (funcall admitted request))
@@ -890,6 +899,16 @@ Warm local saves use the publication queue when a continuation is available."
       (when (and niwa--session
                  (not (bound-and-true-p niwa-session--read-only-mode)))
         (unless (plist-get (niwa-engine-info fsm) :niwa-save-state)
+          (when-let* ((request niwa--current-request)
+                      (context (niwa-request-context request))
+                      ((plist-get context :workspace-capture))
+                      ((not (plist-member context :workspace-after))))
+            (let ((after (and (plist-get context :workspace-before)
+                              (niwa-workspace-snapshot-capture niwa--session))))
+              (setf (niwa-request-context request) (plist-put context :workspace-after after))
+              (unless after
+                (niwa-request-note-untracked-effect request "Workspace snapshot"
+                                                    "Bash and Eval edits are uncovered"))))
           (let* ((session niwa--session)
                  (resume (and niwa--turn-resume
                               (or (niwa-session-allocation-in-progress session)

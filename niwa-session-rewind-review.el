@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'niwa-change)
 (require 'niwa-session-artifacts)
+(require 'niwa-workspace-snapshot)
 (require 'subr-x)
 
 ;; `ediff'
@@ -87,9 +88,39 @@
                   :before-text before-text :after-text after-text :reason reason))))
     (error (list :path path :reason (error-message-string err)))))
 
+(defun niwa-session-rewind-review--candidate (turn change)
+  "Prepare an unselected TURN candidate for snapshot CHANGE, if residual."
+  (pcase-let* ((`(,path ,status ,pre ,post ,old-mode ,new-mode ,pair) change)
+               (row (list :path path :candidate t :turns (list turn))))
+    (condition-case err
+        (progn
+          (unless (and pre post)
+            (user-error "%s; not reversible here"
+                        (pcase status ("A" "New to the checkpoint") ("D" "Deleted or excluded")
+                               (_ "Not a regular text update"))))
+          (when (eq pair 'ambiguous)
+            (user-error "Cannot separate changes from an ambiguous tool record"))
+          (when (consp pair)
+            ;; Move the tool's edit into the baseline, leaving only the other differences.
+            (let* ((base (list :path path :exists t :mode old-mode :bytes (car pair)))
+                   (applied (plist-put (copy-sequence base) :bytes (cadr pair)))
+                   (start (plist-put (copy-sequence base) :bytes pre)))
+              (setq pre (plist-get (plist-get (niwa-change-prepare base applied start) :after) :bytes))
+              (unless pre (user-error "Other changes overlap the recorded tool edit"))))
+          (unless (and (equal pre post) (equal old-mode new-mode))
+            (unless (equal old-mode new-mode) (user-error "File mode changed; not reversible here"))
+            (let* ((current (niwa-session-rewind-review--snapshot path))
+                   (proposed (plist-put (copy-sequence current) :bytes pre)))
+              (unless (equal post (plist-get current :bytes))
+                (user-error "Saved file changed after this turn"))
+              (append row (list :before current :after proposed
+                                :before-text (niwa-session-rewind-review--text current)
+                                :after-text (niwa-session-rewind-review--text proposed))))))
+      (error (plist-put row :reason (error-message-string err))))))
+
 (defun niwa-session-rewind-review-plan (session first-discarded)
   "Return review rows for SESSION turns starting at FIRST-DISCARDED."
-  (let ((paths (make-hash-table :test #'equal)) rows)
+  (let ((paths (make-hash-table :test #'equal)) rows covered unavailable)
     (dolist (turn (sort (copy-sequence (niwa-session-file-snapshots session))
                        (lambda (a b) (< (car a) (car b)))))
       (when (>= (car turn) first-discarded)
@@ -98,7 +129,22 @@
     (maphash (lambda (path history)
                (push (niwa-session-rewind-review--path session path history) rows))
              paths)
-    (sort rows (lambda (a b) (string< (plist-get a :path) (plist-get b :path))))))
+    (pcase-dolist (`(,turn . ,id) (niwa-workspace-snapshot-turns session first-discarded))
+      (if-let* ((changes (niwa-workspace-snapshot-changes session id)))
+          (progn
+            (push turn covered)
+            (dolist (change (cdr changes))
+              (when-let* ((candidate (niwa-session-rewind-review--candidate turn change)))
+                (push candidate rows))))
+        (setq unavailable t)))
+    (setq rows (sort rows (lambda (a b) (string< (plist-get a :path) (plist-get b :path)))))
+    (when (or (and unavailable (niwa-workspace-snapshot-available-p session first-discarded))
+              (cl-some (lambda (turn)
+                         (and (>= (car turn) first-discarded) (not (memq (car turn) covered))
+                              (or (assoc "Bash" (cdr turn)) (assoc "Eval" (cdr turn)))))
+                       (niwa-session-untracked-effects session)))
+      (push (list :snapshot-gap "Workspace snapshot unavailable for some turns; Bash and Eval edits are uncovered there.") rows))
+    rows))
 
 (defun niwa-session-rewind-review--compare (button)
   "Compare BUTTON's prepared text against the unchanged source in Ediff."
@@ -146,17 +192,17 @@
     (dolist (prompt (plist-get impact :discarded-prompts))
       (insert (format "Discarded S%d T%d: %s\n" (plist-get prompt :segment)
                       (plist-get prompt :turn) (or (plist-get prompt :preview) "(no preview)"))))
-    (dolist (entry (plist-get impact :file-plan))
-      (let ((path (plist-get entry :path)) (reason (plist-get entry :reason)))
-        (if (plist-get entry :after)
-            (progn
-              (insert "Prepared (not applied): ")
-              (insert-text-button path 'action #'niwa-session-rewind-review--compare
-                                  'niwa-rewind-entry entry 'follow-link t)
-              (insert (format " — turns %s" (mapconcat #'number-to-string (plist-get entry :turns) ", ")))
-              (when reason (insert "; " reason))
-              (insert "\n"))
-          (insert (format "Not prepared: %s — %s\n" path reason)))))
+    (let* ((rows (plist-get impact :file-plan))
+           (candidates (seq-filter (lambda (row) (plist-get row :candidate)) rows)))
+      (dolist (entry rows)
+        (unless (or (plist-get entry :candidate) (plist-get entry :snapshot-gap))
+          (niwa-session-rewind-review--insert-row entry)))
+      (when candidates
+        (insert "\nOther workspace differences — unselected\n"
+                "These may come from Bash, Eval, or your own edits.\n")
+        (mapc #'niwa-session-rewind-review--insert-row candidates))
+      (dolist (entry rows)
+        (when-let* ((gap (plist-get entry :snapshot-gap))) (insert gap "\n"))))
     (dolist (gap (plist-get impact :checkpoint-gaps))
       (insert (format "Coverage gap: %s — %s\n" (plist-get gap :path) (plist-get gap :reason))))
     (unless (or (plist-get impact :file-plan) (plist-get impact :checkpoint-gaps))
@@ -165,6 +211,21 @@
     (niwa-session-rewind-review-mode)
     (set-buffer-modified-p nil)
     (current-buffer)))
+
+(defun niwa-session-rewind-review--insert-row (entry)
+  "Insert a row for ENTRY in the current review buffer."
+  (let ((path (plist-get entry :path)) (reason (plist-get entry :reason)))
+    (when (plist-get entry :candidate) (insert "Candidate: "))
+    (if (plist-get entry :after)
+        (progn
+          (unless (plist-get entry :candidate) (insert "Prepared (not applied): "))
+          (insert-text-button path 'action #'niwa-session-rewind-review--compare
+                              'niwa-rewind-entry entry 'follow-link t)
+          (insert (format " — turns %s" (mapconcat #'number-to-string (plist-get entry :turns) ", ")))
+          (when reason (insert "; " reason))
+          (insert "\n"))
+      (unless (plist-get entry :candidate) (insert "Not prepared: "))
+      (insert (format "%s — %s\n" path reason)))))
 
 (provide 'niwa-session-rewind-review)
 ;;; niwa-session-rewind-review.el ends here
