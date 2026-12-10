@@ -19,6 +19,8 @@ Protocol: one JSON object per line on stdin, one answer per line on stdout.
                                                         remove empty directory P
                                                         if it is still (D, N)
   {"id": I, "op": "release", "pin": N}                  close pin N
+Write and unlink optionally take "expected": [SHA256, MODE] or "absent".
+A mismatch returns "stale": true before replacing or removing the entry.
 Writes never reopen anything by name: the directory is walked (creating
 missing components with mkdirat), a temporary file is created there with
 O_CREAT|O_EXCL|O_NOFOLLOW, written and fchmodded through its descriptor and
@@ -32,6 +34,7 @@ when stdin closes.
 
 import base64
 import errno
+import hashlib
 import json
 import os
 import secrets
@@ -43,6 +46,10 @@ FLAGS = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 
 class Refused(Exception):
     """A path the helper will not pin."""
+
+
+class Stale(Refused):
+    """The destination changed before the mutation."""
 
 
 def components(path):
@@ -120,6 +127,38 @@ def refuse_link(directory, name, path):
         raise Refused(f"symlink in authorized path: {path}")
 
 
+def assert_expected(directory, name, path, expected):
+    """Refuse when the entry no longer matches the caller's before image."""
+    stale = Stale(f"File changed before its transaction write: {path}")
+    try:
+        fd = os.open(name, FLAGS, dir_fd=directory)
+    except FileNotFoundError:
+        if expected == "absent":
+            return
+        raise stale from None
+    try:
+        before = os.fstat(fd)
+        if (expected == "absent" or not stat.S_ISREG(before.st_mode)
+                or stat.S_IMODE(before.st_mode) != expected[1]):
+            raise stale
+        digest = hashlib.sha256()
+        with open(f"/proc/self/fd/{fd}", "rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected[0]:
+            raise stale
+        try:
+            after = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            raise stale from None
+        # shortcut: stat and mutation are separate; closing that last window needs writer coordination.
+        if any(getattr(before, key) != getattr(after, key) for key in
+               ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns", "st_ctime_ns")):
+            raise stale
+    finally:
+        os.close(fd)
+
+
 def rmdir(path, dev, ino):
     """Remove PATH relative to its pinned parent if it is the empty directory
     (DEV, INO).  Return whether it is gone; a non-empty one is left.  Refuse
@@ -148,7 +187,7 @@ def rmdir(path, dev, ino):
         os.close(directory)
 
 
-def write(path, mode, data, keep_link=False):
+def write(path, mode, data, keep_link, expected):
     """Atomically replace PATH with DATA at MODE through descriptors only.
     KEEP_LINK refuses to replace a symlink at PATH.  Return the directories
     created on the way.  A failed write removes them again and re-raises its
@@ -158,7 +197,7 @@ def write(path, mode, data, keep_link=False):
         raise Refused("invalid mode")
     created = []
     try:
-        place(parent, name, path, mode, data, keep_link, created)
+        place(parent, name, path, mode, data, keep_link, created, expected)
     except BaseException:
         left = []
         for entry in reversed(created):
@@ -174,7 +213,7 @@ def write(path, mode, data, keep_link=False):
     return created
 
 
-def place(parent, name, path, mode, data, keep_link, created):
+def place(parent, name, path, mode, data, keep_link, created, expected):
     """Write DATA into a temporary file under PARENT and rename it to NAME."""
     directory = walk(parent, directory=True, create=created)
     try:
@@ -196,7 +235,9 @@ def place(parent, name, path, mode, data, keep_link, created):
                 stream.flush()
                 os.fchmod(stream.fileno(), mode)
                 written = os.fstat(stream.fileno())
-            if keep_link:
+            if expected is not None:
+                assert_expected(directory, name, path, expected)
+            elif keep_link:
                 refuse_link(directory, name, path)
             os.rename(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
             temporary = None
@@ -215,13 +256,15 @@ def place(parent, name, path, mode, data, keep_link, created):
         os.close(directory)
 
 
-def unlink(path, keep_link=False):
+def unlink(path, keep_link, expected):
     """Remove PATH's final entry without following any symlink.
     KEEP_LINK refuses to remove a symlink at PATH."""
     parent, name = split(path)
     directory = walk(parent, directory=True)
     try:
-        if keep_link:
+        if expected is not None:
+            assert_expected(directory, name, path, expected)
+        elif keep_link:
             refuse_link(directory, name, path)
         os.unlink(name, dir_fd=directory)
     finally:
@@ -236,6 +279,12 @@ def answer(request, pins):
         if fd is not None:
             os.close(fd)
         return {"ok": True}
+    if op in ("write", "unlink"):
+        expected = request.get("expected")
+        if (expected not in (None, "absent") and
+                not (isinstance(expected, list) and len(expected) == 2
+                     and isinstance(expected[0], str) and isinstance(expected[1], int))):
+            raise Refused("invalid expected file state")
     if op == "write":
         data = request.get("data")
         if not isinstance(data, str):
@@ -243,9 +292,9 @@ def answer(request, pins):
         return {"ok": True,
                 "created": write(request.get("path"), request.get("mode"),
                                  base64.b64decode(data, validate=True),
-                                 request.get("keep_link") is True)}
+                                 request.get("keep_link") is True, expected)}
     if op == "unlink":
-        unlink(request.get("path"), request.get("keep_link") is True)
+        unlink(request.get("path"), request.get("keep_link") is True, expected)
         return {"ok": True}
     if op == "rmdir":
         dev, ino = request.get("dev"), request.get("ino")
@@ -271,6 +320,8 @@ def main():
                 f"{type(error).__name__}: {error.strerror or error}"
                 if isinstance(error, OSError) else "malformed request")
             reply = {"ok": False, "error": text}
+            if isinstance(error, Stale):
+                reply["stale"] = True
             if getattr(error, "left", None):
                 reply["left"] = error.left
         reply["id"] = request.get("id") if isinstance(request, dict) else None

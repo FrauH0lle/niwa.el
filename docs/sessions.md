@@ -88,6 +88,9 @@ before the ordinary patch transaction writes anything. Disjoint later edits
 survive; overlaps report current file/line ranges and leave all files unchanged.
 Uncaptured changes refuse rather than guessing. Apply and revert use visiting
 buffer text, preserving disjoint unsaved edits in the result written to source.
+The pinned writer rechecks the expected bytes and mode, or absence, just before
+rename or unlink. A mismatch leaves the competing save alone. This narrows the
+race but does not exclude other writers between the final check and syscall.
 If a visiting buffer has characters its file coding cannot write, both commands
 refuse and ask the user to save with a suitable coding first.
 Both commands first observe the workspace store and resolve the note's UUID

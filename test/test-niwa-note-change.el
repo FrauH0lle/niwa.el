@@ -16,6 +16,7 @@
 (require 'niwa-tool-patch)
 (require 'niwa-note-merge)
 (require 'niwa-patch-review)
+(require 'niwa-pin)
 (require 'niwa-view)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
@@ -630,6 +631,44 @@
       (search-forward "AI request")
       (should-error (call-interactively (key-binding "a")) :type 'user-error))
     (should (equal "external before\nold\nafter\n" (niwa-test--read-file file)))))
+
+(niwa-deftest niwa-note-checkout-write/competing-save
+  (:quiet t)
+  (niwa-note-change-test--with-note
+    (niwa-note-change-test--propose
+     data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
+    (when ,revert (niwa-note-apply-change note))
+    (let ((before (if ,revert "before\nnew\nafter\n" "before\nold\nafter\n"))
+          (saved ,saved)
+          (history (copy-tree (niwa-session-file-snapshots session)))
+          (staged (file-name-concat root "competing-save.tmp"))
+          (write (symbol-function 'niwa-pin-write-file-atomically))
+          injected failure)
+      (write-region saved nil staged nil 'silent)
+      (cl-letf (((symbol-function 'niwa-pin-write-file-atomically)
+                 (lambda (path &rest args)
+                   ;; Commit has compared this path; the pinned write has not run yet.
+                   (when (and (equal path file) (not injected))
+                     (should (equal before (niwa-test--read-file path)))
+                     (rename-file staged path t)
+                     (should (equal saved (niwa-test--read-file path)))
+                     (setq injected t))
+                   (apply write path args))))
+        (setq failure (condition-case err
+                          (if ,revert (niwa-note-revert-change note 0 workspace)
+                            (niwa-note-apply-change note))
+                        (error err))))
+      (should injected)
+      (should (equal saved (niwa-test--read-file file)))
+      (should (eq (car-safe failure) 'niwa-pin-stale))
+      (should (equal history (niwa-session-file-snapshots session)))))
+  (revert saved)
+  :doc "apply refuses rather than overwriting a competing save after the last comparison"
+  nil "before\ncompeting save\nafter\n"
+  :doc "revert refuses rather than overwriting a competing save after the last comparison"
+  t "before\ncompeting save\nafter\n"
+  :doc "rollback does not undo a competing save that already matches the proposed result"
+  nil "before\nnew\nafter\n")
 
 (niwa-deftest niwa-note-apply-change/missing-sibling
   (:quiet t :doc "a missing batch sibling does not interrupt apply or lose its durable revert record")
