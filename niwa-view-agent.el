@@ -362,10 +362,21 @@ transcript on click."
   "<mouse-2>" #'niwa-view-activate-at-point)
 
 
+(defvar niwa-view--agent-transcript-views nil
+  "Buffers initialized as agent transcript inspection views.
+Every streamed agent chunk looks up its views; walking this short list
+instead of `buffer-list' keeps that cost independent of the buffer count.")
+
 (defun niwa-view-agent-initialize (options data-buffer)
   "Initialize agent presentation state for DATA-BUFFER from OPTIONS."
   (setq-local niwa-view--agent-transcript-p
               (and (plist-get options :agent-transcript-p) t))
+  (if niwa-view--agent-transcript-p
+      (progn
+        (cl-pushnew (current-buffer) niwa-view--agent-transcript-views)
+        (add-hook 'kill-buffer-hook
+                  #'niwa-view--agent-transcript-unregister nil t))
+    (niwa-view--agent-transcript-unregister))
   (setq-local niwa-view--agent-path (plist-get options :agent-path))
   (setq-local niwa-view--agent-transcript-info
               (plist-get options :transcript-info))
@@ -557,24 +568,33 @@ growing header, and hover details are built only when shown."
        (with-current-buffer buffer
          niwa-view--agent-transcript-p)))
 
+(defun niwa-view--agent-transcript-unregister ()
+  "Forget the current buffer as an agent transcript inspection view."
+  (setq niwa-view--agent-transcript-views
+        (delq (current-buffer) niwa-view--agent-transcript-views)))
+
+(defun niwa-view--agent-transcript-views-matching (predicate)
+  "Return live transcript inspection views for which PREDICATE holds.
+PREDICATE runs in each view buffer.  Dead entries are dropped."
+  (let (views)
+    (dolist (buf niwa-view--agent-transcript-views)
+      (if (not (buffer-live-p buf))
+          (setq niwa-view--agent-transcript-views
+                (delq buf niwa-view--agent-transcript-views))
+        (when (with-current-buffer buf
+                (and niwa-view--agent-transcript-p (funcall predicate)))
+          (push buf views))))
+    views))
+
 (defun niwa-view--agent-transcript-views-for-parent (parent-view)
   "Return transcript inspection views opened from PARENT-VIEW."
-  (let (views)
-    (dolist (buf (buffer-list) (nreverse views))
-      (when (and (niwa-view--agent-transcript-view-p buf)
-                 (with-current-buffer buf
-                   (eq niwa-view--agent-transcript-parent-view
-                       parent-view)))
-        (push buf views)))))
+  (niwa-view--agent-transcript-views-matching
+   (lambda () (eq niwa-view--agent-transcript-parent-view parent-view))))
 
 (defun niwa-view--agent-transcript-views-for-data (data-buffer)
   "Return transcript inspection views rendering DATA-BUFFER."
-  (let (views)
-    (dolist (buf (buffer-list) (nreverse views))
-      (when (and (niwa-view--agent-transcript-view-p buf)
-                 (with-current-buffer buf
-                   (eq niwa--data-buffer data-buffer)))
-        (push buf views)))))
+  (niwa-view--agent-transcript-views-matching
+   (lambda () (eq niwa--data-buffer data-buffer))))
 
 (defun niwa-view--kill-agent-transcript-view
     (view-buffer &optional kill-retained)

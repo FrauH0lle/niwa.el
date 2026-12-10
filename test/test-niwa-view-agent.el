@@ -828,6 +828,34 @@
       (when (buffer-live-p data-buffer)
         (kill-buffer data-buffer))))
 
+  :doc "transcript views are found through the view list and leave it when killed"
+  (let ((data-buffer (generate-new-buffer " *test-agent-data*"))
+        (view (generate-new-buffer " *test-agent-view*"))
+        (other (generate-new-buffer " *test-agent-other*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer view
+            (niwa-view-agent-initialize
+             (list :agent-transcript-p t :agent-path "/root/child"
+                   :preserve-data-view-buffer t)
+             data-buffer)
+            (setq-local niwa--data-buffer data-buffer))
+          (with-current-buffer other
+            (setq-local niwa--data-buffer data-buffer)
+            (niwa-view-agent-initialize nil data-buffer))
+          (should (memq view niwa-view--agent-transcript-views))
+          (should-not (memq other niwa-view--agent-transcript-views))
+          (should (equal (list view)
+                         (niwa-view--agent-transcript-views-for-data
+                          data-buffer)))
+          (kill-buffer view)
+          (should-not (memq view niwa-view--agent-transcript-views))
+          (should-not (niwa-view--agent-transcript-views-for-data
+                       data-buffer)))
+      (dolist (buffer (list view other data-buffer))
+        (when (buffer-live-p buffer)
+          (kill-buffer buffer)))))
+
   :doc "ordinary views leave their map and status row untouched"
   (let ((data-buffer (generate-new-buffer " *test-agent-data*")))
     (unwind-protect
@@ -952,8 +980,10 @@
            (invocation (niwa-agent-invocation--create :buffer data-buf))
            previous)
       (with-current-buffer view-buf
-        (setq niwa-view--agent-transcript-p t
-              niwa-view--agent-transcript-info original))
+        (niwa-view-agent-initialize
+         (list :agent-transcript-p t :transcript-info original
+               :preserve-data-view-buffer t)
+         data-buf))
       (dolist (status '(error completed aborted))
         (setf (niwa-agent-invocation-transcript-status invocation) 'running)
         (niwa-view-agent-live-transcript-start invocation)

@@ -724,7 +724,9 @@
                          :buffer data-buf :transcript-status 'completed))
             warnings completed before)
         (with-current-buffer view-buf
-          (setq niwa-view--agent-transcript-p t)
+          (niwa-view-agent-initialize
+           (list :agent-transcript-p t :preserve-data-view-buffer t)
+           data-buf)
           (niwa-view--full-rerender)
           (setq before (buffer-string))
           (cl-letf (((symbol-function 'niwa-view--fontify-response)
@@ -791,7 +793,9 @@
     (let ((invocation (niwa-agent-invocation--create
                        :buffer data-buf :transcript-status 'completed :call-count 2)))
       (with-current-buffer view-buf
-        (setq niwa-view--agent-transcript-p t)
+        (niwa-view-agent-initialize
+         (list :agent-transcript-p t :preserve-data-view-buffer t)
+         data-buf)
         (niwa-view-stream-begin-turn
          niwa-view--status-marker
          (with-current-buffer data-buf (copy-marker (point-min))))
