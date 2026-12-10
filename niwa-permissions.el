@@ -346,6 +346,9 @@ Keep the original name in invocation contexts and presentation metadata."
     (list :normalized-context
           (plist-put (copy-sequence context) :content content))))
 
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
+
 (cl-defun niwa-permission--preflight
     (tool-name &key tool-struct path pattern domain name content
                (request nil request-supplied-p)
@@ -435,7 +438,11 @@ session-owned work descendants; workspace-owned shared files are excluded."
               (niwa-permission--decision 'deny 'collaborator-turn))
              ((and (niwa-plan-read-only-p session)
                    (or (and (equal tool-name "ApplyPatch")
-                            (not patch-session-only-p))
+                            (not patch-session-only-p)
+                            (not (and path (file-name-absolute-p path)
+                                      (not (file-remote-p path))
+                                      (when-let* ((draft (niwa-plan-mode-draft-root session)))
+                                        (file-in-directory-p path draft)))))
                        (and (not (equal tool-name "ApplyPatch"))
                             (or native-edit-p
                                 (member tool-name '("Eval" "Delegate"))))))

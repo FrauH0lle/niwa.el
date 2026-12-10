@@ -13,6 +13,17 @@
 (eval-when-compile (require 'niwa-structs))
 (require 'niwa-plan)
 
+;; `niwa-chat'
+(declare-function niwa--chat-buffer "niwa-chat"
+                  (name &optional create workspace working-directory draft note-conversation))
+(declare-function niwa--display-chat-buffer "niwa-chat" (chat-buffer))
+(declare-function niwa-chat-discard-buffers "niwa-chat" (buffer))
+(autoload 'niwa--chat-buffer "niwa-chat")
+(autoload 'niwa--display-chat-buffer "niwa-chat")
+
+;; `niwa-execution-target'
+(declare-function niwa-execution-target-workspace-root "niwa-execution-target" (target))
+
 ;; `niwa-interaction-prompt'
 (declare-function niwa--prompt-announce "niwa-interaction-prompt"
                   (overlay))
@@ -52,6 +63,7 @@
 (defvar niwa-plan--relative-current-path)
 
 ;; `niwa-plan-handoff'
+(declare-function niwa-plan-handoff-assert-draft-ready "niwa-plan-handoff" (session buffer))
 (declare-function niwa-plan-handoff-assert-worktree-ready
                   "niwa-plan-handoff" (session buffer))
 (declare-function niwa-plan-handoff-selection-valid-p
@@ -59,6 +71,7 @@
 (declare-function niwa-plan-handoff-start "niwa-plan-handoff"
                   (session chat-buffer selection accepted))
 (defvar niwa-plan-handoff-implementation-modes)
+(autoload 'niwa-plan-handoff-assert-draft-ready "niwa-plan-handoff")
 (autoload 'niwa-plan-handoff-assert-worktree-ready "niwa-plan-handoff")
 (autoload 'niwa-plan-handoff-selection-valid-p "niwa-plan-handoff")
 (autoload 'niwa-plan-handoff-start "niwa-plan-handoff")
@@ -155,6 +168,63 @@
 ;;
 ;;; Plan conversation mode
 
+;; `niwa-note-draft'
+(declare-function niwa-note-draft-assert-path "niwa-note-draft" (root path))
+(declare-function niwa-note-draft-discard-unlaunched "niwa-note-draft" (binding))
+(declare-function niwa-note-draft-save "niwa-note-draft" (binding session-id))
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(declare-function niwa-note-draft-start "niwa-note-draft" (origin))
+(autoload 'niwa-note-draft-session-root "niwa-note-draft")
+(autoload 'niwa-note-draft-start "niwa-note-draft")
+
+;; `niwa-session-artifacts'
+(declare-function niwa-session-artifacts-save "niwa-session-artifacts" (session buffer))
+
+;; `niwa-workspace'
+(declare-function niwa-workspace-current "niwa-workspace" ())
+(autoload 'niwa-workspace-current "niwa-workspace")
+
+(defun niwa-plan-mode-draft-p (session)
+  "Return non-nil if SESSION is a standalone Plan bound to a private draft."
+  (and session (niwa-session-plan-mode session) (niwa-session-draft session)
+       (not (niwa-session-note-conversation session))))
+
+(defun niwa-plan-mode-draft-root (session &optional directory)
+  "Return SESSION's validated Plan draft root, or nil for another workflow.
+If DIRECTORY is supplied, require it to be inside that root."
+  (when (niwa-plan-mode-draft-p session)
+    (let ((root (niwa-note-draft-session-root session)))
+      (unless (equal root (niwa-execution-target-workspace-root
+                           (niwa-session-execution-target session)))
+        (user-error "Plan draft no longer matches its execution target"))
+      (when directory
+        (niwa-note-draft-assert-path root (file-truename directory)))
+      root)))
+
+;;;###autoload
+(defun niwa-plan-draft ()
+  "Open a new Plan conversation in a reviewed copy of the local checkout."
+  (interactive)
+  (let ((workspace (niwa-workspace-current)) buffer save-started)
+    (niwa-with-diagnostic-errors (niwa-diagnostic-scope workspace)
+      (let ((draft (niwa-note-draft-start (niwa-workspace-root workspace))))
+        (unwind-protect
+            (progn
+              (setq buffer (niwa--chat-buffer nil t workspace nil draft))
+              (with-current-buffer buffer
+                (niwa-note-draft-save draft (niwa-session-session-id niwa--session))
+                (niwa-plan-mode-enter niwa--session)
+                ;; Once saving starts, the publication may already own the draft.
+                (setq save-started t)
+                (niwa-session-artifacts-save niwa--session buffer))
+              (prog1 (niwa--display-chat-buffer buffer)
+                (niwa-diagnostic-message
+                 (niwa-diagnostic-scope workspace) "Private Plan cwd: %s"
+                 (buffer-local-value 'default-directory buffer))))
+          (unless save-started
+            (when (buffer-live-p buffer) (niwa-chat-discard-buffers buffer))
+            (niwa-note-draft-discard-unlaunched draft)))))))
+
 (defun niwa-plan-mode--current-session (&optional session)
   "Return SESSION or the session reachable from the current buffer."
   (or session
@@ -194,6 +264,9 @@
   "Leave the Plan conversation for SESSION."
   (interactive)
   (let ((session (niwa-plan-mode--current-session session)))
+    (when (niwa-plan-mode-draft-p session)
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
+                                  "Close this private Plan or accept its proposal; it cannot switch to Chat in place"))
     (when (and session (niwa-session-plan-mode session))
       (niwa-plan-mode--demote-proposal session t)
       (when (niwa-session-pending-plan-approval session)
@@ -305,10 +378,15 @@ forks the planning session."
   "Accept PLAN-MARKDOWN and dispatch SELECTION from CHAT-BUFFER SESSION."
   (unless (niwa-plan-handoff-selection-valid-p selection)
     (error "Unsupported Plan implementation selection: %S" selection))
+  (when (niwa-plan-mode-draft-p session)
+    (unless (eq (plist-get selection :location) 'here)
+      (user-error "Private Plans can implement in the original checkout only"))
+    (niwa-plan-handoff-assert-draft-ready session chat-buffer))
   (let* ((artifacts (niwa-plan-accept
                      plan-markdown session chat-buffer t))
          (accepted (plist-get artifacts :accepted)))
-    (niwa-plan-mode--deactivate session)
+    (unless (niwa-plan-mode-draft-p session)
+      (niwa-plan-mode--deactivate session))
     (niwa-plan-handoff-start
      session chat-buffer selection accepted)))
 
@@ -698,16 +776,19 @@ Unlike the compact native card this discloses all implementation instructions."
                  (budget (plist-get selection :goal-token-budget))
                  ;; Native rows keep a stable one-screen-row geometry.
                  ;; The remote body discloses settings without keyboard hints.
+                 (draft-p (niwa-plan-mode-draft-p (plist-get entry :session)))
                  (rows
                   (append
                    (list
-                    (concat
-                     (niwa--prompt-key "l")
-                     "  Location    "
-                     (propertize
-                      (capitalize
-                       (symbol-name (plist-get selection :location)))
-                      'font-lock-face 'bold))
+                    (if draft-p
+                        "   Location    Here — original checkout, without experiments"
+                      (concat
+                       (niwa--prompt-key "l")
+                       "  Location    "
+                       (propertize
+                        (capitalize
+                         (symbol-name (plist-get selection :location)))
+                        'font-lock-face 'bold)))
                     (concat
                      (niwa--prompt-key "c")
                      "  Context     "
@@ -817,7 +898,8 @@ Unlike the compact native card this discloses all implementation instructions."
             (define-key keymap (kbd "s") #'toggle-skill)
             (define-key keymap (kbd "i") #'edit-instructions)
             (define-key keymap (kbd "e") #'cycle-execution)
-            (define-key keymap (kbd "l") #'cycle-location)
+            (unless draft-p
+              (define-key keymap (kbd "l") #'cycle-location))
             (define-key keymap (kbd "c") #'cycle-context)
             (when (eq execution 'goal)
               (define-key keymap (kbd "b") #'edit-budget))
@@ -930,6 +1012,9 @@ Warn when a standalone delimiter is present but no nonblank plan is recognized."
                (plist-member selection :reasoning-effort)
                (stringp plan)
                (equal hash (niwa-plan-hash plan)))))
+    (when (niwa-plan-mode-draft-p session)
+      (niwa-diagnostic-message (niwa-diagnostic-scope session) "Resumed private Plan cwd: %s"
+                               (niwa-session-working-directory session)))
     (cond
      ((and valid (not (niwa-session-pending-plan-approval session)))
       (niwa-plan-approval-present

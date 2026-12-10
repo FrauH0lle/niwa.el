@@ -328,6 +328,18 @@ Checked before acceptance, so a session that cannot fork keeps its proposal."
   (niwa-session-rewind-assert-stable-source
    session buffer "implementing in a worktree"))
 
+(declare-function niwa-plan-mode-draft-p "niwa-plan-mode" (session))
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-p "niwa-plan-mode")
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
+
+(defun niwa-plan-handoff-assert-draft-ready (session buffer)
+  "Signal unless SESSION in BUFFER can hand off its private Plan now."
+  (unless (niwa-plan-mode-draft-root session)
+    (user-error "This Plan no longer owns a private draft"))
+  (niwa-session-rewind-assert-stable-source
+   session buffer "implementing from a private Plan"))
+
 (defun niwa-plan-handoff--latest-fork-point-id (session buffer)
   "Return the fork point of SESSION's latest settled reply in BUFFER.
 Saving first indexes the fork point recorded when the reply settled."
@@ -338,8 +350,8 @@ Saving first indexes the fork point recorded when the reply settled."
        :fork-point-id)
       (error "The accepted plan's reply has no fork point")))
 
-(defun niwa-plan-handoff--find-fork (session directory)
-  "Return the save path of SESSION's unique saved fork at DIRECTORY, or nil."
+(defun niwa-plan-handoff--find-fork (session directory &optional fork-point)
+  "Find SESSION's unique saved fork at DIRECTORY, optionally at FORK-POINT."
   (let* ((target (niwa-session-execution-target session))
          (native (directory-file-name
                   (if target
@@ -351,6 +363,8 @@ Saving first indexes the fork point recorded when the reply settled."
              (let ((summary (plist-get entry :summary)))
                (and (equal (plist-get summary :forked-from-session-id)
                            (niwa-session-session-id session))
+                    (or (not fork-point)
+                        (equal fork-point (plist-get summary :forked-from-fork-point-id)))
                     (stringp (plist-get summary :working-directory))
                     (equal native (directory-file-name
                                    (plist-get summary :working-directory))))))
@@ -360,33 +374,40 @@ Saving first indexes the fork point recorded when the reply settled."
       (error "Several sessions were forked into %s" directory))
     (plist-get (car matches) :save-path)))
 
-(defun niwa-plan-handoff--open-fork (session directory save-path)
-  "Open SESSION's fork saved at SAVE-PATH, which must be rooted at DIRECTORY."
+(defun niwa-plan-handoff--open-fork (session directory save-path &optional fork-point)
+  "Open SESSION's fork at SAVE-PATH, verifying DIRECTORY and optional FORK-POINT."
   (let* ((buffer (niwa-session-persistence-restore
                   save-path nil nil (niwa-session-workspace session)))
          (fork (buffer-local-value 'niwa--session buffer)))
-    (unless (and (equal (niwa-session-forked-from-session-id fork)
+    (unless (and (not (niwa-session-draft fork))
+                 (equal (niwa-session-forked-from-session-id fork)
                         (niwa-session-session-id session))
+                 (or (not fork-point)
+                     (equal fork-point (niwa-session-forked-from-fork-point-id fork)))
                  (file-equal-p (niwa-session-working-directory fork)
                                directory))
-      (error "The prepared worktree session does not belong to this plan"))
+      (error "The prepared implementation session does not belong to this plan"))
     buffer))
 
 (defun niwa-plan-handoff--worktree-fork (session chat-buffer record)
-  "Return RECORD's worktree fork of SESSION, creating it at most once.
+  "Return RECORD's implementation fork of SESSION, creating it at most once.
 A fork published before an interruption is found again by its recorded
 save path, or, when even that was not saved, by its directory and parent."
-  (let* ((reservation (plist-get record :worktree-reservation))
-         (directory (plist-get reservation :directory))
+  (let* ((origin-p (eq (plist-get record :step) 'prepare-origin))
+         (reservation (plist-get record :worktree-reservation))
+         (directory (if origin-p
+                        (niwa-workspace-root (niwa-session-workspace session))
+                      (plist-get reservation :directory)))
+         (fork-point (and origin-p (plist-get record :fork-point-id)))
          (save-path (or (plist-get record :target-save-path)
-                        (niwa-plan-handoff--find-fork session directory))))
+                        (niwa-plan-handoff--find-fork session directory fork-point))))
     (if save-path
-        (niwa-plan-handoff--open-fork session directory save-path)
+        (niwa-plan-handoff--open-fork session directory save-path fork-point)
       (niwa-session-fork-create
        chat-buffer
        (list :fork-point-id (plist-get record :fork-point-id)
              :worktree-reservation reservation)
-       'worktree))))
+       (if origin-p 'plan-origin 'worktree)))))
 
 (defun niwa-plan-handoff--install-in-fork (session record fork fork-buffer)
   "Give FORK RECORD's accepted plan and an equivalent Here handoff.
@@ -403,15 +424,15 @@ returned as it now is, nil when the fork already started it."
              prepared)
         (cl-remf selection :branch)
         (setq selection (plist-put selection :location 'here))
-        ;; Repository-local skills live in the fork's own checkout now.
-        (setq selection
-              (plist-put
-               selection :skills
-               (mapcar (lambda (skill)
-                         (plist-put (copy-sequence skill) :source-file
-                                    (niwa-session-fork-retarget-worktree-path
-                                     fork (plist-get skill :source-file))))
-                       (plist-get selection :skills))))
+        (when (niwa-session-worktree-directory fork)
+          (setq selection
+                (plist-put
+                 selection :skills
+                 (mapcar (lambda (skill)
+                           (plist-put (copy-sequence skill) :source-file
+                                      (niwa-session-fork-retarget-worktree-path
+                                       fork (plist-get skill :source-file))))
+                         (plist-get selection :skills)))))
         (setq prepared
               (append
                (list :step (niwa-plan-handoff--initial-step selection)
@@ -457,17 +478,20 @@ the fork.  Closing waits for the accepting command to return."
            (kill-buffer buffer)))))))
 
 (defun niwa-plan-handoff--prepare-worktree (session chat-buffer record)
-  "Fork SESSION into RECORD's worktree and hand the implementation to it.
+  "Fork SESSION into RECORD's implementation checkout and hand off to it.
 The fork carries the planning conversation; it receives the accepted plan
 and runs the selected context and execution as an ordinary Here handoff.
 Each durable step is recorded before the next, so a retry neither forks
 twice nor installs the plan twice.  Return nil: the fork continues alone."
   (let ((prepared (copy-tree record)))
+    (when (eq (plist-get record :step) 'prepare-origin)
+      (niwa-plan-handoff-assert-draft-ready session chat-buffer))
     (unless (plist-get prepared :fork-point-id)
       (setq prepared (plist-put prepared :fork-point-id
                                 (niwa-plan-handoff--latest-fork-point-id
                                  session chat-buffer))))
-    (unless (plist-get prepared :worktree-reservation)
+    (unless (or (eq (plist-get prepared :step) 'prepare-origin)
+                (plist-get prepared :worktree-reservation))
       (setq prepared
             (plist-put prepared :worktree-reservation
                        (with-current-buffer chat-buffer
@@ -843,7 +867,7 @@ the durable retry was retained"
       (error "Accepted plan implementation lacks a model snapshot"))
     (niwa-implementation-policy-from-selection selection)
     (unless (memq (plist-get record :step)
-                  '(prepare-context prepare-summary prepare-worktree submit))
+                  '(prepare-context prepare-summary prepare-worktree prepare-origin submit))
       (error "Invalid accepted plan implementation step"))
     (unless accepted
       (error "Accepted plan implementation lacks an artifact"))
@@ -870,11 +894,19 @@ the durable retry was retained"
              (location (plist-get selection :location))
              (context (plist-get selection :context))
              result)
+        (when (and (niwa-plan-mode-draft-p session)
+                   (not (eq (plist-get record :step) 'prepare-origin)))
+          (error "A private Plan must hand off before implementation"))
         (cl-remf record :failure)
         (niwa-plan--metadata-put session :implementation-retry record)
         (niwa-session-artifacts-save session chat-buffer)
         (while record
           (pcase (plist-get record :step)
+            ('prepare-origin
+             (unless (eq location 'here)
+               (error "Invalid private Plan implementation location"))
+             (setq record (niwa-plan-handoff--prepare-worktree
+                           session chat-buffer record)))
             ('prepare-worktree
              (unless (eq location 'worktree)
                (error "Invalid accepted plan Worktree step"))
@@ -912,13 +944,15 @@ the durable retry was retained"
   (let ((record
          (niwa-plan-handoff--implementation-record
           selection accepted)))
+    (when (niwa-plan-mode-draft-p session)
+      (setq record (plist-put record :step 'prepare-origin)))
     (niwa-plan--metadata-put session :selection selection)
     (niwa-plan--metadata-put session :implementation-retry record)
     (condition-case err
         (progn
           (when (eq (plist-get selection :execution) 'goal)
             (niwa-session-artifacts-save session chat-buffer))
-          (when (eq (plist-get selection :location) 'worktree)
+          (when (memq (plist-get record :step) '(prepare-worktree prepare-origin))
             ;; Fork at the reply that proposed this plan, whatever follows.
             (niwa-plan--metadata-put
              session :implementation-retry

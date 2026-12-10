@@ -138,11 +138,13 @@
 (autoload 'niwa-permissions-list-open "niwa-permissions-list")
 
 ;; `niwa-plan-mode'
+(declare-function niwa-plan-draft "niwa-plan-mode" ())
 (declare-function niwa-plan-approval-render
                   "niwa-plan-mode" (&optional session))
 (declare-function niwa-plan-mode-enter
                   "niwa-plan-mode" (&optional session))
 (autoload 'niwa-plan-approval-render "niwa-plan-mode")
+(autoload 'niwa-plan-draft "niwa-plan-mode" nil t)
 (autoload 'niwa-plan-mode-enter "niwa-plan-mode" nil t)
 
 ;; `niwa-plugin-registry'
@@ -2117,6 +2119,10 @@ match the ones the view buffer itself binds."
     :pad-keys t
     ("p" niwa-menu--enter-plan
      :description niwa-menu--mode-plan-description)
+    ("d" "New private Plan"
+     (lambda ()
+       (interactive)
+       (niwa-cockpit-call-in-data (niwa-menu--context) #'niwa-plan-draft)))
     ("q" "Back" niwa-menu)]]
   (interactive)
   (niwa-menu--context)

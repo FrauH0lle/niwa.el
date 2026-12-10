@@ -19,6 +19,38 @@ notes** in the approval card's Execution setting. Alternatively, `/buddy` feeds
 the current plan to [Buddy](buddy.md#feeding-a-session-to-buddy) without creating
 step notes, leaving Plan mode and the pending proposal untouched.
 
+## Private Plan experiments
+
+In the cockpit's **Mode → Conversation**, choose **New private Plan**, or run
+`M-x niwa-plan-draft`. This opens a new Plan conversation in a local Git draft;
+`/plan` and the composer toggle still enter read-only Plan in the current chat.
+
+Review the saved inputs before copying. The draft includes saved tracked and
+untracked project files and any ignored build inputs you select. It does not
+include unsaved edits, Niwa stores, or source Git metadata. Unsupported files
+such as symlinks stop copying instead of silently pointing into your checkout.
+Inspect the omitted inputs before relying on a build in the copy.
+
+Use the ordinary Bash and ApplyPatch tools to run experiments there and return
+a plan. Keep an ApplyPatch proposal to draft files or to session-owned `work://`
+files, not both. Ordinary permission and confinement settings still apply;
+Eval and the other Plan tool restrictions remain. The draft is **not a
+sandbox**: commands capable of naming outside paths or services can still have
+effects there. Opening and resuming show the draft's cwd. An unavailable or
+invalid draft does not resume as the original checkout.
+
+| Action | Result |
+|---|---|
+| Close or cancel the approval | Neither changes the checkout. The draft stays private and can be reopened. |
+| Accept **Here** | Continue in the original checkout in the same window. With **Current**, the implementation keeps the conversation and exact accepted plan, but no experiment files or draft write authority. |
+
+Here acceptance requires an idle source with no unresolved queued input or
+running children. Worktree acceptance, permanent draft disposal, TRAMP drafts,
+and transferring retained Claude Code native history are not supported here.
+Use a gptel model for the planning conversation when you need this handoff.
+Niwa still saves its normal session artifacts in the workspace's session store;
+accepting never applies a draft patch to the project.
+
 ## Planning model policy
 
 Every root Plan request resolves the current preset's `planning` workload at
@@ -49,6 +81,10 @@ This workload does not select models for ordinary coding turns or delegated
 workers, which retain their own policy.
 
 ## Tool boundary
+
+The rules below describe sticky Plan on the checkout. The exception for Bash
+and ApplyPatch in a verified private copy is described under
+[Private Plan experiments](#private-plan-experiments).
 
 Reading commands are allowed in Plan, not just native Read/Glob/Grep. Bash
 uses the shared read-only classification for file reading, searching, listing,

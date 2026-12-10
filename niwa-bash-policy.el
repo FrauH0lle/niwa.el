@@ -31,6 +31,10 @@
 ;; `niwa-permission-mode'
 (defvar niwa-permission-mode)
 
+;; `niwa-plan-mode'
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
+
 ;; `niwa-permission-rules'
 (defvar niwa-permission-rules-builtin-safe-env-vars)
 
@@ -931,7 +935,12 @@ authorize dangerous or complex syntax."
                    ;; authority.  The owning session's live Plan flag still applies.
                    (niwa-plan-read-only-p
                     (plist-get permission-context :session)))
-                 (not (eq class 'read-only)))
+                 (not (eq class 'read-only))
+                 (not (and (equal (plist-get permission-context :tool-name) "Bash")
+                           (when-let* ((directory (plist-get permission-context
+                                                             :execution-directory)))
+                             (niwa-plan-mode-draft-root
+                              (plist-get permission-context :session) directory)))))
         (cl-return-from niwa-bash-policy-check-permission
           (decide 'deny 'plan-mode)))
 

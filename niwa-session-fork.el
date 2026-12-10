@@ -304,29 +304,34 @@ only through PICKED-CUM-TURN.  Entries with non-integer
 
 (declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
 (autoload 'niwa-note-draft-session-root "niwa-note-draft")
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
 
 (cl-defun niwa-session-fork-clone-session
     (session policy &key name save-path session-id created-at updated-at
              current-segment forked-from-session-id forked-from-turn)
   "Build an explicit independent logical clone of SESSION for POLICY.
 
-POLICY is `fork' or `save-as'.  A conversation fork from a Note draft
-uses the original checkout without the draft's authority or project-file
-history.  Ordinary clones share the workspace and target.
+POLICY is `fork', `save-as', or `plan-origin'.  A conversation fork from a
+Note draft and a `plan-origin' handoff both target the original checkout
+without the draft's authority or project-file history.  Ordinary clones
+share the workspace and target.
 Every other slot is decided here: durable logical containers are copied,
 fork-only projections are reduced, and runtime/control state starts empty.
 The identity and timestamp keywords describe the new materialized child."
   (niwa-engine-assert-local-history session "Session cloning")
   (niwa-session-fork--assert-clone-slot-completeness)
-  (unless (memq policy '(fork save-as))
+  (unless (memq policy '(fork save-as plan-origin))
     (error "Unknown session clone policy: %S" policy))
   (let* ((origin
-          (when (niwa-session-draft session)
-            (unless (and (eq policy 'fork) (niwa-session-note-conversation session)
-                         (niwa-note-draft-session-root session))
+          (when (or (eq policy 'plan-origin) (niwa-session-draft session))
+            (unless (if (eq policy 'plan-origin)
+                        (niwa-plan-mode-draft-root session)
+                      (and (eq policy 'fork) (niwa-session-note-conversation session)
+                           (niwa-note-draft-session-root session)))
               (user-error "This private draft cannot be forked or saved as"))
             (niwa-session-create nil (niwa-session-workspace session))))
-         (fork-p (eq policy 'fork))
+         (fork-p (memq policy '(fork plan-origin)))
          (turn (if fork-p
                    forked-from-turn
                  (niwa-session-turn-count session)))
@@ -1026,20 +1031,23 @@ separately by `niwa-session-fork-provenance-body'."
 
 (defun niwa-session-fork-create (buffer target type)
   "Create and open a fork of BUFFER at stable TARGET of TYPE.
-TYPE is `conversation' or `worktree'.  Only a worktree fork creates a
-checkout and restores captured files.  A regular conversation fork shares
-the source directory; a Note draft fork targets its original checkout.
+TYPE is `conversation', `worktree', or internal `plan-origin'.  Only a
+worktree fork creates a checkout and restores captured files.  A regular
+conversation fork shares the source directory; `plan-origin' targets the
+private Plan's original checkout without restoring files.
 Return the child data buffer, stopping the source's transient services.
 The source's durable state and lock remain unchanged."
   (niwa--with-gc-busy
-    (unless (memq type '(conversation worktree))
+    (unless (memq type '(conversation worktree plan-origin))
       (error "Unknown session fork type: %S" type))
     (let* ((session (buffer-local-value 'niwa--session buffer))
            (_ (unless session
                 (user-error "Active buffer has no niwa session")))
+           (plan-origin-p (eq type 'plan-origin))
            (_ (when (and (niwa-session-draft session)
-                         (not (and (eq type 'conversation)
-                                   (niwa-session-note-conversation session))))
+                         (not (or plan-origin-p
+                                  (and (eq type 'conversation)
+                                       (niwa-session-note-conversation session)))))
                 (user-error "This private draft cannot be forked")))
            (_ (niwa-session-artifacts-assert-mutation-authority
                session buffer))
@@ -1086,7 +1094,7 @@ The source's durable state and lock remain unchanged."
                   (setq worktree-created (and reservation t)
                         child
                         (niwa-session-fork-clone-session
-                         session 'fork
+                         session (if plan-origin-p 'plan-origin 'fork)
                          :save-path staging-path
                          :session-id new-id
                          :created-at now
@@ -1095,7 +1103,7 @@ The source's durable state and lock remain unchanged."
                          :forked-from-session-id
                          (niwa-session-session-id session)
                          :forked-from-turn picked-cum-turn)))
-                (setf (niwa-session-fork-type child) type
+                (setf (niwa-session-fork-type child) (if plan-origin-p 'conversation type)
                       (niwa-session-forked-from-fork-point-id child)
                       (plist-get target :fork-point-id))
                 (when reservation

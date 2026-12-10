@@ -8,11 +8,24 @@ Plan mode is an independent, user-approved workflow that produces a plan without
 requiring a Goal. It is orthogonal to `ask`, `edits`, and `full-auto` permission
 modes; a session with an unfinished Goal cannot enter it.
 
-Standalone Plan permits ApplyPatch only for session-owned `work://` descendants,
+Sticky Plan on the checkout permits ApplyPatch only for session-owned `work://` descendants,
 excluding workspace-shared files and ordinary filesystem paths. Other edit
 tools and Eval are unavailable, and Bash is limited to recognized read-only
 commands. These workflow limits cannot be widened by ordinary allow rules;
 they are not an OS sandbox.
+
+**New private Plan** runs a new local session using the same immutable draft
+target as Notes. Bash may run experiments there under ordinary command policy;
+ApplyPatch can write draft files or a separate session-owned `work://` proposal.
+Eval and the other Plan ceilings stay in place. The draft is a project copy,
+not OS isolation. The original checkout is never a fallback for a missing copy.
+
+Private Plan Here acceptance makes a transcript-only fork in the original
+checkout before the ordinary handoff. It drops draft project-file history,
+grants, and runtime state. With Current it preserves the conversation and exact
+accepted plan in the existing window. No experiment patches are replayed. The
+fork-point identity distinguishes successive handoffs from one source session.
+The legacy sticky Plan path and ordinary Worktree handoff are unchanged.
 
 Planning may delegate to agents. The boundary for delegated work is an
 immutable per-turn Plan read-only stamp, not the session's current phase:
@@ -74,6 +87,12 @@ Separating planning from persistent execution gives each one responsibility and
 allows either to be used independently. The cost is an explicit accepted-plan
 handoff. Session-only working files let a planner prepare its artifacts without
 granting implementation authority over the workspace.
+
+Copying saved project inputs gives the planner experiments without giving its
+ordinary file tools the checkout as their target. A temporary cwd switch would
+leave tool and child authority anchored to the source session. A transcript-only
+handoff instead uses the existing fork publication and retry boundary while
+keeping drafts out of implementation and Rewind file history.
 
 The accepted policy gives execution a stable selection without taking ownership
 of the user's ordinary session settings. Persisting it on a Goal also gives

@@ -875,6 +875,9 @@ The delivery observation changes only when the payload reaches the request."
                     (format "Permission mode: `%s'." mode))))
    :interval nil))
 
+(declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
+(autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
+
 (defun niwa-reminders-make-plan-mode ()
   "Create Plan guidance: full on first delivery, then a recovery reference."
   (niwa-reminder-create
@@ -889,11 +892,24 @@ The delivery observation changes only when the payload reaches the request."
      (let* ((reminders (if (niwa-session-p context)
                            (niwa-session-reminders context)
                          (niwa-agent-invocation-reminders context)))
-            (reminder (cl-find 'plan-mode reminders :key #'niwa-reminder-type)))
-       (if (and reminder (niwa-reminder-last-fired reminder))
-           "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
-         (concat
-          "Plan mode is active: inspect and discuss, not implement. Bash is limited to read-only-classified commands; Eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit ApplyPatch only for session-owned work:// descendants. Agents you start inherit these Plan limits. Delegate independent investigation or critique of a draft plan supplied in the task when useful. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
+            (reminder (cl-find 'plan-mode reminders :key #'niwa-reminder-type))
+            (session (if (niwa-session-p context) context
+                       (niwa-agent-invocation-parent-session context)))
+            (draft (niwa-plan-mode-draft-root session)))
+       (concat
+        (when draft
+          (format (concat "Private Plan draft: `%s`. Use Bash and ApplyPatch in this copy for experiments; "
+                          "return a plan, not an implementation. The copy contains saved bytes only and is not a sandbox; "
+                          "do not use commands to reach the original checkout or external services. "
+                          "Acceptance carries the plan and conversation, not project edits. ")
+                  draft))
+        (if (and reminder (niwa-reminder-last-fired reminder))
+            "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
+          (concat
+           (if draft
+               "Eval is unavailable. Keep ApplyPatch experiments and session-owned work:// plan documents in separate patches. "
+             "Plan mode is active: inspect and discuss, not implement. Bash is limited to read-only-classified commands; Eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit ApplyPatch only for session-owned work:// descendants. ")
+           "Agents you start inherit these Plan limits. Delegate independent investigation or critique of a draft plan supplied in the task when useful. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
           "<proposed_plan>\n"
           "# Concrete Plan Title\n\n"
           "## Summary\n"
@@ -906,7 +922,7 @@ The delivery observation changes only when the payload reaches the request."
           "- Exact focused test/build commands.\n\n"
           "## Assumptions\n"
           "- Defaults, compatibility assumptions, unchanged behavior.\n"
-          "</proposed_plan>\n\n"))))))
+           "</proposed_plan>\n\n")))))))
 
 (defun niwa-reminders-rearm-plan-mode (session)
   "Make SESSION's next Plan delivery include the full template again."
