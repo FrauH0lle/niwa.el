@@ -48,6 +48,7 @@
 (defun niwa-eval-test--exercise (engine)
   "Exercise live composition, interruption, and batch via ENGINE."
   (let* ((root (make-temp-file "niwa-eval-test-" t))
+         (effects (expand-file-name "cancel-effects.txt" root))
          (session (niwa-skills-test--make-session "eval" root))
          received wait-callback output render-data cancelled)
     (unwind-protect
@@ -101,7 +102,13 @@
                                      (plist-get facts :calls))))
               (should (equal (car received) (plist-get (car (plist-get facts :calls)) :result))))
             (setq cancelled 0)
-            (send "(progn (niwa-call-tool \"EvalProbe\" :value \"once\") (niwa-call-tool \"EvalWait\") (niwa-call-tool \"EvalProbe\" :value \"never\"))")
+            (send (prin1-to-string
+                   `(progn
+                      (niwa-call-tool "EvalProbe" :value "once")
+                      (unwind-protect (niwa-call-tool "EvalWait")
+                        (write-region "unwind\n" nil ,effects 'append 'silent))
+                      (write-region "late\n" nil ,effects 'append 'silent)
+                      (niwa-call-tool "EvalProbe" :value "never"))))
             (niwa-eval-test--wait (lambda () wait-callback))
             (should-not output)
             (niwa-request-drain-cancellers niwa--current-request)
@@ -140,6 +147,9 @@
             (let ((text (car (result))))
               (should (string-match "Result:\n\\([0-9]+\\)" text))
               (should-not (= (emacs-pid) (string-to-number (match-string 1 text)))))
+            (with-temp-buffer
+              (insert-file-contents effects)
+              (should (equal "unwind\n" (buffer-string))))
             (should (equal '("once") (butlast received)))))
       (niwa-execution-teardown-session session)
       (delete-directory root t))))
