@@ -182,6 +182,7 @@
                   (data-buffer text &rest keys))
 (autoload 'niwa-view--refused-question "niwa-pending-inputs")
 (autoload 'niwa-view-enqueue-external-follow-up "niwa-pending-inputs")
+(declare-function niwa-collaboration--guest-queue-entry-p "niwa-collaboration" (room guest entry))
 
 ;; `niwa-schedule'
 (autoload 'niwa-schedule-late-delivery-text "niwa-schedule")
@@ -1425,8 +1426,7 @@ the failed-enqueue cleanup."
                   (entry (cl-find-if
                           (lambda (candidate)
                             (and (equal id (plist-get candidate :id))
-                                 (equal (plist-get guest :guest-id)
-                                        (plist-get candidate :guest-id))
+                                 (niwa-collaboration--guest-queue-entry-p room guest candidate)
                                  ;; The drain is delivering it: the files
                                  ;; are about to be read mid-turn, so it
                                  ;; is no longer the guest's to take back.

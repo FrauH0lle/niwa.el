@@ -1112,7 +1112,10 @@
   (:doc "dispatches a queued guest invocation and dequeues it"
    :quiet t)
   (niwa-view-test--with-buffers
-    (let ((session (niwa-session--create :name "invoke"))
+    (let* ((session (niwa-session--create :name "invoke"))
+           (room (list :room-id "invoke-room" :session session :data-buffer data-buf
+                       :guests (make-hash-table :test #'eql)))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
           (niwa-collaboration-guest-skills '((full "plan")))
           ran)
       (with-current-buffer data-buf
@@ -1121,7 +1124,7 @@
         (setq-local niwa--session session))
       (niwa-session-enqueue-pending-input
        session 'follow-up (list :input "" :guest-invoke "plan"
-                               :guest-role 'full
+                               :guest-role 'full :guest-room (plist-get room :room-id)
                                :guest-id "g1" :inert-skills t))
       (cl-letf (((symbol-function 'niwa-plan-mode-enter)
                  (lambda (&rest _) (setq ran t)))

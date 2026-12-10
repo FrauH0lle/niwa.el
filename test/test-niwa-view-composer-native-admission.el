@@ -14,6 +14,7 @@
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-fork)
 (require 'niwa-claude-code-history)
+(require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
 (require 'niwa-pending-inputs)
@@ -64,8 +65,9 @@
            (niwa-claude-code-fork--sessions nil)
            (check (symbol-function 'niwa-request-assert-target-ready))
            (guests (make-hash-table :test #'eql))
-           (room (list :session session :data-buffer buffer :guests guests
+           (room (list :room-id "native-guest" :session session :data-buffer buffer :guests guests
                        :transport 'transport))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
            (before (buffer-string))
            (turn-count (niwa-session-turn-count session))
            (text "Keep this browser message\nfor the next turn")

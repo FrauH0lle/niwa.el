@@ -3171,6 +3171,8 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
             (niwa-view--dispatch-prepared-plan
              plan-submission prepared prompt-submission))
           (should-not niwa-view--pending-skill-submission))
+        (should-not before)
+        (funcall (plist-get (cdr forwarded) :before-send))
         (should before)
         (should (string-match-p "ALPHA BODY"
                                 (plist-get (cdr forwarded) :model-input)))

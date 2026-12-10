@@ -60,6 +60,7 @@
 
 ;; `niwa-collaboration'
 (defvar niwa-collaboration-needs-host-message)
+(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
 (declare-function niwa-collaboration-notify-guest
                   "niwa-collaboration" (session guest-id message))
 
@@ -70,6 +71,9 @@
 ;; `niwa-coordination'
 (declare-function niwa-coordination-cap-turn
                   "niwa-coordination" (data-buffer attribution))
+(declare-function niwa-coordination-reserved-p
+                  "niwa-coordination" (workspace session-id))
+(autoload 'niwa-coordination-reserved-p "niwa-coordination")
 (declare-function niwa-coordination-event-attribution
                   "niwa-coordination" (session))
 
@@ -197,6 +201,8 @@
                   "niwa-view-interaction" ())
 (declare-function niwa-view--interaction-register
                   "niwa-view-interaction" (descriptor))
+(declare-function niwa-view-interaction-blocking-p
+                  "niwa-view-interaction" (&optional view-buffer))
 (defvar niwa-view--interaction-overlays)
 
 ;; `seq'
@@ -278,9 +284,29 @@ Persist and notify guests once, and only when a queue changed."
       (niwa-recovery-save session)
       (niwa-gptel-retry-refresh-availability (niwa-session-root-buffer session))))))
 
-(defun niwa-view--next-follow-up (session)
-  "Return SESSION's first queued follow-up."
-  (car (niwa-session-pending-follow-ups session)))
+(define-error 'niwa-pending-input-room-unverified "The queued message's room grant no longer holds")
+
+(defun niwa-pending-inputs--room-admitted-p (entry session data-buffer)
+  "Return non-nil if ENTRY of SESSION may reach DATA-BUFFER.
+The host's registered room is the grant; a disconnected browser or relay
+does not withdraw it.  A stopped or replaced share cannot vouch for it."
+  (let ((role (plist-get entry :guest-role))
+        (id (plist-get entry :guest-room)))
+    (if (or role id)
+        (and (memq role '(full owner)) (stringp id)
+             (fboundp 'niwa-collaboration--room-for-buffer)
+             (equal id (plist-get (niwa-collaboration--room-for-buffer data-buffer)
+                                  :room-id)))
+      ;; Old guest entries without a room or tier must not become owner input.
+      (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
+                (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                              (niwa-session-session-id session)))))))
+
+(defun niwa-view--next-follow-up (session &optional data-buffer)
+  "Return SESSION's first follow-up admitted to DATA-BUFFER, its root by default."
+  (let ((buffer (or data-buffer (niwa-session-root-buffer session))))
+    (cl-find-if (lambda (entry) (niwa-pending-inputs--room-admitted-p entry session buffer))
+                (niwa-session-pending-follow-ups session))))
 
 
 (defun niwa-view--follow-up-auto-drain-blocked-p
@@ -303,7 +329,7 @@ With IGNORE-FAILURE-LATCH, the failure-recovery latch alone does not hold."
         (when-let* ((goal (niwa-session-goal sess))
                     ((memq (niwa-goal-status goal)
                            '(paused blocked budget-limited)))
-                    (entry (car (niwa-session-pending-follow-ups sess))))
+                    (entry (niwa-view--next-follow-up sess)))
           (equal (niwa-goal-id goal)
                  (plist-get entry :queued-at-goal-id))))))
 
@@ -1112,12 +1138,11 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                       (string-empty-p (niwa-view--input-text)))
              (niwa-session-artifacts-assert-new-mutation-authority
               session)
-             (when (niwa-view--drop-disallowed-guest-skills session)
-               (let* ((entry (niwa-view--next-follow-up session))
-                      (kind (niwa-view--pending-follow-up-kind entry))
-                      (input (niwa-view--pending-input-text entry))
-                      (dropped-file-grants
-                       (plist-get entry :dropped-file-grants)))
+             (niwa-view--drop-disallowed-guest-skills session)
+             (when-let* ((entry (niwa-view--next-follow-up session data-buffer))
+                         (kind (niwa-view--pending-follow-up-kind entry))
+                         (input (niwa-view--pending-input-text entry)))
+               (let ((dropped-file-grants (plist-get entry :dropped-file-grants)))
                  (let* ((active-grants-before
                          (copy-sequence
                           (niwa-session-active-dropped-file-grants
@@ -1126,8 +1151,26 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                         (transcript-tick (buffer-chars-modified-tick data-buffer))
                         (before-send
                          (lambda ()
+                           (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                             (signal 'niwa-pending-input-room-unverified nil))
                            (niwa-view--activate-dropped-file-grants
-                            dropped-file-grants session)))
+                            dropped-file-grants session)
+                           (with-current-buffer data-buffer
+                             (setq niwa-view--pending-guest-attribution
+                                   (when-let* ((name (plist-get entry :guest-name)))
+                                     (append (list :type 'guest-prompt :name name
+                                                   :role (plist-get entry :guest-role)
+                                                   :room (plist-get entry :guest-room))
+                                             (when-let* ((shared (plist-get entry :shared-question)))
+                                               (list :shared shared)))))
+                             (when (and niwa-view--pending-guest-attribution
+                                        (fboundp 'niwa-coordination-cap-turn))
+                               (let ((mode niwa--pending-permission-mode))
+                                 (niwa-coordination-cap-turn data-buffer niwa-view--pending-guest-attribution)
+                                 ;; Reading the coordination record can wait on target I/O.
+                                 (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                                   (setq niwa--pending-permission-mode mode)
+                                   (signal 'niwa-pending-input-room-unverified nil)))))))
                         ;; The entry needs its grant active to expand its own
                         ;; mentions, so an attempt that never reaches the
                         ;; transcript gives that authority back.  Once the
@@ -1151,7 +1194,9 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                               session active-grants-before))
                            (when (buffer-live-p data-buffer)
                              (with-current-buffer data-buffer
-                               (setq niwa-view--pending-guest-attribution nil)))
+                               (setq niwa-view--pending-guest-attribution nil))
+                             (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                               (niwa-pending-inputs-offer-idle-work data-buffer)))
                            (niwa-view--interaction-rebuild)))
                         (after-insert
                          (lambda ()
@@ -1184,21 +1229,6 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                            (when (fboundp 'niwa-collaboration-notify-queue-changed)
                              (niwa-collaboration-notify-queue-changed session))
                            (niwa-view--interaction-rebuild))))
-                   ;; Consumed where the prompt and its hook audits are
-                   ;; inserted; cleared on every blocked or failed path.
-                   (with-current-buffer data-buffer
-                     (setq niwa-view--pending-guest-attribution
-                           (when-let* ((name (plist-get entry :guest-name)))
-                             (append (list :type 'guest-prompt :name name
-                                           :role (plist-get entry :guest-role)
-                                           :room (plist-get entry :guest-room))
-                                     (when-let* ((shared (plist-get entry :shared-question)))
-                                       (list :shared shared)))))
-                     ;; A delegation root caps what a collaborator's turn may do.
-                     (when (and niwa-view--pending-guest-attribution
-                                (fboundp 'niwa-coordination-cap-turn))
-                       (niwa-coordination-cap-turn
-                        data-buffer niwa-view--pending-guest-attribution)))
                    ;; Delivery is asynchronous and the entry stays queued
                    ;; until the transcript commit; the flag keeps a guest
                    ;; retraction from deleting attachment files an
@@ -1215,9 +1245,12 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                        (let ((inhibit-interaction
                               (or inhibit-interaction
                                   (and (plist-get entry :guest-id) t))))
+                         (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                           (signal 'niwa-pending-input-room-unverified nil))
                          (niwa-view--dispatch-follow-up-entry
                           kind entry input data-buffer
                           before-send after-insert release))
+                     (niwa-pending-input-room-unverified (funcall release))
                      (inhibited-interaction
                       (funcall release)
                       (niwa-view--refuse-guest-follow-up entry session err))
@@ -1317,7 +1350,7 @@ Only an idle data buffer with a live root view qualifies."
               ((not (buffer-local-value 'niwa--current-request
                                         data-buffer))))
     (cond
-     ((niwa-session-pending-follow-ups session) 'follow-up)
+     ((niwa-view--next-follow-up session data-buffer) 'follow-up)
      ((niwa-agent-control-wake-pending-p session) 'event)
      ((when-let* ((goal (niwa-session-goal session)))
         (eq (niwa-goal-status goal) 'active))
@@ -1376,10 +1409,13 @@ The reports themselves reach the model as mailbox records, never as this
 prompt, so their text cannot pose as the user.")
 
 (defun niwa-pending-inputs--interaction-pending-p (session view-buffer)
-  "Return non-nil while SESSION or VIEW-BUFFER awaits a user decision."
+  "Return non-nil while SESSION or VIEW-BUFFER awaits a user decision.
+Only held follow-ups reach this gate; their display is not a decision."
   (or (niwa-session-permission-queue session)
       (niwa-session-pending-plan-approval session)
-      (niwa-view-interaction-pending-p view-buffer)))
+      (if (niwa-session-pending-follow-ups session)
+          (niwa-view-interaction-blocking-p view-buffer)
+        (niwa-view-interaction-pending-p view-buffer))))
 
 (defvar-local niwa-pending-inputs--wake-refusal nil
   "Reason the data buffer's last background wake was refused, or nil.
@@ -1392,7 +1428,7 @@ VIEW-BUFFER is the live root view.  Gates are checked in admission order."
    ((or (niwa-turn-busy-p data-buffer)
         (buffer-local-value 'niwa-compact-run-in-flight data-buffer))
     'busy)
-   ((niwa-session-pending-follow-ups session) 'drain-blocked-queued)
+   ((niwa-view--next-follow-up session data-buffer) 'drain-blocked-queued)
    ((with-current-buffer view-buffer
       (or niwa-view--prompt-hook-pending
           niwa-view--pending-skill-submission))
@@ -1582,7 +1618,12 @@ failing wake cannot loop."
           (push (list :id (plist-get entry :id)
                       :category category
                       :position (cl-incf position)
-                      :state (or (plist-get entry :state) 'pending)
+                      :state (or (plist-get entry :state)
+                                 (and (eq category 'follow-up)
+                                      (not (niwa-pending-inputs--room-admitted-p
+                                            entry session (niwa-session-root-buffer session)))
+                                      'unverified-room)
+                                 'pending)
                       :entry entry)
                 rows))))
     (nreverse rows)))
@@ -1599,6 +1640,7 @@ failing wake cannot loop."
       (number-to-string (plist-get item :position))
       (pcase (plist-get item :state)
         ('failed-turn "Needs review")
+        ('unverified-room "Held: room grant")
         (state (capitalize (symbol-name state))))
       (concat
        (when-let* ((guest (plist-get entry :guest-name)))
@@ -2000,6 +2042,9 @@ failing wake cannot loop."
     ;; delivery has neither.
     (when (or (plist-get entry :guest-invoke) (plist-get entry :guest-skills))
       (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope) "Guest invocations cannot be converted to steering"))
+    (when (or (plist-get entry :guest-room) (plist-get entry :guest-role)
+              (not (niwa-pending-inputs--room-admitted-p entry session (niwa-session-root-buffer session))))
+      (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope) "Room input must be delivered as a follow-up"))
     (when niwa-pending-inputs--converting-id
       (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope) "Pending-input conversion is still running"))
     (unless (niwa-view--steerable-root-request-p request)

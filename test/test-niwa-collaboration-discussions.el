@@ -166,7 +166,7 @@ artifacts schema, notes and gone, and SENT collects outgoing frames."
             (session (niwa-session-create "main" workspace))
             (schema (niwa-test--discussion-store
                      workspace "schema" "schema.html" "<p>schema</p>"))
-            (room (list :session session :data-buffer data-buf :transport 'transport
+            (room (list :room-id "discussion" :session session :data-buffer data-buf :transport 'transport
                         :guests (make-hash-table :test #'eql)
                         :records (list (list :id "tool-1" :kind "tool" :name "ApplyPatch"
                                              :artifact "schema/schema.html"
@@ -696,7 +696,7 @@ answers in DATA-BUF."
             (workspace (niwa-workspace--create :type 'file :id "shared-discussions"
                                                   :root directory))
             (session (niwa-session-create "main" workspace))
-            (room (list :session session :data-buffer data-buf :transport 'transport
+            (room (list :room-id "shared-discussion" :session session :data-buffer data-buf :transport 'transport
                         :guests (make-hash-table :test #'eql)))
             (niwa-collaboration--rooms (niwa-test-room-registry room))
             (niwa-shared-editing--runtimes (make-hash-table :test #'equal))

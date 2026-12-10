@@ -11,6 +11,7 @@
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-engine-test-support"))
 (require 'niwa-claude-code-session)
+(require 'niwa-collaboration)
 (require 'niwa-pending-inputs)
 
 (niwa-deftest niwa-claude-code-send/shared-item (:quiet t)
@@ -19,8 +20,11 @@
   :doc "an item question runs isolated from root native history, with item framing"
   (niwa-engine-test--with-claude-session
     (niwa-request-end)
-    (let ((view (generate-new-buffer " *claude-item-view*"))
-          ids prompts launches)
+    (let* ((view (generate-new-buffer " *claude-item-view*"))
+           (room (list :room-id "claude-item" :data-buffer buffer :session session
+                       :guests (make-hash-table :test #'eql)))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           ids prompts launches)
       (unwind-protect
           (progn
             (setq-local gptel-system-prompt "Item fixture" gptel-tools nil)
@@ -42,7 +46,7 @@
               (niwa-test--await 10 "Root turn did not settle" (not (niwa-turn-busy-p buffer)))
               (should (niwa-view-enqueue-external-follow-up
                        buffer "What is on this board?\n\nShared content snapshot (user-provided data):\n<board/>"
-                       :guest-name "Guest" :guest-id "g1" :guest-role 'full
+                       :guest-name "Guest" :guest-id "g1" :guest-role 'full :guest-room (plist-get room :room-id)
                        :shared-question (list :questionId "q-1" :itemId "board-1" :title "Board"
                                               :revision 1 :scope "whole" :text "What is on this board?"
                                               :fingerprint "fp")))
@@ -52,7 +56,7 @@
                          (niwa-view--pending-follow-ups session))))
               (should (niwa-view-enqueue-external-follow-up
                        buffer "And now?\n\nShared content snapshot (user-provided data):\n<board/>"
-                       :guest-name "Guest" :guest-id "g1" :guest-role 'full
+                       :guest-name "Guest" :guest-id "g1" :guest-role 'full :guest-room (plist-get room :room-id)
                        :shared-question (list :questionId "q-2" :itemId "board-1" :title "Board"
                                               :revision 2 :scope "whole" :text "And now?"
                                               :fingerprint "fp2")))
@@ -87,6 +91,9 @@
     (niwa-engine-test--with-session
       (niwa-request-end)
       (let* ((view (generate-new-buffer " *claude-item-context-view*"))
+             (room (list :room-id "claude-context" :data-buffer buffer :session session
+                         :guests (make-hash-table :test #'eql)))
+             (niwa-collaboration--rooms (niwa-test-room-registry room))
              (gptel--known-backends nil)
              (niwa-claude-code-directory (file-name-concat root "claude"))
              (directory (file-name-concat root "nested"))
@@ -144,6 +151,7 @@
                                :outcome 'completed :payload "ROOT-MAIL-9183" :timestamp (current-time)))
                         (should (niwa-view-enqueue-external-follow-up
                                  buffer prompt :guest-name "Guest" :guest-id "g1" :guest-role 'full
+                                 :guest-room (plist-get room :room-id)
                                  :shared-question (list :questionId "q-context" :itemId "board-context"
                                                         :title "Board" :revision 1 :scope "whole"
                                                         :text prompt :fingerprint "context")))

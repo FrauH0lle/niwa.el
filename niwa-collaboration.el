@@ -801,6 +801,16 @@ enqueue and this call makes possible."
                                   :test #'equal)))
     (1+ index)))
 
+(defun niwa-collaboration--guest-queue-entry-p (room guest entry)
+  "Return non-nil if GUEST in ROOM owns the queued ENTRY."
+  (and (plist-get guest :guest-id)
+       (equal (plist-get guest :guest-id) (plist-get entry :guest-id))
+       (or (not (or (plist-get entry :guest-role) (plist-get entry :guest-room)))
+           (and (plist-get guest :writable)
+                (eq (plist-get entry :guest-role) (if (plist-get guest :owner) 'owner 'full))
+                (stringp (plist-get entry :guest-room))
+                (equal (plist-get entry :guest-room) (plist-get room :room-id))))))
+
 (defun niwa-collaboration--guest-queue-state (room guest)
   "Return the queue state GUEST in ROOM should see, or nil.
 
@@ -816,7 +826,7 @@ Only its own: another guest's unsent text never travels to it."
       (when guest-id
         (dolist (entry (niwa-session-pending-follow-ups session))
           (cl-incf position)
-          (when (equal guest-id (plist-get entry :guest-id))
+          (when (niwa-collaboration--guest-queue-entry-p room guest entry)
             (push (list :id (plist-get entry :id)
                         :position position
                         :text (or (plist-get entry :input) "")

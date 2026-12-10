@@ -15,6 +15,15 @@ end the share; the host transport reconnects and guests may rejoin with the
 same bearer link. Starting a later share after teardown generates fresh
 credentials.
 
+A queued browser prompt is checked against its original room and writable
+tier again before delivery, after prompt preparation. Losing the browser or
+relay connection does not withdraw that grant. Ending the share holds unsent
+prompts for the owner in Pending Inputs; a new room does not pick them up or
+echo them back. Room prompts stay follow-ups rather than being converted to
+steering, which has no room check. A fresh prompt on a current link can still
+run. The hold does not cancel a running turn or prevent an independent owner
+report from arriving.
+
 Stopping or replacing a pending dial detaches its callbacks immediately and
 retires its socket once network setup settles. Logical share teardown never
 waits for asynchronous DNS cancellation; authentication reuses the same socket

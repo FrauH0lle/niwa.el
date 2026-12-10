@@ -27,6 +27,12 @@ it runs only when you call a command. No timer or service starts.
   an allowed author starts work; later comments on the bound issue continue the
   same session only when `:follow_up_when` allows them, and a rejected one is
   recorded as no-match so a later replay cannot start work from it.
+- At first delivery, the Inbox checks the original recipient, binding
+  generation, and current admission matchers again. A released or replaced
+  binding, changed matcher, or unreadable or unverifiable admission holds the
+  unread input. Replay does not retarget it; send a new qualifying event if the
+  work is still needed. This does not cancel a running turn, hold unrelated
+  owner reports, or change Outbox reply authority.
 - A `#issuecomment-N` reference on the pinned issue is added as quoted context;
   an unavailable one is noted, and a lookup that may succeed later stops the
   poll with a warning so it is retried.

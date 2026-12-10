@@ -1086,16 +1086,34 @@ Return the segment number it ends in."
 (niwa-deftest niwa-tool-delegate/a-guest-turn-stays-guest-driven-after-disconnect ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (session (buffer-local-value 'niwa--session chat)))
+           (session (buffer-local-value 'niwa--session chat))
+           (guests (make-hash-table :test #'eql))
+           (room (list :room-id "coordination-chat" :session session :data-buffer chat
+                       :guests guests :transport 'transport))
+           (niwa-collaboration--rooms (niwa-test-room-registry room)))
       (cl-flet ((offered ()
                   (with-current-buffer chat
                     (and (funcall (niwa-tools-visibility nil) "Delegate") t))))
         (should (offered))
-        ;; A full guest queues an instruction, then leaves: no room, no roster.
-        (niwa-view-enqueue-external-follow-up
-         chat "Delegate everything to a helper." :guest-name "Guest" :guest-id "gid-1")
+        (let ((legacy (niwa-view-enqueue-external-follow-up
+                       chat "Legacy guest assignment." :guest-name "Guest" :guest-id "gid-1")))
+          (niwa-view--drain-follow-up chat)
+          (should-not payloads)
+          (should (memq legacy (niwa-session-pending-follow-ups session))))
+        (puthash 1 (list :name "Guest" :guest-id "gid-1" :writable t :ready t) guests)
+        (cl-letf (((symbol-function 'niwa-collaboration--transport-send) (lambda (&rest _) t)))
+          (niwa-collaboration--handle-prompt room 1 '(:t "prompt" :text "Delegate everything to a helper."))
+          (niwa-collaboration--on-control chat 'peer-left 1))
+        (should (= 0 (hash-table-count guests)))
+        (should (eq room (niwa-collaboration--room-for-buffer chat)))
         (niwa-test--await 8 "The guest's turn never started" (= 1 (length payloads)))
         ;; The turn the guest wrote is guest-driven whoever is connected now.
+        (should (eq 'collaborator (niwa-coordination-turn-kind session)))
+        (should-not (string-search "Legacy guest assignment." (car payloads)))
+        ;; Stopping the room takes away new launches, not the turn itself.
+        (let ((running (buffer-local-value 'niwa--current-request chat)))
+          (niwa-collaboration-stop-session chat)
+          (should (eq running (buffer-local-value 'niwa--current-request chat))))
         (should-not (offered))
         (should-error (niwa-coordination-test--tool
                        chat '(:action "start" :assignment "x"))

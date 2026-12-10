@@ -970,6 +970,62 @@ connection ceiling.")
       (should-not (niwa-inbox-test--mailbox-record session mail-id))
       (should-not (niwa-agent-control-wake-pending-p session)))))
 
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/revalidates-queued-follow-up (:quiet t)
+  (dolist (change '(rebind rule-removed duplicate-rule follow-up-rule legacy unreadable outbox-only))
+    (ert-info ((format "Admission change: %s" change))
+      (niwa-inbox-test--with-workspace
+        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+          (niwa-workspace-inbox-submit
+           workspace connection '(:event-id "start" :thread-id "thread" :facts (:author "alice")) #'ignore)
+          (niwa-inbox-test--await-receipt workspace connection "start" 'committed)
+          (let* ((id (niwa-workspace-inbox-route workspace connection "thread"))
+                 (session (niwa-workspace-inbox--resolve-session workspace id))
+                 (buffer (niwa-session-root-buffer session))
+                 (start (niwa-inbox-test--mailbox-record session (niwa-workspace-inbox--mail-id connection "start")))
+                 (event '(:event-id "follow" :thread-id "thread" :facts (:author "bob" :body "Queue me.")))
+                 (mail-id (niwa-workspace-inbox--mail-id connection "follow")))
+            (should-not (niwa-tools--mailbox-claim session start))
+            (niwa-agent-control-acknowledge-mail session (list start))
+            (niwa-workspace-inbox-submit workspace connection event #'ignore)
+            (niwa-inbox-test--await-receipt workspace connection "follow" 'committed)
+            (let* ((current (niwa-workspace-inbox-connection-settings workspace connection))
+                   (receipt (niwa-workspace-inbox-find-receipt workspace connection "follow"))
+                   (held (niwa-inbox-test--mailbox-record session mail-id)))
+              (should-not (plist-get receipt :attempted))
+              (pcase change
+                ('rebind
+                 (niwa-workspace-inbox-release workspace connection "thread")
+                 (niwa-workspace-inbox--bind workspace connection "thread" id "alice-rule")
+                 (should (equal id (niwa-workspace-inbox-route workspace connection "thread"))))
+                ('rule-removed (setf (plist-get (plist-get current :inbox) :start_rules) nil))
+                ('duplicate-rule
+                 (push '(:name "alice-rule" :when (:author "bob"))
+                       (plist-get (plist-get current :inbox) :start_rules)))
+                ('follow-up-rule (setf (plist-get (plist-get current :inbox) :follow_up_when) '(:author "alice")))
+                ('legacy (niwa-workspace-inbox--write-receipt workspace (plist-put receipt :admission nil)))
+                ('outbox-only (setf (plist-get (plist-get current :outbox) :reply_permission) 'draft-only)))
+              (niwa-workspace-inbox-write-settings workspace connection current)
+              (niwa-agent-control-enqueue-session-mail
+               session '(:type REPORT :id "owner-report" :recipient "/root"
+                               :sender "/other-root" :payload "Report for the owner.") #'ignore)
+              (niwa-test--await 5 "Report was not queued"
+                (niwa-agent-control-session-mail-record session "owner-report"))
+              (when (eq change 'unreadable)
+                (write-region "(" nil (niwa-workspace-inbox--settings-file workspace) nil 'silent))
+              (let ((messages (niwa-tools--mailbox-new-messages session buffer)))
+                (should (equal (if (eq change 'outbox-only) (list mail-id "owner-report") '("owner-report"))
+                               (mapcar (lambda (message) (plist-get message :id)) messages))))
+              (should (eq (eq change 'outbox-only)
+                          (plist-get (niwa-workspace-inbox-find-receipt workspace connection "follow") :attempted)))
+              (unless (eq change 'outbox-only)
+                (should (eq held (niwa-inbox-test--mailbox-record session mail-id)))
+                (should-not (plist-get held :wake)))
+              (unless (eq change 'unreadable)
+                (let (acked)
+                  (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (setq acked ok)))
+                  (should acked)
+                  (should (= 1 (length (plist-get (niwa-workspace-inbox--read workspace) :routing)))))))))))))
+
 (niwa-deftest niwa-workspace-inbox-submit/retry-after-attempted-unsettled-does-not-wake
   (:quiet t :doc "Mirrors a real two-ACK trace: the first commit's own reoffer already
 marked wake and scheduled a turn; that turn's claim gate durably marked the
@@ -1508,7 +1564,7 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
   (let* ((session (niwa-workspace-inbox--resolve-session
                    workspace (niwa-workspace-inbox-route workspace connection "th-hook")))
          (buffer (niwa-session-root-buffer session))
-         (request (niwa-request-begin session))
+         (request (with-current-buffer buffer (niwa-request-begin session)))
          (records (niwa-tools--mailbox-new-messages session buffer t)))
     (should (equal event-ids (mapcar (lambda (record) (plist-get (plist-get record :meta) :event-id))
                                     records)))
@@ -1569,6 +1625,37 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                               workspace connection "ev-hook-fail")
                              :attempted))
       (should (equal (list record) (niwa-agent-control-context-mailbox session))))))
+
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/mid-turn-hook-holds-released-mail (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (pcase-let ((`(,session ,request ,first ,queued)
+                 (niwa-inbox-test--hook-request workspace connection '(300 3900) "first" "later")))
+      (should (eq request (buffer-local-value 'niwa--current-request
+                                                  (niwa-session-root-buffer session))))
+      (should (niwa-claude-code-context-prepare request))
+      (should (equal (list first)
+                     (plist-get (plist-get (niwa-engine-info request) :niwa-claude-context-pending) :messages)))
+      (niwa-agent-control-acknowledge-mail session (list first))
+      (setf (niwa-engine-info request)
+            (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
+      (niwa-workspace-inbox-release workspace connection "th-hook")
+      (let (ack)
+        (niwa-agent-control-enqueue-session-mail
+         session '(:type REPORT :id "owner-report" :sender "/other-root"
+                         :recipient "/root" :payload "Report for the owner.")
+         (lambda (ok error) (setq ack (list ok error))))
+        (niwa-test--await 5 "Report publication was not acknowledged"
+          ack)
+        (should (equal ack '(t nil))))
+      (niwa-test--await 5 "Committed owner report was not marked to wake"
+        (plist-get (niwa-agent-control-session-mail-record session "owner-report") :wake))
+      (should (niwa-claude-code-context-prepare request))
+      (let ((batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+        (should (equal '("owner-report")
+                       (mapcar (lambda (record) (plist-get record :id)) (plist-get batch :messages)))))
+      (should (memq queued (niwa-agent-control-context-mailbox session)))
+      (should-not (plist-get queued :wake))
+      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection "later") :attempted)))))
 
 (defun niwa-inbox-test--lose-wake (workspace connection event-id)
   "Submit EVENT-ID on CONNECTION in WORKSPACE; return its recipient session.

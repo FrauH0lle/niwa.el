@@ -1898,15 +1898,15 @@ ran survives the send."
                 hook-context))))
     (condition-case err
         (progn
-          (when before-send
-            (funcall before-send))
           (when failure-preparation
             (with-current-buffer data-buffer
               (niwa-implementation-policy-assert-preparation failure-preparation)))
           (cond
            (dispatch
+            (when before-send (funcall before-send))
             (funcall dispatch submission))
            (fork-outcome
+            (when before-send (funcall before-send))
             (let* ((skill (plist-get fork-outcome :skill))
                    (name (niwa-skill-name skill)))
               (niwa-view--start-fork-skill-turn
@@ -1937,6 +1937,7 @@ ran survives the send."
             (niwa-view--forward-input
              (concat transcript-input render-data)
              :display-text input
+             :before-send before-send
              :prompt-checked t
              :submission submission
              :after-insert after-insert
@@ -2546,8 +2547,8 @@ input."
   "Render INPUT in the history region, forward to the data buffer, and send.
 Helper for `niwa-view-send'.  When DISPLAY-TEXT is non-nil, show
 that in the view instead of INPUT (e.g., compact skill invocation).
-Optional BEFORE-SEND is called after prompt hooks allow the send but
-before any user-visible prompt or data-buffer prompt is inserted.  When
+Optional BEFORE-SEND is called after prompt hooks and readiness checks
+allow the send but before either prompt is inserted.  When
 PROMPT-CHECKED is non-nil, skip `UserPromptSubmit' because the caller
 already ran it.  ON-BLOCK is called when a prompt hook blocks.
 SUBMISSION carries hook context, audits, and commit ownership when
@@ -2571,11 +2572,10 @@ after the forwarded prompt, where the LLM's response will begin."
            (signal 'niwa-stale-implementation-preparation nil))
          (when (niwa-turn-busy-p niwa--data-buffer)
            (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer) "The session became busy before dispatch"))
-         (when before-send
-           (funcall before-send))
          (niwa-view--forward-input-now
           stored-input
           :display-text view-text
+          :before-send before-send
           :submission accepted
           :after-insert after-insert
           :model-input request-input
@@ -2599,12 +2599,13 @@ after the forwarded prompt, where the LLM's response will begin."
        on-block))))
 
 (cl-defun niwa-view--forward-input-now
-    (input &key display-text submission after-insert model-input
+    (input &key display-text submission before-send after-insert model-input
            submitted-draft)
   "Forward INPUT to gptel immediately, after prompt hooks have run.
 DISPLAY-TEXT is shown in the view instead of INPUT when non-nil.  SUBMISSION
 supplies hook context, audits, and commit ownership.  MODEL-INPUT, when non-nil,
-replaces INPUT only in the temporary request prompt.  SUBMITTED-DRAFT is the
+replaces INPUT only in the temporary request prompt.  BEFORE-SEND runs after
+readiness checks and before prompt insertion.  SUBMITTED-DRAFT is the
 composer text this submission captured; a draft the user changed while
 asynchronous preparation ran is left alone instead of cleared."
   (niwa-view--ensure-interactive-chat-view)
@@ -2645,6 +2646,7 @@ asynchronous preparation ran is left alone instead of cleared."
                 "Wait for native history preparation before starting a turn"))
              (when (niwa-turn-busy-p niwa--data-buffer)
                (niwa-diagnostic-user-error (niwa-diagnostic-scope data-buffer) "The session became busy before dispatch"))))
+          (_before-send (when before-send (funcall before-send)))
           (dropped-file-grants
            (niwa-view--pop-dropped-file-grants-for-input input session)))
      (let (data-turn-start

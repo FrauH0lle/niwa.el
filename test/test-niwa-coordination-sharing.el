@@ -20,6 +20,8 @@
 (require 'niwa-chat)
 (require 'niwa-permissions)
 (require 'niwa-permission-mode)
+(require 'niwa-pending-inputs)
+(require 'niwa-readiness)
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -222,6 +224,87 @@ TOKEN is the room's write token; return the guest it admits."
       (should-not (niwa-coordination-turn-capped-p session))
       (should-not (niwa-coordination-delegate-denial session)))))
 
+(niwa-deftest niwa-coordination-sharing/queued-worker-input-uses-the-original-room (:quiet t)
+  (dolist (disconnect '(nil t))
+    (niwa-coordination-sharing-test--with-room
+      (let* ((request (niwa-coordination-test--delegate
+                       (buffer-local-value 'niwa--session chat) "Start existing work."))
+             (worker (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+             (session (buffer-local-value 'niwa--session worker))
+             (worker-room (niwa-coordination-sharing-test--share worker "worker-A")))
+        (unwind-protect
+            (progn
+              (niwa-test--await 5 "Worker's first request did not start" (= 1 (length payloads)))
+              (let ((running (buffer-local-value 'niwa--current-request worker)))
+                (niwa-collaboration--handle-prompt
+                 worker-room 2 '(:t "prompt" :text "Queued worker follow-up."))
+                (let* ((entry (car (niwa-session-pending-follow-ups session)))
+                       (writer (gethash 2 (plist-get worker-room :guests))))
+                  (save-window-excursion
+                    (let ((cockpit (with-current-buffer (buffer-local-value 'niwa--view-buffer worker)
+                                     (niwa-pending-inputs-open))))
+                      (unwind-protect
+                          (with-current-buffer cockpit
+                            (niwa-cockpit-goto-id (plist-get entry :id))
+                            (let ((err (should-error (niwa-pending-inputs-make-steering) :type 'user-error)))
+                              (should (string-search "Room input must be delivered" (error-message-string err)))))
+                        (kill-buffer cockpit))))
+                  (should (plist-get (niwa-collaboration--guest-queue-state worker-room writer) :own))
+                  (should-not (plist-get (niwa-collaboration--guest-queue-state
+                                          worker-room (plist-put (copy-sequence writer) :writable nil))
+                                         :own))
+                  (if disconnect
+                      (niwa-collaboration--on-state worker 'down)
+                    (should (niwa-collaboration-stop-session worker))
+                    (let ((replacement (niwa-coordination-sharing-test--share worker "worker-B")))
+                      (should-not (plist-get (niwa-collaboration--guest-queue-state replacement writer) :own))
+                      (niwa-collaboration--handle-retract replacement 2 (list :id (plist-get entry :id)))
+                      (should (memq entry (niwa-session-pending-follow-ups session))))))
+                (should (eq running (buffer-local-value 'niwa--current-request worker)))
+                (when (not disconnect)
+                  (niwa-agent-control-enqueue-session-mail
+                   session '(:type REPORT :id "owner-report" :sender "/other-root"
+                                   :recipient "/root" :payload "Independent owner report.") #'ignore)
+                  (niwa-test--await 5 "Report did not become available"
+                    (niwa-agent-control-wake-pending-p session)))
+                (let* ((fsm (niwa-request-fsm running))
+                       (info (gptel-fsm-info fsm)))
+                  (funcall (plist-get info :callback) "First turn done." info)
+                  (dotimes (_ 4)
+                    (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
+                      (gptel--fsm-transition fsm))))
+                (niwa-test--await 5 "The first worker request did not settle"
+                  (not (eq running (buffer-local-value 'niwa--current-request worker)))))
+              (niwa-test--await 5
+                  (if disconnect "The disconnected guest's follow-up was not delivered"
+                    "The owner report did not wake the worker with a held follow-up")
+                (= 2 (length payloads)))
+              (if disconnect
+                  (progn
+                    (should (string-search "Queued worker follow-up." (car payloads)))
+                    (should-not (niwa-session-pending-follow-ups session)))
+                (should (string-search "Independent owner report." (car payloads)))
+                (should-not (string-search "Queued worker follow-up." (car payloads)))
+                (should (= 1 (length (niwa-session-pending-follow-ups session))))))
+          (remhash worker niwa-collaboration--rooms))))))
+
+(niwa-deftest niwa-coordination-sharing/rechecks-the-room-after-follow-up-readiness (:quiet t)
+  (niwa-coordination-sharing-test--with-room
+    (let ((session (buffer-local-value 'niwa--session chat))
+          reached)
+      (cl-letf (((symbol-function 'niwa-readiness-assert)
+                 (lambda (&rest _)
+                   (niwa-collaboration-stop-session chat)
+                   (setq reached t))))
+        (niwa-collaboration--handle-prompt room 2 '(:t "prompt" :text "Do not forward this."))
+        (niwa-test--await 5 "Queued input never finished its admission attempt"
+          (and reached
+               (not (plist-get (car (niwa-session-pending-follow-ups session)) :delivering))))
+        (should-not payloads)
+        (should (= 1 (length (niwa-session-pending-follow-ups session))))
+        (with-current-buffer chat
+          (should-not (string-search "Do not forward this." (buffer-string))))))))
+
 (niwa-deftest niwa-coordination-sharing/a-collaborators-report-wakes-the-chat-capped ()
   (niwa-coordination-sharing-test--with-room
     (let ((session (buffer-local-value 'niwa--session chat)))
@@ -382,6 +465,10 @@ TOKEN is the room's write token; return the guest it admits."
     (niwa-test--await 8 "The earlier turn never settled"
       (and (cl-some (lambda (p) (string-match-p "Earlier question" p)) payloads)
            (not (buffer-local-value 'niwa--current-request chat))))
+    (niwa-test--await 8 "The earlier answer was never published"
+      (cl-some (lambda (record)
+                 (equal (plist-get record :text) "Earlier answer."))
+               (plist-get room :records)))
     (setq room (plist-put room :write-token (make-string 16 ?w)))
     (let ((guest (niwa-collaboration--admit-hello
                   room 8 (list :t "hello" :proto niwa-collaboration--protocol-version
