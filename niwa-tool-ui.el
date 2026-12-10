@@ -16,6 +16,7 @@
 
 (require 'json)
 (require 'niwa-agent-control)
+(require 'niwa-structs)
 (require 'niwa-turn)
 
 ;; `niwa-agents'
@@ -33,6 +34,25 @@
 (declare-function niwa-pipeline-active-tool-use-id
                   "niwa-pipeline" ())
 (autoload 'niwa-pipeline-active-tool-use-id "niwa-pipeline")
+
+;; `niwa-session-artifacts'
+(declare-function niwa-session-artifacts-save "niwa-session-artifacts"
+                  (session buffer &optional settled force token acknowledge))
+(autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
+
+;; `niwa-session-catalog'
+(declare-function niwa-session-persistence-list-sessions "niwa-session-catalog"
+                  (workspace &optional cached observe-sidecar))
+(autoload 'niwa-session-persistence-list-sessions "niwa-session-catalog")
+
+;; `niwa-session-persistence'
+(declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
+                  (workspace session-id &optional background))
+(declare-function niwa-session-persistence-workspace-matches-p "niwa-session-persistence"
+                  (workspace saved))
+(autoload 'niwa-session-persistence-resume-id "niwa-session-persistence")
+(autoload 'niwa-session-persistence-workspace-matches-p "niwa-session-persistence")
+(defvar niwa-session--read-only-mode)
 
 ;; `niwa-tool-ask'
 (declare-function niwa-tool-ask-register "niwa-tool-ask" ())
@@ -117,13 +137,51 @@
       (when niwa--current-request
         (niwa-request-push-canceller niwa--current-request cancel)))))
 
+(defun niwa-tool-ui--workspace-roots (workspace)
+  "Return live root sessions in WORKSPACE, including unsaved roots."
+  (cl-loop for buffer in (buffer-list)
+           for session = (buffer-local-value 'niwa--session buffer)
+           when (and (niwa-session-p session)
+                     (eq buffer (niwa-session-root-buffer session))
+                     (not (niwa-session-audit-session session))
+                     (eq workspace (niwa-session-workspace session)))
+           collect session))
+
+(defun niwa-tool-ui--workspace-roster (workspace)
+  "Return only address, title and state for WORKSPACE's live and saved roots."
+  (let ((roots (make-hash-table :test #'equal)) rows)
+    (cl-labels ((add (id title state)
+                  (unless (gethash id roots)
+                    (puthash id t roots)
+                    (push (list :address (concat "session:" id)
+                                :title title :state state)
+                          rows))))
+      (dolist (session (niwa-tool-ui--workspace-roots workspace))
+        (add (niwa-session-session-id session) (niwa-session-name session)
+             (if (eq (niwa-session-agent-root-activity session) 'idle) "idle" "busy")))
+      (dolist (entry (niwa-session-persistence-list-sessions workspace))
+        (let* ((summary (plist-get entry :summary))
+               (id (plist-get summary :session-id)))
+          (when (and (equal id (file-name-nondirectory
+                                (directory-file-name (plist-get entry :save-path))))
+                     (niwa-session-persistence-workspace-matches-p
+                      workspace (plist-get summary :workspace)))
+            (add id (plist-get summary :session-name) "closed")))))
+    (sort rows :key (lambda (row) (plist-get row :address)) :lessp #'string-lessp)))
+
 (defun niwa-tool-ui--list-agents (args)
-  "Return the retained agent roster described by ARGS."
-  (list :result
-        (json-serialize
-         (vconcat
-          (niwa-agent-control-list-agents
-           niwa--session (niwa-tool-ui--optional-string args :path_prefix))))))
+  "Return the session tree or workspace roster described by ARGS."
+  (let ((scope (niwa-tool-ui--optional-string args :scope))
+        (prefix (niwa-tool-ui--optional-string args :path_prefix)))
+    (list :result
+          (json-serialize
+           (vconcat
+            (pcase scope
+              ('nil (niwa-agent-control-list-agents niwa--session prefix))
+              ("workspace"
+               (when prefix (user-error "ListAgents path_prefix only filters the session tree"))
+               (niwa-tool-ui--workspace-roster (niwa-session-workspace niwa--session)))
+              (_ (user-error "ListAgents scope must be workspace or omitted"))))))))
 
 (defun niwa-tool-ui--interrupt-agent (args)
   "Interrupt the retained agent turn described by ARGS."
@@ -148,28 +206,64 @@
      (plist-get args :query) owner niwa-tools--current-engine
      (niwa-tools--dispatch-restriction owner niwa-tools--current-engine))))
 
+(defun niwa-tool-ui--send-session-mail (session address message directory)
+  "Commit MESSAGE from SESSION to ADDRESS; DIRECTORY must be nil."
+  (unless (string-match "\\`session:\\([[:alnum:]_-]+\\)\\'" address)
+    (user-error "Invalid session address; use ListAgents with scope workspace"))
+  (let* ((id (match-string 1 address))
+         (workspace (niwa-session-workspace session))
+         (sender (or (niwa-session-audit-session session) session)))
+    (unless (and (stringp message) (not (string-empty-p message)))
+      (user-error "SendMessage message must be non-empty plain text"))
+    (when directory
+      (user-error "SendMessage working_directory needs a retained agent target"))
+    (when (equal id (niwa-session-session-id sender))
+      (user-error "Use a retained path to message your own session tree"))
+    (let* ((recipient
+            (or (cl-find id (niwa-tool-ui--workspace-roots workspace)
+                         :key #'niwa-session-session-id :test #'equal)
+                (when-let* ((buffer (niwa-session-persistence-resume-id workspace id t)))
+                  (buffer-local-value 'niwa--session buffer))))
+           (root (and recipient (niwa-session-root-buffer recipient))))
+      (unless (and (buffer-live-p root)
+                   (equal id (niwa-session-session-id recipient))
+                   (eq workspace (niwa-session-workspace recipient)))
+        (user-error "Session is not addressable in this workspace"))
+      (when (buffer-local-value 'niwa-session--read-only-mode root)
+        (user-error "Session is not writable here; retry when its lease is available"))
+      ;; The mailbox commit needs a durable root even before its first turn.
+      (unless (or (niwa-session-save-path recipient)
+                  (niwa-session-artifacts-save recipient root nil t))
+        (user-error "Recipient session could not be saved"))
+      (niwa-agent-control-enqueue-session-mail
+       recipient (list :type 'MAIL :sender (concat "session:" (niwa-session-session-id sender))
+                       :recipient "/root" :payload message :timestamp (current-time)) nil)
+      (list :result (format "Queued for %s." address)))))
+
 (defun niwa-tool-ui--send-message (args)
   "Deliver the SendMessage described by ARGS."
-  (let* ((outcome
-          (niwa-agent-control-send-message
-           niwa--session
-           (niwa-tool-ui--optional-string args :target)
-           (plist-get args :message)
-           :parent-tool-use-id
-           (niwa-pipeline-active-tool-use-id)
-           :working-directory (niwa-tool-ui--optional-string args :working_directory)))
-         (path (plist-get outcome :path))
-         (delivery (plist-get outcome :delivery)))
-    (list :result (format (pcase-exhaustive delivery
-                            ('started "Delivered to %s; its turn started.")
-                            ('queued "Queued for %s.")
-                            ('waiting "Queued for %s; it starts when a slot frees."))
-                          path)
-          :render-data
-          (list :kind 'collaboration-event
-                :event 'interacted
-                :path path
-                :delivery delivery))))
+  (let ((target (niwa-tool-ui--optional-string args :target))
+        (message (plist-get args :message))
+        (directory (niwa-tool-ui--optional-string args :working_directory)))
+    (if (and target (string-prefix-p "session:" target))
+        (niwa-tool-ui--send-session-mail niwa--session target message directory)
+      (let* ((outcome
+              (niwa-agent-control-send-message
+               niwa--session target message
+               :parent-tool-use-id (niwa-pipeline-active-tool-use-id)
+               :working-directory directory))
+             (path (plist-get outcome :path))
+             (delivery (plist-get outcome :delivery)))
+        (list :result (format (pcase-exhaustive delivery
+                                ('started "Delivered to %s; its turn started.")
+                                ('queued "Queued for %s.")
+                                ('waiting "Queued for %s; it starts when a slot frees."))
+                              path)
+              :render-data
+              (list :kind 'collaboration-event
+                    :event 'interacted
+                    :path path
+                    :delivery delivery))))))
 
 (defun niwa-tool-ui--wait-summary (reason)
   "Return the model-visible WaitAgent summary for REASON."
@@ -280,39 +374,40 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
             :initially-collapsed-p t))))
 
 (defun niwa-tool-ui--render-list-agents
-    (name _args result _render-data)
-  "Render the ListAgents RESULT as a compact table."
+    (name args result _render-data)
+  "Render the ListAgents RESULT for ARGS as a compact table."
   (when (stringp result)
     (condition-case nil
-        (let* ((agents (json-parse-string
+        (let* ((workspace (equal (plist-get args :scope) "workspace"))
+               (headings (if workspace '("Address" "Title" "State")
+                           '("Path" "Role" "Activity")))
+               (keys (if workspace '(:address :title :state) '(:path :role :activity)))
+               (agents (json-parse-string
                         result :array-type 'list :object-type 'plist))
                (rows
                 (mapcar
                  (lambda (agent)
-                   (let ((path (plist-get agent :path))
-                         (role (plist-get agent :role))
-                         (activity (plist-get agent :activity)))
-                     (unless (and (stringp path)
-                                  (stringp role)
-                                  (stringp activity))
+                   (let ((row (mapcar (lambda (key) (plist-get agent key)) keys)))
+                     (unless (cl-every #'stringp row)
                        (error "Invalid agent roster"))
-                     (list path role activity)))
+                     row))
                  agents))
-               (path-width
-                (apply #'max (length "Path")
+               (first-width
+                (apply #'max (length (car headings))
                        (mapcar (lambda (row) (length (car row))) rows)))
-               (role-width
-                (apply #'max (length "Role")
+               (second-width
+                (apply #'max (length (cadr headings))
                        (mapcar (lambda (row) (length (cadr row))) rows)))
                (row-format
-                (format "%%-%ds  %%-%ds  %%s" path-width role-width)))
-          (list :header (format "%s: session (%d %s)"
-                                (or name "ListAgents") (length rows)
-                                (if (= (length rows) 1) "agent" "agents"))
+                (format "%%-%ds  %%-%ds  %%s" first-width second-width)))
+          (list :header (format "%s: %s (%d %s%s)"
+                                (or name "ListAgents") (if workspace "workspace" "session")
+                                (length rows) (if workspace "root" "agent")
+                                (if (= (length rows) 1) "" "s"))
                 :body
                 (mapconcat
                  (lambda (row) (apply #'format row-format row))
-                 (cons '("Path" "Role" "Activity") rows)
+                 (cons headings rows)
                  "\n")
                 :body-mode nil
                 :initially-collapsed-p t))
@@ -388,11 +483,13 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :renderer #'niwa-tool-ui--render-agent)
   (niwa-define-tool
     :name "ListAgents"
-    :description "List retained agent paths, roles, and activity."
+    :description "List retained agents, or root sessions in this workspace."
     :prompt-file "prompts/tools/listagents.md"
     :handler #'niwa-tool-ui--list-agents
     :args ((path_prefix string :optional
-                        "Canonical subtree path prefix. Omit to list all."))
+                        "Canonical subtree path prefix for the default tree scope.")
+           (scope string :optional
+                  "Use workspace for root session addresses, titles, and states. Omit for the current agent tree."))
     :groups (agents)
     :read-only-p t
     :renderer '((success . niwa-tool-ui--render-list-agents)))
@@ -419,11 +516,11 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :renderer '((success . niwa-tool-ui--render-tool-search)))
   (niwa-define-tool
     :name "SendMessage"
-    :description "Send a message to a retained agent, starting its turn if idle."
+    :description "Send a message to a retained agent, starting its turn if idle, or to another root session in this workspace."
     :prompt-file "prompts/tools/sendmessage.md"
     :handler #'niwa-tool-ui--send-message
     :args ((target string :optional
-                   "Omit to message your immediate parent. Root must supply a target. Explicit canonical or relative descendant paths can address any retained agent.")
+                   "A retained agent path or a session address from ListAgents(scope=workspace). Omit to message your immediate parent; root must supply a target.")
            (message string :required
                     "Message body to deliver.")
            (working_directory string :optional

@@ -19,6 +19,7 @@
 (require 'niwa-session-durability)
 (require 'niwa-telemetry)
 (require 'niwa-utilities)
+(require 'niwa-workspace-identity)
 
 (eval-when-compile
   (require 'cl-lib)
@@ -1357,8 +1358,26 @@ sidecar commit marker.  REPAIR-CHECKPOINT was frozen with the root repair."
      session 'rerender))
   buf)
 
-(defun niwa-session-persistence-resume-id (workspace session-id)
-  "Resume WORKSPACE session SESSION-ID, or return nil when unavailable."
+(defun niwa-session-persistence-workspace-matches-p (workspace saved)
+  "Return non-nil if SAVED workspace metadata belongs to WORKSPACE.
+A shared sessions directory is not a workspace boundary.  Check both the
+project-owned identity and the native root, so a copy is not an alias."
+  (let* ((root (niwa-workspace-root workspace))
+         (target (niwa-execution-target-create root))
+         (type (niwa-workspace-type workspace)))
+    (and (eq type (plist-get saved :type))
+         ;; A file workspace's persisted name identifies the file within ROOT.
+         (or (eq type 'project)
+             (equal (niwa-workspace-name workspace) (plist-get saved :name)))
+         (equal (niwa-execution-target-native-root target)
+                (plist-get saved :target-native-root))
+         (when-let* ((id (niwa-workspace-identity-read root)))
+           (equal id (plist-get saved :workspace-id))))))
+
+(defun niwa-session-persistence-resume-id (workspace session-id &optional background)
+  "Resume WORKSPACE session SESSION-ID, or return nil when unavailable.
+With BACKGROUND, require exact workspace membership and a writable restore
+without asking the user to rebind the session or choose a directory."
   (unless (and (stringp session-id)
                (not (string-empty-p session-id))
                (equal session-id (file-name-nondirectory session-id))
@@ -1370,7 +1389,8 @@ sidecar commit marker.  REPAIR-CHECKPOINT was frozen with the root repair."
            (niwa-session-artifacts-sessions-dir workspace)
            session-id))))
     (when (file-directory-p session-dir)
-      (niwa-session-persistence-restore session-dir nil nil workspace))))
+      (niwa-session-persistence-restore session-dir nil nil workspace
+                                        (and background session-id)))))
 
 (defun niwa-session-persistence-published-unread-mail-ids (workspace session-id)
   "Return the committed unread root mail IDs published for SESSION-ID.
@@ -1422,7 +1442,7 @@ It has a PID lock or a plain sidecar, but no lease.  Only failure paths ask."
             (niwa-session-artifacts-sidecar-path session-dir)))))
 
 (defun niwa-session-persistence-restore
-    (session-dir &optional lifecycle-source session-override workspace)
+    (session-dir &optional lifecycle-source session-override workspace background-id)
   "Restore the chat buffer for the session at SESSION-DIR.
 
 Loads the exact current-version sidecar, opens the live segment file in a
@@ -1438,6 +1458,8 @@ alive (matched by session-id), switches to it instead of re-loading.
 LIFECYCLE-SOURCE defaults to \"resume\".  SESSION-OVERRIDE, when non-nil,
 is the already-projected in-memory session used by a newly published fork.
 WORKSPACE is the currently opened workspace authority.
+BACKGROUND-ID is the exact session id for a workspace-scoped background
+restore; it cannot rebind the saved workspace or open a read-only inspection.
 
 Tasks are deserialized from the sidecar.  Touched-files and
 mentions-shown reset to empty hash tables on load."
@@ -1463,6 +1485,12 @@ mentions-shown reset to empty hash tables on load."
          (sidecar
           (niwa-session-persistence-load-sidecar
            sidecar-path (niwa-diagnostic-scope (or session-override workspace))))
+         (_background-check
+          (when background-id
+            (unless (and (equal background-id (plist-get sidecar :session-id))
+                         (niwa-session-persistence-workspace-matches-p
+                          workspace (plist-get sidecar :workspace)))
+              (user-error "Session is not addressable in this workspace"))))
          (had-sidecar-p    (not (null sidecar)))
          (opened-workspace
           (or workspace
@@ -1499,11 +1527,20 @@ mentions-shown reset to empty hash tables on load."
            ;; named `main' in one workspace don't collide.
            (live         (niwa-session-persistence-find-live-buffer
                           session-id buf-name))
+           (_live-owner
+            (when (and background-id live)
+              (let ((owner (buffer-local-value 'niwa--session live)))
+                (unless (and owner
+                             (equal background-id (niwa-session-session-id owner))
+                             (eq workspace (niwa-session-workspace owner)))
+                  (user-error "Session is not addressable in this workspace")))))
            (cwd-retargeted-p
             (when (and (not live)
                        (not (memq (niwa-session-note-conversation session) '(discarding discarded)))
                        (not (file-directory-p
                              (niwa-session-working-directory session))))
+              (when background-id
+                (user-error "Session directory is missing; resume the session manually first"))
               (setf (niwa-session-working-directory session)
                     (niwa--normalize-session-directory
                      (read-directory-name
@@ -1522,6 +1559,8 @@ mentions-shown reset to empty hash tables on load."
                   t
                 (niwa-session-persistence-lock-acquire
                  session-dir buf-name session)))))
+      (when (and background-id (not (or live acquired)))
+        (user-error "Session is not writable here; retry when its lease is available"))
       (let ((repair-artifacts nil)
             repair-callback
             buf

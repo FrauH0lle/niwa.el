@@ -11,6 +11,15 @@ Send a message to a retained agent, starting its turn if idle.
 
 ### How to use `SendMessage`
 
+- To message another root session in this workspace, pass its `session:…`
+  address from ListAgents with `scope="workspace"`. The recipient sees the
+  sender's root address in the mail and can reply to it with SendMessage.
+  Omit `working_directory` for session targets.
+- Session mail is queued for the recipient's next model boundary. It can wake
+  an idle root or reopen a closed root in the background. It does not give you
+  access to the recipient's transcript or tools, or change either root's
+  permissions or Plan mode.
+
 - Omit `target` to message your immediate parent. Root has no parent and must
   supply a target. Explicit targets accept a canonical path, including `/root`,
   or a relative descendant path. Success returns an empty result, or a short notice when the target must

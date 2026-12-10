@@ -1173,12 +1173,13 @@ record commits together with the session changes staged by PREPARE (see
    nil acknowledge prepare))
 
 (defun niwa-agent-control-enqueue-session-mail (session record acknowledge &optional prepare)
-  "Queue RECORD, a `REQUEST' or `REPORT' from another root, for SESSION's root.
-RECORD's `:id' is its stable key and wakes an idle root.  ACKNOWLEDGE receives
-\(SUCCESS ERROR) after the commit or its rollback.  PREPARE, if supplied,
-must approve RECORD at admission under the session publication gate.  If it
-declines, or nothing commits and there is no prior receipt, call ACKNOWLEDGE
-with (nil skipped), not success."
+  "Queue RECORD, a `MAIL', `REQUEST' or `REPORT', for SESSION's root.
+Allocate a stable `:id' if absent.  Committed mail wakes an idle root.
+ACKNOWLEDGE receives (SUCCESS ERROR) after commit or rollback.  With nil,
+commit synchronously and signal failure.
+PREPARE, if supplied, must approve RECORD under the publication gate.
+If it declines, or nothing commits and there is no prior receipt, call
+ACKNOWLEDGE with (nil skipped), not success."
   (let (skipped)
     (niwa-agent-control--enqueue-records
      session "/root" (list record) 'session-mail

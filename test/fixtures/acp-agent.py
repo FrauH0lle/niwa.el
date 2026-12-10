@@ -229,6 +229,8 @@ for line in sys.stdin:
                 applied[params["configId"]] = params["value"]
             reply(request_id, session_info)
         elif method == "session/prompt":
+            if not prompt_number:
+                wait_gate("NIWA_ACP_TEST_FIRST_PROMPT_GATE")
             if history_root:
                 history_path = Path(history_root, session_id + ".json")
                 history = json.loads(history_path.read_text())

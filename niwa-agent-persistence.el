@@ -93,7 +93,10 @@ fields such as a record's wake mark are not part of the canonical form."
                       (string-match-p
                        (concat "\\`" (regexp-quote recipient) "/[^/]+\\'")
                        sender))))
-            ('MAIL (niwa-agent-path-p sender))
+            ('MAIL (or (niwa-agent-path-p sender)
+                       (and (equal recipient "/root")
+                            (stringp sender)
+                            (string-match-p "\\`session:[[:alnum:]_-]+\\'" sender))))
             ;; The sender is another root's session id, not a retained path.
             ((or 'REPORT 'REQUEST) (and (equal recipient "/root") (stringp sender)))
             ('RESULT
