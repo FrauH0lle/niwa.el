@@ -42,20 +42,29 @@
   "End SESSION's collection JOB, recording OUTCOME with what it reclaimed.
 OUTCOME is `completed', `proof-failed' or `failed'.  Collection used to end
 silently, so a session that never reclaimed anything looked no different
-from one that did."
-  (let ((plan (plist-get job :plan)))
+from one that did.
+
+A failed proof deleted nothing, often because a journal capture pinned
+the session as its turns settled.  One fresh job plans again at once
+rather than leaving the history until the next publication, which a
+quiet session may not make; a job that itself followed a failed proof
+does not retry again."
+  (let* ((plan (plist-get job :plan))
+         (proof-failed (and (eq outcome 'completed) (plist-get plan :proof-failed))))
     (niwa-telemetry-record
      session 'publication-collection
-     :outcome (if (and (eq outcome 'completed) (plist-get plan :proof-failed))
-                  'proof-failed
-                outcome)
+     :outcome (if proof-failed 'proof-failed outcome)
      :candidate-count (length (plist-get plan :candidates))
      :retained-count (plist-get plan :retained-count)
      :deleted-file-count (or (plist-get plan :deleted-files) 0)
      :deleted-directory-count (or (plist-get plan :deleted-directories) 0)
      :duration-ms (round (* 1000 (- (float-time)
-                                    (or (plist-get job :started-at) (float-time)))))))
-  (niwa-session-collection-cancel session))
+                                    (or (plist-get job :started-at) (float-time))))))
+    (niwa-session-collection-cancel session)
+    (when (and proof-failed (not (plist-get job :after-proof-failure)))
+      (niwa-session-collection-schedule session)
+      (when-let* ((next (gethash session niwa-session-collection--jobs)))
+        (setf (plist-get next :after-proof-failure) t)))))
 
 (defun niwa-session-collection--on-kill ()
   "Cancel the current root buffer's publication collection."
@@ -123,7 +132,8 @@ throughout, and every wakeup repaints a pgtk frame."
     (let ((job (list :buffer (niwa-session-root-buffer session)
                      :head nil :names nil :remaining nil :worker-batches nil
                      :summaries (make-hash-table :test #'equal)
-                     :plan nil :timer nil :wait nil :started-at (float-time))))
+                     :plan nil :timer nil :wait nil :after-proof-failure nil
+                     :started-at (float-time))))
       (puthash session job niwa-session-collection--jobs)
       (with-current-buffer (plist-get job :buffer)
         (add-hook 'kill-buffer-hook #'niwa-session-collection--on-kill nil t))
@@ -205,19 +215,22 @@ Cache observations only; the editor still checks authority and pins at deletion.
               (let ((head (plist-get (niwa-session-publication session) :head))
                     (deadline (+ (float-time) niwa-session-collection--slice-seconds))
                     (count 0))
-                ;; Generations are immutable, so a moved head only adds
-                ;; generations to summarize.  A plan follows the head itself.
-                (unless (or (equal head (plist-get job :head)) (plist-get job :plan))
+                ;; A job scans the generations listed when it starts.  Adding
+                ;; each later publication to the scan relisted the whole history
+                ;; per moved head, and under sustained publishing the scan never
+                ;; finished: a 50-minute run left 3,800 generations (3.5 GB)
+                ;; until it stopped.  The plan retains later generations.
+                (unless (or (plist-get job :head) (plist-get job :plan))
                   (let ((names (niwa-session-publication--generation-names directory))
                         (summaries (plist-get job :summaries)))
                     (setf (plist-get job :names) names
+                          (plist-get job :head) head
                           (plist-get job :remaining)
                           (seq-remove (lambda (generation)
                                         (gethash (plist-get generation :head) summaries))
                                       names))))
-                (setf (plist-get job :head) head)
                 (when (and (not (plist-get job :worker-batches))
-                           (not (equal head (plist-get job :worker-scanned)))
+                           (not (plist-get job :worker-scanned))
                            (niwa-session-workspace session)
                            (niwa-journal-worker-local-p (niwa-session-workspace session) (list directory)))
                   (let ((cold
@@ -227,10 +240,10 @@ Cache observations only; the editor still checks authority and pins at deletion.
                               (not (and (gethash key niwa-session-publication--generation-cache)
                                         (gethash key niwa-session-publication--facts-cache)))))
                           (plist-get job :remaining))))
-                    ;; Check eligibility once per head, even when too few cold
+                    ;; Check eligibility once per job, even when too few cold
                     ;; generations need a worker.  Do not rescan the whole
                     ;; remaining history on every bounded slice.
-                    (plist-put job :worker-scanned head)
+                    (plist-put job :worker-scanned t)
                     (when (> (length cold) 16)
                       (setf (plist-get job :worker-batches)
                             (seq-partition cold niwa-session-collection--worker-batch-size)))))
@@ -261,7 +274,8 @@ Cache observations only; the editor still checks authority and pins at deletion.
                              (delq nil (mapcar (lambda (generation)
                                                  (gethash (plist-get generation :head)
                                                           summaries))
-                                               (plist-get job :names)))))))
+                                               (plist-get job :names))))
+                           (plist-get job :head))))
                   (let ((count 0) failure)
                     ;; Marking and directory enumeration are often cheaper
                     ;; than reading sidecars.  Give them the same bounded

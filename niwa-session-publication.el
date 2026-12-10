@@ -1613,8 +1613,10 @@ and every head whose turn facts could not be read."
         (setq index (1+ index))))
     (nreverse heads)))
 
-(defun niwa-session-publication-collection-plan (session summaries)
+(defun niwa-session-publication-collection-plan (session summaries &optional listed-head)
   "Plan file-level collection for SESSION from its complete SUMMARIES scan.
+LISTED-HEAD is the head current when SUMMARIES' generations were listed;
+the first step then retains every generation published since.
 Retained heads are marked one at a time by
 `niwa-session-publication-collect-step'.
 No files are deleted until every retained manifest has been validated."
@@ -1628,14 +1630,18 @@ No files are deleted until every retained manifest has been validated."
           (candidates (mapcar (lambda (summary) (plist-get summary :head)) summaries))
           (known (make-hash-table :test #'equal)))
       (dolist (known-head (append heads candidates)) (puthash known-head t known))
-      (list :head head :pin-proof (cdr pins)
+      ;; Every key a step sets must exist here: `setf' on a missing
+      ;; `plist-get' key only rebinds the step's local variable.
+      (list :head (or listed-head head) :pin-proof (cdr pins)
             :root (file-name-as-directory
                    (niwa-session-control-fs-physical-path directory))
             :heads heads :retained-count (length heads)
             :keep (make-hash-table :test #'equal)
             :known known
+            :examined (make-hash-table :test #'equal)
             :marked nil :directories nil :operations nil
             :candidates candidates
+            :in-flight nil :proof-failed nil
             :deleted-directories 0 :deleted-files 0))))
 
 (defun niwa-session-publication--collection-follow-head (session plan directory)
@@ -1643,12 +1649,26 @@ No files are deleted until every retained manifest has been validated."
 Only this lease owner publishes, and every generation it adds carries its
 manifest, so heads unknown to PLAN are exactly the new ones.  They are
 marked before any further listing or deletion; nothing new is ever a
-deletion candidate."
-  (dolist (generation (niwa-session-publication--generation-names directory))
-    (let ((head (plist-get generation :head)))
-      (unless (gethash head (plist-get plan :known))
-        (puthash head t (plist-get plan :known))
-        (setf (plist-get plan :heads) (cons head (plist-get plan :heads))))))
+deletion candidate.
+
+A generation directory examined once is not examined again.  Its name is
+fresh, its manifest is the last write of the program that creates it,
+and steps run only while no publication is in flight, so a directory
+without a manifest never gains one.  Each step after a moved head then
+stats only new directories, not the whole history."
+  (let ((known (plist-get plan :known))
+        (examined (plist-get plan :examined)))
+    (dolist (path (niwa-session-control-fs-list-directory
+                   (file-name-concat directory ".publications")
+                   "\\`generation-[0-9a-f]+\\'"))
+      (let ((name (file-name-nondirectory (directory-file-name path))))
+        (unless (gethash name examined)
+          (puthash name t examined)
+          (let ((head (file-name-concat ".publications" name "manifest.eld")))
+            (unless (or (gethash head known)
+                        (not (file-attributes (file-name-concat path "manifest.eld"))))
+              (puthash head t known)
+              (setf (plist-get plan :heads) (cons head (plist-get plan :heads)))))))))
   (setf (plist-get plan :head)
         (plist-get (niwa-session-publication session) :head)))
 

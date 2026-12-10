@@ -1493,6 +1493,9 @@ and its segment path."
          ;; proves the pin set on the target first and ends the plan.
          (while (niwa-session-publication-collect-step session plan))
          (should-not (plist-get plan :operations))
+         ;; The owner reports the failed proof, not a clean completion.
+         (should (plist-get plan :proof-failed))
+         (should-not (plist-get plan :in-flight))
          (should (= 0 (plist-get plan :deleted-files)))
          (should (= 0 (plist-get plan :deleted-directories)))
          (should (niwa-session-publication-read directory old))
@@ -1505,6 +1508,50 @@ and its segment path."
            (should (equal later (plist-get plan :head)))
            (should (gethash (file-name-concat (plist-get plan :root) later)
                             (plist-get plan :keep)))))))))
+
+(niwa-deftest niwa-session-publication-collect-step/listed-head ()
+  ;; A job plans from the generations listed when it started.  Whatever was
+  ;; published after that listing must be retained whole, and following later
+  ;; heads must not stat the whole history again.
+  (let ((niwa-session-publication-keep-recent-generations 1))
+    (test-niwa-session-publication--with-published
+     "publication-listed-head" "niwa-listed-head-" ?c
+     (lambda (session directory segment)
+       (dotimes (n 3)
+         (test-niwa-session-persistence--publish-generation
+          session directory segment (format "draft %d" n) 1))
+       (let* ((listed (plist-get (niwa-session-publication session) :head))
+              (summaries (niwa-session-publication-generation-summaries
+                          directory most-positive-fixnum))
+              (unlisted (test-niwa-session-persistence--publish-generation
+                         session directory segment "after the listing" 1))
+              (current (test-niwa-session-persistence--publish-generation
+                        session directory segment "current" 2))
+              (plan (niwa-session-publication-collection-plan session summaries listed)))
+         (should-not (member unlisted (plist-get plan :candidates)))
+         (niwa-session-publication-collect-step session plan)
+         (should (equal current (plist-get plan :head)))
+         ;; Following the head queued it, and this step marked it first.
+         (should (gethash (concat (plist-get plan :root) unlisted) (plist-get plan :keep)))
+         ;; A further head stats only its own new directory.
+         (let ((later (test-niwa-session-persistence--publish-generation
+                       session directory segment "later" 2))
+               (original (symbol-function 'file-attributes))
+               (stats 0))
+           (cl-letf (((symbol-function 'file-attributes)
+                      (lambda (file &rest args)
+                        (when (string-suffix-p "manifest.eld" file) (cl-incf stats))
+                        (apply original file args))))
+             (niwa-session-publication-collect-step session plan))
+           (should (= 1 stats))
+           (should (gethash (concat (plist-get plan :root) later) (plist-get plan :keep)))
+           (while (niwa-session-publication-collect-step session plan))
+           (should (> (plist-get plan :deleted-files) 0))
+           (dolist (head (list unlisted current later))
+             (let ((publication (niwa-session-publication-read directory head)))
+               (should publication)
+               (dolist (artifact (plist-get publication :artifacts))
+                 (should (file-exists-p (plist-get (cdr artifact) :published))))))))))))
 
 (niwa-deftest niwa-session-publication-collect-step/batched-directories ()
   ;; Wholly unreferenced generations need no listing, so their deletion shares

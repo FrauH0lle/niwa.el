@@ -2263,14 +2263,21 @@ transport and pending, queued or active publications defer work, retrying
 after twice the previous wait, up to eight seconds; an active
 request does not, since a Goal keeps one active for hours and deferring to it
 once left a 25-hour Goal session with 3,067 unreclaimed generations (4.9 GB).
-Closing the root or losing its lease cancels the job. Generations are
-immutable, so a moved head during the scan only adds the new generations to
-summarize. After planning, a moved head adds every manifest the plan has not
-seen to the retained set before any further listing or deletion, and pending
-deletion batches are filtered against the grown retained set. Only the lease
-owner publishes and each new generation carries its manifest, so nothing new
-is ever a deletion candidate. Each job ends with a `publication-collection`
-telemetry event.
+Closing the root or losing its lease cancels the job. A job scans the
+generations listed when it starts; later publications are not candidates and
+do not join the scan. Admitting each one relisted the whole history per moved
+head, and a session publishing faster than the scan summarized never planned:
+a 50-minute run with twenty agents left 3,800 generations (3.5 GB) until the
+load stopped. The plan records the head its listing reflected. Whenever the
+current head differs, including at the first step after planning, every
+manifest the plan has not seen joins the retained set before any further
+listing or deletion, and pending deletion batches are filtered against the
+grown retained set. A generation directory examined once is not statted again:
+its name is fresh, its manifest is the last write of the program that creates
+it, and steps run only while no publication is in flight. Only the lease owner
+publishes and each new generation carries its manifest, so nothing new is ever
+a deletion candidate. Each job ends with a `publication-collection` telemetry
+event.
 After a complete scan, retained manifests are validated one per step and
 mark their exact referenced files. All obsolete manifests are retired before
 any unreferenced payloads are removed, so interruption cannot leave discoverable
@@ -2288,8 +2295,12 @@ bytes, a target clock before the lease expiry, and the planned journal pin
 directory's exact entries and pin bytes. On targets that support direct-async
 spawns that program runs in the background; the job waits for it, and its
 report continues the job from a timer outside any remote command. A failed
-proof deletes nothing and ends the plan quietly; the next publication plans
-afresh. Other failures warn without breaking settlement or restore.
+proof deletes nothing, ends the plan, and reports `proof-failed`. A journal
+capture pinning a session as its turns settle is the usual cause, and a quiet
+session may not publish again for a long time, so one fresh job plans again
+at once; a job that itself followed a failed proof leaves the next attempt to
+the next publication. Other failures warn without breaking settlement or
+restore.
 
 Collection follows references rather than age: manifests can retain unchanged
 bytes in older generations. It reads every published sidecar, using cached

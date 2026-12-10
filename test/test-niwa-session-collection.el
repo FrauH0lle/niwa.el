@@ -11,6 +11,8 @@
           "niwa-session-test-support"))
 (require 'niwa-session-collection)
 (require 'niwa-journal-worker)
+(require 'niwa-session-publication)
+(require 'niwa-transport)
 
 (defmacro test-niwa-collection--with-session (&rest body)
   "Run BODY with a published SESSION and BUFFER in disposable storage."
@@ -199,7 +201,7 @@
 (niwa-deftest niwa-session-collection--observed (:quiet t)
   ,test
   (test)
-  :doc "cold scans use a child and recheck a changed head before collection"
+  :doc "cold scans use a child, and a publication during one survives collection"
   (test-niwa-collection--with-session
     (let ((kill-emacs-hook kill-emacs-hook))
       ;; Seventeen cold generations cross the production worker threshold.
@@ -224,7 +226,8 @@
         (should (> (hash-table-count niwa-session-publication--generation-cache) 16))
         (should-not (plist-get job :plan))
         (niwa-session-collection--step session job)
-        (should (equal (plist-get job :head) (plist-get (niwa-session-publication session) :head)))
+        ;; The scan keeps its listing; the plan retains the new head instead.
+        (should-not (equal (plist-get job :head) (plist-get (niwa-session-publication session) :head)))
         (should-not (plist-get job :worker))
         (let ((steps 0))
           (while (gethash session niwa-session-collection--jobs)
@@ -293,7 +296,7 @@
 (niwa-deftest niwa-session-collection--step (:quiet t)
   ,test
   (test)
-  :doc "warm history is checked for worker eligibility only once per head"
+  :doc "warm history is checked for worker eligibility only once per job"
   (test-niwa-collection--with-session
     ;; Still large enough to start a worker if the warm-cache proof is lost.
     (dotimes (index 13)
@@ -319,13 +322,11 @@
         (should (= 3 (hash-table-count (plist-get job :summaries))))
         (should-not (plist-get job :worker))
         (should (= 17 visits))
-        ;; A moved head must still reconsider the new generation set.
+        ;; A moved head adds nothing to the scan, so nothing is reconsidered.
         (insert "New warm head\n")
         (niwa-session-artifacts-save session buffer)
         (niwa-session-collection--step session job)
-        (should (= 32 visits))
-        (niwa-session-collection--step session job)
-        (should (= 32 visits)))))
+        (should (= 17 visits)))))
   :doc "a cold history below the worker threshold is checked only once"
   (test-niwa-collection--with-session
     (clrhash niwa-session-publication--generation-cache)
@@ -429,24 +430,73 @@
         (should (natnump (plist-get event :duration-ms)))
         (should-not (plist-get event :dropped-keys)))))
 
-  :doc "a new publication adds only its generation to the scan"
+  :doc "a publication during the scan is retained by the plan, not scanned"
   (test-niwa-collection--with-session
     (let ((niwa-session-collection--slice-seconds 0))
       (niwa-session-collection-schedule session)
       (let ((job (gethash session niwa-session-collection--jobs)))
         (niwa-session-collection--step session job)
-        (let ((old-head (plist-get job :head))
-              (scanned (hash-table-keys (plist-get job :summaries))))
+        (let ((listed (plist-get job :head))
+              (names (plist-get job :names)))
           (insert "New publication\n")
           (niwa-session-artifacts-save session buffer)
+          (let ((new (plist-get (niwa-session-publication session) :head))
+                (steps 0))
+            (while (not (plist-get job :plan))
+              (niwa-session-collection--step session job)
+              (should (< (cl-incf steps) 20)))
+            (should (equal listed (plist-get job :head)))
+            (should (eq names (plist-get job :names)))
+            (should-not (gethash new (plist-get job :summaries)))
+            (should-not (member new (plist-get (plist-get job :plan) :candidates)))
+            (while (gethash session niwa-session-collection--jobs)
+              (niwa-session-collection--step session job)
+              (accept-process-output nil 0.01)
+              (should (< (cl-incf steps) 200)))
+            (should (string-search "New publication"
+                                   (niwa-session-artifacts-read-artifact
+                                    session "segment-0001.chat.org" t))))))))
+  :doc "publishing before every scan step cannot keep the job from planning"
+  (test-niwa-collection--with-session
+    ;; Below the worker threshold, so every summary is read in the editor.
+    (dotimes (index 8)
+      (insert (format "History %d\n" index))
+      (niwa-session-artifacts-save session buffer))
+    (let* ((niwa-session-collection--slice-seconds 0)
+           (directory (niwa-session-save-path session))
+           (before (length (niwa-session-publication--generation-names directory)))
+           (steps 0)
+           (publications 0)
+           published)
+      (niwa-session-collection-schedule session)
+      (let ((job (gethash session niwa-session-collection--jobs)))
+        ;; One summary per step and one publication per step: a scan that
+        ;; admitted every new generation never caught up.
+        (while (not (plist-get job :plan))
+          (insert (format "Published during the scan %d\n" (cl-incf publications)))
+          (niwa-session-artifacts-save session buffer)
+          (push (plist-get (niwa-session-publication session) :head) published)
           (niwa-session-collection--step session job)
-          (should-not (equal old-head (plist-get job :head)))
-          ;; Immutable generations keep their summaries; one more was read.
-          (should (= 2 (hash-table-count (plist-get job :summaries))))
-          (dolist (head scanned)
-            (should (gethash head (plist-get job :summaries))))
-          (should (equal (plist-get (niwa-session-publication session) :head)
-                         (plist-get (car (plist-get job :names)) :head)))))))
+          (should (< (cl-incf steps) (* 3 before))))
+        ;; The session then goes quiet: no later head can reveal what the
+        ;; scan's listing missed, so the plan itself must retain it.
+        (while (gethash session niwa-session-collection--jobs)
+          (unless (plist-get job :pending)
+            (niwa-session-collection--step session job))
+          (accept-process-output nil 0.01)
+          (should (< (cl-incf steps) 600)))
+        (should (> (plist-get (plist-get job :plan) :deleted-directories) (/ before 2))))
+      ;; Nothing published after the job's listing was a candidate.
+      (dolist (head published)
+        (should (niwa-session-publication-read directory head)))
+      (dolist (generation (niwa-session-publication--generation-names directory))
+        (let ((publication (niwa-session-publication-read
+                            directory (plist-get generation :head))))
+          (dolist (artifact (plist-get publication :artifacts))
+            (should (file-exists-p (plist-get (cdr artifact) :published))))))
+      (should (string-search (format "Published during the scan %d" publications)
+                             (niwa-session-artifacts-read-artifact
+                              session "segment-0001.chat.org" t)))))
   :doc "pending input prevents all target I/O even after scanning finishes"
   (test-niwa-collection--with-session
     (niwa-session-collection-schedule session)
@@ -520,6 +570,64 @@
               (niwa-session-collection--step session job)
               (should-not (gethash session niwa-session-collection--jobs)))
           (setf (niwa-session-lease session) lease))))))
+
+(niwa-deftest niwa-session-collection--finish (:quiet t)
+  ,test
+  (test)
+  :doc "a failed deletion proof is reported and planned again once"
+  (test-niwa-collection--with-session
+    (require 'niwa-journal-pins)
+    (require 'niwa-telemetry)
+    (dotimes (index 6)
+      (insert (format "History %d\n" index))
+      (niwa-session-artifacts-save session buffer))
+    (let* ((niwa-session-collection--slice-seconds 0)
+           (directory (niwa-session-save-path session))
+           (before (length (niwa-session-publication--generation-names directory)))
+           (jobs nil)
+           (steps 0))
+      (cl-flet ((run (pin)
+                  ;; Run the current job to its end, taking a journal capture
+                  ;; pin once it is about to delete when PIN says so.
+                  (let ((job (gethash session niwa-session-collection--jobs)))
+                    (push job jobs)
+                    (while (eq job (gethash session niwa-session-collection--jobs))
+                      (when (and pin (plist-get (plist-get job :plan) :operations))
+                        (niwa-journal-pins-retain directory (make-string 64 pin) nil)
+                        (setq pin nil))
+                      (unless (plist-get job :pending)
+                        (niwa-session-collection--step session job))
+                      (accept-process-output nil 0.01)
+                      (should (< (cl-incf steps) 600)))))
+                (outcomes ()
+                  (niwa-telemetry-flush session)
+                  (with-temp-buffer
+                    (insert-file-contents (niwa-telemetry-path session))
+                    (let (events)
+                      (while (search-forward ":event publication-collection" nil t)
+                        (beginning-of-line)
+                        (let ((event (read (current-buffer))))
+                          (push (list (plist-get event :outcome)
+                                      (plist-get event :deleted-directory-count))
+                                events)))
+                      (nreverse events)))))
+        (niwa-session-collection-schedule session)
+        (run ?a)
+        ;; Nothing was deleted, and a fresh job is already scheduled.
+        (should (equal '((proof-failed 0)) (outcomes)))
+        (should (= before (length (niwa-session-publication--generation-names directory))))
+        (should (plist-get (gethash session niwa-session-collection--jobs) :after-proof-failure))
+        ;; The retry plans against the new pin set; failing again, it stops.
+        (run ?b)
+        (should (equal '((proof-failed 0) (proof-failed 0)) (outcomes)))
+        (should-not (gethash session niwa-session-collection--jobs))
+        ;; The next publication plans afresh and collects.
+        (insert "Later\n")
+        (niwa-session-artifacts-save session buffer)
+        (run nil)
+        (pcase-let ((`(,outcome ,deleted) (car (last (outcomes)))))
+          (should (eq 'completed outcome))
+          (should (> deleted 0)))))))
 
 (provide 'test-niwa-session-collection)
 ;;; test-niwa-session-collection.el ends here
