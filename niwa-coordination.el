@@ -33,7 +33,6 @@
 (require 'subr-x)
 (require 'niwa-launch-policy)
 (require 'niwa-structs)
-(require 'niwa-utilities)
 (require 'niwa-workspace)
 
 ;; `niwa-chat'
@@ -61,12 +60,17 @@
 (declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs"
                   (directories function))
 (autoload 'niwa-session-control-fs-call-with-locks "niwa-session-control-fs")
+(declare-function niwa-session-control-fs-lock-session-run "niwa-session-control-fs"
+                  (session operations))
+(declare-function niwa-session-control-fs-program-value "niwa-session-control-fs" (result))
 (declare-function niwa-session-control-fs-path-exists-p "niwa-session-control-fs"
                   (path))
 (declare-function niwa-session-control-fs-run-program "niwa-session-control-fs"
                   (operations &optional lock-directory))
 (declare-function niwa-session-durability-dead-holder-p "niwa-session-durability"
                   (directory))
+(declare-function niwa-session-durability-lease-owned-p "niwa-session-durability"
+                  (session &optional now))
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
 (declare-function niwa-model-set-session-provider "niwa-models"
@@ -81,6 +85,8 @@
 (declare-function niwa-agent-control-session-mail-record "niwa-agent-control"
                   (session id))
 (declare-function niwa-agent-control-root-waiting-p "niwa-agent-control" (session))
+(declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
+(defvar remote-file-name-inhibit-cache)
 ;; `niwa-pending-inputs'
 (defvar niwa-view--turn-guest-attribution)
 (defvar niwa-view--pending-guest-attribution)
@@ -88,27 +94,51 @@
   "Return WORKSPACE's coordination record file."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "coordination.eld"))
 
+(defun niwa-coordination--initialization-marker (workspace)
+  "Return the marker outside WORKSPACE's coordination store directory."
+  (file-name-concat (niwa-workspace-state-dir workspace) "coordination-initialized"))
+
 (defun niwa-coordination--read (workspace)
-  "Return WORKSPACE's coordination plist, or nil when none was ever written.
-An unreadable record signals: unknown is not absent."
-  (condition-case nil
-      (with-temp-buffer
-        (insert-file-contents (niwa-coordination--file workspace))
-        (read (current-buffer)))
-    (file-missing nil)))
+  "Read WORKSPACE's coordination plist; return nil only before initialization."
+  (let ((remote-file-name-inhibit-cache t)
+        (file (niwa-coordination--file workspace)))
+    (with-temp-buffer
+      (condition-case nil
+          (progn (insert-file-contents file) (read (current-buffer)))
+        (file-missing
+         (condition-case nil
+             (progn
+               (insert-file-contents (niwa-coordination--initialization-marker workspace) nil 0 1)
+               (signal 'file-error (list "Initialized coordination store is unavailable" file)))
+           (file-missing nil)))))))
+
+(defvar niwa-coordination--writer nil
+  "Lock-owning helper for the current coordination write transaction.")
 
 (defun niwa-coordination--with-store (workspace function)
   "Call FUNCTION on WORKSPACE's freshly read store under its writer lock.
 Keep mailbox and session operations outside FUNCTION."
   (niwa-session-control-fs-call-with-locks
    (list (file-name-concat (niwa-workspace-state-dir workspace) "coordination-lock"))
-   (lambda (_lock) (funcall function (niwa-coordination--read workspace)))))
+   (lambda (lock)
+     (let ((niwa-coordination--writer lock))
+       (funcall function (niwa-coordination--read workspace))))))
 
 (defun niwa-coordination--write (workspace store)
   "Replace WORKSPACE's coordination record with STORE under its writer lock."
-  (let (print-level print-length)
-    (niwa--write-file-atomically (niwa-coordination--file workspace)
-                                (prin1-to-string store) nil #o600))
+  (let* ((file (niwa-coordination--file workspace))
+         (directory (directory-file-name (file-name-directory file)))
+         (print-level nil) (print-length nil))
+    ;; The rename must run on this exact helper, never an unlocked fallback.
+    (mapc #'niwa-session-control-fs-program-value
+          (cdr (niwa-session-control-fs-lock-session-run
+                niwa-coordination--writer
+                (list (list :op 'make-directory :path directory :optional t)
+                      (list :op 'directory-p :path directory)
+                      (list :op 'write :path (niwa-coordination--initialization-marker workspace)
+                            :content "initialized\n")
+                      (list :op 'write-mode :path file
+                            :content (concat "600\n" (prin1-to-string store))))))))
   store)
 
 (defun niwa-coordination-requests (workspace)
@@ -644,6 +674,16 @@ Unreadable or inaccessible storage is not proof of absence."
                  (niwa-session-durability-dead-holder-p directory)))
          (error nil))))
 
+(defun niwa-coordination--recheck-idle-parent (workspace request)
+  "Recheck WORKSPACE's idle parent after child REQUEST ends without a report."
+  (when-let* ((buffer (niwa-coordination--live-buffer (plist-get request :requester-id)))
+              (session (buffer-local-value 'niwa--session buffer))
+              ((equal (niwa-workspace-root workspace)
+                      (niwa-workspace-root (niwa-session-workspace session))))
+              ((niwa-session-durability-lease-owned-p session))
+              ((not (niwa-turn-busy-p buffer))))
+    (with-current-buffer buffer (niwa-coordination-finish-task session))))
+
 (defun niwa-coordination--settle-lost (workspace request &optional finished)
   "Settle WORKSPACE's REQUEST if no report can arrive from its task.
 FINISHED is the data buffer of a task whose turn just settled.  Never
@@ -662,6 +702,7 @@ change the status of a report already saved, even if its sender is gone."
                       :status))
         (message "Task %s ended without reporting on request %s; see M-x niwa-coordination-status"
                  task-id id)
+        (niwa-coordination--recheck-idle-parent workspace request)
         t))))
 
 (defun niwa-coordination-settle-lost-tasks (workspace)
@@ -726,8 +767,9 @@ An unread assignment has not started; an already saved report still delivers."
                   ((not (niwa-agent-control-session-mail-record session mail-id)))
                   ((or (eq 'awaiting (plist-get request :status))
                        (niwa-coordination-mail-seen-p (current-buffer) mail-id))))
-        (niwa-coordination--set-status workspace id 'aborted
-                                       :from '(launching awaiting))))))
+        (when (niwa-coordination--set-status workspace id 'aborted
+                                             :from '(launching awaiting))
+          (niwa-coordination--recheck-idle-parent workspace request))))))
 
 (defun niwa-coordination-outstanding-requests (workspace session-id)
   "Return requests still pinning their return address SESSION-ID in WORKSPACE."

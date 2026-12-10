@@ -10,6 +10,7 @@
 
 (require 'niwa-coordination)
 (require 'niwa-session-persistence)
+(require 'tramp)
 (require 'niwa-tool-delegate)
 (require 'niwa-launch-policy)
 (require 'niwa-collaboration-lobby)
@@ -541,11 +542,16 @@
            (task-id (plist-get first :recipient-id))
            (task (niwa-coordination--live-buffer task-id))
            (host (gptel-make-openai "co-host" :key "x" :models '(host-model))))
-      (niwa-abort task)
-      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Done.")
+      (niwa-test--await 5 "The task never consumed its assignment"
+        (and (niwa-coordination--assignment-consumed-p task (plist-get first :id))
+             (cl-some (lambda (packet) (string-search "Test abc123." packet)) payloads)))
+      ;; Aborting a consumed assignment settles it as aborted, not reportable.
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Finished abc123.")
       (niwa-test--await 5 "The report never reached the chat"
-        (eq 'delivered (plist-get (niwa-coordination--get workspace (plist-get first :id))
-                                  :status)))
+        (and (eq 'delivered (plist-get (niwa-coordination--get workspace (plist-get first :id))
+                                       :status))
+             (cl-some (lambda (packet) (string-search "Finished abc123." packet)) payloads)))
+      (niwa-abort task)
       ;; The task closes and its launch model disappears; the host default stays.
       (let (kill-buffer-query-functions) (kill-buffer task))
       (setq gptel--known-backends (list (assoc "co-host" gptel--known-backends))
@@ -555,9 +561,12 @@
         (should-error (niwa-coordination-delegate
                        chat-session "LEAK-ME assignment." nil task-id)
                       :type 'user-error)
-        (should (eq 'failed (plist-get (car (last (niwa-coordination-requests workspace)))
-                                       :status)))
-        (sleep-for 0.5)
+        (let ((failed (car (last (niwa-coordination-requests workspace))))
+              (resumed (niwa-coordination--live-buffer task-id)))
+          (should (eq 'failed (plist-get failed :status)))
+          (should (equal "co-host:host-model" (niwa-model-current-provider-label resumed)))
+          (should-not (niwa-coordination-mail-seen-p
+                       resumed (format "request:%s" (plist-get failed :id)))))
         (should (= count (length payloads)))
         (should-not (cl-some (lambda (p) (string-match-p "LEAK-ME" p)) payloads))))))
 
@@ -697,6 +706,7 @@
 
 (niwa-deftest niwa-coordination-reserved-ids/reread-only-when-the-record-changes ()
   (niwa-coordination-test--with-workspace
+    (should-not (niwa-coordination-reserved-ids workspace))
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
            (request (niwa-coordination-test--delegate session "Look."))
@@ -732,7 +742,7 @@
           (with-temp-file (niwa-coordination--file workspace) (insert "(unbalanced"))
           (should (eq :unknown (niwa-coordination-reserved-ids workspace)))
           (delete-file (niwa-coordination--file workspace))
-          (should-not (niwa-coordination-reserved-ids workspace)))))))
+          (should (eq :unknown (niwa-coordination-reserved-ids workspace))))))))
 
 (niwa-deftest niwa-coordination-report/finished-helper-without-report-is-lost ()
   (niwa-coordination-test--with-workspace
@@ -787,14 +797,16 @@
   :doc "access denied on an ancestor of sessions"
   (niwa-coordination-test--unreachable-task-store nil))
 
-(niwa-deftest niwa-coordination-report/unreadable-store-pins-requester ()
+(defun niwa-coordination-test--unavailable-coordination-store (missing)
+  "Keep the requester with its coordination store MISSING or access denied."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
            (request (niwa-coordination-test--delegate session "Test this revision."))
            (id (plist-get request :id))
            (path (niwa-session-save-path session))
-           (directory (file-name-directory (niwa-coordination--file workspace)))
+           (directory (directory-file-name (file-name-directory (niwa-coordination--file workspace))))
+           (offline (concat directory ".offline"))
            (mode (file-modes directory))
            (niwa-session-max-age-days 0)
            (niwa-session-keep-recent-count 0))
@@ -802,12 +814,43 @@
       (let (kill-buffer-query-functions) (kill-buffer chat))
       (unwind-protect
           (progn
-            (set-file-modes directory 0)
-            (when (file-accessible-directory-p directory) (ert-skip "Can bypass file modes"))
+            (if missing (rename-file directory offline)
+              (set-file-modes directory 0)
+              (when (file-accessible-directory-p directory) (ert-skip "Can bypass file modes")))
             (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
             (should (file-directory-p path)))
-        (set-file-modes directory mode))
+        (if missing (rename-file offline directory) (set-file-modes directory mode)))
       (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))))))
+
+(niwa-deftest niwa-coordination-report/unavailable-store-pins-requester ()
+  ,test
+  (test)
+  :doc "access denied on .niwa/state"
+  (niwa-coordination-test--unavailable-coordination-store nil)
+  :doc ".niwa/state moved while the sessions remain present"
+  (niwa-coordination-test--unavailable-coordination-store t))
+
+(niwa-deftest niwa-coordination-report/retention-ignores-cached-tramp-absence ()
+  (niwa-coordination-test--with-workspace
+    (niwa-test--ensure-mock-tramp-method)
+    (let* ((remote-file-name-inhibit-cache nil)
+           (remote (niwa-workspace--create :root (concat "/niwamock:localhost:"
+                                                        (niwa-workspace-root workspace))))
+           (file (niwa-coordination--file remote))
+           (vector (tramp-dissect-file-name file)))
+      (unwind-protect
+          (progn
+            (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+            (should-not (file-exists-p file))
+            (niwa-coordination--update
+             workspace "A" (lambda (_) '(:id "A" :requester-id "sender"
+                                         :status reported :report "Saved elsewhere.")))
+            (should-not (file-exists-p file))
+            (should-error (niwa-session-persistence--assert-no-outstanding-request remote "sender")
+                          :type 'user-error)
+            (should (equal "Saved elsewhere."
+                           (plist-get (niwa-coordination--get remote "A") :report))))
+        (tramp-cleanup-connection vector)))))
 
 (niwa-deftest niwa-coordination-report/expiry-settles-reclaimed-helper ()
   (niwa-coordination-test--with-workspace

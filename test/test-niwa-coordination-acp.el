@@ -223,8 +223,17 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
   :doc "ACP"
   (niwa-coordination-acp-test--lost-launch-ack 'acp t "Revision verified"))
 
-(defun niwa-coordination-acp-test--waiting-for-subtask (engine)
-  "Let a helper on ENGINE report after ending a turn with a pending subtask."
+(defun niwa-coordination-acp-test--finish-turn (buffer finish)
+  "Settle BUFFER's turn using ACP callback FINISH, or gptel if nil."
+  (if finish (funcall finish)
+    (let ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request buffer))))
+      (dotimes (_ 5)
+        (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
+          (gptel--fsm-transition fsm))))))
+
+(defun niwa-coordination-acp-test--waiting-for-subtask (engine &optional outcome)
+  "End a helper's turn on ENGINE before its subtask reaches OUTCOME.
+OUTCOME is nil for a report, `aborted', or `lost'."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
@@ -232,6 +241,7 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
            (acp--shutdown-grace-period 0)
            (acp-send (symbol-function 'niwa-acp--send))
            (native (eq engine 'acp))
+           (launch (and native '(:model "Claude Code:sonnet")))
            finish pending)
       (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
                 ((symbol-function 'niwa-claude-code-launch)
@@ -248,34 +258,43 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
         (when native
           (niwa-claude-code-register)
           (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
-        (let* ((request (niwa-coordination-test--delegate
-                         session "Review the changes" (and native '(:model "Claude Code:sonnet"))))
+        (let* ((request (niwa-coordination-test--delegate session "Review the changes" launch))
                (id (plist-get request :id))
                (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
                (helper (buffer-local-value 'niwa--session task)))
           (niwa-test--await 5 "Helper did not read assignment"
             (and (niwa-coordination--assignment-consumed-p task id)
                  (if native finish payloads)))
-          (let* ((subtask (niwa-coordination-test--delegate helper "Check the test output"))
+          (let* ((finish-helper (prog1 finish (setq finish nil pending nil)))
+                 (subtask (niwa-coordination-test--delegate helper "Check the test output" launch))
                  (child-id (plist-get subtask :id))
                  (child (niwa-coordination--live-buffer (plist-get subtask :recipient-id))))
             (niwa-test--await 5 "Subtask did not read assignment"
-              (niwa-coordination--assignment-consumed-p child child-id))
-            (if native (funcall (prog1 finish (setq finish nil pending nil)))
-              (let ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request task))))
-                (dotimes (_ 5)
-                  (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
-                    (gptel--fsm-transition fsm)))))
+              (and (niwa-coordination--assignment-consumed-p child child-id)
+                   (if native finish (= 2 (length payloads)))))
+            (niwa-coordination-acp-test--finish-turn task finish-helper)
             (niwa-test--await 5 "Helper turn did not end" (not (niwa-turn-busy-p task)))
             (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
-            (with-current-buffer child (niwa-coordination-report niwa--session "The tests passed"))
-            (niwa-test--await 5 "Subtask report did not reach the next helper prompt"
-              (if native (string-search "The tests passed" (format "%S" pending))
-                (cl-some (lambda (payload) (string-search "The tests passed" payload)) payloads)))
-            (with-current-buffer task (niwa-coordination-report helper "Change reviewed"))
-            (niwa-test--await 5 "Final report did not reach the requester"
-              (cl-some (lambda (payload) (string-search "Change reviewed" payload)) payloads))
-            (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))))))))
+            (should (eq 'awaiting (plist-get (niwa-coordination--get workspace child-id) :status)))
+            (if outcome
+                (progn
+                  (if (eq outcome 'aborted) (niwa-abort child)
+                    (niwa-coordination-acp-test--finish-turn child finish))
+                  (niwa-test--await 5 "Child did not settle"
+                    (eq outcome (plist-get (niwa-coordination--get workspace child-id) :status)))
+                  (should-not (niwa-turn-busy-p task))
+                  (should-not (niwa-agent-control-context-mailbox helper))
+                  (niwa-coordination-replay session)
+                  (should (eq 'lost (plist-get (niwa-coordination--get workspace id) :status)))
+                  (with-current-buffer chat (niwa-cmd--clear nil)))
+              (with-current-buffer child (niwa-coordination-report niwa--session "The tests passed"))
+              (niwa-test--await 5 "Subtask report did not reach the next helper prompt"
+                (if native (string-search "The tests passed" (format "%S" pending))
+                  (cl-some (lambda (payload) (string-search "The tests passed" payload)) payloads)))
+              (with-current-buffer task (niwa-coordination-report helper "Change reviewed"))
+              (niwa-test--await 5 "Final report did not reach the requester"
+                (cl-some (lambda (payload) (string-search "Change reviewed" payload)) payloads))
+              (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status))))))))))
 
 (niwa-deftest niwa-coordination-report/helper-waits-for-subtask-across-turns ()
   ,test
@@ -284,6 +303,18 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
   (niwa-coordination-acp-test--waiting-for-subtask 'gptel)
   :doc "ACP"
   (niwa-coordination-acp-test--waiting-for-subtask 'acp))
+
+(niwa-deftest niwa-coordination-report/last-child-loss-releases-idle-parent ()
+  ,test
+  (test)
+  :doc "gptel child aborted"
+  (niwa-coordination-acp-test--waiting-for-subtask 'gptel 'aborted)
+  :doc "ACP child aborted"
+  (niwa-coordination-acp-test--waiting-for-subtask 'acp 'aborted)
+  :doc "gptel child lost"
+  (niwa-coordination-acp-test--waiting-for-subtask 'gptel 'lost)
+  :doc "ACP child lost"
+  (niwa-coordination-acp-test--waiting-for-subtask 'acp 'lost))
 
 (niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
   (niwa-coordination-test--with-workspace
