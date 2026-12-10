@@ -31,6 +31,12 @@ case failed without opening the worker log."
            (text (pp-to-string (ert-test-result-with-condition-condition result))))
       (if (> (length text) 2000) (substring text 0 2000) text))))
 
+(defun niwa-test-runner--write-json (file data)
+  "Write DATA to FILE as JSON without recoding its UTF-8 bytes."
+  (let ((coding-system-for-write 'no-conversion))
+    (with-temp-file file
+      (insert (json-serialize data)))))
+
 (defun niwa-test-runner-dispatch (original &rest _args)
   "Discover tests or run a measured partition through ORIGINAL.
 Read paths from NIWA_TEST_PARTITION and NIWA_TEST_RESULTS.  Without a
@@ -44,13 +50,12 @@ NIWA_TEST_FRESH_FILE requests running that file's inventory immediately."
           (mapcar (lambda (test) (symbol-name (ert-test-name test))) tests)))
     (if (and (not input) (not (getenv "NIWA_TEST_FRESH_FILE")))
         (progn
-          (with-temp-file output
-            (insert (json-serialize
-                     (list :inventory (vconcat inventory)
-                           :files (vconcat
-                                   (mapcar (lambda (test)
-                                             (or (ert-test-file-name test) ""))
-                                           tests))))))
+          (niwa-test-runner--write-json
+           output (list :inventory (vconcat inventory)
+                        :files (vconcat
+                                (mapcar (lambda (test)
+                                          (or (ert-test-file-name test) ""))
+                                        tests))))
           ;; Returning through ERT, rather than exiting here, lets its batch
           ;; driver remove the native-compilation cache it created.
           (funcall original '(member)))
@@ -83,11 +88,10 @@ NIWA_TEST_FRESH_FILE requests running that file's inventory immediately."
                                    (if (ert-test-result-expected-p test result) t :false))
                              (and condition (list :condition condition)))
                             rows))
-          (with-temp-file output
-            (insert (json-serialize
-                     (list :inventory (vconcat inventory)
-                           :ert_seconds (float-time (time-since start))
-                           :tests (vconcat (nreverse rows))))))
+          (niwa-test-runner--write-json
+           output (list :inventory (vconcat inventory)
+                        :ert_seconds (float-time (time-since start))
+                        :tests (vconcat (nreverse rows))))
           stats)))))
 
 (when (getenv "NIWA_TEST_RESULTS")
