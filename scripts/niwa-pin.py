@@ -21,6 +21,7 @@ Protocol: one JSON object per line on stdin, one answer per line on stdout.
   {"id": I, "op": "release", "pin": N}                  close pin N
 Write and unlink optionally take "expected": [SHA256, MODE] or "absent".
 A mismatch returns "stale": true before replacing or removing the entry.
+Other errors before attempting rename or unlink return "untouched": true.
 Write with "existing_parent": true refuses to create any missing parent.
 Writes never reopen anything by name: the directory is walked (creating
 missing components with mkdirat), a temporary file is created there with
@@ -41,6 +42,7 @@ import os
 import secrets
 import stat
 import sys
+from contextlib import contextmanager
 
 FLAGS = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -51,6 +53,16 @@ class Refused(Exception):
 
 class Stale(Refused):
     """The destination changed before the mutation."""
+
+
+@contextmanager
+def before_mutation():
+    """Identify a refusal before even attempting to change the destination."""
+    try:
+        yield
+    except (Refused, OSError, ValueError) as error:
+        error.untouched = True
+        raise
 
 
 def components(path):
@@ -193,9 +205,10 @@ def write(path, mode, data, keep_link, expected, existing_parent):
     KEEP_LINK refuses to replace a symlink at PATH.  Return the directories
     created on the way.  A failed write removes them again and re-raises its
     own error, carrying any it could not remove as `left'."""
-    parent, name = split(path)
-    if not isinstance(mode, int) or not 0 <= mode <= 0o7777:
-        raise Refused("invalid mode")
+    with before_mutation():
+        parent, name = split(path)
+        if not isinstance(mode, int) or not 0 <= mode <= 0o7777:
+            raise Refused("invalid mode")
     created = []
     try:
         place(parent, name, path, mode, data, keep_link,
@@ -217,21 +230,21 @@ def write(path, mode, data, keep_link, expected, existing_parent):
 
 def place(parent, name, path, mode, data, keep_link, created, expected):
     """Write DATA into a temporary file under PARENT and rename it to NAME."""
-    directory = walk(parent, directory=True, create=created)
+    directory = temporary = None
     try:
-        temporary = None
-        for _ in range(16):
-            candidate = ".niwa-write-" + secrets.token_hex(8)
-            try:
-                fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                             | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
-            except FileExistsError:
-                continue
-            temporary = candidate
-            break
-        if temporary is None:
-            raise Refused("could not create a temporary file")
-        try:
+        with before_mutation():
+            directory = walk(parent, directory=True, create=created)
+            for _ in range(16):
+                candidate = ".niwa-write-" + secrets.token_hex(8)
+                try:
+                    fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                 | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
+                except FileExistsError:
+                    continue
+                temporary = candidate
+                break
+            if temporary is None:
+                raise Refused("could not create a temporary file")
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
@@ -241,36 +254,39 @@ def place(parent, name, path, mode, data, keep_link, created, expected):
                 assert_expected(directory, name, path, expected)
             elif keep_link:
                 refuse_link(directory, name, path)
-            os.rename(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
-            temporary = None
-            # A swap of the temporary name can only move the attacker's own
-            # entry into place, never redirect these bytes; report it.
-            placed = os.stat(name, dir_fd=directory, follow_symlinks=False)
-            if (placed.st_dev, placed.st_ino) != (written.st_dev, written.st_ino):
-                raise Refused(f"written file was replaced: {path}")
-        finally:
-            if temporary is not None:
-                try:
-                    os.unlink(temporary, dir_fd=directory)
-                except OSError:
-                    pass
+        os.rename(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        temporary = None
+        # A swap of the temporary name can only move the attacker's own
+        # entry into place, never redirect these bytes; report it.
+        placed = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if (placed.st_dev, placed.st_ino) != (written.st_dev, written.st_ino):
+            raise Refused(f"written file was replaced: {path}")
     finally:
-        os.close(directory)
+        if temporary is not None:
+            try:
+                os.unlink(temporary, dir_fd=directory)
+            except OSError:
+                pass
+        if directory is not None:
+            os.close(directory)
 
 
 def unlink(path, keep_link, expected):
     """Remove PATH's final entry without following any symlink.
     KEEP_LINK refuses to remove a symlink at PATH."""
-    parent, name = split(path)
-    directory = walk(parent, directory=True)
+    directory = None
     try:
-        if expected is not None:
-            assert_expected(directory, name, path, expected)
-        elif keep_link:
-            refuse_link(directory, name, path)
+        with before_mutation():
+            parent, name = split(path)
+            directory = walk(parent, directory=True)
+            if expected is not None:
+                assert_expected(directory, name, path, expected)
+            elif keep_link:
+                refuse_link(directory, name, path)
         os.unlink(name, dir_fd=directory)
     finally:
-        os.close(directory)
+        if directory is not None:
+            os.close(directory)
 
 
 def answer(request, pins):
@@ -325,6 +341,8 @@ def main():
             reply = {"ok": False, "error": text}
             if isinstance(error, Stale):
                 reply["stale"] = True
+            elif getattr(error, "untouched", False):
+                reply["untouched"] = True
             if getattr(error, "left", None):
                 reply["left"] = error.left
         reply["id"] = request.get("id") if isinstance(request, dict) else None

@@ -673,42 +673,66 @@
 (niwa-deftest niwa-note-checkout-write/moved-parent
   (:quiet t)
   (niwa-note-change-test--with-note
-    (let* ((parent (file-name-concat root "parent"))
+    (let* ((parent (file-name-concat root "z-parent"))
            (moved (file-name-concat root "moved"))
            (target (file-name-concat parent "file.txt"))
            (contents "keep me\n")
+           (old "before\nold\nafter\n")
+           (new "before\nnew\nafter\n")
+           (update "*** Update File: source.txt\n@@\n-old\n+new\n")
            (unlink (symbol-function 'niwa-pin-delete-file))
            injected failure)
       (if ,revert
           (progn
             (niwa-note-change-test--propose
-             data-buf "*** Begin Patch\n*** Add File: parent/file.txt\n+keep me\n*** End Patch")
+             data-buf (concat "*** Begin Patch\n" update
+                              "*** Add File: z-parent/file.txt\n+keep me\n*** End Patch"))
             (niwa-note-apply-change note))
         (make-directory parent)
         (write-region contents nil target nil 'silent)
         (niwa-note-change-test--propose
-         data-buf "*** Begin Patch\n*** Delete File: parent/file.txt\n*** End Patch"))
+         data-buf (concat "*** Begin Patch\n" update
+                          "*** Delete File: z-parent/file.txt\n*** End Patch")))
       (cl-letf (((symbol-function 'niwa-pin-delete-file)
                  (lambda (path &rest args)
-                   (when (equal path target)
+                   (if (not (equal path target))
+                       (apply unlink path args)
                      (should (equal contents (niwa-test--read-file path)))
+                     (should (equal (if ,revert old new) (niwa-test--read-file file)))
                      (rename-file parent moved)
-                     (setq injected t))
-                   (apply unlink path args))))
+                     (setq injected t)
+                     (if ,replace-parent
+                         (unwind-protect (apply unlink path args)
+                           (make-directory parent)
+                           (write-region "replacement\n" nil (file-name-concat parent "other")
+                                         nil 'silent))
+                       ;; Exercise a refusal without a definitive mutation status.
+                       (condition-case err (apply unlink path args)
+                         (niwa-pin-refused (signal 'niwa-pin-refused (cdr err)))))))))
         (setq failure (condition-case err
                           (if ,revert (niwa-note-revert-change note 0 workspace)
                             (niwa-note-apply-change note))
                         (error err))))
-      (should injected)
+      (ert-info ((format "Command outcome: %S" failure)) (should injected))
       (should (equal contents (niwa-test--read-file (file-name-concat moved "file.txt"))))
-      (should-not (file-exists-p parent))
-      (should (eq (car-safe failure) 'niwa-change-partial-rollback))
-      (should (equal (nth 2 failure) (list target)))))
-  (revert)
-  :doc "a refused Apply deletion leaves the new location and does not recreate its parent"
-  nil
-  :doc "a refused Revert deletion leaves the new location and does not recreate its parent"
-  t)
+      (should (equal (if ,revert new old) (niwa-test--read-file file)))
+      (should-not (file-exists-p target))
+      (if ,replace-parent
+          (progn
+            (should (equal '("other") (directory-files parent nil "^[^.]+")))
+            (should (eq (car-safe failure) 'niwa-pin-untouched)))
+        (should-not (file-exists-p parent))
+        (should (eq (car-safe failure) 'niwa-change-partial-rollback))
+        (should (equal (nth 2 failure) (list target))))))
+  (revert replace-parent)
+  :doc "an ambiguous Apply deletion failure does not recreate a missing parent"
+  nil nil
+  :doc "an ambiguous Revert deletion failure does not recreate a missing parent"
+  t nil
+  :doc "a refused Apply deletion does not write into a replacement parent"
+  nil t
+  :doc "a refused Revert deletion does not write into a replacement parent"
+  t t)
 
 (niwa-deftest niwa-note-apply-change/missing-sibling
   (:quiet t :doc "a missing batch sibling does not interrupt apply or lose its durable revert record")

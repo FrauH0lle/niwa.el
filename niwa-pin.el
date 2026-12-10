@@ -20,7 +20,8 @@
 (require 'niwa-utilities)
 
 (define-error 'niwa-pin-refused "Path cannot be opened safely")
-(define-error 'niwa-pin-stale "Destination changed before mutation" 'niwa-pin-refused)
+(define-error 'niwa-pin-untouched "Destination was not mutated" 'niwa-pin-refused)
+(define-error 'niwa-pin-stale "Destination changed before mutation" 'niwa-pin-untouched)
 
 ;; `tramp'
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
@@ -163,7 +164,9 @@ to read or write file contents; other requests also give up after
                       "the path pin helper exited"))))
      ((not (plist-get reply :ok))
       ;; A failed write also names the parent directories it could not remove.
-      (signal (if (plist-get reply :stale) 'niwa-pin-stale 'niwa-pin-refused)
+      (signal (cond ((plist-get reply :stale) 'niwa-pin-stale)
+                    ((plist-get reply :untouched) 'niwa-pin-untouched)
+                    (t 'niwa-pin-refused))
               (cons (plist-get reply :error)
                     (when-let* ((left (plist-get reply :left)))
                       (list (mapcar (lambda (path) (concat prefix path)) left))))))

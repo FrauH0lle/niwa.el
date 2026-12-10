@@ -533,14 +533,14 @@ does and re-signal; an incomplete rollback signals
              (if batch (push after batch-expected)
                (push after expected)
                (if mutate (funcall mutate snapshot after)
-                 (condition-case stale
+                 (condition-case refusal
                      (setq created-directories
                            (append created-directories
                                    (niwa-change--pinned-mutate snapshot after keep-links check-at-write)))
-                   (niwa-pin-stale
+                   (niwa-pin-untouched
                     ;; This path was not mutated, even if it now matches AFTER.
                     (pop expected)
-                    (signal (car stale) (cdr stale))))))))
+                    (signal (car refusal) (cdr refusal))))))))
           (when batch
             (niwa-change--assert-current currentp)
             (setq expected (nreverse batch-expected))
