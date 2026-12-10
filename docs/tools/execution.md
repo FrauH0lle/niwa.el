@@ -45,10 +45,9 @@ to a finished execution or start a replacement merely because no new output arri
 
 Use Monitor for repeated events, not a single awaited result. A Bash command
 with an `until` loop is sufficient for one eventual result. Monitor requires a
-non-empty `description`, shares Bash's command permission and confinement checks,
-and is available only to root. It returns an execution ID immediately and keeps
-watching after the turn ends. It does not bypass command denials or grant extra
-authority. Monitors exist only in the current Emacs run and are not restarted
+non-empty `description` and is available only to root. It returns an execution
+ID immediately and keeps watching after the turn ends. Monitors exist only in
+the current Emacs run and are not restarted
 when a session resumes.
 
 Each newline-terminated stdout line is an event, including empty lines. CRLF
@@ -89,18 +88,17 @@ the Watching presentation above. Expanded details contain the
 execution ID, working directory, output counts, routine exit facts, the full
 command, and bounded output. Output is collapsed by default, including while
 the command runs. Explicitly opened sections stay open through progress and
-settlement. Consequential sandbox warnings and truncation remain visible, and
+settlement. Truncation remains visible, and
 retained output remains accessible where available. A collapsed row marks a
 truncated whole-execution preview even when each individual poll returned its
 entire unread chunk; observation omission counts remain unchanged.
 Live progress displays the execution owner's bounded output tail without an
-additional line cap, and retains material sandbox disclosures as the row updates.
+additional line cap.
 Launch failures retain their diagnostic separately from stdout: expanding the
 original execution row (including an Eval child) or its read-only fallback shows
 the failure cause even when the command produced no output. Errors after launch
 remain visible without being mislabeled as startup failures.
-When the original row is gone, read-only evidence retains material sandbox
-disclosures and marks a truncated preview unless a readable retained output
+When the original row is gone, read-only evidence marks a truncated preview unless a readable retained output
 artifact accounts for the execution's reported output bytes. A readable older
 snapshot warns that later output may be missing; if the byte count is unknown,
 a truncated preview remains marked as such. Forwarded completion facts retain
@@ -143,7 +141,7 @@ input and stop actions remain compact linked interactions; submitted input is
 available on disclosure rather than in the collapsed label. Their `Show result`
 link opens the original execution row, including an Eval child, or shows retained
 read-only evidence (or an explicit absence) if the row is unavailable. Failed control
-operations, such as a permission denial or invalid execution handle, remain
+operations, such as an invalid execution handle, remain
 visible. A command's nonzero exit is recorded on the command, not presented as
 a failed input or polling operation that successfully observed it. The model
 still receives the original failure status, command outcome, and output.
@@ -203,6 +201,6 @@ mutations must remain sequential.
 
 Raw exit codes are retained. A simple grep/rg no-match, diff difference, or
 test/[ false is an expected command outcome with its own classification. These
-are distinct from launch errors, permission denial, cancellation, and commands
+are distinct from launch errors, cancellation, and commands
 that actually failed. Inspect output and the settled status before reporting
 completion.

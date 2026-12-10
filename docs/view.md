@@ -54,7 +54,7 @@ authoritative transcript.
   compact Markdown-rendered turns, and the status and interaction zones at its
   end. It does not hold an editable draft.
 - **Composer buffer**: `niwa-composer-mode`. Its first line is the read-only
-  rail (mode badge, request activity, and pending actions). Below it are the input
+  rail (Plan badge, request activity, and pending actions). Below it are the input
   prefix and one editable draft per view, with its own caret, undo, history,
   and completion. Each eligible window showing an editable view gets a composer
   directly below it; splits share one draft, not one caret. Submitting it
@@ -145,7 +145,7 @@ Stream and tool callbacks temporarily bind that pointer to the inspection view.
 The observer module declares the pointer as a special variable itself, so this
 routing also works when compiled before the session structs have been loaded.
 
-Agent transcript views are observation-only. Permission, Ask,
+Agent transcript views are observation-only. Ask,
 plan, and other actionable interactions remain exclusively in the parent
 view. A transcript header may report that an agent is blocked, but the
 transcript view never duplicates interaction controls or owns their callbacks.
@@ -271,13 +271,6 @@ in its own session, or open the history inspector.
 Status, agent, task, and interaction redraws preserve the composer draft and
 point exactly,
 including a multiline draft whose first editable character is `>`.
-Permission cards in the interaction zone start folded; `TAB` re-renders the
-queue head with its details, which also preserves the draft and point. The
-card tags its Keys row, its command or expression, and its two detail blocks
-with zone anchors, so point on the Keys row stays on it when `TAB`, `c`, `n`,
-`p` or `g` redraws text above it; restoring by offset had moved point from the
-Keys row into the middle of the expanded command. The
-[permissions manual](permissions.md) owns what a folded card must show.
 
 ## Render flow
 
@@ -807,18 +800,9 @@ are neutral, not errors. Missing agent outcomes never imply success. These
 labels use structured envelope attributes, not body prose or the current agent
 registry, so saved transcripts reconstruct them without live execution state.
 
-Accepted reviewer `allow-once` decisions add one subdued **Auto-approved · once**
-hint to the affected tool header, with a bounded explanation on hover. The
-canonical `:permission-approvals` records are display-only: they do not authorize
-anything, and ordinary rules, human approval, and historical calls without
-recorded provenance do not acquire a hint. Status remains independent; an
-approved call can subsequently fail. Pipeline admission binds pending rows to
-durable tool-use IDs before approval, so identical concurrent calls cannot
-exchange hints when they settle out of order. The same header handles settled,
-restored, and nested rows. Child approvals stay on their own rows.
-Original Bash rows retain approval across execution yield and progress, while
-polling calls do not inherit that approval. Browser tool presentations carry
-the same bounded tooltip and row-local hint, preserving disclosure choices.
+Saved tool rows with historical reviewer `allow-once` metadata can still show
+**Auto-approved · once** in Emacs and the browser. The hint describes that row's
+past review; it neither grants authority nor implies that the call succeeded.
 
 Background notice bodies always start collapsed. Ordinary message bodies start
 collapsed above `niwa-view-mailbox-collapse-line-threshold`.
@@ -928,10 +912,9 @@ its children's states. Rows that demand individual presentation — agent
 handles, compound tools, rows carrying hook audits, rows their renderer wants expanded or
 compact, and coalescing rows — never fold into a group; they split the run
 around themselves. A standalone hook audit row splits the run the same way.
-A row's own sandbox disclosure (`◇ Sandbox: …`) is not a hook audit: it stays
-with the row inside the group, so Bash folds like Read and Grep. When a member
-ran without confinement, the folded header says so once, as `· unconfined`
-after the summary; each expanded row keeps its own disclosure line.
+A historical row's saved sandbox disclosure (`◇ Sandbox: …`) stays with that
+row, not as a hook audit. A folded group containing a row marked unconfined
+shows `· unconfined` once; each expanded row keeps its own disclosure.
 Hidden rows such as routine polls, the transcript's own completion delivery
 and request summaries, which render after the activity they close, neither
 join nor split it. In-flight calls join the trailing run as running members. Substantive thinking also splits surrounding tool runs:
@@ -1039,8 +1022,8 @@ archive does not hide available later terminal evidence. If the source row is
 gone, the result link opens retained output read-only instead of navigating
 into the parent's segments. An empty retained output is shown as an explicit
 no-output result; only absent evidence reports an unavailable result.
-The read-only fallback shows material sandbox disclosures and marks incomplete
-preview output when the complete output artifact is unavailable. A readable
+The read-only fallback preserves any saved sandbox disclosures and marks
+incomplete preview output when the complete output artifact is unavailable. A readable
 artifact capped by the execution output limit remains marked as truncated. A process
 signal is labeled as signaled rather than as a requested stop in the Bash row
 and completion breadcrumb; the guest projection reports it as a failure without
@@ -1056,10 +1039,10 @@ Expanding a group rebuilds its rows from the folded run alone:
 containing property run, so the segment beginning where the run ended is
 dropped instead of being summarized as one more reasoning occurrence.
 
-After an interactive ApplyPatch review settles, the applied patch row opens
-expanded on a preview of its first two changes with an `… N more changes`
-tail (the rendering's `:preview-body`); collapsing and re-expanding shows
-the complete diff. Unreviewed edits/full-auto applications stay collapsed.
+Ordinary ApplyPatch runs without an approval card and its diff starts folded.
+Historical rows marked as reviewed still open on a short preview; folding and
+re-expanding them shows the complete diff. [Note Apply](sessions.md#note-conversations)
+remains a separate review of prepared changes.
 
 ## Zones
 
@@ -1076,15 +1059,14 @@ of truth. The zones and rail are display and interaction chrome.
 |   inline agent/tool handles, and any in-flight live tail.    |
 +------------------------- status marker ----------------------+
 | Status zone                                                  |
-|   Active child confinement, tasks, and aggregate agent rows. |
+|   Tasks and aggregate agent rows.                            |
 +---------------------- interaction marker --------------------+
 | Interaction zone                                             |
-|   Permission prompts, plan approvals, Ask,                   |
-|   pending input, approvals, and preview controls.            |
+|   Plan approvals, Ask, pending input, and preview controls.  |
 +-------------------------- transcript tail -------------------+
 
 +-------------------------- composer window -------------------+
-| Permanent rail: mode, pending actions, and live activity     |
+| Permanent rail: Plan, pending actions, and live activity     |
 | Read-only input prompt, then editable draft                  |
 | Mode line                                                    |
 +--------------------------------------------------------------+
@@ -1111,20 +1093,20 @@ Terminology:
 - **Interaction zone**: user-action chrome between
   `niwa-view--interaction-marker` and the transcript tail; it is for
   pending input and controls that require user response.
-- **Rail**: the permanent first line of the composer buffer. It shows the mode
-  badge, pending-action counts with an actionable `C-c C-j` hint, and foreground
+- **Rail**: the permanent first line of the composer buffer. It shows the Plan
+  badge when active, pending-action counts with a `C-c C-j` hint, and foreground
   activity while a request runs. It does not start an animation timer while
   idle. The rail fits the narrowest composer window: activity yields space
-  before the mode and pending-action hint.
+  before the Plan badge and pending-action hint.
   A window resize refits the rail from `window-size-change-functions`, which
   run before windows redisplay. A scroll notification only queues a visibility
   check for animation; it does not rewrite the rail during redisplay. A label
   that went stale while offscreen waits for the next once-a-second refresh.
   Its elapsed value measures active request work, excluding
-  time spent awaiting an Ask answer, permission decision, Plan approval,
-  ApplyPatch review decision, or direct request input. During those waits it
-  reads `Waiting for input` and every indicator holds still. Queued
-  Pending Inputs and an armed session fork do not pause active elapsed time.
+  time spent awaiting an Ask answer, Plan approval, or direct request input.
+  During those waits it reads `Waiting for input` and every indicator holds
+  still. Queued Pending Inputs and an armed session fork do not pause active
+  elapsed time.
 - **Composer**: the separate input buffer, not the pinned prompt header.
   Explicit and soft-wrapped continuation
   lines are indented by the width of the prompt's last line, so the draft
@@ -1139,7 +1121,7 @@ Only composer edits are undoable. Transcript redraws no longer share the
 composer's undo list. Transcript inspection views and generated data buffers
 keep no undo history.
 Rebuilding the prompt is also chrome: undoing a draft never restores an older
-permission badge or prompt prefix inside the composer.
+prompt prefix inside the composer.
 
 Zone changes and re-renders preserve the surviving visited interaction or
 status row, or the logical reading position, in each transcript window. A
@@ -1173,7 +1155,7 @@ transcript's insertion cursor.
 A submission that starts in the composer captures the draft it forwards, so a
 draft typed while `UserPromptSubmit`, skill preparation, or a slash command
 runs asynchronously survives the send it started, together with its mention
-bindings, dropped-file grants, and point within the draft. Acceptance clears
+bindings and point within the draft. Acceptance clears
 the composer only while it still holds the captured draft. A submission that
 captured no draft clears unconditionally: a drained pending input already
 required an empty composer, and a buffer with no composer has none to protect.
@@ -1251,7 +1233,7 @@ context. There is no special card, history inspector, or old-data conversion.
 The retained frame surface displays a note's conversation, anchored at the note's
 source position through `niwa-note-frame.el`.
 It shows
-the real view buffer, so permissions, Ask, patch review, streaming, and the
+the real view buffer, so Ask, Note Apply, streaming, and the
 composer work in it unmodified and no second renderer exists. See
 [ADR 0106](adr/0106-directive-frame-is-a-child-frame.md) for why an overlay
 cannot host these interactions.
@@ -1421,7 +1403,7 @@ cannot hide the operational controls.
 The workspace root uses Emacs path abbreviation normally, truncates to
 the final directory when space is tight, and disappears before the
 right-side state is dropped. Clickable parts route to session cockpit
-surfaces such as top, mode, model, and tools. The request state is
+surfaces such as top, Model, and Tools. The request state is
 plain status text. Goal status/turns and the model name are separate links:
 the model always opens Model, even when a Goal is active or completed.
 **compact on/off** toggles automatic compaction for this open local-history
@@ -1435,7 +1417,7 @@ data-buffer header line; gptel-owned header controls stay in the raw
 data buffer. The request state is `settling` while a lost turn's deferred
 terminal work still owns the session. The tab line is evaluated on every
 redisplay, so the strip is cached by its raw inputs: session name, root,
-target identity, publication and lease state, permission and Plan mode,
+target identity, publication and lease state, Plan mode,
 request state, model, Goal status and turns, preset, compaction, tool
 count, width, display type and selected window. Each redisplay reads them
 without entering the transcript buffer and formats labels only when one
@@ -1491,8 +1473,8 @@ waiting to restore.
 
 Its header is one identity line — session, request state,
 workspace root, and execution target — followed by a warning-face alert line
-only when session state is off-nominal: an unready target, an unavailable
-sandbox, a lease that is neither owned nor local, or a pending publication.
+only when session state is off-nominal: an unready target, a lease that is
+neither owned nor local, or a pending publication.
 The complete target and durability state is the `i Session info` panel, so
 nominal state costs the cockpit no lines. Commands are grouped as
 Conversation, History, Configure, Workspace (Executions, Worktree, Artifacts,
@@ -1761,7 +1743,7 @@ width, fringeless, applies.
 
 ```text
 ─── background work · 1 blocked · 2 agents · 1 command · 1 monitor [-] ──
-  ▸ Blocked   agent    /root/reviewer · 1m 05s · waiting for permission
+  ▸ Blocked   agent    /root/reviewer · 1m 05s · waiting for input
   ▸ Running   agent    /root/counter · 35s · opus:medium
   ▸ Running   bash     Run test suite · 14m 07s
   ▸ Watching  monitor  Server log errors · 2m 10s · 3 events · until 08:40
@@ -1944,7 +1926,7 @@ the store:
 ApplyPatch matches hunks against current content, so a write planned on an
 older copy fails and the model rereads; that is the store's concurrency
 check, without a lease. Bash can write an artifact's files too, but records no
-version until a supported save does; the sandbox keeps it out of `.state/`. Only the primary file, the
+version until a supported save does. Only the primary file, the
 first written into the id directory, is versioned; other files there (assets)
 change without versions.
 
@@ -2022,7 +2004,7 @@ reapplies them when the theme changes; nothing is computed during redisplay.
 Secondary text (metadata, hints, labels) inherits `niwa-view-dim`, which is
 the theme's `shadow` wherever that clears `niwa-muted-contrast` and a muted
 foreground otherwise. Folded content keeps the dimmer `niwa-view-muted`. Cards
-such as permission prompts use `niwa-view-panel`; dim text inside a card uses
+such as Ask prompts use `niwa-view-panel`; dim text inside a card uses
 `niwa-view-panel-dim`, derived against the panel instead of the default
 background. Code blocks and patch
 review tints keep the theme's own background when it is visible and get a
@@ -2031,7 +2013,7 @@ mark a glyph, a gutter or a one-word state, not sentences: `warning` text is
 2.3:1 on the stock light theme. A user or theme setting on any of these faces
 wins over the derivation.
 
-Interaction cards (permission, plan, control transfer) add no rows of their
+Interaction cards (Ask, plan, control transfer) add no rows of their
 own: a gutter bar in the card's colour marks each row, and key hints share one
 format, `KEY label · KEY label`, from `niwa--prompt-keys`.
 
@@ -2057,7 +2039,7 @@ properties are valid for view navigation, activation, collapse, and targeted
 refresh decisions, but they are UI cache only. Durable conversation state
 continues to live in the data buffer and session structures. The zone module
 owns managed region overlays. Remaining interaction overlays are opaque
-callback handles for permission, plan, Ask, and preview flows;
+callback handles for plan, Ask, and preview flows;
 they are not parallel renderers.
 
 Zone reconciliation keeps point, mark, window points and window starts inside
@@ -2087,7 +2069,7 @@ raw fragment offsets.
 `niwa-interaction-prompt.el` owns the common lifecycle for those opaque
 handles: exactly-once settlement, request-local cancellation, buffer-kill
 cleanup, weak request-registration bookkeeping, and standard prompt framing.
-Ask, permission, plan, and preview code retain their domain-specific
+Ask, plan, and preview code retain their domain-specific
 descriptors and outcomes.
 
 Arriving prompts leave point in the draft or history. `C-c C-j` explicitly visits
@@ -2111,7 +2093,7 @@ Current fragment namespaces:
   its window: a popup split once changed it from 6 to 4 lines (15 to 10
   expanded), and the panel re-flowed at the next unrelated status redraw.
 - `interaction`: pending-input summaries and user controls plus a
-  non-navigatable `:separator` fragment. Ask, permission, plan, preview, and
+  non-navigatable `:separator` fragment. Ask, plan, preview, and
   pending-input
   callers continue to use the descriptor registry.
 - `progress`: the foreground `request` progress row between the interaction
@@ -2257,7 +2239,7 @@ mode transitions for the next user command.
 Restoration also runs when a writer exits with an error. Managed-zone updates
 retain fragment-relative selections inside the changed zone and use advancing
 markers for positions in neighboring zones. Growing or removing status rows
-therefore keeps the reader in the same permission prompt below them.
+therefore keeps the reader in the same interaction prompt below them.
 
 Region-based note creation uses
 `niwa-view-call-preserving-window-configuration` around minibuffer input.
@@ -2575,8 +2557,8 @@ Tool-rendering caches are disposable UI caches, not just text caches.
 A complete tool block followed by its merged hook audits is cached under the
 whole span's key; only an incomplete or partially covered block is reparsed.
 Cache keys must include session-side state that changes visible
-headers/status — currently permission-queue origins and pending plan
-approval — and collapsed-header cache entries should omit large bodies
+headers/status — such as pending Plan approval — and collapsed-header cache
+entries should omit large bodies
 so expansion can recompute body content when needed. The collapsed projection
 also requests summary-only renderer work: Bash skips output cleanup and prefix
 construction, and Eval skips returned-value formatting and nested-row
@@ -2745,16 +2727,15 @@ limits.
 Idle session with no live status or queued controls:
 
 ```text
-main  ~/project/                                      ask · idle · gpt-5.5 · 20 tools
+main  ~/project/                                            idle · gpt-5.5 · 20 tools
 
-[ask]
 > draft starts here
 ```
 
 Active request with a running tool call and pending input:
 
 ```text
-main  ~/project/                                   ask · running · gpt-5.5 · 20 tools
+main  ~/project/                                         running · gpt-5.5 · 20 tools
 
 You
 Please inspect the view layout.
@@ -2772,20 +2753,19 @@ Follow-ups
 
 Working... · 42s
 
-[ask]
 > editable composer draft
 ```
 
-Active tasks, agents, and an interaction prompt:
+Active tasks, agents, and a Plan question:
 
 ```text
-main  ~/project/                                   ask · running · gpt-5.5 · 20 tools
+main  ~/project/                                  Plan · running · gpt-5.5 · 20 tools
 
 You
-Implement the change.
+Plan the change.
 
 Assistant
-I'll work on the changes.
+I'll outline the change and how to verify it.
 
 -- tasks -------------------------------------------------------
   Main 1 open
@@ -2797,21 +2777,24 @@ I'll work on the changes.
   ▸ Running   agent    /root/verifier · opus:high
   [Manage]
 
--- 1 permission prompt pending --------------------------------
+-- 1 question --------------------------------------------------
 
-Allow Bash?
-  npx @emacs-eask/cli test ert test/test-niwa-view.el
+  1  Which approach should the plan cover?
+     ○ 1  Keep the existing interface
+     ○ 2  Revise the interface
+
+  [ Submit ]  0 of 1 answered
 
 Waiting for input · 1m 08s
 
-[Plan · ask]
+[Plan]
 >
 ```
 
 Busy session showing every view-owned zone at once:
 
 ```text
-main  ~/project/                                   ask · running · gpt-5.5 · 20 tools
+main  ~/project/                                         running · gpt-5.5 · 20 tools
 
 You
 Update the view docs and verify the spinner layout.
@@ -2831,11 +2814,11 @@ I'll update the docs, run the focused checks, and ask before any risky action.
   Agent: verifier -- check spinner ordering [blocked · waiting]
 
 ─── background work · 1 blocked · 2 agents [-] ─────────────────
-  ▸ Blocked   agent    /root/verifier · waiting for permission
+  ▸ Blocked   agent    /root/verifier · waiting for input
   ▸ Running   agent    /root/explorer · opus:medium
   [Manage]
 
--- 1 question · 1 permission · 2 pending inputs ---------------
+-- 1 question · 2 pending inputs ------------------------------
 
   1  Which validation should run next?
      ○ 1  Focused view tests
@@ -2879,7 +2862,6 @@ related input bindings are:
 - `C-c C-l`: browse history
 - `C-c C-u`: clear current input
 - `C-a`: beginning of input line
-- `Shift-TAB` / `<backtab>`: cycle `ask`, `edits`, and `full-auto`
 - `C-<tab>` in the composer: toggle Plan
 
 These bindings apply only while point is in the editable composer. They use
@@ -2905,8 +2887,8 @@ The composer installs slash command completion, `$` skill completion,
 and display-only skill argument hints. Root slash completion offers local
 commands; root `$` completion offers user-invocable skills. Both insert a
 real space after a completed root name. Command argument completion is
-available for commands with useful candidate sets, such as `/mode` and
-`/model`. Skill hints are rendered
+available for commands with useful candidate sets, such as `/model`.
+Skill hints are rendered
 as a zero-width overlay at the end of the draft from `argument-hint` or
 remaining `arguments` names. Their place and visibility depend only on the
 draft, never on point, so moving the cursor never reflows the composer; a
@@ -2935,12 +2917,8 @@ image is saved, the view inserts it as an `@file` mention instead of
 yanking text. If no clipboard image is available, normal `yank` behavior
 is used.
 
-Each dropped file also records a pending exact-file grant on the session.
-If the next send still contains an `@file` mention for that same expanded
-path, the grant becomes an in-memory session-scoped `Read` grant for that
-exact path. The grant does not create a directory rule, does not apply to
-write tools, and is not persisted with the session. Clipboard image paste
-uses the same pending-grant path.
+Dropping a file or pasting an image supplies a mention, not additional tool
+authority. Mentions resolve when the message is prepared for delivery.
 
 ## Pending Input
 
@@ -2955,7 +2933,7 @@ this root steering route.
 Retained-agent buffers refuse native gptel steering: use `SendMessage`
 for their existing retained delivery path. Native gptel
 reject-and-steer confirmation actions likewise direct managed sessions to
-niwa's permission feedback or composer. This keeps raw native steering out
+niwa's composer. This keeps raw native steering out
 of agent FSMs and assistant-output accumulation. Ordinary gptel buffers retain
 their native commands.
 
@@ -3021,7 +2999,7 @@ presentation limits never change the complete queued input.
 
 `C-c C-w` withdraws the newest accepted pending entry across both categories,
 even after queue reordering or conversion. It restores bound mention text,
-attachment grants, reserved hook context, and the entry's composer scope. It
+reserved hook context, and the entry's composer scope. It
 refuses an existing draft (including whitespace), a draft already saved in the
 destination scope, or a running composer submission/edit. Clear or send the
 restored draft before withdrawing the next entry. This command does not pause
@@ -3054,7 +3032,7 @@ failed follow-ups explicitly retried by Resume, remain behind it and drain as
 usual. Live steering retains its already accepted hook/skill preparation;
 cold-restored text prepares normally. A blocked dispatch retains the combined
 message at the queue head, available for retry, editing or retraction. Resume
-does not bypass readiness, permission or Plan holds and requires closing
+does not bypass readiness, admission or Plan holds and requires closing
 an open Pending Inputs cockpit first. Its steering turn is an explicit user
 turn, like a manual send: Resume does not change the Goal's state. Goal-owned
 queued follow-ups remain held while that Goal is paused, blocked or
@@ -3067,7 +3045,7 @@ attachments, guest attribution, and scope, or delete the entry. `R` clears the
 failure pause only after both categories contain no unresolved failed entries;
 closing the cockpit then resumes eligible delivery.
 
-Permission, Ask, Plan, and other user-input overlays do not disable either
+Ask, Plan, and other user-input overlays do not disable either
 queue. An unresolved interaction merely postpones steering injection and
 follow-up dispatch; closing the last one, including a child agent's card
 answered while the root session is idle, offers queued follow-ups again.
@@ -3082,7 +3060,7 @@ waiting. A failed background-event turn does not wake again. Follow-ups and
 background events count toward an active [Goal](goals.md), except when the
 background turn starts for a scheduled wake-up, alone or with other mail. A
 background-event turn waits for an idle transport and then rechecks every
-follow-up hold below, plus queued follow-ups and any pending permission, Ask,
+follow-up hold below, plus queued follow-ups and any pending Ask
 or Plan interaction, so it never replaces a draft or interrupts a decision;
 deleting the draft or closing the last interaction offers it again. The
 failure pause holds a background-event turn only while queued steering or
@@ -3095,9 +3073,8 @@ Goal continuation when neither input remains. No live
 root view means no wake. A hidden attribution record suppresses both the wake
 heading and its trigger prompt in the view, including after rerender, archive,
 and restore. The visible turn begins with its background notice lines. Its
-model-facing prompt is fixed and says it is not a user message, and the
-permission reviewer reads it as the latest user turn on those terms; the
-reported output arrives as mailbox records, which never count as user input.
+model-facing prompt is fixed and says it is not a user message. The reported
+output arrives as mailbox records, which never count as user input.
 
 Automatic follow-up delivery also waits while the composer holds a draft, so
 a queued turn never replaces or clears text the user is still writing. The
@@ -3122,8 +3099,7 @@ Goal continuation cannot dispatch past that hold. A fresh root send rebinds
 ordinary detached steering to its newly admitted request in the same order and
 releases the interrupt hold; failed-turn entries are never rebound implicitly.
 
-Entries retain atomically bound mention text and dropped-file grants; a grant remains active in memory only after its entry is delivered. It is not
-persisted in the session sidecar.
+Entries retain atomically bound mention text.
 Follow-ups run skill planning, mention expansion, and `UserPromptSubmit` only
 when their own turn dispatches; an already prepared steering entry is not
 prepared twice. Accepted input is added to ordinary workspace input history.
@@ -3248,14 +3224,11 @@ and the original and submitted prompt text:
     Please review this file.
 ```
 
-Tool calls blocked by `PreToolUse` or `PermissionRequest` stay visible as
-normal tool attempts, with a short second line showing which hook blocked
-the call and the hook-provided reason.  Forced `ask` decisions are also
-shown on the affected tool attempt.  `allow` decisions are not rendered
-unless they suppress a permission prompt that would otherwise have been
-shown.  A `PreToolUse :updated-input` rewrite is shown on the same tool
-row as `◇ hook changed tool input`; expanding it shows the event,
-supporting message/reason, and original versus updated tool args.
+Tool calls blocked by `PreToolUse` stay visible as normal tool attempts, with
+a short second line naming the hook and its reason. Saved transcripts can
+still show historical `PermissionRequest` blocks. A `PreToolUse :updated-input`
+rewrite is shown on the same tool row as `◇ hook changed tool input`; expanding
+it shows the event, supporting message/reason, and original versus updated tool args.
 
 `PostToolUse` and `PostToolUseFailure` context is rendered on the affected
 tool result row, not the next user turn, because the hook modifies the

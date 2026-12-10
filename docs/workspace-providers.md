@@ -33,16 +33,22 @@ it runs only when you call a command. No timer or service starts.
   unread input. Replay does not retarget it; send a new qualifying event if the
   work is still needed. This does not cancel a running turn, hold unrelated
   owner reports, or change Outbox reply authority.
+- Admitted comments run like the owner's prompts, with the deployment's access
+  to files, shell, network, and live Lisp. Enable Inbox routes only for input you
+  trust with that access. See [Tool execution and access](permissions.md).
 - A `#issuecomment-N` reference on the pinned issue is added as quoted context;
   an unavailable one is noted, and a lookup that may succeed later stops the
   poll with a warning so it is retried.
-- Replies are drafts. With `reviewed`, review and approve the exact text; with
-  `allow` a standing grant posts to this issue only. The first reviewed or
-  allowed grant waits for `M-x niwa-workspace-inbox-accept-pending-settings`,
-  which shows the disclosure caveat: replies are public. Nothing posts before
-  you accept it. Settings you wrote directly (no pending update) are refused with a
-  visible warning until you run `M-x niwa-workspace-inbox-accept-disclosure`;
-  a send refused earlier stays refused, so stage a fresh draft afterwards.
+- Replies are drafts by default. With `reviewed`, approval covers only the
+  exact text and destination shown in Outbox review. With `allow` a standing
+  grant posts to this issue only. A tool result or internal report does not
+  authorize a post. The first reviewed or allowed grant waits for
+  `M-x niwa-workspace-inbox-accept-pending-settings`,
+  which explains what admitted work can access. Posted replies are public.
+  Nothing posts before you accept the disclosure. If you wrote the settings
+  directly (no pending update), sends are refused with a visible warning until
+  you run `M-x niwa-workspace-inbox-accept-disclosure`. A send refused earlier
+  stays refused, so stage a fresh draft afterwards.
 - `M-x niwa-github-watch-pr-now` asks for one owner notice when a pull request
   merges. The session that opened it keeps its private context.
 - The token may be your own account's. `:agent` is then a handle you mention,

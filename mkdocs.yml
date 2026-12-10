@@ -15,7 +15,6 @@ nav:
       - Agents and tasks: agents.md
       - Mentions: mentions.md
       - Skills and plugins: skills.md
-      - Patch review: preview.md
       - Buddy notes: buddy.md
       - Sessions and recovery: sessions.md
       - Memory and journal:
@@ -25,7 +24,7 @@ nav:
           - Decisions, application and recovery: memory-recovery.md
           - Shared working-note lifecycle: memory-notes.md
           - Journal capture and retention: memory-journal.md
-      - Permissions and confinement: permissions.md
+      - Tool execution and access: permissions.md
   - Architecture:
       - System architecture: architecture.md
       - Module map: module-map.md

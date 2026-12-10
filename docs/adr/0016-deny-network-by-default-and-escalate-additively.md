@@ -1,5 +1,7 @@
 # Deny network by default and escalate additively
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 The default confined Bash and fresh Eval profile denies outbound network
 access.  Niwa returns the original failure and confinement facts to the
 model, whose system guidance directs it to make a new, justified tool call when

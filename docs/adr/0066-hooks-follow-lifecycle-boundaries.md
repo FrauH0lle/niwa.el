@@ -1,5 +1,7 @@
 # Hooks Follow Lifecycle Boundaries, Not Model Requests
 
+Permission-request queue integration is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); lifecycle hooks remain.
+
 ## Current decision
 
 Expose niwa event plists at domain boundaries rather than exposing provider

@@ -1,5 +1,7 @@
 # Confine protected paths by default
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 In Ask and Edits, child-process confinement reinforces protected-path permission checks so
 indirect access cannot bypass shallow Bash operand analysis.  Project `.git`
 is read-only by default, preserving Git inspection while requiring additive

@@ -1,5 +1,7 @@
 # Worktree session owns plan execution
 
+The per-request permission-mode override is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 ## Current decision

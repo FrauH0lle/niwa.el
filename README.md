@@ -582,19 +582,15 @@ conversation history. Selective region undo remains text-only.
 
 ### Workspaces
 
-niwa assigns buffers to a project workspace which is used to determine in
-which folders the LLM is allowed to operate. A native file tool targeting an
-exact path outside those roots prompts for read or write access. The user can
-grant that invocation only, the current session, or the workspace persistently;
-the grant does not add a workspace root or authorize Bash/Eval code. The default
-allowed roots are the workspace root, Emacs' temporary directory, configured
-memory roots, the configured plans directory, and manually configured roots.
+Niwa assigns buffers to a project workspace. Project roots guide discovery
+such as `@file` completion; they do not restrict what tools can access. See
+[Tool execution and access](docs/permissions.md) for the deployment boundary.
 
 | Command                       | Command Description                                                |
 |-------------------------------|--------------------------------------------------------------------|
-| `niwa-add-project-root`    | Add a directory to the additional allowed roots for the workspace. |
-| `niwa-remove-project-root` | Remove a directory from the additional allowed roots.              |
-| `niwa-list-project-roots`  | Display all currently allowed roots for the workspace.             |
+| `niwa-add-project-root`    | Add an additional project root for the workspace.                   |
+| `niwa-remove-project-root` | Remove an additional project root.                                  |
+| `niwa-list-project-roots`  | Display the workspace root and additional project roots.             |
 
 | Custom Variable                      | Variable Description                                                      |
 |--------------------------------------|---------------------------------------------------------------------------|
@@ -1126,8 +1122,14 @@ transaction. A suggested Note change is still reviewed separately before Apply.
 ### Tool access
 
 Tools run directly with the deployment's access. Room and Inbox admission
-control which input can start work, and exact Outbox approval controls what
-can be posted. See [Tool execution and access](docs/permissions.md).
+control which input can start work. For posts that require review, Outbox
+approval applies only to the exact content reviewed. See
+[Tool execution and access](docs/permissions.md).
+
+`Eval` runs Lisp in the editor (`live`) or a new Emacs process (`batch`). Live
+Lisp can call Niwa tools through `niwa-call-tool`. [Rewind](docs/sessions.md#rewind)
+can prepare recorded file reversals and offer saved workspace differences for
+review, including Bash and Eval edits. It does not write working files for you.
 
 ### Hooks
 
@@ -1522,8 +1524,6 @@ The maintained detail docs live in [`docs/`](docs/):
   and the deployment boundary.
 - [`docs/agents.md`](docs/agents.md) — built-in agents, retained asynchronous execution,
   mailboxes, task status, and review flow.
-- [`docs/preview.md`](docs/preview.md) — inline diff preview behavior and
-  keybindings.
 - [`docs/mentions.md`](docs/mentions.md) — `@note`, `@ref`, `@file`, `@agent`, and
   `@mcp` expansion.
 - [`docs/skills.md`](docs/skills.md) — `SKILL.md` discovery, local slash

@@ -57,7 +57,6 @@ Data model
   niwa-transport.el        remote reentrancy detection and idle-transport deferral
   niwa-sleep.el            OS sleep inhibitor while turns, commands or shares are active
   niwa-execution-target.el immutable local/TRAMP target, path domains, readiness
-  niwa-execution-grants.el protected-boundary-aware child authority coverage
   niwa-execution.el        managed execution registry, admission, and facade
   niwa-execution-process.el opaque child, process-group, and spool lifecycle
   niwa-execution-spool.el  asynchronous retired-output compression and disposable logical resource views
@@ -126,7 +125,7 @@ Chat / view
   native/niwa-wait.c       guarded timed condition waits for telemetry sampling
   niwa-view-power.el       shared battery observations and effective FPS policy
   niwa-pending-inputs.el   pending queue, steering, delivery, and cockpit
-  niwa-patch-review.el     staged ApplyPatch review UI
+  niwa-patch-review.el     staged Note Apply review UI
   niwa-plan-mode.el        Plan conversations and proposal approval UI
   niwa-view-interaction.el interaction registration, ordering, callback overlays, redraw
   niwa-view-control-transfer.el cooperative transfer polling, presentation, and commands
@@ -147,7 +146,7 @@ Chat / view
   niwa-view-fontify.el     quiet generic and reusable Markdown fontification
   niwa-collaboration.el    live browser room and lifecycle facade
   niwa-collaboration-guest.el  untrusted guest protocol and input handling
-  niwa-collaboration-owner.el owner-link permission and session authorities
+  niwa-collaboration-owner.el owner-link session controls
   niwa-collaboration-lobby.el  per-workspace lobby: persistent link and restart, session list, open
   niwa-collaboration-artifact-room.el artifact rooms: one shared artifact behind persistent view/edit links
   niwa-collaboration-agent.el  browser agent roster and transcript fetch
@@ -298,7 +297,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-ui.el          Agent/InterruptAgent/ToolSearch/SendMessage assembly
   niwa-tool-task.el        TaskWrite/TaskList + overlay
   niwa-tool-goal.el        CreateGoal/GetGoal/UpdateGoal tools and root-request authority checks
-  niwa-tool-schedule.el    Schedule tool: root-only wake-ups and approval-carded workspace schedules
+  niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
   niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
   niwa-tool-stage-reply.el StageReply tool for the responsible Inbox session
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views

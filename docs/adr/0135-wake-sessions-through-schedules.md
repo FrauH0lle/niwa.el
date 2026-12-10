@@ -1,5 +1,7 @@
 # Wake sessions through schedules
 
+The schedule approval card is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted.
 
 ## Decision

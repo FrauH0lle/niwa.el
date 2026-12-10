@@ -1,5 +1,7 @@
 # Project live collaboration from host-authoritative state
 
+The owner-link permission-mode control is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); room tiers remain.
+
 Status: accepted
 
 ## Current decision

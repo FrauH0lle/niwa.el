@@ -31,7 +31,7 @@ resource URI.
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 | Workspace notes | `notes://`, `notes://UUID.md` | yes | yes | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | no | no | no |
-| Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | no |
+| Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
 | Packaged documentation | `niwa://`, `niwa://RELATIVE-PATH` | yes | yes | yes | no |
 
 ## Prompt availability
@@ -60,7 +60,7 @@ current resource metadata has a usable surface:
 
 With no valid request session, the roster still contains `niwa://` but no
 session-owned families. The roster reports request-time availability metadata; it does not itself
-authorize an operation or replace resolver validation. It does not change the operation matrix, permissions, or lifecycle rules below.
+replace resolver validation or change the operation matrix or lifecycle rules.
 
 Unsupported scheme/operation pairs fail explicitly. Ordinary target-native
 filesystem paths retain their existing operation behavior. A bare address is a
@@ -159,29 +159,27 @@ whitespace is ignored; fenced Markdown and heuristic selectors are not JSON.
 Missing pointers are distinct from JSON `null`. Scalars render as readable
 text and arrays or objects as deterministic JSON.
 
-## Shared resolution and permission seam
+## Resource preparation and execution
 
 The resolver has two stages. Preparation receives the authored operation,
 resource operands, options, and session context. It validates and resolves
-the address into an opaque attempt plus only the logical authority facts the
-permission pipeline needs; it does not read resource content. After
-authorization, execution consumes that attempt without reparsing the authored
-address and returns the logical operation result.
+the address into an opaque attempt without reading resource content. The
+handler consumes that attempt without reparsing the authored address and
+returns the logical operation result.
 
 Preparation happens after deterministic input repair, final validation,
-`PreToolUse`, and validation of any hook rewrite, but before permission,
-snapshots, helper execution, patch review, or the handler. A malformed known
+`PreToolUse`, and validation of any hook rewrite, but before native mutation
+checks, snapshots, helper execution, or the handler. A malformed known
 address, unknown scheme, unsupported operation, traversal, or containment
-failure stops at validation with no permission or post-use hook. A valid but
-currently missing, disconnected, stale, or unreadable target reaches the
-authorized handler and follows the ordinary tool-failure path.
+failure stops at validation before native mutation checks or post-use hooks.
+A valid but currently missing, disconnected, stale, or unreadable target
+follows the ordinary tool-failure path.
 
 The authored address is retained in errors, render headings, listings, search
 results, truncation guidance, and persisted tool arguments. Backing paths,
 helper roots, virtual loaders, and mutation mappings remain behind the opaque
-attempt. One mixed ordinary/local `ApplyPatch` remains one atomic proposal and
-one review transaction. An address never creates a filesystem grant,
-broadens roots, or authorizes another tool.
+attempt. One mixed ordinary/local `ApplyPatch` remains one atomic transaction.
+An address never broadens roots or authorizes another tool.
 
 ## Family contracts
 
@@ -232,8 +230,8 @@ are workspace-owned. They are mutable, machine-local and temporary working
 material (the directory is not tracked in Git), distinct from curated
 `memory://` and immutable dated `memory://journal/` evidence. Neither scope participates
 in source snapshots, touched-file tracking, diagnostics or source patch
-capture. Shared writes use the real backing path for normal filesystem edit
-permissions; they receive no session scratch exception in Plan mode.
+capture. Shared writes use the real backing path for native write checks;
+they receive no session scratch exception in read-only Plan.
 
 Shared note contents are not automatically added to every conversation. Models
 discover and read them with Read, Glob, and Grep; an agent handing off work
@@ -255,8 +253,8 @@ Age-ready empty folders can be pruned,
 but the shared root remains. These safety outcomes appear in capture/application
 observations, not as current guarantees from an age-readiness listing.
 See [Shared working-note lifecycle](memory-notes.md#shared-working-note-lifecycle).
-`/clean-work [focus]` remains an explicit, interactive cleanup through normal
-ApplyPatch permissions and review; `/learn` handles requested promotion.
+`$clean-work [focus]` is an explicit cleanup through ApplyPatch; `$learn`
+handles requested promotion.
 
 The physical session directory remains named `local/` to describe its ownership.
 
@@ -350,7 +348,7 @@ mailbox.
 unsaved transcript content. A retained agent reading this address gets its
 owning session's root conversation, regardless of its caller buffer. A missing
 or killed root buffer is unavailable; reading does not resume a session.
-Authorized execution rechecks the current root buffer after permission.
+Execution rechecks the current root buffer.
 
 `history://root/PATH` renders the retained conversation through the same
 transcript classification and source mapping. Live and resumed conversations
@@ -381,12 +379,11 @@ session. Read and Grep line references address the same projection rather than
 raw Org file offsets. Search result order is unspecified. Unsaved changes remain
 available only through live history.
 
-After authorization, preparation runs in cooperative steps: discovery, pinned
+At execution, preparation runs in cooperative steps: discovery, pinned
 batch reads, canonical bounds restoration and classification, then temporary
 file preparation. Ordinary search helpers operate on those client-local files.
-Continuations retain the requesting buffer and authorized handler context;
-local helpers use the requesting session's confinement preference without
-switching to that session's remote execution target.
+Continuations retain the requesting buffer and handler context; helpers search
+the local projection without switching to the session's remote execution target.
 Read also uses an asynchronous handler. Cancellation settles once with a
 cancelled outcome; owner teardown suppresses delivery. Both release the iterator,
 temporary files and any search helper. Individual filesystem operations and
@@ -427,11 +424,10 @@ reported separately. Resolver descriptors never become public result values.
 Memory reads are fresh against the configured roots. ApplyPatch accepts only
 explicit `memory://ROOT-KEY/RELATIVE-PATH` file descendants; neither the union nor
 a root-only address is writable. Add, Update, Move and Delete use the same
-transaction, review and conflict checks as ordinary patches. Filesystem edit
-permissions inspect the actual backing path, including protected paths and
-out-of-workspace global roots. A prepared shared or memory write fails if its
-owning root changes before execution; the previous approval cannot authorize a
-new destination. Authored addresses remain in patch results and review headings.
+transaction and conflict checks as ordinary patches. Native write checks inspect
+the actual backing path for protected state. A prepared shared or memory write
+fails if its owning root changes before execution. Authored addresses remain in
+patch results.
 
 ### `memory://journal/`
 
@@ -493,11 +489,10 @@ line number addresses the note document, not the source file. Authorized
 operations observe current note state; preparation does not capture note text
 or source bytes.
 
-Code access checks ordinary Read authority for each source before reading it.
 Live sources include unsaved edits; unopened sources are re-anchored in private
 buffers without visiting files or creating source overlays. Each unopened file
 is read at most once per operation, and temporary buffers and search snapshots
-are discarded on settlement. Denied code and missing or unresolved source
+are discarded on settlement. Unreadable code and missing or unresolved source
 anchors are explicit unavailable annotations, never old anchor text represented
 as current code. The note's own text and metadata remain readable.
 
@@ -523,7 +518,7 @@ identities match
 `[a-zA-Z0-9_-]{1,80}`; any other shape is refused before execution, and an
 item missing from the session is unavailable.
 
-Preparation, authorization and availability are synchronous. The content is
+Preparation and availability checks are synchronous. The content is
 computed by the session's editing host, which answers asynchronously: the
 resolver returns a descriptor naming the components, and Read and Grep fetch
 the view through `niwa-tool-editing-view` before paging or searching it.
@@ -541,10 +536,9 @@ A remote HTML artifact's files are the one exception. `shared://ID/files` lists
 them and `shared://ID/files/PATH` reads one, PATH being relative to the
 artifact's directory without `.` or `..` components; both resolve only for an
 attached remote artifact, so a local HTML artifact keeps its filesystem path.
-ApplyPatch accepts `shared://ID/files/PATH` as a writable operand that has no
-backing path: the operand contributes no local path to permission rules or the
-workspace boundary, it is authorized as an edit like `SharedEdit`, and Plan
-mode denies it. Its freshness check is that the artifact stays attached. The
+ApplyPatch accepts `shared://ID/files/PATH` as a writable operand with no local
+backing path. Read-only Plan denies it, and the origin checks write access.
+Its freshness check is that the artifact stays attached. The
 patch reads and writes the files through the artifact backend; the
 [ApplyPatch manual](tools/applypatch.md#remote-artifact-files) gives its
 behavior. Grep on `shared://ID/files` or `shared://ID/files/PATH` searches the
@@ -606,7 +600,7 @@ Mentions remain user-facing operations, not alternate address syntax:
 
 Where they identify the same file, skill source, or MCP server/URI, mentions
 and resource addresses share the canonical locator, target lookup, freshness,
-and authority decisions. Atomic bindings retain the exact locator as hidden
+and resource scope. Atomic bindings retain the exact locator as hidden
 text properties through drafts, queues, retries, history, and persistence.
 Binding preserves identity, not contents or approval. Model-visible addresses
 are plain text serializations and never depend on Emacs text properties.
@@ -658,8 +652,10 @@ calls from retained agents, so plans and other durable local artifacts can be
 updated through the ordinary `ApplyPatch` path. Before materialization, the
 pipeline denies any proposal with an ordinary, shared, memory, or bare endpoint:
 mixed local/ordinary and ordinary-only proposals are denied tree-wide, and no
-local directory or ordinary target is touched by those proposals. Note conversations
-use this same Plan boundary; there is no separate directive Planning workflow.
+local directory or ordinary target is touched by those proposals. Private Plan
+and Note drafts have separate workflows: ordinary native file operands stay in
+the draft, and Note Apply reviews checkout changes separately. See [Private Plan
+experiments](plan-mode.md#private-plan-experiments).
 
 See [`tools.md`](tools.md#resource-addresses-in-filesystem-shaped-tools),
 [`mentions.md`](mentions.md#atomic-binding-lifecycle),

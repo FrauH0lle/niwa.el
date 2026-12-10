@@ -1,5 +1,7 @@
 # Delegate invocation approval before human interruption
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 The optional permission reviewer uses the existing `guardian` workload before

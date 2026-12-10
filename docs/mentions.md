@@ -49,12 +49,12 @@ across sessions. These remain tool targets; `@file` and `@mcp` attach,
 user `$skill` invokes or attaches, authored `!$skill` requires instruction
 context, and `@agent` delegates. Standalone/sticky Plan mode permits
 session-only `ApplyPatch` there, while an ordinary, shared, memory, or bare endpoint is
-denied before the namespace can be materialized. Note conversations use the
-same Plan boundary; `Eval` is unavailable under Plan.
+denied before the namespace can be materialized. Private Plan and Note drafts
+have separate workflows; see [the tool boundaries](address-to-resource.md#execution-target-and-plan-mode).
 
 `niwa-mention-bindings.el` owns the shared atomic binding lifecycle for
 skills, direct notes, files, and MCP resources. Kind-specific discovery,
-resolution, content loading, permission checks, and request annotations remain
+resolution, content loading, and request annotations remain
 in the skill and mention modules. File token recognition and braced-path
 decoding also live in the binding module and are shared with Markdown view
 links; request ranges and rendered line-reference lists keep their respective
@@ -96,7 +96,7 @@ lock state, indivisible token behavior, or permanent transcript warning.
 At actual dispatch, each kind resolves only through its stored locator and
 reads current target state and contents. It never falls back to a same-named
 skill, reused note number, different pathname, or different MCP server
-name. Current file and MCP access checks still apply; binding is not approval.
+name. Filesystem readability and MCP server access still apply.
 Unavailable, deleted, disconnected, unreadable, or denied targets become
 explicit annotations only in the temporary model request, emit a nonblocking
 message, omit unavailable contents, and do not block the rest of the turn. The
@@ -120,8 +120,7 @@ schema, send-time binding, and dispatch branches.
   is unavailable appears as `[note:LABEL -- unavailable]`. Attachments
   contain current code, note text, author and location. Deduplication hashes
   the complete attachment, so text or location changes also deliver fresh
-  context. The same Read permission check as `@file` runs before probing or
-  restoring source files. Denied, unreadable or missing sources are reported
+  context. Unreadable or missing sources are reported
   per note without blocking readable matches. Creating, tagging or listing
   notes never adds them to prompts.
 - **@ref:N** / **@ref:{tag query}** — `@ref:N` binds the note UUID like
@@ -168,9 +167,8 @@ schema, send-time binding, and dispatch branches.
   rendered synchronously under Read's limits: at most 20 pages and 10 MiB of
   base64 data in total. Pages attach in document order; a reminder gives the
   `pages` value that continues a longer document. Otherwise the
-  mention is rejected with an explanatory placeholder. Runs
-  `niwa-check-permission "Read"` first — any non-allow yields
-  "permission denied". Missing and unreadable files are rejected.
+  mention is rejected with an explanatory placeholder. Missing and unreadable
+  files are rejected.
 - **@agent:name** — asks main agent to delegate via
   `Agent(task_name="NAME", message=...)` (the name is validated against
   `niwa-agent--registry` before the reminder is created). This delegation
@@ -235,25 +233,18 @@ suppressed only after accepted delivery.
 - Read dedup: `@file` records reads on `niwa-session-touched-files`
   so later Read calls short-circuit
 
-## Drag/drop grants
+## Drag/drop attachments
 
-Dragging local files into the view buffer inserts visible `@file` mentions
-and records pending exact-file grants on the session. During the next send
-that still mentions the same expanded path, the grant becomes an
-in-memory session-scoped `Read` grant for that exact path only. It does
-not grant the containing directory, does not apply to write tools, and is
-not persisted. Explicit deny or ask rules, protected paths, unreadable
-files, and missing files still take their normal paths through the
-permission chain. Pending grants are cleared when the composer is cleared.
-For a queued entry the grant is activated before that entry's mention
-expansion and released again if the entry never reaches the model.
+Dragging local files into the view buffer inserts visible `@file` mentions.
+They resolve at dispatch like any other bound file mention; the drop does not
+change tool access.
 
 ## Clipboard images
 
 `C-y` in the view composer saves a clipboard image to
 `<workspace-root>/.niwa/state/media/` and inserts an `@file` mention for it.
-The saved image follows the same pending exact-file grant and media
-attachment path as a dropped file. If no clipboard image is available,
+The saved image follows the same media attachment path as a dropped file.
+If no clipboard image is available,
 `C-y` falls back to normal text yank.
 
 ## Completion
@@ -266,9 +257,8 @@ Registered in `niwa-install`/`-uninstall`.
 `@file` completion enumerates only inside the session's allowed roots, so
 `../` stops at each root boundary and an out-of-root or remote-escaping
 typed prefix returns no candidates and performs no filesystem probe. Such a
-path stays manually typeable and faces the ordinary `Read` check; candidate
-discovery is a bound on what is offered, never a grant. This matches what
-resource-address completion already does.
+path stays manually typeable and is read at dispatch if available; the roots
+bound completion candidates, not attachment access.
 
 Resource-address completion offers scheme prefixes first and bounded
 scheme-specific descendants afterward. It inserts plain canonical text and

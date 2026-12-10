@@ -53,8 +53,8 @@ another workspace cannot select a note here. Missing selections fail rather
 than falling back to a display number.
 
 Note reads do not send notes, start conversations, or include conversation
-history. Source Read permission is checked separately; denied, missing or
-unresolved code is explicitly unavailable while note metadata remains readable.
+history. Missing, unreadable or unresolved source code is explicitly unavailable
+while note metadata remains readable.
 Unopened sources are read without visiting buffers; live sources include
 unsaved edits. This read-only family is distinct from working files under
 `work://shared/` and cannot be an ApplyPatch target.
@@ -62,8 +62,8 @@ unsaved edits. This read-only family is distinct from working files under
 `work://RELATIVE-PATH` belongs to the root session; `work://shared/RELATIVE-PATH`
 belongs to the workspace and persists across sessions. Search before creating
 notes and update relevant existing files. Working-file descendants and explicit
-memory file descendants can be ApplyPatch targets subject to its permissions
-and Plan boundary. So can a remote HTML artifact's files,
+memory file descendants can be ApplyPatch targets, subject to Plan and native
+write checks. So can a remote HTML artifact's files,
 `shared://ID/files/PATH`: Read `shared://ID/files` lists them and
 `shared://ID/files/PATH` reads one; Grep searches the text files at or under
 either. Bare, root-only, and memory union addresses

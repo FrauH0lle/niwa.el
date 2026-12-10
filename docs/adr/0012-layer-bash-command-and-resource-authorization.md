@@ -1,5 +1,7 @@
 # Layer Bash authority within the selected permission mode
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Ask combines conservative command policy with identified resource authority.

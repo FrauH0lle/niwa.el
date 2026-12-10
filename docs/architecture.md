@@ -77,13 +77,13 @@ Notes are not structs; see the instruction store below.
 - **`niwa-session`**: per-chat state: stable name-independent ID, editable
   display name and one-shot title eligibility, workspace, immutable execution target,
   qualified working directory, tasks, touched-files,
-  exact or recursive resource grants, reminders, persisted per-conversation
+  reminders, persisted per-conversation
   workspace-instruction content hashes,
   deferred tool state, mailbox messages, the retained agent registry,
   transient unpublished agent reservations, root activity and tree capacity, mention
   dedup, queued follow-up user messages, skills, session persistence metadata, agent transcript index,
-  invoked skills, session-scoped hook rules/log/context, permission
-  queue, one pending plan approval, selected preset and resolved niwa preset settings,
+  invoked skills, session-scoped hook rules/log/context, one pending plan
+  approval, selected preset and resolved niwa preset settings,
   the current session-owned Goal, and a transient bounded tool-input repair
   log. Lifecycle events emitted before session materialization wait in the
   transient `telemetry-pending` queue and flush to the diagnostic stream; the
@@ -114,9 +114,8 @@ Notes are not structs; see the instruction store below.
   Request-only overrides do not change the session's saved selection.
 - **`niwa-tool`**: name, handler, description, summary, prompt and prompt
   provenance,
-  args, category, read-only/destructive/async/snapshot flags, sync/async
-  permission hooks, specifier extractors (`get-path`, `get-pattern`,
-  `get-domain`, `get-name`), groups, max-result-size, display argument,
+  args, category, read-only/destructive/async/snapshot flags, path extractors
+  (`get-path`, `get-paths`), groups, max-result-size, display argument,
   render transform, renderer, and its provider-facing gptel tool.
 - `niwa--instruction-states`: workspace-keyed instruction alists and ID state
   for notes, the recently-closed list, and display-number state. The note is
@@ -321,7 +320,7 @@ project-owned identity in `niwa-workspace-identity.el` lets equivalent
 client-specific TRAMP spellings reopen the same workspace.  SSH-family
 `ssh`/`scp`/`sshx`/`scpx`, Docker, and Podman targets are supported; a target
 without `HOME` is blocked during readiness rather than failing later path
-permission checks.  A target missing `rg`, `bash`, or `setsid` is named in the
+resolution.  A target missing `rg`, `bash`, or `setsid` is named in the
 readiness diagnostic together with the install command for whichever package
 manager the probe finds there, so the fix does not require guessing the
 target's distribution.  Niwa never pushes binaries to a target.
@@ -523,7 +522,7 @@ Another request's curl is never touched.
 ACP engines (Claude Code, Codex through ACP) use the same setting in
 `niwa-acp-prompt`. There, progress is any `session/update` notification for
 the prompt. An MCP tool call or native hook control that niwa is running for
-the turn, including its permission prompt, counts as progress for as long as
+the turn counts as progress for as long as
 it runs, and the provider's interval restarts when it ends. A prompt that has
 neither announced a `tool_call` nor had niwa start a tool or hook for it is
 cancelled with `session/cancel` on its first stall and re-sent once after the
@@ -551,7 +550,7 @@ shape has been tested.
 
 Recovery replays the prepared sample below ordinary WAIT preparation, after
 context and reminder injection. It preserves completed tools, their results,
-sample count, selected model/effort/permissions, and request identity; it does
+sample count, selected model and effort, and request identity; it does
 not replay the user turn or agent invocation. Attempt identities reject stale
 callbacks. Failed provisional text/reasoning and incomplete tool output are
 rolled back without removing earlier successful work or unrelated transcript
@@ -629,14 +628,12 @@ The built-in selection is deliberate:
 | Verifier | Verifier role, task policy, report tone, tool orchestration, workspace config, environment, tool listing |
 | Reviewer | Reviewer role, task policy, tool orchestration, workspace config, environment, tool listing |
 | Default agent | Inherited delegator instructions and context: a named delegator's selection, or the root's without Goal and journal |
-| Approval reviewer | Isolated approval policy; intent and authority arrive as quoted evidence |
 | Context summary | Fixed continuation/handoff summary contract only |
 | Buddy / Buddy guide | Respective role, memory use policy, workspace config, memory data, environment |
 
-The shared task policy owns scoped autonomy, permissions, existing edits,
+The shared task policy owns scoped autonomy, existing edits,
 instruction provenance/conflicts, and truthful verification. Role text supplies
-the task purpose, direct-tool limits, and consumed report contract. Guardians
-and context summaries exclude coding task policy. Tone owns communication;
+the task purpose, direct-tool limits, and consumed report contract. Context summaries exclude coding task policy. Tone owns communication;
 tool descriptions own suitability and calling contracts.
 
 The shared tool-orchestration component describes useful delegation and batching
@@ -697,7 +694,7 @@ binds when an exact target first becomes known; the composer binds remaining
 resolvable mentions before asynchronous preparation, queueing, or history
 insertion. Draft, queue, retry, transcript, and history paths transport the
 same propertized string, while kind-specific skill and mention modules resolve
-the stored locator against current state and permissions at dispatch. Valid
+the stored locator against current state at dispatch. Valid
 unavailability annotates only the temporary request and continues the turn;
 malformed live data blocks submission. Input-history persistence rejects and
 quarantines incompatible binding data rather than migrating it. The supported
@@ -736,15 +733,14 @@ budget-limit, and edit controls, and a tool hook's `:continue nil`
 
 Terminal continuations settle once and recheck request and session ownership
 between lifecycle steps. Old patch evidence remains tied to the captured
-request; an obsolete continuation cannot replace current patch presentation,
-restore its permissions, or end its request.
+request; an obsolete continuation cannot replace current patch presentation or end its request.
 
 Main and agent data buffers install buffer-local gptel pre/post-tool hooks.
 The pre-tool hook preserves raw JSON distinctions, validates the call as-is,
 and attempts deterministic repair only after failure. A buffer-local ledger
 then associates the raw call with pipeline dispatch and final result without
 placing argument values in telemetry. The normal pipeline remains the final
-validation, permission, execution, and persistence boundary. See
+validation, native integrity, execution, and persistence boundary. See
 [`tools.md`](tools.md#tool-input-validation-and-repair) and
 [`ADR 0011`](adr/0011-repair-model-tool-input-before-pipeline.md).
 
@@ -804,9 +800,8 @@ root Goal or the main journal map. The default role, which declares no
 components of its own, freezes its delegator's selection; a root child takes the
 root's minus Goal and journal. An instruction-only recipient receives no fact
 sections. Authored inline components remain in the system prompt even when named like a built-in
-observation. Stateless Buddy requests retain their current snapshot; the permission reviewer
-receives explicit quoted evidence without ambient instruction context;
-they do not own a growing conversation prefix.
+observation. Stateless Buddy requests retain their current snapshot rather
+than owning a growing conversation prefix.
 
 ### Acknowledgement and context loss
 
@@ -843,8 +838,7 @@ setup, upstream checkout, code-style and test procedures live in
 
 The system memory-save policy requires Read of `niwa://memory.md` before
 explicit or model-initiated memory mutations. The manual owns root selection,
-frontmatter, index maintenance and forget semantics. Existing write permissions
-remain authoritative; the manual is not a new permission gate.
+frontmatter, index maintenance and forget semantics.
 
 Skill catalogs retain canonical invocation names and a one-line purpose (first
 sentence/line, at most 160 characters). ListSkills still searches full authored
@@ -886,13 +880,13 @@ families: `work://`, `artifact://`, `skill://`, `agent://`, `history://`,
 `memory://journal/`), `history://saved`, and `niwa://`. `Grep` also accepts
 concrete live history at `history://root[/PATH]`; `ApplyPatch` supports `work://` and explicit memory file descendants alongside ordinary filesystem
 paths. Addresses serialize canonical resource locators and do not replace
-target-native paths, mentions, or permissions. `niwa://` is an always-
+target-native paths or mentions. `niwa://` is an always-
 available, read-only view of packaged Markdown documentation and exposes no
 Elisp source.
 
 The resolver prepares an opaque attempt and logical authority facts after
-repair, final validation, and pre-use hooks, then permission and any review
-authorize it before execution consumes that attempt without reparsing. Content,
+repair, final validation, and pre-use hooks. Execution consumes that attempt
+without reparsing. Content,
 backing paths, and helper roots remain behind the boundary. Session work, artifact,
 agent, and history resources belong to the session execution target; skills and
 memory retain client-local origin; MCP uses the current configured connection.
@@ -925,9 +919,9 @@ write coordination (`memory-write/`), shared-note extraction state
 (`review-packages/`), workspace telemetry (`diagnostics/`), and plugin runtime data
 (`plugin-data/`). The common parent is ignored by Git. This is persistent state,
 not a disposable cache: journal recovery and target write coordination retain
-their own cleanup rules, and plugins own their runtime data. niwa writes it from
-Emacs, so confinement mounts it read-only except `plugin-data/`
-([permissions](permissions.md)).
+their own cleanup rules, and plugins own their runtime data. Native writes to
+protected state paths go through their owning handlers. This is an integrity
+check, not an [OS boundary](permissions.md).
 
 The workspace cleanup opportunity, throttled to once an hour, also collects
 generated clipboard/guest PNGs and review packages older than seven days, up to

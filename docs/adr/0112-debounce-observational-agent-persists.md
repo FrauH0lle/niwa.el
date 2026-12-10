@@ -1,5 +1,7 @@
 # Debounce observational agent persists
 
+ToolCall checkpoint recovery is superseded by [ADR 0138](0138-eval-with-native-tool-bridge.md); deferred publication remains.
+
 Status: accepted
 
 ## Current decision

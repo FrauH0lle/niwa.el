@@ -1,5 +1,7 @@
 # Name fail-open confinement best-effort
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Sandbox modes are named `best-effort`, `required`, and `off` everywhere, with

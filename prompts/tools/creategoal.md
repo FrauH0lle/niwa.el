@@ -19,5 +19,5 @@ Create a durable goal and start pursuing it in this conversation.
   when explicitly requested; omission uses the user's configured default.
 - Continue working in this turn. The harness retains the goal, supplies its
   context, accounts usage, and continues after the turn while it remains active.
-- Creation preserves current permissions. Report the returned objective and
+- Report the returned objective and
   budget; no additional confirmation is required for an explicit request.

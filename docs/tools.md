@@ -39,13 +39,12 @@ no source checkout or session-specific address. Missing guidance is an ordinary
 Read failure; use only the known contract or report the missing manual. A
 manual read adds later result context without rewriting the tool description.
 Update manuals with the implementation, and retrieve needed detail again after
-context loss or a manual change. Static manuals do not list dynamic capabilities:
-ToolSearch delivers current contracts; the dialect manual lists pure operations.
+context loss or a manual change. ToolSearch delivers current contracts.
 
 ## Notify
 
 The root can send a short line to the user with `Notify`. It is recorded in
-the transcript and delivered through the [local notification function](permissions.md)
+the transcript and delivered through `niwa-notify-function`
 and a content-free [remote push](collaboration.md#notifications-and-browser-storage).
 Repeated identical text from the same session within 24 hours is dropped;
 changed text is not. A deliberate notice does not suppress a user-started
@@ -102,7 +101,7 @@ truncating its text. Full elements, long discussions and contribution lists
 fit Read's physical-line bound; self-described `string-chunks(...)` values
 reconstruct by decoding and joining their JSON string lines before editing.
 `SharedCreate` and `SharedEdit` change them through the normal
-permission pipeline, naming each target by the hash the model read.
+tool pipeline, naming each target by the hash the model read.
 Whiteboard targets are Excalidraw elements; `SharedEdit` also inserts library
 items, adds an image from a file or readable resource, and sets a board's
 canvas colour; `SharedSaveImage` writes a shared image to a new file. An
@@ -125,12 +124,9 @@ flowchart TD
     Raw[Raw model arguments] --> Repair[Schema-directed repair]
     Repair --> Validate[Final validation and PreToolUse hooks]
     Validate --> Resolve[Normalize paths and prepare resources]
-    Resolve --> Permission{Permission}
-    Permission -->|Deny| Refuse[Return refusal]
-    Permission -->|Ask| Review[Permission hooks and user interaction]
-    Review -->|Denied| Refuse
-    Review -->|Approved| Capture
-    Permission -->|Allow| Capture[Capture mutation coverage and snapshots]
+    Resolve --> Checks{Native path and draft checks}
+    Checks -->|Fail| Refuse[Return refusal]
+    Checks -->|Pass| Capture[Capture mutation coverage and snapshots]
     Capture --> Execute[Run handler and render transform]
     Execute --> Post[PostToolUse or failure hooks]
     Post --> Outcome[Canonical structured outcome]
@@ -147,10 +143,8 @@ and media. It does not feed that presentation back into the Eval bridge.
 
 Bash checks session mutation authority at managed execution admission, using
 the analyzed command after hook rewrites. The pipeline does not apply Bash's
-static mutating-tool flag to initialize session storage before permission:
-read-only inspections and denied Plan commands must not modify repository
-metadata as a side effect of that initialization. Mutating Bash still requires
-the owning execution boundary's authority check before launch.
+static mutating-tool flag to initialize session storage before native checks:
+read-only inspections and rejected Plan calls must not initialize project storage.
 Read-only Bash reuses already initialized artifact storage without updating Git
 exclusions; an unsaved session uses the execution owner's temporary spool.
 Oversized provider projections likewise use only existing storage or truncate
@@ -161,7 +155,7 @@ output remains available through the managed spool while that execution is retai
 Synchronous handlers receive `(args)` and asynchronous handlers receive
 `(callback args)`, where args is a keyword plist. The
 pipeline sequences the standard cross-cutting steps; handlers contain no
-boilerplate for validation, hooks, permissions, snapshots, or
+boilerplate for validation, hooks, native path checks, snapshots, or
 persistence.
 
 An asynchronous handler may return `(:cancel FUNCTION)` to register call-local
@@ -190,24 +184,10 @@ thunk that settles its current pipeline continuation exactly once;
 already-started tool-specific effects remain cancellable only when their owner
 exposes that capability.
 
-Accepted automatic approvals enter the common outcome as render-data
-`:permission-approvals`: a list of `(:source reviewer :outcome allow-once :reason
-STRING)` records. Shared permission settlement alone produces these display
-facts, after final validation. Canonical settlement and provider attachment
-replace handler/transform-authored approval fields with those accepted records,
-including when a later pipeline step fails. The ordinary render-data provider
-adapter strips them from API messages; they never enter Eval child values.
-
-`niwa-pipeline-tool-event-hook` publishes `started`, `permission-approved` and
-`settled` events with the same tool-use ID, parent ID, source, name, args and data
-buffer. Pending-row consumers bind identity at dispatch, not by matching a later
-approval's arguments. Settlement precedes the external result callback. Each
-observer receives a copied snapshot, and observer errors cannot change tool
-settlement. `niwa-pipeline-active-permission-approvals` exposes a copy while a
-handler starts or resumes so execution admission can retain its own provenance;
-it is never permission authority. Nested PTC progress and audit keep approvals
-on the child, not the envelope, and retain small approval records even when
-oversized optional child details are dropped.
+`niwa-pipeline-tool-event-hook` publishes `started` and `settled` with the
+same tool-use ID, parent ID, source, name, args and data buffer. Settlement
+precedes the result callback. Observers receive copies; observer errors do
+not change settlement.
 
 External providers can request `:projection provider` on the structured outcome
 entry point. This keeps typed status, tool identity and media while applying the
@@ -216,7 +196,7 @@ same persistence, feedback and display side channels as direct gptel calls.
 request or retained-child invocation still owns its buffer. Child ownership
 requires the same running invocation and root session, with no borrowed root
 request. Settled, replaced and boundary-stopped owners cannot admit another
-call. Child Plan restrictions still apply through the ordinary permission
+call. Child Plan restrictions still apply through native checks in the ordinary
 pipeline. Its MCP result removes trusted display metadata and
 includes captured media blocks; the separate outcome retains canonical display
 data. Pipeline context carries the owning engine, so Goal tools and nested
@@ -247,14 +227,13 @@ warning buffer is dismissed; the turn's error names that log, not the text.
 Native tool calls run the data buffer's `gptel-pre-tool-call-functions` and
 `gptel-post-tool-call-functions` (tool repair already ran in the pipeline), so
 views, collaboration rooms and agent activity observe them as gptel calls.
-Pre-hook argument replacements pass through normal validation and permissions;
+Pre-hook argument replacements pass through normal validation and native checks;
 synthetic results skip execution. Post-hook replacements and blocks update both
 the MCP result and displayed transcript, dropping withheld media. A stop from
 either hook ends the turn before another call; a post-hook stop retains the
 completed call's evidence. Hook changes are passed to subsequent observers.
 ACP cannot apply gptel's separate `:confirm` UI or rename a native tool call;
-hooks requesting either stop before execution with an actionable error. Use
-niwa's permission rules or the gptel engine for those controls.
+hooks requesting either stop before execution with an actionable error.
 The Claude Code provider routes ordinary root submissions through
 this runner. Its usage accounting is described under
 [Goals](goals.md#request-context-and-authority); duplicate terminal replies
@@ -375,14 +354,12 @@ ordering.
 Important tool metadata:
 
 - Behavior: `:read-only-p`, `:snapshot-p`, `:destructive-p`, `:async-p`
-- Permissions: `:check-permission`, `:check-permission-async`,
-  `:get-path`, `:get-paths`, `:get-pattern`, `:get-domain`, `:get-name`
+- Native paths: `:get-path`, `:get-paths`
 - Loading/grouping: `:category`, `:groups`, `:wrap`, `:prompt-file`
 - Input contracts: `:args`
 - Display/output: `:summary`, `:max-result-size`, `:render-transform`,
   `:renderer`
 
-Native and wrapped registrations preserve the same permission metadata.
 `niwa-define-tool` rejects unrecognized keywords during macro expansion.
 Every registration builds its own provider schema. Per-request updates to a
 registered schema, such as the Agent tool's role and model enums, therefore
@@ -391,7 +368,7 @@ declared.
 
 `:snapshot-p` is an explicit declaration for file-mutating tools whose
 before-state participates in the final patch. `ApplyPatch` declares it and
-uses `:get-paths` so permission and snapshot steps cover every affected path.
+uses `:get-paths` so native checks and snapshots cover every affected path.
 
 A `path-or-resource` argument may declare `:access read`, for a tool that
 mutates something else and only reads the file or resource that argument
@@ -401,7 +378,7 @@ resource address is prepared with the `read` operation and reaches the handler
 as the same authorized attempt Read receives. The key is not part of the
 provider schema. `SharedEdit`'s `source` is the one such argument.
 
-After permission, the `capture-coverage` step records a turn's mutating `eval`
+After native checks, the `capture-coverage` step records a turn’s mutating `eval`
 tools (Bash, Eval), `edit` tools without `:snapshot-p`, and Agent and
 SendMessage as untracked effects. The session keeps them per turn in the
 optional `:untracked-effects` field (absent means none); Rewind lists them as
@@ -415,7 +392,7 @@ them into the pipeline. The temporary provider bridge lives in
 `niwa-tool-repair-diagnostics.el`. The core first validates the call unchanged. Valid input is
 never rewritten. Only invalid model-produced input gets one atomic repair
 attempt; the pipeline then validates the committed arguments again before
-hooks or permissions run. Direct programmatic calls and arguments rewritten
+hooks or native checks run. Direct programmatic calls and arguments rewritten
 by `PreToolUse` remain validation-only.
 
 While gptel decodes provider responses, niwa preserves JSON `null` as a
@@ -537,10 +514,8 @@ load-path directories, preferring source, plus whether its feature is loaded.
 local load-path directories, matching an Orderless pattern. `EmacsManual` lists
 Info manuals, a manual's nodes, or one node's contents. Node reads use a
 temporary, undisplayed Info buffer, leaving the user's Info buffer and window
-layout alone even when a live chat redraws during navigation. A `value` read always
-asks for permission; library source must resolve inside a local load-path
-directory (see
-[Permissions](permissions.md)).
+layout alone even when a live chat redraws during navigation. Library source
+must resolve inside a local load-path directory.
 
 WebSearch queries DuckDuckGo's HTML endpoint, independent of EWW's
 `eww-search-prefix`, with two searches active at a time. It parses
@@ -598,17 +573,11 @@ requested URL and as every redirect target, so neither a model-supplied URL nor
 a `Location` header reaches `file:` or other URL handlers. Redirects are followed
 by niwa rather than by `url-http`: each request binds `url-max-redirections`
 to 0 and repeats its method, body and headers, as `url-http` adjusted them for
-the redirect. At most ten redirects are followed. Every WebFetch redirect is
-first checked against the dispatching buffer's current policy: a denied target
-is a tool error, even on the same origin. WebFetch then follows only a
+the redirect. At most ten redirects are followed. WebFetch follows only a
 same-origin redirect: the same scheme, exactly the same host name as url.el
 parses it, and the same port, or an `http` to `https` upgrade between the
-default ports. Any other redirect, including a
-`www.` variant or another port, is never followed, even when the target is
-allowed: a host name checked in the callback could resolve to a different
-peer when url.el connects, and resolving it there would block Emacs. It is
-returned as a `REDIRECT:` result naming the URL, so the model's next WebFetch
-call gets the ordinary permission check. WebSearch and the
+default ports. Any other redirect, including a `www.` variant or another port,
+is returned as a `REDIRECT:` result naming the URL. WebSearch and the
 YouTube stages contact fixed hosts and follow every redirect. A redirect
 without a `Location` header never completes in `url-http` and ends in the
 timeout.
@@ -668,21 +637,17 @@ An alias resolves to the exact current full-hash locator for authority while
 transcripts, errors, and results keep the address the model authored; there is
 no unqualified `skill://NAME` alias.
 
-Resource preparation runs after repair, final validation, `PreToolUse`, and
-hook-rewrite validation, but before permission, snapshots, helper execution,
-patch review, or handlers. It returns an opaque resolved attempt and logical
-authority facts without reading content. After permission, the handler
-executes that attempt without reparsing the authored address. Malformed or
-unsupported addresses therefore stop before permission and post-use hooks;
-valid but unavailable resources follow ordinary handler failure handling.
+Resource preparation runs after validation and `PreToolUse`, before snapshots
+and tool execution. It resolves the address into a typed attempt without
+reading content; the handler uses that attempt rather than reparsing the
+authored address. Malformed or unsupported addresses stop before execution.
 
 Authored addresses remain in model-visible errors, headings, search results,
 truncation notices, and persisted tool arguments. Backing paths and helper
-roots stay private. Directory-backed resource searches use the existing
-confined helper boundary with exact read roots; virtual resources stay
-in-process. A mixed local/ordinary `ApplyPatch` remains one proposal and one
-atomic review transaction outside standalone/sticky Plan mode. Standalone/sticky
-Plan mode keeps session-only `ApplyPatch` available, including proposals from
+roots stay private. Directory-backed searches use the requested search roots;
+virtual resources stay in-process. Mixed local and ordinary ApplyPatch targets
+remain one atomic transaction outside standalone or sticky Plan mode.
+Standalone or sticky Plan mode keeps session-only `ApplyPatch` available, including proposals from
 retained agents, but rejects any ordinary, shared, memory, or bare endpoint before
 local materialization. Mixed local/ordinary and ordinary-only proposals
 therefore fail before either side is touched. Note conversations use the same
@@ -766,8 +731,7 @@ their backend-specific meaning. Discovery no longer invokes this writer.
 `niwa-tool-ui.el` assembles the user-interaction tool surface and owns the
 Agent, InterruptAgent, ListAgents, ToolSearch, SendMessage, and
 WaitAgent adapters. Ask's questionnaire lives in `niwa-tool-ask-ui.el`; its
-handler, renderer, and schema live in `niwa-tool-ask.el`. Exact external-path
-authority is part of the normal permission pipeline, not a model-visible tool.
+handler, renderer, and schema live in `niwa-tool-ask.el`.
 
 Ask displays its questions together in the interaction zone, one of them open
 with its options and every other one on a single line, answered ones ending in
@@ -823,15 +787,6 @@ while its ordinary task hooks and optional summary prepare asynchronously. The
 path is not published until the labelled background, authoritative task,
 durable transcript, and provider dispatch succeed; cancellation or failure
 releases the reservation.
-The same shared resource-grant interface authorizes native filesystem tools and
-additive Bash/fresh-Eval mounts; command authorization remains independent.
-When one Bash or fresh-Eval invocation is missing both operation authority and
-additive network or exact-path authority, the pipeline presents one combined
-card. Checked capabilities are already granted; unchecked capabilities are the
-complete upgrade. Approval grants that complete request to the current
-invocation, while denial rejects it without replay or reduced execution. Full
-execution escalation uses a separate card because it disables confinement
-rather than adding a named capability.
 
 All direct user interactions share the settlement and cancellation primitive in
 `niwa-interaction-prompt.el`. Domain owners supply their own text, keymaps,
@@ -905,7 +860,7 @@ Rendering plist: `(:header STRING :body STRING :preview-body STRING
 and `:child-calls` are optional. `:preview-body` replaces `:body` only when
 the row renders expanded by default (`:initially-collapsed-p` nil); an
 explicit user expansion re-invokes the renderer and shows the complete
-`:body`. ApplyPatch uses it to open a reviewed patch on its first changes. `:child-calls` belongs to a compound tool that runs other tools:
+`:body`. `:child-calls` belongs to a compound tool that runs other tools:
 each entry is `(:id ID :tool NAME :args PLIST :result STRING :status SYMBOL
 :batch ID :render-data DATA)` and becomes its own collapsible row rendered by
 that tool's own renderer, inserted only while the owning block is expanded.
@@ -983,23 +938,12 @@ pipeline boundary as well: a non-nil `:render-data` value must already be a
 proper, even keyword plist. Malformed renderer metadata becomes a canonical
 tool error instead of reaching transcript serialization.
 
-Child-process settlement may add a model-hidden `:sandbox-summary` to this
-same payload. It contains only logical attempt/start/refusal counts, boundary
-symbols, and aggregate additional read/write mount counts. Default confined
-execution and additional read-only mounts are omitted. Paths, commands, and
-raw launcher reasons are never copied into the summary.
-
 Execution terminal updates that arrive before their tool rows are retained
 without eviction and reconciled immediately after gptel inserts each result
 batch, independently of view rendering or turn completion. Compaction also
 reconciles pending updates before freezing removed rows. Numbered child-call
 children update their exact nested metadata inside the enclosing tool row,
-not a nonexistent standalone segment. If a retained agent's sandbox summary
-changes after its parent row was compacted, reconciliation publishes that
-row's receiving-transcript archive; it does not publish the live draft or
-search a different agent's history. Unchanged archived updates use a
-source-identity-checked cache to avoid repeated reads and writes. Failed
-publication remains pending and reports the failure rather than discarding it.
+not a nonexistent standalone segment.
 
 Tool renderer input is derived from the data buffer on each rerender; it
 must not depend on durable state stored only in view overlays or text
@@ -1191,8 +1135,7 @@ until its manifest commit. The local remote spool is removed at terminal-record
 retirement or session teardown.
 The 64 MiB output cap continues running after yield. Pipe-mode stdin is closed
 from spawn. Explicit `tty=true` instead allocates a PTY and retains writable
-stdin without changing the captured owner, workdir, confinement, or resource
-grants. Native Windows Emacs exposes only pipe subprocesses, so niwa rejects
+stdin without changing the captured owner or working directory. Native Windows Emacs exposes only pipe subprocesses, so Niwa rejects
 PTY and Interrupt requests there; Stop remains available for the direct child.
 If the managed spool cannot be written, niwa records the file error,
 settles with `output-write-failed`, and starts the same bounded TERM/KILL path;
@@ -1339,7 +1282,7 @@ session cockpit's `Background work` row open a tabulated list of active agents
 and of foreground and yielded executions from every model owner. Execution
 rows show kind, state, description or command, canonical owner (`/root` or a
 retained agent path), elapsed time, and details: the opaque execution ID, PTY
-mode, output bytes, and sandbox state. Details include the bounded live tail
+mode and output bytes. Details include the bounded live tail
 and current spool path. The user may send a PTY line, signal Ctrl-C, stop the
 process group, or open the spool. `/stop EXECUTION_ID` stops directly; bare
 `/stop` stops every live execution in the session. These user controls do not
@@ -1552,9 +1495,8 @@ pending wake.
 The initiating tool row, status zone, and `/ps` identify a monitor as
 "Watching" with its description. Details show the event count and fixed expiry
 timestamp (unknown until launch), not an elapsed-time ticker. Quiet monitors
-skip periodic progress redraws while retaining lost-process detection. A
-waiting monitor alone does not inhibit system sleep; an event-triggered request
-or permission interaction still does.
+skip periodic progress redraws while retaining lost-process detection. A live
+monitor holds the sleep inhibitor when sleep inhibition is enabled.
 
 Monitors exist only in the current Emacs runtime. Session teardown, clear, or
 close stops them; resume and fork never restart them. Transcript facts remain,
@@ -1572,7 +1514,7 @@ future self, or run a prompt unattended in new sessions on a
 in the standard implementation preset's native roster and the `util` group,
 hidden from retained agents, and rejected by
 the handler for any owner other than `/root`; a child agent asks the root to
-schedule. Wake-ups need no approval card.
+schedule.
 
 `action` is `create`, `list`, `change` or `cancel`. `create` requires `when` and a
 non-blank `note` of at most 4,000 characters. `when` is a duration (`20m`,
@@ -1633,7 +1575,7 @@ wake-up as `expired` at once, freeing its pending slot.
 Like a background command's completion it wakes an idle root through the
 background-event path, holds for a running turn, a composer draft, pending
 decisions, queued or paused follow-ups and recovery blockers, coalesces with
-other unread mail, and dispatches under the session's current permissions. A
+other unread mail, and uses the session’s tool catalog. A
 woken turn finishes quietly like other turns the user did not start, so the
 Schedule prompt directs the model to use [Notify](#notify) when the user should
 hear the result. A failed wake-up is not quiet: it records the failure and
@@ -1814,11 +1756,11 @@ unreadable record hides every session from them.
 
 **Admission.** The host rechecks admission before a queued prompt starts.
 Attribution records where input came from; it does not set a tool ceiling.
-See [Tool execution and trust](permissions.md).
+See [Tool execution and access](permissions.md).
 
-**Handoff and access.**  The workspace is not a confidentiality boundary
-between the owner and a worker.  Delegation grants no new read access, guest
-authority, credentials or permission to post.  Controlled gptel and ACP
+**Handoff and access.** The workspace is not a confidentiality boundary
+between the owner and a worker. Delegation does not authorize an external post.
+Controlled gptel and ACP
 fixtures show that Niwa does not automatically include the owner's private
 marker in the handoff.  A separate synthetic fixture shows that ordinary
 workspace reads can recover a marker from saved input history and session
@@ -1830,10 +1772,3 @@ does not publish replies.
 Use live Eval for editor state or to compose Niwa tools. Use batch Eval for
 separate Lisp computation and Bash for shell commands. Neither Eval mode is
 sandboxed. See [Eval process and state](tools/execution.md#eval-process-and-state).
-
-Bash results record the boundary that applied to their
-invocation. The settled owning tool row retains a compact durable warning for
-materially non-default boundaries, additional writes, refusals, and children
-that never started. Additional read-only mounts stay silent. Agent rows
-aggregate warnings from their direct child executions, while the agent
-transcript identifies the affected tools.

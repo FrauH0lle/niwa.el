@@ -1,5 +1,7 @@
 # Full-auto authorizes live Eval
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Selecting `full-auto` authorizes model-generated live Eval without a separate

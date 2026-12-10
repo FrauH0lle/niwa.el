@@ -19,6 +19,11 @@ flowchart TD
 Only the host interprets guest input and performs permitted session actions.
 The relay serves the viewer but never receives the room key.
 
+Prompts from full and owner links run like the host's own prompts once
+admitted. The link controls which browser actions can enter, not which tools
+the turn can use. Share writable links only with people you trust with the
+[deployment's access to files, shell, network, and live Lisp](permissions.md).
+
 ## Start and stop sharing
 
 `/collab` starts a room for the current session, dialing the relay at
@@ -717,8 +722,10 @@ explicit recovery. The host can use `C-c C-r` to retry pending input directly;
 the owner browser's individual failed-turn recovery actions remain available.
 A deliberate turn interrupt preserves ordinary unsent steering and holds queued
 input until Resume or another explicit host action, without labeling it failed.
-Recovery never automatically resends a submitted prompt. Queue acceptance,
-removal and pause state are persisted with the session.
+Before dispatch the host checks the original room grant again. A stopped or
+replaced share cannot start queued guest input; a browser disconnect alone does
+not withdraw the grant. Recovery never automatically resends a submitted prompt.
+Queue acceptance, removal and pause state are persisted with the session.
 
 A failing observer or projection preserves the room and its last good snapshot.
 The host gets one warning with the error and guests one reconnect notice until a
@@ -1573,11 +1580,9 @@ record change.
 Nested tool events update invocation facts synchronously and share that same
 publication timer, rather than rebuilding the entire pending tree for each
 child event. Projection refreshes dirty trees before returning records, including
-direct projection reads before the timer fires. Nested approvals reach guests at
-the coalesced boundary. Top-level tool starts, approvals, and settlement still
-publish immediately; root settlement flushes final status and child-scoped approval
-facts without waiting for the next stream tick. Canonical result insertion replaces
-the transient tree.
+direct projection reads before the timer fires. Top-level tool starts and
+settlements publish immediately. Canonical result insertion replaces the
+transient tree.
 A tool record keeps
 one stable identity from running through its settled canonical result. A
 guest prompt enters the ordinary pending-input queue as a queued follow-up;
@@ -1740,9 +1745,9 @@ background-work control described above.
 ## Remote interactions
 
 Full-link guests are also presented pending interactions as `ui-request`
-frames — generic requests (approve/deny/feedback), plan approval (accept with the
-host-configured axes; Worktree acceptance requires an owner link and an explicit
-branch name), and Ask questionnaires (the frame carries questions, option
+frames — generic decisions, Plan approval (accept with the host-configured
+axes; Worktree acceptance requires an owner link and an explicit branch name),
+Note Apply review, and Ask questionnaires (the frame carries questions, option
 descriptions and samples, and current answers; the guest answers atomically,
 with a blank answer meaning no preference, or dismisses only the
 questionnaire) — and the first answer,
@@ -1759,8 +1764,8 @@ Conversation Forks only. Owner acceptance of a Worktree plan is the typed,
 host-validated exception, not a general browser Worktree Fork command.
 
 Each option in a `ui-request` frame carries its response `id` and `label`,
-and optionally a `role`. `allow` marks the narrowest acceptance (allow once,
-approve, accept or apply), `allow-wider` a broader-scope acceptance, and `deny`
+and optionally a `role`. `allow` marks the narrowest acceptance (approve,
+accept or apply), `allow-wider` a broader-scope acceptance, and `deny`
 a refusal (deny or reject). Any other option has no `role`. The host derives
 the role from the option's settle outcome, or takes it from the descriptor's
 `:option-roles` when the outcome is a function. Guests choose prominent answers
@@ -1829,8 +1834,8 @@ diagnostic, while full-link guests receive a redacted notice. Rejection does not
 pretend that the pending request was approved. Option IDs must name a nonnegative
 offered option; malformed IDs cannot select the first choice accidentally.
 
-Patch cards show the current host-selected, host-edited changes rather than the
-original authored patch. A plain-text notice before the diff explains the
+Note Apply cards show the current host-selected, host-edited changes rather than
+the original authored patch. A plain-text notice before the diff explains the
 selection, staged feedback, parent activity and any conflict or incomplete
 rollback. Raw conflict exceptions stay in Emacs: they may contain private host
 paths unrelated to the authored operands. Browser notices explain the failure
@@ -1852,7 +1857,7 @@ owner link to everything and a full link to nothing. The candidate universe
 is every local slash command plus every user-invocable skill, a bare name
 resolving to the command first, and
 `niwa-collaboration-unsafe-guest-commands` wins over any admission: it
-holds the commands that escalate, mutate durable state, manage the share, or
+holds the commands that mutate durable state, manage the share, or
 only report to the host's display (`tokens`, `ps`, `tools`, `worktree`
 included), none of which can do anything useful for a guest, and `buddy`, which
 would switch on Buddy across the host's Emacs. The guest may

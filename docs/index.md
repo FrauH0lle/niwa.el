@@ -34,7 +34,7 @@ Read the relevant contracts before planning or changing an unfamiliar area.
   context chain, gptel integration, persistent memory layout, chat
   buffer formatting
 - [`address-to-resource.md`](address-to-resource.md) — closed
-  resource-address families, canonical locators, operation matrix, permission
+  resource-address families, canonical locators, operation matrix, resolution
   seam, lifecycle, freshness, and capability boundaries
 - [`memory.md`](memory.md) — memory overview and subsystem entry points:
   - [`memory-curated.md`](memory-curated.md) — roots, topic/index format,
@@ -68,8 +68,6 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`agents.md`](agents.md) — worker/explorer/verifier/reviewer,
   retained asynchronous spawning, canonical paths, mailboxes, waits,
   tree-wide capacity, and task status
-- [`preview.md`](preview.md) — inline diff overlay,
-  keybindings, mode dispatch, handler return shape
 - [`plan-mode.md`](plan-mode.md) — sticky Plan conversations,
   proposal approval axes, tool boundary, implementation handoff, recovery
 - [`mentions.md`](mentions.md) — `@note`/`@ref`/`@file`/`@agent`/`@mcp`

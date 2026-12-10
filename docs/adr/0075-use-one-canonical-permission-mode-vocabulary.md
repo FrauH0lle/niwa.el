@@ -1,5 +1,7 @@
 # Use one canonical permission-mode vocabulary
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Permission modes are named `ask`, `edits`, and `full-auto` in the UI, internal

@@ -38,7 +38,7 @@ Adding a digest leaves surviving rows byte-identical, dropping the oldest when
 the list would exceed five rows; long names and excerpts get visible omission
 markers. These are dated evidence, not current instructions
 or authority to resume unfinished work. Worker, explorer, verifier, reviewer,
-guardian, buddy, and context-summary prompts omit the map. Review coverage is
+Buddy, and context-summary prompts omit the map. Review coverage is
 the exact union of digest IDs in published general-review records. Focused
 reviews retain their examined IDs without advancing general coverage. The
 cached observation includes reviews, so additions or removals refresh the count

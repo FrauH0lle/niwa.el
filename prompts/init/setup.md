@@ -158,4 +158,4 @@ Report:
 - any follow-up the user should review manually
 
 Do not claim hooks are trusted or active unless that is actually true.
-Do not bypass normal tool permissions.
+Honor tool and workflow constraints.

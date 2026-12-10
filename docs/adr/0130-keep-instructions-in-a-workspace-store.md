@@ -1,5 +1,7 @@
 # Keep instructions in a workspace store
 
+The confinement and permission-mode rules for this store are superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); the store remains.
+
 Status: accepted
 
 The record scope is now notes, as defined by

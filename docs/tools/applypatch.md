@@ -1,8 +1,7 @@
 # ApplyPatch matching and multi-file changes
 
-The description contains the ordinary patch grammar and permission/Plan-mode
-boundaries. This manual explains disambiguation and less common operations.
-It does not override a rejected proposal, user scope, or permissions.
+The description contains the ordinary patch grammar and Plan-mode boundaries.
+This manual explains disambiguation and less common operations.
 
 ## Ordinary update
 
@@ -85,19 +84,18 @@ A move uses Update followed by Move to, with optional content hunks:
 The source and destination form one indivisible operation. Related operations
 can share one proposal; keep unrelated changes separate. Working-file descendants
 and explicit `memory://ROOT-KEY/RELATIVE-PATH` targets may mix with ordinary paths
-outside Plan mode, subject to normal edit permissions and review. Bare, root-only,
-and union addresses are invalid targets; other resource families are read-only.
+outside Plan mode. Bare, root-only, and union addresses are invalid targets;
+other resource families are read-only.
 Standalone/sticky Plan mode permits only session-owned `work://` descendants for
 every source and destination. `work://shared/...`, memory, and ordinary paths do
 not receive that exception. Note conversations use the same Plan boundary.
 
-## Failure and review
+## Validation and application
 
 An ambiguous/missing match, invalid grammar, existing Add target, or unsaved
 buffer edits produces an error rather than a guessed edit. Inspect current
-contents and correct the cause. Do not replay a user-rejected proposal unless
-their feedback asks for revision. A proposal is not evidence of application;
-use the tool's settled result and inspect the resulting change when needed.
+contents and correct the cause. A valid patch applies directly as one
+transaction. Use the settled result to confirm application.
 
 File transactions validate and synchronize the visiting base buffer, even when
 file lookup finds an indirect child. Selecting an indirect editing buffer does

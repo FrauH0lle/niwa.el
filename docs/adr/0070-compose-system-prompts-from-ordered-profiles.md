@@ -2,6 +2,8 @@
 
 Status: accepted. Incorporates ADR 0021's guardian boundary.
 
+The approval-reviewer profile is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 ## Current decision
 
 System prompts use ordered profiles of reusable named components and inline

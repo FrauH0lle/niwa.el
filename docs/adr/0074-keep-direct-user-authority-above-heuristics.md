@@ -1,5 +1,7 @@
 # Keep direct user authority above heuristics
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 A direct user-authored allow settles the named tool operation without heuristic

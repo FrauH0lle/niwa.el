@@ -2,6 +2,8 @@
 
 Status: accepted
 
+The ApplyPatch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 ## Current decision
 
 ApplyPatch is the single model-facing file mutation tool. One payload describes
@@ -9,7 +11,7 @@ a multi-file change set using Add, Update, Delete and Move operations. The user
 reviews one hierarchy of files and changes, with individual selections and
 feedback, before a rollback-backed transaction applies the accepted changes.
 The [tool reference](../tools/applypatch.md) owns matching and operation syntax;
-the [review manual](../preview.md) owns interaction and result behavior.
+the [review manual](https://github.com/FrauH0lle/niwa.el/blob/bd8b4a552d912201a5669f5b225cd834c613e21d/docs/preview.md) owns interaction and result behavior.
 
 `niwa-change` owns the shared file/buffer transaction used by ApplyPatch,
 note changes, Rewind and memory consolidation. Consumers

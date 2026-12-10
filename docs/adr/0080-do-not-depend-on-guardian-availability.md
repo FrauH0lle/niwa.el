@@ -1,5 +1,7 @@
 # Do not depend on guardian availability
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Full Access bypasses the optional approval reviewer entirely, including its

@@ -39,7 +39,7 @@ argument substitution, dependency preparation, configured fork dispatch or
 invocation policy handling. A user can ask the model to consult textual guidance
 without invoking a workflow; that is distinct from prepared Skill execution.
 A retained instruction or marker in the transcript proves neither invocation
-nor current hook/permission state.
+nor current hook trust.
 
 ```mermaid
 flowchart TD
@@ -130,11 +130,9 @@ The physical identities are captured with the reviewed snapshot, before the
 prompt, and the approval is recorded for exactly those. If a link changes
 what the workspace or source resolves to during review, the new target gets
 no consent, and enabling reports that the approval was not applied.
-The store is protected like the trust store: tools cannot write it, and niwa
-creates it empty on first read and again when preparing a confined command,
-refusing the launch if it cannot, so confinement always covers it. A store
-that cannot be read authorizes no hook; niwa says so once and leaves its
-bytes for repair.
+Native file edits cannot write the store. This is not a restriction on Bash or
+live Lisp. Niwa creates an empty store if missing; an unreadable store authorizes
+no hook, and niwa says so once and leaves its bytes for repair.
 Consent fields in any workspace file, including those older versions wrote
 into `.niwa/state/plugins.eld`, are ignored, so those plugins ask again.
 Writes to the store hold its directory's lock across read, merge and write,
@@ -167,9 +165,8 @@ the state once, applies itself, and writes only if what it read is
 unchanged; otherwise it applies again to what is stored now, at most three
 times, then asks the user to retry. A concurrent adoption, consent change or
 second Emacs therefore never brings back an entry another writer changed. A
-local write and an adoption also hold the workspace's `.niwa/` lock, the one
-project permission writes hold. A state file read as absent is created
-exclusively, as the permission store is, so a file another tool created
+local write and an adoption also hold the workspace's `.niwa/` lock. A state
+file read as absent is created exclusively, so a file another tool created
 meanwhile is reread and merged rather than replaced.
 
 For a remote workspace, plugin-state mutations additionally require the
@@ -213,11 +210,11 @@ Bundled skills currently include:
 - `frontend` — guidance for complete frontend implementations across mobile
   and desktop.
 - `clean-work` — user-only housekeeping for confirmed obsolete shared working
-  material, using normal ApplyPatch permissions and review.
+  material, using ApplyPatch.
 - `schedule` — `$schedule [workspace] [timing] prompt`: instructs the model to
   use the `Schedule` tool for a wake-up or, with `workspace`, a workspace
-  schedule proposed on the approval card, and to chain one-shot wake-ups when
-  there is no fixed interval. It adds no command or behaviour beyond the tool;
+  schedule, and to chain one-shot wake-ups when there is no fixed interval.
+  It adds no command or behaviour beyond the tool;
   see [Schedule](tools.md#schedule).
 - `pair` — user-only pairing workflow: prompts for a partner model and
   effort, then starts a general-purpose partner agent that works as an equal
@@ -302,9 +299,8 @@ address for each file-backed entry. Package guidance directs source inspection
 to `Read` on that address and resource discovery to `Read("skill://")`, avoiding
 host-directory rediscovery for known skills. This does not invoke the skill.
 The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
-Disabled or stale resources retain the provider's normal validation, and raw
-skill development uses ordinary
-filesystem grants.
+Disabled or stale resources retain the provider's normal validation. To edit
+skill sources, use ordinary filesystem paths rather than `skill://` addresses.
 
 Prepared deliveries also disclose that exact address as `Skill source:` before
 each file-backed skill body. This covers model-side inline `Skill` results,
@@ -342,14 +338,10 @@ root still invalidates its consumers.
 
 Local slash commands are separate from `$skill` lookup. Built-ins include
 `/tokens`, `/usage`, `/model`, `/compact`, `/remember`, `/btw`, `/init`, `/prompt`, `/review`, `/verify`,
-`/worktree`, `/mode`, `/skills`, `/tools`, `/edits`, `/clear`, `/plugin`,
+`/worktree`, `/skills`, `/tools`, `/clear`, `/plugin`,
 and `/help`. `/init` sends the repository bootstrap prompt that helps create
 or improve `AGENTS.md`, `AGENTS.local.md`, `.agents` skills and memory,
-and niwa hooks. `/edits` toggles the current session between `ask` and
-`edits`; it never grants `full-auto` execution. `/mode` accepts only the
-canonical `ask`, `edits`, and `full-auto` values. Entering and leaving
-`full-auto` installs the corresponding boundary
-reminders.
+and niwa hooks.
 
 `/usage` calls `niwa-subscription-usage-show`, also available as cockpit `U`.
 It inspects all configured Codex OAuth and Claude Code backends' account-wide
@@ -359,13 +351,11 @@ conversation admission, history, token accounting, or Goal continuation.
 
 No-argument or list-style commands open the same session cockpit surfaces
 as their matching cockpit rows when a live view/data pair exists:
-`/plugin` and `/plugin list`, `/skills` and `/skills list`, `/mode`,
+`/plugin` and `/plugin list`, `/skills` and `/skills list`,
 `/model`, `/tools` and `/tools list`, `/worktree` and `/worktree status`,
 and `/help`. Outside a cockpit-capable session, commands fall back to the
 older message-style behavior where that still exists. Explicit mutation
-forms remain direct and scriptable. Permission-mode state commits before its
-optional view-prompt repaint; an unavailable or incomplete view cannot undo
-the mode change.
+forms remain direct and scriptable.
 
 Worktree isolation has split surfaces:
 
@@ -376,15 +366,14 @@ Worktree isolation has split surfaces:
 - `/worktree create [NAME] [--for "purpose"] [--clean]`
   creates a new branch and linked checkout under `.worktrees/`, opens a
   fresh session there, and does not auto-send a model prompt.
-- Standalone Plan approval exposes independent Location, Context, and Mode
-  axes. Here supports Current, Fresh, and Summary; Worktree supports Fresh and
-  Summary. Worktree validates the branch before acceptance and reuses the same
+- Standalone Plan approval offers Location, Context, and Execution choices.
+  Worktree validates the branch before acceptance and reuses the same
   worktree-session creation path; dirty source changes remain only in the
   source checkout.
 - `git-worktree` is model-visible but not user-invocable. It embeds
   best-effort read-only Git detection and tells the model how to mirror
   `/worktree` defaults when the user explicitly requested isolation.
-- Model-driven worktree creation uses ordinary permission-gated Bash.
+- Model-driven worktree creation uses ordinary Bash.
 
 Plugin management:
 
@@ -503,9 +492,8 @@ root name inserts a real argument separator so display-only skill hints
 cannot make `$skill [arg]` look typed when the buffer only contains
 `$skill`.
 Commands can also expose argument candidates based on the current
-argument position; `/mode` completes `ask`, `edits`, and `full-auto`, while
-`/model` completes model names from the current gptel backend. `/plugin`
-completes subcommands, then installed plugin names for `enable`,
+argument position; `/model` completes model names from the current gptel backend.
+`/plugin` completes subcommands, then installed plugin names for `enable`,
 `disable`, `update`, `remove`, `uninstall`, and supported `hooks` forms;
 `/plugin install` remains freeform. Skill names with prefixes, such as
 `superpowers:brainstorming`, are valid `$` candidates.
@@ -525,7 +513,7 @@ Current fields include:
 - `name`, `display-name`, `description`
 - `argument-hint`, `arguments`
 - `user-invocable`, `disable-model-invocation`
-- `allowed-tools`, `bridge-tools`
+- `bridge-tools`
 - `model`, `effort`
 - `context`, `agent`
 - `paths`
@@ -534,18 +522,12 @@ Current fields include:
 `user-invocable` defaults to true; `disable-model-invocation` defaults to
 false.
 
-Command hooks retain their skill resource origin.  Project skill hooks and
-`allowed-tools` grants are omitted until `niwa-hooks-trust-project` records
-the exact workspace, path, and `SKILL.md` content hash; editing the manifest
-invalidates that consent for both user- and model-origin invocation.  The
-rest of an untrusted project skill, its instructions included, still loads.
-Invocation rereads the manifest and takes the body, grants, and hooks from
-that one trust-checked read, so a manifest edited since discovery never runs
-under the previous version's grants.
-niwa notes an untrusted manifest that declares either field once per content
-version, and a refused body injection of such a skill names the trust
-command.  Trusting marks the skill's consumers for a rescan, so the grants
-apply at the next invocation.  Trusted project skill commands and
+Command hooks retain their skill resource origin. By default project skill
+hooks are withheld until `niwa-hooks-trust-project` records the exact workspace,
+path, and `SKILL.md` content hash. Invocation rereads the body and hooks from one
+trust-checked snapshot: editing the manifest invalidates its old hook consent
+for both user- and model-origin invocation. The rest of the skill still loads.
+Trusted project skill hook commands and
 same-target remote project-plugin commands run on the session target.  User,
 bundled, managed, and client-local plugin skill commands stay local at the
 directory containing their `SKILL.md`.  Elisp hooks remain local.
@@ -624,14 +606,13 @@ request succeeds with `already attached` and does not inject the body again.
 After a request ends, a model re-read of a user-only skill can reuse its latest
 user-prepared body from the same conversation. This uses the durable resolved
 invocation record, including after Plan handoff, rather than preparing the
-skill again: no injections, hooks, model/permission policy, fork, or duplicate
+skill again: no injections, hooks, model override, fork, or duplicate
 record. The body remains scoped by the user's task and current applicability.
 Disabled skills, user-only skills never prepared there, and calls with different
 nonempty arguments still refuse. Other agent conversations cannot reuse the
 record. This does not make the skill model-invocable.
 Instruction preparation always receives empty
-arguments and ignores `context`, model, effort, agent, and declared skill
-hooks. Its allowed-tool rules exist only while preparing body injections.
+arguments and ignores `context`, model, effort, agent, and declared skill hooks.
 
 ### Required skill attachments
 
@@ -672,11 +653,10 @@ must be user-invocable, but its descendants need not be: `user-invocable: false`
 keeps an attachment-only skill out of direct `$` completion without blocking a
 user-invoked parent. Conversely, `disable-model-invocation: true` on any node
 rejects the complete model-origin graph but does not affect user-origin
-invocation. Each child's injections run with only that child's preparation
-permissions; parent and sibling permissions do not flow into it.
+invocation.
 
 Required children are instructions only. They ignore their own command or fork
-policy, agent, model, effort, hooks, and request permissions. User instruction
+policy, agent, model, effort, and hooks. User instruction
 attachments flatten dependencies and parent into the existing pending
 `skill-attachment` collection. User commands and fork prompts, and model-side
 inline results, receive the complete dependency contribution. A model-side fork
@@ -703,8 +683,8 @@ warning and becomes a temporary `[skill:foo -- unavailable]` annotation for
 that request; the stored prompt remains unchanged and the turn continues.
 A structurally malformed live binding still blocks submission because its
 intended target cannot be trusted. Niwa prepares every unique available
-skill before dispatching anything; the first injection, permission,
-validation, or hook failure sends neither a partial request nor a child and
+skill before dispatching anything; the first injection, validation, or hook
+failure sends neither a partial request nor a child and
 leaves the direct draft or queued entry editable.
 
 Injection outcomes are classified from the pipeline's canonical status, not
@@ -723,7 +703,7 @@ Skill completion binds the exact visible token to the selected canonical
 `SKILL.md` source immediately. Manually typed known skills bind at send before
 preparation, queueing, and history insertion. Dispatch reloads the selected
 source's current contents and metadata; the source pathname is identity, not a
-body snapshot or durable permission grant. A bound skill never falls back to a
+body snapshot or hook consent. A bound skill never falls back to a
 later same-visible-name discovery result. Copy, edit invalidation, retry,
 history persistence, corrupt-binding handling, and soft-failure behavior follow
 the shared lifecycle documented in
@@ -835,49 +815,8 @@ a collision-free package under
 `.niwa/state/review-packages/`; the command tells the reviewer or verifier to
 read that file before rerunning broad repository inspection. Package collection
 uses one fixed Git runner that disables pagers, replacement objects,
-filesystem monitors, external diffs, and text conversion. It supplies
-skill-scoped allow rules for read-only `git` Bash commands
-used to inspect diffs (`git diff`, `git status`, `git log`, `git show`,
-`git merge-base`, `git rev-parse`, `git ls-files`, and `git cat-file`),
-plus exact no-argument `head` as a stdin-only pipe filter for bounded object
-inspection. Review adds a local deny rule for other Bash commands; verify does
-not, so normal permission policy decides whether validation commands may run.
-Read tools come from the selected agent's tool list.
-
-## Allowed Tools
-
-`allowed-tools` is permission augmentation, not tool selection. It never
-removes tools from the model and never denies unspecified tools.
-
-For command invocations, parsed entries become skill-scoped permission rules
-on the owned request or agent invocation. While any skill prepares, its rules
-apply only to its own body injections, never to other tool calls of a running
-turn; instructions grant nothing to the consuming request. These buckets outrank session and persistent rules for allow/ask
-resolution, while deny remains absolute across all buckets. Plan mode applies its capability restriction before skill allow grants: only
-ApplyPatch to explicit session-owned `work://` descendants has a bounded write
-exception. NoteWrite may create review notes, not mutate existing ones. Goal execution uses
-ordinary request permissions. See [Plan mode](plan-mode.md).
-
-Like Claude Code (checked against 2.1.330), an entry may name the skill's own
-directory with `${CLAUDE_SKILL_DIR}` or the alias `${NIWA_SKILL_DIR}`, for example
-`Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/report.py)`. Preparation expands it
-in the entry's specifier to the same path the skill text receives, the
-target-native one in a remote session, so the rule matches the command the
-skill prints. No other variable expands in an entry, and the stored entry keeps
-the variable. A skill with no directory leaves it unexpanded, which matches
-nothing.
-
-Preparation's `!` commands run through the tool pipeline under the buffer's
-request. Each command carries the skill's rules and hooks itself, innermost,
-for that call only; the `UserPromptExpansion` hook also receives the hooks.
-Between turns a temporary preparation request holds that slot with the
-caller's Plan limits, and is removed when preparation settles. A skill
-prepared during a turn, by steering or a `Skill` call, never takes the turn's
-slot and lends it nothing. The
-turn keeps its own rules, Plan limits and cancellation, can end meanwhile, and
-an abort stops the skill's commands with the turn. A slot that changed hands
-mid-turn once let a turn end against a stand-in and be put back afterwards,
-reported as running forever, and made ACP turns stop as interrupted.
+filesystem monitors, external diffs, and text conversion. Tool selection comes
+from the agent's tool list, not request-scoped Bash rules.
 
 ## Eval bridge tools
 
@@ -1016,10 +955,12 @@ Shell injections substitute trimmed stdout. Elisp injections substitute
 the printed return value, with captured stdout appended in a compact
 `STDOUT:` section when present.
 
-Bash and Eval body injections are treated as author-written skill code
-and use trusted-literal permission handling. Bash injections require a
-covering Bash allow rule; elisp injections require `allowed-tools:
-[Eval]`. Explicit deny rules still win.
+Bash and Eval body injections use the normal tool pipeline, including hooks.
+`allowed-tools` frontmatter neither grants nor restricts execution. Applicable
+skill hooks follow each injection, not other calls in a running turn. Between
+turns, preparation uses a temporary request that carries the caller's Plan
+stamp. During a turn it leaves that turn's request in place, and aborting the
+turn stops preparation.
 
 Only markers written literally in `SKILL.md` are executable body
 injections. Markers introduced by argument substitution or produced by
@@ -1063,8 +1004,8 @@ See [retained instruction context](architecture.md#retained-instruction-context)
 The bundled `$clean-work [focus]` workflow reviews `work://shared` for confirmed
 duplicates, superseded drafts and completed handoffs. It preserves unresolved
 work and files that may still be in active use, prefers deletion when only
-future usefulness is doubtful, checks surviving sources, and uses normal ApplyPatch
-permissions and review. It does not expire files by age or reorganize folders.
+future usefulness is doubtful, checks surviving sources, and uses ApplyPatch.
+It does not expire files by age or reorganize folders.
 It is an explicit, conservative cleanup within a conversation. Automatic
 cleanup belongs to memory consolidation, which extracts lasting knowledge from
 quiet shared files and prefers deleting them afterwards; see

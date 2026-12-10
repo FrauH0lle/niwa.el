@@ -1,5 +1,7 @@
 # Use one portable authority for project and file sessions
 
+Permission-mode changes and child confinement are superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); the portable lease remains.
+
 Status: accepted
 
 ## Decision

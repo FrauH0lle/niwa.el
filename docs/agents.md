@@ -72,8 +72,8 @@ children inherit it unless they select another directory. Conversation Fork and
 Worktree Fork still start with no retained agents under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md). Fresh agents
 there inherit the forked session's directory. The directory applies consistently
-to Bash and Eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, permission
-path resolution, and environment observations. Workspace instruction discovery
+to Bash and Eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
+environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `work://` retain their own roots.
 
@@ -106,7 +106,7 @@ default child inherits its immediate parent's catalog, not the root session's;
 an empty or request-restricted catalog does not grant additional tools. Named
 roles still resolve their own tool configuration. Retained follow-ups and cold
 restores reuse the frozen identities rather than the parent's current catalog;
-discovery and calls remain subject to current tool availability and permissions.
+discovery and calls remain subject to current tool availability.
 Freezing retains specialists hidden only by the current Plan or Goal state;
 each invocation applies its own visibility. A later ordinary follow-up can
 therefore use the role's tools without retaining the preceding Plan turn's
@@ -141,10 +141,6 @@ the role workload, and finally applies explicit `model` and `effort` values.
 `model` accepts either a configured tier or `BACKEND:MODEL`; gptel validates
 the selected model's effort support. Follow-ups reuse this frozen
 configuration even if presets, role definitions, or parent settings change.
-Root-session permission rules and confinement preference remain live shared
-policy, not part of the frozen role configuration. An accepted implementation
-permission-mode override is inherited by the invocation that it starts, not
-saved as the retained agent's default; see permission propagation below.
 
 Agent model metadata (`:backend`, `:model` and `:effort` names) describes what
 serves the child, never the delegator's or session's model. A nil effort means
@@ -178,7 +174,7 @@ The ACP/MCP transport shares root streaming and tool projection; completion,
 interruption, capacity release and RESULT publication remain owned by the
 agent runtime. Child turns do not complete the root request or advance its
 turn count. A native child admits an ordinary request in its own conversation
-buffer for pipeline, permission and interaction ownership. Its invocation still
+buffer for pipeline and interaction ownership. Its invocation still
 owns native history and terminal publication; no gptel state machine is created.
 Interruption drains that request's cancellers and queued prompts, including
 while its parent is waiting. Final prompt usage is attached to the RESULT and charged to the
@@ -247,14 +243,6 @@ identity and is consumed once by its next accepted task. Every completed,
 errored, or interrupted turn runs one observational `SubagentStop` without
 removing the retained identity.
 
-Each invocation aggregates only its own direct operating-system children.
-After those children are stopped or settled, noteworthy confinement facts are
-patched into the exact `Agent` row that started a new conversation or the
-exact idle `SendMessage` row that activated the retained turn immediately. Descendant
-agents, earlier turns, and steering messages sent to an already-running agent
-are excluded. The rollup uses hidden transcript render-data and is not added
-to agent sidecars or model-visible results.
-
 The built-in role configurations are:
 
 - **worker**: broad implementation, execution, navigation, skill, task, and
@@ -277,8 +265,8 @@ worker task summaries.
 
 The frozen role prompt owns read-only judgment and the report contract. It is
 restored before each request, independently of transcript compaction; no
-every-turn reminder repeats it. Direct tool rosters and shared permission
-checks remain in force. Role names do not impose extra hidden reminder policy.
+every-turn reminder repeats it. Direct tool rosters and native tool checks
+remain in force. Role names do not impose extra hidden reminder policy.
 
 Every named role receives `SendMessage` and `ListAgents`. Possession of
 `Agent` grants transitive delegation authority and automatically supplies the
@@ -302,7 +290,7 @@ from a Goal turn, nested agents included, charge their usage to that Goal as
 they work and receive its budget crossings ([Goals](goals.md#token-budget)).
 The RESULT's `:usage` field reports the settled request's usage.
 Each active root turn receives current Goal facts through retained context delivery, while the existing
-agent tree, capacity, and permission rules remain unchanged. Queued user
+agent tree and capacity remain unchanged. Queued user
 messages steer the Goal before its next automatic continuation.
 
 Each agent's `:tools` resolved via `niwa-tool-resolve-gptel` at
@@ -501,7 +489,7 @@ free capacity: the settling agent already reads idle, but its RESULT may still
 roll back. A send in that window reports `waiting for a slot`, and the offer
 that follows every settlement, committed or not, starts the agent. Releasing a
 finished invocation's request data never touches a newer turn in that buffer.
-New turns use current session permissions and sticky Plan state; unread MAIL
+New turns use current sticky Plan state; unread MAIL
 from a Plan sender additionally stamps any turn that will read it as read-only,
 including one started by a later direct assignment. RESULT records do not carry
 the sender's Plan stamp.
@@ -513,8 +501,8 @@ Agent-originated `MAIL` and ordinary terminal `RESULT` records addressed to
 notification, not a user instruction or a new grant of authority. Queued user
 follow-ups run first, background events next, and Goal continuation last. The
 same holds apply: a composer draft, pending interactions, or a held follow-up
-drain prevents the wake, and dispatch uses current root permissions. Active
-`WaitAgent` delivery is unchanged and does not create a second root turn.
+drain prevents the wake. Active `WaitAgent` delivery is unchanged and does not
+create a second root turn.
 An edit that empties a blocking root draft offers the wake again after the
 command. Sending the draft lets the user turn consume the mail instead.
 
@@ -763,33 +751,30 @@ locate and control active agents without scanning the whole transcript.
 Terminal agent outcomes stay in their inline tool handles, transcript views,
 and result notices instead of being repeated in the panel.
 
-## Permission and confinement propagation
+## Native tool checks and Plan propagation
 
-Every nested agent shares the root session's direct rules, explicit denies,
-protected resource paths by reference.
-Required decisions and direct interactions are attributed with the
-requester's canonical path and rendered in the root view's shared queues; child
-transcript views remain inspection-only. A turn blocked on either queue remains
-active and consumes tree capacity. Interrupting that turn cancels only its own
-queued entries.
+Agents run their available tools directly, with the same
+[deployment boundary](permissions.md) and native checks on protected Niwa state
+as the root session. Interactions such as Ask are attributed with the requester's
+canonical path and rendered in the root view; child transcript views remain
+inspection-only. A turn blocked on an interaction remains active and consumes
+tree capacity. Interrupting the turn cancels only its own queued entries.
 
 The retained-agent tree shares the root session's `work://` namespace,
 with session-owned `work://plans/` and workspace-owned `work://shared/`
-for notes, findings and handoffs across sessions. Standalone/sticky Plan mode keeps session-only `ApplyPatch` available to
-retained agents.
-It rejects any ordinary, shared, memory, or bare endpoint before local
-materialization, including mixed local/ordinary and ordinary-only calls, while
-other edit tools and `Eval` remain unavailable.
+for notes, findings and handoffs across sessions. In Plan outside a verified
+draft, ApplyPatch stays available to retained agents only for session-owned
+`work://` descendants. It rejects ordinary, shared, memory, or bare endpoints,
+including mixed proposals, before materialization. A verified draft supplies
+a working directory for Bash and ApplyPatch, not OS confinement.
 
 Every agent turn started under Plan carries immutable Plan read-only
 authority: a spawn or follow-up made while sticky Plan is active stamps the
-new invocation. The
-stamp is copied into every nested invocation and request, including forked
-skills and their preparation. Those turns keep Plan tool and Bash restrictions
-after the root workflow advances to approval or implementation, or the user
-leaves Plan; mutable session phase is not an authority boundary. The same
-session-only ApplyPatch exception applies in note conversations. `Eval` stays
-unavailable under Plan authority.
+new invocation. The stamp is copied into every nested invocation and request,
+including forked skills and their preparation. Those turns keep Plan's tool
+limits after the root workflow advances to approval or implementation, or
+the user leaves Plan. `Eval` and other edit tools remain unavailable; note
+conversations also use Plan.
 
 A caller with Plan authority cannot direct a turn that lacks it.
 SendMessage to an active agent requires the target's current
@@ -797,16 +782,6 @@ turn to be Plan read-only; SendMessage to `/root` is always accepted.
 SendMessage to an idle agent starts a stamped turn, immediately or when capacity
 frees. Any activation reading unread Plan-sender mail retains its stamp. See
 [Plan mode](plan-mode.md#tool-boundary).
-
-Delegated invocation/request rules may narrow authority and may allow ordinary
-known-safe commands, but they cannot authorize dangerous or complex Bash, live
-Eval, protected resources, or full execution escalation. An ordinary sub-agent
-may request additive or full authority only through the same user-visible queue;
-there is no separate model-visible access-request tool. The main view's
-agent row retains durable warnings for materially non-default child access.
-Additional read-only mounts stay silent. Each Bash or fresh-Eval result records
-the boundary used by that call, and the agent transcript identifies the
-affected tool.
 
 ## Task status
 

@@ -630,8 +630,6 @@ unavailable Wayland sockets, inaccessible displays and missing export support;
 a bounded parent process terminates a hung graphical child. A relative Wayland
 socket is resolved against the original runtime directory before isolation;
 X authentication is preserved separately from HOME.
-Inside niwa's command confinement only a Wayland display is reachable:
-`/tmp/.X11-unix` and the runtime directory's X authority are masked.
 
 Both **`markdown` and `markdown-inline` tree-sitter grammars** must load in the
 isolated child. The runner searches the batch Emacs's `treesit-extra-load-path`,
@@ -1113,7 +1111,7 @@ must not need a load-order recipe.
   connections, watchers, scans, and expensive resource hydration when their
   owning feature needs them. Keep discovery metadata available when needed
   without unnecessarily initializing execution. Deferral must preserve
-  permission checks, recovery, visible failures, and teardown.
+  admission checks, recovery, visible failures, and teardown.
 - **Never call `require` on a hot path**. Code reached per segment, chunk,
   redraw tick, or guest step must rely on an earlier load boundary. Avoid
   circular dependencies through module direction rather than scattering
@@ -1197,18 +1195,3 @@ must not need a load-order recipe.
   can then restore an obsolete autoload. A `require` inside the `cl-letf` body
   does not fix this ordering. The standards checker ratchets existing violations
   against the merge base; do not add new ones.
-- **Permission callers run the real queue**: a test of code that asks for a
-  permission (`niwa-permission-request`) uses
-  `test/niwa-permission-queue-test-support.el`: the real request path in a
-  session with a live view, answered through the card's own keys
-  (`niwa-pq-test--press`) or, for a delayed or repeated answer, the closure
-  that card captured (`niwa-pq-test--answer-captured`). Never fetch the
-  queue head to answer, fabricate a closure, or bypass review or validation:
-  a stale answer must not reach the next request. Cases that settle without a
-  card (automatic review, cancelled, held) keep that behaviour and are checked
-  through the log (`niwa-pq-test--requested-p`) or the queue. Stubbing
-  `niwa-permission-request` needs a one-line reason beside the stub, for
-  caller isolation with real-queue coverage elsewhere, or for a case that has
-  no session or view. `test/test-niwa-permission-queue-decisions.el` is the
-  decision table for the queue's mode, reviewer, hold, settle-once and
-  coalescing behaviour; it must pass unchanged when the request path changes.

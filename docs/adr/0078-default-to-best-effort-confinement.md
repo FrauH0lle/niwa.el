@@ -1,5 +1,7 @@
 # Default to best-effort confinement
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 New sessions default to a `best-effort` sandbox preference because Bubblewrap is not a

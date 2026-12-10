@@ -1,5 +1,7 @@
 # Separate planning from Goal execution
 
+The Plan and Goal implementation policy no longer includes a permission mode; see [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 ## Current decision

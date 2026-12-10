@@ -1,5 +1,7 @@
 # Scope sandbox policy to the session
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Sandbox mode is a persisted session setting, initially copied from a global

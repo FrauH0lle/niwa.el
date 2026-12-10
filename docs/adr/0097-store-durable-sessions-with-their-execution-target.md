@@ -1,5 +1,7 @@
 # Store durable sessions with their execution target
 
+The resource-grant revocation step is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); target-incarnation checks remain.
+
 Status: accepted
 
 ## Current decision

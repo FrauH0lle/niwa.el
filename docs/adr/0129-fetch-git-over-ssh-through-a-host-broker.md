@@ -1,5 +1,7 @@
 # Fetch Git over SSH through a host broker
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Related: [ADR 0017](0017-confine-protected-paths-by-default.md) (masked

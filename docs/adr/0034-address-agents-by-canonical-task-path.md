@@ -1,5 +1,7 @@
 # Address agents by canonical task path
 
+The execution restrictions described here are superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); canonical agent paths remain.
+
 Status: accepted. Incorporates ADR 0045.
 
 ## Current decision

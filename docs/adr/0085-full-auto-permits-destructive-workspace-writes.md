@@ -1,5 +1,7 @@
 # Full-auto permits destructive operations
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Full Access (`full-auto`) authorizes destructive operations under the target OS

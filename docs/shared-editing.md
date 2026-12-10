@@ -534,9 +534,9 @@ top-left corner at `x`, `y` as new elements.
 
 The `image` action takes one `source`: a file path or a resource address the
 model can read (`work://`, `artifact://`, or a `shared://ID/images/KEY` or
-`shared://ID/view.png` of any item). It is authorized as a read, like Read, and
-not as an edit (see [permissions](permissions.md)). The tool reads the bytes and
-sends them to the host, which decides the format from the bytes, not the name:
+`shared://ID/view.png` of any item). Reading the source uses the same path and
+resource checks as Read. The tool sends the bytes to the host, which decides
+the format from the bytes, not the name:
 PNG, JPEG and WebP are stored as they are, and an SVG is rasterized to a PNG at
 twice its intrinsic size, the long edge at most 2,048 px, because boards and
 documents hold only those three raster formats; the item still shows it at its
@@ -558,8 +558,8 @@ the resulting PNG.
 `SharedSaveImage` goes the other way: its `source` is a `shared://ID/images/KEY`
 or `shared://ID/view.png` address and its `file_path` a new file, which keeps the
 image's own format and gets its folders created. It refuses an existing file
-instead of overwriting it, which keeps Rewind exact, and is an edit tool, so
-Plan refuses it and the destination needs write authority. Copying ordinary
+instead of overwriting it, which keeps Rewind exact. As a native write tool it
+cannot edit protected Niwa state and is unavailable in Plan. Copying ordinary
 files is Bash's job.
 
 An edit result names the item, its revision, address and contribution, the
@@ -568,9 +568,9 @@ derived changes such as a label's container growing. Past 24 KiB of lines,
 the rest are reported as ids and hashes. It does not repeat the board. Whiteboard
 edits also return a PNG of the resulting canonical revision through the normal
 tool-media path, so the model can inspect the visual result without a separate
-read or a connected browser. Tools use normal permissions, Plan and read-only
-ceilings, cancellation, and result/media persistence. They work with every
-browser closed and never silently start a share.
+read or a connected browser. Tools use the normal Plan and read-only checks,
+cancellation, and result/media persistence. They work with every browser closed
+and never silently start a share.
 
 ### Discussions in the editor
 
@@ -727,9 +727,8 @@ and lists each existing item as a discussion of its own: selecting it in the roo
 its turns and sends room messages into its conversation as whole-item questions
 about the committed content (see [scoped prompts](collaboration.md#scoped-prompts-and-attachments)).
 This is context selection, not a privacy boundary or a separate execution agent.
-Questions keep the session's permissions, tools, queue, and checkpoints, so they
-can edit content. Note conversations instead own separate sessions, using
-normal session permissions and Plan mode.
+Questions keep the session's tools, queue, and checkpoints, so they can edit
+content. Note conversations instead own separate sessions and use Plan mode.
 
 When broader context matters, the assistant can search `history://root` with
 Grep and read the matching line range with Read. This includes unsaved room
@@ -980,7 +979,7 @@ npm test --prefix shared-editing
 npm run test:browser --prefix shared-editing
 npx @emacs-eask/cli clean elc
 npx @emacs-eask/cli test ert test/test-niwa-shared-editing*.el test/test-niwa-shared-library.el test/test-niwa-tool-editing.el test/test-niwa-collaboration-editing.el
-npx @emacs-eask/cli test ert test/test-niwa-tool-permission-read-access.el test/test-niwa-pipeline-read-access.el
+npx @emacs-eask/cli test ert test/test-niwa-pipeline-read-access.el
 NIWA_TEST_SHARED_EDITING=1 timeout 600s ./test/run-remote-acceptance.sh
 ```
 

@@ -1,5 +1,7 @@
 # Return failed confined launches without retry
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 ## Current decision

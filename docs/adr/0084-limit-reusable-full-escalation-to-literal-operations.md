@@ -1,5 +1,7 @@
 # Limit reusable full escalation to literal operations
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Status: accepted
 
 Full execution escalation prompts offer invocation, session, and workspace

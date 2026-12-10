@@ -220,8 +220,7 @@ It does not stop there. `read_buffer` returns a bounded range of a buffer
 already in the review, for a question the diff raised but cannot settle — a
 signature to check, a declaration further up. Both bounds are required and one
 call returns at most `niwa-buddy-note-read-limit` lines. An unbounded read
-would ship a whole file to the provider on an idle timer, for a one-line edit,
-through a tool that takes no permission step.
+would ship a whole file to the provider on an idle timer for a one-line edit.
 
 Lines returned by read_buffer are annotatable, so notes can address evidence
 beyond the original diff while remaining within the captured buffer scope.
@@ -364,8 +363,7 @@ restarts the idle delay first.
 Buddy creates request-local tools for bounded reads and note maintenance. They
 are not registered as general tools and do not use the ordinary mutation pipeline.
 A response without another tool call ends the review; there is no end tool or
-forced tool choice. Buddy has no auto-fix tool: code edits use the normal patch
-and permission workflow. The port's rationale is recorded in
+forced tool choice. Buddy has no auto-fix tool. The port's rationale is recorded in
 [ADR 0108](adr/0108-buddy-remarks-are-workspace-notes.md#decision-history).
 
 ## Configuration

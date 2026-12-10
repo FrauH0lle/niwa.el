@@ -27,9 +27,9 @@ include unsaved edits, Niwa stores, or source Git metadata. Unsupported files
 such as symlinks stop copying instead of silently pointing into your checkout.
 Inspect the omitted inputs before relying on a build in the copy.
 
-Use the ordinary Bash and ApplyPatch tools to run experiments there and return
-a plan. Keep an ApplyPatch proposal to draft files or to session-owned `work://`
-files, not both. The draft is **not a
+Use Bash and ApplyPatch to run experiments there and return a plan. Ordinary
+ApplyPatch paths must resolve inside the draft. Keep a proposal to draft files
+or to session-owned `work://` files, not both. The draft is **not a
 sandbox**: commands capable of naming outside paths or services can still have
 effects there. Opening and resuming show the draft's cwd. An unavailable or
 invalid draft does not resume as the original checkout.
@@ -77,12 +77,11 @@ workers, which retain their own policy.
 
 ## Tool boundary
 
-The rules below describe sticky Plan on the checkout. The exception for Bash
-and ApplyPatch in a verified private copy is described under
-[Private Plan experiments](#private-plan-experiments).
-
-Bash runs directly in the Plan draft. The draft is a working copy, not a
-confinement boundary. See [Tool execution and access](permissions.md).
+Outside a private draft, Plan refuses Bash commands its classifier marks as
+writing. This best-effort check is not isolation. In a verified private draft,
+Bash runs directly with the draft as its working directory and retains the
+deployment's access. See [Private Plan experiments](#private-plan-experiments)
+and [Tool execution and access](permissions.md).
 
 Plan requests expose `ApplyPatch` for session-only `work://` descendants,
 including retained agents, so durable plans and notes can be updated through
@@ -98,11 +97,10 @@ planner can run independent investigations in parallel or ask an agent to
 critique a draft plan passed in its message. The Plan reminder says so; when
 to delegate is the model's call. Each agent turn started under Plan carries an
 immutable Plan read-only stamp. Its requests, nested agents and forked skills
-keep Plan's tool and Bash limits until that turn ends, even after the proposal
+keep Plan's tool and draft rules until that turn ends, even after the proposal
 is accepted or the user leaves Plan. A `/review` or `/verify` started during
 Plan is bound the same way. A later follow-up from an ordinary turn starts an
-ordinary turn. Skill preparation keeps the caller's stamp too, so a skill's
-`!` commands follow Plan's Bash classification.
+ordinary turn. Skill preparation keeps the caller's Plan stamp too.
 
 A Plan caller cannot steer an agent turn that runs outside Plan limits.
 SendMessage to a running agent is accepted only when the target's current turn
@@ -151,9 +149,9 @@ ordinary discussion; the diagnostic does not try to infer plan intent from prose
 
 Recover the complete Plan contract here when its earlier reminder is unavailable:
 
-- Inspect and discuss, not implement. Bash is limited to read-only-classified
-  commands; Eval is unavailable. Standalone/sticky Plan permits ApplyPatch only
-  for session-owned `work://` descendants. Children inherit these limits;
+- Inspect and discuss, not implement. Outside a private draft, use observational
+  Bash commands and patch only session-owned `work://` descendants. Eval is
+  unavailable. Children inherit these limits;
   delegate independent investigation or
   critique of a draft supplied in the task when useful.
 - Treat implementation requests as requests to produce or revise the plan.
@@ -359,7 +357,7 @@ skill planner. Skills selected with `s` are stored by canonical `SKILL.md`
 source and attached as argument-free instruction mentions. Live `$skill`
 mentions written in the `i` instructions editor use the same semantics and
 deduplicate with selected skills. Instruction attachments ignore skill
-model/effort, agent, hooks, and request permission policy. Their current source
+model/effort, agent, and hooks. Their current source
 is reloaded at dispatch and retry; an explicitly bound skill that is missing,
 disabled, malformed, or no longer user-invocable leaves the accepted handoff
 retryable and starts no request. The transcript stores the full generated
@@ -373,7 +371,7 @@ batch count.
 Previously user-invoked user-only skills retain their resolved invocation
 records across handoff. A redundant model-side Skill read returns the recorded
 prepared guidance in that conversation without re-running commands, injections,
-hooks or policy. It is not a new user invocation or permission grant; the
+hooks or policy. It is not a new user invocation; the
 guidance remains subject to the original task's scope and applicability.
 
 ### Worktree implementation

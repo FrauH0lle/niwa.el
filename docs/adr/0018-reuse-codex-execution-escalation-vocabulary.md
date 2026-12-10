@@ -1,5 +1,7 @@
 # Reuse Codex execution escalation vocabulary
 
+Superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 Bash and fresh Eval expose `sandbox_permissions` with `use_default`,
 `with_additional_permissions`, and `require_escalated`, plus an
 `additional_permissions` network/filesystem profile and a required

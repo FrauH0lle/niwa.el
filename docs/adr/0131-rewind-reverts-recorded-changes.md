@@ -1,5 +1,7 @@
 # Rewind prepares recorded file reversals
 
+Rewind also offers [workspace snapshot candidates](../sessions.md#rewind); exact tool records retain precedence.
+
 Status: accepted. Revises the file policy in ADR 0072 and the objection to
 independent conversation sessions in ADR 0091.
 

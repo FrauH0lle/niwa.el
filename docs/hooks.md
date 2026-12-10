@@ -325,11 +325,10 @@ Decision plist fields:
 - `:additional-context`: developer/model context to inject into the next
   request or current tool feedback, depending on event.
   For `PreToolUse`, delivery is in the eventual tool result, after the current
-  attempt. Use deny/ask/input rewriting when the current action must change;
+  attempt. Use denial or input rewriting when the current action must change;
   a textual instruction cannot retroactively constrain execution.
-- `:permission-decision`: `allow`, `deny`, or `ask` for pre-tool and
-  permission events.
-- `:permission-reason`: model-facing reason for deny/ask feedback.
+- `:permission-decision`: `deny` blocks a `PreToolUse` call.
+- `:permission-reason`: model-facing reason for a denied call.
 - `:updated-input`: replacement prompt text for `UserPromptSubmit` and
   `UserPromptExpansion`, or replacement tool args for `PreToolUse`.
   Prompt rewrites create a hook audit surface attached to the submitted
@@ -372,8 +371,8 @@ validate
 
 `PreToolUse` sees validated arguments and may block the call, add advice,
 or rewrite arguments. Rewritten arguments are validated again. Bash command
-review is opt-in: configure a `PreToolUse` hook for Bash. A hook cannot grant
-authority or send a call to a permission queue.
+review is opt-in: configure a `PreToolUse` hook for Bash. It can block the call
+or advise the model; it does not mediate arbitrary live Lisp.
 
 `PostToolUse` runs after the handler and render transform, before provider
 projection, and receives `:raw-result`, `:tool-response`, and `:result`.
@@ -394,7 +393,7 @@ handler's failure is such a decision too. When several handlers run, any
 stop wins: a later `continue: true` does not cancel it.
 Only a handler execution reaches a post-use hook: canonical success emits
 `PostToolUse`, while explicit or signaled handler failure emits
-`PostToolUseFailure`.  Validation, permission, and aborted-interaction
+`PostToolUseFailure`.  Validation, native-check, and aborted-interaction
 failures emit neither.
 `PostToolUse` and `PostToolUseFailure :additional-context` attach their
 hook audit surface to the affected tool transcript result because that is
@@ -404,9 +403,8 @@ the feedback they modify.  The hidden audit block is stripped at
 Hook steps must read session/workspace/default-directory from the pipeline
 context, matching the existing rule for all post-handler steps.
 The hook owner supplies tool-context accumulation, audit construction, and
-dispatch in the captured buffer. Both the pipeline and permission orchestration
-use those operations; permission handling can load and run without loading the
-execution pipeline.
+dispatch in the captured buffer. The pipeline and native tool checks both use
+those operations.
 
 ## Lifecycle integration
 
@@ -677,7 +675,7 @@ as `:system-message`, `:stop-reason`, `:permission-reason`,
 `:system-message` by itself is a transient user notification: it is shown
 through `message` and recorded in the hook log, but it does not create a
 transcript/view audit item.  When the same decision also changes
-model-visible context, submitted content, control flow, or permissions,
+model-visible context, submitted content, or control flow,
 the hook audit surface includes the system message as supporting detail.
 
 When the session has been materialized on disk, the same entries are also
@@ -687,9 +685,8 @@ already-existing parent directory; remote process callbacks enqueue
 and the next successful session settlement publishes the append atomically.
 Bounded entries created before the session has a save path are backfilled when
 it first materializes.  Non-readable runtime values such as closures are
-converted to printable strings before writing. Hook and permission logs share
-the diagnostic value/line codec in `niwa-utilities.el`; their append, queue,
-and failure policies remain owned by each log.  The in-memory log remains
+converted to printable strings before writing using the diagnostic value/line
+codec in `niwa-utilities.el`. The in-memory log remains
 capped by `niwa-hooks-log-limit`; the persistent file is append-only for the
 session.  A failed append warns, remains queued, and retries after the next
 successful session save.

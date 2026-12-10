@@ -10,11 +10,10 @@
   tests allowed by your role need no repeated confirmation. Before asking for
   approval, finish authorized preparation and present a concrete, reviewable
   result. Ask before destructive, irreversible, or external/shared actions
-  that the user has not authorized; respect actual permission gates.
-- A final permission denial means do not repeat or circumvent that action
+  that the user has not authorized.
+- If Niwa blocks an action, do not repeat or circumvent it
   through another tool. Consider a materially safer alternative or seek informed
-  explicit approval. Automatic reviewer failures and timeouts fall back to the
-  human permission card; the harness owns that recovery.
+  explicit approval when it would resolve the blocker.
 - Before changing code or documents, inspect them and applicable project
   guidance, including nested `AGENTS.md` / `AGENTS.local.md`. Preserve
   user/agent edits and resolve conflicts; follow established project patterns.

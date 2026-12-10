@@ -21,8 +21,8 @@ on the workspace note; after send they update its live session. A durable note
 layer reapplies isolation, input recording and conversation keys after preset
 changes and resume, without replacing the base preset's `:system` or tools.
 It filters only the `journal`, `active-goal` and `goal-policy` prompt components.
-The session uses ordinary editing tools, with edits governed by
-ordinary session tool execution and Plan draft targeting. Its automatic observations
+The session uses ordinary editing tools, with Bash targeted at the Note draft
+and source patches prepared for Note Apply. Its automatic observations
 include project instructions, environment, tools, the skills roster, resource
 descriptions and memory. It excludes journal digests, another chat's history,
 unrelated notes, the workspace-wide changed-file reminder, the active Goal and
@@ -140,9 +140,8 @@ Missing ranges in an already truncated transcript cannot be recovered from the
 bounds alone.
 
 Request cancellation is terminal before cleanup callbacks run. Later canceller
-registrations run immediately rather than reopening the request. Permission
-admission rejects that cancelled request even if cancellation happened before
-there was a queue entry or provider review to drain.
+registrations run immediately rather than reopening the request. Tool dispatch
+rejects a cancelled request even if cancellation happened before any tool ran.
 Public abort uses the same terminal cancellation boundary while preserving the
 request reservation and file snapshots until pending durable settlement finishes.
 
@@ -317,7 +316,7 @@ the live record and its lazy conversation invocation. It does not infer an
 override from a transcript file's location. Save As copies the override with the retained registry. Conversation
 and Worktree forks still discard retained-agent identities under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md).
-Queued follow-ups retain text, attribution and attachment grants. Live
+Queued follow-ups retain text, bound mentions and attribution. Live
 submission objects are excluded. Steering that still belongs to a request
 reloads as requiring review, with automatic delivery paused; a restart never
 resurrects a submitted request. Ordinary steering deliberately detached by an
@@ -576,7 +575,6 @@ Layout:
   segment-0002.chat.org              ; logical name: finalized at compact #2
   segment-0003.chat.org              ; logical name: current/live
   hook-log.eld                        ; one hook execution plist per line
-  permission-log.eld                  ; permission/request diagnostic plists
   repair-log.eld                      ; redacted tool-input validation telemetry
   segment-repair-backups.eld          ; closed-segment text before a resume repair
   telemetry-log.eld                   ; correlated lifecycle events, one plist/line
@@ -637,12 +635,10 @@ all major-mode hooks, Org startup UI, global-minor-mode attachment, and Local
 Variables processing. The transcript is generated authoritative storage rather
 than a normal Org editing surface, and model output must not activate project
 or user configuration. The companion view owns presentation. The sidecar holds
-session-wide state that doesn't live in the buffer text: permission rules,
-exact or recursive session resource grants, tasks, prompt-index (driving the
-rewind picker
-and latest resume preview), `:file-snapshots` (per-turn pre-turn checkpoints of
-tracked files, including absent markers and known capture gaps; post-turn
-copies remain alongside them for historical Fork), optional
+session-wide state that doesn't live in the buffer text: tasks, prompt-index
+(driving the rewind picker and latest resume preview), `:file-snapshots`
+(pre-turn checkpoints of tracked files, including absent markers and known
+capture gaps; post-turn copies remain alongside them for historical Fork), optional
 `:untracked-effects` (per-turn tools whose file effects bypass those
 checkpoints, reported by Rewind as gaps), workspace identity,
 `:working-directory`, fork lineage (`:fork-type`, `:forked-from-session-id`,
@@ -723,16 +719,19 @@ Startup applies the selected level through `session/set_config_option` and
 waits for acknowledgement before prompt dispatch. The adapter reads the
 user's Claude settings for its initial permission mode regardless of the
 isolated setting sources; startup resets any other reported mode to `default`
-the same way first, independently of Niwa's direct tool execution. Unsupported effort falls back to Claude's native `default`,
-with a visible notice and a reset of the still-matching session selection.
+the same way first. This is an adapter setting, not a Niwa session mode:
+ACP `session/request_permission` requests are cancelled, and the adapter uses
+Niwa's MCP tools for execution. Unsupported effort falls back to Claude's
+native `default`, with a visible notice and a reset of the still-matching
+session selection.
 Missing models, an adapter selecting a different model, or failure to apply
 the selected effort fail visibly before the prompt.
 Model capabilities belong to the Claude backend and do not overwrite gptel API
 model metadata. A compatible model change resumes the same native history with
 the newly selected model.
 
-Claude submissions expand mentions through the shared permission and resource
-resolver. PNG, JPEG, GIF and WebP attachments become native ACP image blocks;
+Claude submissions use the shared mention and resource resolver. PNG, JPEG,
+GIF and WebP attachments become native ACP image blocks;
 selected gptel media contexts use the same path. Repeated references to the same
 image in one submission send its bytes once. PDF and audio input are not
 advertised by this provider. An ACP peer without image capability rejects image
@@ -795,14 +794,13 @@ rebases it to the retained summary and tail. Root boundaries use the numbered
 root segment. Editing a child does not mark the root or another child divergent.
 
 A native call identity is admitted once per turn; a repeated identity in the
-same turn is rejected before the pipeline. Call identities are not persisted. New calls remain
-subject to ordinary permissions and current-state reconciliation; matching tool
-arguments or text alone is not evidence that two calls are the same event.
-No pending approval or operating-system process is resurrected by these records.
+same turn is rejected before the pipeline. Call identities are not persisted.
+Matching tool arguments or text alone is not evidence that two calls are the
+same event. No pending interaction or process is resurrected by these records.
 
 Native root and child turns offer the same Plan and Goal tool visibility as
 gptel requests; the fixed native roster's Goal tools are described under
-[Goal tools](goals.md#goal-tools). Calls still face current authority.
+[Goal tools](goals.md#goal-tools). Native calls use the same request and workflow checks.
 
 Public abort retains the existing settlement reservation until ACP acknowledges
 cancellation or its timeout ends the connection. This preserves the partial
@@ -1078,12 +1076,11 @@ workspace, verifies its project-owned identity, maps saved target-native paths
 to the current target root, and constructs a fresh immutable execution target.
 A missing identity is an error.  An identity mismatch requires explicit
 confirmation; declining aborts resume, while accepting binds the conversation
-to the opened workspace and discards copied session permission rules, resource
-grants, and additional roots.  The next save records the opened workspace's
-identity. Resume rejects superseded sidecar shapes.
+to the opened workspace and discards copied additional roots. The next save
+records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
 The package release is `0.8.0` and the persisted session format is `v0.8.0`:
-the format is named after the package release that last changed it.  The top-level `:authority-mode`, `:ptc-checkpoints`, and
+the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
 project and file-workspace sessions persist `portable`.  Portable sessions
@@ -1092,22 +1089,16 @@ always persist a non-empty
 one canonical boot-id, machine-id, PID-1 start, and hostname payload, without
 client-specific TRAMP spelling or Emacs build details.  Resume restores the
 persisted baseline and compares it with the fresh observation before readiness
-and authority admission, so a reboot or replacement target cannot inherit old
-grants.  A replacement probe stages the observation without changing that
-durable baseline.  The fence then runs as one transaction: it first revokes
-exact session grants, then commits a sidecar marker containing
-the new incarnation and no exact session grants; only that successful commit
-acknowledges the replacement. The workspace store in `.niwa/permissions.eld`
-is outside this contract: it is deliberate configuration shared through
-version control between machines, so a reboot or a different host leaves it
-untouched, and a grant there that does not apply on the current target
-matches nothing.  Resume with an acquired lease runs that
-transaction immediately, so a restored session already carries the
-acknowledged new incarnation; request admission runs it for replacements
-observed later.  Publication failure leaves admission blocked and retryable.
+and authority admission. A replacement probe stages the observation without
+changing that durable baseline. For a published session, the fence commits the
+new incarnation to the sidecar before acknowledging it. Resume with an acquired
+lease runs the fence immediately; request admission runs it for replacements
+observed later. Publication failure leaves admission blocked and retryable.
+This fence protects session ownership and persistence; it does not confine
+[tool execution](permissions.md).
 
 Admission observes the fingerprint with one target command rather than a full
-readiness probe.  Environment, capabilities, and sandbox facts are fixed for
+readiness probe. Environment and capabilities are fixed for
 the life of a connection, so they are probed when the session opens, when the
 connection is replaced, and on `niwa-retry-target-readiness`.  A failed
 observation falls back to the full probe, which settles the blocked readiness
@@ -1119,15 +1110,6 @@ The full probe also reports the target's container, VM or WSL kind from
 readiness, so the Environment observation's `<env>` block shows a `Virtualization:`
 line for local and remote targets without probing per request. A failed or
 unexpected answer omits the line and never blocks readiness.
-
-Durable mutation's incarnation fence checks target identity and reachability,
-not the current mode's child-confinement requirement. This lets a session leave
-Edits when remote confinement is unavailable without skipping ownership or
-replacement checks. Request and child-execution admission still enforce the
-selected mode's confinement requirement. The fence reuses the cached confinement
-mode so an unchanged connection does not alternate between full readiness probes.
-Unavailable child confinement still requires a fresh identity observation; other
-readiness failures remain blocking.
 
 A lost settlement records the target process-group identity, so a mutating
 request re-proves that group against the target before it is refused: an
@@ -2393,7 +2375,7 @@ Emacs exit flushes the rest.  Recovery treats every active activity
 identically, so a crash inside the debounce window costs at most a stale
 activity flavor or a repeated explicit discard. See ADR 0112.
 
-Diagnostic streams (telemetry, hook, permission, and repair logs) reach a
+Diagnostic streams (telemetry, hook, and repair logs) reach a
 remote target as one pinned `append` operation carrying only the delta.  The
 append works in place, so a crash mid-operation can tear one trailing line of
 a stream nothing reads at resume.  A flush admits once -- recovery refresh and
@@ -2527,15 +2509,13 @@ The Goal remains in the session sidecar as a strict record: identity,
 objective, status/reason, token/time/turn accounting, optional budget, optional
 accepted-plan reference and implementation policy, and timestamps. The required
 `:implementation-policy` value is either `nil` or exactly
-`(:model-provider STRING :reasoning-effort SYMBOL-or-nil :permission-mode MODE)`;
-the provider label is `BACKEND:MODEL` and MODE is `ask`, `edits`, or `full-auto`.
+`(:model-provider STRING :reasoning-effort SYMBOL-or-nil)`;
+the provider label is `BACKEND:MODEL`.
 `niwa-implementation-policy.el` owns validation, exact model resolution, and
 current root-policy selection. Active ordinary root Goal turns and resume use
 that record; new ordinary chat with an inactive Goal uses the baseline.
-Already-admitted turns retain their snapshot through settlement. Child
-implementation turns inherit only the permission-mode override, not the root's
-full model policy; summary, control, and unrelated child work is
-excluded.
+Already-admitted turns retain their snapshot through settlement. Child work
+does not inherit the root's model policy.
 
 There is no migration for this Goal shape. Older records without
 `:implementation-policy` and malformed policies load as no Goal; transcript
@@ -2764,8 +2744,9 @@ a stale fixed sidecar in it is converted, or dropped when it cannot be.
 
 A project root also renames its workspace state under `.niwa`, after
 checking that every session is closed: the
-`permissions`, `input-history`, `instructions`, `plugins` and `skills-state`
-files, artifact `meta` and version `index` files, schedules and their runs,
+`input-history`, `instructions`, `plugins` and `skills-state` files, any old
+`permissions.el` file, artifact `meta` and version `index` files, schedules
+and their runs,
 the artifact and instruction lease records under `leases/`,
 the diagnostics log, the shared-notes records, and the memory-review state
 (passes, decision slots and write records). Memory-review expiry records name
@@ -2932,8 +2913,10 @@ turns marked held. A live file matching the latest *preimage* does not let
 Rewind step past that operation: a person may have deliberately saved that
 version. Legacy snapshots, mixed or ambiguous paths, dirty buffers, links,
 remote files, and creations, deletions and binary changes are not selected.
-The separate unselected candidate section lists saved differences seen between
-turn boundaries, including Bash, Eval and human saves. A candidate for the same
+Separate, best-effort Git snapshots bookend supported local workspace turns,
+not TRAMP or Plan/Note draft work. The unselected candidate section lists
+saved differences they observed, including Bash, Eval and human saves, without
+attributing the changes to any one actor. A candidate for the same
 file leaves the checked tool edit in place or reports that it cannot separate
 the changes. A candidate whose saved postimage no longer matches is held;
 creations and deletions are listed but not reversible from this review. There
@@ -3060,9 +3043,9 @@ creates no child.
 The next preflight-valid model-bound submission publishes an ordinary child
 session whose transcript ends at the selected response. Child then emits
 `SessionStart(fork)` and owns skill expansion, `UserPromptSubmit`, and the
-request. The draft and its referenced grants transfer from Source at
-publication. A Child hook rejection keeps them in the published child for
-revision without sending a request. The Source transcript, sidecar, lock,
+request. The draft transfers from Source at publication. A Child hook rejection
+keeps it in the published child for revision without sending a request. The
+Source transcript, sidecar, lock,
 workflow state, and checkout remain live and unchanged. The child keeps the
 Source working directory and restores no files, so Conversation Fork also
 works outside Git. A sparse `fork-provenance` reminder regenerates the source
@@ -3075,7 +3058,7 @@ the Source session's execution target. Dependency and repository preflight run
 before a branch or directory is created. It creates a linked worktree at the
 Source checkout's current `HEAD`, restores captured repository-local
 files from the selected turn before the first prompt, and retargets valid
-repository-local snapshot, permission, grant, and mention paths to the child
+repository-local snapshot and mention paths to the child
 checkout. An unavailable individual backup leaves that child file at `HEAD`
 and does not block the fork; a one-shot restore report on the child's pending
 reminder FIFO names every such file and every malformed copied path record
@@ -3106,8 +3089,8 @@ for both fork types. Worktree creation and restoration are conditional steps
 inside that transaction, with failures retaining the created Git artifacts and
 reporting their cleanup command.
 
-The common fork projection copies current model, preset, effort, mode,
-permission, skill, reminder, and hook configuration into independent
+The common fork projection copies current model, preset, effort,
+skill, reminder, and hook configuration into independent
 child-owned values. Prompt indexes, file snapshots, skill history, historical
 agent transcripts, and accepted-plan evidence stop at the fork point. Tasks,
 Goal, pending Plan/handoff state, addressable agents and mail, pending inputs,
@@ -3116,8 +3099,7 @@ one-shot prompt context start empty. Ordinary session-owned local content is
 copied into independent child state rather than shared, but managed
 `local/plans/` state is projected separately: the mutable current plan and
 unrelated evidence are discarded, and only an accepted artifact that is valid
-at the fork point is preserved. Only dropped-file grants referenced by the transferred
-draft move to Child.
+at the fork point is preserved.
 A fork carries the Source's attached artifact ids, not artifact bytes: both
 sessions work on the same store artifacts. **Duplicate** in the artifacts
 cockpit or the browser's store list makes an independent copy.
@@ -3156,7 +3138,7 @@ linked worktree creates a sibling under the workspace's `.worktrees/` directory
 from that checkout's current `HEAD`. If a later staging or publication step
 fails, the created branch and worktree remain intact and the error reports
 their names plus an exact `git worktree remove`/`git branch -D` cleanup
-command. The armed composer keeps the same reservation, draft, and grants;
+command. The armed composer keeps the same reservation and draft;
 retry reports the existing-artifact conflict instead of allocating another
 suffix. Creation rejects symbolic links at the `.worktrees/` boundary and
 revalidates resolved workspace containment immediately before Git mutation.

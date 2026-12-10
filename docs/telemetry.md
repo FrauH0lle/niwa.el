@@ -96,8 +96,8 @@ An ephemeral `/btw` conversation has no telemetry file of its own. Its
 allowlisted tool, repair, and managed-execution audit
 events are redacted again, tagged with `:conversation-scope btw`, and recorded
 through the durable parent session. Conversational events remain transient.
-Side prompts, response prose, commands, tool arguments and results, paths,
-permission profiles, and justifications are not forwarded.
+Side prompts, response prose, commands, tool arguments and results, and paths
+are not forwarded.
 
 ## Detail tiers
 
@@ -173,9 +173,8 @@ cancellation releases the fence and leaves the machine retryable.
   and terminal status changes;
 - request queueing, provider dispatch, first response, stream end, callback
   settlement, cancellation, and teardown;
-- every tool pipeline step during profiler/debug runs, plus every permission
-  queue transition, interaction lifetime,
-  sandbox preparation/refusal, scheduler dwell, child start/first output/end,
+- every tool pipeline step during profiler/debug runs, plus interaction lifetime,
+  scheduler dwell, child start/first output/end,
   `WriteStdin` requested/effective wait, and result return;
 - aggregate hook events with matching handlers, plus every hook handler and
   empty aggregate event during profiler/debug runs, including handler identity,

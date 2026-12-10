@@ -2,6 +2,8 @@
 
 Status: accepted
 
+The ApplyPatch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+
 ## Current decision
 
 Patch review has one editor for a staged change: an ediff session comparing the
@@ -11,7 +13,7 @@ empty buffer to the proposed content, Delete compares the baseline to an empty
 buffer. Committing an Update or Move re-derives its hunks by diffing the edited
 result against `:baseline-content`. The review has no separate diff-syntax
 editor. See the
-[review manual](../preview.md) for keys, adoption and conflict handling.
+[review manual](https://github.com/FrauH0lle/niwa.el/blob/bd8b4a552d912201a5669f5b225cd834c613e21d/docs/preview.md) for keys, adoption and conflict handling.
 
 ## Rationale and alternatives
 

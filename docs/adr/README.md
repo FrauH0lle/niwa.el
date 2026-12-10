@@ -210,8 +210,8 @@ to the decision bearing that ID.
 
 - [ADR 0135: Wake sessions through schedules](0135-wake-sessions-through-schedules.md)
   lets the root conversation wake itself later through wake-ups stored with
-  the session and delivered as background mailbox events, and runs approved
-  workspace schedules in new sessions, all armed by one timer.
+  the session and delivered as background mailbox events, and runs workspace
+  schedules in new sessions, all armed by one timer.
 
 - [ADR 0136: Dock the composer in its own buffer](0136-dock-the-composer-in-its-own-buffer.md)
   pairs the transcript and draft windows, repairs the pair after layout changes,
@@ -219,3 +219,7 @@ to the decision bearing that ID.
 
 - [ADR 0138: Evaluate Lisp and call Niwa tools through one tool](0138-eval-with-native-tool-bridge.md)
   supersedes the closed dialect and persistent sandbox Eval.
+
+- [ADR 0139: Run admitted work with deployment access](0139-run-admitted-work-with-deployment-access.md)
+  replaces permission modes and child confinement with admission, deployment
+  isolation, and exact Outbox review.

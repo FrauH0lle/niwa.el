@@ -1,5 +1,7 @@
 # Keep turn authority in niwa across model engines
 
+The permission-mode input is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md); the Plan stamp and turn ownership remain.
+
 Status: accepted
 
 ## Current decision

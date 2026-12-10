@@ -1,5 +1,7 @@
 # Keep views reconstructable and rendering bounded
 
+New programmatic child rows use Eval instead of ToolCall; see [ADR 0138](0138-eval-with-native-tool-bridge.md).
+
 Status: accepted
 
 ## Current decision

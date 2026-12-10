@@ -51,19 +51,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   test that runs earlier in the same worker probably leaves state behind. Find
   the leaking test and make the case independent of order.
 
-## Network domain allowlist
-
-Confined network access is all or nothing per invocation. Autonomous tasks
-often need only a package registry or a documentation site, and enabling the
-whole network for them gives up the isolation. Build one domain-allowlist proxy
-that every confinement backend shares, current and future. The confined
-network namespace reaches only the proxy, direct egress stays blocked, and the
-proxy admits only allowed hosts, checked by HTTP `CONNECT` target or TLS server
-name. Make allowed domains part of the execution permission profile, so that a
-remembered rule can grant `pypi.org` without granting the whole network. Show
-denied hosts to the user and the model as ordinary failures with a way to
-request them. Prior art: Anthropic's open-source sandbox runtime for Claude
-Code routes confined traffic through HTTP and SOCKS proxies on the host.
 ## Harness guidance and work-mode tool sets
 
 Follow-ups from the Freehand paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442),
@@ -161,27 +148,14 @@ targeted search.
 ### Work-mode tool sets
 
 Choose the tool selection by work mode instead of offering one catalog
-everywhere. niwa supports both the human in charge with the model assisting,
-and the reverse. ApplyPatch and patch review exist so that a human can review
-each change. When nobody reviews individual changes, a preset with Bash (and
-possibly Read) may serve better. Task sessions launched by `Delegate` from the
-workspace chat (branch `workspace-super-agent/integration`) are the clearest
-candidates. They need to finish their assignment, and the human may join but
-does not have to. Offer minimal presets in the launch menu. Tension to resolve:
-Delegate starts every task in `ask`, so a Bash-only task would stop for
-approvals. Edits already provides that boundary. Bash and fresh Eval run
-without approval inside the required Bubblewrap confinement, which keeps the
-host read-only, the workspace and configured roots writable, and the network
-off. Only additional authority goes to the reviewer. Consider letting a
-launch-menu entry start its task in Edits, but never in Full Access. The
-paper's claim that environment boundaries can replace prompt rules is untested,
-so check that the confinement holds for such sessions before relying on it.
+everywhere. Test a minimal preset for unattended Delegate tasks against the
+interactive preset before changing the defaults.
 Keep the default interactive presets unchanged until the harness benchmark
 shows a gain.
 
 Guidance should follow the work mode too. niwa's main prompt is written for
 interactive collaboration: updates before tool work, a final report, nested
-`AGENTS.md` lookups, permission-denial handling, Emacs citation links and
+`AGENTS.md` lookups, failure handling, Emacs citation links and
 design-review checks. In the [harness benchmark](#harness-benchmark), the
 five-sentence Bash preset used fewer requests than the three-tool preset with
 niwa's prompts in both pairs (8 and 14 against 12 and 17), but tools and prompt
@@ -190,36 +164,6 @@ always-on super agent, such as Delegate tasks and standing assignments, are the
 place for a short prompt profile with a small tool set; interactive sessions
 keep the full collaborator guidance. `niwa-define-prompt-profile` and presets
 already allow this without engine changes.
-
-### Container confinement backend
-
-Add an optional container backend for autonomous and Delegate sessions, beside
-Bubblewrap. Run one long-lived rootless container per session, with the
-workspace and writable roots bind-mounted at their host paths. Run each Bash,
-Eval and helper child through the container engine's API with `exec`, while
-Emacs keeps editing files on the host. Compared with Bubblewrap, it confines
-reads, can limit CPU, memory and processes on cgroups v2, and gives each task a
-reproducible, disposable environment. The tools inside come from the image, not
-from the host, and the container needs the [shared domain allowlist](#network-domain-allowlist)
-for network access. Measured on WSL2 with rootless Podman 4.9 and crun
-(2026-12-06): Bubblewrap starts in 5-10 ms, `exec` through the API socket takes
-100-200 ms, `exec` through the `podman` command line 400-600 ms, and a new
-container 0.4 s through the API. Prototype it behind the existing confinement
-selection (`niwa-sandbox.el`, launched by `niwa-execution`), then compare a
-real session with Bubblewrap on latency and on the Grep and Glob helpers, which
-also launch confined children. TRAMP `docker:` workspaces stay the option for
-fully remote environments; they route every file operation through the
-container and are too slow for everyday editing.
-
-### macOS confinement backend
-
-niwa confines children only on Linux. On macOS, Seatbelt (`sandbox-exec`
-profiles) is the closest equivalent to Bubblewrap: host tools, writable path
-lists, network denial and near-instant startup. Codex CLI and Claude Code's
-sandbox runtime use it on macOS. Containers do not fit ordinary confinement on
-macOS: Podman runs a Linux VM, so commands would not see the user's own macOS
-tools, and the shared folders are slower than native ones. Windows users can run
-Emacs inside WSL, where Bubblewrap works.
 
 ## Hook extensions
 

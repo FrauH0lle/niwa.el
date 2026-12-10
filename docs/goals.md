@@ -9,7 +9,7 @@ Say **"Create a goal for XYZ"** in the ordinary root chat to start one. The
 model uses `CreateGoal`, which preserves the full objective and returns its
 active status and budget. Ordinary tasks do not implicitly authorize Goal
 creation. Explicit user or trusted system/developer instructions do; no separate
-Goal confirmation is added. Tool permissions still apply.
+Goal confirmation is added.
 
 `GetGoal` inspects the current objective, status, reason, budget, known usage,
 elapsed time, settled-turn count, and accepted-plan address. It also works for
@@ -21,7 +21,7 @@ An invalid accepted-plan address is reported as `plan_reference_error`, leaving
 the Goal inspectable without changing its state.
 
 Automatic continuation turns finish quietly. When a Goal becomes `complete` or
-`blocked`, it sends one [notice](permissions.md) with its status and objective;
+`blocked`, it sends one [notice](tools.md#notify) with its status and objective;
 a completion claim awaiting verification does not notify.
 
 Browser collaborators of every link tier can inspect the durable Goal from its
@@ -55,9 +55,8 @@ Its absence means public text; existing unmarked reasons are not reclassified.
 
 The required `:implementation-policy` field is `nil` for a Goal without an
 accepted implementation override. A present policy is the strict serializable
-record `(:model-provider STRING :reasoning-effort SYMBOL-or-nil
-:permission-mode MODE)`, with an exact `BACKEND:MODEL` label and canonical
-`ask`, `edits`, or `full-auto` mode. No extra or missing fields are accepted.
+record `(:model-provider STRING :reasoning-effort SYMBOL-or-nil)`, with an exact
+`BACKEND:MODEL` label. No extra or missing fields are accepted.
 Older Goal records lacking this field are rejected, not migrated; their
 transcripts remain readable, but their Goal state is not restored.
 
@@ -276,7 +275,7 @@ after canonical request teardown. Dispatch requires all of the following:
 
 Continuation is also offered again when a gate clears without a settling
 turn. Closing the last pending interaction in the root view, such as a child
-agent's permission card or Ask, or a Plan approval decided while the root
+agent's Ask or a Plan approval decided while the root
 session is idle, re-offers it, so the Goal resumes as soon as the user settles
 what held it. Queued follow-ups go first there too. While a queued follow-up
 waits for the user's composer draft, the Goal waits with it; sending or
@@ -336,8 +335,7 @@ schedules none, so stopping unrelated work never starts Goal work.
 
 `CreateGoal`, `GetGoal`, and `UpdateGoal` use the ordinary tool pipeline and
 are discoverable through `ToolSearch` and callable from live `Eval` in the implementation and
-note presets. Goal turns keep the session's tools and permissions. They are session control
-tools; creating a Goal never raises execution permissions. Native schemas and
+note presets. Goal turns keep the session's tool access. Native schemas and
 the callable catalog use the same visibility checks, and handlers recheck the
 owning root request before acting. An external engine's native roster is fixed
 for its whole turn, so it keeps both `CreateGoal` and `UpdateGoal` while either
@@ -349,7 +347,7 @@ Goal exists, or while accepted Plan implementation is reserved. An inactive
 Goal remains inspectable in the root conversation. A failed creation save
 restores the previous in-memory Goal and schedules no continuation.
 
-`UpdateGoal` is a permission-free control tool visible only to a root request
+`UpdateGoal` is a control tool visible only to a root request
 attributed to the active Goal. It accepts exactly:
 
 - `complete`; or
@@ -423,8 +421,7 @@ small request-local Goal context and may reread the validated artifact.
 
 The prepared Goal owns the Plan-selected implementation policy and token budget,
 not the session's ordinary defaults, which a Worktree fork copies from the
-planning session. Derived artifact authority exists only while the Goal is
-unfinished and never alters user grants.
+planning session.
 
 Plan approval reserves the Goal identity before asynchronous preparation. The
 retry record blocks a competing Goal; a Worktree fork receives the reservation
