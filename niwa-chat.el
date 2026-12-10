@@ -193,6 +193,9 @@
 (autoload 'niwa-request-end "niwa-turn")
 (defvar niwa--turn-settlements-pending)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-abort-task "niwa-coordination" (session))
+
 ;; `niwa-utilities'
 (autoload 'niwa--insert-user-turn "niwa-utilities")
 (autoload 'niwa--optimize-transcript-buffer "niwa-utilities")
@@ -1055,7 +1058,10 @@ BUF defaults to the current buffer if not specified."
 	    (with-current-buffer chat-buffer
               (when (bound-and-true-p niwa--current-request)
 		(niwa--queue-reconciliation-reminder niwa--session)
-		(niwa-request-cancel niwa--current-request))
+		(niwa-request-cancel niwa--current-request)
+		(when (fboundp 'niwa-coordination-abort-task)
+		  (with-demoted-errors "niwa: could not settle aborted task: %S"
+		    (niwa-coordination-abort-task niwa--session))))
               ;; so callbacks fire and the FSMs they belong to can unwind.
               ;; Run after the canceller drain so canceller-driven entries
               ;; have a chance to settle first.

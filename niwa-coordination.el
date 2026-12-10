@@ -18,6 +18,7 @@
 ;; requester's mailbox commit, so a closed or unreachable requester loses nothing.
 ;;
 ;;   launching -> awaiting -> reported -> delivering -> delivered
+;;                awaiting -> aborted (assigned task interrupted)
 ;;
 ;; `launching' and `delivering' mark a commit whose acknowledgement may have
 ;; been lost.  Replay settles them only from positive evidence, the mail still
@@ -63,6 +64,8 @@
 (declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
                   (session record acknowledge))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control"
+                  (session id))
+(declare-function niwa-agent-control-session-mail-record "niwa-agent-control"
                   (session id))
 ;; `niwa-pending-inputs'
 (defvar niwa-view--turn-guest-attribution)
@@ -458,7 +461,7 @@ leaves the report saved."
                  workspace id 'REPORT (plist-get request :recipient-id)
                  (plist-get request :requester-id) (plist-get request :report)
                  (lambda (success)
-                   ;; Received: the body is now the requester's mail alone.
+                   ;; The published mailbox retains unread mail against deletion.
                    (if success
                        (niwa-coordination--set-status workspace id 'delivered
                                                       :drop '(:report))
@@ -547,11 +550,27 @@ settled only on evidence of the mail, otherwise `unknown'."
                              buffer (format "report:%s" id))
                             '(:report)))))))))))
 
+(defun niwa-coordination-abort-task (session)
+  "Settle SESSION's accepted assignment when its running turn is aborted.
+An unread assignment has not started; an already saved report still delivers."
+  (when (eq niwa-coordination-room-kind 'task)
+    (let ((workspace (niwa-session-workspace session))
+          (task-id (niwa-session-session-id session)))
+      (when-let* ((request (cl-find-if
+                            (lambda (r)
+                              (and (equal task-id (plist-get r :recipient-id))
+                                   (eq 'awaiting (plist-get r :status))))
+                            (niwa-coordination-requests workspace)))
+                  (id (plist-get request :id))
+                  ((not (niwa-agent-control-session-mail-record
+                         session (format "request:%s" id)))))
+        (niwa-coordination--set-status workspace id 'aborted)))))
+
 (defun niwa-coordination-clear-blocker (session)
   "Return why /clear must refuse in SESSION, or nil.
 A request without a confirmed outcome, or a report without a confirmed
 receipt, keeps the requester's history: clearing would orphan the return
-address.  Only a delivered or failed request lets go: `unknown' stays open."
+address.  A delivered, failed or aborted request lets go; `unknown' stays open."
   (when-let* ((sid (niwa-session-session-id session))
               (open (cl-remove-if-not
                      (lambda (r) (and (equal sid (plist-get r :requester-id))

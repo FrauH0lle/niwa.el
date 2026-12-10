@@ -806,6 +806,8 @@ past review; it neither grants authority nor implies that the call succeeded.
 
 Background notice bodies always start collapsed. Ordinary message bodies start
 collapsed above `niwa-view-mailbox-collapse-line-threshold`.
+In Emacs, a delegated report's sender link opens the task's chat and composer,
+just like its Tasks-list entry. A retained agent's link opens its transcript.
 
 Long user prompts fold to a one-line summary — the truncated first line plus
 a hidden line count such as `Please analyze this trace... (+83 lines)` —

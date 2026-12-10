@@ -681,7 +681,7 @@
             (with-temp-file file
               (insert (replace-regexp-in-string (regexp-quote (plist-get request :recipient-id))
                                                 (make-string (length (plist-get request :recipient-id)) ?x)
-                                                text)))
+                                                text t)))
             (let ((after (niwa-coordination-reserved-ids workspace)))
               (should-not (member (plist-get request :recipient-id) after))
               (should (member (make-string (length (plist-get request :recipient-id)) ?x)
@@ -692,12 +692,15 @@
           (delete-file (niwa-coordination--file workspace))
           (should-not (niwa-coordination-reserved-ids workspace)))))))
 
-(niwa-deftest niwa-coordination-report/held-mail-survives-a-real-close-and-opens-once ()
+(niwa-deftest niwa-coordination-report/held-mail-survives-expiry-and-opens-once ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (chat-id (niwa-session-session-id (buffer-local-value 'niwa--session chat)))
+           (chat-session (buffer-local-value 'niwa--session chat))
+           (chat-id (niwa-session-session-id chat-session))
+           (save-path (niwa-session-save-path chat-session))
            (request (niwa-coordination-test--delegate
-                     (buffer-local-value 'niwa--session chat) "Test abc123."))
+                     chat-session "Test abc123."))
+           (mail-id (format "report:%s" (plist-get request :id)))
            (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
       (cl-flet ((close-chat ()
                   (let (kill-buffer-query-functions)
@@ -717,6 +720,12 @@
         (should (= 1 (length payloads)))
         ;; Close it for real, then resume it again: still held, still no turn.
         (close-chat)
+        (should (member mail-id (niwa-session-persistence-published-unread-mail-ids
+                                 workspace chat-id)))
+        (let ((niwa-session-max-age-days 0) (niwa-session-keep-recent-count 0))
+          (niwa-session-persistence-cleanup-expired workspace t))
+        (should (file-directory-p save-path))
+        (should-not (niwa-session-persistence-delete workspace save-path))
         (should (niwa-coordination--session-buffer workspace chat-id))
         (settle)
         (should (= 1 (length payloads)))
@@ -731,6 +740,47 @@
                                   payloads)))
         (should (eq 'delivered
                     (plist-get (car (niwa-coordination-requests workspace)) :status)))))))
+
+(niwa-deftest niwa-coordination-report/sender-link-opens-independent-task ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (request (niwa-coordination-test--delegate
+                     (buffer-local-value 'niwa--session chat) "Test the revision."))
+           (id (plist-get request :recipient-id))
+           (task (niwa-coordination--live-buffer id)))
+      (niwa-test--await 5 "Task request did not reach gptel" (= 1 (length payloads)))
+      (setq niwa-coordination-test--answers '("Noted, task finished."))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Revision passed.")
+      (niwa-test--await 5 "Requester did not finish its report turn"
+        (and (= 2 (length payloads))
+             (not (buffer-local-value 'niwa--current-request chat))))
+      (save-window-excursion
+        (with-current-buffer view
+          (niwa-view--full-rerender)
+          (goto-char (point-min))
+          (should (search-forward (concat "from " id) nil t))
+          (backward-char 1)
+          (let ((keymap (get-text-property (point) 'keymap)))
+            (should (keymapp keymap))
+            (should (eq task (call-interactively (lookup-key keymap (kbd "RET")))))))))))
+
+(niwa-deftest niwa-coordination-delegate/aborted-helper-releases-clear ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test the revision."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (niwa-test--await 5 "Task request did not reach gptel" (= 1 (length payloads)))
+      (niwa-coordination-test--assert-clear-blocked
+       chat request task (buffer-local-value 'niwa--current-request task))
+      (niwa-abort task)
+      (niwa-test--await 5 "Task turn never aborted"
+        (not (buffer-local-value 'niwa--current-request task)))
+      (niwa-coordination-replay session)
+      (should (eq 'aborted (plist-get (niwa-coordination--get
+                                      workspace (plist-get request :id)) :status)))
+      (should-not (niwa-coordination-clear-blocker session)))))
 
 (niwa-deftest niwa-coordination/private-chat-text-reaches-neither-receiver ()
   (niwa-coordination-test--with-workspace

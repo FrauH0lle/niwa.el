@@ -35,7 +35,7 @@
 ;; `niwa-view-agent'
 (declare-function niwa-view--insert-attribution
                   "niwa-view-agent"
-                  (agent-path))
+                  (agent-path &optional report))
 (defvar niwa-view--agent-path)
 
 ;; `niwa-view-disclosure'
@@ -228,21 +228,24 @@ both kinds to the same disclosure controls."
               (let* ((open-start (match-beginning 0))
                      (open-end (match-end 0))
                      (sender (match-string-no-properties 1))
+                     (open-tag (match-string-no-properties 0))
                      (delivery (niwa-view-mailbox-delivery
-                                (match-string-no-properties 0)
+                                open-tag
                                 (or kind 'agent-message) sender))
                      (own (eq delivery 'suppressed))
                      (notice
                       (when (eq delivery 'notice)
                         (niwa-view--mail-notice
-                         (match-string-no-properties 0) kind sender
+                         open-tag kind sender
                          (buffer-substring-no-properties
                           open-end
                           (car (save-excursion
                                  (goto-char open-end)
                                  (niwa-transcript--mailbox-find-close
                                   open-regex close-tag end-marker)))))))
-                     (attribution (niwa-view--insert-attribution sender))
+                     (attribution (niwa-view--insert-attribution
+                                   sender (equal "REPORT"
+                                                 (niwa-view--mail-attribute open-tag "type"))))
                      (inhibit-read-only t))
                 (if own
                     (let ((close (save-excursion

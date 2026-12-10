@@ -3299,6 +3299,12 @@ pin keeps its session from expiring. Completed root-turn autosave creates
 these pins before generation collection. Local portable root-turn settlement
 prepares evidence in a child and retains admission until the editor validates the
 unchanged source and publishes the pin; explicit checkpoints remain synchronous.
+
+A session with unread published mailbox items cannot be expired or deleted.
+Deletion checks the publication named by the lease it acquired, not an earlier
+catalog scan. A committed report may therefore live only in its recipient's
+mailbox until the recipient reads it.
+
 A checkpoint containing all of an
 unsealed predecessor's turns replaces that predecessor's pin only after its
 own pin and ready marker are durable. Compaction success, `/clear`, a quiet

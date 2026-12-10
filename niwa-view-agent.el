@@ -1384,11 +1384,13 @@ does not schedule many expensive refreshes to expire together."
 ;;
 ;;; Attribution
 
-(defun niwa-view--insert-attribution (agent-path)
+(autoload 'niwa-coordination-open "niwa-coordination")
+
+(defun niwa-view--insert-attribution (agent-path &optional report)
   "Insert the `from PATH' attribution fragment for canonical AGENT-PATH.
 Returns the propertized string (does not modify the buffer).
-The path portion is always propertized as a click target.  Activation resolves
-the current live or persisted transcript and reports any unavailable source."
+When REPORT is non-nil, AGENT-PATH names an independent task session, not a
+retained agent.  Activation opens the task or the retained transcript."
   (let* ((header (concat "from " agent-path))
          (s (copy-sequence header)))
     (add-text-properties 0 (length s)
@@ -1399,7 +1401,10 @@ the current live or persisted transcript and reports any unavailable source."
            (open-fn
            (lambda ()
               (interactive)
-              (niwa-view-agent-handle-activate agent-path)))
+              (if report
+                  (niwa-coordination-open
+                   (niwa-session-workspace (niwa-view--session)) agent-path)
+                (niwa-view-agent-handle-activate agent-path))))
            (map (make-sparse-keymap)))
       (define-key map [mouse-1] open-fn)
       (define-key map [mouse-2] open-fn)
@@ -1411,8 +1416,8 @@ the current live or persisted transcript and reports any unavailable source."
          follow-link t
          mouse-face highlight
          keymap ,map
-         niwa-view-agent-path ,agent-path
-         help-echo "Open agent transcript")
+         niwa-view-agent-path ,(unless report agent-path)
+         help-echo ,(if report "Open task session" "Open agent transcript"))
        s))
     s))
 

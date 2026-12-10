@@ -1190,9 +1190,9 @@ Return non-nil only when the directory was deleted."
 (defun niwa-session-persistence-delete (workspace save-path)
   "Delete WORKSPACE's saved session at SAVE-PATH now.
 The safety rules of `niwa-session-persistence-cleanup-expired' apply
-without its age cap: a session a client may still hold, or whose journal
-captures are pending, is kept.  Referenced note conversations and uncertain
-note stores are kept too.  Return non-nil only when it was deleted."
+without its age cap: a session a client may still hold, or with unread mail
+or pending journal captures, is kept.  Referenced note conversations and
+uncertain note stores are kept too.  Return non-nil only when it was deleted."
   (niwa-session-persistence--delete-saved
    workspace save-path 0))
 
@@ -1206,9 +1206,9 @@ time.
 The `niwa-session-keep-recent-count' most-recently-updated sessions are
 never deleted regardless of age.  Original note conversations do not count
 toward that floor, and are eligible only after their notes leave the store;
-an uncertain reference check retains them.  Pending journal capture pins prevent
-deletion.  Sessions open in this Emacs are skipped; the others use
-`niwa-session-durability-delete-abandoned', which also requires the last
+an uncertain reference check retains them.  Pending journal capture pins and
+unread mail prevent deletion.  Sessions open in this Emacs are skipped.  The
+others use `niwa-session-durability-delete-abandoned', which requires the last
 lease renewal to be older than the cap.  Throttled to at most one sweep
 per `(workspace-type . workspace-id)' within
 `niwa-session-persistence--cleanup-interval'; when FORCE is non-nil

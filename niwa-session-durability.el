@@ -52,6 +52,8 @@
   "niwa-session-publication")
 (autoload 'niwa-session-publication-valid-head-p
   "niwa-session-publication")
+(autoload 'niwa-session-publication-read "niwa-session-publication")
+(autoload 'niwa-session-codec-read "niwa-session-codec")
 ;; Cold lease acquisition loads publication before it can arm a heartbeat.
 (declare-function niwa-session-publication-barrier
                   "niwa-session-publication" (session &optional token))
@@ -1685,6 +1687,16 @@ Reobserve all blockers, then prove their absence under the election lock."
                  (equal bytes (niwa-session-durability-record-bytes head))
                  (null (remq 'live-owner (copy-sequence (plist-get assessment :reasons)))))
       (error "Session deletion blocked: %S" (plist-get assessment :reasons)))
+    ;; The lease verified by the deletion program also names this immutable head.
+    (when-let* ((published-head (plist-get head :publication-head)))
+      (let* ((publication (niwa-session-publication-read session-dir published-head))
+             (sidecar (niwa-session-codec-read (plist-get publication :sidecar))))
+        (unless (and (consp sidecar) (plistp sidecar))
+          (error "Session deletion blocked: unreadable mailbox state"))
+        (when (or (plist-get sidecar :messages)
+                  (cl-some (lambda (agent) (plist-get agent :mailbox))
+                           (plist-get sidecar :agent-registry)))
+          (error "Session deletion blocked: unread mail"))))
     (let* ((results
             (niwa-session-control-fs-run-program
              (list (list :op 'verify :path path :content bytes)

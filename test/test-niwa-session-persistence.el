@@ -4817,7 +4817,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
               (kill-buffer buf))))
       (delete-directory tempdir t)
       (niwa-workspace-clear-registry)))
-  :doc "deletes expired sessions without sidecars"
+  :doc "retains expired sessions when a published sidecar cannot prove the mailbox empty"
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
     (unwind-protect
@@ -4843,10 +4843,10 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                   (delete-file sidecar)
                   (delete-file (niwa-session-artifacts-sidecar-path save-path))
                   (set-file-times save-path old-time)
-                  (should (= 1
+                  (should (= 0
                              (test-niwa-session-persistence--cleanup-later
                               workspace)))
-                  (should-not (file-directory-p save-path))))
+                  (should (file-directory-p save-path))))
             (when (buffer-live-p buf)
               (with-current-buffer buf (set-buffer-modified-p nil))
               (kill-buffer buf))))
