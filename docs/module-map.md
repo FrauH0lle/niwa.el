@@ -262,7 +262,6 @@ Prompt / presets / agents
   niwa-workspace-writer.el  the claim that lets exactly one live Emacs write the Outbox
   niwa-recording-adapter.el local receipt and delivery recording without a service
   niwa-github-adapter.el    one pinned GitHub issue: comment intake, exact reply post, one-off PR merge notice
-  niwa-mail-adapter.el      maildir intake with an ingress-verified sender; drafts only, no sender
   niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
   niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume

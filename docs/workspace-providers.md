@@ -1,9 +1,9 @@
 # Workspace provider connections
 
-Two provider adapters feed the workspace Inbox and Outbox
+The GitHub adapter connects one pinned issue to the workspace Inbox and Outbox
 ([`niwa-workspace-inbox.el`](../niwa-workspace-inbox.el),
-[`niwa-workspace-outbox.el`](../niwa-workspace-outbox.el)). Both are configured
-in Lisp and run only when you call a command; no timer or service starts.
+[`niwa-workspace-outbox.el`](../niwa-workspace-outbox.el)). Configure it in Lisp;
+it runs only when you call a command. No timer or service starts.
 
 ## GitHub: one pinned issue
 
@@ -45,25 +45,6 @@ in Lisp and run only when you call a command; no timer or service starts.
   come back once.
 - The API origin must be HTTPS (or loopback HTTP); redirects are refused and the
   token is read from `:token-function` per request and stored nowhere.
-
-## Mail: drafts only
-
-```elisp
-(setq niwa-mail-connections
-      '(("paul" :maildir "/home/me/Maildir/niwa" :senders ("paul@example.org")
-         :settings (:connection "paul"
-                    :outbox (:reply_permission draft-only)
-                    :inbox (:start_rules ((:name "paul" :when (:author "paul@example.org")
-                                           :reply_permission inherit)))))))
-```
-
-Without `:settings` no start rule exists and every message is recorded as
-no-match.
-
-`M-x niwa-mail-start`, then `M-x niwa-mail-poll-now`. The sender is read from
-the `X-Niwa-Verified-From` header, which your mail ingress must set; the `From`
-header is never trusted. Each accepted message gives one owner notice and a
-readable draft. Nothing is sent: no mail sender is registered.
 
 ## One delivering Emacs per workspace
 

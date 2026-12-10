@@ -23,7 +23,7 @@ The second checkout is optional and for comparison. Install the development depe
 | Area | Local evidence on the integration line | Important limit |
 | --- | --- | --- |
 | Workspace chat and tasks | Delegate, steer the original root, and receive one report only in the asking chat. Ordinary composer, saved sessions, streaming and private approvals remain distinct. | No automatic transcript copying; existing workspace reads can still expose saved context. |
-| Recording and provider adapters | Real adapter paths against a recording receiver, loopback GitHub and synthetic Maildir; pinned issue follow-up, exact reply review, rejection/revocation, merge notice and draft-only mail. | No live provider delivery or live task credential audit. Providers start and poll on command. |
+| Recording and provider adapters | Real adapter paths against a recording receiver and loopback GitHub: pinned issue follow-up, exact reply review, rejection/revocation and merge notice. The `aaf6163c` trial also covered the now-removed test Maildir adapter. | No live provider delivery or live task credential audit. GitHub starts and polls on command. |
 | Hosted workflow | Phone-size Chromium through a local relay: owner closes browser; unmentioned issue comment reaches the same worker once; reconnect shows the responses. Owner can settle worker cards; revoking a collaborator's link does not promote its queued turn. | Not physical Safari, public hosting, or a live model-generated launch in the revoke check. |
 | Restart and delivery ownership | Actual process kill and restart with a replayable source; read-only TRAMP follower over loopback SSH; two Emacs processes and a receiver counting attempts. Paused old writer blocks the contender. An uncertain attempted send is not blindly repeated. | One active ingress host. Writer takeover supported for one Linux kernel, PID namespace, user and local store; different machines or ambiguous identity hold delivery. |
 
@@ -33,7 +33,7 @@ For a quick repeat using tracked fixtures, run from the bootstrapped checkout:
 
 ```sh
 python3 test/run_tests.py --fresh-files \
-  test/test-niwa-github-adapter.el test/test-niwa-mail-adapter.el \
+  test/test-niwa-github-adapter.el \
   test/test-niwa-workspace-permissions.el test/test-niwa-workspace-writer.el \
   test/test-niwa-hosted-catchup.el
 ```
@@ -44,8 +44,7 @@ The optional SSH follower case is in `test/test-niwa-hosted-catchup-ssh.el` and 
 
 1. **Real phone, disposable host.** Use a test workspace and separate owner, full-control and view-only links. On iPhone Safari open an issue task from the owner lobby, background/lock the phone, then reopen. Confirm the same task and one follow-up/report, retained composer draft, and no card details or settlement signals in guest contexts. Try a revoked queued collaborator launch. Record phone/OS, host uptime, link tier and what actually happened; never record the links. A disconnected browser is not a stopped host.
 2. **Live GitHub, only with new destination approval.** Select one disposable repository and issue, allowed authors, and a least-privilege credential. First inspect the actual task preset's readable memory/history and alternative posting credentials without printing secrets. Start with reviewed replies: decline one (no POST), approve one (exact body on the pinned issue), revoke before the next delivery (no POST). Check one later unmentioned comment reaches the same worker. Test a standing grant only if explicitly wanted. PR creation needs separate tool authority; a requested merge notice should be emitted once, not mirror reviews. See [provider setup and disclosure](../../docs/workspace-providers.md).
-3. **Mail, no real recipient contact required.** In an approved test Maildir, have trusted ingress strip any supplied verification header and set the verified sender itself. Poll one match and one mismatch; replay the match. Expect one owner notice, one readable draft, and no outgoing mail. SMTP is deliberately not implemented. Do not use a personal mailbox without approval.
-4. **Second machine as follower, not sender.** Over SSH/TRAMP inspect a committed session on the authoritative host; verify a new publication appears and the follower cannot publish or acquire delivery authority. If validating takeover, use two disposable Emacs processes on the **same supported Linux host** and count calls at the receiver. A real network partition, laptop sleep, or another kernel is not an entitlement to resend. Record any hold or unknown outcome; do not clear a live claim to make a test pass.
+3. **Second machine as follower, not sender.** Over SSH/TRAMP inspect a committed session on the authoritative host; verify a new publication appears and the follower cannot publish or acquire delivery authority. If validating takeover, use two disposable Emacs processes on the **same supported Linux host** and count calls at the receiver. A real network partition, laptop sleep, or another kernel is not an entitlement to resend. Record any hold or unknown outcome; do not clear a live claim to make a test pass.
 
 For new code, use the affected check before commit; before landing rerun `eask run script check` and `eask run script test -- --fresh-files`. See also [collaboration](../../docs/collaboration.md), [sessions](../../docs/sessions.md), and the [design snapshots](design/).
 

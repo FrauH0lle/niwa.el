@@ -1,16 +1,17 @@
 ;;; test-niwa-hosted-catchup.el --- Catch-up after downtime and a read-only follower -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Evidence on disposable local state: a Maildir that kept receiving mail
-;; while no host ran is caught up by a restarted host without a second task,
-;; turn or notice; and a real read-only follower over a local-shell TRAMP
-;; target follows the owner's committed head without gaining authority.
-;; Authority split: the session lease governs the follower; Maildir replay
-;; relies on Inbox receipts.  Neither is a delivery fence (see Outbox).
+;; A replayable local source receives events while the host is down.  The
+;; restarted host uses Inbox receipts to avoid a second task, turn or notice.
+;; Its reviewed reply goes only to the local recording adapter.  Separately,
+;; a read-only TRAMP follower sees the owner's committed head without gaining
+;; authority.  Neither the session lease nor Inbox receipts fence delivery.
 
 ;;; Code:
 
-(require 'niwa-mail-adapter)
+(require 'niwa-recording-adapter)
+(require 'niwa-tool-stage-reply)
+(require 'button)
 (require 'niwa-session-control-transfer)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
@@ -21,9 +22,6 @@
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
-(require 'niwa-workspace-inbox-test-support
-         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
-                           "niwa-workspace-inbox-test-support"))
 (require 'niwa-hosted-catchup-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-hosted-catchup-test-support"))
@@ -31,88 +29,84 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "helpers"))
 
-(defun niwa-catchup-test--drop (maildir name id subject &optional refs)
-  "Write synthetic verified-Paul mail NAME with ID and SUBJECT into MAILDIR/new."
-  (with-temp-file (file-name-concat maildir "new" name)
-    (insert (format "Message-ID: <%s>\nFrom: Paul <paul@example.test>\nX-Niwa-Verified-From: paul@example.test\n%sSubject: %s\n\nbody\n"
-                    id (if refs (format "References: <%s>\n" refs) "") subject))))
+(defconst niwa-catchup-test--thread "recording-thread")
 
-(defun niwa-catchup-test--turns (subject)
-  "Return how many recorded provider requests carry SUBJECT."
-  (cl-count-if (lambda (p) (string-search subject (format "%S" p)))
+(defun niwa-catchup-test--drop (source id author text)
+  "Write event ID from AUTHOR with TEXT into the disposable SOURCE."
+  (niwa--write-private-data-file
+   (file-name-concat source (concat id ".eld"))
+   (list :event-id id :thread-id niwa-catchup-test--thread
+         :facts (list :author author :body text))))
+
+(defun niwa-catchup-test--settings (workspace connection)
+  "Allow Alice to start WORKSPACE's CONNECTION and Bob to follow up."
+  (niwa-workspace-inbox-write-settings
+   workspace connection
+   (niwa-recording-adapter-settings
+    connection 'reviewed '((:name "alice" :when (:author "alice") :reply_permission inherit))
+    '(:author "bob"))))
+
+(defun niwa-catchup-test--poll (workspace connection source adapter)
+  "Replay every event in SOURCE into CONNECTION in WORKSPACE via ADAPTER."
+  (dolist (file (directory-files source t "\\.eld\\'"))
+    (let* ((event (niwa--read-data-file file))
+           (id (plist-get event :event-id)))
+      (niwa-workspace-inbox-submit
+       workspace connection event
+       (lambda (_ok)
+         (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
+                                          workspace connection id) :status)))
+         (niwa-recording-adapter-acknowledge adapter id)
+         (niwa-workspace-outbox-notify-owner
+          workspace (concat connection ":" id) (concat "Recorded catch-up event " id)))))))
+
+(defun niwa-catchup-test--turns (text)
+  "Return how many recorded provider requests carry TEXT."
+  (cl-count-if (lambda (p) (string-search text p))
                niwa-coordination-test--payloads))
 
-(niwa-deftest niwa-mail-catchup/downtime-mail-is-admitted-once-across-restarts (:quiet t)
+(niwa-deftest niwa-hosted-catchup/replays-without-duplicating-a-busy-task (:quiet t)
   (niwa-coordination-test--with-workspace
-    (let* ((maildir (make-temp-file "niwa-catchup-" t))
-           (connection "mail-01")
-           (settings (niwa-recording-adapter-settings
-                      connection 'draft-only
-                      (list (list :name "paul" :when '(:author "paul@example.test")
-                                  :reply_permission 'draft-only))))
-           (start (lambda ()
-                    (niwa-mail-connection-start workspace connection :maildir maildir
-                                                :senders '("paul@example.test")
-                                                :settings settings)))
-           (receipts (lambda ()
-                       (cl-remove-if-not (lambda (r) (equal connection (plist-get r :connection)))
-                                         (plist-get (niwa-workspace-inbox--read workspace)
-                                                    :receipts)))))
-      (make-directory (file-name-concat maildir "new"))
-      (make-directory (file-name-concat maildir "cur"))
-      (unwind-protect
-          (progn
-            ;; Host down: two messages of one thread arrive with no adapter.
-            (niwa-catchup-test--drop maildir "1" "c1@example.test" "CATCHUP-ONE")
-            (niwa-catchup-test--drop maildir "2" "c2@example.test" "CATCHUP-TWO" "c1@example.test")
-            (should-not (funcall receipts))
-            (should-not niwa-coordination-test--payloads)
-            ;; Host starts and catches up.
-            (niwa-mail-poll (funcall start))
-            (niwa-test--await 5 "catch-up never committed both"
-              (= 2 (length (funcall receipts))))
-            (niwa-test--await 5 "catch-up turn never ran"
-              (= 1 (niwa-catchup-test--turns "CATCHUP-ONE")))
-            ;; The fixture's turn never settles, so the same-thread follow-up
-            ;; waits at the next boundary: admitted, unattempted, no 2nd turn.
-            (should-not (plist-get (niwa-workspace-inbox-find-receipt
-                                    workspace connection "c2@example.test")
-                                   :attempted))
-            (let ((recipient (plist-get (car (funcall receipts)) :recipient-id))
-                  (notices nil))
-              (should (equal (list recipient) (delete-dups (mapcar (lambda (r) (plist-get r :recipient-id))
-                                                                  (funcall receipts)))))
-              ;; Host killed after commit but before the source ACK moved both
-              ;; files; the restarted host re-reads them from the same store.
-              (niwa-test--await 5 "source ACK never moved both files"
-                (and (file-exists-p (file-name-concat maildir "cur" "1"))
-                     (file-exists-p (file-name-concat maildir "cur" "2"))))
-              (setq notices (length (niwa-workspace-outbox-notices workspace)))
-              (should (= 2 notices)) ; one owner notice per message
-              (dolist (n '("1" "2"))
-                (rename-file (file-name-concat maildir "cur" n) (file-name-concat maildir "new" n)))
-              (niwa-mail-poll (funcall start))
-              (should-not (directory-files (file-name-concat maildir "new") nil "\\`[^.]"))
-              (accept-process-output nil 0.3)
-              (should (= 2 (length (funcall receipts))))
-              (should (equal (list recipient) (delete-dups (mapcar (lambda (r) (plist-get r :recipient-id))
-                                                                  (funcall receipts)))))
-              (should (= notices (length (niwa-workspace-outbox-notices workspace))))
-              (should (= 1 (niwa-catchup-test--turns "CATCHUP-ONE")))
-              (should (= 1 (length niwa-coordination-test--payloads)))
-              (should-not (plist-get (niwa-workspace-inbox-find-receipt
-                                      workspace connection "c2@example.test")
-                                     :attempted)))
-            ;; Control: genuinely new mail after the restart is admitted, to
-            ;; the same task.
-            (niwa-catchup-test--drop maildir "3" "c3@example.test" "CATCHUP-THREE" "c1@example.test")
-            (niwa-mail-poll (funcall start))
-            (niwa-test--await 5 "new mail after restart never committed"
-              (= 3 (length (funcall receipts))))
-            (should (equal 1 (length (delete-dups
-                                      (mapcar (lambda (r) (plist-get r :recipient-id))
-                                              (funcall receipts)))))))
-        (delete-directory maildir t)))))
+    (let* ((source (file-name-concat root "source"))
+           (connection "recording-01")
+           (niwa-workspace-outbox--adapter-registry (make-hash-table :test #'equal))
+           (receipts (lambda () (plist-get (niwa-workspace-inbox--read workspace) :receipts))))
+      (make-directory source)
+      (niwa-catchup-test--settings workspace connection)
+      (niwa-catchup-test--drop source "c1" "alice" "CATCHUP-ONE")
+      (niwa-catchup-test--drop source "c2" "bob" "CATCHUP-TWO")
+      (should-not (funcall receipts))
+      (should-not niwa-coordination-test--payloads)
+      (let ((adapter (niwa-recording-connection-start workspace connection)))
+        (niwa-catchup-test--poll workspace connection source adapter)
+        (niwa-test--await 5 "source never acknowledged both events"
+          (= 2 (length (niwa-recording-adapter-received adapter)))))
+      (niwa-test--await 5 "catch-up turn never ran"
+        (= 1 (niwa-catchup-test--turns "CATCHUP-ONE")))
+      (let* ((original (funcall receipts))
+             (notices (niwa-workspace-outbox-notices workspace))
+             (task (niwa-workspace-inbox-route workspace connection niwa-catchup-test--thread))
+             (adapter (niwa-recording-connection-start workspace connection)))
+        (should (= 2 (length original)))
+        (should (= 2 (length notices)))
+        (niwa-catchup-test--poll workspace connection source adapter)
+        (should (equal '("c1" "c2") (sort (copy-sequence (niwa-recording-adapter-received adapter))
+                                          #'string<)))
+        (should (equal original (funcall receipts)))
+        (should (equal notices (niwa-workspace-outbox-notices workspace)))
+        (niwa-catchup-test--drop source "c3" "bob" "CATCHUP-THREE")
+        (niwa-catchup-test--poll workspace connection source adapter)
+        (niwa-test--await 5 "new event after replay never acknowledged"
+          (member "c3" (niwa-recording-adapter-received adapter)))
+        (should task)
+        (should (= 3 (length (funcall receipts))))
+        (dolist (receipt (funcall receipts))
+          (should (equal task (plist-get receipt :recipient-id)))
+          ;; An open turn keeps follow-ups unattempted at the next boundary.
+          (unless (equal "c1" (plist-get receipt :event-id))
+            (should-not (plist-get receipt :attempted))))
+        (should (= 1 (length niwa-coordination-test--payloads)))
+        (should (= 3 (length (niwa-workspace-outbox-notices workspace))))))))
 
 (niwa-deftest niwa-session-follow/tramp-follower-follows-without-authority (:quiet t)
   (niwa-catchup-test--follow nil))
@@ -140,51 +134,77 @@ meets the first one's state."
                      :messages)))
 
 (defun niwa-catchup-test--claim (workspace connection)
-  "Run ACP's real hook on c1's task in WORKSPACE over CONNECTION.\nReturn the event ids it claims."
+  "Run ACP's real hook on CONNECTION's task in WORKSPACE.
+Return the event ids it claims."
   (let* ((session (niwa-workspace-inbox--resolve-session
-                   workspace (niwa-workspace-inbox-route workspace connection "mail:c1@example.test")))
+                   workspace (niwa-workspace-inbox-route workspace connection
+                                                         niwa-catchup-test--thread)))
          (request (niwa-request-begin session)))
     (setf (niwa-engine-info request) (list :buffer (niwa-session-root-buffer session)))
     (niwa-claude-code-context-prepare request)
     (niwa-catchup-test--event-ids request)))
 
+(defun niwa-catchup-test--review-reply (workspace task adapter)
+  "Stage c2's reply from TASK in WORKSPACE and record it via ADAPTER only after review."
+  (let ((text "Confirmed after restart.\n\n  Build ✓\n")
+        (session (niwa-workspace-inbox--resolve-session workspace task)))
+    (with-current-buffer (niwa-session-root-buffer session)
+      (niwa-tool-stage-reply--handle #'ignore (list :event_ref "c2" :text text)))
+    (let* ((draft (car (niwa-workspace-outbox-sends workspace)))
+           (id (plist-get draft :id)))
+      (should (eq 'draft-only (plist-get draft :status)))
+      (niwa-workspace-outbox-review workspace id)
+      (with-current-buffer "*niwa reply review*"
+        (should (search-forward text nil t))
+        (forward-button 1)
+        (should-not (niwa-recording-adapter-sent adapter))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (push-button (point))))
+      (let ((recorded (niwa-recording-adapter-sent adapter)))
+        (should (= 1 (length recorded)))
+        (should (equal text (plist-get (car recorded) :text)))
+        (should (equal task (plist-get (car recorded) :session-id)))
+        (should (equal "c2" (plist-get (car recorded) :event-ref)))
+        (should (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))))))
+
 (defun niwa-catchup-test--child (engine phase)
   "Body of one child Emacs.  ENGINE is `gptel' or `acp'; PHASE 1 or 2.
 Skip unless the parent test provided a store."
   (unless (getenv "NIWA_HOSTED_CATCHUP_STORE") (ert-skip "child of the restart fixture"))
-  (let* ((box (getenv "NIWA_HOSTED_CATCHUP_BOX"))
-         (out (getenv "NIWA_HOSTED_CATCHUP_OUT"))
-         (connection "mail-01")
-         (settings (niwa-recording-adapter-settings
-                    connection 'draft-only
-                    (list (list :name "paul" :when '(:author "paul@example.test")
-                                :reply_permission 'draft-only)))))
-    (setq niwa-test--write-roots (append (list box out (getenv "NIWA_HOSTED_CATCHUP_STORE"))
+  (let ((source (getenv "NIWA_HOSTED_CATCHUP_SOURCE"))
+        (out (getenv "NIWA_HOSTED_CATCHUP_OUT"))
+        (connection "recording-01"))
+    (setq niwa-test--write-roots (append (list source out (getenv "NIWA_HOSTED_CATCHUP_STORE"))
                                          niwa-test--write-roots))
     (niwa-catchup-test--in-store
       ;; ACP prepares its own request, so only the automatic gptel wake is held.
       (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event)
                  (if (eq engine 'acp) #'ignore
                    (symbol-function 'niwa-pending-inputs-offer-root-event))))
-        (let ((adapter (niwa-mail-connection-start
-                        workspace connection :maildir box :senders '("paul@example.test")
-                        :settings settings))
-              (receipt (lambda (id) (niwa-workspace-inbox-find-receipt workspace connection id))))
-          (niwa-mail-poll adapter)
+        (when (= phase 1) (niwa-catchup-test--settings workspace connection))
+        (let ((adapter (niwa-recording-connection-start workspace connection)))
+          (niwa-catchup-test--poll workspace connection source adapter)
           (if (= phase 1)
               (progn
-                (niwa-test--await 10 "c1 never committed"
-                  (eq 'committed (plist-get (funcall receipt "c1@example.test") :status)))
+                (niwa-test--await 10 "c1 never acknowledged"
+                  (equal '("c1") (niwa-recording-adapter-received adapter)))
                 (if (eq engine 'acp)
-                    (should (equal '("c1@example.test")
+                    (should (equal '("c1")
                                    (niwa-catchup-test--claim workspace connection)))
                   (niwa-test--await 10 "turn never started"
                     (= 1 (niwa-catchup-test--turns "CATCHUP-ONE"))))
-                (write-region "ready" nil (file-name-concat out "ready") nil 'silent)
+                (niwa--write-private-data-file
+                 (file-name-concat out "ready")
+                 (niwa-workspace-inbox-route workspace connection niwa-catchup-test--thread))
                 (while t (sleep-for 1)))
-            (niwa-test--await 10 "c2 never committed"
-              (eq 'committed (plist-get (funcall receipt "c2@example.test") :status)))
-            (accept-process-output nil 1.0)
+            (niwa-test--await 10 "source never acknowledged replay and follow-up"
+              (equal '("c1" "c2") (sort (copy-sequence (niwa-recording-adapter-received adapter))
+                                        #'string<)))
+            (when (eq engine 'gptel)
+              (niwa-test--await 10 "follow-up turn never started"
+                (= 1 (niwa-catchup-test--turns "CATCHUP-TWO")))
+              (niwa-catchup-test--review-reply
+               workspace (niwa--read-data-file (file-name-concat out "ready")) adapter))
             (with-temp-file (file-name-concat out "result.eld")
               (prin1 (list
                       :receipts (mapcar (lambda (r) (list (plist-get r :event-id) (plist-get r :recipient-id)
@@ -239,38 +259,34 @@ Return the exit status or signal name."
 
 (defun niwa-catchup-test--restart (engine)
   "Kill an ENGINE host after it took c1; restart it on its store with c2 delivered."
-  (let* ((box (make-temp-file "niwa-hosted-restart-box-" t))
+  (let* ((source (make-temp-file "niwa-hosted-restart-source-" t))
          (store (make-temp-file "niwa-hosted-restart-store-" t))
          (out (make-temp-file "niwa-hosted-restart-out-" t))
-         (env (list (concat "NIWA_HOSTED_CATCHUP_STORE=" store) (concat "NIWA_HOSTED_CATCHUP_BOX=" box)
+         (env (list (concat "NIWA_HOSTED_CATCHUP_STORE=" store)
+                    (concat "NIWA_HOSTED_CATCHUP_SOURCE=" source)
                     (concat "NIWA_HOSTED_CATCHUP_OUT=" out)))
-         (niwa-test--write-roots (append (list box store out) niwa-test--write-roots)))
-    (make-directory (file-name-concat box "new"))
-    (make-directory (file-name-concat box "cur"))
+         (niwa-test--write-roots (append (list source store out) niwa-test--write-roots)))
     (unwind-protect
         (progn
-          (niwa-catchup-test--drop box "1" "c1@example.test" "CATCHUP-ONE")
+          (niwa-catchup-test--drop source "c1" "alice" "CATCHUP-ONE")
           (should (eq 'signal (niwa-catchup-test--run-child engine 1 env (file-name-concat out "ready"))))
-          ;; The kill may have beaten the source ACK; either way c1 is re-readable.
-          (when (file-exists-p (file-name-concat box "cur" "1"))
-            (rename-file (file-name-concat box "cur" "1") (file-name-concat box "new" "1")))
-          (niwa-catchup-test--drop box "2" "c2@example.test" "CATCHUP-TWO" "c1@example.test")
+          ;; The source retains c1 for replay; c2 arrives while Emacs is down.
+          (niwa-catchup-test--drop source "c2" "bob" "CATCHUP-TWO")
           (should (eq 'exit (niwa-catchup-test--run-child engine 2 env)))
-          (let* ((result (with-temp-buffer
-                           (insert-file-contents (file-name-concat out "result.eld"))
-                           (read (current-buffer))))
-                 (receipts (plist-get result :receipts)))
-            (should (equal '("c1@example.test" "c2@example.test") (sort (mapcar #'car receipts) #'string<)))
+          (let* ((result (niwa--read-data-file (file-name-concat out "result.eld")))
+                 (receipts (plist-get result :receipts))
+                 (task (niwa--read-data-file (file-name-concat out "ready"))))
+            (should (equal '("c1" "c2") (sort (mapcar #'car receipts) #'string<)))
             ;; One task for both, and c1 stays consumed.
-            (should (= 1 (length (delete-dups (mapcar #'cadr receipts)))))
-            (should (nth 2 (assoc "c1@example.test" receipts)))
+            (should task)
+            (should (equal (list task task) (mapcar #'cadr receipts)))
+            (should (nth 2 (assoc "c1" receipts)))
             (should (= 2 (plist-get result :notices)))
-            (should-not (directory-files (file-name-concat box "new") nil "\\`[^.]"))
             (pcase engine
               ('gptel (should (= 0 (plist-get result :turns-one)))
                       (should (= 1 (plist-get result :turns-two))))
-              ('acp (should (equal '("c2@example.test") (plist-get result :claimed)))))))
-      (dolist (d (list box store out)) (delete-directory d t)))))
+              ('acp (should (equal '("c2") (plist-get result :claimed)))))))
+      (dolist (d (list source store out)) (delete-directory d t)))))
 
 (niwa-deftest niwa-hosted-restart/killed-emacs-gptel-catches-up-once (:quiet t)
   (niwa-catchup-test--restart 'gptel))

@@ -65,7 +65,7 @@ Read the relevant contracts before planning or changing an unfamiliar area.
   bucket precedence, Bash/Eval specifics,
   sub-agent permission propagation, example config
 - [`workspace-providers.md`](workspace-providers.md) — configuring the GitHub issue
-  and mail connections, polling, reviewed replies, the public-posting caveat
+  connection, polling, reviewed replies, and the public-posting caveat
 - [Workspace super-agent handoff](../handoffs/workspace-super-agent/README.md) — where to resume,
   static design snapshots, verified behavior, manual acceptance and next proposals
 - [`guardian-prompts.md`](guardian-prompts.md) — trusted guardian

@@ -105,8 +105,12 @@ Uses the repository's NIWA_TEST_SSH_ROOT/NIWA_TEST_SSH_CONFIG contract."
                 (should-not (string-search "forged" (with-temp-buffer
                                                       (insert-file-contents segment)
                                                       (buffer-string))))
-                (test-niwa-session-persistence--release-and-kill
-                 restored (buffer-local-value 'niwa--session restored))
+                (let ((follower (buffer-local-value 'niwa--session restored)))
+                  ;; A refused publish still stages recovery and blocks closing the follower.
+                  (should (niwa-session-pending-publication follower))
+                  (niwa-session-publication-clear-transient follower)
+                  (test-niwa-session-persistence--release-and-kill restored follower)
+                  (should-not (buffer-live-p restored)))
                 (setq restored nil))
               (let ((niwa-session-durability--client-id owner-id))
                 (niwa-session-durability-lease-release session-dir owner))

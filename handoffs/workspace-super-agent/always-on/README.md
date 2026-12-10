@@ -16,10 +16,10 @@ them instead of reproducing their text, figures, or local links.
 ## Which branch to read
 
 - **Workspace integration ([`aaf6163c`][workspace-tip]).** Start with
-  [workspace providers](../../../docs/workspace-providers.md) for the tracked GitHub
-  pinned-issue and Maildir adapters. Both are command-driven. GitHub replies
-  use destination-scoped Outbox grants; mail is draft-only. The provider
-  contract also describes why another Emacs cannot take over an Outbox send
+  [workspace providers at that revision][workspace-providers] for the then-tracked
+  GitHub pinned-issue and test Maildir adapters. Both were command-driven.
+  GitHub replies use destination-scoped Outbox grants; the test Maildir adapter
+  was draft-only. The provider contract describes why another Emacs cannot take over an Outbox send
   just because its writer is unresponsive. See [Delegate](../../../docs/tools.md#delegate)
   for workspace coordination and [ADR 0135](../../../docs/adr/0135-wake-sessions-through-schedules.md)
   for timed work. These are the workspace branch's operating references.
@@ -37,6 +37,7 @@ publication status do not travel with this index. The workspace super-agent
 design snapshots are a separate set and are not reproduced here.
 
 [workspace-tip]: https://github.com/FrauH0lle/niwa.el/tree/aaf6163c28799d4b07b98b71c814e098e0c22850
+[workspace-providers]: https://github.com/FrauH0lle/niwa.el/blob/aaf6163c28799d4b07b98b71c814e098e0c22850/docs/workspace-providers.md
 [legacy-tip]: https://github.com/FrauH0lle/niwa.el/tree/51396511ec6044c6735aacc8117a9c8c82948a58
 [legacy-authority]: https://github.com/FrauH0lle/niwa.el/blob/51396511ec6044c6735aacc8117a9c8c82948a58/docs/adr/0137-owner-grants-event-report-authority.md
 [legacy-events]: https://github.com/FrauH0lle/niwa.el/blob/51396511ec6044c6735aacc8117a9c8c82948a58/docs/tools.md#event-assignments
