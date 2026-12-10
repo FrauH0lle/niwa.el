@@ -157,7 +157,7 @@ before repeating an operation.
 ## Yielding, polling, and input
 
 Bash and batch Eval wait for `yield_time_ms` (default 10000, range 250–30000),
-then return an `execution_id` if still running. Live Eval rejects this argument.
+then return an `execution_id` if still running. Live Eval ignores this argument.
 Completion of a yielded root-owned command automatically wakes an idle root;
 polling just to keep the task moving is unnecessary. Continue other work or end
 the turn and handle the delivered result. Use WriteStdin with empty `chars`

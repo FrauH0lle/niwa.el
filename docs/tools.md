@@ -326,8 +326,8 @@ by tool hooks. Batch Eval has no tool bridge.
 
 Each child has source `eval` and an `Eval-ID/N` identity. Open the Eval row to
 inspect its child calls without sending intermediate results to the model.
-Async calls suspend the Lisp thread while Emacs handles the tool. A tool
-failure returns `(:error RESULT)`; a permission denial stops the expression.
+Async calls suspend the Lisp thread while Emacs handles the tool. A failed
+call signals `niwa-tool-error`; evaluation stops unless Lisp handles it.
 Interrupting the request cancels the pending child and ends the expression;
 completed effects are not undone or replayed. Saved ToolCall rows retain
 read-only presentation, not an execution path.

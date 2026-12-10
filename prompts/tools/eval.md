@@ -16,7 +16,8 @@ Evaluate one Emacs Lisp form. Use `progn` for multiple forms.
 
 Call arguments are keyword/value pairs. Use vectors for arrays, keyword plists
 for objects, `t`/`:json-false` for booleans. A call returns the tool's Lisp
-value, or `(:error RESULT)` on failure. Children run the ordinary tool pipeline
+value. Failure signals `niwa-tool-error` and stops evaluation unless handled
+with `condition-case`. Children run the ordinary tool pipeline
 and have inspectable transcript rows. Async calls wait for a result or yield
 without keeping the command loop busy. Interrupting the turn stops evaluation
 and cancels pending work where possible. Continuing the conversation does not

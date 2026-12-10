@@ -10,6 +10,8 @@
 (require 'niwa-structs)
 
 (autoload 'niwa-pipeline-active-tool-use-id "niwa-pipeline")
+(autoload 'niwa-pipeline--copy-display-value "niwa-pipeline")
+(autoload 'niwa-pipeline--head-tail-preview "niwa-pipeline")
 (autoload 'niwa-pipeline-run-tool-outcome "niwa-pipeline")
 (autoload 'niwa-tool-for-call "niwa-tool-registry")
 (autoload 'niwa-tool-media-reference-items "niwa-tool-media")
@@ -23,16 +25,23 @@
 (defvar niwa-eval-bridge--call nil
   "Bridge entry bound only while evaluating a live Eval expression.")
 
+(define-error 'niwa-tool-error "Niwa tool failed")
+
 (defun niwa-call-tool (name &rest args)
   "Call Niwa tool NAME with keyword ARGS during live Eval.
-Return the tool's Lisp result, or (:error RESULT) on tool failure.
-An authorization denial stops the Eval.  Pending calls are cancellable."
+Return the tool's Lisp result, or signal `niwa-tool-error' on failure.
+Pending calls are cancellable."
   (unless niwa-eval-bridge--call
     (error "Call niwa-call-tool from live Eval only"))
   (unless (and (stringp name) (cl-evenp (length args))
                (cl-loop for key in args by #'cddr always (keywordp key)))
-    (error "Expected (niwa-call-tool \"Name\" :keyword value ...)"))
+    (signal 'niwa-tool-error '("Expected (niwa-call-tool \"Name\" :keyword value ...)")))
   (funcall niwa-eval-bridge--call name args))
+
+(defun niwa-eval-bridge--result-text (value)
+  "Represent Lisp VALUE as tool result text."
+  (let ((print-circle t))
+    (if (stringp value) value (prin1-to-string value))))
 
 (defun niwa-eval-bridge-run (callback evaluate preserve-ui)
   "Run EVALUATE in this Emacs and deliver its result to CALLBACK.
@@ -49,10 +58,10 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
          (roster (niwa-tools--eval-roster (niwa-tools--current-context) :engine engine))
          (mutex (make-mutex "Niwa Eval"))
          (ready (make-condition-variable mutex))
-         (abort (make-symbol "niwa-eval-abort"))
          (order 0) calls side-channel pending-cancel cancelled settled worker layout)
     (cl-labels
-        ((facts () (list :kind 'eval :calls (copy-tree (reverse calls) t)))
+        ((facts ()
+           (list :kind 'eval :calls (niwa-pipeline--copy-display-value (reverse calls))))
          (progress (event)
            (when (fboundp 'niwa-view-stream-handle-tool-progress)
              (ignore-errors
@@ -69,7 +78,8 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
                (funcall restore))))
          (dispatch (name args done)
            (let* ((id (format "%s/%d" parent (cl-incf order)))
-                  (row (list :id id :order order :tool name :args (copy-tree args t)
+                  (row (list :id id :order order :tool (copy-sequence name)
+                             :args (niwa-pipeline--copy-display-value args)
                              :status 'running :result nil :render-data nil :media nil))
                   (finish
                    (lambda (outcome)
@@ -79,16 +89,21 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
                              (cond ((eq reason 'permission-denied) 'denied)
                                    ((eq reason 'cancelled) 'cancelled)
                                    (t (plist-get outcome :status)))
-                             (plist-get row :result) result
-                             (plist-get row :render-data) (plist-get outcome :render-data)
-                             (plist-get row :media) (niwa-tool-media-reference-items
-                                                     (plist-get outcome :media)))
+                             (plist-get row :result)
+                             (copy-sequence (niwa-pipeline--head-tail-preview
+                                             (niwa-eval-bridge--result-text result)))
+                             (plist-get row :render-data)
+                             (niwa-pipeline--copy-display-value (plist-get outcome :render-data))
+                             (plist-get row :media)
+                             (niwa-pipeline--copy-display-value
+                              (niwa-tool-media-reference-items (plist-get outcome :media))))
                        (dolist (key '(:media :hook-additional-context :hook-audit-records
                                      :input-repairs))
                          (setq side-channel
                                (plist-put side-channel key
                                           (append (plist-get side-channel key)
-                                                  (plist-get outcome key)))))
+                                                  (niwa-pipeline--copy-display-value
+                                                   (plist-get outcome key))))))
                        (setq pending-cancel nil)
                        (funcall done outcome)
                        (unless cancelled (progress 'progress))))))
@@ -117,7 +132,8 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
                (error (funcall finish (list :status 'error :result (error-message-string err)))))))
          (call (name args)
            (unless (member name roster)
-             (error "Tool %s is not available in this Eval; use ToolSearch" name))
+             (signal 'niwa-tool-error
+                     (list (format "Tool %s is not available in this Eval; use ToolSearch" name))))
            (restore-layout)
            (let (outcome)
              (with-mutex mutex
@@ -133,10 +149,9 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
              (when cancelled (signal 'quit nil))
              (when preserve-ui (setq layout (niwa-view-capture-window-configuration)))
              (let ((value (plist-get outcome :result)))
-               (cond ((eq (plist-get outcome :reason) 'permission-denied)
-                      (throw abort (list :status 'error :result value)))
-                     ((eq (plist-get outcome :status) 'error) (list :error value))
-                     (t value))))))
+               (if (eq (plist-get outcome :status) 'success)
+                   value
+                 (signal 'niwa-tool-error (list (niwa-eval-bridge--result-text value))))))))
       (setq worker
             (make-thread
              (lambda ()
@@ -149,7 +164,7 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
                                         (niwa-eval-bridge--call #'call))
                                     (when preserve-ui
                                       (setq layout (niwa-view-capture-window-configuration)))
-                                    (catch abort (funcall evaluate (lambda () calls)))))
+                                    (funcall evaluate (lambda () calls))))
                               (quit (list :status 'error :result "Error: Eval interrupted"))
                               (error (list :status 'error :result (error-message-string err))))
                           (restore-layout))))

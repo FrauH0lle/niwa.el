@@ -13,6 +13,7 @@
                            "helpers"))
 (require 'niwa-agent-control)
 (require 'niwa-execution)
+(require 'niwa-hooks)
 (require 'niwa-mcp-tools)
 (require 'niwa-queue)
 (require 'niwa-tool-render-data)
@@ -149,6 +150,96 @@
 
 (ert-deftest niwa-eval-bridge-claude-mcp-boundary ()
   (niwa-eval-test--exercise 'claude))
+
+(defun niwa-eval-test--receipt (expression handler &rest args)
+  "Run live EXPRESSION with a fixture tool using HANDLER and Eval ARGS."
+  (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "receipt")
+    (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
+          receipt)
+      (niwa-tool-register
+       (niwa-tool--create :name "ReceiptFixture" :category "niwa"
+                          :description "Fixture output" :read-only-p t
+                          :args '((value string :required "Input value"))
+                          :handler handler))
+      (setf (niwa-session-permission-mode niwa--session) 'full-auto
+            (niwa-session-tool-catalog niwa--session)
+            '((("niwa" "ReceiptFixture") . "Fixture output")))
+      (niwa-tool-exec--eval (lambda (outcome) (setq receipt outcome))
+                           (cons :expression (cons expression args)))
+      (niwa-test--await 5 "Eval did not finish" receipt)
+      receipt)))
+
+(ert-deftest niwa-eval-bridge-signals-child-failures ()
+  (let* ((calls 0)
+         (handler (lambda (_args)
+                    (cl-incf calls)
+                    (list :status 'error :result "fixture failure")))
+         (receipt (niwa-eval-test--receipt
+                   "(progn (niwa-call-tool \"ReceiptFixture\" :value \"fail\")
+                           (niwa-call-tool \"ReceiptFixture\" :value \"never\"))"
+                   handler)))
+    (should (eq 'error (plist-get receipt :status)))
+    (should (= calls 1))
+    (should (string-match-p "fixture failure" (plist-get receipt :result)))
+    (dolist (arguments '("" " :value \"fail\""))
+      (let ((handled (niwa-eval-test--receipt
+                      (format "(condition-case nil (niwa-call-tool \"ReceiptFixture\"%s)
+                                 (niwa-tool-error 'handled))" arguments)
+                      handler)))
+        (should (eq 'success (plist-get handled :status)))
+        (should (string-match-p "Result:\nhandled" (plist-get handled :result)))))
+    (cl-letf (((symbol-function 'niwa-hooks-run-event)
+               (lambda (event _payload callback &rest _)
+                 (funcall callback (when (eq event 'PreToolUse)
+                                     '(:permission-decision deny :permission-reason "hook blocked"))))))
+      (let ((blocked (niwa-eval-test--receipt
+                      "(condition-case err (niwa-call-tool \"ReceiptFixture\" :value \"ok\")
+                         (niwa-tool-error (error-message-string err)))"
+                      handler)))
+        (should (eq 'success (plist-get blocked :status)))
+        (should (string-match-p "hook blocked" (plist-get blocked :result)))))
+    (should (= calls 2))))
+
+(ert-deftest niwa-eval-bridge-receipt-isolates-mutable-leaves ()
+  (let* ((receipt (niwa-eval-test--receipt
+                   "(let* ((arg (copy-sequence \"original\"))
+                           (value (niwa-call-tool \"ReceiptFixture\" :value arg)))
+                      (aset arg 0 ?x) (aset (aref value 0) 0 ?x)
+                      (aset value 1 'changed))"
+                   (lambda (args)
+                     (let ((value (vector (copy-sequence (plist-get args :value)) 'intact)))
+                       (list :result value :render-data (list :value value))))))
+         (row (car (plist-get (plist-get receipt :render-data) :calls))))
+    (should (eq 'success (plist-get receipt :status)))
+    (should (equal "original" (plist-get (plist-get row :args) :value)))
+    (should (equal ["original" intact] (plist-get (plist-get row :render-data) :value)))))
+
+(ert-deftest niwa-eval-bridge-prints-a-typed-child-result-in-the-receipt ()
+  (let* ((receipt (niwa-eval-test--receipt
+                   "(cdr (niwa-call-tool \"ReceiptFixture\" :value \"ok\"))"
+                   (lambda (_args) (list :result '(42 . typed)))))
+         (row (car (plist-get (plist-get receipt :render-data) :calls))))
+    (should (eq 'success (plist-get receipt :status)))
+    (should (string-match-p "Result:\ntyped" (plist-get receipt :result)))
+    (should (equal "(42 . typed)" (plist-get row :result)))))
+
+(ert-deftest niwa-eval-bridge-bounds-only-the-child-result-preview ()
+  (let* ((receipt (niwa-eval-test--receipt
+                   "(length (niwa-call-tool \"ReceiptFixture\" :value \"ok\"))"
+                   (lambda (_args)
+                     (list :result (concat "head" (make-string 29992 ?x) "tail")))))
+         (row (car (plist-get (plist-get receipt :render-data) :calls)))
+         (preview (plist-get row :result)))
+    (should (eq 'success (plist-get receipt :status)))
+    (should (string-match-p "Result:\n30000" (plist-get receipt :result)))
+    (should (< (length preview) 3000))
+    (should (string-prefix-p "head" preview))
+    (should (string-suffix-p "tail" preview))))
+
+(ert-deftest niwa-eval-live-ignores-yield-interval ()
+  (let ((receipt (niwa-eval-test--receipt "42" #'ignore :yield_time_ms 250)))
+    (should (eq 'success (plist-get receipt :status)))
+    (should (string-match-p "Result:\n42" (plist-get receipt :result)))))
 
 (ert-deftest niwa-eval-batch-rejects-remote-target-at-execution ()
   (let* ((target (niwa-execution-target-create "/ssh:user@host:/srv/project/"))
