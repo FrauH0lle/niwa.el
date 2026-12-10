@@ -24,6 +24,10 @@
 (autoload 'niwa-execution-target-create "niwa-execution-target")
 (autoload 'niwa-execution-target-expand-path "niwa-execution-target")
 
+(declare-function niwa-note-draft-directory "niwa-note-draft"
+                  (binding origin &optional identity-only))
+(autoload 'niwa-note-draft-directory "niwa-note-draft")
+
 ;; `niwa-sandbox'
 (defvar niwa-sandbox-mode)
 
@@ -143,6 +147,7 @@ workspace."
   naming-input      ; bounded authored prompt of an `attempted' automatic title, or nil
   workspace         ; niwa-workspace struct (shared by reference)
   (execution-target nil :read-only t) ; immutable filesystem/process authority
+  draft             ; binding to a private execution checkout, when present
   authority-mode    ; `portable' for durable workspaces, nil for workspace-free sessions
   working-directory ; absolute directory used for relative tools/prompts
   tasks             ; list of niwa-task structs
@@ -500,29 +505,32 @@ Format: *niwa:SESSION@WORKSPACE*"
                               (float-time) (emacs-pid)))
                      0 12)))
 
-(defun niwa-session-create (name workspace &optional working-directory session-id)
+(defun niwa-session-create (name workspace &optional working-directory session-id draft note-conversation)
   "Create a new session named NAME for WORKSPACE.
 
 Returns the session struct.  Does not create the buffer -- the caller is
 responsible for buffer setup.  WORKING-DIRECTORY defaults to the
 workspace root and is kept stable for the lifetime of the session.
-SESSION-ID supplies an already allocated identity; nil generates one."
+SESSION-ID supplies an already allocated identity; nil generates one.
+DRAFT is a validated private checkout binding; NOTE-CONVERSATION marks a Note."
   (let* ((id (or session-id (niwa-session-generate-id)))
+         (root (if draft (niwa-note-draft-directory draft (niwa-workspace-root workspace))
+                 (niwa-workspace-root workspace)))
          (target
-          (niwa-execution-target-create
-           (niwa-workspace-root workspace)))
+          (niwa-execution-target-create root))
          (directory
           (file-name-as-directory
            (niwa-execution-target-expand-path
             target
-            (or working-directory
-                (niwa-workspace-root workspace))))))
+            (if draft root (or working-directory root))))))
     (niwa-session--create
      :name (or name id)
      :naming-state (if name 'explicit 'pending)
      :session-id id
      :workspace workspace
      :execution-target target
+     :draft draft
+     :note-conversation note-conversation
      :authority-mode
      (niwa-session-authority-mode-for-workspace workspace)
      :working-directory directory

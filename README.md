@@ -303,8 +303,23 @@ shows `C-c C-z close`, plus `C-c C-a apply · C-c C-g merge` while a change wait
 Closing leaves the conversation and draft alive. Sending a sent note
 reopens its conversation without making another request.
 
-Source-file ApplyPatch changes in a note conversation wait as **change ready**;
-they do not write source or keep the AI's turn open. `C-c C-a` applies the waiting
+The first send reviews the saved checkout inventory and creates a private local
+Git draft. Select any ignored build inputs you need; unselected ignored files
+are omitted, and selected ones are not checkpointed. Ordinary file tools,
+shell commands, retained agents, and `M-x compile` / `M-x recompile` from the
+Note conversation use that same draft, including after reopening. Compilation
+error links from the draft refer to draft files. Visiting checkout files and
+using your ordinary terminal are unchanged. This is not a security sandbox for
+arbitrary shell commands or live Elisp.
+
+A missing or replaced draft blocks the Note rather than running in the
+checkout. TRAMP Notes and older conversations without a binding cannot run in
+this workflow. Drafts are retained after closing, cancellation and Apply; a
+failure before publishing the session removes the incomplete draft.
+
+Source-file ApplyPatch updates to existing checkpointed files write the draft
+and wait as **change ready** without writing source or keeping the AI's turn open.
+`C-c C-a` applies the waiting
 change as one source undo step. `C-u C-c C-a` opens the existing detailed patch
 review; confirming a partial selection drops the unselected rest. A newer
 proposal replaces the waiting one, while earlier proposals remain in the

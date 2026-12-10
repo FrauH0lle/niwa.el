@@ -11,6 +11,11 @@
 (require 'niwa-structs)
 (require 'niwa-execution-target)
 
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(declare-function niwa-note-draft-assert-path "niwa-note-draft" (root path))
+(autoload 'niwa-note-draft-session-root "niwa-note-draft")
+(autoload 'niwa-note-draft-assert-path "niwa-note-draft")
+
 ;; `niwa-worktree'
 (declare-function niwa-worktree-related-directory-p
                   "niwa-worktree" (directory workspace-root))
@@ -18,7 +23,8 @@
 
 (defun niwa-agent-directory-resolve (session directory)
   "Resolve and validate agent DIRECTORY in SESSION.
-Relative names start in the caller's conversation directory.  Accept existing
+Relative names start in the caller's conversation directory.  A draft session
+accepts only directories within that same draft.  Otherwise accept existing
 directories within the canonical workspace or a registered worktree of that
 workspace's repository, on the same execution target.  Return a canonical
 absolute directory.  This function grants no resource or execution authority."
@@ -26,6 +32,8 @@ absolute directory.  This function grants no resource or execution authority."
     (user-error "Agent working_directory must be a non-empty directory path"))
   (let* ((workspace (niwa-session-workspace session))
          (root (niwa-workspace-root workspace))
+         (draft (and (or (niwa-session-draft session) (niwa-session-note-conversation session))
+                     (niwa-note-draft-session-root session)))
          (target (or (niwa-session-execution-target session)
                      (niwa-execution-target-create root)))
          (path (niwa-execution-target-expand-path
@@ -36,11 +44,13 @@ absolute directory.  This function grants no resource or execution authority."
                   path))
     (let ((canonical (file-name-as-directory (file-truename path)))
           (root (file-name-as-directory (file-truename root))))
-      (unless (or (equal canonical root)
-                  (file-in-directory-p canonical root)
-                  (niwa-worktree-related-directory-p canonical root))
-        (user-error "Agent working_directory is outside the workspace and its registered Git worktrees: %s"
-                    path))
+      (if draft
+          (niwa-note-draft-assert-path draft canonical)
+        (unless (or (equal canonical root)
+                    (file-in-directory-p canonical root)
+                    (niwa-worktree-related-directory-p canonical root))
+          (user-error "Agent working_directory is outside the workspace and its registered Git worktrees: %s"
+                      path)))
       canonical)))
 
 (provide 'niwa-agent-directory)

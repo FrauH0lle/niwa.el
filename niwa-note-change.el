@@ -19,6 +19,10 @@
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
 
+;; `niwa-note-conversation'
+(declare-function niwa-note-conversation-display "niwa-note-conversation" (note view &optional origin))
+(autoload 'niwa-note-conversation-display "niwa-note-conversation")
+
 (declare-function niwa-patch-review-start "niwa-patch-review" (proposal callback data-buffer))
 
 ;; `niwa-session-rewind'
@@ -27,8 +31,9 @@
 (defvar niwa-note-change--applying nil
   "Proposal IDs actively applying in this Emacs.")
 
-(defun niwa-note-change-record (proposal changes data-buffer)
-  "Capture prepared PROPOSAL and CHANGES owned by DATA-BUFFER's current turn."
+(defun niwa-note-change-record (proposal changes data-buffer &optional before)
+  "Capture PROPOSAL and CHANGES owned by DATA-BUFFER's current turn.
+Use the supplied BEFORE snapshots instead of reading source when non-nil."
   (with-current-buffer data-buffer
     (let ((session niwa--session)
           (proposal (copy-tree proposal))
@@ -45,9 +50,10 @@
                       (niwa-current-turn session)
                     (or (niwa-session-turn-count session) 0))
             :proposal proposal :changes changes
-            :before (mapcar (lambda (change)
-                              (niwa-change-snapshot (plist-get change :path)))
-                            changes)))))
+            :before (or (copy-tree before)
+                        (mapcar (lambda (change)
+                                  (niwa-change-snapshot (plist-get change :path)))
+                                changes))))))
 
 (defun niwa-note-change--base-extent (note record)
   "Return NOTE's zero-based line extent in RECORD's base coordinates."
@@ -78,7 +84,10 @@
         (or (eq 'delete (plist-get change :action))
             (let* ((before (cl-find buffer-file-name (plist-get record :before)
                                     :key (lambda (item) (plist-get item :path)) :test #'equal))
-                   (current (niwa-note-change--source-snapshot before))
+                   (current (niwa-note-change--source-snapshot
+                             (if (plist-get record :draft-id)
+                                 (niwa-change-snapshot buffer-file-name)
+                               before)))
                    (after (plist-put
                            (copy-sequence before) :bytes
                            (or (plist-get change :bytes)
@@ -133,6 +142,159 @@ Return an ordinary tool result immediately; no tool callback is retained."
                  (concat "Prepared change ready; source files are unchanged. "
                          "The user can apply, review, or merge later.\n\n" text))
       result)))
+
+(defun niwa-note-change--frozen-paths (proposal)
+  "Return explicitly edited origin paths and relative names in PROPOSAL."
+  (let ((root (plist-get proposal :root)) paths)
+    (unless (and (stringp root) (file-name-absolute-p root) (not (file-remote-p root)))
+      (error "Note draft proposal needs a local origin root"))
+    (dolist (operation (plist-get proposal :operations))
+      (let* ((name (plist-get operation :rel-path))
+             (path (and (stringp name) (expand-file-name name root))))
+        (unless (and (eq (plist-get operation :kind) 'update)
+                     (not (plist-get operation :resource-path-p))
+                     (not (plist-get operation :move-path))
+                     path (not (string-empty-p name))
+                     (not (niwa-tool-patch-resource-address-p name))
+                     (equal name (file-relative-name path root))
+                     (not (string-prefix-p "../" name))
+                     (not (equal name "..")) (not (assoc path paths)))
+          (error "Note draft proposal needs distinct existing file updates: %s" name))
+        (push (cons path name) paths)))
+    (nreverse paths)))
+
+(defun niwa-note-change--frozen-record (proposal paths pairs prior data-buffer)
+  "Make a new record from PAIRS and PRIOR, replacing only explicit PATHS.
+PROPOSAL identifies the draft checkpoint; DATA-BUFFER owns the new revision."
+  (cl-labels ((untouched (items key)
+                (cl-remove-if (lambda (item) (assoc (funcall key item) paths)) items)))
+    (let ((operations (untouched (plist-get (plist-get prior :proposal) :operations)
+                                 #'niwa-tool-patch-physical-path))
+          (changes (untouched (plist-get prior :changes) (lambda (item) (plist-get item :path))))
+          (before (untouched (plist-get prior :before) (lambda (item) (plist-get item :path))))
+          seen)
+      (dolist (pair pairs)
+        (let* ((base (plist-get pair :before))
+               (after (plist-get pair :after))
+               (path (plist-get base :path))
+               (name (cdr (assoc path paths)))
+               (mode (plist-get base :mode)))
+          (unless (and name (not (member path seen)) (equal path (plist-get after :path))
+                       (eq t (plist-get base :exists)) (eq t (plist-get after :exists))
+                       (integerp mode) (equal mode (plist-get after :mode))
+                       (stringp (plist-get base :bytes)) (stringp (plist-get after :bytes)))
+            (error "Unsupported frozen Note draft update: %s" (or name path)))
+          (push path seen)
+          (unless (niwa-change-same-p base after)
+            (let* ((last-coding-system-used nil)
+                   (old (decode-coding-string (plist-get base :bytes) 'undecided))
+                   (coding last-coding-system-used)
+                   (new-bytes (plist-get after :bytes))
+                   (new (decode-coding-string new-bytes coding))
+                   (hunks (niwa-tool-patch-hunks-from-content old new)))
+              (unless (and hunks
+                           (equal new-bytes (encode-coding-string
+                                             (niwa-tool-patch-apply-hunks old hunks name) coding)))
+                (error "Frozen Note draft update cannot be reviewed as text: %s" name))
+              (push (list :kind 'update :path path :rel-path name :hunks hunks) operations)
+              (push (list :path path :action 'write :bytes (copy-sequence new-bytes) :mode mode)
+                    changes)
+              (push (list :path path :exists t :bytes (copy-sequence (plist-get base :bytes)) :mode mode)
+                    before)))))
+      (cond
+       ((and (not (cl-set-exclusive-or changes (plist-get prior :changes) :test #'equal))
+             (not (cl-set-exclusive-or before (plist-get prior :before) :test #'equal)))
+        prior)
+       (changes
+        (let ((record (niwa-note-change-record
+                       (list :root (plist-get proposal :root) :operations operations)
+                       changes data-buffer before)))
+          (plist-put record :draft-id (plist-get proposal :draft-id))))))))
+
+(defun niwa-note-change--publish-frozen (updates workspace)
+  "Publish note UPDATES in WORKSPACE without retrying a failed proposal."
+  (let ((dirty (memq workspace niwa-instruction-store--dirty)) staged outcome)
+    (unwind-protect
+        (progn
+          (let ((niwa-instruction-store--inhibit t))
+            (dolist (update updates)
+              (push update staged)
+              (niwa-note-hold-change (list (car update)) (nth 3 update))))
+          (setq outcome (niwa-instruction-store-sync workspace))
+          (unless (memq outcome '(written unchanged merged))
+            (error "Could not publish the frozen Note draft proposal (%s)" (car-safe outcome))))
+      ;; A merged/refused store result already installed authoritative state.
+      (unless (or (memq outcome '(written unchanged merged stale))
+                  (eq (car-safe outcome) 'refused))
+        (let ((niwa-instruction-store--inhibit t))
+          (pcase-dolist (`(,note ,old ,attention ,record) staged)
+            (when (and (overlay-buffer note)
+                       (eq (overlay-get note 'niwa-note-prepared-change) record)
+                       (eq (overlay-get note 'niwa-note-attention-state) (and record 'ready)))
+              (niwa-note-hold-change
+               (list note) old (lambda (live) (overlay-put live 'niwa-note-attention-state attention))))))
+        (when dirty (niwa-instruction-store-touch workspace))))))
+
+(defun niwa-note-prepare-frozen-change (proposal pairs data-buffer)
+  "Publish PROPOSAL's origin-addressed frozen PAIRS for the Note in DATA-BUFFER.
+PROPOSAL has an origin :root, a stable :draft-id and root-relative operations.
+PAIRS are `(:before SNAPSHOT :after SNAPSHOT)' for changed explicit paths.
+An explicit path without a pair is back at its checkpoint.  Return the waiting
+record or nil if no change remains.  Signal failure without replaying or
+modifying the accepted private draft."
+  (let* ((session (buffer-local-value 'niwa--session data-buffer))
+         (workspace (niwa-session-workspace session))
+         (id (niwa-session-session-id session))
+         (draft (plist-get proposal :draft-id))
+         (paths (niwa-note-change--frozen-paths proposal))
+         notes observed prior updates)
+    (unless (and (niwa-session-note-conversation session) (stringp draft))
+      (error "Frozen proposal needs an owning Note draft session"))
+    (niwa-session-artifacts-assert-new-mutation-authority session)
+    (niwa-instruction-store-observe workspace)
+    (setq notes (niwa-notes-resolve-entries
+                 (cl-remove-if-not
+                  (lambda (entry)
+                    (equal id (plist-get (plist-get entry :properties) 'niwa-note-session-id)))
+                  (niwa-notes-open workspace)) workspace))
+    (unless notes (error "No open note owns this conversation"))
+    (dolist (note notes)
+      (let ((waiting (overlay-get note 'niwa-note-prepared-change)))
+        (push (cons note waiting) observed)
+        (when (and (equal draft (plist-get waiting :draft-id))
+                   (equal id (plist-get waiting :session-id)))
+          (when (and prior (not (equal (plist-get prior :id) (plist-get waiting :id))))
+            (error "Several waiting proposals belong to this Note draft"))
+          (when (or (not prior) (plist-get waiting :apply-attempt))
+            (setq prior waiting)))))
+    (let* ((record (niwa-note-change--frozen-record proposal paths pairs prior data-buffer))
+           (targets (and record (not (eq record prior))
+                         (or (cl-remove-if-not (lambda (note) (niwa-note-change--touches-p note record))
+                                               notes)
+                             notes))))
+      (unless (eq record prior)
+        (when record
+          (setq record (plist-put record :note-extents
+                                  (delq nil (mapcar (lambda (note) (niwa-note-change--base-extent note record))
+                                                    targets)))))
+        (when (and prior (or (niwa-note-change-recovery session prior)
+                             (member (plist-get prior :id) niwa-note-change--applying)))
+          (error "Resolve this Note's interrupted or active Apply before proposing another change"))
+        (dolist (note notes)
+          (let ((waiting (overlay-get note 'niwa-note-prepared-change))
+                (target (memq note targets))
+                (old (cdr (assq note observed))))
+            (when (and (or target (and old (equal (plist-get prior :id) (plist-get old :id))))
+                       (not (and (overlay-buffer note) (eq waiting old))))
+              (error "The waiting Note change changed during preparation"))
+            (when (and waiting target
+                       (not (equal (plist-get prior :id) (plist-get waiting :id))))
+              (error "Another prepared change is waiting on this Note; settle it first"))
+            (when (or target (and waiting (equal (plist-get prior :id) (plist-get waiting :id))))
+              (push (list note waiting (overlay-get note 'niwa-note-attention-state)
+                          (and target record)) updates))))
+        (niwa-note-change--publish-frozen (nreverse updates) workspace))
+      record)))
 
 (defun niwa-note-change--note (&optional note)
   "Return live NOTE, the source note at point, or this conversation's note."
@@ -437,9 +599,10 @@ NOTE identifies the applying suggestion; WORKSPACE survives source deletion."
                   note record (lambda (live) (niwa-note-change--plan live selected review-snapshots)))
                  (funcall done)))
     (niwa-patch-review-start proposal #'ignore data)
-    (if (overlay-get note 'niwa-note-session-id)
-        (niwa-note-send note)
-      (pop-to-buffer (buffer-local-value 'niwa--view-buffer data)))))
+    (let ((view (buffer-local-value 'niwa--view-buffer data)))
+      (if (overlay-get note 'niwa-note-session-id)
+          (niwa-note-conversation-display note view)
+        (pop-to-buffer view)))))
 
 ;;;###autoload
 (defun niwa-note-apply-change (&optional note review)

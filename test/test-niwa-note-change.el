@@ -11,6 +11,7 @@
 (require 'niwa-notes-list)
 (require 'niwa-buddy)
 (require 'niwa-note-conversation)
+(require 'niwa-note-draft)
 (require 'niwa-note-write)
 (require 'niwa-tool-patch)
 (require 'niwa-note-merge)
@@ -34,11 +35,16 @@
 (defvar niwa-note-change-test--workspace-type 'file
   "Workspace authority exercised by the note fixture.")
 
+(defvar niwa-note-change-test--bind-draft nil
+  "Whether to give the fixture a real persisted private draft.")
+
 (defmacro niwa-note-change-test--with-note (&rest body)
   "Run BODY with a sent note in a real source file and session."
   (declare (indent 0))
   `(niwa-view-test--with-buffers
-     (let* ((root (make-temp-file "niwa-note-change-" t))
+     (let* ((sandbox (make-temp-file "niwa-note-change-" t))
+            (root (file-name-concat sandbox "checkout"))
+            (user-emacs-directory (file-name-as-directory sandbox))
             (file (file-name-concat root "source.txt"))
             (niwa-sessions-directory (file-name-concat root "sessions"))
             (niwa--instruction-states (make-hash-table :test #'equal))
@@ -50,17 +56,27 @@
             (gptel--known-tools (copy-tree gptel--known-tools))
             (niwa-preset--registry (copy-tree niwa-preset--registry))
             (post-command-hook (copy-sequence post-command-hook))
-            (workspace (niwa-workspace-get-or-create
-                        niwa-note-change-test--workspace-type root root "changes"))
-            (session (niwa-session-create "changes" workspace root))
             (old-buffers (buffer-list))
-            source note result)
+            workspace session source note result)
        (unwind-protect
            (progn
-             (make-directory (file-name-concat root ".niwa"))
+             (make-directory (file-name-concat root ".niwa") t)
              (niwa-tools-register)
              (niwa--define-presets)
              (write-region "before\nold\nafter\n" nil file nil 'silent)
+             (setq workspace (niwa-workspace-get-or-create
+                              niwa-note-change-test--workspace-type root root "changes"))
+             (let ((binding
+                    (when niwa-note-change-test--bind-draft
+                      (niwa-note-draft--git root "init" "--quiet" "--template=")
+                      (let ((parent (niwa-note-draft--parent)))
+                        (make-directory parent)
+                        (set-file-modes parent #o700)
+                        (niwa-note-draft-create root parent nil
+                                                (lambda (inputs)
+                                                  (equal inputs '(("source.txt" t)))))))))
+               (setq session (niwa-session-create "changes" workspace root nil binding t))
+               (when binding (niwa-note-draft-save binding (niwa-session-session-id session))))
              (setq source (find-file-noselect file))
              (with-current-buffer source
                (setq-local niwa--workspace workspace)
@@ -68,12 +84,12 @@
                (forward-line 1)
                (setq note (niwa-note-create "Improve this"))
                (niwa-note-mark-sent (list note) (niwa-session-session-id session)))
-             (setf (niwa-session-preset-name session) 'niwa-implement
-                   (niwa-session-note-conversation session) t)
+             (setf (niwa-session-preset-name session) 'niwa-implement)
              (with-current-buffer data-buf
                (setq-local default-directory (file-name-as-directory root)
                            niwa--workspace workspace
                            niwa--session session))
+             (niwa-session-set-root-buffer session data-buf)
              (niwa-session-artifacts-save session data-buf nil t)
              (save-window-excursion ,@body))
          (dolist (buffer (cl-set-difference (buffer-list) old-buffers))
@@ -83,21 +99,232 @@
                (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))))
          (niwa-workspace-clear-registry)
          (remove-hook 'post-command-hook #'niwa-instruction-store-flush)
-         (delete-directory root t)))))
+         (delete-directory sandbox t)))))
 
 (defun niwa-note-change-test--propose (data patch)
-  "Invoke ApplyPatch in DATA with PATCH and return its immediate result."
+  "Prepare a legacy checkout PATCH in DATA using the real preparation path."
+  (with-current-buffer data
+    (let ((proposal (niwa-tool-patch-parse patch)))
+      (niwa-tool-patch-capture-baseline proposal)
+      (let ((changes (niwa-tool-patch-planned-changes proposal)))
+        (niwa-tool-patch-assert-baseline proposal)
+        (niwa-note-prepare-change proposal changes data)))))
+
+(defmacro niwa-note-change-test--with-draft (&rest body)
+  "Run BODY in a Note fixture with a durable private draft."
+  (declare (indent 0))
+  `(let ((niwa-note-change-test--bind-draft t))
+     (niwa-note-change-test--with-note ,@body)))
+
+(defun niwa-note-change-test--patch (data patch)
+  "Run PATCH through the real handler in DATA's execution directory."
   (let (result)
     (with-current-buffer data
-      (niwa-tool-patch-handler (lambda (value) (setq result value))
-                                (list :patch patch)))
+      (let ((default-directory (niwa-session-working-directory niwa--session)))
+        (niwa-tool-patch-handler (lambda (value) (setq result value)) (list :patch patch))))
     result))
+
+(defun niwa-note-change-test--frozen (data root names pairs &optional draft-id)
+  "Publish checkout-addressed PAIRS for explicit NAMES in DATA's ROOT."
+  (niwa-note-prepare-frozen-change
+   (list :root root :draft-id (or draft-id "private-checkpoint")
+         :operations (mapcar (lambda (name) (list :kind 'update :rel-path name)) names))
+   pairs data))
+
+(defun niwa-note-change-test--draft-pair (base draft bytes)
+  "Write accepted BYTES in private DRAFT and freeze its image over BASE."
+  (let ((coding-system-for-write 'no-conversion))
+    (write-region bytes nil draft nil 'silent))
+  (set-file-modes draft (plist-get base :mode))
+  (list :before base :after (plist-put (niwa-change-snapshot draft) :path (plist-get base :path))))
+
+(niwa-deftest niwa-note-prepare-frozen-change
+  (:quiet t)
+  ,test
+  (test)
+  :doc "successive publications aggregate from the frozen baseline, then only explicit reverts subtract"
+  (niwa-note-change-test--with-note
+    (let* ((other (file-name-concat root "other.txt"))
+           (draft (file-name-concat root "private.txt"))
+           (base (niwa-change-snapshot file))
+           first second third fourth)
+      (write-region "other old\n" nil other nil 'silent)
+      (setq first (niwa-note-change-test--frozen
+                   data-buf root '("source.txt" "other.txt")
+                   (list (niwa-note-change-test--draft-pair base draft "before\nmiddle\nafter\n")
+                         (niwa-note-change-test--draft-pair
+                          (niwa-change-snapshot other) draft "other new\n"))))
+      (niwa-note-apply-change note t)
+      (setq second (niwa-note-change-test--frozen
+                    data-buf root '("source.txt")
+                    (list (niwa-note-change-test--draft-pair base draft "before\nfinal\nafter\n"))))
+      (should-not (equal (plist-get first :id) (plist-get second :id)))
+      (should (member base (plist-get second :before)))
+      (should (equal "before\nmiddle\nafter\n"
+                     (plist-get (cl-find file (plist-get first :changes)
+                                         :key (lambda (item) (plist-get item :path)) :test #'equal) :bytes)))
+      (with-current-buffer view-buf
+        (goto-char (point-min))
+        (search-forward "ApplyPatch ·")
+        (let ((review (get-char-property (1- (point)) 'niwa-patch-proposal)))
+          (niwa-patch-review-submit)
+          (should (string-search "waiting change changed" (plist-get review :conflict)))
+          (niwa-patch-review-reject)))
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+      (should (equal "other old\n" (niwa-test--read-file other)))
+      (setq third (niwa-note-change-test--frozen data-buf root '("source.txt") nil))
+      (should (equal (list other)
+                     (mapcar (lambda (item) (plist-get item :path)) (plist-get third :changes))))
+      (setq fourth (niwa-note-change-test--frozen data-buf root '("source.txt") nil))
+      (should (eq third fourth))
+      (should-not (niwa-note-change-test--frozen data-buf root '("other.txt") nil))
+      (should-not (overlay-get note 'niwa-note-prepared-change))
+      (should (eq 'sent (niwa-notes-attention-state note)))
+      (niwa--clear-instruction-state workspace)
+      (niwa-instruction-store-observe workspace)
+      (should-not (overlay-get (niwa-note-resolve (overlay-get note 'niwa-uuid) workspace)
+                               'niwa-note-prepared-change))))
+  :doc "durable frozen review uses exact images, preparing turn and actual checked checkout receipts"
+  (niwa-note-change-test--with-note
+    (let* ((base (niwa-change-snapshot file))
+           (draft (file-name-concat root "private.txt"))
+           (pair (niwa-note-change-test--draft-pair base draft "before\nnew\nafter\n"))
+           (uuid (overlay-get note 'niwa-uuid)))
+      (setf (niwa-session-turn-count session) 2)
+      (with-current-buffer source
+        (goto-char (point-max))
+        (insert "checkout only\n")
+        (save-buffer))
+      (let ((record (niwa-note-change-test--frozen data-buf root '("source.txt") (list pair))))
+        (should (equal (list base) (plist-get record :before)))
+        (should (= 2 (plist-get record :turn))))
+      (niwa--clear-instruction-state workspace)
+      (niwa-instruction-store-observe workspace)
+      (setq note (niwa-note-resolve uuid workspace))
+      (with-current-buffer source
+        (goto-char (point-max))
+        (insert "unsaved\n"))
+      (should-error (niwa-note-apply-change note) :type 'user-error)
+      (should (equal "before\nold\nafter\ncheckout only\n" (niwa-test--read-file file)))
+      (with-current-buffer source (revert-buffer t t))
+      (setq note (niwa-note-resolve uuid workspace))
+      (setf (niwa-session-turn-count session) 3)
+      (niwa-note-apply-change note t)
+      (with-current-buffer view-buf
+        (goto-char (point-min))
+        (search-forward "ApplyPatch ·")
+        (niwa-patch-review-submit))
+      (should (equal "before\nnew\nafter\ncheckout only\n" (niwa-test--read-file file)))
+      (should (equal "before\nnew\nafter\n" (niwa-test--read-file draft)))
+      (let ((entry (cdr (assoc file (cdr (assq 2 (niwa-session-file-snapshots session)))))))
+        (should (equal "before\nold\nafter\ncheckout only\n"
+                       (niwa-session-artifacts-read-backup session (plist-get entry :pre-backup-name))))
+        (should (equal "before\nnew\nafter\ncheckout only\n"
+                       (niwa-session-artifacts-read-backup session (plist-get entry :backup-name)))))))
+  :doc "accepting a full frozen review records the final private bytes as proposed"
+  (niwa-note-change-test--with-note
+    (let* ((draft (file-name-concat root "private.txt"))
+           (base (niwa-change-snapshot file))
+           (names '("source.txt"))
+           (final "before\nnew\nmore\nafter\n"))
+      (niwa-note-change-test--frozen
+       data-buf root names (list (niwa-note-change-test--draft-pair base draft "before\nnew\nafter\n")))
+      (let* ((record (niwa-note-change-test--frozen
+                      data-buf root names (list (niwa-note-change-test--draft-pair base draft final))))
+             (logical (niwa-note-change--intent-name record)))
+        (should-error (niwa-note-send note) :type 'user-error)
+        (should (eq 'error (plist-get
+                            (niwa-note-change-test--patch
+                             data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+wrong\n*** End Patch")
+                            :status)))
+        (niwa-note-apply-change note t)
+        (with-current-buffer view-buf
+          (goto-char (point-min))
+          (search-forward "ApplyPatch ·")
+          (niwa-patch-review-submit))
+        (should (equal final (niwa-test--read-file file)))
+        (should (plist-get (car (read-from-string
+                                 (decode-coding-string
+                                  (niwa-session-artifacts-read-artifact session logical t) 'utf-8-unix)))
+                           :as-proposed)))))
+  :doc "unrelated waiting changes and unresolved Apply evidence cannot be replaced"
+  (niwa-note-change-test--with-note
+    (let* ((draft (file-name-concat root "private.txt"))
+           (pair (niwa-note-change-test--draft-pair
+                  (niwa-change-snapshot file) draft "before\nnew\nafter\n")))
+      (niwa-note-change-test--propose
+       data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+legacy\n*** End Patch")
+      (let ((waiting (overlay-get note 'niwa-note-prepared-change)))
+        (should-error (niwa-note-change-test--frozen data-buf root '("source.txt") (list pair)))
+        (should (eq waiting (overlay-get note 'niwa-note-prepared-change))))))
+  (niwa-note-change-test--with-note
+    (let* ((draft (file-name-concat root "private.txt"))
+           (pair (niwa-note-change-test--draft-pair
+                  (niwa-change-snapshot file) draft "before\nnew\nafter\n"))
+           (record (niwa-note-change-test--frozen data-buf root '("source.txt") (list pair))))
+      ;; An intent may be published before its marker reaches the note store.
+      (niwa-session-artifacts-publish-transcript-state
+       session data-buf (file-name-concat (niwa-session-save-path session)
+                                          (niwa-note-change--intent-name record))
+       "unmarked intent" nil 'no-conversion)
+      (should-error (niwa-note-change-test--frozen data-buf root '("source.txt") nil))
+      (should (eq record (overlay-get note 'niwa-note-prepared-change)))
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))))
+  :doc "failed publication keeps private bytes and does not leave a speculative waiting change"
+  (niwa-note-change-test--with-note
+    (let* ((draft (file-name-concat root "private.txt"))
+           (pair (niwa-note-change-test--draft-pair
+                  (niwa-change-snapshot file) draft "before\nnew\nafter\n"))
+           (niwa-instruction-store--inhibit workspace))
+      (should-error (niwa-note-change-test--frozen data-buf root '("source.txt") (list pair)))
+      (should-not (overlay-get note 'niwa-note-prepared-change))
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+      (should (equal "before\nnew\nafter\n" (niwa-test--read-file draft)))))
+  :doc "unsupported modes and changes outside explicitly edited paths do not publish"
+  (niwa-note-change-test--with-note
+    (let* ((draft (file-name-concat root "private.txt"))
+           (pair (niwa-note-change-test--draft-pair
+                  (niwa-change-snapshot file) draft "before\nnew\nafter\n")))
+      (should-error (niwa-note-change-test--frozen data-buf root '("other.txt") (list pair)))
+      (setf (plist-get (plist-get pair :after) :mode) #o700)
+      (should-error (niwa-note-change-test--frozen data-buf root '("source.txt") (list pair)))
+      (should-not (overlay-get note 'niwa-note-prepared-change)))))
+
+(niwa-deftest niwa-note-apply-change/restored-draft
+  (:quiet t :doc "native draft ApplyPatch publishes a checked review that still applies after resuming")
+  (niwa-note-change-test--with-draft
+      (let* ((uuid (overlay-get note 'niwa-uuid))
+             (id (niwa-session-session-id session))
+             (draft (niwa-note-draft-session-root session))
+             (draft-file (file-name-concat draft "source.txt"))
+             (result (niwa-note-change-test--patch
+                      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")))
+        (should-not (eq 'error (plist-get result :status)))
+        (should (string-prefix-p "Prepared a checkout change from the edited private draft" (plist-get result :result)))
+        (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+        (should (equal "before\nnew\nafter\n" (niwa-test--read-file draft-file)))
+        (niwa-session-persistence-lock-release (niwa-session-save-path session) session)
+        (kill-buffer data-buf)
+        (should-not (niwa-session-control-transfer-root-buffer-for-id id))
+        (niwa--clear-instruction-state workspace)
+        (niwa-instruction-store-observe workspace)
+        (setq note (niwa-note-resolve uuid workspace))
+        (niwa-note-apply-change note t)
+        (let* ((data (niwa-session-control-transfer-root-buffer-for-id id))
+               (restored (buffer-local-value 'niwa--session data)))
+          (should (equal draft (niwa-note-draft-session-root restored)))
+          (with-current-buffer (buffer-local-value 'niwa--view-buffer data)
+            (goto-char (point-min))
+            (search-forward "ApplyPatch ·")
+            (niwa-patch-review-submit))
+          (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
+          (should (assoc file (cdr (assq 0 (niwa-session-file-snapshots restored)))))))))
 
 (niwa-deftest niwa-note-prepare-change
   (:quiet t)
   ,test
   (test)
-  :doc "ApplyPatch returns a prepared change without writing or awaiting review"
+  :doc "legacy preparation returns a prepared change without writing or awaiting review"
   (niwa-note-change-test--with-note
     (setq result (niwa-note-change-test--propose
                   data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))
@@ -205,19 +432,30 @@
       (should (eq 'ready (niwa-notes-attention-state sibling))))))
 
 (niwa-deftest niwa-tool-patch-handler/note-resource-move
-  (:quiet t :doc "a move to a resource uses ordinary patch application rather than a waiting change")
-  (niwa-note-change-test--with-note
-    (let ((niwa-resource-attempts-cell (list nil))
-          (destination (file-name-concat root ".niwa/shared/moved.txt")))
-      (unwind-protect
-          (progn
-            (setf (niwa-session-permission-mode session) 'full-auto)
-            (setq result (niwa-note-change-test--propose
-                          data-buf "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/moved.txt\n*** End Patch"))
-            (should-not (overlay-get note 'niwa-note-prepared-change))
-            (should-not (file-exists-p file))
-            (should (equal "before\nold\nafter\n" (niwa-test--read-file destination))))
-        (niwa-resource-discard-attempts (car niwa-resource-attempts-cell))))))
+  (:quiet t :doc "Chat can move to a resource; Note refuses a draft-to-resource move before any write")
+  (dolist (bound '(nil t))
+    (let ((niwa-note-change-test--bind-draft bound))
+      (niwa-note-change-test--with-note
+        (let ((niwa-resource-attempts-cell (list nil))
+              (destination (file-name-concat root ".niwa/shared/moved.txt")))
+          (unwind-protect
+              (progn
+                (setf (niwa-session-note-conversation session) bound
+                      (niwa-session-permission-mode session) 'full-auto)
+                (setq result (niwa-note-change-test--patch
+                              data-buf "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/moved.txt\n*** End Patch"))
+                (should-not (overlay-get note 'niwa-note-prepared-change))
+                (if bound
+                    (progn
+                      (should (eq 'error (plist-get result :status)))
+                      (should (string-search "separate patches" (plist-get result :result)))
+                      (should-not (file-exists-p destination))
+                      (dolist (path (list file (file-name-concat (niwa-note-draft-session-root session) "source.txt")))
+                        (should (equal "before\nold\nafter\n" (niwa-test--read-file path)))))
+                  (should-not (eq 'error (plist-get result :status)))
+                  (should-not (file-exists-p file))
+                  (should (equal "before\nold\nafter\n" (niwa-test--read-file destination)))))
+            (niwa-resource-discard-attempts (car niwa-resource-attempts-cell))))))))
 
 (niwa-deftest niwa-note-conversation/batch-change-actions
   (:quiet t :doc "conversation apply and merge choose the batch note with waiting work")
@@ -454,7 +692,7 @@
 
 (niwa-deftest niwa-note-apply-change/store-sync
   (:quiet t :doc "a stale client cannot reapply another client's reverted change")
-  (dolist (resume '(t nil))
+  (dolist (niwa-note-change-test--bind-draft '(t nil))
     (niwa-note-change-test--with-note
       (let ((uuid (overlay-get note 'niwa-uuid))
             (store (niwa-instruction-store-path workspace))
@@ -472,7 +710,7 @@
           (niwa-instruction-store-observe workspace)
           (write-region applied nil store nil 'silent))
         (setq note (niwa-note-resolve uuid workspace))
-        (when resume
+        (when niwa-note-change-test--bind-draft
           (niwa-session-persistence-lock-release (niwa-session-save-path session) session)
           (kill-buffer data-buf))
         (should-error (niwa-note-apply-change note) :type 'user-error)
@@ -924,25 +1162,26 @@
   (:quiet t)
   ,test
   (test)
-  :doc "newer ApplyPatch replaces waiting work while both proposals stay readable in the conversation"
-  (niwa-note-change-test--with-note
+  :doc "successive draft ApplyPatch results stay readable while Apply uses the final draft"
+  (niwa-note-change-test--with-draft
     (setf (niwa-session-permission-mode session) 'full-auto)
     (with-current-buffer data-buf
       (insert "*** Improve this note\n")
-      (dolist (replacement '("first proposal" "second proposal"))
+      (dolist (edit '(("old" . "first proposal") ("first proposal" . "second proposal")))
         (let* ((tool (niwa-tool-ensure "ApplyPatch"))
                (provider (niwa-tool-gptel-tool tool))
-               (args (list :patch (format "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+%s\n*** End Patch" replacement)))
+               (args (list :patch (format "*** Begin Patch\n*** Update File: source.txt\n@@\n-%s\n+%s\n*** End Patch"
+                                          (car edit) (cdr edit))))
                (gptel-include-tool-results t)
                answer)
           (niwa-pipeline-run-tool tool (lambda (value) (setq answer value)) args)
-          (should (string-search "Prepared" answer))
+          (should (string-prefix-p "Prepared a checkout change from the edited private draft" answer))
           (goto-char (point-max))
           (gptel--display-tool-results
            (list (list provider args answer))
            (list :buffer data-buf :position (point-marker) :callback #'gptel--insert-response
                  :tools (list provider)
-                 :tool-use (list (list :id replacement :name "ApplyPatch" :args args :result answer)))))))
+                 :tool-use (list (list :id (cdr edit) :name "ApplyPatch" :args args :result answer)))))))
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
       (goto-char (point-min))
@@ -1134,7 +1373,7 @@
       (should (= 1 (niwa-session-turn-count session)))
       (should (equal transcript (with-current-buffer data-buf (buffer-string))))))
   :doc "literal CRLF bytes survive session reload and later disjoint edits"
-  (niwa-note-change-test--with-note
+  (niwa-note-change-test--with-draft
     (with-current-buffer source
       (set-buffer-file-coding-system 'utf-8-dos)
       (save-buffer))
@@ -1295,7 +1534,8 @@
 (niwa-deftest niwa-note-apply-change/edited-capture
   (:quiet t :doc "Rewind leaves user edits made between the turn capture and suggestion apply")
   (niwa-note-change-test--with-note
-    (setf (niwa-session-preset-name session) 'niwa-implement)
+    (setf (niwa-session-preset-name session) 'niwa-implement
+          (niwa-session-note-conversation session) nil)
     (with-current-buffer data-buf
       (insert "*** Improve source\n")
       (niwa-request-begin session)
@@ -1380,7 +1620,7 @@
 
 (niwa-deftest niwa-note-menu/own-session
   (:quiet t :doc "an applied note conversation retains menu revert after unloading and store reload")
-  (niwa-note-change-test--with-note
+  (niwa-note-change-test--with-draft
     (let ((uuid (overlay-get note 'niwa-uuid))
           (id (niwa-session-session-id session)))
       (niwa-note-change-test--propose
@@ -1408,42 +1648,57 @@
   (:quiet t)
   ,test
   (test)
-  :doc "a note turn that runs Bash rewinds with incomplete coverage, and a fork keeps the gap"
-  (niwa-note-change-test--with-note
-    (setf (niwa-session-permission-mode session) 'full-auto)
-    (let (impact-text)
-      (with-current-buffer data-buf
-        (insert "*** Improve this note\n")
-        (niwa-request-begin session)
-        (let (result)
-          (niwa-pipeline-run-tool-outcome
-           (niwa-tool-ensure "Bash") (lambda (value) (setq result value))
-           (list :command "sed -i s/old/shell/ source.txt" :description "Edit source"))
-          (with-timeout (60 (ert-fail "Bash did not settle"))
-            (while (null result) (accept-process-output nil 0.02))))
-        (should (equal "before\nshell\nafter\n" (niwa-test--read-file file)))
-        (insert (propertize "Edited.\n" 'gptel 'response))
-        (setf (niwa-session-turn-count session) 1)
-        (niwa-session-artifacts-save session data-buf t)
-        (niwa-request-end)
-        (let ((target (copy-sequence
-                       (cdar (last (niwa-session-rewind--prompt-candidates session))))))
-          (cl-letf (((symbol-function 'display-buffer) #'ignore)
-                    ((symbol-function 'yes-or-no-p)
-                     (lambda (&rest _)
-                       (setq impact-text (with-current-buffer "*niwa-rewind-impact*"
-                                           (buffer-string)))
-                       nil)))
-            (niwa-session-rewind-rewind data-buf target))))
-      (should (string-match-p "Checkpoint coverage: incomplete" impact-text))
-      (should (string-match-p "Bash" impact-text))
-      (should (equal "before\nshell\nafter\n" (niwa-test--read-file file)))
-      (let* ((saved (niwa-session-codec-read
-                     (niwa-session-artifacts-sidecar-path (niwa-session-save-path session))))
-             (restored (plist-get (niwa-session-codec-deserialize saved workspace) :session))
-             (child (niwa-session-fork-clone-session
-                     restored 'fork :current-segment 1 :forked-from-turn 1)))
-        (should (assoc "Bash" (cdr (assq 1 (niwa-session-untracked-effects child)))))))))
+  :doc "Bash coverage survives reload; Note Rewind leaves checkout alone and Chat forks keep the gap"
+  (dolist (niwa-note-change-test--bind-draft '(t nil))
+    (niwa-note-change-test--with-note
+      (let* ((bound niwa-note-change-test--bind-draft)
+             (edited-file (if bound
+                              (file-name-concat (niwa-note-draft-session-root session) "source.txt")
+                            file))
+             (checkout-text (if bound "before\nold\nafter\n" "before\nshell\nafter\n"))
+             target coverage)
+        (setf (niwa-session-permission-mode session) 'full-auto
+              (niwa-session-note-conversation session) bound)
+        (with-current-buffer data-buf
+          (insert "*** Improve this note\n")
+          (niwa-request-begin session)
+          (let (result)
+            (niwa-pipeline-run-tool-outcome
+             (niwa-tool-ensure "Bash") (lambda (value) (setq result value))
+             (list :command "sed -i s/old/shell/ source.txt" :description "Edit source"))
+            (with-timeout (60 (ert-fail "Bash did not settle"))
+              (while (null result) (accept-process-output nil 0.02))))
+          (should (equal "before\nshell\nafter\n" (niwa-test--read-file edited-file)))
+          (should (equal checkout-text (niwa-test--read-file file)))
+          (insert (propertize "Edited.\n" 'gptel 'response))
+          (setf (niwa-session-turn-count session) 1)
+          (niwa-session-artifacts-save session data-buf t)
+          (niwa-request-end)
+          (setq target (copy-sequence (cdar (last (niwa-session-rewind--prompt-candidates session)))))
+          (niwa-session-rewind-rewind data-buf target 'before 'conversation
+                                      (lambda (impact) (setq coverage (plist-get impact :checkpoint-gaps)) nil)))
+        (let ((gap (cl-find "Bash" coverage :key (lambda (item) (plist-get item :path)) :test #'equal)))
+          (should (string-match-p "outside exact path snapshots" (plist-get gap :reason))))
+        (should (equal "before\nshell\nafter\n" (niwa-test--read-file edited-file)))
+        (should (equal checkout-text (niwa-test--read-file file)))
+        (let* ((saved (niwa-session-codec-read
+                       (niwa-session-artifacts-sidecar-path (niwa-session-save-path session))))
+               (restored (plist-get (niwa-session-codec-deserialize saved workspace) :session)))
+          (should (assoc "Bash" (cdr (assq 1 (niwa-session-untracked-effects restored)))))
+          (if bound
+              (progn
+                (let ((child (niwa-session-fork-clone-session
+                              restored 'fork :current-segment 1 :forked-from-turn 1)))
+                  (should-not (niwa-session-draft child))
+                  (should-not (niwa-session-untracked-effects child))
+                  (should-not (niwa-session-file-snapshots child))
+                  (should (file-equal-p root (niwa-session-working-directory child))))
+                (niwa-session-rewind-rewind data-buf target 'before 'conversation (lambda (_impact) t))
+                (should (equal "before\nshell\nafter\n" (niwa-test--read-file edited-file)))
+                (should (equal checkout-text (niwa-test--read-file file))))
+            (let ((child (niwa-session-fork-clone-session
+                          restored 'fork :current-segment 1 :forked-from-turn 1)))
+              (should (assoc "Bash" (cdr (assq 1 (niwa-session-untracked-effects child))))))))))))
 
 (niwa-deftest niwa-note-change/flush-points (:quiet t)
   ,test

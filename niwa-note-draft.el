@@ -1,0 +1,422 @@
+;;; niwa-note-draft.el --- Private local snapshots for Note drafts -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Free Software Foundation, Inc.
+
+;;; Commentary:
+
+;; A saved-worktree copy and checkpoint for one Note session.  Its binding
+;; lives beside the draft, outside both Git repositories and the transcript.
+;; This is not a sandbox for commands that can name arbitrary paths.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'crm)
+(require 'seq)
+(require 'subr-x)
+(require 'niwa-change)
+(require 'niwa-structs)
+(require 'niwa-utilities)
+
+(defvar niwa-sessions-directory)
+
+(defun niwa-note-draft--parent ()
+  "Return the private local draft storage path."
+  (file-name-as-directory (expand-file-name "niwa-note-drafts" user-emacs-directory)))
+
+(defun niwa-note-draft-directory-name-p (directory)
+  "Return non-nil if DIRECTORY has the reserved local draft syntax.
+Recognize drafts from other Emacs configurations without trusting their paths."
+  (and (stringp directory) (not (file-remote-p directory))
+       (file-name-absolute-p directory)
+       (string-match-p "/niwa-note-drafts/note-draft-[[:alnum:]]+/?\\'"
+                       (expand-file-name directory))))
+
+(defun niwa-note-draft--binding-file (draft)
+  "Return the binding path for DRAFT in the private storage directory."
+  (let ((parent (niwa-note-draft--parent)))
+    (unless (and (niwa-note-draft-directory-name-p draft)
+                 (equal parent (file-name-directory (directory-file-name draft)))
+                 (equal parent (file-truename parent))
+                 (zerop (logand #o077 (or (file-modes parent) #o777))))
+      (user-error "Note draft is not in this Emacs's private draft storage"))
+    (concat (directory-file-name draft) ".eld")))
+
+(defun niwa-note-draft-select-ignored (choices)
+  "Return explicitly selected ignored inputs from CHOICES."
+  (when choices
+    (when noninteractive
+      (user-error "Start the private draft interactively to select ignored inputs"))
+    (if (seq-some (lambda (name) (string-match-p crm-separator name)) choices)
+        (let (name selected)
+          (while (and choices
+                      (not (string-empty-p
+                            (setq name (completing-read "Ignored build input to copy (empty finishes): "
+                                                        choices nil t)))))
+            (push name selected)
+            (setq choices (remove name choices)))
+          (nreverse selected))
+      (completing-read-multiple "Ignored build inputs to copy (empty means none): " choices nil t))))
+
+(defun niwa-note-draft-confirm (inventory &optional omitted)
+  "Show INVENTORY and OMITTED ignored paths; ask before copying saved files."
+  (when noninteractive
+    (user-error "Start the private draft interactively to review its inventory"))
+  (save-window-excursion
+    (with-temp-buffer-window "*Niwa private draft inventory*" nil nil
+      (princ "Only saved bytes are copied. .git, .niwa, .worktrees, .scratch and editor locks are excluded.\n")
+      (princ "The configured session store is excluded even when it is outside .niwa.\n")
+      (princ "Ignored inputs are copied but not checkpointed. Check for secrets before approving.\n\n")
+      (pcase-dolist (`(,path ,checkpoint) inventory)
+        (princ (format "%s %S\n" (if checkpoint "checkpoint" "input only") path)))
+      (when omitted
+        (princ "\nIgnored entries not copied (include needed inputs; missing dependencies are not tested):\n")
+        (dolist (name omitted) (princ (format "  %S\n" name)))))
+    (yes-or-no-p "Copy this inventory into a private draft? ")))
+
+(defun niwa-note-draft-start (origin)
+  "Create a reviewed private draft for local checkout ORIGIN."
+  (when (file-remote-p origin)
+    (user-error "Private drafts are not supported over TRAMP; no request was sent"))
+  (let* ((origin (niwa-note-draft--root origin))
+         (parent (niwa-note-draft--parent))
+         (stores (niwa-note-draft--session-store-paths origin))
+         (ignored (niwa-note-draft--names origin "ls-files" "--others" "--ignored"
+                                         "--exclude-standard" "--directory"
+                                         "--no-empty-directory" "-z"))
+         (excluded (lambda (path) (niwa-note-draft--excluded-input-p path stores)))
+         (choices (seq-remove excluded ignored))
+         (selected (niwa-note-draft-select-ignored choices))
+         (extras (cl-loop for entry in selected
+                          unless (member entry choices)
+                          do (user-error "Ignored draft input was not offered: %s" entry)
+                          append (if (string-suffix-p "/" entry)
+                                     (seq-remove excluded
+                                                 (niwa-note-draft--names
+                                                  origin "ls-files" "--others" "--ignored"
+                                                  "--exclude-standard" "-z" "--" entry))
+                                   (list entry)))))
+    (unless (and (not (file-remote-p parent)) (equal parent (file-truename parent))
+                 (not (file-in-directory-p parent origin)))
+      (user-error "Niwa's private Note draft storage must be local and outside the checkout"))
+    (unless (file-directory-p parent)
+      (make-directory parent t)
+      (set-file-modes parent #o700))
+    (unless (zerop (logand #o077 (file-modes parent)))
+      (user-error "Note draft storage must not be accessible to other users"))
+    (niwa-note-draft-create
+     origin parent extras
+     (lambda (inventory)
+       (niwa-note-draft-confirm inventory (seq-remove (lambda (name) (member name selected)) ignored))))))
+
+(defun niwa-note-draft-save (binding session-id)
+  "Persist BINDING for exactly SESSION-ID, without copying draft contents."
+  (niwa--write-file-atomically
+   (niwa-note-draft--binding-file (plist-get binding :draft))
+   (let ((print-length nil) (print-level nil)) (prin1-to-string (cons session-id binding)))
+   'utf-8-unix #o600))
+
+(defun niwa-note-draft-restore (directory origin session-id)
+  "Load and validate DIRECTORY's binding for ORIGIN and SESSION-ID."
+  (let* ((file (niwa-note-draft--binding-file directory))
+         (record (when (and (file-regular-p file) (not (file-symlink-p file)))
+                   (with-temp-buffer
+                     (insert-file-contents file)
+                     (let ((read-circle nil)) (read (current-buffer)))))))
+    (unless (and record (equal session-id (car record))
+                 (equal directory (niwa-note-draft-directory (cdr record) origin)))
+      (user-error "Note draft binding is missing or invalid; checkout execution is disabled"))
+    (cdr record)))
+
+(defun niwa-note-draft-discard-unlaunched (binding)
+  "Remove BINDING and its draft after a launch that did not publish."
+  (let* ((draft (niwa-note-draft-directory binding (plist-get binding :origin)))
+         (file (niwa-note-draft--binding-file draft)))
+    (when (file-exists-p file) (delete-file file))
+    (delete-directory draft t)))
+
+(defun niwa-note-draft-session-root (session)
+  "Return SESSION's validated draft directory; return nil for ordinary Chat."
+  (when session
+    (if-let* ((binding (niwa-session-draft session)))
+        (niwa-note-draft-directory binding
+                                   (niwa-workspace-root (niwa-session-workspace session)) t)
+      (when (niwa-session-note-conversation session)
+        (user-error "This Note has no draft binding; send a new Note to work in a draft")))))
+
+(defun niwa-note-draft-assert-path (root path)
+  "Refuse canonical PATH outside ROOT or naming internal metadata."
+  (let ((path (file-name-as-directory path)))
+    (unless (and (string-prefix-p root path)
+                 (not (niwa-note-draft--reserved-p (substring path (length root)))))
+      (user-error "Use a path inside the private Note draft, not %s" path))))
+
+(defun niwa-note-draft-assert-proposable (binding root name)
+  "Check that NAME in ROOT is an existing BINDING checkpoint input."
+  (unless (assoc name (plist-get binding :modes))
+    (user-error "Note Apply needs an existing checkpointed file: %s" name))
+  (niwa-note-draft--file root name))
+
+(defun niwa-note-draft--git (root &rest args)
+  "Run local Git plumbing for ROOT with ARGS and return its literal stdout."
+  (let ((default-directory root)
+        (coding-system-for-read 'no-conversion)
+        (process-environment
+         (append '("GIT_CONFIG_NOSYSTEM=1" "GIT_CONFIG_GLOBAL=/dev/null"
+                   "GIT_ATTR_NOSYSTEM=1")
+                 (seq-remove (lambda (entry) (string-prefix-p "GIT_" entry))
+                             process-environment))))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (unless (eq 0 (apply #'call-process "git" nil '(t nil) nil
+                           "--no-optional-locks" "--literal-pathspecs" args))
+        (user-error "Draft Git operation failed (%s)" (car args)))
+      (buffer-string))))
+
+(defun niwa-note-draft--root (path)
+  "Return canonical local directory PATH or refuse it."
+  (unless (and (stringp path) (file-name-absolute-p path)
+               (not (file-remote-p path)) (file-directory-p path))
+    (user-error "Note draft requires an existing local directory"))
+  (file-name-as-directory (file-truename path)))
+
+(defun niwa-note-draft--reserved-p (path)
+  "Return whether PATH names metadata or private working material."
+  (seq-some (lambda (part) (member (downcase part) '(".git" ".niwa" ".worktrees" ".scratch")))
+            (split-string path "/")))
+
+(defun niwa-note-draft--session-store-paths (origin)
+  "Return lexical and physical session store prefixes within ORIGIN."
+  (when (bound-and-true-p niwa-sessions-directory)
+    (let ((configured (file-name-as-directory (expand-file-name niwa-sessions-directory origin))))
+      (unless (file-remote-p configured)
+        (let ((paths (delete-dups (list configured (file-name-as-directory (file-truename configured))))))
+          (when (seq-some (lambda (path) (string-prefix-p path origin)) paths)
+            (user-error "The checkout is at or inside the configured session store; choose a separate store"))
+          (cl-loop for path in paths when (string-prefix-p origin path)
+                   collect (substring path (length origin))))))))
+
+(defun niwa-note-draft--excluded-input-p (name stores)
+  "Return non-nil if NAME is reserved metadata or in one of the STORES."
+  (or (niwa-note-draft--reserved-p name)
+      (seq-some (lambda (store) (string-prefix-p store (file-name-as-directory name))) stores)))
+
+(defun niwa-note-draft--path (root name)
+  "Return a lexical path for safe inventory NAME below ROOT."
+  (unless (and (stringp name) (not (file-name-absolute-p name))
+               (not (niwa-note-draft--reserved-p name))
+               (not (seq-some (lambda (part) (member part '("" "." "..")))
+                              (split-string name "/"))))
+    (user-error "Unsupported file in Note draft inventory"))
+  (file-name-concat root name))
+
+(defun niwa-note-draft--file (root name)
+  "Resolve an ordinary relative NAME below ROOT without following symlinks."
+  (let ((path (niwa-note-draft--path root name)))
+    (unless (and (equal path (file-truename path)) (file-regular-p path))
+      (user-error "Note draft requires saved regular files without symlinks"))
+    path))
+
+(defun niwa-note-draft--stat (path)
+  "Return PATH identity and change metadata, excluding access time."
+  (let ((attrs (file-attributes path)))
+    (unless attrs (user-error "Note draft input disappeared"))
+    (list (file-attribute-file-identifier attrs)
+          (file-attribute-type attrs) (file-attribute-size attrs)
+          (file-attribute-modification-time attrs)
+          (file-attribute-status-change-time attrs) (file-modes path 'nofollow))))
+
+(defun niwa-note-draft--names (root &rest args)
+  "Return nul-delimited Git inventory from ROOT for ARGS."
+  (split-string (decode-coding-string (apply #'niwa-note-draft--git root args)
+                                      (or file-name-coding-system 'utf-8-unix))
+                "\0" t))
+
+(defun niwa-note-draft--inventory (origin extra)
+  "Discover ORIGIN's saved files and classify reviewed ignored paths EXTRA."
+  (let* ((tracked (niwa-note-draft--names origin "ls-files" "--cached" "-z"))
+         (untracked (seq-remove
+                     (lambda (name)
+                       (and (string-prefix-p ".#" (file-name-nondirectory name))
+                            (file-symlink-p (file-name-concat origin name))))
+                     (niwa-note-draft--names origin "ls-files" "--others" "--exclude-standard" "-z")))
+         (stores (niwa-note-draft--session-store-paths origin))
+         (names (seq-remove (lambda (name) (niwa-note-draft--excluded-input-p name stores))
+                            (delete-dups (append tracked untracked))))
+         (extra (delete-dups (copy-sequence extra)))
+         (inputs (make-hash-table :test #'equal))
+         (ignored (when extra (make-hash-table :test #'equal))))
+    (when extra
+      (dolist (group (seq-partition extra 32))
+        (dolist (name (apply #'niwa-note-draft--names origin "ls-files" "--others" "--ignored"
+                             "--exclude-standard" "-z" "--" group))
+          (puthash name t ignored))))
+    (dolist (name extra)
+      (when (niwa-note-draft--excluded-input-p name stores)
+        (user-error "A reserved input cannot be copied to the private draft: %s" name))
+      (unless (gethash name ignored)
+        (user-error "Extra Note draft inputs must be explicitly ignored files")))
+    (dolist (name (append names extra)) (puthash name t inputs))
+    (mapcar (lambda (name)
+              (let* ((path (niwa-note-draft--path origin name))
+                     (stat (niwa-note-draft--stat path))
+                     (link (cadr stat)))
+                (if (stringp link)
+                    (let ((peer (concat (file-name-directory name) link))
+                          (parent (file-name-directory path)))
+                      (unless (and (not (file-name-absolute-p link))
+                                   (equal parent (file-truename parent))
+                                   (gethash peer inputs)
+                                   (niwa-note-draft--file origin peer))
+                        (user-error "Draft link must point directly to another copied file: %s" name)))
+                  (niwa-note-draft--file origin name))
+                (list name (not (and ignored (gethash name ignored))) stat)))
+            (append names extra))))
+
+(defun niwa-note-draft--copy (source destination stat)
+  "Copy approved SOURCE identity STAT to new DESTINATION, not a link."
+  (condition-case nil
+      (progn
+        (make-directory (file-name-directory destination) t)
+        (niwa-pin-with-file source
+          (let ((pinned (niwa-pin-open-path source)))
+            (unless (and (file-equal-p source pinned) (equal stat (niwa-note-draft--stat source)))
+              (user-error "Note draft input changed before copy"))
+            (copy-file pinned destination nil t)))
+        (set-file-modes destination (logand (nth 5 stat) #o777)))
+    ((file-error niwa-pin-refused) (user-error "Could not copy an approved Note draft input"))))
+
+(defun niwa-note-draft--checkpoint-files (draft inventory)
+  "Index the copied regular files in DRAFT from approved INVENTORY.
+Hash literal bytes: attributes and clean filters must not rewrite a baseline."
+  (dolist (group (seq-partition (seq-filter (lambda (entry) (and (cadr entry) (not (cadr (nth 2 entry)))))
+                                            inventory) 16))
+    (let ((hashes (split-string (apply #'niwa-note-draft--git draft "hash-object" "-w" "--no-filters"
+                                       "--" (mapcar #'car group)) "\n" t)))
+      (unless (= (length hashes) (length group)) (error "Draft baseline object count mismatch"))
+      (apply #'niwa-note-draft--git draft "update-index" "--add"
+             (cl-mapcan (lambda (entry hash)
+                          (list "--cacheinfo"
+                                (format "%s,%s,%s" (if (zerop (logand #o111 (nth 5 (nth 2 entry))))
+                                                       "100644" "100755")
+                                        hash (car entry))))
+                        group hashes)))))
+
+(defun niwa-note-draft-create (origin parent extra approve)
+  "Create a private local Git draft of ORIGIN below PARENT.
+Discover saved tracked and nonignored untracked files.  EXTRA is an explicit
+list of ignored build inputs; copy but never checkpoint them.  A relative
+link directly naming another approved regular file is recreated in the
+draft, not followed into the checkout or offered for Apply.  Call
+APPROVE with the complete `(NAME CHECKPOINT)' inventory before reading any
+candidate bytes.  A nil result refuses the copy.  Git's local ignores apply;
+user Git configuration is not loaded.  This approval is not secret detection.
+PARENT is caller-owned storage outside ORIGIN.  Return a serializable binding;
+the caller owns its persistence and the draft's lifetime."
+  (let* ((origin (niwa-note-draft--root origin))
+         (parent (niwa-note-draft--root parent)))
+    (unless (and (not (or (equal origin parent) (file-in-directory-p parent origin)))
+                 (equal origin (niwa-note-draft--root
+                                (string-trim-right
+                                 (decode-coding-string
+                                  (niwa-note-draft--git origin "rev-parse" "--show-toplevel")
+                                  (or file-name-coding-system 'utf-8-unix)) "\n"))))
+      (user-error "Note draft needs the checkout root and separate storage"))
+    (let* ((stores (niwa-note-draft--session-store-paths origin))
+           (inventory (niwa-note-draft--inventory origin extra))
+           (origin-id (car (niwa-note-draft--stat origin)))
+           draft complete)
+      (unless (funcall approve (mapcar (lambda (entry) (list (copy-sequence (car entry)) (cadr entry)))
+                                       inventory))
+        (user-error "Note draft inventory was not approved"))
+      (unless (equal stores (niwa-note-draft--session-store-paths origin))
+        (user-error "The configured session store changed during draft review"))
+      (unwind-protect
+          (progn
+            (setq draft (file-name-as-directory
+                         (make-temp-file (file-name-concat parent "note-draft-") t)))
+            (niwa-note-draft--git draft "init" "--quiet" "--template=")
+            (dolist (entry inventory)
+              (pcase-let* ((`(,name ,checkpoint ,stat) entry)
+                           (destination (file-name-concat draft name)))
+                (if (stringp (cadr stat))
+                    (progn
+                      (make-directory (file-name-directory destination) t)
+                      (make-symbolic-link (cadr stat) destination)
+                      (when checkpoint (niwa-note-draft--git draft "update-index" "--add" "--" name)))
+                  (niwa-note-draft--copy (niwa-note-draft--file origin name) destination stat))))
+            (niwa-note-draft--checkpoint-files draft inventory)
+            (unless (and (equal origin-id (car (niwa-note-draft--stat origin)))
+                         (equal inventory (niwa-note-draft--inventory origin extra)))
+              (user-error "Saved workspace changed during Note draft creation"))
+            (let* ((tree (string-trim (niwa-note-draft--git draft "write-tree")))
+                   (commit (string-trim (niwa-note-draft--git
+                                         draft "-c" "user.name=Niwa" "-c" "user.email=niwa@localhost"
+                                         "commit-tree" tree "-m" "Saved draft inputs"))))
+              (niwa-note-draft--git draft "update-ref" "HEAD" commit)
+              (setq complete t)
+              (list :version 1 :origin origin :origin-id origin-id :draft draft
+                    :draft-id (car (niwa-note-draft--stat draft)) :baseline commit
+                    :git-id (car (niwa-note-draft--stat (file-name-concat draft ".git/")))
+                    :modes (cl-loop for (name checkpoint stat) in inventory
+                                    when (and checkpoint (not (cadr stat)))
+                                    collect (cons name (logand (nth 5 stat) #o777))))))
+        (when (and draft (not complete)) (delete-directory draft t))))))
+
+(defun niwa-note-draft-directory (binding origin &optional identity-only)
+  "Validate BINDING for ORIGIN and return its draft, without fallback.
+IDENTITY-ONLY skips verifying the baseline's Git object on routine dispatch."
+  (unless binding (user-error "Note draft binding is missing"))
+  (let* ((origin (niwa-note-draft--root origin))
+         (draft (niwa-note-draft--root (plist-get binding :draft)))
+         (git (file-name-concat draft ".git/"))
+         (baseline (plist-get binding :baseline)))
+    (unless (and (eql 1 (plist-get binding :version))
+                 (equal origin (plist-get binding :origin))
+                 (equal draft (plist-get binding :draft))
+                 (not (equal draft origin)) (not (file-in-directory-p draft origin))
+                 (equal (car (niwa-note-draft--stat origin)) (plist-get binding :origin-id))
+                 (equal (car (niwa-note-draft--stat draft)) (plist-get binding :draft-id))
+                 (file-directory-p git) (equal (file-truename git) git)
+                 (equal (car (niwa-note-draft--stat git)) (plist-get binding :git-id))
+                 (not (seq-some (lambda (name)
+                                  (let ((path (file-name-concat git name)))
+                                    (or (file-exists-p path) (file-symlink-p path))))
+                                '("commondir" "objects/info/alternates")))
+                 (stringp baseline) (string-match-p "\\`[[:xdigit:]]\\{40,64\\}\\'" baseline)
+                 (or identity-only
+                     (equal "commit\n" (niwa-note-draft--git draft "cat-file" "-t" baseline))))
+      (user-error "Note draft binding is no longer valid"))
+    draft))
+
+(defun niwa-note-draft-freeze (binding origin names)
+  "Freeze saved ORIGIN and BINDING's draft bytes for explicitly proposed NAMES.
+Return origin-path `(:before SNAPSHOT :after SNAPSHOT)' pairs.  Only changes
+to checkpointed existing files are supported; no ignored inputs or build
+outputs are inferred from Git status.  This says nothing about test coverage."
+  (let* ((draft (niwa-note-draft-directory binding origin))
+         (origin (plist-get binding :origin))
+         (baseline (plist-get binding :baseline))
+         (paths (mapcar (lambda (name) (niwa-note-draft--file draft name)) names))
+         (stats (mapcar #'niwa-note-draft--stat paths))
+         changes)
+    (cl-mapc
+     (lambda (name path)
+       (let* ((mode (cdr (assoc name (plist-get binding :modes))))
+              (origin-path (file-name-concat origin name)))
+         (unless mode (user-error "Note draft proposal needs a checkpointed file"))
+         (let* ((before (list :path origin-path :exists t :mode mode
+                              :bytes (niwa-note-draft--git
+                                      draft "cat-file" "blob" (concat baseline ":" name))))
+                (after (niwa-change-snapshot path)))
+           (unless (plist-get after :exists) (user-error "Note draft proposal file disappeared"))
+           (setq after (plist-put after :path origin-path))
+           (unless (niwa-change-same-p before after)
+             (push (list :before before :after after) changes)))))
+     names paths)
+    (unless (equal stats (mapcar #'niwa-note-draft--stat paths))
+      (user-error "Note draft proposal changed while freezing"))
+    (nreverse changes)))
+
+(provide 'niwa-note-draft)
+;;; niwa-note-draft.el ends here

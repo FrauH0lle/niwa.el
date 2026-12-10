@@ -709,11 +709,12 @@ each note after updating its state and before rendering it."
 
 (defun niwa-note-hold-change (notes record &optional on-changed)
   "Hold prepared change RECORD on live NOTES as ready, then touch the store once.
-The caller validates RECORD and computes its :note-extents.
-If supplied, call ON-CHANGED with each newly ready note before rendering it."
+Nil RECORD clears the waiting change and its attention state.
+The caller validates non-nil RECORD and computes its :note-extents.
+If supplied, call ON-CHANGED with each changed note before rendering it."
   (dolist (note notes)
     (overlay-put note 'niwa-note-prepared-change record)
-    (overlay-put note 'niwa-note-attention-state 'ready)
+    (overlay-put note 'niwa-note-attention-state (and record 'ready))
     (when on-changed (funcall on-changed note))
     (niwa-notes--render note)
     ;; An unlinked suggestion has no conversation; without an id the hint

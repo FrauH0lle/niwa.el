@@ -66,15 +66,24 @@ for prepared changes, revert (`r`) only for applied changes. The conversation
 hint above the prompt shows `C-c C-z close`, plus
 `C-c C-a apply · C-c C-g merge` while a change waits.
 
-**Source ApplyPatch proposals wait as prepared changes.** Preparation returns
-without writing source or holding the model turn open. The waiting record
-retains the proposal and base file bytes and is shared by batch siblings. Apply
+**Run the Note in a private draft; Apply to the checkout separately.** First
+send creates a private local Git copy from the reviewed saved files, with
+explicitly selected ignored inputs available for builds but not checkpointed.
+File tools, retained children and stock `M-x compile` in the Note use the same
+draft after reopen; an invalid binding stops execution rather than redirecting
+it to the checkout. The checkout remains the identity of the Note and the
+destination for reviewed changes. The draft is not a shell or live Lisp sandbox.
+
+A supported ApplyPatch update edits the private file and publishes a waiting
+record from its checkpoint and edited bytes, without changing the checkout or
+holding the turn open. Publication failure leaves the draft edit intact.
+Batch siblings can share the waiting record. Apply
 preserves disjoint later edits and refuses conflicting or unsaved edits. The
 user can request a revision in the ordinary composer or resolve in a separate
 three-way smerge buffer; generated conflict markers never enter the source file. Confirmation
-rechecks current source before writing. Resource-address patches retain their
-ordinary ApplyPatch behavior; preparation is not a general sandbox for Bash,
-Eval or other tools.
+rechecks current source before writing. Structural changes and inputs not
+checkpointed for review are not checkout proposals. Changes deliberately
+accepted during review can differ from what the draft build tested.
 
 The Note records the selected paths and a digest of their exact before and
 accepted images before writing any file. File writes and the final applied

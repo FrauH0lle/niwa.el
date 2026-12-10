@@ -51,7 +51,9 @@
 (defmacro niwa-note-conversation-test--with-source (&rest body)
   "Run BODY in a real source file with canned transport and attended frames."
   (declare (indent 0))
-  `(let* ((root (make-temp-file "niwa-note-send-" t))
+  `(let* ((fixture (make-temp-file "niwa-note-send-" t))
+          (root (file-name-concat fixture "checkout"))
+          (user-emacs-directory (file-name-as-directory (file-name-concat fixture "emacs")))
           (file (file-name-concat root "source.el"))
           (niwa-sessions-directory (file-name-concat root "sessions"))
           (niwa--instruction-states (make-hash-table :test #'equal))
@@ -80,15 +82,18 @@
           source workspace sent sent-payloads)
      (unwind-protect
          (save-window-excursion
-           (make-directory (file-name-concat root ".niwa"))
+           (make-directory (file-name-concat root ".niwa") t)
            (write-region "outside-before\nselected code\noutside-after\n" nil file nil 'silent)
            (write-region "Project-only instruction" nil
                          (file-name-concat root "AGENTS.md") nil 'silent)
+           (let ((default-directory (file-name-as-directory root)))
+             (should (zerop (call-process "git" nil nil nil "init" "-q" "--template="))))
            (setq workspace (niwa-workspace-get-or-create 'file root root "notes")
                  source (find-file-noselect file))
            (niwa-install)
            ;; A compositor may deny focus; these cases test rendering, not suspension.
-           (cl-letf (((symbol-function 'frame-focus-state) (lambda (&optional _) t))
+           (cl-letf (((symbol-function 'niwa-note-draft-confirm) (lambda (_inventory &optional _omitted) t))
+                     ((symbol-function 'frame-focus-state) (lambda (&optional _) t))
                      ((symbol-function 'gptel-curl-get-response)
                       (lambda (fsm)
                         (let ((config (gptel-curl--get-config (gptel-fsm-info fsm) "test")))
@@ -114,7 +119,7 @@
        (remove-hook 'post-command-hook #'niwa-instruction-store-flush)
        (niwa-uninstall)
        (when transport-enabled (niwa-transport-install))
-       (delete-directory root t)
+       (delete-directory fixture t)
        ;; No command loop runs to consume our frame-focus events.
        (setq unread-command-events
              (cl-remove-if (lambda (event)
@@ -1408,6 +1413,7 @@
            (require 'niwa-persistence)
            (setq gptel-backend (gptel-make-openai "Notes" :key "test" :models '(test-model))
                  gptel-model 'test-model
+                 user-emacs-directory ,user-emacs-directory
                  niwa-sessions-directory ,niwa-sessions-directory)
            (niwa-install)
            (let* ((workspace (niwa-workspace-get-or-create 'file ,root ,root "notes"))
@@ -1438,6 +1444,43 @@
                                       nil (current-buffer) nil "-Q" "--batch" "-l" script)))
             (ert-info ((buffer-string)) (should (equal 0 status)))))
         (should (string-search "NOTE-RESTART-PASSED" (buffer-string)))))))
+
+(ert-deftest niwa-note-draft-compilation-stays-private ()
+  (niwa-note-conversation-test--with-source
+    (let* ((view (niwa-note-send (niwa-note-create "Build this")))
+           (data (buffer-local-value 'niwa--data-buffer view))
+           (session (buffer-local-value 'niwa--session data))
+           (draft (niwa-note-draft-session-root session))
+           (composer (niwa-view-composer-buffer view))
+           (compilation-ask-about-save t)
+           (last-directory (default-value 'compilation-directory))
+           build)
+      (with-current-buffer source
+        (goto-char (point-max))
+        (insert "unsaved checkout text\n"))
+      (with-current-buffer composer
+        (setq build (compile "printf 'source.el:2:1: error: fixture\\n'; pwd >> build.log; exit 1")))
+      (niwa-test--await 5 "Compile did not finish" (not (get-buffer-process build)))
+      (with-current-buffer build
+        (should (equal default-directory draft))
+        (should (eq niwa-note-conversation--compile-session session))
+        (recompile))
+      (niwa-test--await 5 "Recompile did not finish" (not (get-buffer-process build)))
+      (with-temp-buffer
+        (insert-file-contents (file-name-concat draft "build.log"))
+        (should (equal (buffer-string)
+                       (format "%s\n%s\n" (directory-file-name draft) (directory-file-name draft)))))
+      (with-current-buffer build (next-error 1 t))
+      (should (equal (buffer-local-value 'buffer-file-name (window-buffer))
+                     (file-name-concat draft "source.el")))
+      (should (equal (default-value 'compilation-directory) last-directory))
+      (with-current-buffer source
+        (should (buffer-modified-p))
+        (should (equal (file-name-as-directory root) default-directory)))
+      (should-not (file-exists-p (file-name-concat root "build.log")))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (should-not (string-search "unsaved checkout text" (buffer-string)))))))
 
 (niwa-deftest niwa-note-send/native
   (:quiet t)

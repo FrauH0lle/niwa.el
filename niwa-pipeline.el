@@ -787,6 +787,11 @@ authorization observes the target's current link destination."
             execution-target canonical))
         canonical))))
 
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(declare-function niwa-note-draft-assert-path "niwa-note-draft" (root path))
+(autoload 'niwa-note-draft-session-root "niwa-note-draft")
+(autoload 'niwa-note-draft-assert-path "niwa-note-draft")
+
 (defun niwa-pipeline--step-normalize-paths (context next _fail)
   "Canonicalize filesystem path arguments in CONTEXT before authorization.
 
@@ -800,10 +805,15 @@ target path signals for the pipeline runner to handle."
   (let* ((tool (plist-get context :tool))
          (args (plist-get context :args))
          (session (plist-get context :session))
+         (draft (and session
+                     (or (niwa-session-draft session) (niwa-session-note-conversation session))
+                     (niwa-note-draft-session-root session)))
          (target (and session
                       (niwa-session-execution-target session)))
          (directory (plist-get context :default-directory))
          updated symlink-spellings)
+    (when draft
+      (niwa-note-draft-assert-path draft (file-truename directory)))
     (when (listp args)
       (dolist (spec (niwa-tool-args tool))
         (let* ((type (cadr spec))
@@ -820,6 +830,8 @@ target path signals for the pipeline runner to handle."
                    ;; as the workspace path and then read its target.
                    (normalized (niwa-pipeline--canonicalize-path-value
                                 expanded target)))
+              (when (and draft (stringp normalized) (not (string-empty-p normalized)))
+                (niwa-note-draft-assert-path draft normalized))
               (unless (equal expanded normalized)
                 (push (cons normalized value) symlink-spellings))
               (unless (equal value normalized)
@@ -846,6 +858,8 @@ target path signals for the pipeline runner to handle."
                                 (canonical
                                  (niwa-pipeline--canonicalize-path-value
                                   path target)))
+                      (when (and draft (not (niwa-tool-patch-resource-address-p path)))
+                        (niwa-note-draft-assert-path draft canonical))
                       (unless (equal path canonical)
                         (push (cons path canonical) path-map)
                         (push (cons canonical (plist-get operation (cdr keys)))
@@ -878,6 +892,10 @@ target path signals for the pipeline runner to handle."
                                  (cons path (niwa-pipeline--canonicalize-path-value
                                              path target)))
                                reads)))))
+      (when draft
+        (dolist (entry (plist-get normalized-context :canonical-path-map))
+          (unless (niwa-resource-address-like-p (car entry))
+            (niwa-note-draft-assert-path draft (cdr entry)))))
       (when symlink-spellings
         (setq normalized-context (plist-put normalized-context :symlink-spellings
                                             (nreverse symlink-spellings))))
@@ -1109,10 +1127,14 @@ contain `:tool' and `:args'.  NEXT is called on success.  FAIL is
 unused -- a snapshot failure is best-effort and should never fail the
   pipeline."
   (let ((tool (plist-get context :tool))
-        (args (plist-get context :args)))
-    (dolist (path (niwa-tool-permission-paths tool args context))
-      (niwa-pipeline--snapshot-file-if-needed
-       (plist-get context :request) path))
+        (args (plist-get context :args))
+        (session (plist-get context :session)))
+    ;; Draft proposals supply explicit origin snapshots; ordinary turn
+    ;; snapshots must not publish the contents of a private draft.
+    (unless (and session (niwa-session-draft session))
+      (dolist (path (niwa-tool-permission-paths tool args context))
+        (niwa-pipeline--snapshot-file-if-needed
+         (plist-get context :request) path)))
     (funcall next context)))
 
 (defun niwa-pipeline--snapshot-file-if-needed (request filepath)

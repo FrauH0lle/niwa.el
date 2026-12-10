@@ -33,6 +33,11 @@
 (declare-function niwa-execution-target-native-root "niwa-execution-target" (cl-x))
 (declare-function niwa-execution-target-restore-incarnation "niwa-execution-target" (target incarnation))
 (autoload 'niwa-execution-target-create "niwa-execution-target")
+
+(declare-function niwa-note-draft-directory-name-p "niwa-note-draft" (directory))
+(declare-function niwa-note-draft-restore "niwa-note-draft" (directory origin session-id))
+(autoload 'niwa-note-draft-directory-name-p "niwa-note-draft")
+(autoload 'niwa-note-draft-restore "niwa-note-draft")
 (autoload 'niwa-execution-target-expand-path "niwa-execution-target")
 (autoload 'niwa-execution-target-incarnation "niwa-execution-target")
 (autoload 'niwa-execution-target-native-path "niwa-execution-target")
@@ -832,17 +837,27 @@ their hygiene filters."
            (plist-get plist :workspace) workspace))
          (workspace (car workspace-binding))
          (workspace-identity-changed-p (cdr workspace-binding))
+         (note-conversation
+          (and (not (plist-get plist :forked-from-session-id))
+               (or (plist-get plist :note-conversation)
+                   (eq (plist-get plist :preset-name) 'niwa-note))))
+         (raw-directory (plist-get plist :working-directory))
+         (draft (when (or note-conversation
+                          (niwa-note-draft-directory-name-p raw-directory))
+                  (niwa-note-draft-restore raw-directory (niwa-workspace-root workspace)
+                                           (plist-get plist :session-id))))
          (execution-target
           (let* ((target
                   (niwa-execution-target-create
-                   (niwa-workspace-root workspace)))
+                   (if draft (plist-get draft :draft) (niwa-workspace-root workspace))))
                  (incarnation (plist-get plist :target-incarnation)))
             (niwa-execution-target-restore-incarnation
              target incarnation)
             target))
          (working-directory
-          (niwa-session-codec--working-directory-from-plist
-           plist workspace execution-target))
+          (if draft (plist-get draft :draft)
+            (niwa-session-codec--working-directory-from-plist
+             plist workspace execution-target)))
          (persisted-rules
           (unless workspace-identity-changed-p
             (niwa-session-codec--filter-permission-rules
@@ -896,6 +911,7 @@ their hygiene filters."
                      :naming-input     (plist-get plist :naming-input)
                      :workspace        workspace
                      :execution-target execution-target
+                     :draft            draft
                      :authority-mode  (plist-get plist :authority-mode)
                      :working-directory working-directory
                      :touched-files    (make-hash-table :test #'equal)
@@ -909,10 +925,7 @@ their hygiene filters."
                      :preset-name      (if (eq (plist-get plist :preset-name) 'niwa-note)
                                            'niwa-implement
                                          (plist-get plist :preset-name))
-                     :note-conversation
-                     (and (not (plist-get plist :forked-from-session-id))
-                          (or (plist-get plist :note-conversation)
-                              (eq (plist-get plist :preset-name) 'niwa-note)))
+                     :note-conversation note-conversation
                      :recovery-issues  (copy-tree (plist-get plist :recovery-issues))
                      :pending-follow-ups (mapcar (lambda (entry)
                                                    (let ((copy (copy-tree entry)))

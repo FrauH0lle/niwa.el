@@ -38,6 +38,9 @@
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
 
+(declare-function niwa-note-conversation-setup "niwa-note-conversation" ())
+(autoload 'niwa-note-conversation-setup "niwa-note-conversation")
+
 ;; `cl-extra'
 (declare-function cl-some "cl-extra" (cl-pred cl-seq &rest cl-rest))
 
@@ -383,7 +386,7 @@ session."
                     (kill-buffer-query-functions nil))
                 (ignore-errors (kill-buffer buffer))))))))))
 
-(defun niwa--chat-buffer (session-name &optional create workspace working-directory)
+(defun niwa--chat-buffer (session-name &optional create workspace working-directory draft note-conversation)
   "Get or create the niwa chat buffer SESSION-NAME for WORKSPACE.
 
 This buffer is where LLM interactions occur.  If CREATE is non-nil,
@@ -393,7 +396,8 @@ workspace.
 
 WORKING-DIRECTORY is used only when creating a fresh session.  If an
 existing live session with SESSION-NAME has a different working
-directory, signal `user-error' instead of silently switching context."
+directory, signal `user-error' instead of silently switching context.
+DRAFT and NOTE-CONVERSATION bind a new session to its private draft."
   (let* ((workspace (or workspace (niwa-workspace)))
          (matches (and session-name
                        (cl-remove-if-not
@@ -415,7 +419,7 @@ directory, signal `user-error' instead of silently switching context."
         (unwind-protect
             (progn
               (niwa--chat-buffer-setup
-               buf workspace session-name working-directory)
+               buf workspace session-name working-directory draft note-conversation)
               (setq setup-complete-p t))
           (unless setup-complete-p
             (niwa-chat-discard-buffers buf)))))
@@ -692,13 +696,16 @@ M-x niwa-retry-plan-implementation resumes it")))
     ;; Create the companion view buffer
     (require 'niwa-view)
     (niwa-view--ensure buf)
+    (when (niwa-session-note-conversation niwa--session)
+      (niwa-note-conversation-setup))
     (when (niwa-session-plan-mode niwa--session)
       (niwa-plan-mode-restore-pending-approval niwa--session buf))
     (unless inspection-p
       (niwa--run-session-start-hooks source))))
 
-(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory)
-  "Set up chat buffer BUF in WORKSPACE with SESSION-NAME and WORKING-DIRECTORY."
+(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory draft note-conversation)
+  "Set up BUF in WORKSPACE with SESSION-NAME and WORKING-DIRECTORY.
+DRAFT and NOTE-CONVERSATION specify a private Note session."
   (require 'niwa-session-persistence)
   (with-current-buffer buf
     ;; The data buffer is locked to `org-mode' so the persistence layer
@@ -709,7 +716,8 @@ M-x niwa-retry-plan-implementation resumes it")))
                 (niwa-session-create
                  session-name workspace working-directory
                  (niwa-session-persistence-allocate-session-id
-                  (niwa-session-artifacts-sessions-dir workspace))))
+                  (niwa-session-artifacts-sessions-dir workspace))
+                 draft note-conversation))
     (rename-buffer (niwa-session-buffer-name
                     (niwa-session-name niwa--session) workspace) t)
     (niwa--chat-buffer-init-common buf workspace "startup")))

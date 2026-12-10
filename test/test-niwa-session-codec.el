@@ -1374,5 +1374,23 @@
             (should (eq (car history) (cadr history)))))
       (when (file-exists-p tmp) (delete-file tmp)))))
 
+(ert-deftest niwa-session-codec-rejects-draft-under-another-emacs-directory ()
+  (let ((root (make-temp-file "niwa-draft-codec-" t)))
+    (unwind-protect
+        (let* ((session (test-niwa-session-persistence--make-session root))
+               (workspace (niwa-session-workspace session))
+               (user-emacs-directory (file-name-concat root "current-emacs/"))
+               (saved-draft (file-name-concat root "other-emacs/niwa-note-drafts/note-draft-f8Y7xQ/"))
+               (sidecar (niwa-session-codec-serialize session)))
+          ;; The ordinary checkout contains both working directories.  That
+          ;; must not make an unbound draft eligible for ordinary restore.
+          (make-directory saved-draft t)
+          (should (plist-get (niwa-session-codec-deserialize sidecar workspace) :session))
+          (setq sidecar (plist-put sidecar :working-directory saved-draft))
+          (setq sidecar (plist-put sidecar :plan-mode t))
+          (should-error (niwa-session-codec-deserialize sidecar workspace) :type 'user-error))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
 (provide 'test-niwa-session-codec)
 ;;; test-niwa-session-codec.el ends here

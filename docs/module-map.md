@@ -206,6 +206,7 @@ Chat / view
   niwa-notes.el            source note actions, labels and entry hints; owns the note lifecycle transitions (make, mark-sent, hold-change, record-applied, mark-stale, set-settings, keep), the note Rewind rule and the open-note queries
   niwa-notes-activation.el `niwa-notes-global-mode` file-visit restoration and roots-only remote note discovery
   niwa-note-conversation.el isolated durable note send/batch/reopen, composer controls and sent-input inspection
+  niwa-note-draft.el        private local saved-file copies, session bindings and frozen checkout proposals
   niwa-note-settings.el    persisted unsent settings and live session settings through the chat model picker
   niwa-note-change.el      nonblocking prepared source changes, checked apply, detailed review and actual per-turn application history
   niwa-note-merge.el       separate localized three-way smerge editor with checked explicit confirmation

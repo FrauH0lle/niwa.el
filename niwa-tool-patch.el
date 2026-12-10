@@ -49,7 +49,14 @@
 (autoload 'niwa-artifact-store-note-writes "niwa-artifact-store")
 
 ;; `niwa-note-change'
-(autoload 'niwa-note-prepare-change "niwa-note-change")
+(declare-function niwa-note-prepare-frozen-change "niwa-note-change" (proposal pairs data-buffer))
+(autoload 'niwa-note-prepare-frozen-change "niwa-note-change")
+
+;; `niwa-note-draft'
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(declare-function niwa-note-draft-assert-path "niwa-note-draft" (root path))
+(declare-function niwa-note-draft-assert-proposable "niwa-note-draft" (binding root name))
+(declare-function niwa-note-draft-freeze "niwa-note-draft" (binding origin names))
 
 ;; `niwa-patch-review'
 (declare-function niwa-patch-review-start
@@ -1608,6 +1615,55 @@ file buttons, rewritten links, or inline images."
       'edits)
      (t mode))))
 
+(defvar niwa-tool-patch--draft-edits (make-hash-table :test #'equal)
+  "Draft roots with a structured edit and publication in progress.")
+
+(defun niwa-tool-patch--note-draft (proposal changes session)
+  "Commit CHANGES in SESSION's draft and offer PROPOSAL for Note Apply."
+  (require 'niwa-note-draft)
+  (let* ((draft (niwa-note-draft-session-root session))
+         (binding (niwa-session-draft session))
+         (origin (plist-get binding :origin))
+         (owner (niwa-session-root-buffer session))
+         (review (copy-tree proposal))
+         names)
+    (unless (buffer-live-p owner)
+      (user-error "The originating Note conversation is not live"))
+    (when (gethash draft niwa-tool-patch--draft-edits)
+      (user-error "Another edit to this Note draft is being published"))
+    (dolist (op (plist-get review :operations))
+      (let ((path (plist-get op :path)))
+        (unless (eq 'update (plist-get op :kind))
+          (user-error "Note Apply supports updates to existing files, not adds, deletes or moves"))
+        (niwa-note-draft-assert-path draft path)
+        (let ((name (file-relative-name path draft)))
+          (niwa-note-draft-assert-proposable binding draft name)
+          (plist-put op :path (file-name-concat origin name))
+          (plist-put op :rel-path name)
+          (push name names))))
+    (unless (plist-member review :draft-id)
+      (setq review (plist-put review :draft-id draft)))
+    (setq review (plist-put review :root origin))
+    (puthash draft t niwa-tool-patch--draft-edits)
+    (unwind-protect
+        (progn
+          (niwa-change-assert-saved changes)
+          (niwa-tool-patch-assert-baseline proposal)
+          (niwa-change-commit changes)
+          (condition-case err
+              (let* ((pairs (niwa-note-draft-freeze binding origin (nreverse names)))
+                     (pending (niwa-note-prepare-frozen-change review pairs owner))
+                     (result (niwa-tool-patch-result proposal changes)))
+                (plist-put result :result
+                           (concat (if pending
+                                       "Prepared a checkout change from the edited private draft. Review and Apply in the Note."
+                                     "Edited the private draft. No pending checkout changes remain.")
+                                   "\n\n" (plist-get result :result))))
+            ((error quit)
+             (user-error "Draft edit retained, but Apply review was not published: %s"
+                         (error-message-string err)))))
+      (remhash draft niwa-tool-patch--draft-edits))))
+
 (defun niwa-tool-patch-handler (callback args)
   "Handle an ApplyPatch call with CALLBACK and ARGS.
 A patch of a remote artifact's files first reads them from the origin.
@@ -1643,15 +1699,10 @@ matches fails as it does for a local file."
                    (cond
                     ((and niwa--session
                           (niwa-session-note-conversation niwa--session)
-                          (not (cl-some
-                                (lambda (operation)
-                                  (or (niwa-tool-patch-resource-address-p
-                                       (plist-get operation :rel-path))
-                                      (and (plist-get operation :move-rel-path)
-                                           (niwa-tool-patch-resource-address-p
-                                            (plist-get operation :move-rel-path)))))
-                                (plist-get proposal :operations))))
-                     (funcall callback (niwa-note-prepare-change proposal changes data-buffer)))
+                          (not (cl-every (lambda (change) (plist-get change :resource-p)) changes)))
+                     (when (cl-some (lambda (change) (plist-get change :resource-p)) changes)
+                       (user-error "Edit draft files and resource addresses in separate patches"))
+                     (funcall callback (niwa-tool-patch--note-draft proposal changes niwa--session)))
                     ((memq mode '(edits full-auto))
                        (let ((result (niwa-tool-patch-result proposal changes)))
                          (niwa-tool-patch-apply

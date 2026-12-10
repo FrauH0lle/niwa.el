@@ -415,7 +415,8 @@ directory tree beside it."
 
 Returns a list containing the workspace root, configured memory roots,
 the execution target's temporary directory, and any additional roots via
-`niwa-workspace-additional-roots'."
+`niwa-workspace-additional-roots'.  A private draft replaces the workspace
+and additional roots for tool access, not for workspace identity."
   (let* ((buffer (or buffer (current-buffer)))
          (workspace-root (niwa-workspace-root (niwa-workspace buffer)))
          (session
@@ -464,7 +465,9 @@ the execution target's temporary directory, and any additional roots via
      (delq nil
            (mapcar (lambda (root)
                      (file-name-as-directory (expand-file-name root)))
-                   roots)))))
+                   (if (and session (niwa-session-draft session))
+                       (list (niwa-session-working-directory session) temporary-root)
+                     roots))))))
 
 (defun niwa-workspace-file-in-allowed-roots-p (file &optional buffer)
   "Return the allowed root containing absolute FILE, or nil.

@@ -728,10 +728,13 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
                             (and session (niwa-session-execution-target session))
                             temporary-root))
                           pipeline-marker command)))
-                (list "bash" "-lc"
-                      (concat unset-cdpath
-                              (niwa-tool-exec--pipeline-source
-                               command pipeline-marker command))))))
+                (append (if (and session (niwa-session-draft session))
+                            ;; Login or BASH_ENV startup can redirect the draft cwd.
+                            '("bash" "--noprofile" "--norc" "-p" "-c")
+                          '("bash" "-lc"))
+                        (list (concat unset-cdpath
+                                      (niwa-tool-exec--pipeline-source
+                                       command pipeline-marker command)))))))
            (permission-context
             (niwa-tool-exec-permission-current-context "Bash" args session))
            (sandbox-request

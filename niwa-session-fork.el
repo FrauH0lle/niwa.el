@@ -256,7 +256,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
              collect entry)))
 
 (defconst niwa-session-fork--clone-slot-names
-  '(name naming-state naming-input workspace execution-target authority-mode working-directory
+  '(name naming-state naming-input workspace execution-target draft authority-mode working-directory
     tasks task-status-notes last-task-write-turn touched-files
     permission-rules resource-grants permission-mode sandbox-mode plan-mode
     preset-name model-provider external-conversations
@@ -302,13 +302,17 @@ only through PICKED-CUM-TURN.  Entries with non-integer
              (cl-set-difference expected actual)))
     t))
 
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(autoload 'niwa-note-draft-session-root "niwa-note-draft")
+
 (cl-defun niwa-session-fork-clone-session
     (session policy &key name save-path session-id created-at updated-at
              current-segment forked-from-session-id forked-from-turn)
   "Build an explicit independent logical clone of SESSION for POLICY.
 
-POLICY is `fork' or `save-as'.  Workspace and execution-target are shared
-because they are immutable authority identities owned outside the session.
+POLICY is `fork' or `save-as'.  A conversation fork from a Note draft
+uses the original checkout without the draft's authority or project-file
+history.  Ordinary clones share the workspace and target.
 Every other slot is decided here: durable logical containers are copied,
 fork-only projections are reduced, and runtime/control state starts empty.
 The identity and timestamp keywords describe the new materialized child."
@@ -316,7 +320,13 @@ The identity and timestamp keywords describe the new materialized child."
   (niwa-session-fork--assert-clone-slot-completeness)
   (unless (memq policy '(fork save-as))
     (error "Unknown session clone policy: %S" policy))
-  (let* ((fork-p (eq policy 'fork))
+  (let* ((origin
+          (when (niwa-session-draft session)
+            (unless (and (eq policy 'fork) (niwa-session-note-conversation session)
+                         (niwa-note-draft-session-root session))
+              (user-error "This private draft cannot be forked or saved as"))
+            (niwa-session-create nil (niwa-session-workspace session))))
+         (fork-p (eq policy 'fork))
          (turn (if fork-p
                    forked-from-turn
                  (niwa-session-turn-count session)))
@@ -328,9 +338,10 @@ The identity and timestamp keywords describe the new materialized child."
            ;; Save As establishes an explicit name.
            :naming-input nil
            :workspace (niwa-session-workspace session)
-           :execution-target (niwa-session-execution-target session)
+           :execution-target (niwa-session-execution-target (or origin session))
+           :draft nil
            :authority-mode (niwa-session-authority-mode session)
-           :working-directory (niwa-session-working-directory session)
+           :working-directory (niwa-session-working-directory (or origin session))
            :tasks (unless fork-p
                     (copy-tree (niwa-session-tasks session) t))
            :task-status-notes (unless fork-p
@@ -342,12 +353,12 @@ The identity and timestamp keywords describe the new materialized child."
                                     session))
            :touched-files (make-hash-table :test #'equal)
            :permission-rules
-           (copy-tree (niwa-session-permission-rules session) t)
+           (unless origin (copy-tree (niwa-session-permission-rules session) t))
            :resource-grants
-           (copy-tree (niwa-session-resource-grants session) t)
-           :permission-mode (niwa-session-permission-mode session)
-           :sandbox-mode (niwa-session-sandbox-mode session)
-           :plan-mode (niwa-session-plan-mode session)
+           (unless origin (copy-tree (niwa-session-resource-grants session) t))
+           :permission-mode (niwa-session-permission-mode (or origin session))
+           :sandbox-mode (niwa-session-sandbox-mode (or origin session))
+           :plan-mode (and (not origin) (niwa-session-plan-mode session))
            :preset-name (niwa-session-preset-name session)
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
            :model-provider (niwa-session-model-provider session)
@@ -384,8 +395,8 @@ The identity and timestamp keywords describe the new materialized child."
            :active-dropped-file-grants nil
            :mentions-shown (make-hash-table :test #'equal)
            :workspace-instruction-hashes nil
-           :skills (copy-tree (niwa-session-skills session) t)
-           :hook-rules (and fork-p
+           :skills (unless origin (copy-tree (niwa-session-skills session) t))
+           :hook-rules (and fork-p (not origin)
                             (copy-tree
                              (niwa-session-hook-rules session) t))
            :hook-log nil
@@ -464,19 +475,21 @@ The identity and timestamp keywords describe the new materialized child."
                             (niwa-session-chapters session))
               (niwa-session-chapters session)))
            :file-snapshots
-           (copy-tree
-            (if fork-p
-                (niwa-session-rewind-reduce-file-snapshots
-                 (niwa-session-file-snapshots session) turn)
-              (niwa-session-file-snapshots session))
-            t)
+           (unless origin
+             (copy-tree
+              (if fork-p
+                  (niwa-session-rewind-reduce-file-snapshots
+                   (niwa-session-file-snapshots session) turn)
+                (niwa-session-file-snapshots session))
+              t))
            :untracked-effects
-           (copy-tree
-            (if fork-p
-                (niwa-session-rewind-reduce-file-snapshots
-                 (niwa-session-untracked-effects session) turn)
-              (niwa-session-untracked-effects session))
-            t)
+           (unless origin
+             (copy-tree
+              (if fork-p
+                  (niwa-session-rewind-reduce-file-snapshots
+                   (niwa-session-untracked-effects session) turn)
+                (niwa-session-untracked-effects session))
+              t))
            :ptc-checkpoints nil
            :checkpoint-state nil
            :agent-transcripts
@@ -1013,9 +1026,9 @@ separately by `niwa-session-fork-provenance-body'."
 
 (defun niwa-session-fork-create (buffer target type)
   "Create and open a fork of BUFFER at stable TARGET of TYPE.
-TYPE is `conversation' or `worktree'.  Both share admission, staging,
-publication, and cleanup.  Only a worktree fork creates a checkout and
-restores captured files; a conversation fork shares the source directory.
+TYPE is `conversation' or `worktree'.  Only a worktree fork creates a
+checkout and restores captured files.  A regular conversation fork shares
+the source directory; a Note draft fork targets its original checkout.
 Return the child data buffer, stopping the source's transient services.
 The source's durable state and lock remain unchanged."
   (niwa--with-gc-busy
@@ -1024,6 +1037,10 @@ The source's durable state and lock remain unchanged."
     (let* ((session (buffer-local-value 'niwa--session buffer))
            (_ (unless session
                 (user-error "Active buffer has no niwa session")))
+           (_ (when (and (niwa-session-draft session)
+                         (not (and (eq type 'conversation)
+                                   (niwa-session-note-conversation session))))
+                (user-error "This private draft cannot be forked")))
            (_ (niwa-session-artifacts-assert-mutation-authority
                session buffer))
            (target
@@ -1057,7 +1074,8 @@ The source's durable state and lock remain unchanged."
            (staging-buffer
             (generate-new-buffer (format " *niwa-%s-fork*" type)))
            (additional-roots
-            (buffer-local-value 'niwa-workspace-additional-roots buffer))
+            (unless (niwa-session-draft session)
+              (buffer-local-value 'niwa-workspace-additional-roots buffer)))
            child report worktree-created)
       (condition-case err
           (unwind-protect

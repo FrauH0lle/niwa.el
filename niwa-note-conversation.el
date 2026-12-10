@@ -10,6 +10,8 @@
 
 (require 'cl-lib)
 (require 'niwa-chat)
+(require 'compile)
+(require 'niwa-note-draft)
 (require 'niwa-note-frame)
 (require 'niwa-file-state)
 (require 'niwa-mentions)
@@ -55,6 +57,39 @@
 (define-minor-mode niwa-note-conversation-mode
   "Note conversation controls in its transcript and composer."
   :lighter "" :interactive nil)
+
+(defvar-local niwa-note-conversation--compile-session nil
+  "Draft session responsible for this compilation buffer.")
+
+(defun niwa-note-conversation--compile (command &rest args)
+  "Run ordinary compilation COMMAND with ARGS against this Note's draft.
+Also scope Emacs' pre-compilation saves and the resulting error buffer."
+  (let ((session (or niwa-note-conversation--compile-session
+                     (and niwa-note-conversation-mode
+                          (buffer-live-p niwa--data-buffer)
+                          (buffer-local-value 'niwa--session niwa--data-buffer)))))
+    (if (not session)
+        (apply command args)
+      (let* ((root (niwa-note-draft-session-root session))
+             (prior-directory (default-value 'compilation-directory))
+             (default-directory root)
+             (compilation-directory root)
+             (compilation-search-path '(nil))
+             (compilation-buffer-name-function
+              (lambda (mode)
+                (format "*%s Note %s*" mode (niwa-session-session-id session))))
+             (compilation-save-buffers-predicate
+              (lambda ()
+                (and buffer-file-name (file-in-directory-p buffer-file-name root))))
+             (compilation-start-hook
+              (cons (lambda (_process)
+                      (setq-local niwa-note-conversation--compile-session session))
+                    compilation-start-hook)))
+        (unwind-protect (apply command args)
+          (setq-default compilation-directory prior-directory))))))
+
+(advice-add 'compile :around #'niwa-note-conversation--compile)
+(advice-add 'recompile :around #'niwa-note-conversation--compile)
 
 (defun niwa-note-conversation-attention-state (properties)
   "Project cached conversation work for PROPERTIES, a plist or live overlay."
@@ -252,7 +287,9 @@ ordinary request-time transform, where media has an active request owner."
                           (overlay-get note 'niwa-id)
                           (line-number-at-pos (overlay-start note))
                           (overlay-get parent 'niwa-id))
-                (format "Note %s at %s:%d" (overlay-get note 'niwa-id) buffer-file-name
+                (format "Note %s at %s:%d" (overlay-get note 'niwa-id)
+                        (file-relative-name buffer-file-name
+                                            (niwa-workspace-root (niwa-session-workspace session)))
                         (line-number-at-pos (overlay-start note))))
               (plist-get expansion :text)
               (if parent ""
@@ -303,6 +340,17 @@ Provider policy, request-time mentions and tools are assembled only on send."
     (pop-to-buffer buffer)
     buffer))
 
+(defun niwa-note-conversation-display (note view &optional origin)
+  "Display NOTE's existing VIEW and remember ORIGIN for closing it.
+This does not send a request or need a runnable draft."
+  (let ((origin (or origin (cons (selected-window) (copy-marker (point))))))
+    (with-current-buffer view
+      (when niwa-note-conversation--origin
+        (set-marker (cdr niwa-note-conversation--origin) nil))
+      (setq-local niwa-note-conversation--origin origin)))
+  (niwa-note-frame-display note view t)
+  (with-current-buffer view (goto-char (point-max))))
+
 (cl-defun niwa-note-conversation--send-notes (notes &key no-display defer-write on-effect)
   "Send or reopen NOTES in one session and return its view.
 NO-DISPLAY leaves windows and focus alone.  DEFER-WRITE leaves the store
@@ -325,13 +373,16 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
                          (lambda (item) (equal id (overlay-get item 'niwa-note-session-id)))
                          notes)
                   (user-error "Notes already belong to different conversations; send them separately")))
+             (draft (unless id (niwa-note-draft-start (niwa-workspace-root workspace))))
              (data (if id
                        (or (niwa-session-control-transfer-root-buffer-for-id id)
                            (niwa-session-persistence-resume-id workspace id)
                            (user-error "Note conversation is unavailable: %s" id))
-                     (niwa--chat-buffer nil t workspace
-                                           (with-current-buffer (overlay-buffer note)
-                                             (file-name-directory buffer-file-name)))))
+                     (condition-case err
+                         (niwa--chat-buffer nil t workspace nil draft t)
+                       ((error quit)
+                        (niwa-note-draft-discard-unlaunched draft)
+                        (signal (car err) (cdr err))))))
              (session (buffer-local-value 'niwa--session data))
              (initial (or (not id)
                           (and (zerop (or (niwa-session-turn-count session) 0))
@@ -341,29 +392,41 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
              (tree (and initial (niwa-note-conversation--batch-tree notes)))
              (members (if initial
                           (cl-loop for entry in tree unless (plist-get entry :excluded)
-                                   collect (plist-get entry :note))
-                        notes)))
-        (dolist (item members)
-          (when (eq 'buddy (overlay-get item 'niwa-note-author))
-            (niwa-note-keep item (and on-effect
-                                      (lambda () (funcall on-effect 'keep-from-buddy (list item)))))))
+                                    collect (plist-get entry :note))
+                        notes))
+             save-started)
         (condition-case err
-            (with-current-buffer data
-              (if id
-                  (niwa-note-conversation-setup)
-                (setf (niwa-session-note-conversation session) t)
-                (let ((settings (overlay-get note 'niwa-note-settings)))
-                  (unless (plist-member settings :preset)
-                    (niwa-preset-apply 'niwa-implement data))
-                  (niwa-note-settings-apply settings data))
-                (let ((niwa-instruction-store--inhibit
-                       (if defer-write t niwa-instruction-store--inhibit)))
-                  (niwa-session-artifacts-save session data nil t)))
-              (when initial
-                (niwa--submit-generated-turn
-                 (niwa-note-conversation--render tree session))))
+            (progn
+              (let ((directory (niwa-note-draft-session-root session)))
+                (dolist (item members)
+                  (let* ((source (buffer-local-value 'buffer-file-name (overlay-buffer item)))
+                         (name (file-relative-name source (niwa-workspace-root workspace)))
+                         (path (expand-file-name name directory)))
+                    (niwa-note-draft-assert-path directory path)
+                    (unless (file-regular-p path)
+                      (user-error "Noted file is not in the draft: %s" name)))
+                  (when (eq 'buddy (overlay-get item 'niwa-note-author))
+                    (niwa-note-keep item (and on-effect
+                                              (lambda () (funcall on-effect 'keep-from-buddy (list item))))))))
+              (with-current-buffer data
+                (unless id
+                  (let ((settings (overlay-get note 'niwa-note-settings)))
+                    (unless (plist-member settings :preset)
+                      (niwa-preset-apply 'niwa-implement data))
+                    (niwa-note-settings-apply settings data))
+                  (let ((niwa-instruction-store--inhibit
+                         (if defer-write t niwa-instruction-store--inhibit)))
+                    (niwa-note-draft-save draft (niwa-session-session-id session))
+                    ;; A failed save can have published the session.  Retain its draft.
+                    (setq save-started t)
+                    (niwa-session-artifacts-save session data nil t)))
+                (when initial
+                  (niwa--submit-generated-turn
+                   (niwa-note-conversation--render tree session)))))
           ((error quit)
-           (unless id (niwa-chat-discard-buffers data t))
+           (unless id
+             (niwa-chat-discard-buffers data t)
+             (unless save-started (niwa-note-draft-discard-unlaunched draft)))
            (signal (car err) (cdr err))))
         (when on-effect
           (funcall on-effect (if initial 'dispatched 'reopened) members))
@@ -376,16 +439,11 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
           (unless defer-write (niwa-instruction-store-flush t)))
         (let ((view (buffer-local-value 'niwa--view-buffer data)))
           (unless no-display
-            (with-current-buffer view
-              (when niwa-note-conversation--origin
-                (set-marker (cdr niwa-note-conversation--origin) nil))
-              (setq-local niwa-note-conversation--origin origin))
             ;; The store flush can replace the source overlay.
-            (niwa-note-frame-display
+            (niwa-note-conversation-display
              (if (overlay-buffer note) note
                (niwa-note-resolve (overlay-get note 'niwa-uuid) workspace))
-             view t)
-            (with-current-buffer view (goto-char (point-max)))
+             view origin)
             (when-let* ((record (overlay-get note 'niwa-note-prepared-change))
                         ((and (stringp (plist-get record :id))
                               (equal id (plist-get record :session-id))

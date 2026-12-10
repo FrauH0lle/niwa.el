@@ -13,6 +13,7 @@
           "helpers"))
 (require 'niwa)
 (require 'niwa-notes)
+(require 'niwa-note-draft)
 (require 'niwa-persistence)
 (require 'niwa-pipeline)
 (require 'niwa-tool-registry)
@@ -48,9 +49,11 @@
   "Run BODY with a real source file and an isolated session."
   (declare (indent 0))
   `(niwa-view-test--with-buffers
-     (let* ((root (make-temp-file "note-write-" t))
+     (let* ((fixture (make-temp-file "note-write-" t))
+            (root (make-temp-file (file-name-concat fixture "checkout-") t))
+            (user-emacs-directory (file-name-as-directory fixture))
             (file (file-name-concat root "source.txt"))
-            (niwa-sessions-directory (file-name-concat root "sessions"))
+            (niwa-sessions-directory (file-name-concat fixture "sessions"))
             (niwa--instruction-states (make-hash-table :test #'equal))
             (niwa-workspace--registry (make-hash-table :test #'equal))
             (niwa-instruction-store--dirty nil)
@@ -75,7 +78,7 @@
                (set-buffer-modified-p nil)
                (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))))
          (niwa-workspace-clear-registry)
-         (delete-directory root t)))))
+         (delete-directory fixture t)))))
 
 (defun niwa-tool-note-test--write (data operations)
   "Call NoteWrite with OPERATIONS in DATA through the model pipeline."
@@ -614,6 +617,8 @@
   :doc "after the first sent note fails to render, only the other needs local repair"
   (niwa-tool-note-test--workspace
     (require 'niwa-chat) ; Load the transport owner before replacing its entry point.
+    (let ((default-directory (file-name-as-directory root)))
+      (should (zerop (call-process "git" nil nil nil "init" "-q" "--template="))))
     (let* ((id (niwa-tool-note-test--create data-buf file))
            (second-id (niwa-tool-note-test--create data-buf file))
            (render (symbol-function 'niwa-notes--render))
@@ -622,7 +627,9 @@
            (niwa-preset--registry nil)
            (transcripts nil)
            (outcome
-            (cl-letf (((symbol-function 'niwa--send-request)
+            (cl-letf (((symbol-function 'niwa-note-draft-confirm)
+                       (lambda (inventory &optional _omitted) (equal inventory '(("source.txt" t)))))
+                      ((symbol-function 'niwa--send-request)
                        (lambda (&rest _) (push (buffer-string) transcripts)))
                       ((symbol-function 'niwa-notes--render)
                        (lambda (note)
