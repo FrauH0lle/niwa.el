@@ -478,7 +478,7 @@ user, assistant, reasoning, tool-call, and tool-result evidence. It excludes
 hidden UI and audit data, caps tool content while keeping structures balanced,
 and replaces native media with textual kind/MIME/path placeholders. Transcript
 text and hook additions remain untrusted evidence below the fixed prompt.
-`Skill` results (native or direct ToolCall) are exempt from the ordinary output cap: they carry authored
+`Skill` results are exempt from the ordinary output cap: they carry authored
 instructions that must remain available as evidence after cold resume loses
 the live invocation records. Later user retirement/correction remains in its
 original conversation order. Full instruction results count toward the existing

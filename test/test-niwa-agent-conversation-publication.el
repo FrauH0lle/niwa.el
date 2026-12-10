@@ -279,18 +279,15 @@ FUNCTION receives the session, root buffer, child buffer and invocation."
 (niwa-deftest niwa-agent-conversation--freeze-preamble (:quiet t)
   ,test
   (test)
-  :doc "settles tentative state, captures a checkpoint and stamps the entry"
+  :doc "captures a checkpoint and stamps the entry"
   (test-niwa-agent-conversation-publication--with-agent
    (lambda (session _parent child inv)
-     (let (cleared updates)
-       (cl-letf (((symbol-function 'niwa-ptc-checkpoint-clear-settled)
-                  (lambda (_s path &rest _) (push path cleared)))
-                 ((symbol-function
+     (let (updates)
+       (cl-letf (((symbol-function
                    'niwa-session-persistence-update-transcript-entry)
                   (lambda (_s id plist) (push (cons id plist) updates))))
          (with-current-buffer child
            (should (niwa-agent-conversation--freeze-preamble inv session))))
-       (should (equal '("/root/check") cleared))
        (should (equal "default--prepare" (caar updates)))
        (should (plist-get (cdar updates) :updated-at))))))
 

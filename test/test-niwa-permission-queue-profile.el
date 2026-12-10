@@ -29,7 +29,7 @@
     (let ((availability (niwa-sandbox-probe)))
       (unless (plist-get availability :available)
         (ert-skip (plist-get availability :reason))))
-    (let* ((tool-name ,tool-name)
+    (let* ((tool-name "Bash")
            (narrow-p ,narrow-p)
            (parent (make-temp-file "niwa-pq-profile-" t))
            (root (file-name-concat parent "workspace"))
@@ -37,28 +37,9 @@
            (cache (file-name-concat parent "cache"))
            (counter (file-name-concat root "counter"))
            (script (file-name-concat root "validate"))
-           (expression
-            (prin1-to-string
-             `(let ((n (1+ (if (file-exists-p ,counter)
-                               (with-temp-buffer
-                                 (insert-file-contents ,counter)
-                                 (string-to-number (buffer-string)))
-                             0))))
-                (with-temp-file ,counter (insert (number-to-string n)))
-                (let ((directory (expand-file-name (format "run-%d" n) ,cache)))
-                  (make-directory directory t)
-                  (with-temp-buffer
-                    (insert-file-contents ,source)
-                    (write-region (point-min) (point-max)
-                                  (expand-file-name "value" directory))))
-                "profile execution complete")))
-           (operation (if (equal tool-name "Bash") script expression))
-           (success-output (if (equal tool-name "Bash")
-                               "profile execution complete"
-                             "Result:\n\"profile execution complete\""))
-           (args (if (equal tool-name "Bash")
-                     (list :command script :description "Probe Bash authority profile")
-                   (list :expression expression :mode "fresh")))
+           (operation script)
+           (success-output "profile execution complete")
+           (args (list :command script :description "Probe Bash authority profile"))
            (data (generate-new-buffer " *test-pq-profile-data*"))
            (view (generate-new-buffer " *test-pq-profile-view*"))
            (workspace (niwa-workspace-get-or-create 'project root root "profile"))
@@ -133,11 +114,6 @@
                                    :justification "Read input and write validation cache")))
                 (should-not result)
                 (should (= 1 (length (niwa-session-permission-queue session))))
-                (when (equal tool-name "Eval")
-                  (let ((event (niwa-permission-queue--log-props
-                                (car (niwa-session-permission-queue session)))))
-                    (should (equal "fresh" (plist-get event :eval-mode)))
-                    (should (eq 'edits (plist-get event :permission-mode-effective)))))
                 (let ((choices (list (format "Write %s (exact)" cache)
                                      (format "Write %s (recursive)" cache))))
                   (cl-letf (((symbol-function 'completing-read)
@@ -175,7 +151,7 @@
                 (with-current-buffer data
                   (let* ((request
                           (niwa-tool-exec-permission-effective-sandbox-request
-                           args tool-name operation (and (equal tool-name "Eval") 'fresh)))
+                           args tool-name operation nil))
                          (profile (plist-get request :additional-permissions)))
                     (should (eq (not narrow-p) (plist-get profile :network)))))
                 (run tool-name args)
@@ -199,14 +175,12 @@
                 (should (= 1 (length (niwa-session-permission-queue session))))
                 (press "d")
                 (should result)
-                ;; The same workload under a different command/expression cannot
+                ;; The same workload under a different command cannot
                 ;; use the original command's mount, even with operation approval.
                 (setf (niwa-session-permission-mode session) 'edits)
                 (run tool-name
-                     (if (equal tool-name "Bash")
-                         (list :command (concat "sh " (shell-quote-argument script))
-                               :description "Probe Bash authority profile")
-                       (list :expression (concat "(progn " expression ")") :mode "fresh")))
+                     (list :command (concat "sh " (shell-quote-argument script))
+                           :description "Probe Bash authority profile"))
                 (await-result)
                 (should (string-match-p "sandbox: bubblewrap" result))
                 (should-not (string-search success-output result))
@@ -219,15 +193,11 @@
         (when (buffer-live-p data) (kill-buffer data))
         (delete-directory parent t)
         (niwa-workspace-clear-registry))))
-  (tool-name narrow-p)
+  (narrow-p)
   :doc "Bash remembers already granted input alongside selected cache tree"
-  "Bash" nil
+  nil
   :doc "Bash capability narrowing affects later calls, not the approved invocation"
-  "Bash" t
-  :doc "fresh Eval remembers already granted input alongside selected cache tree"
-  "Eval" nil
-  :doc "fresh Eval capability narrowing affects later calls, not the approved invocation"
-  "Eval" t)
+  t)
 
 (niwa-deftest niwa-permission-queue--queued-execution-authority
   (:quiet t :doc "tree approval clears only queued executions with complete authority")

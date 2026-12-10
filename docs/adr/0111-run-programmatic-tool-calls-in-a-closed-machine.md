@@ -1,8 +1,8 @@
 # Run programmatic tool calls in a closed machine
 
-Status: accepted
+Status: superseded by [ADR 0138](0138-eval-with-native-tool-bridge.md).
 
-## Current decision
+## Former decision
 
 Niwa exposes programmatic tool calling as one hybrid model tool named
 `ToolCall`. The name is model-facing prompt surface, so it states what the
@@ -65,7 +65,7 @@ checkpoint. The guest machine is never serialized or resumed after restart.
 Runtime-generated prohibited calls fail before their dispatch, but may be
 constructed after earlier authorized calls; static preflight is not a transaction.
 
-The [dialect reference](../ptc-dialect.md) owns forms, primitives, regexps, limits,
+The former dialect reference owns forms, primitives, regexps, limits,
 and composition rules. The [tool manual](../tools.md) owns pipeline delivery and
 the native/discoverable capability boundary.
 

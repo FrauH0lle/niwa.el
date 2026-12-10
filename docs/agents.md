@@ -106,7 +106,7 @@ presets do not advertise each other's roles. A discoverable `Agent` is described
 by its ToolSearch contract instead.
 
 Tool inheritance includes both native request tools and the delegator's effective
-specialist catalog for ToolSearch/ToolCall, including configured and MCP tools.
+specialist catalog for ToolSearch and live Eval, including configured and MCP tools.
 Specialist identities are frozen as explicit category/name references. A nested
 default child inherits its immediate parent's catalog, not the root session's;
 an empty or request-restricted catalog does not grant additional tools. Named
@@ -228,7 +228,7 @@ wait started by the callback. The triggering mail remains queued until ordinary
 conversation delivery acknowledges it; another WaitAgent observes that mail
 immediately even when the previous callback failed.
 Cancelling an individual tool call (including MCP timeout or disconnect, and a
-`ToolCall` that wraps the wait) also releases that call's wait, timer and
+live `Eval` that wraps the wait) also releases that call's wait, timer and
 waiting activity, without cancelling the surrounding turn or a later wait.
 `InterruptAgent` aborts one retained non-root agent's current turn by canonical
 path, returns its previous activity, and leaves its identity, conversation,

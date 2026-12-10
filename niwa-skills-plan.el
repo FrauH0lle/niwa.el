@@ -26,14 +26,14 @@
 (declare-function niwa-skill-context "niwa-skills-core" (cl-x) t)
 (declare-function niwa-skill-name "niwa-skills-core" (cl-x) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (cl-x) t)
-(declare-function niwa-skills-intersect-ptc-primitives
+(declare-function niwa-skills-intersect-bridge-tools
                   "niwa-skills-core" (left right))
 (declare-function niwa-skills-source-key
                   "niwa-skills-core" (source-file))
 (autoload 'niwa-skill-context "niwa-skills-core")
 (autoload 'niwa-skill-name "niwa-skills-core")
 (autoload 'niwa-skill-source-file "niwa-skills-core")
-(autoload 'niwa-skills-intersect-ptc-primitives "niwa-skills-core")
+(autoload 'niwa-skills-intersect-bridge-tools "niwa-skills-core")
 (autoload 'niwa-skills-source-key "niwa-skills-core")
 
 ;; `niwa-skills-input'
@@ -360,7 +360,7 @@ function uses recorded extents and never scans TEXT."
         command-inputs
         instruction-attachments
         permission-rules
-        (ptc-primitives :unrestricted)
+        (bridge-tools :unrestricted)
         hook-rules
         (seen-attachments (make-hash-table :test #'equal))
         single-command-context)
@@ -388,10 +388,10 @@ function uses recorded extents and never scans TEXT."
               (setq permission-rules
                     (append permission-rules
                             (plist-get context :permission-rules))
-                    ptc-primitives
-                    (niwa-skills-intersect-ptc-primitives
-                     ptc-primitives
-                     (plist-get context :ptc-primitives))
+                    bridge-tools
+                    (niwa-skills-intersect-bridge-tools
+                     bridge-tools
+                     (plist-get context :bridge-tools))
                     hook-rules
                     (append hook-rules (plist-get context :hook-rules)))
               (when (= command-count 1)
@@ -419,7 +419,7 @@ function uses recorded extents and never scans TEXT."
           :command-inputs (nreverse command-inputs)
           :instruction-attachments (nreverse instruction-attachments)
           :permission-rules permission-rules
-          :ptc-primitives ptc-primitives
+          :bridge-tools bridge-tools
           :hook-rules hook-rules
           :single-command-context single-command-context)))
 
@@ -455,7 +455,7 @@ function uses recorded extents and never scans TEXT."
            "\n\n"))
          (request-context
           (list :permission-rules (plist-get aggregate :permission-rules)
-                :ptc-primitives (plist-get aggregate :ptc-primitives)
+                :bridge-tools (plist-get aggregate :bridge-tools)
                 :hook-rules (plist-get aggregate :hook-rules)
                 :invoked-skills (plist-get prepared :invoked-skills))))
     (when (= (plist-get aggregate :command-count) 1)

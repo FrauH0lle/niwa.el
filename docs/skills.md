@@ -301,7 +301,7 @@ The model-facing roster and `ListSkills` include the exact registered resource
 address for each file-backed entry. Package guidance directs source inspection
 to `Read` on that address and resource discovery to `Read("skill://")`, avoiding
 host-directory rediscovery for known skills. This does not invoke the skill.
-The `ToolCall` expression `(Skill :name "...")` still prepares and invokes it.
+The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation, and raw
 skill development uses ordinary
 filesystem grants.
@@ -525,7 +525,7 @@ Current fields include:
 - `name`, `display-name`, `description`
 - `argument-hint`, `arguments`
 - `user-invocable`, `disable-model-invocation`
-- `allowed-tools`, `ptc-primitives`
+- `allowed-tools`, `bridge-tools`
 - `model`, `effort`
 - `context`, `agent`
 - `paths`
@@ -879,19 +879,13 @@ an abort stops the skill's commands with the turn. A slot that changed hands
 mid-turn once let a turn end against a stand-in and be put back afterwards,
 reported as running forever, and made ACP turns stop as interrupted.
 
-## ToolCall Primitives
+## Eval bridge tools
 
-`ptc-primitives` narrows the nested tools visible to ToolCall for a command
-skill. Omitting the field leaves the request roster unchanged; an explicit
-empty list allows no nested tools. Stacked commands intersect their lists, so
-adding a skill can only remove authority. The result is intersected again with
-the request's native and discoverable capabilities; it
-never grants or activates a tool. Instruction occurrences ignore this field
-because they do not own the consuming request. Retained agents carry
-ToolCall through their own role tools; prepared fork metadata neither grants
-nor narrows it, so `ptc-primitives` applies only to the request that owns the
-skill, and a child invocation's callable roster comes from its own native and
-discoverable tools. Composition admission is a separate restriction.
+`bridge-tools` narrows the Niwa tools a command skill can call through live
+Eval. An omitted field leaves the roster unchanged; an empty list disables
+bridge calls. Stacked skills intersect their lists with the request roster.
+The field neither adds tools nor restricts arbitrary Lisp. A retained agent
+uses its own tool roster. The native Skill tool delivers instructions directly.
 
 ## Hooks
 
@@ -1047,15 +1041,14 @@ scope, replacement, and explicit user deactivation govern its lifetime.
 The record list is not serialized in the session sidecar; cold resume relies
 on the restored transcript and retained summary. See [compaction](compaction.md)
 for evidence selection and input-size limits.
-Restored `Skill` results, including direct ToolCall invocations, retain their complete instruction text in summary
+Restored `Skill` results retain their complete instruction text in summary
 evidence; the ordinary tool-output cap does not discard trailing obligations.
 
 Path discovery runs at the shared post-tool pipeline hook, so native and
-ToolCall child operations use the same recipient and delivery acknowledgement.
+Eval child operations use the same recipient and delivery acknowledgement.
 Hook metadata retains the tool category; equal names on different servers do
 not select another tool's path extractor. Failed path attempts can also suggest
-optional guidance. A notice requires an available native Skill or an effective
-Skill capability through ToolCall.
+optional guidance. A notice requires an available native `Skill` tool.
 
 ## Catalog delivery
 

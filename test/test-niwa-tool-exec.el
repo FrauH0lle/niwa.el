@@ -22,7 +22,6 @@
 (require 'niwa-execution-target)
 (require 'niwa-hooks)
 (require 'niwa-pipeline)
-(require 'niwa-ptc-driver)
 (require 'niwa-sandbox)
 (require 'niwa-sleep)
 (require 'niwa-session-rewind)
@@ -514,13 +513,6 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (eq 'error (plist-get result :status)))
     (should (plist-get (plist-get result :render-data) :control-succeeded-p))
     (should (eq 'failure (plist-get (plist-get result :render-data) :outcome)))
-    (cl-letf (((symbol-function 'niwa-ptc-intern)
-               (lambda (_state _symbol) :error))
-              ((symbol-function 'niwa-ptc-check-value) #'ignore))
-      (pcase-let ((`(,status ,text (:error ,value))
-                   (niwa-ptc-driver--classify-outcome nil result)))
-        (should (eq 'error status))
-        (should (equal text value))))
     (let* ((data (plist-put (copy-sequence (plist-get result :render-data))
                             :status (plist-get result :status)))
            (row (niwa-tool-exec--render-bash
@@ -1586,19 +1578,9 @@ the execution boundary owns the session's single unavailable warning"
          (preserve-ui (seq-find (lambda (arg)
                                   (equal "preserve_ui"
                                          (plist-get arg :name)))
-                                args))
-         (sandbox (seq-find (lambda (arg)
-                              (equal "sandbox_permissions"
-                                     (plist-get arg :name)))
-                            args))
-         (additional (seq-find (lambda (arg)
-                                 (equal "additional_permissions"
-                                        (plist-get arg :name)))
-                               args))
-         (filesystem
-          (plist-get (plist-get additional :properties) :file_system)))
+                                args)))
     (should (equal "string" (plist-get mode :type)))
-    (should (equal ["live" "fresh" "sandbox"] (plist-get mode :enum)))
+    (should (equal ["live" "batch"] (plist-get mode :enum)))
     (should (plist-get mode :optional))
     (let ((yield (seq-find (lambda (arg) (equal "yield_time_ms" (plist-get arg :name))) args)))
       (should (equal "integer" (plist-get yield :type)))
@@ -1607,18 +1589,10 @@ the execution boundary owns the session's single unavailable warning"
       (should (plist-get yield :optional)))
     (should (equal "boolean" (plist-get preserve-ui :type)))
     (should (plist-get preserve-ui :optional))
-    (should (equal ["use_default" "with_additional_permissions"
-                    "require_escalated"]
-                   (plist-get sandbox :enum)))
-    (should (equal "boolean"
-                   (plist-get (plist-get (plist-get additional :properties)
-                                         :network)
-                              :type)))
-    (dolist (access '(:read :write))
-      (let ((schema (plist-get (plist-get filesystem :properties) access)))
-        (should (equal "array" (plist-get schema :type)))
-        (should (equal "string"
-                       (plist-get (plist-get schema :items) :type)))))
+    (should-not (seq-some (lambda (arg)
+                           (member (plist-get arg :name)
+                                   '("sandbox_permissions" "additional_permissions" "reset")))
+                         args))
     (should
      (eq 'invalid-enum
          (plist-get
@@ -1626,265 +1600,14 @@ the execution boundary owns the session's single unavailable warning"
                 tool '(:expression "(+ 1 2)" :mode "bogus")))
           :kind)))))
 
-(defun niwa-tool-exec-test--sandbox-call (expression &rest args)
-  "Run EXPRESSION with sandbox tool ARGS and await its result text."
-  (let (reply)
-    (funcall (niwa-tool-handler (niwa-tool-get "Eval"))
-             (lambda (value) (setq reply value))
-             (append (list :mode "sandbox" :expression expression) args))
-    (with-timeout (10 (error "Sandbox Eval timed out"))
-      (while (not reply) (accept-process-output nil 0.02)))
-    (plist-get reply :result)))
-
-(niwa-deftest niwa-tool-exec--eval-sandbox
-  (:vars* ((root (make-temp-file "sandbox-tool-" t))
-           (default-directory (file-name-as-directory root))
-           (niwa--session (niwa-session--create
-                             :name "sandbox" :working-directory default-directory
-                             :workspace (niwa-workspace--create :root default-directory)))
-           (niwa-eval-sandbox--sessions (make-hash-table :test #'eq))
-           (niwa-eval-sandbox-idle-timeout nil))
-   :before-each (niwa-tool-exec--register)
-   :after-each (progn (niwa-execution-teardown-session niwa--session)
-                      (delete-directory root t)))
-  (progn
-    (unless (plist-get (niwa-sandbox-probe) :available) (ert-skip "No confinement backend"))
-    ,test)
-  (test)
-  :doc "registered Eval persists definitions, resets and isolates agent owners"
-  (progn
-    (should (string-search "Sandbox started; features:"
-                           (niwa-tool-exec-test--sandbox-call "(defun sandbox-answer () 42)")))
-    (let ((text (niwa-tool-exec-test--sandbox-call "(sandbox-answer)")))
-      (should (string-search "Result:\n42" text))
-      (should (string-search "Sandbox reused; features:" text)))
-    (let ((niwa--current-request
-           (niwa-request--create :session niwa--session :origin "/root/agent")))
-      (should (string-search "Result:\nnil"
-                             (niwa-tool-exec-test--sandbox-call "(fboundp 'sandbox-answer)"))))
-    (let ((text (niwa-tool-exec-test--sandbox-call "(fboundp 'sandbox-answer)" :reset t)))
-      (should (string-search "Result:\nnil" text))
-      (should (string-search "Earlier definitions are gone" text))))
-  :doc "captures child output, messages and bounded signal-time backtraces"
-  (let ((text (niwa-tool-exec-test--sandbox-call
-               "(progn (princ \"hello\") (message \"note\") (error \"boom\"))")))
-    (dolist (section '("STDOUT:\nhello" "MESSAGES:\nnote" "BACKTRACE:" "boom"))
-      (should (string-search section text))))
-  :doc "capture locals do not collide with evaluated definitions"
-  (should (string-search "Result:\n42"
-                         (niwa-tool-exec-test--sandbox-call
-                          "(progn (defvar stdout 42) (defvar messages nil) stdout)")))
-  :doc "large values and output are truncated in the child, not protocol failures"
-  (let ((text (niwa-tool-exec-test--sandbox-call
-               "(progn (princ (make-string 1100000 ?x)) (make-string 1100000 ?y))")))
-    (should (string-prefix-p "Result:" text))
-    (should (string-search "[Output truncated]" text))
-    (should (< (length text) 33000)))
-  :doc "busy calls refuse and owning request cancellation kills the service"
-  (progn
-    (niwa-tool-exec-test--sandbox-call "t")
-    (let ((niwa--current-request
-           (niwa-request--create :session niwa--session :origin "/root")) reply)
-      (niwa-tool-exec--eval (lambda (value) (setq reply value))
-                              '(:mode "sandbox" :expression "(sleep-for 30)"))
-      (should (string-search "busy" (error-message-string
-                                     (should-error (niwa-tool-exec-test--sandbox-call "t")))))
-      (niwa-request-cancel niwa--current-request)
-      (should (string-search "Earlier definitions are gone" (plist-get reply :result)))
-      (should-not (niwa-execution-session-live-p niwa--session))
-      (should-not (plist-get (niwa-eval-sandbox-status niwa--session "/root") :features))))
-  :doc "backend refusal is a clean Eval error with fresh guidance and no invented loss"
-  (cl-letf (((symbol-function 'niwa-sandbox-probe)
-             (lambda (&optional _) '(:available nil :reason "No backend"))))
-    (let ((text (niwa-tool-exec-test--sandbox-call "t")))
-      (should (string-prefix-p "Error: Eval failed" text))
-      (should (string-search "Use fresh Eval" text))
-      (should-not (string-search "Sandbox started" text))
-      (should-not (string-search "Earlier definitions are gone" text))))
-  :doc "failed restart reports definition loss exactly once"
-  (progn
-    (niwa-tool-exec-test--sandbox-call "t")
-    (cl-letf (((symbol-function 'niwa-sandbox-probe)
-               (lambda (&optional _) '(:available nil :reason "No backend"))))
-      (let ((text (niwa-tool-exec-test--sandbox-call "t" :reset t)))
-        (should (string-prefix-p "Error: Eval failed" text))
-        (should (= 2 (length (split-string text "Earlier definitions are gone")))))))
-  :doc "yielded calls poll the inline result, retain activity and arm idle expiry after settlement"
-  (let* ((niwa-eval-sandbox-idle-timeout 60)
-         (niwa-execution-mailbox-delivery-function nil)
-         (expression "(progn (sleep-for 0.7) (princ \"printed\") (message \"note\") 42)")
-         initial final events
-         (niwa-execution-event-functions (list (lambda (event) (push event events)))))
-    (niwa-tool-exec-test--sandbox-call "t")
-    (let ((inline (niwa-tool-exec-test--sandbox-call expression))
-          (entry (niwa-eval-sandbox--entry niwa--session "/root")))
-      (niwa-tool-exec--eval (lambda (value) (setq initial value))
-                              (list :mode "sandbox" :expression expression :yield_time_ms 250))
-      (with-timeout (10 (error "Sandbox did not yield"))
-        (while (not initial) (accept-process-output nil 0.02)))
-      (let ((id (plist-get (plist-get initial :render-data) :execution-id)))
-        (should (stringp id))
-        (should (string-search id (plist-get (niwa-tool-exec--list-executions nil) :result)))
-        (should-not (niwa-eval-sandbox--entry-timer entry))
-        (should (niwa-execution-working-p))
-        (should (niwa-execution-owner-live-p niwa--session "/root"))
-        (should (niwa-execution-session-live-p niwa--session))
-        (dolist (reset '(nil t))
-          (should (string-search id (error-message-string
-                                    (should-error
-                                     (niwa-tool-exec-test--sandbox-call "t" :reset reset))))))
-        (dolist (input '("text" "\C-c"))
-          (should-error (niwa-tool-exec--write-stdin #'ignore
-                        (list :execution_id id :chars input))
-                        :type 'niwa-execution-input-error))
-        (niwa-tool-exec--write-stdin (lambda (value) (setq final value))
-                                       (list :execution_id id :yield_time_ms 5000))
-        (with-timeout (10 (error "Sandbox poll timed out"))
-          (while (not final) (accept-process-output nil 0.02)))
-        (should (equal inline (plist-get final :result)))
-        (let ((summary (plist-get
-                        (plist-get (seq-find (lambda (e) (eq (plist-get e :type) 'terminal))
-                                              events) :observation) :sandbox-summary)))
-          (should (= 1 (plist-get summary :attempt-count) (plist-get summary :started-count)))
-          (should-not (niwa-execution-telemetry-sandbox-summary-class summary))
-          (should-not (plist-get (plist-get final :render-data) :sandbox-summary)))
-        (should (timerp (niwa-eval-sandbox--entry-timer entry)))
-        (should-not (niwa-execution-working-p))
-        (should-not (niwa-execution-owner-live-p niwa--session "/root"))
-        (should-not (niwa-execution-session-live-p niwa--session))
-        (let ((facts (plist-get (seq-find (lambda (e) (eq (plist-get e :type) 'terminal))
-                                          events) :facts)))
-          (should (eq 'sandbox (plist-get facts :eval-mode)))
-          (should (string-search "Background Eval completed"
-                                 (niwa-view-audit--breadcrumb-label (list :facts facts))))))))
-  :doc "yield survives request cancellation; stop kills the sandbox and reports loss"
-  (let ((niwa--current-request (niwa-request--create :session niwa--session :origin "/root"))
-        (niwa-execution-mailbox-delivery-function nil) initial stopped)
-    (niwa-tool-exec--eval (lambda (value) (setq initial value))
-                            '(:mode "sandbox" :expression "(sleep-for 30)" :yield_time_ms 250))
-    (with-timeout (10 (error "Sandbox did not yield"))
-      (while (not initial) (accept-process-output nil 0.02)))
-    (let* ((entry (niwa-eval-sandbox--entry niwa--session "/root"))
-           (service (niwa-eval-sandbox--entry-service entry))
-           (id (plist-get (plist-get initial :render-data) :execution-id)))
-      (niwa-request-cancel niwa--current-request)
-      (should (niwa-execution-service-live-p service))
-      (niwa-tool-exec--stop-execution (lambda (value) (setq stopped value))
-                                        (list :execution_id id))
-      (with-timeout (10 (error "Sandbox did not stop"))
-        (while (not stopped) (accept-process-output nil 0.02)))
-      (should (string-search "Earlier definitions are gone" (plist-get stopped :result)))
-      (should (eq 'stopped (plist-get (plist-get stopped :render-data) :termination)))
-      (should-not (niwa-execution-service-live-p service))
-      (should-not (niwa-eval-sandbox--entry-timer entry))
-      (let ((niwa--current-request nil))
-        (should (string-search "Earlier definitions are gone"
-                               (niwa-tool-exec-test--sandbox-call "t"))))))
-  :doc "yielded sandbox holds sleep and blocks history/transfer until user Stop All"
-  (let ((niwa-execution-mailbox-delivery-function nil)
-        (niwa-execution-state-change-hook '(niwa-sleep-update))
-        (niwa-sleep-inhibit t)
-        (niwa-sleep-inhibit-command '("cat"))
-        (niwa-sleep--poll-interval 0.05)
-        (niwa-sleep--timer nil) (niwa-sleep--process nil)
-        (niwa-sleep--held-reasons nil) (niwa-sleep--failed nil)
-        initial final held)
-    (unwind-protect
-        (progn
-          (niwa-tool-exec-test--sandbox-call "t")
-          ;; Idle services alone do not obstruct either boundary.
-          (should-not (niwa-session-rewind-assert-stable-source
-                       niwa--session (current-buffer) "rewind"))
-          (should (niwa-session-control-transfer-drained-p niwa--session))
-          (should-not (member "command running" (niwa-sleep--reasons)))
-          (niwa-tool-exec--eval
-           (lambda (value) (setq initial value))
-           '(:mode "sandbox" :expression "(sleep-for 30)" :yield_time_ms 250))
-          (with-timeout (5 (error "Sandbox did not yield and hold sleep"))
-            (while (not (and initial (process-live-p niwa-sleep--process)))
-              (accept-process-output nil 0.02)))
-          (setq held niwa-sleep--process)
-          (should (equal '("command running") niwa-sleep--held-reasons))
-          (should (string-search
-                   "Stop live executions"
-                   (error-message-string
-                    (should-error
-                     (niwa-session-rewind-assert-stable-source
-                      niwa--session (current-buffer) "rewind") :type 'user-error))))
-          (should (equal "a live execution"
-                         (niwa-session-control-transfer-drain-blocker niwa--session)))
-          (should-not (niwa-session-control-transfer-drained-p niwa--session))
-          (should (> (niwa-execution-stop-all-user niwa--session) 0))
-          (niwa-tool-exec--write-stdin
-           (lambda (value) (setq final value))
-           (list :execution_id (plist-get (plist-get initial :render-data) :execution-id)))
-          (with-timeout (5 (error "Stop All did not settle and release sleep"))
-            (while (not (and final (not (process-live-p held))))
-              (accept-process-output nil 0.02)))
-          (should (eq 'stopped (plist-get (plist-get final :render-data) :termination)))
-          (should (string-search "Earlier definitions are gone" (plist-get final :result)))
-          (should-not (plist-get (niwa-eval-sandbox-status niwa--session "/root") :features))
-          (should-not (niwa-execution-working-p))
-          (should-not niwa-sleep--process)
-          (should-not niwa-sleep--held-reasons)
-          (should-not niwa-sleep--timer)
-          (should-not (niwa-session-rewind-assert-stable-source
-                       niwa--session (current-buffer) "rewind"))
-          (should (niwa-session-control-transfer-drained-p niwa--session)))
-      (niwa-sleep-stop)))
-  :doc "queued calls reserve the owner and cancel without launching a child"
-  (let* ((state (niwa-execution--state-for-session niwa--session))
-         (lease (niwa-execution-scheduler-submit
-                 (niwa-execution--state-scheduler state) 'exclusive #'ignore))
-         (niwa--current-request (niwa-request--create :session niwa--session :origin "/root"))
-         reply)
-    (unwind-protect
-        (progn
-          (niwa-tool-exec--eval (lambda (value) (setq reply value))
-                                  '(:mode "sandbox" :expression "42"))
-          (should-not reply)
-          (should-not (plist-get (niwa-eval-sandbox-status niwa--session "/root") :age-seconds))
-          (let ((message (error-message-string
-                          (should-error (niwa-tool-exec-test--sandbox-call "t")))))
-            (should (string-search "foreground" message))
-            (should-not (string-search "execution_id" message)))
-          (niwa-request-cancel niwa--current-request)
-          (should reply)
-          (should-not (niwa-execution-session-live-p niwa--session)))
-      (niwa-execution-scheduler-release lease)))
-  :doc "large yielded replies are bounded in polling, mailbox and transcript; completion offers root wake"
-  (dolist (delivery '(poll mailbox))
-    (let* ((niwa-execution-inline-output-limit 1024)
-           (niwa-execution-mailbox-delivery-function
-            (and (eq delivery 'mailbox) #'niwa-tool-exec-handle-execution-event))
-           initial final events (wakes 0)
-           (niwa-execution-event-functions (list (lambda (event) (push event events)))))
-      (cl-letf (((symbol-function 'niwa-pending-inputs-offer-idle-work)
-                 (lambda (&rest _) (cl-incf wakes))))
-        (niwa-tool-exec--eval (lambda (value) (setq initial value))
-                                '(:mode "sandbox" :expression "(progn (sleep-for 0.7) (make-string 10000 ?x))"
-                                  :yield_time_ms 250))
-        (with-timeout (10 (error "Sandbox did not yield"))
-          (while (not initial) (accept-process-output nil 0.02)))
-        (when (eq delivery 'poll)
-          (niwa-tool-exec--write-stdin (lambda (value) (setq final value))
-                                         (list :execution_id (plist-get (plist-get initial :render-data) :execution-id)
-                                               :yield_time_ms 5000)))
-        (with-timeout (10 (error "Sandbox did not settle"))
-          (while (not (seq-find (lambda (e) (eq (plist-get e :type) 'terminal)) events))
-            (accept-process-output nil 0.02)))
-        (let* ((event (seq-find (lambda (e) (eq (plist-get e :type) 'terminal)) events))
-               (preview (plist-get (plist-get event :observation) :result)))
-          (should (plist-get event :whole-output-truncated-p))
-          (should (string-search "tool output truncated" preview))
-          (should (< (length preview) 1200))
-          (should (equal preview (plist-get (niwa-execution-transcript-terminal-render-data event)
-                                            :execution-output)))
-          (should (string-search preview
-                                 (if (eq delivery 'poll) (plist-get final :result)
-                                   (plist-get (car (niwa-agent-control-context-mailbox niwa--session))
-                                              :payload))))
-          (should (= wakes (if (eq delivery 'mailbox) 1 0))))))))
+(defun niwa-tool-exec-test--call-eval (callback args)
+  "Run Eval ARGS, allowing live evaluation to deliver to CALLBACK."
+  (if (equal (plist-get args :mode) "batch")
+      (niwa-tool-exec--eval callback args)
+    (let (done)
+      (niwa-tool-exec--eval (lambda (result) (setq done t) (funcall callback result)) args)
+      (with-timeout (5 (ert-fail "Live Eval did not settle"))
+        (while (not done) (accept-process-output nil 0.01))))))
 
 (niwa-deftest niwa-tool-exec--eval
   (:vars* ((eval-directory (make-temp-file "niwa-eval-test-" t))
@@ -1900,20 +1623,20 @@ the execution boundary owns the session's single unavailable warning"
   (test)
   :doc "errors on missing expression"
   (should-error
-   (niwa-tool-exec--eval #'ignore (list))
+   (niwa-tool-exec-test--call-eval #'ignore (list))
    :type 'error)
-  :doc "live Eval runs inline even when the caller supplies child defaults"
+  :doc "live Eval returns without an execution ID"
   (let (reply)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (result) (setq reply result))
      '(:expression "(+ 1 2)" :mode "live" :reset :json-false
        :preserve_ui t :yield_time_ms 10000 :sandbox_permissions "use_default"
        :additional_permissions (:network :json-false :file_system (:read [] :write []))))
     (should (string-search "Result:\n3" (plist-get reply :result)))
     (should-not (plist-get (plist-get reply :render-data) :execution-id)))
-  :doc "rejects fresh TTY"
-  (should-error (niwa-tool-exec--eval #'ignore '(:expression "1" :mode "fresh" :tty t)))
-  :doc "fresh yielding polls the same result as inline completion and labels Eval"
+  :doc "rejects batch TTY"
+  (should-error (niwa-tool-exec-test--call-eval #'ignore '(:expression "1" :mode "batch" :tty t)))
+  :doc "batch yielding polls the same result as inline completion and labels Eval"
   (let* ((niwa-sandbox-mode 'off)
          (temporary-file-directory default-directory)
          (niwa-execution-mailbox-delivery-function nil)
@@ -1921,16 +1644,16 @@ the execution boundary owns the session's single unavailable warning"
          (niwa-execution-event-functions
           (list (lambda (event) (push event events))))
          (expression "(progn (sleep-for 0.7) (princ \"printed\") (message \"diagnostic\") 42)"))
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (result) (setq inline result))
-     (list :expression expression :mode "fresh" :yield_time_ms 10000))
+     (list :expression expression :mode "batch" :yield_time_ms 10000))
     (with-timeout (15 (error "Inline Eval timed out"))
       (while (null inline) (accept-process-output nil 0.02)))
     (should-not (plist-get (plist-get inline :render-data) :execution-id))
     (setq events nil)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (result) (setq yielded result))
-     (list :expression expression :mode "fresh" :yield_time_ms 250))
+     (list :expression expression :mode "batch" :yield_time_ms 250))
     (with-timeout (10 (error "Eval did not yield"))
       (while (null yielded) (accept-process-output nil 0.02)))
     (let* ((id (plist-get (plist-get yielded :render-data) :execution-id))
@@ -1959,7 +1682,7 @@ the execution boundary owns the session's single unavailable warning"
         (should-not (plist-get event :whole-output-truncated-p))
         (let* ((render-data (niwa-execution-transcript-terminal-render-data event))
                (rendered (niwa-tool-exec--render-eval
-                          "Eval" (list :mode "fresh" :expression expression)
+                          "Eval" (list :mode "batch" :expression expression)
                           (plist-get yielded :result) render-data)))
           (should (equal (plist-get inline :result) (plist-get rendered :body)))
           (should (eq 'success (plist-get rendered :status))))
@@ -1970,7 +1693,7 @@ the execution boundary owns the session's single unavailable warning"
                                      "<agent-message type=\"EXECUTION\" kind=\"eval\" termination=\"exited\" outcome=\"success\">"
                                      nil "/root/child" "")))))
       (should-not (niwa-execution--record-teardown-function record))
-      (should-not (directory-files default-directory nil "\\`niwa-eval-fresh-"))))
+      (should-not (directory-files default-directory nil "\\`niwa-eval-batch-"))))
   :doc "bounds large yielded values in polls, mail and durable output, but not inline"
   (dolist (delivery '(inline poll mailbox))
     (let* ((niwa-sandbox-mode 'off)
@@ -1981,10 +1704,10 @@ the execution boundary owns the session's single unavailable warning"
            (niwa-execution-event-functions
             (list (lambda (event) (push event events)))))
       (cl-letf (((symbol-function 'niwa-pending-inputs-offer-idle-work) #'ignore))
-        (niwa-tool-exec--eval
+        (niwa-tool-exec-test--call-eval
          (lambda (result) (setq initial result))
          (list :expression "(progn (sleep-for 0.7) (make-string 2000000 ?x))"
-               :mode "fresh" :yield_time_ms (if (eq delivery 'inline) 10000 250)))
+               :mode "batch" :yield_time_ms (if (eq delivery 'inline) 10000 250)))
         (with-timeout (15 (error "Large Eval did not return or yield"))
           (while (null initial) (accept-process-output nil 0.02)))
         (if (eq delivery 'inline)
@@ -2015,14 +1738,14 @@ the execution boundary owns the session's single unavailable warning"
               ;; Model delivery may append a sandbox disclosure to the preview.
               (should (string-search preview payload))
               (should (< (length payload) (+ niwa-execution-inline-output-limit 1000)))))))))
-  :doc "yielded fresh calls stream messages into a running poll"
+  :doc "yielded batch calls stream messages into a running poll"
   (let ((niwa-sandbox-mode 'off)
         (niwa-execution-mailbox-delivery-function nil)
         yielded polled)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (result) (setq yielded result))
      '(:expression "(progn (while (not (file-exists-p \"emit-message\")) (sleep-for 0.02)) (message \"poll progress\") (sleep-for 30))"
-       :mode "fresh" :yield_time_ms 250))
+       :mode "batch" :yield_time_ms 250))
     (with-timeout (10 (error "Eval did not yield"))
       (while (null yielded) (accept-process-output nil 0.02)))
     (with-temp-file "emit-message" (insert "ready"))
@@ -2034,15 +1757,15 @@ the execution boundary owns the session's single unavailable warning"
       (while (null polled) (accept-process-output nil 0.02)))
     (should (string-search "poll progress" (plist-get polled :result)))
     (should (eq 'running (plist-get (plist-get polled :render-data) :state))))
-  :doc "fresh stop retains streamed messages and teardown removes temporary files"
+  :doc "batch stop retains streamed messages and teardown removes temporary files"
   (dolist (action '(stop teardown))
     (let* ((temporary-file-directory default-directory)
            (niwa-sandbox-mode 'off)
            (niwa-execution-mailbox-delivery-function nil)
            yielded stopped)
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (result) (setq yielded result))
-       '(:expression "(progn (message \"stop progress\") (sleep-for 30))" :mode "fresh" :yield_time_ms 250))
+       '(:expression "(progn (message \"stop progress\") (sleep-for 30))" :mode "batch" :yield_time_ms 250))
       (with-timeout (10 (error "Eval did not yield"))
         (while (null yielded) (accept-process-output nil 0.02)))
       (let* ((id (plist-get (plist-get yielded :render-data) :execution-id))
@@ -2051,7 +1774,7 @@ the execution boundary owns the session's single unavailable warning"
         (with-timeout (10 (error "Fresh message did not reach the spool"))
           (while (not (string-search "stop progress" (niwa-execution--read-output record)))
             (accept-process-output nil 0.02)))
-        (should (= 2 (length (directory-files default-directory nil "\\`niwa-eval-fresh-"))))
+        (should (= 2 (length (directory-files default-directory nil "\\`niwa-eval-batch-"))))
         (if (eq action 'stop)
             (progn
               (niwa-tool-exec--stop-execution
@@ -2065,17 +1788,17 @@ the execution boundary owns the session's single unavailable warning"
                              (niwa-tool-exec-completion 'stopped 'failure))))
           (niwa-execution-teardown-session niwa--session))
         (should-not (niwa-execution-process-live-p child))
-        (should-not (directory-files default-directory nil "\\`niwa-eval-fresh-")))))
-  :doc "fresh independent completion delivers its formatted result and offers a root wake"
+        (should-not (directory-files default-directory nil "\\`niwa-eval-batch-")))))
+  :doc "batch independent completion delivers its formatted result and offers a root wake"
   (let* ((niwa-sandbox-mode 'off)
          (niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
          yielded offered)
     (cl-letf (((symbol-function 'niwa-pending-inputs-offer-idle-work)
                (lambda (buffer) (push buffer offered))))
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (result) (setq yielded result))
        '(:expression "(progn (sleep-for 0.7) (message \"mail diagnostic\") 42)"
-         :mode "fresh" :yield_time_ms 250))
+         :mode "batch" :yield_time_ms 250))
       (with-timeout (15 (error "Eval mailbox completion timed out"))
         (while (null offered) (accept-process-output nil 0.02))))
     (should (plist-get (plist-get yielded :render-data) :execution-id))
@@ -2084,48 +1807,16 @@ the execution boundary owns the session's single unavailable warning"
       (should (equal "eval" (plist-get (plist-get message :meta) :kind)))
       (should (string-search "Result:\n42\n\nMESSAGES:\nmail diagnostic"
                              (plist-get message :payload)))))
-  :doc "passes approved network authority only to fresh Eval"
-  (let (captured)
-    (cl-letf (((symbol-function 'niwa-tool-exec--eval-fresh)
-               (lambda (_callback expression result-format additional
-                                  &optional sandbox-permissions _args)
-                 (setq captured (list expression result-format additional
-                                      sandbox-permissions)))))
-      (niwa-tool-exec--eval
-       #'ignore
-       '(:expression "(+ 1 2)"
-                     :mode "fresh"
-                     :sandbox_permissions "with_additional_permissions"
-                     :additional_permissions (:network t)
-                     :justification "Fetch package metadata?")))
-    (should (equal '("(+ 1 2)" nil (:network t) nil) captured)))
-  :doc "passes approved full escalation only to fresh Eval"
-  (let (captured)
-    (cl-letf (((symbol-function 'niwa-tool-exec--eval-fresh)
-               (lambda (_callback expression _result-format additional
-                                  &optional sandbox-permissions _args)
-                 (setq captured (list expression additional
-                                      sandbox-permissions)))))
-      (niwa-tool-exec--eval
-       #'ignore
-       '(:expression "(+ 1 2)"
-                     :mode "fresh"
-                     :sandbox_permissions "require_escalated"
-                     :justification "Run fresh Eval without confinement?")))
-    (should (equal '("(+ 1 2)" nil require-escalated) captured)))
   :doc "evaluates simple expression"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression "(+ 1 2 3)"))
-    (should (string-match-p "Result:\n6" result))
-    (should (string-match-p
-             "Live Eval ran inside Emacs without child-process confinement"
-             result)))
+    (should (string-match-p "Result:\n6" result)))
   :doc "captures printed output"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression "(princ \"hello world\")"))
@@ -2141,10 +1832,9 @@ the execution boundary owns the session's single unavailable warning"
                     downstream response
                     (set-message-functions
                      (list (lambda (text) (push text downstream) nil))))
-               (niwa-tool-exec--eval-live
-                (lambda (value) (setq response value))
-                "(progn (message \"live hello\") (message \"live again\") 42)"
-                nil t)
+               (setq response
+                     (niwa-tool-exec--eval-live
+                      #'ignore "(progn (message \"live hello\") (message \"live again\") 42)" nil))
                (with-temp-file ,result-file
                  (prin1 (list response (nreverse downstream)
                               (with-current-buffer "*Messages*" (buffer-string)))
@@ -2161,7 +1851,7 @@ the execution boundary owns the session's single unavailable warning"
           (with-timeout (30 (error "Live message fixture timed out"))
             (while (process-live-p child) (accept-process-output child 0.05)))
           (should (zerop (process-exit-status child)))
-          (let* ((data (niwa-tool-exec--eval-read-fresh-result result-file))
+          (let* ((data (niwa-tool-exec--eval-read-batch-result result-file))
                  (result (plist-get (car data) :result)))
             (should (string-search "Result:\n42" result))
             (should (string-search "MESSAGES:\nlive hello\nlive again" result))
@@ -2169,19 +1859,19 @@ the execution boundary owns the session's single unavailable warning"
             (should (string-search "live hello\nlive again" (caddr data)))))
       (when (process-live-p child) (delete-process child))
       (delete-file result-file)))
-  :doc "returns fresh messages on success"
+  :doc "returns batch messages on success"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (value) (setq result (plist-get value :result)))
-     '(:expression "(progn (message \"fresh hello\") 42)" :mode "fresh"))
+     '(:expression "(progn (message \"batch hello\") 42)" :mode "batch"))
     (with-timeout (30 (error "Fresh messages timed out"))
       (while (null result) (accept-process-output nil 0.05)))
     (should (string-search "Result:\n42" result))
-    (should (string-search "MESSAGES:\nfresh hello" result)))
+    (should (string-search "MESSAGES:\nbatch hello" result)))
   :doc "keeps injection results compact in both modes"
-  (dolist (mode '("live" "fresh"))
+  (dolist (mode '("live" "batch"))
     (let (result)
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (value) (setq result (plist-get value :result)))
        (list :expression "(progn (princ \"printed\") 42)"
              :result-format "injection" :mode mode))
@@ -2192,9 +1882,9 @@ the execution boundary owns the session's single unavailable warning"
       (should-not (string-search "BACKTRACE:" result))
       (should-not (string-search "MESSAGES:" result))))
   :doc "returns pre-error output and a bounded failing frame in both modes"
-  (dolist (mode '("live" "fresh"))
+  (dolist (mode '("live" "batch"))
     (let (result)
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (value) (setq result (plist-get value :result)))
        (list :expression "(progn (princ \"before failure\") (error \"failing frame\"))"
              :mode mode))
@@ -2218,12 +1908,12 @@ the execution boundary owns the session's single unavailable warning"
                                (niwa-tool-exec--eval-capture-backtrace))))
     (should (equal rendered (seq-take frames niwa-tool-exec--eval-backtrace-frames))))
   :doc "visibly truncates deep and overlong backtraces in both modes"
-  (dolist (mode '("live" "fresh"))
+  (dolist (mode '("live" "batch"))
     (dolist (expression
              '("(funcall (letrec ((recur (lambda (n) (if (zerop n) (error \"deep\") (funcall recur (1- n)))))) recur) 50)"
                "(error \"%s\" (make-string 10000 ?x))"))
       (let (result)
-        (niwa-tool-exec--eval
+        (niwa-tool-exec-test--call-eval
          (lambda (value) (setq result (plist-get value :result)))
          (list :expression expression :mode mode))
         (with-timeout (30 (error "Truncated result timed out"))
@@ -2233,12 +1923,12 @@ the execution boundary owns the session's single unavailable warning"
           (setq trace (car (split-string trace "\n\n\\(?:Execution:\\|\\[sandbox:\\)")))
           (should (<= (length trace) niwa-tool-exec--eval-backtrace-chars))
           (should (string-suffix-p niwa-tool-exec--eval-backtrace-marker trace))))))
-  :doc "returns fresh errors with unreadable error data"
+  :doc "returns batch errors with unreadable error data"
   (let (result envelope)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (value) (setq envelope value result (plist-get value :result)))
      '(:expression "(signal 'wrong-type-argument (list 'numberp (current-buffer)))"
-       :mode "fresh"))
+       :mode "batch"))
     (with-timeout (30 (error "Unreadable error timed out"))
       (while (null result) (accept-process-output nil 0.05)))
     (should (string-prefix-p "Error: Eval failed with error wrong-type-argument" result))
@@ -2248,7 +1938,7 @@ the execution boundary owns the session's single unavailable warning"
     (should (string-search "BACKTRACE:" result)))
   :doc "passes large live output intact to the shared pipeline"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression
@@ -2256,10 +1946,10 @@ the execution boundary owns the session's single unavailable warning"
            :mode "live"))
     (should (string-search (make-string 100 ?t) result))
     (should-not (string-search "Output truncated" result)))
-  :doc "prints shared structure once in live and fresh results"
-  (dolist (mode '("live" "fresh"))
+  :doc "prints shared structure once in live and batch results"
+  (dolist (mode '("live" "batch"))
     (let (result)
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (r)
          (setq result (niwa-tool-exec-test--handler-result r)))
        ;; Without shared-structure notation this prints 2^22 leaves.
@@ -2272,14 +1962,14 @@ the execution boundary owns the session's single unavailable warning"
       (should (< (length result) 4096))))
   :doc "reports eval errors"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression "(error \"test error\")"))
     (should (string-match-p "Error:.*test error" result)))
   :doc "returns string results with %S formatting"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression "\"hello\""))
@@ -2295,7 +1985,7 @@ the execution boundary owns the session's single unavailable warning"
     (make-directory module-dir t)
     (unwind-protect
         (progn
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (r)
              (setq result (niwa-tool-exec-test--handler-result r)))
            (list :expression "default-directory"))
@@ -2314,7 +2004,7 @@ the execution boundary owns the session's single unavailable warning"
           (delete-other-windows)
           (split-window-right)
           (should (= 2 (length (window-list))))
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (r)
              (setq result (niwa-tool-exec-test--handler-result r))
              (should (= 2 (length (window-list)))))
@@ -2330,7 +2020,7 @@ the execution boundary owns the session's single unavailable warning"
           (delete-other-windows)
           (split-window-right)
           (should (= 2 (length (window-list))))
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (r)
              (setq result (niwa-tool-exec-test--handler-result r)))
            (list :expression "(delete-other-windows)"
@@ -2338,7 +2028,7 @@ the execution boundary owns the session's single unavailable warning"
           (should (string-match-p "Result:" result))
           (should (= 1 (length (window-list)))))
       (set-window-configuration original)))
-  :doc "evaluates simple expressions in fresh mode"
+  :doc "evaluates simple expressions in batch mode"
   (let ((original-start
          (symbol-function 'niwa-execution-start-bash))
         (child-starts 0)
@@ -2356,18 +2046,18 @@ the execution boundary owns the session's single unavailable warning"
                            (file-name-as-directory
                             (file-truename eval-directory)))))
                  (apply original-start args))))
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (r)
          (setq result (niwa-tool-exec-test--handler-result r)))
-       (list :expression "(+ 4 5)" :mode "fresh"))
+       (list :expression "(+ 4 5)" :mode "batch"))
       (while (null result)
         (accept-process-output nil 0.1)))
     (should (= 1 child-starts))
     (should (string-match-p "Result:\n9" result))
     (should-not (string-match-p "without child-process confinement" result)))
-  :doc "failed confined fresh mode includes explicit retry guidance"
+  :doc "failed confined batch mode includes explicit retry guidance"
   (let (result)
-    (cl-letf (((symbol-function 'niwa-tool-exec--eval-read-fresh-result)
+    (cl-letf (((symbol-function 'niwa-tool-exec--eval-read-batch-result)
                (lambda (_file)
                  '(:status error :error "error: (\"Fresh failure\")")))
               ((symbol-function 'niwa-execution-start-bash)
@@ -2382,15 +2072,15 @@ the execution boundary owns the session's single unavailable warning"
                         :sandbox-facts
                         '(:sandbox bubblewrap :filesystem workspace-write
                                    :network isolated)))))))
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (envelope)
          (setq result (niwa-tool-exec-test--handler-result envelope)))
-       (list :expression "(error \"fresh failure\")" :mode "fresh")))
+       (list :expression "(error \"batch failure\")" :mode "batch")))
     (should
      (string-search
       "retry with `with_additional_permissions`"
       result)))
-  :doc "pipeline settles both fresh launch failure forms as errors"
+  :doc "pipeline settles both batch launch failure forms as errors"
   (progn
     (let* ((workspace (niwa-workspace--create :root default-directory))
            (niwa--session
@@ -2401,7 +2091,7 @@ the execution boundary owns the session's single unavailable warning"
                      :handler #'niwa-tool-exec--eval
                      :args '((expression string :required "Expression")
                              (mode string :optional "Mode"
-                                   :enum ["live" "fresh"]))
+                                   :enum ["live" "batch"]))
                      :async-p t
                      :read-only-p t))
               events result)
@@ -2422,9 +2112,9 @@ the execution boundary owns the session's single unavailable warning"
                        (funcall callback nil))))
             (niwa-pipeline-run-tool
              tool (lambda (value) (setq result value))
-             '(:expression "(+ 1 2)" :mode "fresh")))
+             '(:expression "(+ 1 2)" :mode "batch")))
           (should
-           (string-match-p "Failed to start Eval fresh process" result))
+           (string-match-p "Failed to start Eval batch process" result))
           (should
            (equal '(PreToolUse PostToolUseFailure) (nreverse events)))))))
   :doc "live mode does not use the child-process seam"
@@ -2433,90 +2123,90 @@ the execution boundary owns the session's single unavailable warning"
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
                (lambda (&rest _args)
                  (cl-incf child-starts))))
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (r)
          (setq result (niwa-tool-exec-test--handler-result r)))
        (list :expression "(+ 2 3)" :mode "live")))
     (should (= 0 child-starts))
     (should (string-match-p "Result:\n5" result)))
-  :doc "fresh mode removes its temporary script and result files"
+  :doc "batch mode removes its temporary script and result files"
   (let* ((temp-dir (make-temp-file "niwa-eval-cleanup-" t))
          (temporary-file-directory (file-name-as-directory temp-dir))
          result)
     (unwind-protect
         (progn
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (r)
              (setq result (niwa-tool-exec-test--handler-result r)))
-           (list :expression "(error \"cleanup\")" :mode "fresh"))
+           (list :expression "(error \"cleanup\")" :mode "batch"))
           (with-timeout (5 (error "Timed out"))
             (while (null result)
               (accept-process-output nil 0.1)))
           (should (string-prefix-p "Error:" result))
           (should-not
-           (directory-files temp-dir nil "\\`niwa-eval-fresh-"))
+           (directory-files temp-dir nil "\\`niwa-eval-batch-"))
           (should-not
            (directory-files (file-name-concat temp-dir ".niwa-pending-executions")
                             nil directory-files-no-dot-files-regexp)))
       (delete-directory temp-dir t)))
-  :doc "fresh capture preserves definitions and captures output and messages"
+  :doc "batch capture preserves definitions and captures output and messages"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
-     (list :expression "(progn (defvar stdout 42) (defvar messages nil) (message \"note\") (princ \"fresh hello\") stdout)" :mode "fresh"))
+     (list :expression "(progn (defvar stdout 42) (defvar messages nil) (message \"note\") (princ \"batch hello\") stdout)" :mode "batch"))
     (while (null result)
       (accept-process-output nil 0.1))
-    (should (string-match-p "STDOUT:\nfresh hello" result))
+    (should (string-match-p "STDOUT:\nbatch hello" result))
     (should (string-match-p "MESSAGES:\nnote" result))
     (should (string-match-p "Result:\n42" result)))
-  :doc "fresh final messages are bounded even without a result file"
+  :doc "batch final messages are bounded even without a result file"
   (dolist (tail '("42" "(kill-emacs 42)"))
     (let ((niwa-sandbox-mode 'off) result)
-      (niwa-tool-exec--eval
+      (niwa-tool-exec-test--call-eval
        (lambda (reply) (setq result (plist-get reply :result)))
-       (list :mode "fresh" :expression
+       (list :mode "batch" :expression
              (format "(progn (message \"lost diagnostic %%s\" (make-string 50000 ?x)) %s)" tail)))
       (with-timeout (10 (error "Fresh message result timed out"))
         (while (null result) (accept-process-output nil 0.02)))
       (should (string-search "lost diagnostic" result))
       (should (string-search "[Output truncated]" result))
       (should (< (length result) 17000))))
-  :doc "fresh mode does not mutate parent variables"
+  :doc "batch mode does not mutate parent variables"
   (let (result)
-    (makunbound 'niwa-test-fresh-parent-mutation)
-    (niwa-tool-exec--eval
+    (makunbound 'niwa-test-batch-parent-mutation)
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
-     (list :expression "(setq niwa-test-fresh-parent-mutation 99)"
-           :mode "fresh"))
+     (list :expression "(setq niwa-test-batch-parent-mutation 99)"
+           :mode "batch"))
     (while (null result)
       (accept-process-output nil 0.1))
     (should (string-match-p "Result:\n99" result))
-    (should-not (boundp 'niwa-test-fresh-parent-mutation)))
-  :doc "fresh mode does not expose bootstrap locals"
+    (should-not (boundp 'niwa-test-batch-parent-mutation)))
+  :doc "batch mode does not expose bootstrap locals"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression
            "(list (boundp 'result-file) (boundp 'stdout-buffer) (boundp 'max-output-bytes))"
-           :mode "fresh"))
+           :mode "batch"))
     (while (null result)
       (accept-process-output nil 0.1))
     (should (string-match-p "Result:\n(nil nil nil)" result)))
-  :doc "fresh mode bootstrap locals cannot be corrupted by evaluated code"
+  :doc "batch mode bootstrap locals cannot be corrupted by evaluated code"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression "(progn (setq result-file nil) 42)"
-           :mode "fresh"))
+           :mode "batch"))
     (while (null result)
       (accept-process-output nil 0.1))
     (should (string-match-p "Result:\n42" result)))
-  :doc "fresh mode uses the session working directory"
-  (let* ((root (make-temp-file "niwa-eval-fresh-cwd-" t))
+  :doc "batch mode uses the session working directory"
+  (let* ((root (make-temp-file "niwa-eval-batch-cwd-" t))
          (module-dir (file-name-concat root "packages" "api"))
          (workspace (niwa-workspace-get-or-create
                      'file root root "test"))
@@ -2526,10 +2216,10 @@ the execution boundary owns the session's single unavailable warning"
     (make-directory module-dir t)
     (unwind-protect
         (progn
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (r)
              (setq result (niwa-tool-exec-test--handler-result r)))
-           (list :expression "default-directory" :mode "fresh"))
+           (list :expression "default-directory" :mode "batch"))
           (while (null result)
             (accept-process-output nil 0.1))
           (should (string-match-p
@@ -2539,8 +2229,8 @@ the execution boundary owns the session's single unavailable warning"
                    result)))
       (delete-directory root t)
       (niwa-workspace-clear-registry)))
-  :doc "fresh mode belongs to its agent and cleans temporary files on teardown"
-  (let* ((root (make-temp-file "niwa-eval-fresh-owner-" t))
+  :doc "batch mode belongs to its agent and cleans temporary files on teardown"
+  (let* ((root (make-temp-file "niwa-eval-batch-owner-" t))
          (temporary-file-directory (file-name-as-directory root))
          (workspace (niwa-workspace-get-or-create
                      'test root root "eval-owner"))
@@ -2553,9 +2243,9 @@ the execution boundary owns the session's single unavailable warning"
          callback-result record)
     (unwind-protect
         (progn
-          (niwa-tool-exec--eval
+          (niwa-tool-exec-test--call-eval
            (lambda (result) (setq callback-result result))
-           (list :expression "(progn (sleep-for 30) 1)" :mode "fresh"))
+           (list :expression "(progn (sleep-for 30) 1)" :mode "batch"))
           (with-timeout (2 (error "Fresh Eval did not start"))
             (while
                 (progn
@@ -2572,18 +2262,18 @@ the execution boundary owns the session's single unavailable warning"
                         session "/root/agent_eval")))
           (should (eq 'error (plist-get callback-result :status)))
           (should-not
-           (directory-files root nil "\\`niwa-eval-fresh-")))
+           (directory-files root nil "\\`niwa-eval-batch-")))
       (niwa-execution-teardown-session session)
       (delete-directory root t)
       (niwa-workspace-clear-registry)))
-  :doc "preserves large fresh error output for shared pipeline persistence"
+  :doc "preserves large batch error output for shared pipeline persistence"
   (let (result)
-    (niwa-tool-exec--eval
+    (niwa-tool-exec-test--call-eval
      (lambda (r)
        (setq result (niwa-tool-exec-test--handler-result r)))
      (list :expression
            "(progn (princ (make-string 550000 ?h)) (princ (make-string 50000 ?t)) (error \"boom\"))"
-           :mode "fresh"))
+           :mode "batch"))
     (while (null result)
       (accept-process-output nil 0.1))
     (should (string-prefix-p "Error:" result))

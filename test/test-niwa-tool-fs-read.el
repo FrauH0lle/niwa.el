@@ -698,7 +698,7 @@ An error result is signalled, as a Read that failed before waiting does."
           (make-directory (file-name-concat docs "tools") t)
           (with-temp-file (file-name-concat root "niwa-resource.el")
             (insert ";; Installed package.\n"))
-          (dolist (name '("ptc-dialect.md" "tools/files.md"
+          (dolist (name '("tools/files.md"
                           "tools/applypatch.md" "tools/execution.md"))
             (let* ((file (file-name-concat docs name))
                    (address (concat "niwa://" name)))
@@ -1732,7 +1732,7 @@ An error result is signalled, as a Read that failed before waiting does."
             (should (string-match-p "unchanged since last read"
                                     after-agent))))
       (delete-file tmp)))
-  :doc "ToolCall nested reads neither consult nor record dedup state"
+  :doc "Eval nested reads neither consult nor record dedup state"
   (let* ((tmp (make-temp-file "niwa-test-" nil ".txt" "ptc content\n"))
          (ws (niwa-workspace--create
               :type 'file :id "read-ptc-dedup"
@@ -1752,7 +1752,7 @@ An error result is signalled, as a Read that failed before waiting does."
                         (lambda (k)
                           (niwa-tool-fs-read--file (list :file_path tmp) k)))))
             (should (string-match-p "ptc content" first)))
-          (let ((niwa-pipeline--active-call-source 'ptc))
+          (let ((niwa-pipeline--active-call-source 'eval))
             (dotimes (_ 2)
               (let ((nested (test-niwa-tool-fs-read--settle
                              (lambda (k)

@@ -270,11 +270,11 @@
                     (niwa-agent-invocation--create
                      :buffer transcript :parent-session session
                      :tool-catalog '((("niwa" "Read") . "Child read")))
-                    niwa--current-request (niwa-request--create :ptc-primitives nil))
+                    niwa--current-request (niwa-request--create :bridge-tools nil))
         (with-current-buffer (niwa-tools-list-test--open-list session transcript)
           (should (assoc '(discoverable "niwa" "Imenu") tabulated-list-entries))
           (should-not (assoc '(discoverable "niwa" "Read") tabulated-list-entries))
-          (should (string-search "(Imenu" (niwa-tools-list-search "Imenu")))
+          (should (string-search "(niwa-call-tool \"Imenu\"" (niwa-tools-list-search "Imenu")))
           (should (string-search "1 session catalog member" (niwa-cockpit-surface-header-line)))
           (should (string-search "No matching" (niwa-tools-list-search "Read")))))))
 

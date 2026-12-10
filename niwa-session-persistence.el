@@ -95,9 +95,6 @@
 ;; `niwa-permission-log'
 (declare-function niwa-permission-log-flush "niwa-permission-log" (session))
 
-;; `niwa-ptc-checkpoint'
-(autoload 'niwa-ptc-checkpoint-reconcile "niwa-ptc-checkpoint")
-
 ;; `niwa-sandbox'
 (defvar niwa-sandbox-mode)
 
@@ -1272,9 +1269,7 @@ workspace roots and LIFECYCLE-SOURCE restore the saved session environment.
 ARTIFACT-CALLBACK collects remote transcript replacements for one batch.
 CHECKPOINT-CALLBACK receives the candidate frozen with repaired root bytes.
 LOST-MONITORS contains the lost facts already repaired in older segments."
-  (let ((ptc-insertions 0)
-        (ptc-consumptions 0)
-        checkpoint-captured)
+  (let (checkpoint-captured)
     (with-current-buffer buf
       (unless (derived-mode-p 'org-mode)
         (let ((org-agenda-file-menu-enabled nil))
@@ -1290,19 +1285,13 @@ LOST-MONITORS contains the lost facts already repaired in older segments."
       (niwa-transcript-restore-gptel-state)
       (when acquired
         (niwa-session-artifacts-check-target-incarnation session buf)
-        (pcase-let ((`(,inserted . ,consumed)
-                     (niwa-ptc-checkpoint-reconcile session)))
-          (setq ptc-insertions inserted
-                ptc-consumptions consumed))
         (let ((transcript-repairs
-               (+ ptc-insertions
-                  (niwa-tool-render-data-reconcile-lost-executions
-                   buf nil (lambda (facts) (push facts lost-monitors))))))
+               (niwa-tool-render-data-reconcile-lost-executions
+                buf nil (lambda (facts) (push facts lost-monitors)))))
           (when lost-monitors
             (niwa-agent-control-restore-lost-monitors session lost-monitors))
-          (when (or (> transcript-repairs 0) (> ptc-consumptions 0))
-            ;; PTC insertions and lost-execution repairs both change transcript
-            ;; length; the repair publication needs current offsets.  Rewrite
+          (when (> transcript-repairs 0)
+            ;; Repair publication needs current transcript offsets.  Rewrite
             ;; only bounds: chat setup has not installed the advice that keeps
             ;; `gptel--save-state' from writing request config to the drawer.
             (niwa-session-artifacts-stabilize-gptel-bounds)
@@ -1329,11 +1318,10 @@ LOST-MONITORS contains the lost facts already repaired in older segments."
        buf workspace (or lifecycle-source "resume") (not acquired))
       (when acquired
         (niwa-schedule-restore-session session buf))
-      (+ ptc-consumptions
-         (prog1
-             (niwa-agent-persistence-restore-tree
-              session buf (bound-and-true-p niwa-session--read-only-mode))
-           (niwa-session-artifacts-load-instructions session))))))
+      (prog1
+          (niwa-agent-persistence-restore-tree
+           session buf (bound-and-true-p niwa-session--read-only-mode))
+        (niwa-session-artifacts-load-instructions session)))))
 
 (defun niwa-session-persistence--finish-restored-buffer
     (buf session live persist-repairs-p &optional repair-artifacts repair-checkpoint)

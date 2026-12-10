@@ -317,7 +317,7 @@ When EXPECTED is non-nil, require the durable record to equal it."
     'execution-completion)))
 
 (defun niwa-execution-transcript--nested-tool-use-id-p (tool-use-id)
-  "Return non-nil for a ToolCall child TOOL-USE-ID.
+  "Return non-nil for a nested child TOOL-USE-ID.
 The PTC driver assigns child ids by appending a slash and call number to
 the parent's tool-use id; unlike the parent, these have no gptel segment."
   (and (stringp tool-use-id)
@@ -326,7 +326,7 @@ the parent's tool-use id; unlike the parent, these have no gptel segment."
 (defun niwa-execution-transcript--record-nested-terminal
     (data-buffer event render-data &optional token)
   "Keep nested EVENT's terminal RENDER-DATA durable without a child tool row.
-The enclosing ToolCall row holds the child's initial output; the hidden
+The enclosing tool row holds the child's initial output; the hidden
 completion holds its updated bounded output when it settles after the call.
 TOKEN belongs to the current publication preparation."
   (when (buffer-live-p data-buffer)

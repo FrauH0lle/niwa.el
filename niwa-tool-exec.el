@@ -19,7 +19,7 @@
 (require 'niwa-bash-analysis)
 (require 'niwa-bash-policy)
 (require 'niwa-eval-capture)
-(require 'niwa-eval-sandbox)
+(require 'niwa-eval-bridge)
 (require 'niwa-execution)
 (require 'niwa-pipeline)
 (require 'niwa-sandbox)
@@ -59,12 +59,6 @@
 
 ;; `niwa-utilities'
 (autoload 'niwa--duration-label "niwa-utilities")
-
-;; `niwa-view-viewport'
-(declare-function niwa-view-call-preserving-window-configuration
-                  "niwa-view-viewport" (thunk))
-(autoload 'niwa-view-call-preserving-window-configuration
-  "niwa-view-viewport")
 
 ;; `xml'
 (declare-function xml-escape-string "xml" (string &optional noerror))
@@ -893,13 +887,11 @@ so child values need not be read."
     `(("STDOUT" . ,output) ("MESSAGES" . ,messages)
       ("BACKTRACE" . ,(and err backtrace))) "")))
 
-(defun niwa-tool-exec--eval-live (callback expression result-format preserve-ui)
-  "Evaluate EXPRESSION in the live Emacs process.
-CALLBACK receives the result envelope.  RESULT-FORMAT controls
-the model-facing shape.  PRESERVE-UI restores the selected frame's
-window configuration after evaluation."
+(defun niwa-tool-exec--eval-live (evaluate expression result-format)
+  "Return the live result of EXPRESSION for RESULT-FORMAT.
+EVALUATE reports whether the form dispatched any tool calls."
   (let ((standard-output (generate-new-buffer " *niwa-eval-elisp*"))
-        result err backtrace messages response)
+        result err backtrace messages)
     (unwind-protect
         (progn
           (condition-case failure
@@ -910,32 +902,21 @@ window configuration after evaluation."
                     ((error (lambda (_err)
                               (setq backtrace
                                     (niwa-tool-exec--eval-capture-backtrace)))))
-                  (let ((default-directory
-                         (niwa-tool-exec-permission-default-directory)))
-                    (setq result
-                          (if preserve-ui
-                              (niwa-view-call-preserving-window-configuration
-                               (lambda () (eval (read expression) t)))
-                            (eval (read expression) t))))))
+                  (setq result (eval (read expression) t))))
             (error (setq err failure)))
           (let ((print-circle t))
-            (setq response
+            (list :status (if err 'error 'success)
+                  :result
                   (niwa-tool-exec--eval-format-result
-                   (format "%S" result)
+                   (if (and (stringp result) (funcall evaluate)) result (format "%S" result))
                    (with-current-buffer standard-output (buffer-string))
                    result-format (string-join (nreverse messages) "\n")
                    backtrace (and err (format "%S: %S" (car err) (cdr err)))))))
-      (kill-buffer standard-output))
-    (unless (equal result-format "injection")
-      (setq response
-            (concat
-             response
-             "\n\nExecution: Live Eval ran inside Emacs without child-process confinement.")))
-    (funcall callback (list :result response))))
+      (kill-buffer standard-output))))
 
-(defun niwa-tool-exec--eval-fresh-script
+(defun niwa-tool-exec--eval-batch-script
     (expression result-file workdir load-path-value)
-  "Return fresh Eval source for EXPRESSION writing RESULT-FILE.
+  "Return batch Eval source for EXPRESSION writing RESULT-FILE.
 WORKDIR and LOAD-PATH-VALUE configure the child Emacs."
   (let ((print-circle t) (print-gensym t) (print-length nil) (print-level nil))
     (concat
@@ -952,27 +933,24 @@ WORKDIR and LOAD-PATH-VALUE configure the child Emacs."
                (prin1 (plist-put payload :status (if (plist-get payload :error) 'error 'ok))
                       (current-buffer))))))))))
 
-(defun niwa-tool-exec--eval-read-fresh-result (result-file)
-  "Read the fresh Eval result plist from RESULT-FILE."
+(defun niwa-tool-exec--eval-read-batch-result (result-file)
+  "Read the batch Eval result plist from RESULT-FILE."
   (when (file-exists-p result-file)
     (with-temp-buffer
       (insert-file-contents result-file)
       (let ((read-eval nil))
         (read (current-buffer))))))
 
-(defun niwa-tool-exec--eval-fresh
-    (callback expression result-format additional-permissions
-              &optional sandbox-permissions args)
+(defun niwa-tool-exec--eval-batch
+    (callback expression result-format args)
   "Evaluate EXPRESSION in a child process and call CALLBACK.
-ADDITIONAL-PERMISSIONS is the validated additive execution profile.
-SANDBOX-PERMISSIONS may be `require-escalated' after authorization.
 ARGS carries the original tool arguments, including the yield interval."
   (let* ((workdir (niwa-tool-exec-permission-default-directory))
          (session (niwa-queue--current-session))
          (owner (niwa-current-origin))
-         (script-file (make-temp-file "niwa-eval-fresh-" nil ".el"))
-         (result-file (make-temp-file "niwa-eval-fresh-result-" nil ".eld"))
-         (script (niwa-tool-exec--eval-fresh-script
+         (script-file (make-temp-file "niwa-eval-batch-" nil ".el"))
+         (result-file (make-temp-file "niwa-eval-batch-result-" nil ".eld"))
+         (script (niwa-tool-exec--eval-batch-script
                   expression result-file workdir load-path))
          cleaned
          (cleanup
@@ -1007,7 +985,7 @@ ARGS carries the original tool arguments, including the yield interval."
                          text)))
                     (payload
                      (condition-case nil
-                         (niwa-tool-exec--eval-read-fresh-result
+                         (niwa-tool-exec--eval-read-batch-result
                           result-file)
                        (error nil)))
                     (success-p
@@ -1031,11 +1009,11 @@ ARGS carries the original tool arguments, including the yield interval."
                    (plist-get payload :backtrace)
                    (plist-get payload :error)))
                  ((plist-get child-result :error)
-                  (format "Failed to start Eval fresh process: %s"
+                  (format "Failed to start Eval batch process: %s"
                           (plist-get child-result :error)))
                  (t
                   (format
-                   "Error: Eval fresh process failed with exit code %s%s"
+                   "Error: Eval batch process failed with exit code %s%s"
                    exit-code
                    (if (string-empty-p (or diagnostics ""))
                        ""
@@ -1044,10 +1022,7 @@ ARGS carries the original tool arguments, including the yield interval."
            (list (niwa--emacs-executable)
                  "-Q" "--batch" "-l" script-file)
            :workdir workdir
-           :writable-roots (niwa-tool-exec--sandbox-writable-roots workdir)
-           :temporary-root (niwa-tool-exec--sandbox-temporary-root workdir)
-           :additional-permissions additional-permissions
-           :sandbox-permissions sandbox-permissions
+           :sandbox-permissions 'require-escalated
            :session session
            :owner owner
            :teardown-function cleanup))
@@ -1055,76 +1030,28 @@ ARGS carries the original tool arguments, including the yield interval."
        (funcall cleanup)
        (funcall callback
                 (list :result
-                      (format "Failed to start Eval fresh process: %s" err)
+                      (format "Failed to start Eval batch process: %s" err)
                       :status 'error))
        nil))))
 
-(defun niwa-tool-exec--eval-sandbox (callback args)
-  "Run managed sandbox Eval ARGS, delivering observations to CALLBACK."
-  (let* ((workdir (niwa-tool-exec-permission-default-directory))
-         (session (niwa-queue--current-session))
-         (owner (niwa-current-origin)))
-    (niwa-execution-start-service-call
-     (lambda (observation)
-       (funcall callback (niwa-tool-exec--observation-envelope observation)))
-     (lambda (call)
-          (niwa-eval-sandbox-call
-           session owner
-           (plist-get args :expression)
-           (lambda (reply)
-             (niwa-execution-service-call-settle
-              call (list :output
-                            (concat
-                             (niwa-tool-exec--eval-format-result
-                              (plist-get reply :value) (plist-get reply :output)
-                              (plist-get args :result-format) (plist-get reply :messages)
-                              (plist-get reply :backtrace) (plist-get reply :error))
-                             (when (plist-get reply :features)
-                               (format "\n\nSandbox %s; features: %s."
-                                       (if (plist-get reply :started) "started" "reused")
-                                       (plist-get reply :features)))
-                             (when (and (plist-get reply :features)
-                                        (plist-get reply :state-lost))
-                               " Earlier definitions are gone."))
-                            :outcome (if (plist-get reply :error) 'failure 'success))))
-           :call call
-           :reset (eq (plist-get args :reset) t)
-           :workdir workdir :writable-roots (niwa-tool-exec--sandbox-writable-roots workdir)
-           :temporary-root (niwa-tool-exec--sandbox-temporary-root workdir)))
-     :session session :owner owner :data-buffer (current-buffer)
-     :owner-context (or niwa--agent-invocation session)
-     :request niwa--current-request :tool-args args
-     :tool-use-id (niwa-pipeline-active-tool-use-id)
-     :permission-approvals (niwa-pipeline-active-permission-approvals)
-     :workdir workdir :yield-time-ms (niwa-tool-exec--bash-yield-time-ms args))))
-
 (defun niwa-tool-exec--eval (callback args)
-  "Evaluate an Elisp expression and return the result.
-CALLBACK receives the result envelope.  ARGS is a plist with :expression."
+  "Evaluate ARGS in this Emacs or a plain batch child and call CALLBACK."
   (let ((expression (plist-get args :expression))
-        (result-format (plist-get args :result-format))
-        (mode (niwa-tool-exec-permission-eval-mode args)))
-    (unless (stringp expression)
-      (error "Parameter expression is required"))
-    (when (eq (plist-get args :tty) t)
-      (error "Eval does not support TTY execution"))
-    (let* ((session (niwa-queue--current-session))
-           (request
-            (niwa-tool-exec-permission-effective-sandbox-request
-             args "Eval" expression mode
-             (niwa-tool-exec-permission-current-context
-              "Eval" args session))))
-      (pcase mode
-        ('sandbox (niwa-tool-exec--eval-sandbox callback args))
-        ('live
-         (niwa-tool-exec--eval-live
-          callback expression result-format
-          (niwa-tool-exec-permission-eval-preserve-ui-p args)))
-        ('fresh
-         (niwa-tool-exec--eval-fresh
-          callback expression result-format
-          (plist-get request :additional-permissions)
-          (plist-get request :sandbox-permissions) args))))))
+        (result-format (plist-get args :result-format)))
+    (unless (stringp expression) (error "Parameter expression is required"))
+    (when (eq (plist-get args :tty) t) (error "Eval does not support TTY execution"))
+    (if (equal (plist-get args :mode) "batch")
+        (progn
+          (when-let* ((session (niwa-queue--current-session))
+                      (target (niwa-session-execution-target session))
+                      ((niwa-execution-target-remote-p target)))
+            (error "Batch Eval is unavailable for remote sessions; use Live Eval or Bash on the execution target"))
+          (niwa-tool-exec--eval-batch callback expression result-format args))
+      (let ((default-directory (niwa-tool-exec-permission-default-directory)))
+        (niwa-eval-bridge-run
+         callback (lambda (used-bridge-p)
+                    (niwa-tool-exec--eval-live used-bridge-p expression result-format))
+         (niwa-tool-exec-permission-eval-preserve-ui-p args))))))
 
 
 ;;
@@ -1284,6 +1211,7 @@ the full command, bounded output and execution details."
                             (niwa--truncate-display first-line 60 "..."))
             :body result
             :body-mode 'emacs-lisp-mode
+            :child-calls (plist-get render-data :calls)
             :status status
             :initially-collapsed-p t))))
 

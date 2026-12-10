@@ -27,7 +27,6 @@
 (require 'niwa-structs)
 (require 'niwa-tool-task)
 (require 'niwa-tool-permission)
-(require 'niwa-tool-ptc)
 (require 'niwa-tools)
 (require 'niwa-turn)
 (require 'helpers
@@ -881,13 +880,13 @@ identity is the one its wrapper registered."
         test-niwa-agent-runtime--mcp-identity))
 
 (defun test-niwa-agent-runtime--mcp-name ()
-  "Return the ToolCall name of the fixture's MCP tool."
+  "Return the Eval name of the fixture's MCP tool."
   (niwa-tool-call-name
    (niwa-tool-get (cadr test-niwa-agent-runtime--mcp-identity)
                      (car test-niwa-agent-runtime--mcp-identity))))
 
 (defun test-niwa-agent-runtime--catalog-names ()
-  "Return the ToolCall names of the delegator's specialists."
+  "Return the Eval names of the delegator's specialists."
   (list "SendMessage" "Imenu" "user-tools/ConfiguredProbe"
         (test-niwa-agent-runtime--mcp-name)))
 
@@ -899,7 +898,7 @@ identity is the one its wrapper registered."
 
 (defun test-niwa-agent-runtime--register-catalog-tools ()
   "Register the delegator fixture's direct and specialist tools."
-  (dolist (name '("Read" "ToolSearch" "ToolCall"
+  (dolist (name '("Read" "ToolSearch" "Eval"
                   "SendMessage" "ListAgents" "Imenu"))
     (niwa-tool-ensure name))
   ;; A user-configured tool registered in its own category.
@@ -925,7 +924,7 @@ identity is the one its wrapper registered."
 
 (defmacro test-niwa-agent-runtime--with-delegator (identities &rest body)
   "Run BODY in a root session buffer whose specialist catalog is IDENTITIES.
-The root's direct tools are Read, ToolSearch and ToolCall.  Tool, backend
+The root's direct tools are Read, ToolSearch and Eval.  Tool, backend
 and buffer state are confined to BODY."
   (declare (indent 1))
   `(let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
@@ -953,7 +952,7 @@ and buffer state are confined to BODY."
              (setq-local gptel-tools
                          (mapcar (lambda (name)
                                    (niwa-tool-gptel-tool (niwa-tool-get name)))
-                                 '("Read" "ToolSearch" "ToolCall")))
+                                 '("Read" "ToolSearch" "Eval")))
              ,@body))
        (dolist (buffer (cons root test-niwa-agent-runtime--buffers))
          (when (buffer-live-p buffer)
@@ -1009,19 +1008,15 @@ freezing and buffer configuration are the real ones."
     child))
 
 (defun test-niwa-agent-runtime--discovery (buffer names)
-  "Return what BUFFER's agent finds for NAMES through ToolSearch and ToolCall.
-Each element is (NAME SEARCH-RESULT IN-TOOLCALL-ROSTER-P)."
+  "Return what BUFFER's agent finds for NAMES through ToolSearch and Eval.
+Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
   (with-current-buffer buffer
-    (let (roster)
-      (cl-letf (((symbol-function 'niwa-ptc-driver-run)
-                 (lambda (_callback _expression names &optional _standalone)
-                   (setq roster names))))
-        (niwa-tool-ptc--handler #'ignore '(:expression "nil")))
+    (let ((roster (niwa-tools--eval-roster (niwa-tools--current-context))))
       (mapcar (lambda (name)
                 (let (result)
                   (niwa-tools--tool-search
                    (lambda (value) (setq result value)) name (niwa-tools--buffer-context) nil
-                   (niwa-tool-ptc--restriction niwa--current-request))
+                   (niwa-tools--restriction niwa--current-request))
                   (list name result (and (member name roster) t))))
               names))))
 
@@ -1159,7 +1154,7 @@ Each element is (NAME SEARCH-RESULT IN-TOOLCALL-ROSTER-P)."
                                   (test-niwa-agent-runtime--mcp-name)))))
         ;; A skill's allowed-tools restricts the request, not the catalog.
         (setq-local niwa--current-request
-                    (niwa-request--create :ptc-primitives allowed))
+                    (niwa-request--create :bridge-tools allowed))
         (let ((child (test-niwa-agent-runtime--spawn
                       (niwa-agent-default) "/root/helper")))
           (test-niwa-agent-runtime--should-discover child allowed)
@@ -1222,7 +1217,7 @@ Each element is (NAME SEARCH-RESULT IN-TOOLCALL-ROSTER-P)."
               ;; sibling leak would show.
               (setq-local niwa--current-request
                           (niwa-request--create
-                           :ptc-primitives (cons "ListAgents" allowed)))
+                           :bridge-tools (cons "ListAgents" allowed)))
               (let ((niwa-tools--current-engine
                      (gptel-make-fsm
                       :info (list :niwa-agent-invocation sibling))))

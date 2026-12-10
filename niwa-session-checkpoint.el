@@ -4,7 +4,7 @@
 
 ;; Live conversations can advance before their transcripts are durable.  This
 ;; owner projects the last committed root fields and retains consumed mailbox
-;; records and deferred ToolCall rows until the receiving transcript commits.
+;; records until the receiving transcript commits.
 ;; Capture at transcript freeze, project the final sidecar with that candidate,
 ;; and install only after the publisher adopts its actual committed head.
 ;; Candidates are process-local artifact metadata, never sidecar data.
@@ -27,11 +27,11 @@
 
 (cl-defstruct (niwa-session-checkpoint--state
                (:constructor niwa-session-checkpoint--state-create))
-  epoch root consumed deferred retired-mail retired-ptc)
+  epoch root consumed retired-mail)
 
 (cl-defstruct (niwa-session-checkpoint--candidate
                (:constructor niwa-session-checkpoint--candidate-create))
-  epoch conversation consumed-ids retire-ids root)
+  epoch conversation consumed-ids root)
 
 (defun niwa-session-checkpoint--copy (value)
   "Copy checkpoint data VALUE, including mutable strings and vectors."
@@ -150,20 +150,6 @@ owner state is created or changed."
                       nil nil #'equal)))
          t)))
 
-(defun niwa-session-checkpoint-defer-ptc (session conversation records)
-  "Retain removed ToolCall RECORDS until CONVERSATION's transcript commits.
-SESSION owns the durable rows.  Starting or updating a ToolCall does not use
-this ledger; only removal in favor of a transcript row requires deferral."
-  (niwa-session-checkpoint--conversation conversation)
-  (niwa-session-checkpoint--ids records)
-  (let* ((state (niwa-session-checkpoint--state session))
-         (ledger (niwa-session-checkpoint--state-deferred state)))
-    (setf (alist-get conversation ledger nil nil #'equal)
-          (niwa-session-checkpoint--copy
-           (niwa-session-checkpoint--merge
-            records (alist-get conversation ledger nil nil #'equal)))
-          (niwa-session-checkpoint--state-deferred state) ledger)))
-
 (defun niwa-session-checkpoint-capture
     (session conversation &optional root-projection)
   "Freeze SESSION's pending identities for CONVERSATION.
@@ -182,12 +168,6 @@ retires records.  Store the opaque result on the final artifact's `:checkpoint'.
             (niwa-session-checkpoint--ids
              (alist-get conversation
                         (niwa-session-checkpoint--state-consumed state)
-                        nil nil #'equal)))
-           :retire-ids
-           (niwa-session-checkpoint--copy
-            (niwa-session-checkpoint--ids
-             (alist-get conversation
-                        (niwa-session-checkpoint--state-deferred state)
                         nil nil #'equal))))))
     (if root-projection
         (niwa-session-checkpoint-with-root candidate root-projection)
@@ -201,7 +181,7 @@ retires records.  Store the opaque result on the final artifact's `:checkpoint'.
 
 (defun niwa-session-checkpoint-with-root (candidate sidecar)
   "Return CANDIDATE with frozen root fields from raw SIDECAR attached.
-Keep the original freeze-time consumption and retirement identities.  Only
+Keep the original freeze-time consumption identities.  Only
 a root conversation candidate may carry a root projection."
   (unless (niwa-session-checkpoint-root-p candidate)
     (error "Only a root checkpoint can advance root fields"))
@@ -225,13 +205,12 @@ Publishers check this before committing the head, not just at installation."
 (defun niwa-session-checkpoint-project (session sidecar &optional candidate)
   "Project raw SIDECAR through SESSION's committed checkpoint owner.
 Without CANDIDATE use committed root fields and restore all pending consumed
-mail and deferred ToolCalls.  With CANDIDATE, advance only its frozen root
+mail.  With CANDIDATE, advance only its frozen root
 projection and exclude only its captured identities.  Return a new sidecar;
 neither input nor owner state changes."
   (let* ((state (niwa-session-checkpoint--state session))
          (result (copy-sequence sidecar))
-         (consumed (niwa-session-checkpoint--state-consumed state))
-         (deferred (niwa-session-checkpoint--state-deferred state)))
+         (consumed (niwa-session-checkpoint--state-consumed state)))
     (when (and candidate
                (not (niwa-session-checkpoint--current-p state candidate)))
       (error "Checkpoint candidate belongs to a different owner epoch"))
@@ -273,22 +252,11 @@ neither input nor owner state changes."
                                (mailbox (plist-get record :path)
                                         (plist-get record :mailbox)))))
                 (plist-get sidecar :agent-registry)))))
-      (setq result
-            (plist-put
-             result :ptc-checkpoints
-             (niwa-session-checkpoint--copy
-              (niwa-session-checkpoint--merge
-               (plist-get sidecar :ptc-checkpoints)
-               (apply #'append (mapcar #'cdr deferred))
-               (append
-                (and candidate
-                     (niwa-session-checkpoint--candidate-retire-ids candidate))
-                (niwa-session-checkpoint--state-retired-ptc state))))))
       result)))
 
 (defun niwa-session-checkpoint-install (session candidate)
   "Install CANDIDATE after SESSION's matching artifact actually commits.
-Retire only captured consumption and ToolCall identities, keeping any records
+Retire only captured consumption identities, keeping any records
 added after capture.  Repeated installation is harmless.  Return non-nil on
 installation, or nil for a candidate invalidated by restore or adoption."
   (let ((state (niwa-session-checkpoint--state session)))
@@ -299,8 +267,7 @@ installation, or nil for a candidate invalidated by restore or adoption."
               (niwa-session-checkpoint--copy root)))
       (let* ((conversation
               (niwa-session-checkpoint--candidate-conversation candidate))
-             (consumed (niwa-session-checkpoint--state-consumed state))
-             (deferred (niwa-session-checkpoint--state-deferred state)))
+             (consumed (niwa-session-checkpoint--state-consumed state)))
         ;; Only outstanding publication work can carry stale raw sidecars.
         ;; Retain identity proofs through that drain/retry, not for the session
         ;; lifetime.  Otherwise rotation could archive the only receipt while
@@ -315,23 +282,12 @@ installation, or nil for a candidate invalidated by restore or adoption."
                     (niwa-session-checkpoint--copy
                      (niwa-session-checkpoint--candidate-consumed-ids candidate))
                     (alist-get conversation retired nil nil #'equal)))
-                  (niwa-session-checkpoint--state-retired-mail state) retired
-                  (niwa-session-checkpoint--state-retired-ptc state)
-                  (delete-dups
-                   (append
-                    (niwa-session-checkpoint--copy
-                     (niwa-session-checkpoint--candidate-retire-ids candidate))
-                    (niwa-session-checkpoint--state-retired-ptc state))))))
+                  (niwa-session-checkpoint--state-retired-mail state) retired)))
         (setf (alist-get conversation consumed nil nil #'equal)
               (niwa-session-checkpoint--merge
                (alist-get conversation consumed nil nil #'equal) nil
                (niwa-session-checkpoint--candidate-consumed-ids candidate))
-              (alist-get conversation deferred nil nil #'equal)
-              (niwa-session-checkpoint--merge
-               (alist-get conversation deferred nil nil #'equal) nil
-               (niwa-session-checkpoint--candidate-retire-ids candidate))
-              (niwa-session-checkpoint--state-consumed state) consumed
-              (niwa-session-checkpoint--state-deferred state) deferred))
+              (niwa-session-checkpoint--state-consumed state) consumed))
       t)))
 
 (defun niwa-session-checkpoint-release-proofs (session)
@@ -345,8 +301,7 @@ These proofs outlive neither the outstanding publication work nor its retries."
               (niwa-session-publication-uncommitted-batches session)
               (niwa-session-pending-publication session))
     (when-let* ((state (niwa-session-checkpoint-state session)))
-      (setf (niwa-session-checkpoint--state-retired-mail state) nil
-            (niwa-session-checkpoint--state-retired-ptc state) nil))
+      (setf (niwa-session-checkpoint--state-retired-mail state) nil))
     t))
 
 (provide 'niwa-session-checkpoint)

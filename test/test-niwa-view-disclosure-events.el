@@ -17,7 +17,6 @@
 (require 'niwa-view-disclosure)
 (require 'niwa-view-stream)
 (require 'niwa-tool-exec)
-(require 'niwa-tool-ptc)
 
 (defmacro niwa-view-disclosure-test--with-attended-buffers (&rest body)
   "Display paired fixture buffers as an attended view while evaluating BODY."
@@ -134,7 +133,7 @@ The current buffer is the owning view."
   (niwa-view-disclosure-test--with-attended-buffers
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (niwa-tool-register
      (niwa-tool--create :name "Bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))

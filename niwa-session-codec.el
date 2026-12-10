@@ -138,7 +138,7 @@ add more, and we don't want to act on actions we don't understand).")
     :last-observed-date
     :agent-types-snapshot :workspace-instruction-hashes
     :additional-roots :tasks
-    :prompt-index :chapters :file-snapshots :ptc-checkpoints :agent-transcripts :agent-registry
+    :prompt-index :chapters :file-snapshots :agent-transcripts :agent-registry
     :agent-turn-capacity :plan-metadata :goal :attached-artifacts :dedicated-artifact :messages
     :schedules)
   "Keys required in every current-version session sidecar.")
@@ -558,7 +558,6 @@ The resulting plist is round-trippable via
    :chapters               (copy-tree (niwa-session-chapters session))
    :file-snapshots         (niwa-session-file-snapshots session)
    :untracked-effects      (niwa-session-untracked-effects session)
-   :ptc-checkpoints        (copy-tree (niwa-session-ptc-checkpoints session) t)
    :agent-transcripts      (niwa-session-agent-transcripts session)
    :agent-registry         (niwa-agent-persistence-serialize-registry session)
    :agent-turn-capacity    (niwa-session-agent-turn-capacity session)
@@ -617,32 +616,6 @@ session's sidecar, rewritten by every save."
             (puthash id plist seen)
             (setf (alist-get id out nil nil #'equal) plist))))))
     (nreverse out)))
-
-(defun niwa-session-codec--sanitize-ptc-checkpoints (raw)
-  "Return closed, read-safe ToolCall checkpoints from sidecar value RAW."
-  (cl-loop
-   for checkpoint in (and (proper-list-p raw) raw)
-   for id = (and (proper-list-p checkpoint) (plist-get checkpoint :id))
-   for conversation = (and (proper-list-p checkpoint)
-                           (plist-get checkpoint :conversation))
-   for args = (and (proper-list-p checkpoint) (plist-get checkpoint :args))
-   for script = (and (proper-list-p args) (plist-get args :expression))
-   for state = (and (proper-list-p checkpoint)
-                    (plist-get checkpoint :state))
-   for result = (and (proper-list-p checkpoint)
-                     (plist-get checkpoint :result))
-   for render-data = (and (proper-list-p checkpoint)
-                          (plist-get checkpoint :render-data))
-   when (and (stringp id) (<= (length id) 256)
-             (niwa-agent-path-p conversation)
-             (memq state '(running settled))
-             (stringp script) (<= (length script) (* 64 1024))
-             (or (null result) (stringp result))
-             (or (null render-data) (niwa--plain-data-p render-data)))
-   collect (list :id id :conversation conversation
-                 :args (list :expression script) :state state
-                 :result result
-                 :render-data (copy-tree render-data t))))
 
 (defun niwa-session-codec--check-naming (state input)
   "Signal unless naming STATE and recorded INPUT form a valid pair.
@@ -993,9 +966,6 @@ their hygiene filters."
                      :chapters         (copy-tree (plist-get plist :chapters))
                      :file-snapshots   (plist-get plist :file-snapshots)
                      :untracked-effects (plist-get plist :untracked-effects)
-                     :ptc-checkpoints
-                     (niwa-session-codec--sanitize-ptc-checkpoints
-                      (plist-get plist :ptc-checkpoints))
                      :plan-metadata    (plist-get plist :plan-metadata)
                      :goal
                      (condition-case nil

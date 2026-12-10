@@ -125,7 +125,7 @@
                          :calls ((:tool "Read" :id "1" :status error
                                         :args (:file_path "missing.log") :result "Unreadable file"))))
            (rendering (niwa-view--invoke-renderer
-                       (niwa-tool-get "ToolCall") data nil "Handled"))
+                       nil data nil "Handled" "ToolCall"))
            (child (niwa-view--child-call-rendering (car (plist-get data :calls)))))
       (should (eq 'warning (plist-get rendering :status)))
       (should (eq 'success (plist-get data :status)))
@@ -138,8 +138,8 @@
                       (list :tool "External" :status status :result "usable result"))))
       (should (eq status (plist-get rendering :status)))))
   :doc "sandbox warnings on successful children warn on the completed parent"
-  (let ((rendering (niwa-tool-ptc--render
-                    "ToolCall" nil "Usable result"
+  (let ((rendering (niwa-view--legacy-toolcall-render
+                    "Usable result"
                     '(:kind ptc :outcome completed
                             :calls ((:tool "Bash" :status success :render-data
                                            (:sandbox-summary

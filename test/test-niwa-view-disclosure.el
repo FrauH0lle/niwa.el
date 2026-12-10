@@ -13,7 +13,6 @@
           "helpers"))
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
-(require 'niwa-tool-ptc)
 (require 'niwa-view)
 (require 'niwa-view-composer)
 (require 'niwa-view-disclosure)
@@ -398,8 +397,7 @@ The current buffer is the owning view."
 
   :doc "repeated nested compound toggles retain descendants and siblings exactly once"
   (niwa-view-test--with-buffers
-   (niwa-tool-ptc--register)
-   (with-current-buffer data-buf (insert "source\n"))
+    (with-current-buffer data-buf (insert "source\n"))
    (with-current-buffer view-buf
      (let ((inhibit-read-only t))
        (goto-char (niwa-view-transcript-tail))

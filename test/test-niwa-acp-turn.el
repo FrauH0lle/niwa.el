@@ -16,8 +16,6 @@
 (require 'niwa-mcp)
 (require 'niwa-mcp-tools)
 (require 'niwa-plan-mode)
-(require 'niwa-ptc-checkpoint)
-(require 'niwa-tool-ptc)
 (require 'niwa-view-render)
 (require 'niwa-sigpipe-test-support
          (file-name-concat
@@ -645,22 +643,21 @@ BODY delivers the receipt and a Read call through `connection', `content' and
             (should (string-search "denied" (buffer-string)))
           (should (eq 'error (plist-get (niwa-engine-info request) :niwa-acp-outcome))))))))
 
-(defun niwa-acp-turn-test--toolcall-interruption (engine)
-  "Check the ToolCall cancellation transcript through ENGINE."
+(defun niwa-acp-turn-test--eval-interruption (engine)
+  "Check the Eval cancellation transcript through ENGINE."
   (niwa-engine-test--with-session
-    (let* ((tool (niwa-tool-ensure "ToolCall"))
+    (let* ((tool (niwa-tool-ensure "Eval"))
            (display (symbol-function 'gptel--display-tool-results))
-           (niwa-ptc-composable-tools (cons "PTCFixture" niwa-ptc-composable-tools))
-           (id "ptc-interruption")
-           (script (concat "(progn (PTCFixture :phase \"effect\") "
-                           "(PTCFixture :phase \"wait\") (PTCFixture :phase \"late\"))"))
+           (id "eval-interruption")
+           (script (concat "(progn (niwa-call-tool \"EvalFixture\" :phase \"effect\") "
+                           "(niwa-call-tool \"EvalFixture\" :phase \"wait\") (niwa-call-tool \"EvalFixture\" :phase \"late\"))"))
            (path (file-name-concat root "effect.txt"))
            (barrier (file-name-concat root "interruption"))
            (cleanups 0)
            waiting fsm)
       (niwa-tool-register
        (niwa-tool--create
-        :name "PTCFixture" :category "niwa" :args '((phase string :required "Phase"))
+        :name "EvalFixture" :category "niwa" :args '((phase string :required "Phase"))
         :async-p t
         :handler (lambda (callback args)
                    (if (equal "wait" (plist-get args :phase))
@@ -668,7 +665,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                               (list :cancel (lambda () (cl-incf cleanups))))
                      (write-region (concat (plist-get args :phase) "\n") nil path t 'silent)
                      (funcall callback '(:result "fixture effect recorded"))))))
-      (setf (niwa-session-tool-catalog session) '((("niwa" "PTCFixture") . "Fixture")))
+      (setf (niwa-session-tool-catalog session) '((("niwa" "EvalFixture") . "Fixture")))
       (cl-letf (((symbol-function 'gptel--display-tool-results)
                  (lambda (results info)
                    (niwa-tool-render-data--display-results-advice display results info))))
@@ -679,7 +676,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                (list :command (executable-find "python3") :args (list niwa-test--acp-peer)
                      :cwd root :mcp mcp :tool-id-field :claudecode/toolUseId
                      :meta `((dropBridge . t) (replyBarrier . ,barrier)
-                             (toolBatches . [[((name . "ToolCall") (id . ,id)
+                             (toolBatches . [[((name . "Eval") (id . ,id)
                                                (args . ((expression . ,script))))]]))))
              [((type . "text") (text . "batch"))] (list tool))
           (setq fsm
@@ -687,16 +684,16 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                  :state 'TOOL :table '((TOOL . ((t . TRET))) (TRET . ((t . DONE))))
                  :handlers '((TRET gptel--handle-post-tool gptel--handle-tool-result))
                  :info (list :buffer buffer :position (point-max-marker)
-                             :backend (gptel--make-openai :name "ToolCall fixture")
+                             :backend (gptel--make-openai :name "Eval fixture")
                              :data (list :messages []) :niwa-request request
                              :callback #'gptel-curl--stream-insert-response
                              :tools (list (niwa-tool-gptel-tool tool))
-                             :tool-use (list (list :name "ToolCall" :id id
+                             :tool-use (list (list :name "Eval" :id id
                                                    :args (list :expression script))))))
           (setf (niwa-request-fsm request) fsm)
           (let ((gptel-confirm-tool-calls nil))
             (gptel--handle-tool-use fsm)))
-        (niwa-test--await 5 "ToolCall did not reach its waiting child" waiting)
+        (niwa-test--await 5 "Eval did not reach its waiting child" waiting)
         (if (eq engine 'acp)
             (progn
               (niwa-test--await 5 "ACP bridge did not reach its barrier"
@@ -716,8 +713,8 @@ BODY delivers the receipt and a Read call through `connection', `content' and
              (prepared (niwa-view--prepare-tool-segment buffer (nth 1 segment) (nth 2 segment)))
              (display (niwa-view--render-prepared-tool prepared buffer)))
         (should (= 1 (length segments)))
-        (should (string-match-p "ToolCall: 2 calls.*(interrupted)" (plist-get display :header)))
-        (should (string-search "Do not replay" (plist-get display :body)))
+        (should (string-match-p "Eval: live" (plist-get display :header)))
+        (should (string-search "completed child effects were not undone" (plist-get display :body)))
         (should (equal '(success cancelled)
                        (mapcar (lambda (call) (plist-get call :status))
                                (plist-get display :child-calls)))))
@@ -725,11 +722,11 @@ BODY delivers the receipt and a Read call through `connection', `content' and
         (insert-file-contents path)
         (should (equal "effect\n" (buffer-string)))))))
 
-(niwa-deftest niwa-acp-turn-test--toolcall-interruption (:quiet t)
+(niwa-deftest niwa-acp-turn-test--eval-interruption (:quiet t)
   ,test
   (test)
   :doc "gptel receives and renders the cancellation audit without resuming the script"
-  (niwa-acp-turn-test--toolcall-interruption 'gptel))
+  (niwa-acp-turn-test--eval-interruption 'gptel))
 
 ;; A reply written after its peer closed kills a batch Emacs that does not
 ;; ignore SIGPIPE; these turns run in the child the next case starts.
@@ -738,8 +735,8 @@ BODY delivers the receipt and a Read call through `connection', `content' and
     ,test
     (test)
 
-    :doc "ACP renders ToolCall cancellation after an MCP disconnect without resuming the script"
-    (niwa-acp-turn-test--toolcall-interruption 'acp)
+    :doc "ACP renders Eval cancellation after an MCP disconnect without resuming the script"
+    (niwa-acp-turn-test--eval-interruption 'acp)
 
     :doc "an asynchronous result lost with its bridge stays local and the agent settles the turn"
     (niwa-engine-test--with-session

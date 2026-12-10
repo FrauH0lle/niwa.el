@@ -266,33 +266,6 @@
     (should (niwa-session-checkpoint-release-proofs session))
     (should-not (niwa-session-checkpoint-pending-message-p session "/root" "m1"))))
 
-(niwa-deftest niwa-session-checkpoint-defer-ptc ()
-  ,test
-  (test)
-  :doc "keeps deferred rows until matching commit and preserves post-freeze rows"
-  (let* ((session (niwa-session--create))
-         (root-row '(:id "root-tool" :state settled :result "root"))
-         (agent-row '(:id "agent-tool" :state settled :result "agent"))
-         (later-row '(:id "later-tool" :state settled :result "later"))
-         (running-row '(:id "running-tool" :state running)))
-    (niwa-session-checkpoint-defer-ptc session "/root" (list root-row))
-    (niwa-session-checkpoint-defer-ptc session "/root/a" (list agent-row))
-    (let ((candidate (niwa-session-checkpoint-capture session "/root/a")))
-      (niwa-session-checkpoint-defer-ptc session "/root/a" (list later-row))
-      (let* ((raw (list :ptc-checkpoints (list running-row)))
-             (ordinary (niwa-session-checkpoint-project session raw))
-             (owned (niwa-session-checkpoint-project session raw candidate)))
-        (should (equal '("running-tool" "later-tool" "agent-tool" "root-tool")
-                       (test-niwa-session-checkpoint--ids
-                        (plist-get ordinary :ptc-checkpoints))))
-        (should (equal '("running-tool" "later-tool" "root-tool")
-                       (test-niwa-session-checkpoint--ids
-                        (plist-get owned :ptc-checkpoints))))
-        (niwa-session-checkpoint-install session candidate)
-        (should (equal (plist-get owned :ptc-checkpoints)
-                       (plist-get (niwa-session-checkpoint-project session raw)
-                                  :ptc-checkpoints)))))))
-
 (niwa-deftest niwa-session-checkpoint-valid-p ()
   ,test
   (test)
@@ -340,16 +313,13 @@
   :doc "prevents stale queued sidecars replaying mail or PTC across rotation and retry"
   (let* ((session (niwa-session--create :publication-active-p t))
          (mail (test-niwa-session-checkpoint--mail "consumed"))
-         (ptc '(:id "retired-tool" :conversation "/root" :state settled))
-         (stale (list :messages (list mail) :ptc-checkpoints (list ptc))))
+         (stale (list :messages (list mail))))
     (niwa-session-checkpoint-consume session "/root" (list mail))
-    (niwa-session-checkpoint-defer-ptc session "/root" (list ptc))
     (let ((candidate (niwa-session-checkpoint-capture session "/root")))
       (niwa-session-checkpoint-install session candidate)
       (should-not (niwa-session-checkpoint-release-proofs session))
       (let ((projected (niwa-session-checkpoint-project session stale)))
-        (should-not (plist-get projected :messages))
-        (should-not (plist-get projected :ptc-checkpoints)))
+        (should-not (plist-get projected :messages)))
       ;; A failed queued write retains its frozen bytes for retry after the
       ;; original receipt/tool span has moved into an archived transcript.
       (setf (niwa-session-publication-active-p session) nil
@@ -366,8 +336,7 @@
       (should (niwa-session-checkpoint-release-proofs session))
       ;; No retired identity history remains once stale work cannot commit.
       (let ((projected (niwa-session-checkpoint-project session stale)))
-        (should (equal (list mail) (plist-get projected :messages)))
-        (should (equal (list ptc) (plist-get projected :ptc-checkpoints))))))
+        (should (equal (list mail) (plist-get projected :messages))))))
   :doc "an unqueued PID-style install needs no stale-publication proofs"
   (let* ((session (niwa-session--create))
          (mail (test-niwa-session-checkpoint--mail "consumed"))

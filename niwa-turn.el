@@ -173,10 +173,7 @@
 (declare-function niwa-plan-approval-abort
                   "niwa-plan-mode" (&optional session outcome))
 
-;; `niwa-ptc-checkpoint'
-(declare-function niwa-ptc-checkpoint-clear-settled
-                  "niwa-ptc-checkpoint" (session &optional conversation buffer))
-(autoload 'niwa-ptc-checkpoint-clear-settled "niwa-ptc-checkpoint")
+
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-restore-reserved-context
@@ -915,7 +912,7 @@ Warm local saves use the publication queue when a continuation is available."
                               (or (niwa-session-allocation-in-progress session)
                                   (niwa-session-publication-async-eligible-p session))
                               niwa--turn-resume))
-                 prepared retired
+                 prepared
                  (finish
                   (lambda (success err)
                     (unwind-protect
@@ -930,13 +927,6 @@ Warm local saves use the publication queue when a continuation is available."
                             (setf (niwa-engine-info fsm)
                                   (plist-put (niwa-engine-info fsm) :niwa-turn-saved success))
                             (unless success
-                              ;; Other conversations may have checkpointed in the meantime.
-                              (dolist (row retired)
-                                (unless (seq-find
-                                         (lambda (current) (equal (plist-get row :id)
-                                                                 (plist-get current :id)))
-                                         (niwa-session-ptc-checkpoints session))
-                                  (push row (niwa-session-ptc-checkpoints session))))
                               (niwa--warn-once (niwa-diagnostic-scope session)
                                                  'turn-auto-save "%s (Session auto-save failed)"
                                                  (error-message-string err)))
@@ -944,14 +934,7 @@ Warm local saves use the publication queue when a continuation is available."
                       (when resume
                         (setf (niwa-engine-info fsm)
                               (plist-put (niwa-engine-info fsm) :niwa-save-state 'done))
-                        (funcall resume)))))
-                 (retire
-                  (lambda ()
-                    (let ((before (niwa-session-ptc-checkpoints session)))
-                      (niwa-ptc-checkpoint-clear-settled session "/root" chat-buffer)
-                      (setq retired (cl-set-difference
-                                     before (niwa-session-ptc-checkpoints session)
-                                     :test #'eq))))))
+                        (funcall resume))))))
             (condition-case err
                 (if resume
                     (progn
@@ -961,8 +944,7 @@ Warm local saves use the publication queue when a continuation is available."
                                session chat-buffer t nil finish
                                (lambda ()
                                  (unless (niwa--turn-current-p fsm)
-                                   (error "Turn replaced before session save"))
-                                 (funcall retire)))
+                                   (error "Turn replaced before session save"))))
                         (niwa-session-publication-submit
                          session
                          (lambda ()
@@ -971,7 +953,6 @@ Warm local saves use the publication queue when a continuation is available."
                            (with-current-buffer chat-buffer
                              (niwa-session-artifacts-recover-working-directory session)
                              (niwa-session-artifacts-check-target-incarnation session chat-buffer)
-                             (funcall retire)
                              (setq prepared
                                    (niwa-session-artifacts-call-with-checkpoint
                                     session (lambda () (niwa-session-artifacts-prepare-save
@@ -981,7 +962,6 @@ Warm local saves use the publication queue when a continuation is available."
                          finish nil t
                          (lambda (batch) (funcall (plist-get prepared :select-staged) batch))
                          (lambda () (funcall resume t)))))
-                  (funcall retire)
                   (unless (niwa-session-artifacts-save session chat-buffer t)
                     (error "Session auto-save did not publish"))
                   (funcall finish t nil))

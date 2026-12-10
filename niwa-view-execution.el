@@ -40,13 +40,7 @@
 (declare-function niwa-background-list-open "niwa-background-list" (&optional context))
 (autoload 'niwa-background-list-open "niwa-background-list" nil t)
 
-;; `niwa-eval-sandbox'
-(declare-function niwa-eval-sandbox-any-live-p "niwa-eval-sandbox" (session))
-(autoload 'niwa-eval-sandbox-any-live-p "niwa-eval-sandbox")
-(declare-function niwa-eval-sandbox-list-idle "niwa-eval-sandbox" (session calls))
-(declare-function niwa-eval-sandbox-stop-user "niwa-eval-sandbox" (session snapshot))
-(autoload 'niwa-eval-sandbox-list-idle "niwa-eval-sandbox")
-(autoload 'niwa-eval-sandbox-stop-user "niwa-eval-sandbox")
+
 
 ;; `niwa-execution'
 (declare-function niwa-execution-count-user "niwa-execution" (session))
@@ -166,7 +160,7 @@ Only observed exit or focus loss clears it; polling cannot renew it.")
              (list (niwa-view-execution--key 'agent row) 'agent row))
            agents)
    (cl-loop for item in executions
-            when (or (plist-get item :yielded) (plist-get item :eval-mode))
+            when (plist-get item :yielded)
             collect (list (niwa-view-execution--key 'execution item) 'execution item))))
 
 (defun niwa-view-execution-collect (session)
@@ -268,16 +262,10 @@ Retain only its summary, not the inspector's output payloads."
 
 ;;;; Stable order and held rows
 
-(defvar niwa-view-execution--sandbox-owner-keys nil
-  "Snapshot-to-owner-key table when the local panel has live sandboxes.
-Nil avoids annotation lookups entirely.  Other projections keep execution IDs.")
-
 (defun niwa-view-execution--key (kind data)
   "Return the identity of a KIND row showing DATA."
-  (or (and niwa-view-execution--sandbox-owner-keys
-           (gethash data niwa-view-execution--sandbox-owner-keys))
-      (if (eq kind 'agent) (list 'agent (plist-get data :path))
-        (list 'execution (plist-get data :owner) (plist-get data :execution-id)))))
+  (if (eq kind 'agent) (list 'agent (plist-get data :path))
+    (list 'execution (plist-get data :owner) (plist-get data :execution-id))))
 
 (defun niwa-view-execution--start-time (data)
   "Return DATA's start as a float, or 0 when unknown."
@@ -440,7 +428,6 @@ point or a mouse lease, rows stay; losing protection restarts the period."
         (deadline (+ (float-time) niwa-view-execution-grace-seconds)))
     (dolist (shown niwa-view-execution--shown)
       (unless (or (member (car shown) live-keys)
-                  (eq (caar shown) 'sandbox)
                   (assoc (car shown) niwa-view-execution--held)
                   ;; An expanded execution keeps its own terminal inspector.
                   (and (eq (nth 1 shown) 'execution)
@@ -745,9 +732,6 @@ the metadata is cut."
                       (plist-get snapshot :command)
                       (if (eq kind 'eval) "Eval" "Bash"))
            :facts (append
-                   (when (and niwa-view-execution--sandbox-owner-keys
-                              (gethash snapshot niwa-view-execution--sandbox-owner-keys))
-                     '("sandbox"))
                    (delq nil
                          (list (when monitor
                                  (format "%d %s" events (if (= events 1) "event" "events")))
@@ -756,21 +740,6 @@ the metadata is cut."
                                (unless (equal owner "/root") owner))))
            :callback (niwa-view-execution--callback
                       'toggle session owner (plist-get snapshot :execution-id))))))
-
-(defun niwa-view-execution--sandbox-line (session row)
-  "Return SESSION's idle sandbox ROW with frozen age and a Stop action."
-  (concat
-   (niwa-view-execution--face
-    (truncate-string-to-width
-     (format "    Idle      sandbox  %s · %s · %s features"
-             (plist-get row :owner)
-             (niwa--duration-label (- (float-time) (plist-get row :started-at)))
-             (plist-get row :features))
-     (max 1 (- (niwa-view-execution--width) 9)) nil nil "…")
-    'niwa-view-tool-metadata)
-   " " (niwa-view-execution--button
-        "[Stop]" (lambda () (interactive) (niwa-eval-sandbox-stop-user session row))
-        "RET: stop this idle sandbox and discard its definitions") "\n"))
 
 (defun niwa-view-execution--agent-line (session row)
   "Return a whole clickable status row for SESSION's active agent ROW."
@@ -1136,24 +1105,7 @@ It offers `[Show all N]' or `[Show fewer]' when rows overflow, and
   (let* ((niwa-view-execution--layout-width (niwa-view-zone-width))
          (agents (niwa-view--agent-status-collect))
          (calls (niwa-view-execution--live session))
-         (niwa-view-execution--sandbox-owner-keys nil)
-         (idle
-          (when (niwa-eval-sandbox-any-live-p session)
-            (setq niwa-view-execution--sandbox-owner-keys (make-hash-table :test #'eq))
-            (dolist (call calls)
-              (when (eq (plist-get call :eval-mode) 'sandbox)
-                (puthash call (list 'sandbox (plist-get call :owner))
-                         niwa-view-execution--sandbox-owner-keys)))
-            (mapcar (lambda (row)
-                      (let ((key (list 'sandbox (plist-get row :owner))))
-                        (puthash row key niwa-view-execution--sandbox-owner-keys)
-                        (list key 'sandbox row)))
-                    (niwa-eval-sandbox-list-idle session calls))))
-         (live (cl-remove-if-not
-                (if niwa-view-execution--sandbox-owner-keys
-                    (lambda (item) (or (plist-get item :yielded) (plist-get item :eval-mode)))
-                  (lambda (item) (plist-get item :yielded)))
-                calls))
+         (live (seq-filter (lambda (item) (plist-get item :yielded)) calls))
          (selected-live (cl-find-if
                          (lambda (item) (niwa-view-execution--same-p
                                         item niwa-view-execution--selected)) live))
@@ -1162,14 +1114,10 @@ It offers `[Show all N]' or `[Show fewer]' when rows overflow, and
          ;; stale facts.
          (retained
           (progn
-            (when (and (not selected-live)
-                       (eq (plist-get niwa-view-execution--selected :eval-mode) 'sandbox))
-              (setq niwa-view-execution--selected nil))
             (when (and niwa-view-execution--selected (not selected-live))
               (setq niwa-view-execution--selected
                     (plist-put niwa-view-execution--selected :unavailable-p t)))))
-         (entries (if idle (nconc (niwa-view-execution--entries agents live) idle)
-                    (niwa-view-execution--entries agents live)))
+         (entries (niwa-view-execution--entries agents live))
          (hover (and (or niwa-view-execution--shown niwa-view-execution--held)
                      (niwa-view-execution--pointer-on-panel-p)))
          (held (niwa-view-execution--update-held entries hover))
@@ -1267,10 +1215,6 @@ It offers `[Show all N]' or `[Show fewer]' when rows overflow, and
                                       (equal (plist-get data :path)
                                              niwa-view-execution--selected-agent))
                              (niwa-view-execution--agent-held-details data))))
-                         ((eq (car item) 'sandbox)
-                          (niwa-view-execution--anchor
-                           (niwa-view-execution--sandbox-line session data)
-                           (niwa-view-execution--key 'sandbox data)))
                          ((eq (car item) 'agent)
                           (concat (niwa-view-execution--anchor
                                    (niwa-view-execution--agent-line session data)

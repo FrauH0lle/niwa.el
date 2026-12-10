@@ -304,17 +304,12 @@ synchronously computed digest, as the asynchronous digest step would set it."
             (frozen (test-niwa-staged--frozen session buffer batch :entries nil))
             (marker (test-niwa-staged--artifact batch "session.meta.eld")))
        ;; Deferred after the sidecar was captured, before stage-time projection.
-       (niwa-session-checkpoint-defer-ptc
-        session "/root" (list (list :id "deferred-ptc-row")))
        (niwa-session-publication--project-staged-sidecar session marker nil)
        (let* ((result (niwa-session-artifacts--select-staged-save
                        session batch frozen))
               (disk (niwa-session-publication--read-staged-sidecar
                      (plist-get (test-niwa-staged--artifact result "session.meta.eld")
                                 :source))))
-         (should (member "deferred-ptc-row"
-                         (mapcar (lambda (row) (plist-get row :id))
-                                 (plist-get disk :ptc-checkpoints))))
          (should (equal (plist-get frozen :stamp) (plist-get disk :updated-at))))))))
 
 (provide 'test-niwa-session-artifacts-staged)

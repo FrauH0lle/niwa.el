@@ -18,7 +18,6 @@
 (require 'niwa-workspace-identity)
 (require 'niwa-tool-render-data)
 (require 'niwa-tool-exec)
-(require 'niwa-tool-ptc)
 (require 'niwa-transcript-restore)
 (require 'niwa-execution-transcript)
 (require 'org)
@@ -293,7 +292,7 @@ The fixtures write segments directly instead of publishing generations."
             (should (equal "initial\nfinal" (plist-get (car history) :result))))
           (niwa-tool-register
            (niwa-tool--create :name "ToolCall" :category "niwa"
-                                 :renderer #'niwa-tool-ptc--render))
+                                 :renderer #'ignore))
           (with-temp-buffer
             (delay-mode-hooks (org-mode))
             (niwa-transcript-enable-gptel-mode)

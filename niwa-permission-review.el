@@ -30,9 +30,6 @@
 (defvar gptel-reasoning-effort)
 (defvar gptel-stream)
 
-;; `niwa-eval-sandbox'
-(declare-function niwa-eval-sandbox-status "niwa-eval-sandbox" (session owner))
-(autoload 'niwa-eval-sandbox-status "niwa-eval-sandbox")
 
 ;; `niwa-tool-exec-permission'
 (declare-function niwa-tool-exec-permission-default-directory "niwa-tool-exec-permission" ())
@@ -313,15 +310,9 @@ The returned value is data for the reviewer, never trusted system policy."
                    (list :mode (plist-get entry :mode) :reset (plist-get entry :reset))))
          (eval-mode (plist-get entry :eval-mode))
          (live-p (eq eval-mode 'live))
-         (sandbox-p (eq eval-mode 'sandbox))
-         (owner (or (plist-get entry :origin)
-                    (let ((niwa--current-request (plist-get context :request))
-                          (niwa--agent-invocation (plist-get context :invocation)))
-                      (niwa-current-origin))))
-         (sandbox-status (and sandbox-p (niwa-eval-sandbox-status session owner)))
          (execution-request
           (when execution-p
-            (if (or sandbox-p (eq (plist-get entry :kind) 'generic))
+            (if (eq (plist-get entry :kind) 'generic)
                 (niwa-tool-exec-permission-effective-sandbox-request
                  args tool (plist-get context :pattern) eval-mode context)
               (list :additional-permissions
@@ -349,17 +340,6 @@ The returned value is data for the reviewer, never trusted system policy."
      :scope-preparation (niwa-permission-review--scope-preparation entry)
      :permission-mode mode
      :eval-mode eval-mode
-     :persistent-sandbox
-     (and sandbox-p
-          (append
-           (list :notice (cond
-                          ((eq (plist-get args :reset) t)
-                           "Persistent sandbox reset: earlier definitions will be discarded")
-                          ((null (plist-get sandbox-status :age-seconds))
-                           "No live sandbox: starts clean with no earlier definitions")
-                          (t "Persistent sandbox: earlier definitions apply"))
-                 :owner owner)
-           sandbox-status))
      :execution-target (if live-p (list :kind 'live-emacs :host (system-name))
                          (and target (niwa-execution-target-identity target)))
      :session-target (and target (niwa-execution-target-identity target))
@@ -379,7 +359,6 @@ The returned value is data for the reviewer, never trusted system policy."
      :confinement
      (cond
       (live-p '(:execution live-emacs :filesystem unrestricted :network unrestricted))
-      (sandbox-p (niwa-sandbox-pending-facts nil nil 'required directory))
       ((not execution-p) (list :execution 'native :allowed-roots (plist-get context :allowed-roots)
                       :ordinary-reads (if (eq mode 'edits) 'os-readable 'allowed-roots)))
       (t (niwa-sandbox-pending-facts

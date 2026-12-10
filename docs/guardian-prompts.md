@@ -130,7 +130,7 @@ Only an accepted reviewer `allow-once` records display provenance, including the
 bounded reason, at shared final permission settlement. That record is not a rule
 or grant; stale replies, human fallback and mode-change approvals do not get it.
 The canonical tool outcome retains it independently of execution status and keeps
-it out of provider messages and ToolCall guest values.
+it out of provider messages and values returned through `niwa-call-tool`.
 
 ## Decision examples
 

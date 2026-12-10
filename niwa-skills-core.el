@@ -197,7 +197,7 @@ skills."
   agent
   allowed-tools
   allowed-tool-rules
-  (ptc-primitives :unrestricted)
+  (bridge-tools :unrestricted)
   model
   effort
   argument-hint
@@ -549,11 +549,11 @@ entries are filtered out so they cannot shadow `$0'/`$1'/etc."
                         (string-match-p "\\`[0-9]+\\'" n)))
                   names)))
 
-(defun niwa-skills--parse-ptc-primitives (plist source-file)
-  "Return PLIST's closed ToolCall primitive restriction for SOURCE-FILE."
-  (if (not (plist-member plist :ptc-primitives))
+(defun niwa-skills--parse-bridge-tools (plist source-file)
+  "Return PLIST's Eval bridge tool restriction for SOURCE-FILE."
+  (if (not (plist-member plist :bridge-tools))
       :unrestricted
-    (let ((value (plist-get plist :ptc-primitives)))
+    (let ((value (plist-get plist :bridge-tools)))
       (unless (or (null value)
                   (and (listp value)
                        (cl-every (lambda (name)
@@ -561,12 +561,12 @@ entries are filtered out so they cannot shadow `$0'/`$1'/etc."
                                         (not (string-blank-p name))))
                                  value)))
         (user-error
-         "Malformed ptc-primitives in %s: expected a list of tool names"
+         "Malformed bridge-tools in %s: expected a list of tool names"
          source-file))
       (delete-dups (copy-sequence value)))))
 
-(defun niwa-skills-intersect-ptc-primitives (left right)
-  "Intersect ToolCall primitive restrictions LEFT and RIGHT.
+(defun niwa-skills-intersect-bridge-tools (left right)
+  "Intersect Eval bridge restrictions LEFT and RIGHT.
 The sentinel `:unrestricted' is the identity; nil is an explicit empty set."
   (cond
    ((eq left :unrestricted) right)
@@ -807,7 +807,7 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
      (let ((rules (niwa-skills--parse-allowed-tool-rules
                    (ensure-list allowed-tools) source-file)))
        (and (not untrusted-p) rules))
-     :ptc-primitives (niwa-skills--parse-ptc-primitives plist source-file)
+     :bridge-tools (niwa-skills--parse-bridge-tools plist source-file)
      :model (and model
                  (cond
                   ((stringp model) model)

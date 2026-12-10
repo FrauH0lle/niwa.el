@@ -234,11 +234,11 @@
 
   :doc "rejects uncallable discoverable names after native precedence"
   (progn
-   (dolist (name '("ToolCall" "ToolSearch" "list" "bad name"))
+   (dolist (name '("Eval" "ToolSearch"))
     (niwa-tool-register (niwa-tool--create :name name :category "niwa"))
     (should-error (niwa-tool-resolve `((:discoverable (:tool ,name))))))
-  (let ((resolved (niwa-tool-resolve '((:tool "ToolCall")
-                                         (:discoverable (:tool "ToolCall"))))))
+  (let ((resolved (niwa-tool-resolve '((:tool "Eval")
+                                         (:discoverable (:tool "Eval"))))))
     (should (= 1 (length (plist-get resolved :active))))
     (should-not (plist-get resolved :discoverable))))
 
@@ -971,10 +971,10 @@
 (niwa-deftest niwa-tool-callable-p ()
   ,test
   (test)
-  :doc "native-only exceptions cannot enter ToolCall through a colliding identity"
+  :doc "native-only exceptions cannot enter Eval through a colliding identity"
   (let ((niwa-tool--registry (make-hash-table :test #'equal)))
     (dolist (spec '(("Good" "server" t) ("Probe" "server/team" nil)
-                    ("team/Probe" "server" t) ("list" "niwa" nil)))
+                    ("team/Probe" "server" t) ("list" "niwa" t) ("Eval" "niwa" nil) ("Skill" "niwa" nil)))
       (let ((tool (niwa-tool--create :name (car spec) :category (cadr spec))))
         (niwa-tool-register tool)
         (should (eq (not (null (niwa-tool-callable-p tool))) (nth 2 spec)))))))

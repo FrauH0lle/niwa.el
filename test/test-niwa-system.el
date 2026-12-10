@@ -484,10 +484,10 @@
     (should (string-match-p "work://" prompt))
     (should (string-match-p "artifact://" prompt))
     (should-not (string-match-p "{{RESOURCE_ROSTER}}" prompt))
-    (should-not (string-match-p "ToolCall" prompt))
+    (should-not (string-match-p "Eval" prompt))
     (should-not (string-match-p "{{PTC_GUIDANCE}}" prompt)))
 
-  :doc "keeps earlier orchestration bytes stable when ToolCall becomes active"
+  :doc "keeps earlier orchestration bytes stable when Eval becomes active"
   (let* ((workspace (niwa-workspace-get-or-create
                      'project root-dir root-dir "tool-orchestration"))
          (session (niwa-session-create "main" workspace root-dir))
@@ -503,7 +503,7 @@
                  (before (niwa-system--join-parts (niwa-system--tool-orchestration-prompt context) (niwa-system--resource-roster context))))
             (with-current-buffer buffer
               (setq-local gptel-tools
-                          (list (gptel-make-tool :name "ToolCall"
+                          (list (gptel-make-tool :name "Eval"
                                                  :function #'ignore
                                                  :description "test"))))
             (should (equal before
@@ -607,7 +607,7 @@
              (env-pos (string-match-p "## Environment" prompt))
              (skills-pos (string-match-p "## Skills" prompt)))
         (should (string-match-p "^- review-spec: Review a spec$" prompt))
-        (should (string-match-p "(Skill :name" prompt))
+        (should (string-match-p "native Skill" prompt))
         (should (and env-pos skills-pos))
         (should (< env-pos skills-pos)))))
 

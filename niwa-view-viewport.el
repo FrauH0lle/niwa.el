@@ -496,6 +496,15 @@ do not override that relocation or classify its old offsets as lost.
 REGION, a cons (START . END), says that THUNK replaces that transcript
 text.  Markers then follow positions outside it, and anchors inside it are
 found without scanning the rest of the buffer."
+  (let ((restore (niwa-view--capture-window-restoration
+                  positions-preserved region follow-output)))
+    (unwind-protect (funcall thunk) (funcall restore))))
+
+(defun niwa-view--capture-window-restoration
+    (positions-preserved region follow-output)
+  "Return a one-shot restoration of the current view's browsing state.
+POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
+`niwa-view--call-preserving-window-state'."
   (let* ((region (and region (cons (copy-marker (car region))
                                    (copy-marker (cdr region) t))))
          (old-end (point-max))
@@ -513,7 +522,7 @@ found without scanning the rest of the buffer."
                             (list window wp ws (niwa-view--position-render-anchor wp nil region)
                                   (niwa-view--position-render-anchor ws window region))))
                         (nth 1 snapshot))))
-    (unwind-protect (funcall thunk)
+    (lambda ()
       ;; Restoration can fail too; detach this call's markers anyway.
       (unwind-protect
           (when (buffer-live-p buffer)
@@ -553,29 +562,24 @@ found without scanning the rest of the buffer."
           (set-marker (car region) nil)
           (set-marker (cdr region) nil))))))
 
-(defun niwa-view-call-preserving-window-configuration (thunk)
-  "Call THUNK, restoring the frame layout and semantic view positions.
-Unlike a raw window configuration, view anchors survive text replaced by
-redraws during THUNK.  Buffer edits are not reverted.  THUNK runs in the
-caller's buffer, not in a displayed view."
+(defun niwa-view-capture-window-configuration ()
+  "Return a one-shot restoration of frame layout and semantic view positions."
   (let ((configuration (current-window-configuration))
-        (caller (current-buffer))
         (buffers (delete-dups
-                  (mapcar #'window-buffer (window-list nil 'no-minibuffer)))))
-    (cl-labels
-        ((preserve (remaining)
-           (if (null remaining)
-               (unwind-protect
-                   (with-current-buffer caller (funcall thunk))
-                 (set-window-configuration configuration))
-             (let ((buffer (car remaining)))
-               (if (with-current-buffer buffer
-                     (derived-mode-p 'niwa-view-mode))
-                   (with-current-buffer buffer
-                     (niwa-view--call-preserving-window-state
-                      (lambda () (preserve (cdr remaining)))))
-                 (preserve (cdr remaining)))))))
-      (preserve buffers))))
+                  (mapcar #'window-buffer (window-list nil 'no-minibuffer))))
+        restorations)
+    (dolist (buffer buffers)
+      (with-current-buffer buffer
+        (when (derived-mode-p 'niwa-view-mode)
+          (push (niwa-view--capture-window-restoration nil nil nil) restorations))))
+    (lambda ()
+      (unwind-protect (set-window-configuration configuration)
+        (mapc #'funcall restorations)))))
+
+(defun niwa-view-call-preserving-window-configuration (thunk)
+  "Call THUNK, restoring frame layout and semantic view positions on exit."
+  (let ((restore (niwa-view-capture-window-configuration)))
+    (unwind-protect (funcall thunk) (funcall restore))))
 
 (defun niwa-view--call-with-render-boundaries-advancing (thunk &optional types)
   "Call THUNK with advancing zone boundaries, then restore their types.

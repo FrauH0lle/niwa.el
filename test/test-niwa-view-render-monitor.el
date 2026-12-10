@@ -13,7 +13,6 @@
           "helpers"))
 (require 'niwa-view)
 (require 'niwa-view-render)
-(require 'niwa-tool-ptc)
 (require 'niwa-execution-transcript)
 
 (niwa-deftest niwa-view--render-tool-call/monitor ()
@@ -32,7 +31,7 @@
                         :live-execution-p (plist-get data :live-execution-p)))))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (let* ((facts '(:kind monitor :execution-id "watch-1" :state running
                    :description "Build failures" :expires-at 1700000000.0
                    :event-count 1 :live-execution-p t :execution-output "initial"))

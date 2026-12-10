@@ -1822,16 +1822,16 @@
 (niwa-deftest niwa-view--steering-request-context-supported-p ()
   ,test
   (test)
-  :doc "allows bookkeeping-only context and unrestricted ToolCall policy"
+  :doc "allows bookkeeping-only context and unrestricted Eval policy"
   (should
    (niwa-view--steering-request-context-supported-p
     '(:permission-rules nil :hook-rules nil
-      :ptc-primitives :unrestricted :invoked-skills (alpha))))
+      :bridge-tools :unrestricted :invoked-skills (alpha))))
   (dolist (context '((:permission-rules (rule))
                      (:hook-rules (rule))
                      (:model model)
                      (:effort high)
-                     (:ptc-primitives ("Read"))))
+                     (:bridge-tools ("Read"))))
     (should-not
      (niwa-view--steering-request-context-supported-p context)))
   (should-not

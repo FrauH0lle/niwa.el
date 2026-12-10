@@ -114,12 +114,12 @@
                   (list :permission-rules rules
                         :model (niwa-model-tier-selector 'fast)
                         :effort 'high
-                        :ptc-primitives nil
+                        :bridge-tools nil
                         :invoked-skills records))
       (niwa-skills--drain-pending-context request)
       (should (equal rules
                      (niwa-request-skill-permission-rules request)))
-      (should (null (niwa-request-ptc-primitives request)))
+      (should (null (niwa-request-bridge-tools request)))
       (should (equal records (niwa-session-invoked-skills session)))
       ;; Stash is cleared after drain.
       (should (null niwa-skills--pending-request-context))))

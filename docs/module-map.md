@@ -65,7 +65,6 @@ Data model
   niwa-execution-scheduler.el fair session-scoped Bash admission
   niwa-execution-telemetry.el safe execution facts and profiler adaptation
   niwa-eval-capture.el     shared Eval value, output, message and backtrace capture
-  niwa-eval-sandbox.el     persistent owner-scoped confined Eval protocol and idle expiry
   niwa-sandbox.el          optional Bubblewrap child-process confinement
   niwa-sandbox-grants.el   FD-backed grant mounts and the protected-path mount plan
   niwa-pin.el              symlink-refusing opens and writes of authorized tool paths
@@ -80,9 +79,6 @@ Data model
   niwa-permissions.el      permission preflight and 8-step decision facade
   niwa-tool-permission.el permission-step orchestration, hooks, prompts, logging
   niwa-pipeline.el         tool context, standard steps, sequencing, ordering
-  niwa-ptc-checkpoint.el  conversation-owned ToolCall audit checkpoints and restart recovery
-  niwa-ptc-driver.el      ToolCall orchestration, nested calls, progress
-  niwa-ptc-interpreter.el closed programmatic-tool-call evaluator and machine
   niwa-resource.el         resource-address grammar and attempt lifecycle
   niwa-resource-capf.el    resource-address completion
   niwa-permission-log.el   durable permission decision log
@@ -217,7 +213,7 @@ Chat / view
   niwa-mentions.el         @note, @ref and @file mention expansion
   niwa-persistence.el      workspace note store, export/import, restore and Rewind timing and stored-data pruning
   niwa-session-codec.el    closed session sidecar codec and validation
-  niwa-session-checkpoint.el committed root projection, conversation consumption, and deferred ToolCall retirement
+  niwa-session-checkpoint.el committed root projection, and conversation consumption
   niwa-session-artifacts.el  paths, artifacts, snapshots, and segment writes
   niwa-prompt-index.el     authored prompt previews, turn positions, and fork points
   niwa-session-bounds.el   writer-scoped incremental gptel response bounds
@@ -295,7 +291,6 @@ Turn engines (Claude Code through ACP and MCP)
   niwa-mcp-tools.el        turn-owned MCP schema export and pipeline result projection
 
 Tools (each dispatches through niwa-pipeline)
-  niwa-tool-ptc.el        ToolCall roster, request adapter, registration
   niwa-tool-fs.el          filesystem tool registration and shared path/resource primitives
   niwa-tool-fs-read.el     Read text/media decoding and bounded output
   niwa-tool-fs-search.el   Glob/Grep execution and resource-output privacy
@@ -305,6 +300,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-code.el        XrefReferences, XrefDefinitions, Imenu, Treesitter
   niwa-tool-exec-permission.el Bash/Eval authority and prompt adapters
   niwa-tool-exec-registration.el Bash/Eval/execution-control catalog and callback autoloads
+  niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
   niwa-tool-exec.el        Bash/Eval lifecycle and rendering
   niwa-tool-web-registration.el WebSearch/WebFetch catalog and callback autoloads
   niwa-tool-web.el         WebSearch/WebFetch execution and rendering

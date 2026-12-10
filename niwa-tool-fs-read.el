@@ -263,12 +263,12 @@ fontifies as the file's natural mode when detectable from extension."
   "Return non-nil when this Read may consult and record duplicate-read state.
 
 Resource reads always return their contents.  Sub-agents have separate
-transcripts, and ToolCall exposes only its final value to the model, so
+transcripts, and Eval exposes only its final value to the model, so
 neither may reuse or poison the parent conversation's Read history."
   (and (bound-and-true-p niwa--session)
        (not niwa-tool-fs-read--resource-address)
        (not niwa--agent-invocation)
-       (not (eq (bound-and-true-p niwa-pipeline--active-call-source) 'ptc))))
+       (not (eq (bound-and-true-p niwa-pipeline--active-call-source) 'eval))))
 
 (defconst niwa-tool-fs-read--blocked-device-paths
   '("/dev/zero" "/dev/random" "/dev/urandom" "/dev/full"

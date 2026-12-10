@@ -70,21 +70,17 @@
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "Eval's native contract distinguishes Lisp work from shell execution"
+  :doc "Eval distinguishes editor Lisp, the tool bridge and batch Lisp"
   (let* ((tool (niwa-tool-get "Eval"))
          (native (aref (gptel--parse-tools
                         nil (list (niwa-tool-gptel-tool tool))) 0))
          (description (plist-get (plist-get native :function) :description)))
-    (should (string-match-p "editor inspection or Lisp computation"
+    (should (string-match-p "compose Niwa tools with niwa-call-tool"
                             (niwa-tool-description tool)))
-    (dolist (text '("result depends on the user's running Emacs state"
-                    "isolated Emacs Lisp checks that do not need live state"
-                    "Use Bash for shell commands"
-                    "Appropriate Emacs"
-                    "shell-command-to-string"
-                    "prefer Read, Glob, Grep"
-                    "use Bash's recovery path"
-                    "live Eval goes to the selected permission reviewer"))
+    (dolist (text '("runs inside the editor"
+                    "separate unconfined `emacs -Q --batch` process"
+                    "Call Skill directly"
+                    "Arbitrary Lisp is not mediated by tool hooks"))
       (should (string-match-p (regexp-quote text) description)))))
 
 (provide 'test-niwa-tool-exec-registration)

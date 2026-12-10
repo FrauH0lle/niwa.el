@@ -165,19 +165,19 @@ persisted enablement when supplied."
                     :hook-audits (command-audit)
                     :request-context
                     (:permission-rules (permission)
-                     :ptc-primitives ("Read" "Grep")
+                     :bridge-tools ("Read" "Grep")
                      :hook-rules (hook) :invoked-skills (command-record)
                      :model selected :effort high)))
             (list :entry instruction
                   :outcome
                   '(:body "instruction" :hook-context "instruction-context"
                     :hook-audits (instruction-audit)
-                    :request-context (:ptc-primitives ("Bash") :invoked-skills
+                    :request-context (:bridge-tools ("Bash") :invoked-skills
                                       (instruction-record))))))))
     (should (= 1 (plist-get aggregate :command-count)))
     (should (equal '("command") (plist-get aggregate :command-bodies)))
     (should (equal '(permission) (plist-get aggregate :permission-rules)))
-    (should (equal '("Read" "Grep") (plist-get aggregate :ptc-primitives)))
+    (should (equal '("Read" "Grep") (plist-get aggregate :bridge-tools)))
     (should (equal '(hook) (plist-get aggregate :hook-rules)))
     (should (equal '("beta")
                    (mapcar
@@ -194,11 +194,11 @@ persisted enablement when supplied."
               (list
                (list :entry first :outcome
                      '(:body "a" :request-context
-                       (:ptc-primitives ("Read" "Grep"))))
+                       (:bridge-tools ("Read" "Grep"))))
                (list :entry second :outcome
                      '(:body "b" :request-context
-                       (:ptc-primitives ("Grep" "Bash"))))))
-             :ptc-primitives)))))
+                       (:bridge-tools ("Grep" "Bash"))))))
+             :bridge-tools)))))
 
 (niwa-deftest niwa-skills-plan--prepared-outcome ()
   ,test

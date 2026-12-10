@@ -638,49 +638,6 @@ and its segment path."
       (niwa-workspace-clear-registry)
       (delete-directory directory t))))
 
-(niwa-deftest niwa-session-publication-publish/checkpoint-rotation-ptc (:quiet t)
-  (let* ((directory (make-temp-file "niwa-rotation-ptc-" t))
-         (workspace (test-niwa-session-persistence--make-workspace directory))
-         (session (niwa-session-create "main" workspace))
-         (buffer (generate-new-buffer " *rotation-ptc*"))
-         (commit (symbol-function 'niwa-session-durability-commit-publication-head))
-         queued restored save-path)
-    (unwind-protect
-        (progn
-          (with-current-buffer buffer
-            (niwa-chat-prepare-transcript-buffer)
-            (setq-local niwa--session session niwa--workspace workspace)
-            (insert "Question\n\n" (propertize "Answer\n" 'gptel 'response))
-            (niwa-session-artifacts-save session buffer)
-            (setq save-path (niwa-session-save-path session))
-            (should (niwa-ptc-checkpoint-start session buffer "retired-ptc" "(+ 1 1)"))
-            (should (niwa-ptc-checkpoint-update
-                     session buffer "retired-ptc"
-                     '(:state settled :result "2" :render-data (:kind ptc :outcome success :calls nil))))
-            (niwa-ptc-checkpoint--insert (car (niwa-session-ptc-checkpoints session)))
-            (niwa-ptc-checkpoint-clear-settled session "/root" buffer)
-            (should-not (niwa-session-ptc-checkpoints session))
-            (should (niwa-tool-render-data-segment-bounds "retired-ptc"))
-            (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head)
-                       (lambda (&rest args)
-                         (unless queued
-                           (setq queued t)
-                           (should (niwa-session-publication-active-p session))
-                           (should (niwa-session-persistence-write-sidecar-now session buffer)))
-                         (apply commit args))))
-              (niwa-session-artifacts-rotate-segment session buffer "Summary without ToolCall"))
-            (should queued))
-          (test-niwa-session-persistence--release-and-kill buffer session)
-          (setq buffer nil restored (niwa-session-persistence-restore save-path))
-          (with-current-buffer restored
-            (should (= 2 (niwa-session-current-segment niwa--session)))
-            (should-not (niwa-tool-render-data-segment-bounds "retired-ptc"))))
-      (test-niwa-session-persistence--release-and-kill buffer session)
-      (test-niwa-session-persistence--release-and-kill
-       restored (and restored (buffer-local-value 'niwa--session restored)))
-      (niwa-workspace-clear-registry)
-      (delete-directory directory t))))
-
 (niwa-deftest niwa-session-publication-publish/transition-late-mail (:quiet t)
   (dolist (storage '(project file))
     (dolist (transition '(rotate fresh))
@@ -1109,65 +1066,6 @@ and its segment path."
         session (list (list :path path :commit-marker t :replace t
                             :content (niwa-session-artifacts-printed-value raw))))
        (should (= 7 (plist-get (niwa-session-checkpoint-project session raw) :total-turn-count)))))))
-
-(niwa-deftest niwa-session-publication-publish/restore-repair-freeze (:quiet t)
-  (test-niwa-session-publication--with-published
-   "publication-restore-freeze" "niwa-restore-freeze-" ?c
-   (lambda (session _session-dir segment)
-     (let ((buffer (generate-new-buffer " *restore-repair-freeze*"))
-           (row '(:id "repaired" :conversation "/root" :state settled
-                  :args (:expression "1") :result "done"))
-           (late (list :id "late-mail" :type 'MAIL :sender "/root/worker"
-                       :recipient "/root" :payload "after freeze" :timestamp (current-time)))
-           checkpoint artifacts)
-       (unwind-protect
-           (progn
-             (niwa-session-checkpoint-seed session '(:total-turn-count 7))
-             (setf (niwa-session-turn-count session) 7)
-             (with-current-buffer buffer
-               (org-mode)
-               (insert "Already repaired transcript\n")
-               (setq buffer-file-name segment))
-             (cl-letf (((symbol-function 'niwa-session-artifacts-check-target-incarnation) #'ignore)
-                       ((symbol-function 'niwa-ptc-checkpoint-reconcile)
-                        (lambda (owner)
-                          (niwa-session-checkpoint-defer-ptc owner "/root" (list row))
-                          '(0 . 1)))
-                       ((symbol-function 'niwa--chat-buffer-init-common)
-                        (lambda (&rest _)
-                          ;; Initialization can run arbitrary hooks after freeze.
-                          (setf (niwa-session-turn-count session) 99)
-                          (niwa-session-checkpoint-consume session "/root" (list late))))
-                       ((symbol-function 'niwa-agent-persistence-restore-tree)
-                        (lambda (&rest _) 0))
-                       ((symbol-function 'niwa-session-artifacts-load-instructions) #'ignore)
-                       ((symbol-function 'niwa-session-persistence-notify-session-event) #'ignore))
-               (should (= 1 (niwa-session-persistence--hydrate-restored-buffer
-                             buffer session (niwa-session-workspace session) segment t nil "resume"
-                             (lambda (artifact) (push artifact artifacts))
-                             (lambda (candidate) (setq checkpoint candidate)))))
-               (should checkpoint)
-               (should (= 1 (length artifacts)))
-               (niwa-session-persistence--finish-restored-buffer
-                buffer session nil t artifacts checkpoint))
-             (let ((saved (niwa-session-codec-read
-                           (plist-get (niwa-session-publication session) :sidecar))))
-               (should (= 7 (plist-get saved :total-turn-count)))
-               (should-not (plist-get saved :ptc-checkpoints))
-               (should (equal '("late-mail")
-                              (mapcar (lambda (mail) (plist-get mail :id))
-                                      (plist-get saved :messages)))))
-             (let ((projected (niwa-session-checkpoint-project session nil)))
-               (should (= 7 (plist-get projected :total-turn-count)))
-               (should-not (plist-get projected :ptc-checkpoints))
-               (should (equal '("late-mail")
-                              (mapcar (lambda (mail) (plist-get mail :id))
-                                      (plist-get projected :messages))))))
-         (when (buffer-live-p buffer)
-           (with-current-buffer buffer
-             (set-buffer-modified-p nil)
-             (setq-local kill-buffer-hook nil))
-           (kill-buffer buffer)))))))
 
 (niwa-deftest niwa-session-publication-publish/transaction-scope (:quiet t)
   (test-niwa-session-publication--with-published

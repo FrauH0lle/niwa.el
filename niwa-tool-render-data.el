@@ -472,7 +472,7 @@ is iterative and bounded by the number of components in TOOL-USE-ID."
                (parent data)
                tail)
           (while (and path (proper-list-p parent)
-                      (eq (plist-get parent :kind) 'ptc)
+                      (memq (plist-get parent :kind) '(eval ptc))
                       (proper-list-p (plist-get parent :calls)))
             (let ((id (pop path)))
               (setq tail
@@ -482,7 +482,7 @@ is iterative and bounded by the number of components in TOOL-USE-ID."
                             (equal (plist-get call :id) id)))
                      (plist-get parent :calls))
                     parent
-                    (and (equal (plist-get (car tail) :tool) "ToolCall")
+                    (and (member (plist-get (car tail) :tool) '("Eval" "ToolCall"))
                          (plist-get (car tail) :render-data)))))
           (when (and tail (null path))
             (list root data tail)))))))
@@ -492,7 +492,7 @@ is iterative and bounded by the number of components in TOOL-USE-ID."
   "Merge UPDATES into TOOL-USE-ID's hidden render data in BUFFER.
 
 Return non-nil when the authoritative tool segment was found and updated.
-For a numbered ToolCall child, merge into that child's render data inside
+For a numbered tool child, merge into that child's render data inside
 the enclosing real tool segment, preserving its siblings and envelope.
 The side channel remains inside the segment's `gptel' property run, so it is
 persisted with the transcript while the provider scrubber keeps it model-hidden."
@@ -594,7 +594,7 @@ LOST-MONITOR with the repaired facts for each monitor actually lost."
       (when (and lost-monitor (eq (plist-get repaired :kind) 'monitor)
                  (eq (plist-get repaired :state) 'lost))
         (funcall lost-monitor repaired)))
-    (when (and (listp data) (eq (plist-get data :kind) 'ptc))
+    (when (and (listp data) (memq (plist-get data :kind) '(eval ptc)))
       (let ((child-count 0) calls)
         (dolist (call (plist-get data :calls))
           (pcase-let ((`(,child . ,repaired-count)

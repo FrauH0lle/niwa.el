@@ -15,10 +15,7 @@
 (require 'niwa-transcript-source)
 (require 'niwa-utilities)
 
-;; `niwa-ptc-interpreter'
-(declare-function niwa-ptc-state-direct-tool "niwa-ptc-interpreter" (state))
-(autoload 'niwa-ptc-close "niwa-ptc-interpreter")
-(autoload 'niwa-ptc-start "niwa-ptc-interpreter")
+
 
 ;; `niwa-tool-media'
 (autoload 'niwa-tool-media-extract "niwa-tool-media")
@@ -2395,20 +2392,18 @@ assistant turn."
               (format "; path %s" path)
             "")))
 
+(defvar read-eval)
+
 (defun niwa-transcript--instruction-tool-p (form)
-  "Return non-nil if transcript call FORM delivers a Skill instruction body.
-Interpret no guest code.  Validate a ToolCall expression using the closed
-parser so quoted names or composed results are not mistaken for instructions."
+  "Return non-nil if transcript call FORM delivers Skill instructions."
   (or (equal (plist-get form :name) "Skill")
-      (and (equal (plist-get form :name) "ToolCall")
-           (condition-case nil
-               (let ((state (niwa-ptc-start
-                             (plist-get (plist-get form :args) :expression)
-                             '("Skill") '("Skill"))))
-                 (unwind-protect
-                     (equal "Skill" (niwa-ptc-state-direct-tool state))
-                   (niwa-ptc-close state)))
-             (error nil)))))
+      (when-let* (((equal (plist-get form :name) "ToolCall"))
+                  (source (plist-get (plist-get form :args) :expression))
+                  ((and (stringp source) (<= (length source) 65536))))
+        ;; Historical direct Skill results are evidence, not executable scripts.
+        (let ((read-eval nil))
+          (pcase (ignore-errors (read-from-string source))
+            (`((Skill . ,_) . ,end) (string-blank-p (substring source end))))))))
 
 (defun niwa-transcript--summary-tool-parts
     (text cap tool-results-dir tool-id)

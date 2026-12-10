@@ -429,11 +429,11 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                                        :mode "live"))
                               ("Eval" (:expression
                                        "(with-temp-buffer (insert-file-contents \"cwd-marker.txt\") (buffer-string))"
-                                       :mode "fresh"))))
+                                       :mode "batch"))))
                 (let ((result (test-niwa-execution-remote--run-tool
                                session (car spec) (cadr spec) agent-buffer)))
                   (if (and (file-remote-p root)
-                           (equal (plist-get (cadr spec) :mode) "fresh"))
+                           (equal (plist-get (cadr spec) :mode) "batch"))
                       (should
                        (equal
                         (concat "Error: Permission denied: "

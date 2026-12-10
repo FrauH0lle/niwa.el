@@ -432,29 +432,6 @@
 ;;
 ;;; Top-level round-trip
 
-(niwa-deftest niwa-session-codec--sanitize-ptc-checkpoints ()
-  ,test
-  (test)
-  :doc "keeps only bounded read-safe checkpoint records"
-  (let* ((valid '(:id "p" :conversation "/root/worker" :state running :args (:expression "(+ 1 2)")
-                  :result nil :render-data (:kind ptc :calls nil)
-                  :unknown "discard me"))
-         (unsafe '(:id "bad" :conversation "/root" :state running :args (:expression "1")
-                   :render-data #s(hash-table)))
-         (wrong-state '(:id "old" :conversation "/root" :state paused :args (:expression "1")))
-         (missing-conversation '(:id "missing" :state running :args (:expression "1")))
-         (bad-conversation '(:id "wrong" :conversation "worker" :state running :args (:expression "1")))
-         (result
-          (niwa-session-codec--sanitize-ptc-checkpoints
-           (list valid unsafe wrong-state missing-conversation bad-conversation))))
-    (should (= 1 (length result)))
-    (should (equal "p" (plist-get (car result) :id)))
-    (should (equal "/root/worker" (plist-get (car result) :conversation)))
-    (should (equal "(+ 1 2)"
-                   (plist-get (plist-get (car result) :args) :expression)))
-    (should-not (plist-member (car result) :unknown))))
-
-
 (niwa-deftest niwa-session-codec-sanitize-agent-transcripts ()
   ,test
   (test)

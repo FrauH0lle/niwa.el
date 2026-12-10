@@ -202,8 +202,8 @@
              section))
     (should (string-match-p "^- plugin:flow: Plugin flow$" section))
     (should (string-match-p "\\$SkillName" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
-    (should (string-match-p "(Skill :name" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
-    (should (string-match-p "(ListSkills :query" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
+    (should (string-match-p "native Skill" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
+    (should (string-match-p "(niwa-call-tool \"ListSkills\" :query" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (should (string-match-p "optional" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (should (string-match-p "listed registered resource address" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (should (string-match-p "Quoted, escaped, or Markdown-code" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
@@ -344,7 +344,7 @@
       (mapc #'kill-buffer buffers)
       (delete-directory root t)))
 
-  :doc "offers a discoverable Skill only when this recipient's request permits it"
+  :doc "offers path guidance only when this recipient has native Skill"
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create :name "elisp" :path-patterns '("*.el")
                                     :active-p t :model-invocable-p t))
@@ -358,11 +358,11 @@
                   (niwa-agent-invocation--create
                    :buffer (current-buffer) :parent-session session
                    :tool-catalog '((("niwa" "Skill") . "Invoke a skill")))
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "ToolCall")))
-                  niwa--current-request (niwa-request--create :ptc-primitives nil))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))
+                  niwa--current-request (niwa-request--create :bridge-tools nil))
       (niwa-skills--post-tool-activate call)
       (should-not (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))
-      (setf (niwa-request-ptc-primitives niwa--current-request) '("Skill"))
+      (push (niwa-tool-gptel-tool (niwa-tool-ensure "Skill")) gptel-tools)
       (niwa-skills--post-tool-activate call)
       (should (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))))
 

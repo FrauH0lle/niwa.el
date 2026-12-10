@@ -1,10 +1,9 @@
 # Bash, Monitor, and Eval execution
 
 The tool descriptions give ordinary Bash, Monitor, and Eval contracts. This manual
-covers exact grants, event monitoring, fresh evaluation, and command control; it
-grants no authority. The `sandbox_permissions` and `additional_permissions`
-fields below apply to Bash, Monitor, and fresh Eval, not live Eval. A live Eval may still
-carry an optional `justification`, shown to whoever approves it.
+covers exact grants, event monitoring, batch evaluation, and command control;
+it grants no authority. The `sandbox_permissions` and `additional_permissions`
+fields below apply to Bash and Monitor, not Eval.
 
 ## Additive permission requests
 
@@ -157,18 +156,18 @@ before repeating an operation.
 
 ## Yielding, polling, and input
 
-Bash and fresh/sandbox Eval wait for `yield_time_ms` (default 10000, range 250–30000),
+Bash and batch Eval wait for `yield_time_ms` (default 10000, range 250–30000),
 then return an `execution_id` if still running. Live Eval rejects this argument.
 Completion of a yielded root-owned command automatically wakes an idle root;
 polling just to keep the task moving is unnecessary. Continue other work or end
 the turn and handle the delivered result. Use WriteStdin with empty `chars`
 when intermediate unread output is needed; a quiet interval does not establish
-completion. Bash and fresh/sandbox Eval have no automatic execution timeout; a native
+completion. Bash and batch Eval have no automatic execution timeout; a native
 `timeout` command can enforce a Bash deadline. Shell backgrounding (`&`) bypasses this managed lifetime and should
 be replaced with a small yield interval.
 
 WriteStdin, ListExecutions, and StopExecution all support Monitor IDs as well
-as yielded Bash and fresh/sandbox Eval IDs. They are scoped to the calling agent in the current
+as yielded Bash and batch Eval IDs. They are scoped to the calling agent in the current
 session; monitors belong to root. ListExecutions lists only live caller-owned
 executions, not completed ones or other agents' commands. A known settled ID
 can still be observed while its execution record is retained.
@@ -180,7 +179,7 @@ completed execution stops that execution's unread notifications from waking
 the model; they are still delivered at the next turn. Pipe-mode stdin is closed.
 Bash's `tty=true` provides a PTY whose stdin stays writable for prompts, REPLs,
 and tools requiring a terminal. Monitor has no PTY and rejects ordinary input.
-Fresh and sandbox Eval have no PTY and reject all non-empty input, including Ctrl-C;
+Batch Eval has no PTY and rejects all non-empty input, including Ctrl-C;
 use StopExecution to kill its child. Its final observation includes the value,
 STDOUT, MESSAGES and any BACKTRACE, in the same format as inline completion.
 A single Ctrl-C character requests a process-group interrupt in either PTY or
@@ -234,7 +233,7 @@ holds it.
 
 ## Transcript presentation
 
-The initiating Bash, Monitor, or fresh Eval row owns the current state and output.
+The initiating Bash, Monitor, or batch Eval row owns the current state and output.
 Bash's compact header shows the command, status, and elapsed time; Monitor uses
 the Watching presentation above. Expanded details contain the
 execution ID, working directory, output counts, routine exit facts, the full
@@ -247,7 +246,7 @@ entire unread chunk; observation omission counts remain unchanged.
 Live progress displays the execution owner's bounded output tail without an
 additional line cap, and retains material sandbox disclosures as the row updates.
 Launch failures retain their diagnostic separately from stdout: expanding the
-original execution row (including a ToolCall child) or its read-only fallback shows
+original execution row (including an Eval child) or its read-only fallback shows
 the failure cause even when the command produced no output. Errors after launch
 remain visible without being mislabeled as startup failures.
 When the original row is gone, read-only evidence retains material sandbox
@@ -292,14 +291,14 @@ but do not create separate transcript rows, even when they collect new output
 or the terminal result. That output belongs to the initiating execution row. Actual
 input and stop actions remain compact linked interactions; submitted input is
 available on disclosure rather than in the collapsed label. Their `Show result`
-link opens the original execution row, including a ToolCall child, or shows retained
+link opens the original execution row, including an Eval child, or shows retained
 read-only evidence (or an explicit absence) if the row is unavailable. Failed control
 operations, such as a permission denial or invalid execution handle, remain
 visible. A command's nonzero exit is recorded on the command, not presented as
 a failed input or polling operation that successfully observed it. The model
 still receives the original failure status, command outcome, and output.
 Retained tool records remain inspectable through
-the execution-history disclosure. These rules also apply within ToolCall.
+the execution-history disclosure. These rules also apply to calls from live Eval.
 
 Only a command that actually yielded receives a completion breadcrumb. Whether
 completion was polled or delivered independently, the original command row
@@ -333,73 +332,16 @@ delivery, execution ownership, or process lifecycle.
 
 ## Eval process and state
 
-Live Eval runs on the host Emacs's main thread and can only be stopped by the
-user's `C-g`; long or uncertain work belongs in fresh mode.
-Restoring the window configuration does not undo variable assignments,
-buffer edits, files written, timers, or other side
-effects. Use it only for effects within the authorized task. With UI preservation
-enabled, chat views restore their semantic cursor and reading positions after
-the frame layout is restored. A redraw during evaluation therefore does not let
-the saved window configuration move a background-work reader into an earlier
-Assistant block or the composer.
+Live Eval runs one Emacs Lisp form in the editor process. With `preserve_ui`
+(default true), Eval restores the window layout before waiting on a bridge
+call and on return. Calls through `niwa-call-tool` use Niwa's ordinary tool
+pipeline; arbitrary Lisp is not mediated by hooks.
 
-Fresh Eval starts a separate `emacs --batch -Q`. Its load path and working
-directory are supplied, but it does not copy loaded packages or live values.
-Load the code whose behavior you need to check in the expression itself:
-
-```text
-Eval(expression="(and (require 'cl-lib) (cl-every #'numberp '(1 2 3)))",
-     mode="fresh")
-```
-
-For a fresh check requiring protected files or network, use the additive
-permission fields above with `mode="fresh"` and the Elisp `expression` in
-place of a Bash `command`. Full escalation removes child confinement; it
-does not copy live Emacs state into the child. A failed expression can already
-have changed state before the error, so inspect relevant effects before retrying.
-
-Only one top-level form is read. Compound forms can sequence related operations
-and share lexical bindings. `print`, `prin1`, and `princ` contribute STDOUT;
-`message` text is returned as MESSAGES in every mode and still reaches the
-user normally in live mode. Errors include a bounded BACKTRACE and retain
-output printed before failure. Unprintable objects appear as
-`#<...>` and cannot be reconstructed by reading their printed representation.
-Fresh Eval uses the managed yielding and polling controls above. Its script and
-result files are removed on completion, failure, stop, or owner/session teardown;
-the final result remains available through the retained execution record.
-
-### Persistent sandbox Eval
-
-`mode="sandbox"` keeps one confined `emacs -Q --batch` per session owner,
-including retained agents. It inherits the current load path, not the user's
-init or live state. Definitions persist between calls; results report
-started/reused and feature count. `reset: true` restarts before evaluation and
-is valid only in this mode. Busy calls are refused, not queued; a yielded call's
-`execution_id` is included, while foreground calls are identified as still
-starting/running.
-
-Calls yield and use the managed polling controls above. StopExecution kills the
-child and discards its definitions. Request abort does the same before yield;
-after yield the call survives request abort, like fresh Eval. Idle services hold
-neither agent results nor sleep inhibition and do not block rewind/transfer. The one-shot
-`niwa-eval-sandbox-idle-timeout` defaults to 600 seconds; nil disables expiry.
-Session close, Emacs exit, rewind, fork and control transfer kill the sandbox.
-Working-directory or writable-root changes restart it on the next call.
-Results report lost definitions after reset, crash, expiry or restart once a
-request reached the child, even if it never replied. Child result sections are
-truncated with a marker before framing; the host retains its hard 1 MiB protocol bound.
-
-Sandbox Eval is automatic in Ask and Edits, subject to explicit rules, and
-always requires confinement, even in Full Access: default workspace writable
-roots, no network, no remembered grants. Additional permissions/escalation,
-remote execution targets and missing confinement are refused; use fresh Eval
-for per-call authority. Plan denies every Eval mode. Review evidence describes
-the persistent definitions, age, feature count and fixed confinement.
-
-The background-work panel and `/ps` show idle sandboxes with owner, age and
-last reported feature count; Stop discards their definitions. A busy sandbox
-uses its ordinary Eval row with a sandbox annotation, not a second row.
-Idle rows need no periodic redraw timer; the one-shot expiry still applies.
+Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
+call, with the session working directory and the editor's current load path.
+It does not share editor buffers, definitions, or the live tool bridge. It
+uses the managed `yield_time_ms` and execution controls above, but has no TTY.
+Batch Eval is unavailable on remote targets; use Bash for remote processes.
 
 ## Shell composition and outcomes
 

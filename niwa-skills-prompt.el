@@ -31,9 +31,7 @@
 (defvar niwa-model-context-limit)
 (autoload 'niwa-model-effective-context-window "niwa-models")
 
-;; `niwa-tool-ptc'
-(autoload 'niwa-tool-ptc-roster "niwa-tool-ptc")
-(autoload 'niwa-tool-ptc--restriction "niwa-tool-ptc")
+
 
 ;; `niwa-tools'
 (autoload 'niwa-tools--buffer-context "niwa-tools")
@@ -197,7 +195,7 @@ rendering."
          :omitted-count (plist-get listing-result :omitted)
          :roster-chars (length listing)))
       (concat "## Skills\n"
-              "A skill is a reusable prompt recipe. Call Skill and ListSkills through ToolCall. Skills without path restrictions are listed below by canonical invocation name; path-scoped skills are discoverable through matching-path notices and ListSkills.\n\n"
+              "A skill is a reusable prompt recipe. Call Skill directly; search with ListSkills from live Eval (or directly if offered). Skills without path restrictions are listed below by canonical invocation name; path-scoped skills are discoverable through matching-path notices and ListSkills.\n\n"
               listing
               "\n\nSearch ListSkills by purpose for full descriptions; invoke Skill to load its instructions."))))
 
@@ -212,7 +210,7 @@ notice throttle, not skill activation, invocation, or authority state.")
 (defun niwa-skills--activation-reminder (path skill)
   "Return an optional discovery notice for SKILL matching PATH."
   (format
-   "Optional skill `%s` matches the path `%s` from your tool call: %s\nUse ToolCall expression `(Skill :name \"...\")` if its guidance helps; ToolCall expression `(ListSkills :query \"...\")` gives details. This notice does not invoke the skill."
+   "Optional skill `%s` matches the path `%s` from your tool call: %s\nCall Skill with name \"...\" if its guidance helps; `(niwa-call-tool \"ListSkills\" :query \"...\")` in live Eval gives details. This notice does not invoke the skill."
    (niwa-skill-name skill) path
    (niwa-skills--entry-description skill)))
 
@@ -231,11 +229,7 @@ Each skill has its own coalescing key, so observing another path cannot erase
 a different skill's notice.  Acknowledgement belongs to BUFFER and commits
 only after delivery.  Path notices do not change the system-roster snapshot."
   (with-current-buffer buffer
-    (when (or (cl-find "Skill" gptel-tools :key #'gptel-tool-name :test #'equal)
-              (and (cl-find "ToolCall" gptel-tools :key #'gptel-tool-name :test #'equal)
-                   (member "Skill" (niwa-tool-ptc-roster
-                                    (niwa-tools--buffer-context) :restriction
-                                    (niwa-tool-ptc--restriction niwa--current-request)))))
+    (when (cl-find "Skill" gptel-tools :key #'gptel-tool-name :test #'equal)
       (dolist (skill skills)
         (let ((fact (list (niwa-skill-name skill)
                           (niwa-skill-source-file skill)

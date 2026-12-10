@@ -26,7 +26,6 @@
           (file-name-directory (or buffer-file-name load-file-name)) "niwa-session-test-support"))
 (require 'niwa-tool-registry)
 (require 'niwa-tool-exec)
-(require 'niwa-tool-ptc)
 (require 'niwa-execution-transcript)
 (require 'niwa-view-tool-render)
 
@@ -467,7 +466,7 @@
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (with-temp-buffer
       (let* ((data (current-buffer))
              (call '(:name "ToolCall" :tool-use-id "outer"
@@ -542,7 +541,7 @@
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (with-temp-buffer
       (let* ((data (current-buffer))
              (summary '(:attempt-count 1 :started-count 1 :refused-count 0
@@ -572,7 +571,7 @@
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (with-temp-buffer
       (let ((data (current-buffer)))
         (with-temp-buffer
@@ -642,7 +641,7 @@
                    '(:execution-id "exec-1" :execution-output "final output"
                      :status error)))
                 ((symbol-function 'niwa-view--invoke-renderer)
-                 (lambda (_tool facts _args result)
+                 (lambda (_tool facts _args result &optional _name)
                    (list :header (format "%s: %s" (plist-get facts :status)
                                          result)))))
         (let ((rendering (niwa-view--child-call-rendering
@@ -659,7 +658,7 @@
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (with-temp-buffer
       (let ((data (current-buffer)))
         (niwa-execution-transcript-handle-event
@@ -722,7 +721,7 @@
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (with-temp-buffer
       (let ((data (current-buffer)))
         (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
@@ -1245,7 +1244,7 @@
                                  :renderer #'niwa-tool-exec--render-bash))
           (niwa-tool-register
            (niwa-tool--create :name "ToolCall" :category "niwa"
-                                 :renderer #'niwa-tool-ptc--render))
+                                 :renderer #'ignore))
           (with-current-buffer view
             (niwa-view--full-rerender)
             (let ((project (symbol-function 'niwa-view-render-project-segment)))
@@ -1387,7 +1386,7 @@
                                    :renderer #'niwa-tool-exec--render-bash))
             (niwa-tool-register
              (niwa-tool--create :name "ToolCall" :category "niwa"
-                                   :renderer #'niwa-tool-ptc--render))
+                                   :renderer #'ignore))
             (niwa-view-test--with-buffers
               (with-current-buffer data-buf
                 (setq-local niwa--session session)

@@ -341,7 +341,7 @@ schedules none, so stopping unrelated work never starts Goal work.
 ## Goal tools
 
 `CreateGoal`, `GetGoal`, and `UpdateGoal` use the ordinary tool pipeline and
-are discoverable through `ToolSearch` and `ToolCall` in the implementation and
+are discoverable through `ToolSearch` and callable from live `Eval` in the implementation and
 note presets. Goal turns keep the session's tools and permissions. They are session control
 tools; creating a Goal never raises execution permissions. Native schemas and
 the callable catalog use the same visibility checks, and handlers recheck the

@@ -349,7 +349,7 @@ Admission rechecks ownership and recovery before consuming the retry."
             (setf (niwa-request-fsm request) fsm
                   (niwa-request-model-policy request) (niwa-request-model-policy old-request)
                   (niwa-request-skill-permission-rules request) (niwa-request-skill-permission-rules old-request)
-                  (niwa-request-ptc-primitives request) (niwa-request-ptc-primitives old-request)
+                  (niwa-request-bridge-tools request) (niwa-request-bridge-tools old-request)
                   (niwa-request-hook-rules request) (niwa-request-hook-rules old-request)
                   (niwa-request-one-shot-mutations-p request) (niwa-request-one-shot-mutations-p old-request))
             (if (plist-get failure :external-history)

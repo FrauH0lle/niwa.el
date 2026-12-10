@@ -76,45 +76,45 @@
   (should (eq (niwa-skills--coerce-context "inline") 'inline))
   (should (eq (niwa-skills--coerce-context nil) 'inline)))
 
-(niwa-deftest niwa-skills--parse-ptc-primitives ()
+(niwa-deftest niwa-skills--parse-bridge-tools ()
   ,test
   (test)
 
   :doc "distinguishes an omitted restriction from an explicit empty one"
   (progn
     (should (eq :unrestricted
-                (niwa-skills--parse-ptc-primitives nil "SKILL.md")))
+                (niwa-skills--parse-bridge-tools nil "SKILL.md")))
     (should (null
-             (niwa-skills--parse-ptc-primitives
-              '(:ptc-primitives nil) "SKILL.md"))))
+             (niwa-skills--parse-bridge-tools
+              '(:bridge-tools nil) "SKILL.md"))))
 
   :doc "normalizes a declared closed list"
   (should (equal '("Read" "Grep")
-                 (niwa-skills--parse-ptc-primitives
-                  '(:ptc-primitives ("Read" "Grep" "Read")) "SKILL.md")))
+                 (niwa-skills--parse-bridge-tools
+                  '(:bridge-tools ("Read" "Grep" "Read")) "SKILL.md")))
 
   :doc "rejects scalar, blank, and non-string entries"
   (dolist (value '("Read" ("Read" "") ("Read" Bash)))
     (should-error
-     (niwa-skills--parse-ptc-primitives
-      (list :ptc-primitives value) "SKILL.md")
+     (niwa-skills--parse-bridge-tools
+      (list :bridge-tools value) "SKILL.md")
      :type 'user-error)))
 
-(niwa-deftest niwa-skills-intersect-ptc-primitives ()
+(niwa-deftest niwa-skills-intersect-bridge-tools ()
   ,test
   (test)
 
   :doc "uses unrestricted as identity and empty as absorbing"
   (progn
     (should (equal '("Read")
-                   (niwa-skills-intersect-ptc-primitives
+                   (niwa-skills-intersect-bridge-tools
                     :unrestricted '("Read"))))
-    (should-not (niwa-skills-intersect-ptc-primitives
+    (should-not (niwa-skills-intersect-bridge-tools
                  '("Read") nil)))
 
   :doc "preserves the left restriction's order"
   (should (equal '("Grep" "Read")
-                 (niwa-skills-intersect-ptc-primitives
+                 (niwa-skills-intersect-bridge-tools
                   '("Grep" "Read" "Bash") '("Read" "Grep")))))
 
 

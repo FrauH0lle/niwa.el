@@ -573,7 +573,7 @@ SESSION control trusted side-channel lookup."
   "Prepare TOOL-CALL text and media for BACKEND.
 TOOL-RESULTS-DIR selects persisted media.  SESSION resolves remote durable
 records.  Trust the captured record and owning call ID, regardless of tool
-name: direct ToolCall dispatch retains the outer provider identity.  Return
+name: Eval bridge dispatch retains the outer provider identity.  Return
 (MODEL-RESULT . NATIVE-MEDIA)."
   (let* ((original (plist-get tool-call :result))
          (tool-use-id (plist-get tool-call :id))

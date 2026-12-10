@@ -50,10 +50,7 @@
 (autoload 'niwa-goal-pause-runtime-failure "niwa-goal")
 (autoload 'niwa-goal-tool-result-budget-warnings "niwa-goal")
 
-;; `niwa-ptc-checkpoint'
-(declare-function niwa-ptc-checkpoint-update
-                  "niwa-ptc-checkpoint" (session buffer id updates))
-(autoload 'niwa-ptc-checkpoint-update "niwa-ptc-checkpoint")
+
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-queue-turn-event
@@ -154,7 +151,7 @@ and :reason.  Observer errors cannot affect tool execution.")
 
 (defvar niwa-pipeline--active-call-source nil
   "Call source dynamically visible while a handler starts its work.
-`ptc' names a ToolCall nested call, whose result reaches the script
+`eval' names a live Eval child call, whose result reaches the script
 instead of the provider transcript.")
 
 (defvar niwa-pipeline--auto-apply-edit-p nil
@@ -408,17 +405,8 @@ REASON and MESSAGE describe an early pipeline failure."
           :hook-audit-records (plist-get context :hook-audit-records))))
 
 (defun niwa-pipeline--cancelled-outcome (context message)
-  "Settle cancellation for CONTEXT with MESSAGE and any ToolCall audit."
-  (let ((message (or message "Request cancelled")))
-    (when-let* ((id (plist-get context :ptc-checkpoint-id)))
-      (unless (ignore-errors
-                (niwa-ptc-checkpoint-update
-                 (plist-get context :session) (plist-get context :buffer) id
-                 (list :state 'settled :result (niwa-pipeline--format-failure message)
-                       :render-data (niwa-pipeline--approval-render-data context))))
-        (setq message (concat message
-                              "\nThe cancellation audit could not be saved to its checkpoint."))))
-    (niwa-pipeline--settlement context 'cancelled message)))
+  "Settle cancellation for CONTEXT with MESSAGE."
+  (niwa-pipeline--settlement context 'cancelled (or message "Request cancelled")))
 
 (defun niwa-pipeline--format-outcome-failure (outcome &optional scope)
   "Return OUTCOME's provider-facing early-failure text, reporting in SCOPE."
@@ -1218,7 +1206,7 @@ explicit `:status' must be `success' or `error'."
 
 For async tools (async-p is non-nil), the handler receives a callback as
 its first argument followed by the args plist.  It may return (:cancel FN)
-to release pending work when this call is cancelled.  ToolCall cleanup can
+to release pending work when this call is cancelled.  Eval cleanup can
 return its terminal audit receipt instead of calling the result callback.
 For sync tools, the handler receives just the args plist and returns the
 result directly.
@@ -1274,8 +1262,6 @@ buffer."
                     (when (plist-member raw :result-limit)
                       (setq updated (plist-put updated :result-limit
                                                (plist-get raw :result-limit))))
-                    (setq updated (plist-put updated :ptc-checkpoint-id
-                                             (plist-get raw :ptc-checkpoint-id)))
                     (plist-put updated :media (plist-get raw :media)))))
          (finish
           (lambda (raw)
@@ -1352,7 +1338,7 @@ buffer."
                                             (unwind-protect
                                                 (setq receipt (funcall cleanup))
                                               (if (and (plistp receipt)
-                                                       (eq 'ptc (plist-get (plist-get receipt :render-data)
+                                                       (eq 'eval (plist-get (plist-get receipt :render-data)
                                                                            :kind)))
                                                   (funcall cancel-step (funcall store receipt)
                                                            (plist-get receipt :message))
@@ -1603,35 +1589,6 @@ possibly-updated context."
                        'persisted
                      'truncated))))))))
 
-(defun niwa-pipeline--step-ptc-checkpoint (context next fail)
-  "Commit CONTEXT's final ToolCall result before delivery.
-For provider output, the sidecar contains the projected preview and references
-the staged full output.  Its marker commits both before NEXT delivers it.
-FAIL receives a durability error; one retry records that honest outcome."
-  (if-let* ((id (plist-get context :ptc-checkpoint-id)))
-      (let ((session (plist-get context :session))
-            (buffer (plist-get context :buffer))
-            (render-data (plist-get context :render-data))
-            failure)
-        (condition-case err
-            (unless (niwa-ptc-checkpoint-update
-                     session buffer id
-                     (list :state 'settled :result (plist-get context :result)
-                           :render-data render-data))
-              (error "ToolCall final audit could not be persisted"))
-          (error (setq failure (error-message-string err))))
-        (if failure
-            (let ((result (niwa-pipeline--format-failure failure))
-                  (data (plist-put (copy-sequence render-data)
-                                   :outcome 'script-error)))
-              (ignore-errors
-                (niwa-ptc-checkpoint-update
-                 session buffer id
-                 (list :state 'settled :result result :render-data data)))
-              (funcall fail failure (plist-put context :render-data data)))
-          (funcall next context)))
-    (funcall next context)))
-
 (defun niwa-pipeline--step-post-tool-hooks (context next _fail)
   "Run post-tool hooks for CONTEXT, then call NEXT.
 
@@ -1742,7 +1699,7 @@ Returns a list of step functions based on TOOL's behavioral flags:
 Provider projection then appends hook context and repair feedback,
 persists oversized output when declared, adds a Goal warning, and
 attaches render-data and media.  Outcome-only consumers stop at the canonical
-common boundary.  ToolCall checkpoints settle after the selected projection."
+common boundary."
   (let ((common
          (append
           (list #'niwa-pipeline--step-validate
@@ -1757,17 +1714,13 @@ common boundary.  ToolCall checkpoints settle after the selected projection."
                 #'niwa-pipeline--step-render-transform
                 #'niwa-pipeline--step-post-tool-hooks))))
     (if outcome-only-p
-        (append common
-                (when (equal (niwa-tool-name tool) "ToolCall")
-                  (list #'niwa-pipeline--step-ptc-checkpoint)))
+        common
       (append
        common
        (list #'niwa-pipeline--step-hook-side-channel
              #'niwa-pipeline--step-repair-reminder)
        (when (niwa-tool-max-result-size tool)
          (list #'niwa-pipeline--step-persist))
-       (when (equal (niwa-tool-name tool) "ToolCall")
-         (list #'niwa-pipeline--step-ptc-checkpoint))
        (list #'niwa-pipeline--step-goal-budget-warning
              #'niwa-pipeline--step-attach-render-data
              #'niwa-pipeline--step-attach-media-data)))))

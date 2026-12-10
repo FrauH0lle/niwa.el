@@ -1,4 +1,4 @@
-Stop one yielded Bash, Eval (fresh/sandbox), or Monitor execution owned by this agent.
+Stop one yielded Bash, Eval (batch), or Monitor execution owned by this agent.
 
 ### When to use `StopExecution`
 

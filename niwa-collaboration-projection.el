@@ -428,19 +428,19 @@ terminal Bash event or failed control operation may have newer facts."
   "Return PARSED with pending terminal facts for its nested Bash children.
 PTC children use their own tool-use ids, but have no separate gptel segment;
 their completion may therefore be retained in the execution transcript's
-pending table rather than patched into the outer ToolCall render data.
+pending table rather than patched into the outer call render data.
 COMPLETION-BUFFER and COMPLETIONS supply later facts for an archived segment.
 Keep the raw parsed model value and transcript metadata unchanged."
   (cl-labels
       ((reconcile (data depth)
-         (if (or (> depth 16) (not (eq (plist-get data :kind) 'ptc)))
+         (if (or (> depth 16) (not (memq (plist-get data :kind) '(eval ptc))))
              data
            (let* ((changed nil)
                   (children
                   (mapcar
                    (lambda (child)
                      (let* ((prior (plist-get child :render-data))
-                            (nested (and (equal (plist-get child :tool) "ToolCall")
+                            (nested (and (member (plist-get child :tool) '("Eval" "ToolCall"))
                                          (reconcile prior (1+ depth))))
                             (terminal
                              (and (equal (plist-get child :tool) "Bash")
@@ -475,7 +475,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                  (plist-put (copy-sequence data) :calls children)
                data)))))
     (let* ((data (plist-get parsed :render-data))
-           (updated (and (equal (plist-get parsed :name) "ToolCall")
+           (updated (and (member (plist-get parsed :name) '("Eval" "ToolCall"))
                          (reconcile data 0))))
       (if (and updated (not (eq data updated)))
           (plist-put (copy-sequence parsed) :render-data updated)
@@ -532,9 +532,9 @@ are exported, with one shared text/structure budget across the entire tree."
                                (niwa-collaboration--observe
                                 #'niwa-tool-for-call name)))
                     (rendering
-                     (or (and tool (niwa-view--invoke-renderer tool data args result))
+                     (or (niwa-view--invoke-renderer tool data args result name)
                          (niwa-view--generic-tool-rendering name args result nil data)))
-                    (child-calls (if (and (eq (plist-get data :kind) 'ptc)
+                    (child-calls (if (and (memq (plist-get data :kind) '(eval ptc))
                                           (plist-get data :live-p))
                                      (plist-get data :calls)
                                    (plist-get rendering :child-calls)))
@@ -1672,7 +1672,8 @@ reply streams reprojects only the segments that changed."
                  (when children
                    (setq facts
                          (append facts
-                                 (list :kind 'ptc :calls children
+                                 (list :kind (if (equal (plist-get node :name) "Eval") 'eval 'ptc)
+                                       :calls children
                                        :live-p (eq (plist-get node :status) 'running)
                                        :outcome (pcase (plist-get node :status)
                                                   ('success 'completed)

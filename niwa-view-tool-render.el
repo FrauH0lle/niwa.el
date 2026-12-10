@@ -51,7 +51,7 @@
                   (tool-name args &optional scope))
 (declare-function niwa-tool-for-call "niwa-tool-registry" (name))
 (declare-function niwa-tool-get "niwa-tool-registry"
-		  (name &optional category))
+                  (name &optional category))
 (declare-function niwa-tool-name "niwa-tool-registry" (cl-x) t)
 (declare-function niwa-tool-renderer "niwa-tool-registry" (cl-x)
                   t)
@@ -59,6 +59,7 @@
 
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-format "niwa-utilities")
+(autoload 'niwa--duration-label "niwa-utilities")
 
 ;; `niwa-view-agent'
 (defvar niwa-view--agent-label-map)
@@ -174,7 +175,7 @@
 ;;    :initially-collapsed-p BOOL)
 ;;
 ;; `:child-calls' belongs to compound tools that run other tools
-;; (ToolCall).  Each entry is a plist (:id ID :tool NAME :args PLIST :result STRING :status SYM
+;; (Eval and historical ToolCall rows).  Each entry is a plist (:id ID :tool NAME :args PLIST :result STRING :status SYM
 ;; :render-data DATA) and is rendered by that tool's own registered renderer,
 ;; so a nested Grep row gets Grep's header and `grep-mode' body.  Rows are
 ;; inserted only while the owning block is expanded, and each row is its own
@@ -385,7 +386,112 @@ functions.  Alist lookup tries STATUS first, then `default'."
       (and entry (not (functionp (cdr entry))))))
    (t t)))
 
-(defun niwa-view--invoke-renderer (tool render-data args result)
+(defcustom niwa-view-legacy-toolcall-collapse-line-threshold 10
+  "ToolCall returned values longer than this many lines fold to a row.
+The folded `Returned' row follows the nested call rows, defaults to
+collapsed, and expands to the complete returned value.  Zero keeps
+every returned value inline in the block body."
+  :type 'integer
+  :group 'niwa)
+
+(defun niwa-view--legacy-toolcall-render (result render-data)
+  "Render archived ToolCall RESULT and RENDER-DATA without executing it.
+
+The body carries only what the script returned.  Every nested call
+becomes a `:child-calls' row that the view renders through that tool's
+own renderer, so a nested Grep gets Grep's header and `grep-mode' body
+instead of one flat dump fontified in a single mode.  A completed
+script's returned value longer than
+`niwa-view-legacy-toolcall-collapse-line-threshold' lines moves out of
+the body into a trailing collapsed `Returned' row that reuses the same
+nested-row machinery."
+  (when (eq (plist-get render-data :kind) 'ptc)
+    (let* ((calls (plist-get render-data :calls))
+           (live-p (plist-get render-data :live-p))
+           (active-tool (plist-get render-data :active-tool))
+           (known-total (plist-get render-data :known-total))
+           (permission-waits (plist-get render-data :permission-waits))
+           (outcome (plist-get render-data :outcome))
+           (elapsed (plist-get render-data :elapsed-seconds))
+           (error-count
+            (cl-count-if (lambda (call)
+                           (let ((status (plist-get call :status))
+                                 (facts (plist-get call :render-data)))
+                             (or (eq status 'denied)
+                                 (and (eq status 'error)
+                                      (not (and (equal (plist-get call :tool)
+                                                       "WriteStdin")
+                                                (memq (plist-get facts :execution-control)
+                                                      '(input poll))
+                                                (plist-get facts :control-succeeded-p)))))))
+                         calls))
+           (returned-value
+            (and (not (bound-and-true-p niwa-tool-render-summary-only))
+                 (not live-p)
+                 (if (stringp result) result (format "%S" result))))
+           (fold-returned-p
+            (and returned-value
+                 (eq outcome 'completed)
+                 (> niwa-view-legacy-toolcall-collapse-line-threshold 0)
+                 (> (length (split-string returned-value "\n"))
+                    niwa-view-legacy-toolcall-collapse-line-threshold))))
+      (list :header (if live-p
+                        (format "ToolCall: %d%s completed%s%s%s"
+                                (or (plist-get render-data :completed-count)
+                                    (length calls))
+                                (if known-total (format "/%d" known-total) "")
+                                (if active-tool
+                                    (format ", %s active" active-tool)
+                                  "")
+                                (if (> error-count 0)
+                                    (format ", %d failed" error-count)
+                                  "")
+                                (if permission-waits
+                                    (format ", awaiting permission for %s"
+                                            (string-join permission-waits ", "))
+                                  ""))
+                      (format "ToolCall: %d call%s%s%s (%s)"
+                              (length calls)
+                              (if (= (length calls) 1) "" "s")
+                              (if (numberp elapsed)
+                                  (format " \u00b7 %s"
+                                          (niwa--duration-label elapsed))
+                                "")
+                              (if (> error-count 0)
+                                  (format " \u00b7 %d failed" error-count)
+                                "")
+                              outcome))
+            :body (and returned-value
+                       (not fold-returned-p)
+                       (concat (if (eq outcome 'completed) "Returned:\n" "")
+                               returned-value))
+            :child-calls (and (not (bound-and-true-p niwa-tool-render-summary-only))
+                              (not live-p)
+                              (append calls
+                                      (when fold-returned-p
+                                        (list
+                                         (list :id "returned"
+                                               :order (length calls)
+                                               :tool "Returned"
+                                               :status 'success
+                                               :result returned-value)))))
+            :status (cond
+                     (live-p 'running)
+                     ((not (eq outcome 'completed)) 'error)
+                     ((or (> error-count 0)
+                          (cl-some (lambda (call)
+                                     (or (eq (plist-get call :status) 'warning)
+                                         (eq (niwa-execution-telemetry-sandbox-summary-class
+                                              (plist-get (plist-get call :render-data)
+                                                         :sandbox-summary))
+                                             'warning)))
+                                   calls))
+                      'warning)
+                     (t 'success))
+            :initially-collapsed-p t))))
+
+
+(defun niwa-view--invoke-renderer (tool render-data args result &optional name)
   "Invoke TOOL's renderer with NAME, ARGS, RESULT, and RENDER-DATA.
 Return the rendering plist, or nil when no renderer is registered, the
 renderer returns nil (opt-out), the renderer signals an error, or the
@@ -396,9 +502,10 @@ callers treat a nil return as \"use the generic tool renderer\".
 The renderer receives RENDER-DATA as-is (possibly nil): data-driven
 renderers like the ApplyPatch summary can check for their kind
 and opt out; output-driven renderers (Grep, Bash, Read, ...) work
-straight off ARGS and RESULT without needing render-data."
-  (if-let* ((child (niwa-tool-render-data-direct-call
-                    (and tool (niwa-tool-name tool)) render-data)))
+straight off ARGS and RESULT without needing render-data.
+NAME is needed when no registered tool exists for a historical row."
+  (setq name (or name (and tool (niwa-tool-name tool))))
+  (if-let* ((child (niwa-tool-render-data-direct-call name render-data)))
       (let* ((name (plist-get child :tool))
              (underlying (niwa-tool-for-call name))
              (data (plist-get child :render-data)))
@@ -406,56 +513,58 @@ straight off ARGS and RESULT without needing render-data."
                                            (plist-get child :args) result)
             (niwa-view--generic-tool-rendering
              name (plist-get child :args) result nil data)))
-    (let* ((render-data (niwa-view--presentation-render-data render-data))
-           (explicit-status
-            (and (memq (plist-get render-data :status) '(success error))
-		 (plist-get render-data :status)))
-           (renderer (and tool (niwa-tool-renderer tool)))
-           (status (niwa-view--tool-render-status result render-data))
-           (fn (and renderer
-                    (niwa-view--renderer-for-status renderer status))))
-      (when renderer
-	(let ((tool-label (or (and tool (niwa-tool-name tool)) "tool")))
-          (cond
-           ((not fn)
-            (when (niwa-view--renderer-malformed-p renderer status)
-              (niwa--warn-once
-               (niwa-diagnostic-scope niwa--data-buffer)
-               (list 'view-render-renderer-uncallable tool-label)
-               "Renderer for %s is not callable for status %s"
-               tool-label status))
-            nil)
-           (t
-            (condition-case err
-		(let ((plist (funcall fn tool-label args result render-data)))
-                  (cond
-                   ((null plist) nil)
-                   ((niwa-view--rendering-plist-p plist)
-                    (when-let* ((reason (niwa-view--permission-approval-reason
-                                        render-data)))
-                      (setq plist (plist-put (copy-sequence plist)
-                                             :permission-approval-reason reason)))
-                    (if (or (eq status 'error)
-                            (and explicit-status
-                                 (not (memq (plist-get plist :status)
-                                            '(warning running cancelled)))))
-			(plist-put (copy-sequence plist)
-                                   :status status)
-                      plist))
-                   (t
-                    (niwa--warn-once
-                     (niwa-diagnostic-scope niwa--data-buffer)
-                     (list 'view-render-renderer-malformed tool-label)
-                     "Renderer for %s returned malformed plist: %S"
-                     tool-label plist)
-                    nil)))
-              (error
-               (niwa--warn-once
-		(niwa-diagnostic-scope niwa--data-buffer)
-		(list 'view-render-renderer-failed tool-label)
-		"%s (Renderer for %s failed)"
-		(error-message-string err) tool-label)
-               nil)))))))))
+    (if (and (equal name "ToolCall") (eq (plist-get render-data :kind) 'ptc))
+        (niwa-view--legacy-toolcall-render result render-data)
+      (let* ((render-data (niwa-view--presentation-render-data render-data))
+             (explicit-status
+              (and (memq (plist-get render-data :status) '(success error))
+                 (plist-get render-data :status)))
+             (renderer (and tool (niwa-tool-renderer tool)))
+             (status (niwa-view--tool-render-status result render-data))
+             (fn (and renderer
+                      (niwa-view--renderer-for-status renderer status))))
+        (when renderer
+        (let ((tool-label (or (and tool (niwa-tool-name tool)) "tool")))
+            (cond
+             ((not fn)
+              (when (niwa-view--renderer-malformed-p renderer status)
+                (niwa--warn-once
+                 (niwa-diagnostic-scope niwa--data-buffer)
+                 (list 'view-render-renderer-uncallable tool-label)
+                 "Renderer for %s is not callable for status %s"
+                 tool-label status))
+              nil)
+             (t
+              (condition-case err
+                (let ((plist (funcall fn tool-label args result render-data)))
+                    (cond
+                     ((null plist) nil)
+                     ((niwa-view--rendering-plist-p plist)
+                      (when-let* ((reason (niwa-view--permission-approval-reason
+                                          render-data)))
+                        (setq plist (plist-put (copy-sequence plist)
+                                               :permission-approval-reason reason)))
+                      (if (or (eq status 'error)
+                              (and explicit-status
+                                   (not (memq (plist-get plist :status)
+                                              '(warning running cancelled)))))
+                        (plist-put (copy-sequence plist)
+                                     :status status)
+                        plist))
+                     (t
+                      (niwa--warn-once
+                       (niwa-diagnostic-scope niwa--data-buffer)
+                       (list 'view-render-renderer-malformed tool-label)
+                       "Renderer for %s returned malformed plist: %S"
+                       tool-label plist)
+                      nil)))
+                (error
+                 (niwa--warn-once
+                (niwa-diagnostic-scope niwa--data-buffer)
+                (list 'view-render-renderer-failed tool-label)
+                "%s (Renderer for %s failed)"
+                (error-message-string err) tool-label)
+                 nil))))))))))
 
 (defun niwa-view--tool-result-line-count (result)
   "Return the number of non-empty lines in RESULT."
@@ -1069,8 +1178,7 @@ folding a run into a group does not lose the boundary it ran with."
          (rendering
           (if (memq (plist-get child :kind) '(mailbox completion))
               (plist-get child :rendering)
-            (or (and tool
-                     (niwa-view--invoke-renderer tool render-data args result))
+            (or (niwa-view--invoke-renderer tool render-data args result name)
                 (niwa-view--generic-tool-rendering
                  name args result nil render-data)))))
     (when rendering
@@ -1567,8 +1675,7 @@ finish before this function invokes registered renderers or reads live events."
                                 (plist-put (copy-sequence direct-child)
                                            :render-data direct-latest)
                                 :status (plist-get direct-latest :status))))))
-      (setq custom (and tool (niwa-view--invoke-renderer
-                              tool render-data args result)))
+      (setq custom (niwa-view--invoke-renderer tool render-data args result name))
       (setq rendering (or custom
                           (niwa-view--generic-tool-rendering
                            name args result collapsed-only render-data)))

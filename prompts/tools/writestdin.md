@@ -1,4 +1,4 @@
-Poll a Bash, Eval (fresh/sandbox), or Monitor execution, or send input to a Bash PTY.
+Poll a Bash, Eval (batch), or Monitor execution, or send input to a Bash PTY.
 
 Start new commands with Bash. Completion and Monitor events arrive automatically;
 poll for evidence, not to keep root work moving. Use StopExecution for a definite

@@ -110,8 +110,6 @@
 (autoload 'niwa-tool-resolve-gptel "niwa-tool-registry")
 (autoload 'niwa-tool-summary "niwa-tool-registry")
 
-;; `niwa-tool-ptc'
-
 ;; `niwa-tools'
 (declare-function niwa-tools--handle-agent-roster-inject
                   "niwa-tools" (fsm))
@@ -470,7 +468,7 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
             (:tool "Eval")
             (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
             (:tool "Schedule") (:tool "Delegate")
-            (:tool "ToolSearch") (:tool "ToolCall")
+            (:tool "ToolSearch")
             (:discoverable util)
             (:discoverable (:tool "ListExecutions"))
             (:discoverable (:tool "StopExecution"))
@@ -811,7 +809,7 @@ alist with niwa-specific handlers added:
   1a.  Direct-child roster refresh (WAIT state handler)
   1b.  Inbound agent-message delivery (WAIT state handler)
   1c.  Deferred tool injection (WAIT state handler)
-  1d.  ToolCall effective-roster description (WAIT state handler)
+  1d.  Eval bridge roster (WAIT state handler)
   1e.  System-reminder delivery at the final provider-dispatch seam
   2.  Ordered final patch, request callback, and terminal settlement"
   ;; 1. Add the pre-sample WAIT handlers in execution order.

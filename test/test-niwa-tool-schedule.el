@@ -1,7 +1,7 @@
 ;;; test-niwa-tool-schedule.el --- Schedule tool through the pipeline -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; One-shot wake-ups created, listed and cancelled through ToolCall, with the
+;; One-shot wake-ups created, listed and cancelled through the pipeline, with the
 ;; clock injected and persistence read back through the session codec.
 
 ;;; Code:
@@ -10,7 +10,6 @@
 (require 'niwa-schedule)
 (require 'niwa-tool-schedule)
 (require 'niwa-tools)
-(require 'niwa-tool-ptc)
 (require 'niwa-pipeline)
 (require 'niwa-session-codec)
 (require 'niwa-workspace-identity)
@@ -76,10 +75,11 @@
        (delete-directory root t))))
 
 (defun niwa-tool-schedule-test--call (expression)
-  "Run ToolCall EXPRESSION through the pipeline and return its outcome."
+  "Run Schedule EXPRESSION through the pipeline and return its outcome."
   (let (outcome)
-    (niwa-tool-ptc--handler (lambda (value) (setq outcome value))
-                               (list :expression expression))
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-get "Schedule") (lambda (value) (setq outcome value))
+     (cdr (read expression)))
     ;; Nested calls run from timers after the dispatch binding unwinds.
     (let ((niwa-tools--current-engine nil))
       (niwa-test--await 5 "Schedule did not answer" outcome))

@@ -17,8 +17,6 @@
 ;; `niwa-pipeline'
 (autoload 'niwa-pipeline-run-tool "niwa-pipeline")
 
-;; `niwa-ptc-interpreter'
-(autoload 'niwa-ptc-tool-name-p "niwa-ptc-interpreter")
 
 ;; `niwa-utilities'
 (autoload 'niwa--truncate-display "niwa-utilities")
@@ -140,7 +138,6 @@ created as a side effect of registration and handles serialization."
     ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
     ("SharedCreate" "SharedEdit" "SharedSaveImage"
      niwa-tool-editing niwa-tool-editing--register)
-    ("ToolCall" niwa-tool-ptc niwa-tool-ptc--register)
     ("CreateGoal" "GetGoal" "UpdateGoal" niwa-tool-goal niwa-tool-goal--register)
     ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
     ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
@@ -207,9 +204,9 @@ edit it."
         (niwa-tool-get name))))
 
 (defun niwa-tool-callable-p (tool)
-  "Return non-nil if TOOL has an unambiguous route through ToolCall."
+  "Return non-nil if TOOL has an unambiguous route through live Eval."
   (let ((name (niwa-tool-call-name tool)))
-    (and (niwa-ptc-tool-name-p name)
+    (and (not (member name '("Eval" "ToolSearch" "Skill")))
          (not (string-search "/" (niwa-tool-category tool)))
          (eq tool (niwa-tool-for-call name)))))
 
@@ -367,7 +364,7 @@ SPECS is a list where each element is one of:
   - (:group GROUP)  expand group from registry
   - (:tool NAME)    look up tool by name string or (CATEGORY NAME)
                     path
-  - (:discoverable X)   expose X through ToolSearch/ToolCall
+  - (:discoverable X)   expose X through ToolSearch and live Eval
 
 Returns a plist (:active TOOLS :discoverable TOOLS) where each TOOLS is a
 list of niwa-tool structs.  Result is memoized on SPECS `equal' --
@@ -385,7 +382,9 @@ and `niwa-tool-clear-registry'."
            ((and (listp spec) (eq :discoverable (car spec)))
             (let ((inner (cadr spec)))
               (dolist (tool (niwa-tool--resolve-one inner))
-                (push tool deferred))))
+                (if (equal (niwa-tool-name tool) "Skill")
+                    (push tool active)
+                  (push tool deferred)))))
            ;; Any other form -> resolve and add to active list
            (t
             (dolist (tool (niwa-tool--resolve-one spec))
@@ -395,7 +394,7 @@ and `niwa-tool-clear-registry'."
                                      (delete-dups (nreverse deferred))))
         (dolist (tool deferred)
           (unless (niwa-tool-callable-p tool)
-            (error "Tool %s cannot be discovered through ToolCall; expose it natively"
+            (error "Tool %s cannot be discovered through live Eval; expose it natively"
                    (niwa-tool-call-name tool))))
         (let ((result (list :active active :discoverable deferred)))
           (puthash specs result niwa-tool--resolve-cache)

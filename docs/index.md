@@ -59,8 +59,6 @@ Read the relevant contracts before planning or changing an unfamiliar area.
   mutation snapshots, result projection and persistence, `:wrap` /
   `:groups`, renderers and render-data side channel, oversized result
   persistence
-- [`ptc-dialect.md`](ptc-dialect.md) — closed ToolCall language,
-  pure primitives, nested tools, parallel calls, limits, and security boundary
 - [`permissions.md`](permissions.md) — permission decision chain,
   bucket precedence, Bash/Eval specifics,
   sub-agent permission propagation, example config

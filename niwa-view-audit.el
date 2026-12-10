@@ -919,7 +919,7 @@ The completion's source target may be a later segment after compaction."
 
 (defun niwa-view-audit--control-record-in-buffer (data execution-id)
   "Find EXECUTION-ID's source identity or retained evidence in DATA.
-Return nil if this segment has neither.  Nested ToolCall Bash children have
+Return nil if this segment has neither.  Nested Bash children have
 their own source IDs even though they share the outer view row."
   (with-current-buffer data
     (save-restriction
@@ -934,7 +934,7 @@ their own source IDs even though they share the outer view row."
                                    (equal (plist-get facts :execution-id)
                                           execution-id)
                                    (plist-get child :id))
-                              (and (equal (plist-get child :tool) "ToolCall")
+                              (and (member (plist-get child :tool) '("Eval" "ToolCall"))
                                    (child-id (plist-get facts :calls))))))
                       calls)))
                 (let ((pos (point-min)) found)
@@ -958,7 +958,7 @@ their own source IDs even though they share the outer view row."
                                      (equal (plist-get facts :execution-id)
                                             execution-id)
                                      id)
-                                (and (equal name "ToolCall")
+                                (and (member name '("Eval" "ToolCall"))
                                      (child-id (plist-get facts :calls))))
                             pos (or (next-single-property-change
                                      pos 'gptel nil (point-max))
@@ -1010,7 +1010,7 @@ AGENT-TRANSCRIPT-P restricts history to this child's own compact archives."
 (defun niwa-view-audit-show-control-result (execution-id)
   "Open EXECUTION-ID's original Bash row from an input or stop interaction.
 Search the displayed transcript and readable older segments by execution ID,
-including nested ToolCall children.  When no row survives, show retained
+including nested tool children.  When no row survives, show retained
 evidence or an explicit absence."
   (interactive)
   (let* ((data (niwa-view-segments-display-buffer))

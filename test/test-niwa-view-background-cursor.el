@@ -88,9 +88,10 @@
     ;; the selected window shows the view.  Restoring a raw window configuration
     ;; here used to override the renderer's already-restored background anchor.
     (with-current-buffer data-buf
-      (niwa-tool-exec--eval-live
+      (niwa-tool-exec--eval
        (lambda (response) (setq result (plist-get response :result)))
-       expression "injection" t))
+       (list :expression expression)))
+    (niwa-test--await 5 "Eval did not finish" result)
     (should (stringp result))
     (should-not (string-prefix-p "Error:" result)))
   :doc "Info navigation does not overwrite a background anchor restored by redraw"

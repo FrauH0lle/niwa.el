@@ -1397,52 +1397,6 @@
                        (buffer-local-value 'niwa--session restored)))
         (delete-directory root t)
         (niwa-workspace-clear-registry))))
-  :doc "settles a durable ToolCall checkpoint as interrupted, no resume"
-  (cl-destructuring-bind (workspace . tempdir)
-      (test-niwa-session-persistence--make-tempdir-workspace)
-    (let (buffer restored session session-dir)
-      (unwind-protect
-          (progn
-            (setq session (niwa-session-create "main" workspace)
-                  buffer (generate-new-buffer "*test-ptc-recovery*"))
-            (with-current-buffer buffer
-              (org-mode)
-              (setq-local niwa--session session)
-              (insert "Prompt before interrupted ToolCall\n")
-              (should
-               (niwa-ptc-checkpoint-start
-                session buffer "ptc-recovery"
-                "(Read :path \"README.md\")"))
-              (should
-               (niwa-ptc-checkpoint-update
-                session buffer "ptc-recovery"
-                '(:render-data
-                  (:kind ptc :outcome running
-                   :calls ((:id "ptc-recovery/1" :tool "Read"
-                            :status running)))))))
-            (setq session-dir (niwa-session-save-path session))
-            (test-niwa-session-persistence--release-and-kill buffer session)
-            (setq buffer nil
-                  restored
-                  (niwa-session-persistence-restore session-dir))
-            (with-current-buffer restored
-              (should (string-match-p
-                       "script interrupted by Emacs restart" (buffer-string)))
-              (should
-               (niwa-tool-render-data-segment-bounds "ptc-recovery"))
-              (should-not (niwa-session-ptc-checkpoints niwa--session)))
-            (should-not
-             (plist-get
-              (niwa-session-persistence-load-sidecar
-               (niwa-session-artifacts-sidecar-path session-dir))
-              :ptc-checkpoints)))
-        (test-niwa-session-persistence--release-and-kill buffer session)
-        (test-niwa-session-persistence--release-and-kill
-         restored
-         (and restored (buffer-local-value 'niwa--session restored)))
-        (when (file-directory-p tempdir)
-          (delete-directory tempdir t))
-        (niwa-workspace-clear-registry))))
   :doc "restores stale rows as lost but supersedes rows with newer facts"
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
@@ -5343,7 +5297,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
   ;; Hydration runs before chat setup
   ;; installs niwa's gptel save-state advice, as on a cold first resume,
   ;; so a repair must not write gptel's request configuration to the drawer.
-  (dolist (ptc-p '(nil t))
+  (progn
     (let* ((advised (advice-member-p
                      #'niwa-session-artifacts--save-gptel-state-around
                      'gptel--save-state))
@@ -5381,16 +5335,6 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                            #'niwa-session-artifacts--save-gptel-state-around)
             (cl-letf (((symbol-function 'niwa-session-artifacts-check-target-incarnation)
                        #'ignore)
-                      ((symbol-function 'niwa-ptc-checkpoint-reconcile)
-                       (lambda (_session)
-                         (if (not ptc-p) '(0 . 0)
-                           ;; A recovered ToolCall result shifts later spans.
-                           (goto-char (point-min))
-                           (search-forward "Prompt\n")
-                           (insert (propertize
-                                    "#+begin_tool\n(:name \"ToolCall\" :args (:expression \"nil\"))\n\nnil\n#+end_tool\n"
-                                    'gptel '(tool . "hydrate-ptc")))
-                           '(1 . 0))))
                       ((symbol-function 'niwa--chat-buffer-init-common) #'ignore)
                       ((symbol-function 'niwa-agent-persistence-restore-tree)
                        (lambda (&rest _) 0))
@@ -5420,7 +5364,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                                  (current-buffer) "hydrate-bash") :state)))
               (let ((ranges (alist-get 'tool
                                        (read (org-entry-get (point-min) "GPTEL_BOUNDS")))))
-                (should (= (if ptc-p 3 2) (length ranges)))
+                (should (= 2 (length ranges)))
                 (dolist (range ranges)
                   (goto-char (car range))
                   (should (looking-at-p "(:name "))))

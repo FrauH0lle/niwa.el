@@ -21,15 +21,14 @@ Avoid repeating a workflow policy across tools; suitability should explain this
 tool's actual behavior.
 
 Bash requires both `command` and a short human-readable `description`. The same
-required-field schema feeds native provider tools and nested ToolCall validation;
+required-field schema feeds native provider tools and Eval bridge validation;
 an omitted label is refused before execution rather than left to prompt advice.
 
 Tools with meaningful advanced behavior point to packaged Markdown and name
 the cases that need it. Read, Glob, and Grep share
 [`tools/files.md`](tools/files.md); ApplyPatch uses
 [`tools/applypatch.md`](tools/applypatch.md); Bash uses
-[`tools/execution.md`](tools/execution.md); ToolCall uses
-[`ptc-dialect.md`](ptc-dialect.md). Models retrieve these through Read at stable
+[`tools/execution.md`](tools/execution.md). Models retrieve these through Read at stable
 `niwa://` addresses, with no mandatory full-manual load for ordinary calls.
 Simple tools do not need manuals. Keep consequential prerequisites, authority
 boundaries, irreversible effects, and ordinary grammar visible in descriptions.
@@ -135,7 +134,7 @@ flowchart TD
     Capture --> Execute[Run handler and render transform]
     Execute --> Post[PostToolUse or failure hooks]
     Post --> Outcome[Canonical structured outcome]
-    Outcome --> Nested[Nested ToolCall consumer]
+    Outcome --> Nested[Eval bridge consumer]
     Outcome --> Provider[Provider projection and result persistence]
 ```
 
@@ -145,7 +144,7 @@ permission denial cannot reach mutation capture or the handler. Permission hooks
 and user decisions are detailed in [Permissions](permissions.md#decision-flow).
 Provider projection adds hook context and repair feedback, persists oversized
 output when declared, queues any Goal-budget warning, then attaches render data
-and media. It does not feed that presentation back into a nested ToolCall.
+and media. It does not feed that presentation back into the Eval bridge.
 
 Bash checks session mutation authority at managed execution admission, using
 the analyzed command after hook rewrites. The pipeline does not apply Bash's
@@ -183,7 +182,7 @@ step. Batch callers retain synchronous chaining unless transport requires deferr
 The structured outcome boundary is not a second pipeline. It captures status,
 canonical result, raw result, render-data, media, tool-use identity, parent
 identity, and call source after common execution. Provider-only projection text
-never becomes input to a ToolCall guest. Text-only metadata stripping preserves
+never becomes input to an Eval child. Text-only metadata stripping preserves
 non-string result values, including nil, for hooks and nested callers. Provider
 projection uses gptel's normal text conversion when attaching display metadata,
 so numeric and other non-text results retain their underlying tool renderer.
@@ -198,7 +197,7 @@ STRING)` records. Shared permission settlement alone produces these display
 facts, after final validation. Canonical settlement and provider attachment
 replace handler/transform-authored approval fields with those accepted records,
 including when a later pipeline step fails. The ordinary render-data provider
-adapter strips them from API messages; they never enter ToolCall guest values.
+adapter strips them from API messages; they never enter Eval child values.
 
 `niwa-pipeline-tool-event-hook` publishes `started`, `permission-approved` and
 `settled` events with the same tool-use ID, parent ID, source, name, args and data
@@ -222,7 +221,7 @@ call. Child Plan restrictions still apply through the ordinary permission
 pipeline. Its MCP result removes trusted display metadata and
 includes captured media blocks; the separate outcome retains canonical display
 data. Pipeline context carries the owning engine, so Goal tools and nested
-ToolCall retain request authority with either a real gptel FSM or an external
+Eval children retain request authority with either a real gptel FSM or an external
 request. The private asynchronous MCP transport owns connection cleanup and
 pending call and hook-control cancellation. Every server socket lives under one
 owner-only directory, `$XDG_RUNTIME_DIR/niwa-mcp-UID` (else under
@@ -317,100 +316,21 @@ reminder bodies, excludes encoded provider metadata, and removes records with
 retired history. Source edits, partial selection, compaction and deliberate
 provider/model/policy changes can still change the cached prefix. History without complete fragments uses normal backend serialization.
 
-### Programmatic Tool Calling
+### Programmatic tool calling with Eval
 
-`ToolCall` runs one fresh orchestration script in the closed machine
-documented by its static description and on-demand dialect manual. `niwa-tool-ptc.el` owns
-that description, the request roster, registration, and aggregate rendering;
-`niwa-ptc-driver.el` owns nested pipeline orchestration and exposes one
-execution entry to the tool adapter; `niwa-ptc-interpreter.el` remains the
-pipeline-independent guest machine. Nested calls retain the normal validation,
-hook, permission, snapshot, cancellation, and telemetry behavior. They are
-shown as one live aggregate row and one settled ordered audit, not as invented
-provider transcript messages. Child identities use `ToolCall-ID/N` and source
-`ptc`; those facts reach hooks, permission logs, pipeline telemetry, and the
-child audit. The live row reports active tools, terminal completion counts,
-failures, denials, and permission waits. In composed expressions, child outputs that fit the guest value
-budget stay in the user-visible settled audit but are never copied into
-provider history. An oversized child value becomes a bounded guest error before
-the audit or its checkpoint retains it. The cumulative retained-value budget is
-also charged before parallel results enter either durable surface.
+In live Eval, ordinary Emacs Lisp composes tools. For example,
+`(niwa-call-tool "Read" :file_path "README.md")` returns the tool's Lisp result.
+Only calls made through `niwa-call-tool` traverse the regular pipeline for
+lookup, validation, hooks, and cancellation. Arbitrary Lisp is not mediated
+by tool hooks. Batch Eval has no tool bridge.
 
-The ToolCall envelope is available to the root session and to retained
-agents; every built-in role declares it. An agent-run script differs in one
-way: it never writes the durable envelope checkpoint, because an agent buffer
-resolves to the parent session, whose checkpoint recovery reconciles into the
-root transcript. After a restart an interrupted agent script settles through
-the agent's own interrupted-turn handling instead.
-
-A syntactically direct expression renders using the underlying tool's normal
-renderer and status, while retaining the ToolCall envelope and child IDs in the
-transcript audit. Collapsed activity summaries use the same settled specialist
-name as the row: a direct Eval contributes “evaluated 1 form”, not “ran 1
-script”. The cached presentation name is separate from the canonical ToolCall
-child record, so expansion and redraw preserve source and envelope identity.
-Live/composed programs, malformed audits and failed envelopes retain ToolCall
-presentation. The redundant direct-call text result in that audit is a
-bounded preview; the outer result remains the displayed result. Non-text values,
-arguments, render data, IDs, and supported media retain their ordinary direct-call
-semantics. Its result and supported media reach the model unchanged
-apart from ordinary output limits and pipeline guidance. Ask, Skill, WaitAgent
-and UpdateGoal are standalone-only; unclassified wrapped tools default to that
-route. `niwa-ptc-composable-tools` admits additional names for composition.
-A program that transforms one child result still renders as a script.
-
-Emacs and collaboration projection share the same direct-call selection rule.
-Browser records retain the outer execution name and ID for pending/settled
-reconciliation and carry a separate, bounded `presentation` tree. Registered
-tool renderers supply its headers, bodies, statuses, children and parallel
-batches. Skill display metadata retains the prepared dependency bodies from
-invocation; browsers show each in a separate collapsed foldout, without
-rereading files or exposing dependency reminder wrappers as the root body.
-Display metadata remains excluded from provider messages.
-
-
-The settled envelope's own body carries only what the script returned. On a
-successful completion, a returned value longer than
-`niwa-tool-ptc-result-collapse-line-threshold` lines moves into a trailing,
-initially collapsed `Returned` row; setting the threshold to zero keeps every
-value inline. Each nested call becomes its own collapsible row rendered by that
-tool's registered renderer, so a nested Grep row gets Grep's header and
-`grep-mode` body rather than one flat dump fontified in a single mode. Rows
-exist only while the envelope is expanded, failed rows start collapsed, and a
-nested compound call expands into its own child rows one level deeper. The calls
-of one `parallel` or `parallel-map` join share a batch identity and are drawn
-as a bracketed group, so a concurrent fan-out is distinguishable from the same
-calls made in sequence; a one-call join is not concurrency and is not marked.
-Retained per-child argument strings are truncated; argument aggregates that are
-too large or too deeply nested, and oversized per-child render data, are dropped
-whole. The transcript therefore never grows a second full copy of a child result.
-
-The dialect supports sequential dependencies plus bounded `parallel` and
-`parallel-map` joins. The latter accept only one direct tool call per entry;
-the host concurrency cap is `niwa-ptc-parallelism`, and results retain input
-order. A denial aborts the envelope with a bounded partial-work summary.
-Ordinary failures remain values the guest can inspect. In-flight interpreter
-state is ephemeral: cancellation or restart interrupts it and it is never
-resumed from session storage. Before child effects, the session sidecar records
-the envelope. Child audit changes are journaled in memory and become durable on
-an unrelated autosave or the settlement write, avoiding one full publication
-per child. The provider pipeline commits the settlement checkpoint after result
-projection: an oversized result is stored once as a tool artifact, and the
-checkpoint contains its bounded preview and resource reference. That marker
-commits both before delivery. Post-use hooks still see the full result before
-projection. If the pipeline is interrupted before that commit, recovery uses
-the last running checkpoint. Structured outcome-only callers checkpoint their
-unprojected result at their own completion boundary.
-A restart reconstructs one interrupted ToolCall row from the last
-durable checkpoint and consumes it with the repaired segment. Synchronous child callbacks are admitted
-in bounded timer turns so one batch cannot monopolize Emacs. Provider
-projection records whether the envelope output was inline, truncated, or
-persisted, plus its original character count. A `ptc-script` telemetry span
-records only the outcome, budget category, nested-call count, and duration;
-script text, arguments, and results are never included. This span ends with
-guest execution, before provider projection and final checkpoint publication;
-`tool-finished` records the pipeline's final outcome. See
-[`0111-run-programmatic-tool-calls-in-a-closed-machine.md`](adr/0111-run-programmatic-tool-calls-in-a-closed-machine.md).
+Each child has source `eval` and an `Eval-ID/N` identity. Open the Eval row to
+inspect its child calls without sending intermediate results to the model.
+Async calls suspend the Lisp thread while Emacs handles the tool. A tool
+failure returns `(:error RESULT)`; a permission denial stops the expression.
+Interrupting the request cancels the pending child and ends the expression;
+completed effects are not undone or replayed. Saved ToolCall rows retain
+read-only presentation, not an execution path.
 
 Request teardown cancels the currently active pipeline step. The tool callback
 then receives one canonical error result, `tool-finished` records one error,
@@ -441,7 +361,7 @@ tool-results directory and calls that boundary from the attach, hook, render,
 and gptel parse steps; it does not construct provider-specific media blocks.
 The transcript reference contains only an opaque record id and its owning tool
 use id. Native delivery follows that captured provenance, regardless of the
-provider-facing tool name, so direct ToolCall dispatch and editing tools retain
+provider-facing tool name, so Eval bridge calls and editing tools retain
 their images. Replay never rereads the original filesystem path. Remote records are
 published and replayed through the session artifact manifest; a fixed-path
 cache is never an authority fallback. In-memory retention is bounded by
@@ -658,8 +578,8 @@ Other text (`text/*`, JSON, XML and their `+json`/`+xml`
 variants, JavaScript) is decoded the same way and returned verbatim. PNG, JPEG,
 GIF and WebP images are attached as media, with a one-line text summary, when
 the current model accepts that type, the bytes carry the type's signature and
-the image is at most 10 MiB; otherwise the call fails. An outcome-only
-`ToolCall` run, which never attaches media, sees only the summary. PDFs become
+the image is at most 10 MiB; otherwise the call fails. Lisp receives the text summary; attached media is delivered through the tool
+result. PDFs become
 the text `pdftotext -layout` extracts; the bytes go to a private temporary file
 for a helper that always runs on this machine, whatever the session's execution
 target, under the web timeout. With durable session storage, a PDF of at most
@@ -776,9 +696,9 @@ freshness, and lifecycle contracts.
 ## Discovery and stable native tools
 
 Tools carry `:groups`. `(:discoverable GROUP)` in a preset or agent tool list
-adds that group to its ToolSearch/ToolCall catalog. The implementation native
+adds that group to its ToolSearch catalog. The implementation native
 list is Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, ToolSearch and
-ToolCall. Other roles use the permitted core subset; named roles with Bash also
+Eval. Other roles use the permitted core subset; named roles with Bash also
 get native WriteStdin. Every named role gets native SendMessage, and a default
 agent gets it natively when its inherited catalog permits it, so reporting to a
 parent needs no lookup. Other capabilities, including ListAgents and configured
@@ -787,11 +707,12 @@ User extras use `niwa-preset-extra-tool-specs` and
 `niwa-agent-extra-tool-specs`; an explicitly native extra remains native.
 
 Each conversation receives a retained **specialist tool listing**: every catalog
-tool its current role and request may call through ToolCall, excluding native
+tool its current role and request may call through live Eval, excluding native
 tools, as a calling shape and summary such as
-`- (Imenu :file_path string) - Fast outline of ...`. Bracketed arguments are
-optional; a `[standalone only]` suffix means the call must be the entire
-expression. The listing lets the model call a known specialist without searching
+`- (niwa-call-tool "Imenu" :file_path string) - Fast outline of ...`.
+Bracketed arguments are optional. `Skill` is native because it prepares
+prompt content for the next turn. Interactive tools such as `Ask` can wait
+inside live Eval. The listing lets the model call a known specialist without searching
 first; ToolSearch supplies full contracts when argument meaning or usage rules
 matter, and recovers after a failed call. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
@@ -836,7 +757,7 @@ native tools; only pre-admission discovery uses the buffer configuration.
 
 Native schema additions can invalidate a cached prefix containing much more
 than the changed tool. Role/configuration changes can still alter schemas;
-ToolSearch and ToolCall do not. Provider cache hit guarantees remain separate
+ToolSearch and Eval do not. Provider cache hit guarantees remain separate
 from payload stability.
 
 Plan filtering retains the shared payload writer and the cache boundary chosen
@@ -950,7 +871,7 @@ collapsed row. Renderers may then omit body and child-row construction, while
 retaining the same header, status, visibility, grouping and disclosure decisions.
 An initially expanded rendering must still supply its body. Expansion and browser
 projection request the full rendering. Bash uses this context to defer output
-cleanup and command-prefix construction; ToolCall defers returned-value formatting,
+cleanup and command-prefix construction; Eval defers returned-value formatting,
 line counting and child-row construction. Metadata decoding and status
 classification still happen before the collapsed row is shown.
 
@@ -965,7 +886,7 @@ the visible result: `error` when `niwa-view--tool-result-error-p` matches,
 otherwise `success`. Lookup tries the exact status first, then `default`, then
 the generic renderer. Built-in count and success-summary renderers register
 only for `success`, so a failed search, fetch, or mutation uses the generic
-error summary and retains its diagnostic body. Bash and ToolCall retain
+error summary and retains its diagnostic body. Bash and Eval retain
 their structured failure details. This dispatch also applies to nested calls
 and wrapped tools; unregistered tools use the generic renderer.
 
@@ -975,7 +896,7 @@ running/cancelled lifecycle states. Visual status does not change the
 pipeline's `success`/`error` outcome or participate in renderer dispatch.
 Errors use a red `×` (`error` face); warnings use `!` with warning highlighting.
 Only the marker is emphasized. Expected empty results are successful.
-Completed ToolCall programs with handled child failures or warning disclosures
+Completed Eval forms with handled child failures or warning disclosures
 carry a visual warning; failed programs carry an error. Children retain their
 own outcomes and start collapsed, including in the browser projection.
 
@@ -1074,7 +995,7 @@ raw launcher reasons are never copied into the summary.
 Execution terminal updates that arrive before their tool rows are retained
 without eviction and reconciled immediately after gptel inserts each result
 batch, independently of view rendering or turn completion. Compaction also
-reconciles pending updates before freezing removed rows. Numbered ToolCall
+reconciles pending updates before freezing removed rows. Numbered child-call
 children update their exact nested metadata inside the enclosing tool row,
 not a nonexistent standalone segment. If a retained agent's sandbox summary
 changes after its parent row was compacted, reconciliation publishes that
@@ -1146,7 +1067,7 @@ terminal outcome.
 
 Native tool implementations launch short-lived external helpers through the
 `niwa-execution.el` facade, backed by the same opaque process owner used by
-Bash and fresh Eval.
+Bash and batch Eval.
 The external-helper execution boundary returns an idempotent cancellation
 function. Sessionless request owners can stop their own helper children while
 preserving normal terminal delivery and cleanup. Glob/Grep return this handle
@@ -1334,7 +1255,7 @@ submitted input available on disclosure; failed control operations, including
 denials and invalid handles, remain visible. A successfully collected nonzero
 command exit is not a failed polling operation. The model still receives each
 observation, and retained polling and delivery records remain inspectable in
-execution history. Direct and ToolCall-nested execution tools follow the same
+execution history. Direct and Eval child execution tools follow the same
 presentation rules.
 Each `WriteStdin` attempt records
 its requested `yield_time_ms` and the
@@ -2024,37 +1945,11 @@ does not publish replies.
 
 ## Eval execution scope
 
-Use Eval for Emacs state inspection and Lisp computation, not as an alternative
-shell runner. Use Bash for shell commands rather than `shell-command-to-string`
-or similar Eval wrappers; appropriate Emacs APIs are fine. Prefer Read, Glob,
-Grep, and ApplyPatch for ordinary file work. A Bash confinement or
-permission failure follows Bash's recovery path; live Eval must not bypass it.
-Choose live only when the result needs the running editor's state; fresh and
-sandbox serve isolated Lisp work without live-state access or live-Eval review.
+Use live Eval for editor state or to compose Niwa tools. Use batch Eval for
+separate Lisp computation and Bash for shell commands. Neither Eval mode is
+sandboxed. See [Eval process and state](tools/execution.md#eval-process-and-state).
 
-Eval has three execution modes.  `live` is the default and runs inside the
-current Emacs process so it can inspect live session state.  Live mode
-restores the selected frame's window configuration by default, preventing
-accidental calls like `delete-other-windows` from surprising the user;
-`preserve_ui: false` opts out for deliberate UI manipulation.  `fresh`
-runs a child `emacs --batch -Q` process with the current `load-path` and
-the session working directory. Bash and fresh Eval share child-process output,
-cleanup, process-group handling, and optional Bubblewrap confinement; live Eval
-does not use that child seam. Fresh mode isolates interactive Emacs state and,
-when the platform sandbox is active, applies the same filesystem, protected
-path, process, and network boundaries as Bash.
-Fresh and sandbox Eval are refused in sessions with a remote execution target, because they
-would launch the local Emacs binary and script against remote paths; use live
-Eval, or Bash on the target, there.
-
-`sandbox` retains definitions in a confined child per session/owner. Calls yield
-like fresh Eval; `reset: true` replaces the child, and busy calls refuse with the
-running call's `execution_id` rather than queue. Stopping a call kills the child.
-Unlike fresh, sandbox requires confinement even in Full Access and
-accepts no additional authority or remembered grants. See
-[sandbox lifecycle and limits](tools/execution.md#persistent-sandbox-eval).
-
-Bash and fresh-Eval results record the boundary that applied to their
+Bash results record the boundary that applied to their
 invocation. The settled owning tool row retains a compact durable warning for
 materially non-default boundaries, additional writes, refusals, and children
 that never started. Additional read-only mounts stay silent. Agent rows

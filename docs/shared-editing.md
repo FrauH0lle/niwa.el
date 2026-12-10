@@ -452,7 +452,7 @@ context.
 
 The model reads shared items with Read and Grep at `shared://` addresses and
 changes them with `SharedCreate` and `SharedEdit`. Every role has Read; the
-editing tools are discoverable through ToolSearch/ToolCall to implementation
+editing tools are discoverable through ToolSearch and callable from live Eval by implementation
 and worker roles. Their summaries name whiteboards and documents, and
 ToolSearch's `shared` key separates them from artifacts, so a requested
 whiteboard finds `SharedCreate`. The prompt's resource roster lists

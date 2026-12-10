@@ -67,14 +67,12 @@
 ;; `niwa-structs'
 (autoload 'niwa-agent-path-p "niwa-structs")
 
-;; `niwa-tool-ptc'
-(autoload 'niwa-tool-ptc-roster "niwa-tool-ptc")
-(autoload 'niwa-tool-ptc--restriction "niwa-tool-ptc")
-
 ;; `niwa-tools'
 (declare-function niwa-tools--ctx-tool-catalog "niwa-tools" (ctx))
 (autoload 'niwa-tools--ctx-tool-catalog "niwa-tools")
 (autoload 'niwa-tools--buffer-context "niwa-tools")
+(autoload 'niwa-tools--eval-roster "niwa-tools")
+(autoload 'niwa-tools--restriction "niwa-tools")
 
 ;;
 ;;; Agent struct and registry
@@ -267,9 +265,9 @@ Freezing these explicit specs preserves membership on later invocations."
              (catalog (and owner (niwa-tools--ctx-tool-catalog owner)))
              ;; A later follow-up can leave Plan.  Freeze capability membership,
              ;; not this turn's transient visibility; dispatch filters each turn.
-             (roster (and catalog (niwa-tool-ptc-roster
+             (roster (and catalog (niwa-tools--eval-roster
                                    owner :include-hidden t :restriction
-                                   (niwa-tool-ptc--restriction niwa--current-request)))))
+                                   (niwa-tools--restriction niwa--current-request)))))
         (append
          base
          (cl-loop for (path . _summary) in catalog
@@ -279,7 +277,7 @@ Freezing these explicit specs preserves membership on later invocations."
      (t
       (cl-delete-duplicates
        (append base
-               '((:tool "ToolSearch") (:tool "ToolCall") (:discoverable notes))
+               '((:tool "ToolSearch") (:discoverable notes))
                niwa-agent--communication-tool-specs
                (when (niwa-agent--specs-contain-tool-p base "Agent")
                  niwa-agent--control-tool-specs))
@@ -567,10 +565,10 @@ limit without any per-agent declaration.
 
 The agent's `:tools' spec is resolved; the `:discoverable' portion seeds the
 invocation's `tool-catalog' so ToolSearch retrieves the agent's own
-specialist contracts for ToolCall.  Their native descriptions explain
+specialist contracts for live Eval.  Their native descriptions explain
 discovery without adding an availability reminder."
   (niwa-tool-ensure "ToolSearch")
-  (niwa-tool-ensure "ToolCall")
+  (niwa-tool-ensure "Eval")
   (let* ((reminders (niwa-reminders-clone-list
                      (niwa-agent-reminders agent)))
          (resolved (niwa-tool-resolve (niwa-agent--effective-specs agent)))

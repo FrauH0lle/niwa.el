@@ -211,7 +211,8 @@ for it; duplicate or late continuations cannot start a cancelled turn."
          (event-key (list 'acp-events dispatch-key))
          ;; Native identities of calls the adapter announced on stdout.
          (announced (make-hash-table :test #'equal))
-         pending draining server connection configuration finished cancellation-held started terminal-pending
+         pending draining server connection configuration finished closing-tools
+         cancellation-held started terminal-pending
          last-end last-send send-context (holds 0) stall-status attempt)
     (unless (and (buffer-live-p buffer)
                  (if root-p
@@ -416,8 +417,12 @@ for it; duplicate or late continuations cannot start a cancelled turn."
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
                  (remove-hook 'kill-buffer-hook #'kill-owner t)))
-             (when connection (niwa-acp-close connection))
-             (when server (niwa-mcp-stop server))
+             (unwind-protect
+                 (progn
+                   (setq closing-tools t)
+                   (when connection (niwa-acp-close connection))
+                   (when server (niwa-mcp-stop server)))
+               (setq closing-tools nil))
              (when (owned)
                (with-current-buffer buffer
                  (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch
@@ -557,7 +562,15 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                  (cl-labels
                      ((deliver (result outcome)
                         (condition-case err
-                            (when (and (owned) (not finished))
+                            (cond
+                             ;; Closing the peer synchronously cancels Eval.  Its
+                             ;; child receipt belongs in the transcript being settled.
+                             ((and closing-tools (owned)
+                                   (eq (plist-get outcome :reason) 'cancelled)
+                                   (eq (plist-get (plist-get outcome :render-data) :kind) 'eval))
+                              (with-current-buffer buffer
+                                (niwa-acp-turn--tool-result request tool args id outcome)))
+                             ((and (owned) (not finished))
                               (with-current-buffer buffer
                                 (let* ((post (niwa-acp-turn--run-tool-hooks
                                               'gptel-post-tool-call-functions request
@@ -577,7 +590,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                                   (when (plist-get post :stop)
                                     (finish (list :status 'error
                                                   :message (or (plist-get post :stop-reason)
-                                                               (format "Tool %s stopped the turn" name))))))))
+                                                               (format "Tool %s stopped the turn" name)))))))))
                           (error (finish (list :status 'error :message (error-message-string err)))))))
                    (if (or (plist-get verdict :block) (plist-member verdict :result))
                        (let ((block (plist-get verdict :block)))

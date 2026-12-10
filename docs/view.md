@@ -815,8 +815,7 @@ recorded provenance do not acquire a hint. Status remains independent; an
 approved call can subsequently fail. Pipeline admission binds pending rows to
 durable tool-use IDs before approval, so identical concurrent calls cannot
 exchange hints when they settle out of order. The same header handles settled,
-restored, and nested rows. A direct ToolCall displays its child's approval;
-compound calls never aggregate child approvals onto the enclosing ToolCall.
+restored, and nested rows. Child approvals stay on their own rows.
 Original Bash rows retain approval across execution yield and progress, while
 polling calls do not inherit that approval. Browser tool presentations carry
 the same bounded tooltip and row-local hint, preserving disclosure choices.
@@ -1018,7 +1017,7 @@ marker `●` rather than `✓`. The original row owns all progress and output,
 including output returned by a hidden, successful empty-input WriteStdin poll.
 Input and stop interactions remain visible and link to the original execution;
 their result links resolve the execution ID across the current transcript and
-readable older segments, including nested ToolCall Bash children. Failed control
+readable older segments, including nested Bash calls. Failed control
 operations do not disappear. A command's failed exit is attributed
 to the command instead of to its successful input or poll. A terminal event
 of an idle transcript projects its durable breadcrumb into an open current view
@@ -1033,10 +1032,8 @@ each archive once per view and rereads it only when its published hash, staged
 write, or file size and modification time change. Show result first unfolds the turn holding
 the source-backed Bash row. A separate execution-history disclosure
 preserves inspectable polling and delivery records.
-The same rules apply to execution tools nested within ToolCall. A direct
-ToolCall Bash shows its child's latest sandbox disclosure on the outer row;
-its expanded history action uses that child's execution ID, not the outer
-ToolCall ID. Completion lookup follows the receiving transcript's own history:
+The same rules apply to execution tools called from live Eval. Completion
+lookup follows the receiving transcript's own history:
 root session segments or numbered agent compaction archives. A missing earlier
 archive does not hide available later terminal evidence. If the source row is
 gone, the result link opens retained output read-only instead of navigating
@@ -1052,7 +1049,7 @@ An agent result link opens a surviving source row in its own read-only
 compaction-archive view, with Latest returning to the current agent transcript;
 agent archive navigation does not enter the parent session's segments.
 On reload, nested Bash calls whose process is gone show a lost state and error
-marker rather than inheriting the ToolCall's earlier successful call status.
+marker independent of the enclosing tool's earlier success.
 
 Expanding a group rebuilds its rows from the folded run alone:
 `niwa-transcript-segments` expands its end bound to the
@@ -1099,8 +1096,7 @@ Terminology:
   Running tool calls such as `● Read: path` are part of the in-flight turn's
   history, not status-zone content. Empty-input `WriteStdin` polls with
   a nonempty execution ID do not add running rows or a separate pre-tool
-  spinner, including a ToolCall consisting solely of one literal poll. Invalid
-  arguments and compound or ambiguous ToolCall scripts keep their running row.
+  spinner. Invalid poll arguments keep their running row.
   The request progress row remains visible, and a failed poll control appears
   in the settled transcript.
 - **Status zone**: session status chrome between `niwa-view--status-marker`
@@ -1714,11 +1710,6 @@ historical, agent, and side scopes cannot create one.
 
 The status zone shows one **background work** panel for everything that runs
 beside the conversation: active agents, yielded Bash/Eval calls, and Monitors.
-Persistent sandboxes also appear here and in `/ps`: an idle row shows owner,
-age and last reported feature count, with Stop to discard the child. A busy
-sandbox uses one annotated Eval execution row instead of a separate service row.
-Idle sandbox rows do not arm periodic redraw timers or count as active work.
-Sandbox call and idle rows replace one another directly, without a finished row.
 Other items that leave the panel stay in place for ten seconds
 (`niwa-view-execution-grace-seconds`) as inert rows. Without an observed
 terminal state or settled agent outcome, the row reads `· Ended`. Known
@@ -1849,7 +1840,7 @@ and live-only **Stop** actions. Full output opens a read-only inspection buffer;
 Show in conversation reveals the original tool row, opening the owning agent's
 transcript when necessary. Settled agent views finish their scheduled projection
 before locating the row, so an idle agent is as navigable as a running one.
-The captured tool ID includes nested ToolCall children.
+The captured tool ID includes nested tool calls.
 
 The panel lists up to five rows plus the expanded row when needed; retained
 finished rows also stay visible throughout their grace period. Its last
@@ -1871,8 +1862,8 @@ The background-work cockpit (`[Manage]`, the main cockpit's `Background work`
 entry, or `/ps`) lists active agents and every live managed execution of the
 session, including foreground work. `k` stops an execution or interrupts an
 agent's turn. `C-c C-c` interrupts an agent's turn or a running execution.
-Executions cannot be interrupted on Windows, before launch, or during a
-Sandbox Eval call; use `k` to stop them instead. `i` sends a line to a PTY,
+Executions cannot be interrupted on Windows or before launch; use `k` to
+stop them instead. `i` sends a line to a PTY,
 and `o` opens an agent's transcript or an execution's artifact. Elapsed sorts
 by number rather than text.
 
@@ -2614,7 +2605,7 @@ headers/status — currently permission-queue origins and pending plan
 approval — and collapsed-header cache entries should omit large bodies
 so expansion can recompute body content when needed. The collapsed projection
 also requests summary-only renderer work: Bash skips output cleanup and prefix
-construction, and ToolCall skips returned-value formatting and nested-row
+construction, and Eval skips returned-value formatting and nested-row
 construction. Status and warning classification still run. Live expanded Bash
 output, explicitly expanded disclosures, and browser projection retain their
 complete bodies. This defers body formatting, not transcript or metadata decoding.
@@ -2639,12 +2630,7 @@ revision-and-provenance key skips payload copying, tool-call parsing, structural
 recovery, and request-failure decoding. Restoring trust can
 expose a request failure without changing text, so a text-only hit is insufficient.
 Collapsed activity groups retain tool names with their cached headers rather
-than reparsing hidden arguments and results to count them. A settled direct
-ToolCall caches the recognized specialist's displayed name, so a direct Eval
-groups as "evaluated 1 form" rather than as a generic ToolCall. This changes
-presentation only: its canonical ToolCall child, provider/source identity,
-envelope IDs and audits remain unchanged. Composed or live programs, malformed
-audits and failed envelopes retain ToolCall labeling. Expanding a group, or
+than reparsing hidden arguments and results to count them. Expanding a group, or
 retaining an already expanded child, recovers its complete child data.
 The tool-call reader uses offsets into the existing source string instead of
 copying a large result merely to read its leading call form.

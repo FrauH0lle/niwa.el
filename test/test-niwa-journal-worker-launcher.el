@@ -369,7 +369,7 @@ process starts under a loaded machine can take far longer than ten seconds."
                                           workspace 'recovery nil (lambda (reply) (setq result reply)))))
                          (niwa-tool-exec--eval
                           (lambda (reply) (setq result reply))
-                          (list :expression (prin1-to-string form) :mode "fresh" :yield_time_ms 250)))
+                          (list :expression (prin1-to-string form) :mode "batch" :yield_time_ms 250)))
                        (niwa-test-launcher--wait (lambda () (file-exists-p marker)))
                        (setq shell (with-temp-buffer (insert-file-contents marker)
                                                      (string-to-number (buffer-string))))

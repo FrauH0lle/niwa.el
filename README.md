@@ -75,8 +75,7 @@ Key features:
   browser collaboration (the self-hosted relay lives in `relay/`)
 - [ripgrep](https://github.com/BurntSushi/ripgrep) for search tools and `@file`
   directory listings
-- [Bubblewrap](https://github.com/containers/bubblewrap) on Linux for Bash and
-  fresh Eval child confinement
+- [Bubblewrap](https://github.com/containers/bubblewrap) on Linux for Bash child confinement
 - Python 3 for safely opening and writing authorized file-tool paths
 - Optional: a kernel with Landlock ABI 9 or newer, to keep
   confined commands away from host Unix sockets without an exact exception
@@ -1006,9 +1005,9 @@ task-focused generated background), `ListAgents` (inspect retained paths),
 the agent), and `ToolSearch` (retrieve a specialist's full contract)
 
 **Execution:** `Bash` (with permission system, see below), `Eval` (Emacs Lisp
-evaluation: live Eval asks unless explicitly allowed in `ask` and `edits`;
-fresh Eval runs automatically under required confinement in `edits`;
-`full-auto` bypasses ordinary asks in either mode. Live Eval optionally preserves UI state.)
+evaluation in the running editor or a new, unconfined batch process.
+Live Eval optionally preserves the window layout and can call Niwa tools
+through `niwa-call-tool`.)
 
 **Web:** `WebSearch`, `WebFetch` (native EWW/SHR retrieval, including
 YouTube descriptions and transcripts)
@@ -1026,7 +1025,7 @@ OAuth or Claude Code backends, without account or credential fields)
 
 Specialist tools are not native schemas. Each conversation receives a short
 listing of the ones it may call, with their argument shapes; the model calls
-them through `ToolCall` and uses `ToolSearch` for full contracts.
+them through `niwa-call-tool` in live Eval and uses `ToolSearch` for full contracts.
 
 ### Agents
 
@@ -1182,8 +1181,8 @@ these defaults while retaining explicit hard denies.
 - `ask` — allow recognized inspection and prompt for edits and uncertain Bash
   or Eval execution.
 - `edits` — automatically apply native edits inside allowed roots and run Bash
-  and fresh Eval with required confinement. Ordinary native reads include all
-  OS-readable paths except configured credential masks. Live Eval and additional
+  with required confinement. Ordinary native reads include all
+  OS-readable paths except configured credential masks. Eval and additional
   authority require approval. Missing confinement refuses execution.
 - `full-auto` — **Full Access** under the target's OS account: unrestricted
   filesystem/network execution, native operations and live Eval, without
@@ -1228,7 +1227,7 @@ contribute the `dangerous` class (e.g., `rm`, `sudo`, `dd`, `chmod`, `curl`).
 
 **Child confinement** (`niwa-sandbox-mode`): Edits requires Bubblewrap;
 Full Access disables confinement. Ask uses this configured preference without
-changing it when the permission mode changes. Bash and fresh Eval use
+changing it when the permission mode changes. Bash uses
 Bubblewrap on Linux when available. Niwa finds `bwrap` through the current
 executable path and probes the real namespace profile before first use. Each
 probe attempt is time-bounded and retains at most 64 KiB of diagnostics. If the
@@ -1704,8 +1703,6 @@ The maintained detail docs live in [`docs/`](docs/):
   and input history.
 - [`docs/tools.md`](docs/tools.md) — tool pipeline, renderers, groups, and
   oversized-result persistence.
-- [`docs/ptc-dialect.md`](docs/ptc-dialect.md) — closed ToolCall language,
-  nested tools, parallel calls, limits, and security boundary.
 - [`docs/permissions.md`](docs/permissions.md) — permission decision chain,
   bucket precedence, Bash/Eval handling, and sub-agent propagation.
 - [`docs/agents.md`](docs/agents.md) — built-in agents, retained asynchronous execution,

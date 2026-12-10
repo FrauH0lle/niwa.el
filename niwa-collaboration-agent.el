@@ -474,7 +474,7 @@ AGENT-TRANSCRIPT-P selects child history."
   "Find trusted terminal audit facts for ID in BUFFER's source segments.
 AGENT-TRANSCRIPT-P selects child history.
 When TOOL-ID is supplied by an authorized local breadcrumb, require its
-matching tool-use id; nested ToolCall Bash children have no separate row."
+matching tool-use id.  Nested Bash children have no separate source row."
   (when (buffer-live-p buffer)
     (niwa-session-artifacts-find-in-transcript
      (buffer-local-value 'niwa--session buffer) buffer

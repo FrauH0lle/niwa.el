@@ -37,7 +37,6 @@ nav:
       - Guardian prompts: guardian-prompts.md
       - Decision records: adr/README.md
   - Tool reference:
-      - Programmatic tool calls: ptc-dialect.md
       - Files and search: tools/files.md
       - ApplyPatch: tools/applypatch.md
       - Execution: tools/execution.md

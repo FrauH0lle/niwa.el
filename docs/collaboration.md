@@ -1656,7 +1656,7 @@ rows without discarding durable transcript completion notices.
 **Open transcript** reads an active retained agent in its existing sheet.
 **Show in conversation** asks the host to locate the original call in its
 owner's current or archived conversation, then loads exactly that segment.
-It opens the tool row, including a nested ToolCall child and its enclosing
+It opens the tool row, including a nested Eval child and its enclosing
 activity disclosure; child-owned rows open that child's transcript sheet.
 Source scrolling uses the unobscured transcript viewport between the sticky
 header, with room for its pinned prompt row, and the dock, rather than the whole
@@ -1674,7 +1674,7 @@ Source navigation is read-only for every link tier. A typed `background-locate`
 request names an execution owner/ID or a known child's path; the host obtains
 the tool ID from current scoped execution facts, retained evidence, or the
 registered child's launch invocation. Native audit lookup then identifies the
-actual current or archived receiving transcript, including nested ToolCall
+actual current or archived receiving transcript, including nested tool
 sources. The `background-source` reply carries only its owner, tool ID, current
 flag and optional segment number, or an explicit unavailable message. Lookup
 and cold read-only child hydration run only on click, outside the guest filter,
@@ -1902,10 +1902,8 @@ selection. Selected skills use the existing ordered skill planner, including
 its command/instruction and fork semantics. `/review` and `/verify` sent without an argument are queued as
 `uncommitted`, because their argument-less form is a minibuffer picker on
 the host, and their chip hint lists the accepted target forms.
-Browser tool rows use the host's bounded semantic presentation tree. Direct
-ToolCall expressions display the underlying tool (for example, `Skill:
-artifact-dashboard`); composed expressions retain ToolCall and nested tool
-rows, parallel groups and returned output. Skill bodies render as safe
+Browser tool rows use the host's bounded semantic presentation tree. Eval rows
+show nested tool calls and returned output. Skill bodies render as safe
 Markdown, with delivered dependencies in separate collapsed foldouts. Missing
 historical dependency bodies are labelled unavailable rather than reread from
 current files. Raw model-facing reminder wrappers are not the display body.
@@ -1934,7 +1932,7 @@ completion, retained output remains available through the result link. After
 compaction, that row appears only in **Earlier conversation**, where projection
 uses later completion evidence from the session's segments to show the final result
 without a duplicate current-segment output card. This also applies to Bash
-children of ToolCall. If an intervening archive is unreadable and the command
+children of Eval. If an intervening archive is unreadable and the command
 is no longer running, its original row keeps the available output but warns
 that completion evidence is unavailable instead of guessing an outcome.
 Yielded root and child executions produce one compact, output-free completion
@@ -1969,7 +1967,7 @@ without changing the parent's composer or workspace.
 they do not duplicate the body in the parent transcript or alter the model-visible
 mailbox. For running work, the host requires a yielded execution in this room's
 live registry with the exact owner/ID, a root or registered child's receiving
-transcript, and its readable native tool source, including nested ToolCall sources.
+transcript, and its readable tool source, including nested calls.
 It reads a bounded request-time snapshot of that execution's artifact output and
 labels the response `source:live`; completion breadcrumbs are not required before
 settlement. Terminal requests validate the receiving root or registered child's

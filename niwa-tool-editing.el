@@ -66,7 +66,7 @@ Tool-call arguments arrive decoded from gptel responses, which mark JSON null
 as the keyword `:null' so it is not confused with an empty object.  When such
 arguments are re-encoded for the editor host the marker must become nil again,
 because the host codec serializes nil as JSON null.
-ToolCall also permits list arrays, including coordinates nested in objects;
+Live Eval also permits list arrays, including coordinates nested in objects;
 encode these as vectors so the host does not mistake them for objects."
   (cond
    ((and (symbolp value) (equal (symbol-name value) ":null")) nil)

@@ -359,7 +359,7 @@
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
         (should (equal '("ApplyPatch" "Bash" "Delegate" "Eval" "Glob" "Grep" "Monitor" "Notify" "Read"
-                         "Schedule" "ToolCall" "ToolSearch" "WriteStdin")
+                         "Schedule" "Skill" "ToolSearch" "WriteStdin")
                        (sort active #'string<))))))
 
   :doc "offers Schedule in the implementation preset's native roster"
@@ -764,7 +764,7 @@
          (gptel--known-presets (copy-tree gptel--known-presets))
          (session (niwa-session--create :name "catalog-test"))
          (niwa-preset-extra-tool-specs
-          '((catalog-test (:discoverable (:tool "Eval"))))))
+          '((catalog-test (:discoverable (:tool "Treesitter"))))))
     (niwa-tools-register)
     (niwa-preset--define 'catalog-test
                            '(:tools ((:tool "Read") (:discoverable (:tool "Imenu")))))
@@ -776,12 +776,12 @@
         (niwa-preset--setup-catalog 'catalog-test)
         (niwa-preset--setup-extras 'catalog-test)
         (let ((before (copy-sequence gptel-tools)) result)
-          (niwa-tools--tool-search (lambda (value) (setq result value)) "Eval Imenu"
+          (niwa-tools--tool-search (lambda (value) (setq result value)) "Treesitter Imenu"
                                    niwa--session nil :unrestricted)
-          (should (string-search "ToolCall(expression)" result))
+          (should (string-search "Treesitter" result))
           (should (equal before gptel-tools))
           (should (equal '("Read") (mapcar #'gptel-tool-name gptel-tools)))
-          (should (equal '("Imenu" "Eval")
+          (should (equal '("Imenu" "Treesitter")
                          (mapcar #'cadar (niwa-session-tool-catalog session))))))
       (niwa-preset--setup-catalog 'read-test)
       (should-not (niwa-session-tool-catalog session))))
@@ -803,12 +803,12 @@
         ;; The listing offers callable shapes, so known specialists need no
         ;; search; native execution tools are not repeated there.
         (let ((listing (niwa-tools-listing-section)))
-          (dolist (shape '("- (TaskWrite [:tasks array]" "- (Imenu :file_path string)"
-                           "- (EmacsDescribe :symbol string :aspect string [:kind string])"
-                           "- (Agent :task_name string :message string"
-                           "- (SendMessage [:target string] :message string [:working_directory string])"))
+          (dolist (shape '("- (niwa-call-tool \"TaskWrite\" [:tasks array]" "- (niwa-call-tool \"Imenu\" :file_path string)"
+                           "- (niwa-call-tool \"EmacsDescribe\" :symbol string :aspect string [:kind string])"
+                           "- (niwa-call-tool \"Agent\" :task_name string :message string"
+                           "- (niwa-call-tool \"SendMessage\" [:target string] :message string [:working_directory string])"))
             (should (string-search shape listing)))
-          (dolist (native '("(Eval" "(WriteStdin" "(Monitor" "(Bash" "(ToolCall"))
+          (dolist (native '("(Eval" "(WriteStdin" "(Monitor" "(Bash" "(Eval"))
             (should-not (string-search native listing))))
         (should-not (string-search "Useful search keys"
                                    (gptel-tool-description search)))
@@ -819,7 +819,7 @@
                        ("dependencies" "TaskWrite" "TaskList")
                        ("owners" "TaskWrite" "TaskList")
                        ("EmacsDescribe" "Calling signature:"
-                        "(EmacsDescribe :symbol")))
+                        "(niwa-call-tool \"EmacsDescribe\" :symbol")))
           (let (result)
             (funcall (gptel-tool-function search)
                      (lambda (value) (setq result value)) (car case))
@@ -843,7 +843,7 @@
         (niwa-preset--refresh-tools 'niwa-implement)
         (niwa-preset--setup-catalog 'niwa-implement)
         (setq-local niwa--current-request
-                    (niwa-request--create :ptc-primitives '("TaskList")))
+                    (niwa-request--create :bridge-tools '("TaskList")))
         (let (result)
           (funcall (gptel-tool-function search)
                    (lambda (value) (setq result value)) "dependencies")
@@ -1183,7 +1183,6 @@
   (:before-each (progn (niwa-tool-fs--register)
                        (niwa-tool-code--register)
                        (niwa-tool-exec--register)
-                       (niwa-tool-ptc--register)
                        (niwa-tool-ui--register)
                        (niwa-tool-task--register)
                        (niwa-tool-note-register)

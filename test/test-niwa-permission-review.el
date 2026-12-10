@@ -16,7 +16,6 @@
 (require 'niwa-tool-exec-permission)
 (require 'niwa-tool-patch)
 (require 'niwa-tool-permission)
-(require 'niwa-eval-sandbox)
 (require 'gptel-openai)
 (require 'helpers
          (file-name-concat
@@ -229,42 +228,6 @@
     (should (equal rules (niwa-session-permission-rules session)))
     (should-not (niwa-session-resource-grants session))
     (should (equal before (niwa-permission-queue--reevaluate entry))))
-  :doc "sandbox review uses fixed confinement and the captured owner's live status"
-  (dolist (mode '(ask edits full-auto))
-    (let* ((session (niwa-session--create :permission-mode mode :sandbox-mode 'off
-                                            :working-directory temporary-file-directory))
-           (entry (niwa-permission-queue-entry
-                   (list :kind 'eval :session session :mode "sandbox" :eval-mode 'sandbox
-                         :origin "/root/worker" :expression "t")))
-           (age 10.0) evidence)
-      (cl-letf (((symbol-function 'niwa-eval-sandbox-status)
-                 (lambda (actual owner)
-                   (should (eq session actual))
-                   (should (equal "/root/worker" owner))
-                   (list :age-seconds age :features 42))))
-        (setq evidence (niwa-permission-review--evidence entry))
-        (should (eq 'sandbox (plist-get evidence :eval-mode)))
-        (should-not (string-match-p
-                     "Live Eval" (niwa-permission--execution-warnings
-                                  (niwa-permission-queue-entry
-                                   '(:kind generic :tool-name "Eval" :args (:mode "sandbox"))))))
-        (should (equal "sandbox" (plist-get (niwa-permission-queue--log-props
-                                             (niwa-permission-queue-entry
-                                              '(:kind generic :tool-name "Eval" :args (:mode "sandbox"))))
-                                            :eval-mode)))
-        (should (equal (niwa-sandbox-pending-facts nil nil 'required temporary-file-directory)
-                       (plist-get evidence :confinement)))
-        (should (string-match-p "earlier definitions apply"
-                                (plist-get (plist-get evidence :persistent-sandbox) :notice)))
-        (should (= 10.0 (plist-get (plist-get evidence :persistent-sandbox) :age-seconds)))
-        (setq age 11.0)
-        (should (equal (niwa-permission-review--fingerprint evidence)
-                       (niwa-permission-review--fingerprint
-                        (niwa-permission-review--evidence entry))))))))
-
-(niwa-deftest niwa-permission-review--fingerprint ()
-  ,test
-  (test)
   :doc "sandbox feature and liveness changes still invalidate evidence"
   (let* ((evidence '(:persistent-sandbox (:age-seconds 1.0 :features 42)))
          (before (niwa-permission-review--fingerprint evidence)))
@@ -617,43 +580,6 @@
   (should-not (niwa-session-permission-rules session))
   (should-not (niwa-session-resource-grants session))
   (should-not niwa-permission-review--pending))
-
-  :doc "sandbox review settles after age advances and preserves card metadata"
-  (let ((age 10.0))
-    (setq entry (plist-put entry :mode "sandbox")
-          entry (plist-put entry :eval-mode 'sandbox))
-    (setf (niwa-session-permission-rules session) '(("Eval" :action ask)))
-    (cl-letf (((symbol-function 'niwa-eval-sandbox-status)
-               (lambda (_session _owner) (list :age-seconds age :features 42))))
-      (niwa-permission-request entry session)
-      (should (eq 'sandbox (plist-get (plist-get evidence :operation) :eval-mode)))
-      (should (equal "sandbox" (plist-get (niwa-permission-queue--log-props entry) :eval-mode)))
-      (should (eq 'ask (niwa-permission-queue--reevaluate entry)))
-      (setq age 11.0)
-      (funcall provider-callback "{\"decision\":\"allow-once\",\"reason\":\"Requested confined probe\"}")
-      (should (equal '(allow-once) outcomes))
-      (should-not (niwa-session-permission-queue session))))
-
-  :doc "typed sandbox cards distinguish reset, clean start and live reuse"
-  (progn
-    (setf (niwa-session-permission-rules session) '(("Eval" :action ask)))
-    (dolist (case '((t 10.0 "earlier definitions will be discarded")
-                    (:json-false nil "starts clean with no earlier definitions")
-                    (:json-false 10.0 "earlier definitions apply")))
-      (setq outcomes nil evidence nil)
-      (cl-letf (((symbol-function 'niwa-eval-sandbox-status)
-                 (lambda (_session _owner) (list :age-seconds (cadr case) :features 42))))
-        (with-current-buffer buffer
-          (niwa-tool-exec-permission-check-eval-async
-           nil (list :expression "(+ 1 2)" :mode "sandbox" :reset (car case)
-                     :permission-context (list :tool-name "Eval" :session session
-                                               :request request :buffer buffer))
-           (lambda (outcome) (push outcome outcomes))))
-        (should (equal (car case) (plist-get (plist-get evidence :operation) :reset)))
-        (should (string-match-p (caddr case)
-                                (plist-get (plist-get evidence :persistent-sandbox) :notice)))
-        (funcall provider-callback "{\"decision\":\"allow-once\",\"reason\":\"Requested probe\"}")
-        (should (equal '(allow) outcomes)))))
 
   :doc "callback printer settings do not invalidate unchanged evidence"
   (let* ((expression (copy-sequence "(+ 1 2)"))

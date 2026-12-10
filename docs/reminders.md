@@ -227,7 +227,7 @@ as reminders. Explicitly configured role reminders retain their own lifetimes.
 Specialist tools appear in the retained tool listing with their calling shapes,
 and ToolSearch supplies full contracts by capability or name. The listing is a
 context observation that updates only when it changes, not a per-turn reminder.
-There is no generic ToolSearch/ToolCall availability reminder.
+There is no generic ToolSearch or Eval availability reminder.
 Ordinary Read/Grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.

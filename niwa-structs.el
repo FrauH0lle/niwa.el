@@ -237,7 +237,6 @@ workspace."
   chapters          ; closed /clear chats, oldest first: (:segment LAST :title STR-OR-NIL :closed-at ISO)
   file-snapshots    ; alist: (turn-number . file-map alist) for file-history restore
   untracked-effects ; alist: (turn-number . ((tool . reason) ...)) outside file-snapshots
-  ptc-checkpoints   ; durable unfinished/settled ToolCall envelopes; never guest state
   ;; Non-nil once this process has ensured the session directory tree and the
   ;; workspace ignore entries.  Re-ensuring them on every save costs target
   ;; round trips for directories that were created by an earlier save in the
@@ -773,7 +772,7 @@ Created at request start, cleared in the termination handler."
   ;; Rules accumulated by an owning skill die with the request struct.
   skill-permission-rules
   ;; Closed nested-tool restriction accumulated from owning command skills.
-  (ptc-primitives :unrestricted)
+  (bridge-tools :unrestricted)
   ;; User-attached `niwa-skill-invocation-record' structs.
   attached-skill-records
   hook-rules

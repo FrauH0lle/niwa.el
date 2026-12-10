@@ -1,7 +1,6 @@
 # Add a persistent sandbox Eval mode
 
-Status: accepted. Extends the Eval execution scope of
-[ADR 0024](0024-yield-bash-through-session-owned-executions.md).
+Status: superseded by [ADR 0138](0138-eval-with-native-tool-bridge.md).
 
 ## Decision
 

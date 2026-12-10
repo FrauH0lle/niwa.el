@@ -8,7 +8,6 @@
 
 (require 'cl-lib)
 (require 'niwa-session-bounds)
-(require 'niwa-ptc-checkpoint)
 (require 'niwa-session-checkpoint)
 (require 'niwa-telemetry)
 (require 'niwa-prompt-index)
@@ -1850,8 +1849,6 @@ Return nil if INVOCATION's epoch is superseded during the authority check."
              (niwa-session-persistence-update-transcript-entry
               session (niwa-agent-invocation-agent-id invocation)
               (list :updated-at (format-time-string "%FT%H-%M-%S")))
-             (niwa-ptc-checkpoint-clear-settled
-              session (niwa-agent-invocation-path invocation) buffer)
              (setq frozen-tick (buffer-chars-modified-tick))
              (let ((content (buffer-substring-no-properties
                              (point-min) (point-max)))

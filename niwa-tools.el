@@ -30,7 +30,6 @@
 (require 'niwa-tool-goal)
 (require 'niwa-tool-introspect)
 (require 'niwa-tool-patch-registration)
-(require 'niwa-tool-ptc)
 (require 'niwa-tool-schedule)
 (require 'niwa-tool-delegate)
 (require 'niwa-goal)
@@ -129,7 +128,6 @@
   (niwa-tool-note-register)
   (niwa-tool-notify-register)
   (niwa-tool-editing--register)
-  (niwa-tool-ptc--register)
   (niwa-tool-introspect--register)
   (niwa-tool-usage--register)
   (niwa-tool-stage-reply--register))
@@ -230,7 +228,7 @@ OWNER's Goal attribution first; UpdateGoal visibility depends on it."
   (let* ((visible (niwa-tools-visibility owner))
          (mutators '("CreateGoal" "UpdateGoal"))
          (goal-p (cl-some visible mutators)))
-    (cl-loop for tool in gptel-tools
+    (cl-loop for tool in (niwa-tools--native-with-catalog gptel-tools owner visible)
              for name = (gptel-tool-name tool)
              when (if (member name mutators) goal-p (funcall visible name))
              collect (or (niwa-tool-for-gptel tool)
@@ -259,7 +257,7 @@ OWNER's Goal attribution first; UpdateGoal visibility depends on it."
       (let* ((visible (niwa-tools-visibility fsm))
              (filtered (cl-remove-if-not
                         (lambda (tool) (funcall visible (gptel-tool-name tool)))
-                        tools)))
+                        (niwa-tools--native-with-catalog tools fsm visible))))
         (unless (equal filtered (plist-get info :tools))
           (plist-put info :tools filtered)
           (niwa-tools--request-data-set-tools info))))))
@@ -287,6 +285,28 @@ OWNER's Goal attribution first; UpdateGoal visibility depends on it."
         (list 'setf (list 'niwa-agent-invocation-tool-catalog ctx) value)
         (list 'setf (list 'niwa-session-tool-catalog ctx) value)))
 
+(defun niwa-tools--native-with-catalog (tools engine visible)
+  "Keep specialist tools usable when ENGINE cannot offer Eval.
+TOOLS is the native roster and VISIBLE is its live visibility predicate.
+This does not expose arbitrary Lisp to Plan or to a role without Eval."
+  (if (or (not (cl-find "ToolSearch" tools :key #'gptel-tool-name :test #'equal))
+          (and (funcall visible "Eval")
+               (cl-find "Eval" tools :key #'gptel-tool-name :test #'equal)))
+      tools
+    (let* ((owner (or (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
+           (restriction (niwa-tools--dispatch-restriction owner engine)))
+      (append tools
+              (cl-loop for (path . _) in (and owner (niwa-tools--ctx-tool-catalog owner))
+                       for tool = (niwa-tool-get (cadr path) (car path))
+                       for native = (and tool (niwa-tool-gptel-tool tool))
+                       for name = (and tool (niwa-tool-call-name tool))
+                       when (and native
+                                 (not (cl-find (gptel-tool-name native) tools
+                                               :key #'gptel-tool-name :test #'equal))
+                                 (or (eq restriction :unrestricted)
+                                     (member name restriction)))
+                       collect native)))))
+
 ;;
 ;;; Engine tracking for pipeline context dispatch
 
@@ -300,11 +320,11 @@ call.  Nil outside tool dispatch.")
 
 (defun niwa-tools--unknown-tool-result (ctx name)
   "Return repair guidance for unknown native tool NAME in CTX."
-  (format "Error: %s %s. Use ToolSearch(query=%S) for its contract, then ToolCall(expression) to invoke it."
+  (format "Error: %s %s. Use ToolSearch(query=%S) for its contract, then Eval with (niwa-call-tool NAME ...) to invoke it."
           (if (and ctx
                    (cl-some (lambda (entry) (equal name (cadr (car entry))))
                             (niwa-tools--ctx-tool-catalog ctx)))
-              "Specialist is available through ToolCall:" "Unknown tool")
+              "Specialist is available through Eval:" "Unknown tool")
           name name))
 
 (defun niwa-tools--synthetic-unknown-tool (name)
@@ -400,13 +420,112 @@ tests or tool dispatch paths already inside an agent buffer)."
       (niwa-tools--context-for niwa-tools--current-engine)
     (niwa-tools--buffer-context)))
 
+(defun niwa-tools--owner-buffer (owner)
+  "Return OWNER's live conversation buffer, including transient sessions."
+  (or (let ((buffer (cond ((niwa-agent-invocation-p owner)
+                           (niwa-agent-invocation-buffer owner))
+                          ((niwa-session-p owner) (niwa-session-root-buffer owner)))))
+        (and (buffer-live-p buffer) buffer))
+      (and owner (eq owner (niwa-tools--buffer-context)) (current-buffer))))
+
+(defun niwa-tools--native-tools (owner engine)
+  "Return ENGINE's admitted tools, or OWNER's native tools before admission."
+  (if engine (plist-get (niwa-engine-info engine) :tools)
+    (when-let* ((buffer (niwa-tools--owner-buffer owner)))
+      (buffer-local-value 'gptel-tools buffer))))
+
+(defun niwa-tools--active-tool-names (owner engine)
+  "Return canonical names of registered tools active for OWNER and ENGINE."
+  (delq nil
+        (mapcar (lambda (tool)
+                  (when-let* ((registered (niwa-tool-for-gptel tool)))
+                    (when (niwa-tool-callable-p registered)
+                      (niwa-tool-call-name registered))))
+                (niwa-tools--native-tools owner engine))))
+
+(defun niwa-tools--catalog-tool-names (owner)
+  "Return canonical names in OWNER's discoverable catalog."
+  (when owner
+    (delq nil
+          (mapcar (lambda (entry)
+                    (when-let* ((tool (niwa-tool-get (cadr (car entry))
+                                                       (car (car entry)))))
+                      (when (niwa-tool-callable-p tool)
+                        (niwa-tool-call-name tool))))
+                  (niwa-tools--ctx-tool-catalog owner)))))
+
+(defun niwa-tools--restriction (request)
+  "Return REQUEST's bridge restriction, or :unrestricted before admission."
+  (if request (niwa-request-bridge-tools request) :unrestricted))
+
+(cl-defun niwa-tools--eval-roster
+    (owner &key include-hidden engine
+           (restriction (if engine (niwa-tools--dispatch-restriction owner engine)
+                          :unrestricted)))
+  "Return OWNER's callable names for ENGINE under RESTRICTION.
+INCLUDE-HIDDEN retains tools hidden by transient turn visibility, for role
+inheritance.  Capability membership and skill restrictions still apply."
+  (let ((available (delete-dups
+                    (append (niwa-tools--active-tool-names owner engine)
+                            (niwa-tools--catalog-tool-names owner))))
+        (visible (if engine (niwa-tools-visibility engine)
+                   (when-let* ((buffer (niwa-tools--owner-buffer owner)))
+                     (with-current-buffer buffer (niwa-tools-visibility))))))
+    (seq-filter (lambda (name)
+                  (and (not (member name '("Eval" "ToolSearch" "Skill")))
+                       (or include-hidden (and visible (funcall visible name)))
+                       (or (eq restriction :unrestricted)
+                           (member name restriction))))
+                available)))
+
+(defun niwa-tools--arg-type-name (type)
+  "Return the compact model-facing name for argument TYPE."
+  (pcase type
+    ((or 'path 'path-or-resource) "string")
+    ((pred symbolp) (symbol-name type))
+    (_ (format "%s" type))))
+
+(defun niwa-tools--tool-declaration (name)
+  "Return one compact Eval bridge declaration for tool NAME."
+  (let* ((tool (niwa-tool-for-call name))
+         (args
+          (mapcar
+           (lambda (spec)
+             (let ((arg (format ":%s %s"
+                                (car spec)
+                                (niwa-tools--arg-type-name (cadr spec)))))
+               (if (eq (nth 2 spec) :required) arg (format "[%s]" arg))))
+           (and tool (niwa-tool-args tool))))
+         (summary (and tool (or (cdr (niwa-tool-contextual-contract tool))
+                                (niwa-tool-description tool)))))
+    (format "- (niwa-call-tool %S%s)%s"
+            name
+            (if args (concat " " (string-join args " ")) "")
+            (if summary (concat " - " (string-trim summary)) ""))))
+
+(defun niwa-tools--call-template (name)
+  "Return a single-call template for NAME with required argument placeholders."
+  (concat "(niwa-call-tool " (prin1-to-string name)
+          (mapconcat
+           (lambda (spec)
+             (if (not (eq (nth 2 spec) :required)) ""
+               (format " :%s %s" (car spec)
+                       (pcase (cadr spec)
+                         ((or 'number 'integer) "0")
+                         ('boolean "t")
+                         ('array "[]")
+                         ('object "'()")
+                         (_ (prin1-to-string (format "<%s>" (car spec))))))))
+           (niwa-tool-args (niwa-tool-for-call name)) "")
+          ")"))
+
 (defun niwa-tools--dispatch-restriction (owner engine)
   "Return ENGINE's request restriction, falling back to OWNER's buffer."
   (let ((info (and engine (niwa-engine-info engine))))
-    (niwa-tool-ptc--restriction
+    (niwa-tools--restriction
      (or (and (niwa-request-p engine) engine)
          (plist-get info :niwa-request)
-         (when-let* ((buffer (or (niwa-tool-ptc--owner-buffer owner)
+         (when-let* ((buffer (or (niwa-tools--owner-buffer owner)
                                  (plist-get info :buffer)))
                      ((buffer-live-p buffer)))
            (with-current-buffer buffer
@@ -464,13 +583,10 @@ with catalog order preserved within each group."
          (tool (niwa-tool-get (cadr path) (car path)))
          (name (niwa-tool-call-name tool))
          (args (car (niwa-tool-contextual-contract tool))))
-    (format "%s\n\n%s\n\nArguments (name type requirement description schema):\n%S\n\nCalling signature: %s\n\nExpression template (replace placeholders using the contract above):\n%s\n%s"
+    (format "%s\n\n%s\n\nArguments (name type requirement description schema):\n%S\n\nCalling signature: %s\n\nExpression template (replace placeholders using the contract above):\n%s"
             name (or (niwa-tool-prompt tool) (niwa-tool-description tool)) args
-            (niwa-tool-ptc--tool-declaration name)
-            (niwa-tool-ptc--call-template name)
-            (if (niwa-tool-ptc--composable-p name)
-                "May be composed with other tool calls."
-              "Standalone only: use this single call as the entire expression."))))
+            (niwa-tools--tool-declaration name)
+            (niwa-tools--call-template name))))
 
 (defun niwa-tools--tool-search-report (matches catalog)
   "Return complete contracts or a bounded summary catalog for MATCHES.
@@ -493,13 +609,13 @@ On a miss, suggest search terms from the effective callable CATALOG."
                 (mapconcat #'identity (seq-take terms 20) ", ")))))
    ((<= (length matches) 3)
     (concat (mapconcat #'niwa-tools--tool-search-format-entry matches "\n\n---\n\n")
-            "\n\nFill the expression template with actual values and pass it to ToolCall(expression)."))
+            "\n\nFill the expression template with actual values and pass it as Eval(expression) in live mode."))
    (t
-    (format "Found %d tools%s:\n%s\n\nCall a listed shape through ToolCall; bracketed arguments are optional. Search one or two exact names for their full contracts."
+    (format "Found %d tools%s:\n%s\n\nCall a listed shape from live Eval; bracketed arguments are optional. Search one or two exact names for their full contracts."
             (length matches) (if (> (length matches) 20) "; showing the first 20" "")
             (mapconcat
              (lambda (entry)
-               (niwa-tool-ptc--tool-declaration
+               (niwa-tools--tool-declaration
                 (niwa-tool-call-name
                  (niwa-tool-get (cadr (car entry)) (car (car entry))))))
              (seq-take matches 20) "\n")))))
@@ -510,7 +626,7 @@ On a miss, suggest search terms from the effective callable CATALOG."
 ENGINE, RESTRICTION and INCLUDE-HIDDEN select the discovery roster."
   (niwa-tools--validate-params callback niwa-tools--tool-search
                                   (query (stringp . "string")))
-  (let* ((roster (niwa-tool-ptc-roster owner :engine engine :restriction restriction
+  (let* ((roster (niwa-tools--eval-roster owner :engine engine :restriction restriction
                                        :include-hidden include-hidden))
          (catalog
           (seq-filter
@@ -522,7 +638,7 @@ ENGINE, RESTRICTION and INCLUDE-HIDDEN select the discovery roster."
           (seq-filter (lambda (entry) (member entry catalog))
                       (and owner (niwa-tools--search-catalog owner query)))))
     (funcall callback
-             (with-current-buffer (or (niwa-tool-ptc--owner-buffer owner) (current-buffer))
+             (with-current-buffer (or (niwa-tools--owner-buffer owner) (current-buffer))
                (niwa-tools--tool-search-report matches catalog)))))
 
 (defcustom niwa-tools-listing-budget 0.02
@@ -537,7 +653,7 @@ reachable through ToolSearch."
 (defun niwa-tools-listing-section ()
   "Return the current conversation's specialist tool listing, or nil.
 It lists catalog tools the current role and request may call through
-ToolCall, excluding native tools.  Without native ToolCall there is none."
+live Eval, excluding native tools.  Without native Eval there is none."
   (let* ((engine
           (cl-find-if
            (lambda (owner)
@@ -548,15 +664,15 @@ ToolCall, excluding native tools.  Without native ToolCall there is none."
                  (niwa-engine-owner niwa--current-request)
                  niwa-tools--current-engine)))
          (ctx (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
-         (native (niwa-tool-ptc--active-tool-names ctx engine))
-         (roster (niwa-tool-ptc-roster ctx :engine engine
+         (native (niwa-tools--active-tool-names ctx engine))
+         (roster (niwa-tools--eval-roster ctx :engine engine
                                        :restriction (niwa-tools--dispatch-restriction ctx engine)))
          (names
           (and ctx
                (cl-some (lambda (provider)
                           (when-let* ((tool (niwa-tool-for-gptel provider)))
-                            (eq tool (niwa-tool-get "ToolCall" "niwa"))))
-                        (niwa-tool-ptc--native-tools ctx engine))
+                            (eq tool (niwa-tool-get "Eval" "niwa"))))
+                        (niwa-tools--native-tools ctx engine))
                (delete-dups
                 (cl-loop for (path . _) in (niwa-tools--ctx-tool-catalog ctx)
                          for tool = (niwa-tool-get (cadr path) (car path))
@@ -571,16 +687,15 @@ ToolCall, excluding native tools.  Without native ToolCall there is none."
             (used 0)
             lines)
         (dolist (name names)
-          (let ((line (niwa-tool-ptc--tool-declaration name)))
+          (let ((line (niwa-tools--tool-declaration name)))
             (when (<= (+ used (length line) 1) budget)
               (cl-incf used (1+ (length line)))
               (push line lines))))
         (let ((omitted (- (length names) (length lines))))
           (concat
            "## Tools\n"
-           "Specialist tools you can call through ToolCall without searching "
-           "first, as `(NAME :ARG VALUE ...)`; bracketed arguments are optional. "
-           "Tools marked standalone only must be the entire expression. "
+           "Specialists you can call from live Eval without searching first. "
+           "Use `(niwa-call-tool \"NAME\" :ARG VALUE ...)`; bracketed arguments are optional. "
            "ToolSearch with an exact name returns the full contract when "
            "argument meaning or usage rules matter.\n\n"
            (string-join (reverse lines) "\n")

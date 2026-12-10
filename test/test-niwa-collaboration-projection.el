@@ -14,7 +14,6 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-transport)
 (require 'niwa-collaboration-guest)
-(require 'niwa-tool-ptc)
 (require 'niwa-tool-render-data)
 (require 'niwa-tool-exec)
 (require 'niwa-tools)
@@ -133,7 +132,7 @@
     (niwa--transcript-org-mode)
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (let* ((reason (make-string 3000 ?x))
            (child (list :id "outer/1" :tool "ApprovalProbe" :status 'error
                         :args nil :result "Error: failed" :render-data
@@ -203,7 +202,7 @@
     (niwa--transcript-org-mode)
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))
@@ -243,7 +242,7 @@
     (niwa--transcript-org-mode)
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                          :renderer #'niwa-tool-ptc--render))
+                          :renderer #'ignore))
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))

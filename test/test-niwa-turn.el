@@ -664,24 +664,6 @@
           (should (equal (list ws) cleanup))
           (should (equal (list ws) recovered)))
       (kill-buffer chat-buf)))
-  :doc "restores settled ToolCall checkpoints when the co-commit fails"
-  (let* ((session
-          (niwa-session--create
-           :name "failed-save"
-           :ptc-checkpoints '((:id "ptc" :conversation "/root" :state settled))))
-         (chat-buf (generate-new-buffer " *niwa-turn-failed-save*"))
-         (fsm (gptel-make-fsm :info (list :buffer chat-buf))))
-    (unwind-protect
-        (progn
-          (with-current-buffer chat-buf
-            (setq-local niwa--session session))
-          (cl-letf (((symbol-function 'niwa-session-artifacts-save)
-                     (lambda (&rest _) (error "Disk failed"))))
-            (niwa-test--with-captured-diagnostics nil
-              (niwa--run-turn-steps fsm '(niwa--turn-save niwa--turn-checkpoint))))
-          (should (equal '((:id "ptc" :conversation "/root" :state settled))
-                         (niwa-session-ptc-checkpoints session))))
-      (kill-buffer chat-buf)))
   :doc "refreshes settled fork metadata without changing the composer draft"
   (let ((root (make-temp-file "niwa-turn-fork-" t)))
     (unwind-protect

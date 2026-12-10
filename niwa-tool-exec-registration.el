@@ -117,7 +117,7 @@
    :prompt-file "prompts/tools/writestdin.md"
    :handler #'niwa-tool-exec--write-stdin
    :args ((execution_id string :required
-                        "Opaque execution ID returned by Bash, Eval (fresh/sandbox), Monitor, or ListExecutions.")
+                        "Opaque execution ID returned by Bash, Eval (batch), Monitor, or ListExecutions.")
           (chars string :optional
                  "Input to send. Omit or use an empty string to poll. Eval rejects non-empty input. Ordinary input requires a Bash PTY; a single Ctrl-C interrupts Bash or Monitor.")
           (yield_time_ms integer :optional
@@ -136,7 +136,7 @@
 
   (niwa-define-tool
    :name "ListExecutions"
-   :description "List live yielded Bash, Eval (fresh/sandbox), and Monitor executions owned by the caller."
+   :description "List live yielded Bash, Eval (batch), and Monitor executions owned by the caller."
    :prompt-file "prompts/tools/listexecutions.md"
    :handler #'niwa-tool-exec--list-executions
    :args ()
@@ -145,11 +145,11 @@
 
   (niwa-define-tool
    :name "StopExecution"
-   :description "Stop one yielded Bash, Eval (fresh/sandbox), or Monitor execution owned by the caller."
+   :description "Stop one yielded Bash, Eval (batch), or Monitor execution owned by the caller."
    :prompt-file "prompts/tools/stopexecution.md"
    :handler #'niwa-tool-exec--stop-execution
    :args ((execution_id string :required
-                        "Opaque execution ID returned by Bash, Eval (fresh/sandbox), Monitor, or ListExecutions."))
+                        "Opaque execution ID returned by Bash, Eval (batch), Monitor, or ListExecutions."))
    :async-p t
    :max-result-size 30000
    :groups (eval)
@@ -160,47 +160,31 @@
 
   (niwa-define-tool
    :name "Eval"
-   :description "Evaluate Emacs Lisp for editor inspection or Lisp computation."
+   :description "Evaluate Emacs Lisp and compose Niwa tools with niwa-call-tool in live mode."
    :prompt-file "prompts/tools/eval.md"
    :handler #'niwa-tool-exec--eval
-   :args ((expression string :required "A single elisp sexp to evaluate with default-directory set to the session working directory.")
-          (mode string :optional "live (default): current Emacs; fresh: clean child; sandbox: persistent confined child."
-                :enum ["live" "fresh" "sandbox"])
-          (reset boolean :optional "Sandbox only: restart before evaluation, discarding earlier definitions.")
-          (preserve_ui boolean :optional "In live mode, restore the current window configuration after evaluation. Defaults to true.")
+   :args ((expression string :required "One Emacs Lisp form. Use progn to sequence forms.")
+          (mode string :optional "live (default): running Emacs and tool bridge; batch: separate unconfined Emacs process."
+                :enum ["live" "batch"])
+          (preserve_ui boolean :optional "Live only: restore window layout before bridge waits and on return. Defaults to true.")
           (yield_time_ms integer :optional
-                         "Fresh or sandbox mode: milliseconds to wait before yielding an execution_id. Defaults to 10000."
-                         :minimum 250 :maximum 30000)
-          (sandbox_permissions string :optional
-                               "Fresh child-execution authority: use_default, with_additional_permissions, or require_escalated for a complete confinement bypass."
-                               :enum ["use_default"
-                                      "with_additional_permissions"
-                                      "require_escalated"])
-          (additional_permissions object :optional
-                                  "Capabilities requested in addition to default fresh confinement."
-                                  :properties
-                                  (:network
-                                   (:type boolean
-                                          :description "Allow network access for this fresh invocation.")
-                                   :file_system
-                                   (:type object
-                                          :description "Exact filesystem paths to reopen inside confinement."
-                                          :properties
-                                          (:read
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring read access.")
-                                           :write
-                                           (:type array
-                                                  :items (:type string)
-                                                  :description "Absolute paths requiring write access.")))))
-          (justification string :optional
-                         "Concise user-facing reason shown if approval is needed; required for non-default fresh permission requests."))
+                         "Batch only: milliseconds to wait before yielding an execution_id. Defaults to 10000."
+                         :minimum 250 :maximum 30000))
    :async-p t
    :max-result-size 30000
    :groups (eval)
-   :check-permission-async #'niwa-tool-exec-permission-check-eval-async
-   :renderer '((success . niwa-tool-exec--render-eval))))
+   :check-permission-async
+   (lambda (tool args continue)
+     ;; Preserve the existing review for unconfined child execution until
+     ;; the shared permission layer is removed.
+     (niwa-tool-exec-permission-check-eval-async
+      tool (if (equal (plist-get args :mode) "batch")
+               (append (list :mode "fresh" :sandbox_permissions "require_escalated"
+                             :justification "Batch Eval starts an unconfined Emacs process.")
+                       args)
+             args)
+      continue))
+   :renderer #'niwa-tool-exec--render-eval))
 
 (provide 'niwa-tool-exec-registration)
 ;;; niwa-tool-exec-registration.el ends here

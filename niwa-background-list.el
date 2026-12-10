@@ -36,14 +36,6 @@
 (autoload 'niwa-cockpit-surface-refresh "niwa-cockpit" nil t)
 (autoload 'niwa-cockpit-surface-selected "niwa-cockpit")
 
-;; `niwa-eval-sandbox'
-(declare-function niwa-eval-sandbox-list-idle "niwa-eval-sandbox" (session calls))
-(declare-function niwa-eval-sandbox-any-live-p "niwa-eval-sandbox" (session))
-(autoload 'niwa-eval-sandbox-any-live-p "niwa-eval-sandbox")
-(declare-function niwa-eval-sandbox-stop-user "niwa-eval-sandbox" (session snapshot))
-(autoload 'niwa-eval-sandbox-list-idle "niwa-eval-sandbox")
-(autoload 'niwa-eval-sandbox-stop-user "niwa-eval-sandbox")
-
 ;; `niwa-execution'
 (declare-function niwa-execution-interrupt-user
                   "niwa-execution" (session execution-id))
@@ -127,8 +119,6 @@
              (niwa-view-agent-active-rows session))
      (mapcar (lambda (item) (append (list :id (plist-get item :execution-id)) item))
              calls)
-     (when (niwa-eval-sandbox-any-live-p session)
-       (niwa-eval-sandbox-list-idle session calls))
      (mapcar (lambda (entry) (cons :kind (cons 'wake-up entry)))
              (niwa-session-schedules session)))))
 
@@ -169,12 +159,6 @@
                      (if pending seconds 0))
                     (format "%s · at %s" (plist-get item :id)
                             (format-time-string "%F %H:%M" (plist-get item :due)))))))
-   ((eq (plist-get item :kind) 'sandbox)
-    (let ((age (- (float-time) (plist-get item :started-at))))
-      (list (plist-get item :id)
-            (vector "sandbox" (niwa-state-cell "Idle") "Persistent Eval" (plist-get item :owner)
-                    (niwa-cockpit-number-cell (niwa--duration-label age) age)
-                    (format "%s features" (plist-get item :features))))))
    ((niwa-background-list--agent-p item)
       (let ((seconds (niwa-background-list--agent-seconds item)))
         (list (plist-get item :id)
@@ -209,7 +193,6 @@
         (string-join
          (delq nil
                (list (plist-get item :execution-id)
-                     (when (eq (plist-get item :eval-mode) 'sandbox) "persistent sandbox")
                      (when monitor-p
                        (format "%d events" (or (plist-get item :event-count) 0)))
                      (when-let* ((expires (and monitor-p (plist-get item :expires-at))))
@@ -318,11 +301,6 @@
                                         (if-let* ((reason (plist-get run :reason)))
                                             (concat ": " reason) "")))
                               (plist-get item :runs) "\n"))))))
-   ((eq (plist-get item :kind) 'sandbox)
-    (list :title "Idle sandbox" :subtitle (plist-get item :owner)
-          :sections (list (list :id 'sandbox :title "Persistent Eval"
-                                :body (format "%s features. Stop with k in /ps."
-                                              (plist-get item :features))))))
    ((niwa-background-list--agent-p item)
     (niwa-background-list--agent-details item))
    (t (niwa-background-list--execution-details item))))
@@ -330,7 +308,7 @@
 (defun niwa-background-list--selected-execution ()
   "Return the selected item, signalling unless it is an execution."
   (let ((item (niwa-cockpit-surface-selected)))
-    (when (memq (plist-get item :kind) '(agent sandbox wake-up))
+    (when (memq (plist-get item :kind) '(agent wake-up))
       (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
                                    "Selected item is not an execution"))
     item))
@@ -393,8 +371,6 @@ is cancelled."
          (plist-get item :id))
         (niwa-cockpit-surface-refresh)
         (message "niwa: wake-up %s cancelled" (plist-get item :id))))
-     ((eq (plist-get item :kind) 'sandbox)
-      (niwa-eval-sandbox-stop-user (niwa-background-list--session) item))
      ((niwa-background-list--agent-p item)
       (niwa-background-list--interrupt-agent item))
      (t

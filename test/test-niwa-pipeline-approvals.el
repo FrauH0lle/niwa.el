@@ -7,7 +7,6 @@
 
 (require 'niwa-pipeline)
 (require 'niwa-permission-review)
-(require 'niwa-ptc-driver)
 (require 'helpers
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name)) "helpers"))
@@ -249,61 +248,6 @@
         (should (equal (capitalize (plist-get outcome :tool-use-id))
                        (plist-get (car (plist-get (plist-get outcome :render-data)
                                                  :permission-approvals)) :reason)))))))
-
-(niwa-deftest niwa-ptc-driver-run/approvals (:quiet t)
-  ,test
-  (test)
-  :doc "nested review is child-only, visible pending and retained without bulky details"
-  (with-temp-buffer
-    (org-mode)
-    (insert "Run ApprovalProbe for this task.\n")
-    (let* ((session (niwa-session--create
-                     :permission-mode 'ask :root-buffer (current-buffer)))
-           (niwa-permission-reviewer 'auto)
-           (niwa-permission-rules '(("ApprovalProbe" :action ask)))
-           (expected '((:source reviewer :outcome allow-once :reason "Exact task")))
-           (tool (niwa-tool--create
-                  :name "ApprovalProbe" :category "niwa" :read-only-p t :async-p t
-                  :handler (lambda (callback _)
-                             (run-at-time
-                              0 nil callback
-                              (list :result "guest value" :render-data
-                                    (list :kind 'probe :detail (make-string 5000 ?x)))))))
-           delivered progress)
-      (setq-local niwa--session session)
-      (setf (niwa-tool-gptel-tool tool)
-            (gptel-make-tool :name "ApprovalProbe" :description "Test probe"
-                             :function #'ignore :args nil :category "niwa"))
-      (setq-local gptel-tools (list (niwa-tool-gptel-tool tool)))
-      (niwa-tool-register tool)
-      (cl-letf (((symbol-function 'niwa-permission-review--model)
-                 (lambda (_ callback &optional _stream)
-                   (funcall callback "{\"decision\":\"allow-once\",\"reason\":\"Exact task\"}")
-                   #'ignore))
-                ((symbol-function 'niwa-hooks-run-event)
-                 (lambda (_event _payload callback &rest _) (funcall callback nil)))
-                ((symbol-function 'niwa-view-stream-handle-tool-progress)
-                 (lambda (event) (push event progress))))
-        (niwa-ptc-driver-run
-         (lambda (value) (setq delivered value))
-         "(let ((value (ApprovalProbe))) value)" '("ApprovalProbe"))
-        (niwa-test--await 3 "Nested approval did not settle" delivered))
-      (should (eq 'success (plist-get delivered :status)))
-      (should (equal "guest value" (plist-get delivered :result)))
-      (let* ((data (plist-get delivered :render-data))
-             (child (car (plist-get data :calls))))
-        (should-not (plist-get data :permission-approvals))
-        (should (equal (list :permission-approvals expected)
-                       (plist-get child :render-data))))
-      (should (cl-some
-               (lambda (event)
-                 (let* ((facts (plist-get event :facts))
-                        (child (car (plist-get facts :calls))))
-                   (and (plist-get facts :live-p)
-                        (eq 'running (plist-get child :status))
-                        (equal expected (plist-get (plist-get child :render-data)
-                                                   :permission-approvals)))))
-               progress)))))
 
 (provide 'test-niwa-pipeline-approvals)
 ;;; test-niwa-pipeline-approvals.el ends here

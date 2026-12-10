@@ -16,7 +16,6 @@
 (require 'niwa-view-disclosure)
 (require 'niwa-view-render)
 (require 'niwa-view-stream)
-(require 'niwa-tool-ptc)
 
 (niwa-deftest niwa-view-render-insert-expanded-disclosure
   (:before-each (setq niwa-view--clean-reasoning-cache nil)
@@ -105,8 +104,7 @@
       (should (string-search "4 calls: read 4 files" (buffer-string)))))
   :doc "compound tools nested in reasoning retain children without hiding surrounding thoughts"
   (niwa-view-test--with-buffers
-    (niwa-tool-ptc--register)
-    (niwa-view-test--insert-data
+      (niwa-view-test--insert-data
      data-buf "#+begin_reasoning\nBefore nested tool.\n" 'ignore)
     (niwa-view-test--insert-data
      data-buf

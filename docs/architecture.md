@@ -379,7 +379,7 @@ TRAMP let-binds the timer lists to nil around its critical sections, and a
 process filter or sentinel can run inside one. A plain timer armed there either
 fires inside TRAMP's own wait, nested in the remote command, or is discarded
 with the binding. Continuations armed from that context use
-`niwa-transport-run-at-time`: pipeline yields, the ToolCall trampoline,
+`niwa-transport-run-at-time`: pipeline yields, live Eval tool dispatch,
 WaitAgent timeouts, stream-bridge flushes, and child process settlement and
 retirement. Inside a TRAMP handler frame it holds the timer and arms it when
 the outermost frame returns. The continuation neither disappears nor runs
@@ -644,8 +644,8 @@ tool descriptions own suitability and calling contracts.
 
 The shared tool-orchestration component describes useful delegation and batching
 without search/file thresholds. Dependencies, waits, approvals, and conflicting
-mutations remain sequential. ToolCall suitability lives in its description;
-activating it does not rewrite the earlier system prompt with a promotion.
+mutations remain sequential. Eval's description distinguishes Lisp computation
+from tool calls through `niwa-call-tool`.
 Resource availability remains context-specific. Provider cache reuse still depends on provider policy and request configuration.
 
 `niwa-gptel-stream-bridge.el` isolates private gptel stream advice. It
@@ -857,7 +857,7 @@ Path-scoped discovery is optional and does not promote a skill into the shared
 catalog. Stable skill policy remains available even when that catalog is empty.
 
 The specialist tool listing names each tool the conversation may call through
-ToolCall but does not have natively, as its calling shape and one-line summary
+`niwa-call-tool` in live Eval but does not have natively, with its calling shape and one-line summary
 (see [Tools](tools.md#discovery-and-stable-native-tools)). It is rendered from
 the receiving conversation's own catalog and request restrictions, so an agent
 sees its own specialists, not its root's.

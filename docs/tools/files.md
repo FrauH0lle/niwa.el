@@ -164,7 +164,7 @@ Files above 512 KiB need explicit range controls. Individual lines are truncated
 at 2000 characters and final text output at 50 Ki characters. Use a returned
 continuation offset when available; the end of a bounded result need not be
 the end of the file. Unchanged duplicate reads may be suppressed in a session;
-ToolCall nested reads still return the content needed by the script.
+Reads through `niwa-call-tool` still return the content needed by the Lisp expression.
 
 Every truncated Read line includes an executable continuation with the same
 visible path/address, line number, and `char_offset`. This zero-based offset
@@ -222,7 +222,7 @@ ordinary traversal ignores; an explicit path or positive glob can select
 ignored content. Both exclude version-control metadata. A directory-qualified
 glob is relative to `path`; absolute patterns and `..` traversal are rejected.
 
-Grep uses ripgrep regex syntax, not ToolCall's guest regex syntax. For example,
+Grep uses ripgrep regex syntax, not Emacs regex syntax. For example,
 `^[(]defcustom` matches a literal opening parenthesis. Set `multiline=true` only
 when the pattern needs to match across lines. Context controls apply to content
 mode, not file lists or counts.

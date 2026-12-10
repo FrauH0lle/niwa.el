@@ -1,7 +1,7 @@
 ;;; test-niwa-tool-goal.el --- Goal tools through the pipeline -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Root ownership, creation, inspection, completion and ToolCall discovery.
+;; Root ownership, creation, inspection, completion and discovery.
 
 ;;; Code:
 
@@ -12,7 +12,6 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
 (require 'niwa-context-delivery)
-(require 'niwa-tool-ptc)
 (require 'niwa-pipeline)
 (require 'niwa-session-codec)
 (require 'niwa-workspace-identity)
@@ -67,12 +66,12 @@ and `verify-callback' delivers the verifier outcome."
 (niwa-deftest niwa-tool-goal--handle-create ()
   ,test
   (test)
-  :doc "creates through ToolCall, persists, attributes, and continues after settlement"
+  :doc "creates through the pipeline, persists, attributes, and continues after settlement"
   (niwa-tool-goal-test--with-request
     (let (outcome)
-      (niwa-tool-ptc--handler
-       (lambda (value) (setq outcome value))
-       '(:expression "(CreateGoal :objective \"Fix integration tests\" :token_budget 100)"))
+      (niwa-pipeline-run-tool-outcome
+       (niwa-tool-get "CreateGoal") (lambda (value) (setq outcome value))
+       '(:objective "Fix integration tests" :token_budget 100))
       ;; Nested calls run from timers after the dispatch binding unwinds.
       (let ((deadline (+ (float-time) 5))
             (niwa-tools--current-engine nil))
@@ -152,9 +151,9 @@ and `verify-callback' delivers the verifier outcome."
   :doc "a non-ASCII objective reaches the pipeline result as multibyte text"
   (niwa-tool-goal-test--with-request
     (let (outcome)
-      (niwa-tool-ptc--handler
-       (lambda (value) (setq outcome value))
-       '(:expression "(CreateGoal :objective \"Fix café — tests\" :token_budget 100)"))
+      (niwa-pipeline-run-tool-outcome
+       (niwa-tool-get "CreateGoal") (lambda (value) (setq outcome value))
+       '(:objective "Fix café — tests" :token_budget 100))
       (let ((niwa-tools--current-engine nil))
         (niwa-test--await 5 "CreateGoal did not answer" outcome))
       (let ((text (plist-get outcome :result)))
@@ -417,13 +416,13 @@ and `verify-callback' delivers the verifier outcome."
       (should (eq 'active (niwa-goal-status goal)))
       (should (= 0 (niwa-goal-tokens-used goal)))))
 
-  :doc "completes through ToolCall after the dispatch binding unwinds"
+  :doc "completes through the pipeline after the dispatch binding unwinds"
   (niwa-tool-goal-test--with-request
     (niwa-tool-goal--handle-create '(:objective "Ship"))
     (let (outcome)
-      (niwa-tool-ptc--handler
-       (lambda (value) (setq outcome value))
-       '(:expression "(UpdateGoal :status \"complete\")"))
+      (niwa-pipeline-run-tool-outcome
+       (niwa-tool-get "UpdateGoal") (lambda (value) (setq outcome value))
+       '(:status "complete"))
       (let ((deadline (+ (float-time) 5))
             (niwa-tools--current-engine nil))
         (while (and (not verify-callback) (< (float-time) deadline))
@@ -480,9 +479,9 @@ and `verify-callback' delivers the verifier outcome."
   (test)
   :doc "filters native and catalog Goal tools for root, Plan, and agent contexts"
   (niwa-tool-goal-test--with-request
-    (should (equal '("CreateGoal" "GetGoal") (niwa-tool-ptc-roster session :engine fsm)))
+    (should (equal '("CreateGoal" "GetGoal") (niwa-tools--eval-roster session :engine fsm)))
     (setf (niwa-session-plan-mode session) t)
-    (should (equal '("GetGoal") (niwa-tool-ptc-roster session :engine fsm)))
+    (should (equal '("GetGoal") (niwa-tools--eval-roster session :engine fsm)))
     (should-error (niwa-tool-goal--handle-create '(:objective "Forbidden")))
     (setf (niwa-session-plan-mode session) nil)
     (dolist (kind '(ephemeral cancelled))
@@ -501,7 +500,7 @@ and `verify-callback' delivers the verifier outcome."
 
   :doc "an unrelated root dispatch does not lend visibility or tools to other owners"
   (niwa-tool-goal-test--with-request
-    (should (member "GetGoal" (niwa-tool-ptc-roster session :engine fsm)))
+    (should (member "GetGoal" (niwa-tools--eval-roster session :engine fsm)))
     (niwa-tool-fs--register)
     (niwa-tool-patch-register)
     (with-temp-buffer
@@ -517,11 +516,11 @@ and `verify-callback' delivers the verifier outcome."
             (setq-local niwa--session parent niwa--agent-invocation child
                         gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch"))))
             (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
-              (should (equal '("ApplyPatch" "Grep") (niwa-tool-ptc-roster child)))
-              (should (equal '("Read" "Glob") (niwa-tool-ptc-roster parent)))
+              (should (equal '("ApplyPatch" "Grep") (niwa-tools--eval-roster child)))
+              (should (equal '("Read" "Glob") (niwa-tools--eval-roster parent)))
               (should (equal '("Read" "GetGoal" "Glob")
-                             (niwa-tool-ptc-roster parent :include-hidden t)))
-              (should (equal '("GetGoal") (niwa-tool-ptc-roster
+                             (niwa-tools--eval-roster parent :include-hidden t)))
+              (should (equal '("GetGoal") (niwa-tools--eval-roster
                                            parent :include-hidden t :restriction '("GetGoal"))))))))))
 
   :doc "refuses every unfinished Goal and either accepted Plan reservation"

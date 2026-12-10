@@ -642,7 +642,7 @@ explicitly selected skills applied together, with the same admission recheck."
            always
            (pcase key
              (:invoked-skills t)
-             (:ptc-primitives (eq value :unrestricted))
+             (:bridge-tools (eq value :unrestricted))
              ((or :permission-rules :hook-rules :model :effort)
               (null value))
              (_ nil))))

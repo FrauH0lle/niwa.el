@@ -205,13 +205,12 @@
   (with-temp-buffer
     (let ((session (niwa-session--create
                     :plan-mode t
-                    :tool-catalog '((("niwa" "Eval") . "eval")
-                                    (("niwa" "SharedEdit") . "edit")
+                    :tool-catalog '((("niwa" "SharedEdit") . "edit")
                                     (("niwa" "Imenu") . "outline")))))
       (setq-local niwa--session session
                   niwa--current-request
                   (niwa-request--create :plan-read-only t
-                                           :ptc-primitives '("Eval" "SharedEdit")))
+                                           :bridge-tools '("SharedEdit")))
       (let ((frozen (niwa-agent-freeze (niwa-agent-default))))
         (dolist (plan '(t nil))
           (setf (niwa-session-plan-mode session) plan)
@@ -220,11 +219,11 @@
           (setq-local niwa--agent-invocation (niwa-agent-invocation-create frozen))
           (setf (niwa-agent-invocation-parent-session niwa--agent-invocation) session
                 (niwa-agent-invocation-plan-read-only niwa--agent-invocation) plan)
-          (should (equal '("Eval" "SharedEdit")
+          (should (equal '("SharedEdit")
                          (mapcar (lambda (entry) (cadr (car entry)))
                                  (niwa-agent-invocation-tool-catalog niwa--agent-invocation))))
-          (should (equal (unless plan '("Eval" "SharedEdit"))
-                         (niwa-tool-ptc-roster niwa--agent-invocation))))))))
+          (should (equal (unless plan '("SharedEdit"))
+                         (niwa-tools--eval-roster niwa--agent-invocation))))))))
 
 (niwa-deftest niwa-agent--specs-contain-tool-p/test
   (:before-each (test-niwa-agents--restore-builtins))
@@ -242,19 +241,19 @@
   (test)
   :doc "advertises extra discoverable capabilities to retained agents"
   (let* ((niwa-agent-extra-tool-specs
-          '((explorer (:discoverable (:tool "Eval")))))
+          '((explorer (:discoverable (:tool "Schedule")))))
          (invocation
           (niwa-agent-invocation-create
            (niwa-agent-get "explorer"))))
     (should
-     (cl-find "Eval" (niwa-agent-invocation-tool-catalog invocation)
+     (cl-find "Schedule" (niwa-agent-invocation-tool-catalog invocation)
               :key (lambda (entry) (cadr (car entry))) :test #'equal))))
 
 (niwa-deftest niwa-agent-to-gptel-spec
   (:before-each (test-niwa-agents--restore-builtins))
   ,test
   (test)
-  :doc "installs discovery and ToolCall once for every built-in role"
+  :doc "installs discovery in each built-in role and keeps Eval an explicit capability"
   (dolist (name '("worker" "explorer" "verifier" "reviewer"))
     (let ((spec (niwa-agent-to-gptel-spec (niwa-agent-get name)))
           tools)
@@ -262,9 +261,10 @@
        (cdr spec)
        (lambda (symbol value)
          (when (eq symbol 'gptel-tools) (setq tools value))))
-      (dolist (name '("ToolCall" "ToolSearch"))
-        (should (= 1 (cl-count name tools :key #'gptel-tool-name
-                               :test #'equal)))))))
+      (should (= 1 (cl-count "ToolSearch" tools :key #'gptel-tool-name
+                             :test #'equal)))
+      (should (= (if (member name '("worker" "verifier")) 1 0)
+                 (cl-count "Eval" tools :key #'gptel-tool-name :test #'equal))))))
 
 (niwa-deftest niwa-agent--declared-specs/test
   (:before-each (test-niwa-agents--restore-builtins))
@@ -699,7 +699,7 @@
           ;; The specialist listing line carries the same tier models.
           (should (string-search
                    "Model tiers: fast=small-model, strong=big-model"
-                   (niwa-tool-ptc--tool-declaration "Agent")))))))
+                   (niwa-tools--tool-declaration "Agent")))))))
 
   :doc "a buffer keeps the tier mapping it was configured with"
   (progn

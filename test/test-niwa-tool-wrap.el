@@ -430,7 +430,7 @@ FUNCTION, ARGS, ASYNC, DESCRIPTION, and INCLUDE configure the tool."
   :doc "adds the common communication tools when no extras are registered"
   (let ((agent (niwa-agent--create :name "other-agent" :tools '(read)))
         (niwa-agent-extra-tool-specs nil))
-    (should (equal '(read (:tool "ToolSearch") (:tool "ToolCall")
+    (should (equal '(read (:tool "ToolSearch")
                           (:discoverable notes)
                           (:tool "SendMessage")
                           (:discoverable (:tool "ListAgents")))

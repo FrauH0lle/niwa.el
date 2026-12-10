@@ -131,7 +131,7 @@
 
 A plist of the form
   (:permission-rules RULES :model MODEL :effort EFFORT
-   :hook-rules HOOKS :ptc-primitives NAMES :invoked-skills SKILLS)
+   :hook-rules HOOKS :bridge-tools NAMES :invoked-skills SKILLS)
 
 populated by user-dispatched skill invocation before `gptel-send'
 fires.  The prompt transform consumes MODEL and EFFORT before request
@@ -171,7 +171,7 @@ The stash plist keys map onto request/session state:
 - :permission-rules -> `niwa-request-skill-permission-rules'
 - :model/:effort    -> resolved before engine dispatch and request realization
 - :hook-rules       -> `niwa-request-hook-rules'
-- :ptc-primitives   -> `niwa-request-ptc-primitives'
+- :bridge-tools   -> `niwa-request-bridge-tools'
 - :invoked-skills   -> user-origin records identify skill bodies already
                        attached to this request, and all records are appended
                        to `niwa-session-invoked-skills'"
@@ -180,9 +180,9 @@ The stash plist keys map onto request/session state:
       (setf (niwa-request-skill-permission-rules request) rules))
     (when-let* ((hooks (plist-get ctx :hook-rules)))
       (setf (niwa-request-hook-rules request) hooks))
-    (when (plist-member ctx :ptc-primitives)
-      (setf (niwa-request-ptc-primitives request)
-            (plist-get ctx :ptc-primitives)))
+    (when (plist-member ctx :bridge-tools)
+      (setf (niwa-request-bridge-tools request)
+            (plist-get ctx :bridge-tools)))
     (when-let* ((skills (plist-get ctx :invoked-skills))
                 (session niwa--session))
       (setf (niwa-request-attached-skill-records request)
@@ -360,7 +360,7 @@ modify prepared bodies or invocation records."
 
 (cl-defun niwa-skills-activate-context
     (origin &key permission-rules model effort hook-rules
-            (ptc-primitives :unrestricted) invoked-skill)
+            (bridge-tools :unrestricted) invoked-skill)
   "Apply skill-scoped overrides to the active context.
 
 ORIGIN selects the install path:
@@ -376,8 +376,8 @@ ORIGIN selects the install path:
 
 PERMISSION-RULES is a list of parsed niwa rules to append.
 MODEL is a selector plist or nil.  EFFORT is an opaque gptel value or nil.
-HOOK-RULES is a list of normalized hook rules.  PTC-PRIMITIVES narrows the
-request's nested ToolCall roster; `:unrestricted' is the identity.
+HOOK-RULES is a list of normalized hook rules.  BRIDGE-TOOLS narrows the
+request's Eval bridge roster; `:unrestricted' is the identity.
 INVOKED-SKILL
 is a `niwa-skill-invocation-record' to record on the session for
 compaction/replay."
@@ -398,15 +398,15 @@ compaction/replay."
               (plist-put existing :hook-rules
                          (append (plist-get existing :hook-rules)
                                  hook-rules))))
-      (unless (eq ptc-primitives :unrestricted)
+      (unless (eq bridge-tools :unrestricted)
         (setq existing
               (plist-put
-               existing :ptc-primitives
-               (niwa-skills-intersect-ptc-primitives
-                (if (plist-member existing :ptc-primitives)
-                    (plist-get existing :ptc-primitives)
+               existing :bridge-tools
+               (niwa-skills-intersect-bridge-tools
+                (if (plist-member existing :bridge-tools)
+                    (plist-get existing :bridge-tools)
                   :unrestricted)
-                ptc-primitives))))
+                bridge-tools))))
       (when invoked-skill
         (setq existing
               (plist-put existing :invoked-skills
@@ -435,11 +435,11 @@ compaction/replay."
         (when hook-rules
           (setf (niwa-request-hook-rules req)
                 (append (niwa-request-hook-rules req) hook-rules)))))
-      (when (and req (not (eq ptc-primitives :unrestricted)))
-        (setf (niwa-request-ptc-primitives req)
-              (niwa-skills-intersect-ptc-primitives
-               (niwa-request-ptc-primitives req)
-               ptc-primitives)))
+      (when (and req (not (eq bridge-tools :unrestricted)))
+        (setf (niwa-request-bridge-tools req)
+              (niwa-skills-intersect-bridge-tools
+               (niwa-request-bridge-tools req)
+               bridge-tools)))
       ;; Record on the session.
       (when invoked-skill
         (when req
@@ -466,10 +466,10 @@ lifecycle events from the canonical preparation pipeline."
           :model (plist-get context :model)
           :effort (plist-get context :effort)
           :hook-rules (plist-get context :hook-rules)
-          :ptc-primitives
+          :bridge-tools
           (if (eq origin 'model)
               :unrestricted
-            (plist-get context :ptc-primitives)))
+            (plist-get context :bridge-tools)))
          (dolist (record (plist-get context :invoked-skills))
            (niwa-skills-activate-context
             origin :invoked-skill record))))
@@ -818,7 +818,7 @@ sanitized `UserPromptExpansion' hook decision."
                     :model (plist-get metadata :model)
                     :effort (plist-get metadata :effort)
                     :hook-rules (plist-get metadata :hooks)
-                    :ptc-primitives (niwa-skill-ptc-primitives skill)
+                    :bridge-tools (niwa-skill-bridge-tools skill)
                     :invoked-skills (list record))
             (list :invoked-skills (list record))))
          (kind (cond

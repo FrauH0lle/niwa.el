@@ -403,8 +403,7 @@ use the persistence contracts described in their sections.
 
 Persistence is split by ownership. `niwa-session-codec.el` owns the closed
 sidecar schema and validation; `niwa-session-checkpoint.el` owns the committed
-root projection, per-conversation mailbox consumption, and deferred ToolCall
-retirement. `niwa-session-artifacts.el` owns paths,
+root projection and per-conversation mailbox consumption. `niwa-session-artifacts.el` owns paths,
 artifacts, snapshots, and segment writes; `niwa-session-rewind.el` owns
 restore plans and the Rewind transaction; and `niwa-session-fork.el` owns
 Fork/Worktree projection and publication. `niwa-session-naming.el` owns
@@ -521,8 +520,8 @@ receipts let restore suppress an already represented record without confusing
 two different messages with identical text.
 
 A writer freezes transcript bytes together with an opaque checkpoint candidate:
-the matching root projection, that conversation's captured consumption IDs,
-and its deferred ToolCall retirement IDs. Only that candidate's IDs may be
+the matching root projection and that conversation's captured consumption IDs.
+Only that candidate's IDs may be
 excluded from its sidecar. Mail delivered after the freeze remains pending for
 a later checkpoint. Candidates travel with staged sidecar artifacts through
 queueing, failure, and retry; serialization or a queued save's return does not
@@ -534,8 +533,8 @@ Before a queued sidecar commits, its frozen data is projected against the
 current committed root, without rereading advanced live fields. This prevents
 an older metadata-only or agent save from rolling back a predecessor's root
 checkpoint. During outstanding publication work, bounded retirement proofs also
-prevent stale queued sidecars from restoring consumed mail or retired ToolCalls
-after a rotation has archived their receipts or tool rows. Proofs survive failed
+prevent stale queued sidecars from restoring consumed mail
+after a rotation has archived its receipts. Proofs survive failed
 publication and retry, and are released when no active, queued, staged, or
 recoverable publication remains; they are not session-lifetime identity history.
 
@@ -550,14 +549,6 @@ checkpoint is prepared. Mail delivery and native continuation paths cannot
 consume or inject that provisional result. A pre-commit failure keeps the prior
 agent activity and transcript authoritative, without leaking the tentative
 result into a later root checkpoint.
-
-ToolCall audit checkpoints identify their owning root or retained-agent
-conversation. A settled checkpoint may be removed from live state only when
-its canonical tool row already exists in that conversation's transcript; the
-owner retains the full row until the matching transcript checkpoint commits.
-Cold recovery inserts missing rows only into their owning conversation and
-never resumes an interpreter continuation. ToolCall start and settlement
-updates remain durable sidecar writes, rather than transcript-retirement events.
 
 Closing a root data buffer saves it before releasing session ownership. On Emacs
 exit, retained-agent transcripts (including pending debounced saves) flush before
@@ -663,9 +654,8 @@ configurations, activity, mailboxes, and conversation locations. It records
 only the selected `:preset-name`; resume rebuilds niwa variables from that
 currently registered trusted preset, so sidecar data cannot name or populate
 buffer locals. It also records the session's baseline `:model-provider` and
-explicit `:reasoning-effort`, independently of implementation overrides, and
-the durable ToolCall audit checkpoint. The checkpoint contains the ToolCall call and bounded child audit,
-never an interpreter continuation. A Session Fork also copies the source
+explicit `:reasoning-effort`, independently of implementation overrides.
+A Session Fork also copies the source
 session's permission mode, sandbox mode, session permission rules, and resource
 grants at the fork point. Parent and child then diverge independently.
 Other gptel buffer-local settings are request-time state only; niwa does not
@@ -2122,7 +2112,7 @@ the gate and hands the save to its synchronous writer; it does not clear the
 save-failed cue as though a transcript had been published.
 The marker's checkpoint candidate is validated before publication and installed
 only after authoritative head adoption, including reconciliation. This retires
-only the consumption and ToolCall receipts covered by those frozen transcript
+only the consumption receipts covered by those frozen transcript
 bytes. Ancillary fixed files share the asynchronous reservation program; the
 transcript, instruction and file-history payloads remain immutable-only.
 
@@ -2674,11 +2664,8 @@ acquiring the session lock, resume queues a model-visible reconciliation
 reminder: prior commands may still run or have partial effects, so the next
 turn must inspect current state and prefer the newest user request. Aborting a
 live root request queues the same reminder before the explicit save boundary.
-ToolCall is the narrow exception to the non-recoverable tool rule: its guest
-machine remains transient, but the sidecar stores the envelope and bounded
-child audit. Resume converts a surviving checkpoint to an interrupted
-ToolCall row, never resumes the script, and commits the repaired segment
-together with clearing the checkpoint. Resume also atomically reconciles
+Saved ToolCall rows remain readable, but Eval expressions are not checkpointed
+or replayed. Resume atomically reconciles
 running execution rows across the restored segment and its archived predecessors
 before rendering the view. The scan proceeds newest to oldest: a later
 `execution-archive` or `execution-completion` record marks an older copy as
@@ -2688,8 +2675,7 @@ with no successor becomes `lost`. For each lost Monitor, resume publishes a
 non-waking root mailbox notice with the same repair, for the next model turn.
 Reconciliation can change transcript length;
 both fork staging and restored-buffer hydration reserialize `GPTEL_BOUNDS`
-before saving or publishing repaired text, even when no ToolCall checkpoint
-inserted anything. This keeps later tool and hidden-audit spans aligned after
+before saving or publishing repaired text. This keeps later tool and hidden-audit spans aligned after
 reload, including staging buffers without gptel save hooks. These repair saves
 rewrite only `GPTEL_BOUNDS`, not gptel's full save state: hydration precedes the
 chat setup that keeps gptel's request configuration out of the drawer.

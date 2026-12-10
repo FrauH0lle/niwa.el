@@ -17,7 +17,6 @@
 (require 'niwa-skills-invoke)
 (require 'niwa-session-artifacts)
 (require 'niwa-tool-exec)
-(require 'niwa-tool-ptc)
 (require 'niwa-transcript-restore)
 (require 'niwa-view-tool-render)
 
@@ -58,7 +57,7 @@
                           :renderer #'niwa-skills--render-skill-tool))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                          :renderer #'niwa-tool-ptc--render))
+                          :renderer #'ignore))
     (let* ((record (niwa-collaboration--tool-record
                     '(:name "Skill" :args (:name "dashboard") :result "Model guidance"
                       :render-data (:kind skill-invocation :prompt "# Dashboard"
@@ -108,7 +107,7 @@
         (niwa-collaboration--max-tool-result-bytes 1400))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                          :renderer #'niwa-tool-ptc--render))
+                          :renderer #'ignore))
     (let* ((calls (cl-loop for index below 10 collect
                           (list :id (format "env/%d" index) :tool "Probe"
                                 :status 'running :result "")))
@@ -124,7 +123,7 @@
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                          :renderer #'niwa-tool-ptc--render))
+                          :renderer #'ignore))
     (let* ((data '(:kind ptc :direct-tool "Read" :outcome script-error :status error
                    :calls ((:id "env/1" :tool "Read" :status success :result "child OK"))))
            (display (niwa-collaboration-tool-presentation
@@ -264,7 +263,7 @@
                           :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                          :renderer #'niwa-tool-ptc--render))
+                          :renderer #'ignore))
     (let* ((direct (niwa-collaboration--tool-record
                     (list :name "Bash" :args '(:command "echo hello")
                           :result "initial output"
@@ -354,7 +353,7 @@
   (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
              (niwa-tool--create :name "ToolCall" :category "niwa"
-                                  :renderer #'niwa-tool-ptc--render)))
+                                  :renderer #'ignore)))
          (_bash (niwa-tool-register
                  (niwa-tool--create :name "Bash" :category "niwa"
                                       :renderer #'niwa-tool-exec--render-bash)))
@@ -387,7 +386,7 @@
   (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
              (niwa-tool--create :name "ToolCall" :category "niwa"
-                                  :renderer #'niwa-tool-ptc--render)))
+                                  :renderer #'ignore)))
          (parsed '(:name "ToolCall" :result "unaltered provider result"
                    :render-data
                    (:kind ptc :outcome completed
@@ -492,7 +491,7 @@
                                       :renderer #'niwa-tool-exec--render-bash)))
          (_tool-call (niwa-tool-register
                       (niwa-tool--create :name "ToolCall" :category "niwa"
-                                           :renderer #'niwa-tool-ptc--render)))
+                                           :renderer #'ignore)))
          (direct '(:name "Bash" :result "old output"
                    :args (:command "produce-output")
                    :render-data (:execution-id "exec-1" :state running
@@ -581,7 +580,7 @@
     (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
            (_ (niwa-tool-register
                (niwa-tool--create :name "ToolCall" :category "niwa"
-                                    :renderer #'niwa-tool-ptc--render)))
+                                    :renderer #'ignore)))
            (_bash (niwa-tool-register
                    (niwa-tool--create :name "Bash" :category "niwa"
                                         :renderer #'niwa-tool-exec--render-bash)))
@@ -621,7 +620,7 @@
     (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
            (_ (niwa-tool-register
                (niwa-tool--create :name "ToolCall" :category "niwa"
-                                    :renderer #'niwa-tool-ptc--render)))
+                                    :renderer #'ignore)))
            (_bash (niwa-tool-register
                    (niwa-tool--create :name "Bash" :category "niwa"
                                         :renderer #'niwa-tool-exec--render-bash)))
@@ -669,7 +668,7 @@
            (original (copy-tree parsed)))
       (niwa-tool-register
        (niwa-tool--create :name "ToolCall" :category "niwa"
-                             :renderer #'niwa-tool-ptc--render))
+                             :renderer #'ignore))
       (niwa-tool-register
        (niwa-tool--create :name "Bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
@@ -707,7 +706,7 @@
         (progn
           (niwa-tool-register
            (niwa-tool--create :name "ToolCall" :category "niwa"
-                                :renderer #'niwa-tool-ptc--render))
+                                :renderer #'ignore))
           (niwa-tool-register
            (niwa-tool--create :name "Bash" :category "niwa"
                                 :renderer #'niwa-tool-exec--render-bash))
@@ -886,7 +885,7 @@
       (puthash :gap t completions)
       (niwa-tool-register
        (niwa-tool--create :name "ToolCall" :category "niwa"
-                             :renderer #'niwa-tool-ptc--render))
+                             :renderer #'ignore))
       (niwa-tool-register
        (niwa-tool--create :name "Bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))

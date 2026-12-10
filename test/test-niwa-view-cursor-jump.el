@@ -127,7 +127,7 @@
   :doc "pipeline accepted permission redraw keeps the Ask focus"
   (niwa-view-stream-handle-pipeline-event
    (list :type 'permission-approved :data-buffer data-buf
-         :tool-use-id "ask-tool" :name "ToolCall" :args nil
+         :tool-use-id "ask-tool" :name "Eval" :args nil
          :permission-approvals '("test")))
   :doc "full rerender keeps the Ask focus"
   (niwa-view--full-rerender)
@@ -136,9 +136,10 @@
                             (buffer-name view-buf)))
         result)
     (with-current-buffer data-buf
-      (niwa-tool-exec--eval-live
+      (niwa-tool-exec--eval
        (lambda (response) (setq result (plist-get response :result)))
-       expression "injection" t))
+       (list :expression expression)))
+    (niwa-test--await 5 "Eval did not finish" result)
     (should (stringp result))
     (should-not (string-prefix-p "Error:" result)))
   :doc "stale agent handle fallback keeps the Ask focus"

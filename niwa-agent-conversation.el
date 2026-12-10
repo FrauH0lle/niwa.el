@@ -16,7 +16,6 @@
   (require 'subr-x))
 
 (require 'niwa-agents)
-(require 'niwa-ptc-checkpoint)
 (require 'niwa-session-checkpoint)
 
 ;; `gptel'
@@ -366,22 +365,17 @@ Return the hydrated conversation buffer."
                invocation parent-data-buffer buffer))
             (setf (niwa-agent-invocation-buffer invocation) buffer)
             (with-current-buffer buffer
-              (let ((inhibit-read-only t)
-                    recovered)
+              (let ((inhibit-read-only t))
                 (niwa-transcript-restore-gptel-state)
                 (niwa-agent-conversation-configure invocation)
                 (niwa-session-artifacts-strip-gptel-config-properties)
-                (unless inspection
-                  (setq recovered
-                        (niwa-ptc-checkpoint-reconcile
-                         session (niwa-agent-invocation-path invocation))))
                 (niwa-session-artifacts-stabilize-gptel-bounds)
                 ;; Entering the conversation's major mode clears the resolver's
                 ;; buffer locals.  Restore its inspection/no-save contract.
                 (setq-local niwa-session--inspection-buffer-p inspection
                             buffer-offer-save (not inspection))
                 (setq buffer-read-only inspection)
-                (set-buffer-modified-p (and recovered (> (car recovered) 0)))))
+                (set-buffer-modified-p nil)))
             buffer)
         (error
          (when (buffer-live-p buffer)
@@ -810,8 +804,6 @@ save, mark its transcript aborted, and end the request it still owns."
 (defun niwa-agent-conversation--freeze-preamble (invocation session)
   "Settle INVOCATION's tentative state and return its first checkpoint.
 Call with the transcript buffer current and SESSION's mutation gate held."
-  (niwa-ptc-checkpoint-clear-settled
-   session (niwa-agent-invocation-path invocation))
   (prog1 (niwa-session-checkpoint-capture
           session (niwa-agent-invocation-path invocation))
     (niwa-session-persistence-update-transcript-entry

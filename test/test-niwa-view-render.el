@@ -34,7 +34,6 @@
 (require 'niwa-pipeline)
 (require 'niwa-tool-media)
 (require 'niwa-tool-patch)
-(require 'niwa-tool-ptc)
 (require 'niwa-tool-render-data)
 (require 'niwa-tool-registry)
 (require 'niwa-tool-repair-diagnostics)
@@ -3608,8 +3607,7 @@
       (with-current-buffer data-buf
         (setq data-turn-start (copy-marker (point-max) nil)))
       (niwa-view-test--insert-data data-buf "Assistant text.\n" 'response)
-      (niwa-tool-ptc--register)
-      (niwa-view-test--insert-data
+          (niwa-view-test--insert-data
        data-buf
        (concat "(:name \"ToolCall\" :args (:expression \"(Read :file_path \\\"x\\\")\"))\n\nread result"
                (niwa-tool-render-data-format
@@ -4038,7 +4036,7 @@
   (progn
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (dolist (name '("Eval" "Read" "Grep" "Glob" "Bash" "WebFetch"
                     "WebSearch" "DisplayProbe"))
       (dolist (status '(success error))
@@ -4073,7 +4071,7 @@
   (progn
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (dolist (change
              '((:direct-tool . nil) (:live-p . t) (:kind . other)
                (:outcome . script-error) (:outcome . denied)
@@ -4215,7 +4213,7 @@
   (niwa-view-test--with-buffers
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (niwa-tool-register
      (niwa-tool--create :name "Eval" :category "niwa"
                            :renderer #'niwa-tool-exec--render-eval))
@@ -4715,7 +4713,7 @@
                   (list :header (concat name ": " (plist-get args :value))
                         :body result :status (plist-get data :status)))))
     (let* ((tool (niwa-tool--create :name "ToolCall"
-                                     :renderer #'niwa-tool-ptc--render))
+                                     :renderer #'ignore))
            (audit '(:kind ptc :outcome completed :direct-tool "DisplayProbe"
                     :calls ((:id "envelope/1" :tool "DisplayProbe"
                              :args (:value "input") :status success :result "answer"))))
@@ -7406,7 +7404,7 @@
   (niwa-view-test--with-buffers
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'niwa-tool-ptc--render))
+                           :renderer #'ignore))
     (let* ((approved '(:permission-approvals
                       ((:source reviewer :outcome allow-once :reason "Child only"))))
            (child (list :id "outer/1" :tool "ApprovalProbe" :status 'running
@@ -7445,7 +7443,7 @@
           (should (equal "Original execution" (plist-get row :permission-approval-reason))))
         (niwa-tool-register
          (niwa-tool--create :name "ToolCall" :category "niwa"
-                               :renderer #'niwa-tool-ptc--render))
+                               :renderer #'ignore))
         (let* ((child '(:id "original" :tool "Bash" :status success
                        :args (:command "work") :result "yielded"))
                (direct (list :name "ToolCall" :args '(:expression "(Bash :command \"work\")")
