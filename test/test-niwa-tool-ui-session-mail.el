@@ -13,7 +13,9 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code)
+(require 'niwa-execution-target)
 (require 'niwa-plan-mode)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-durability)
 (require 'niwa-tool-ui)
 (require 'niwa-workspace-identity)
@@ -256,8 +258,18 @@
            (a (niwa-workspace-get-or-create 'file (file-name-concat dir "a") dir "a"))
            (b (niwa-workspace-get-or-create 'file (file-name-concat dir "b") dir "b"))
            (sender (niwa-session-mail-test--root a "Sender"))
+           (sender-address (concat "session:" (niwa-session-mail-test--id sender)))
+           (peer (niwa-session-mail-test--root a "Peer"))
+           (peer-id (niwa-session-mail-test--id peer))
+           (peer-address (concat "session:" peer-id))
            (other (niwa-session-mail-test--root b "Other"))
            (target (concat "session:" (niwa-session-mail-test--id other))))
+      (should (member (list :address sender-address :title "Sender" :state "idle")
+                      (niwa-session-mail-test--rows sender)))
+      (niwa-session-mail-test--close peer)
+      (should (equal (format "Queued for %s." peer-address)
+                     (niwa-session-mail-test--send sender peer-address "Same file workspace")))
+      (should (= 1 (length (niwa-session-persistence-published-unread-mail-ids a peer-id))))
       (should-error (niwa-session-mail-test--send sender target "Foreign") :type 'user-error)
       (niwa-session-mail-test--close other)
       (should-not (cl-find target (niwa-session-mail-test--rows sender)
@@ -298,6 +310,74 @@
           (should-error (niwa-session-mail-test--send (current-buffer) address "Foreign target")
                         :type 'user-error)))
       (should-not (niwa-session-control-transfer-root-buffer-for-id id)))))
+
+(defun niwa-session-mail-test--remote-origin (send)
+  "Check that a local root cannot list or SEND to a remote root in its store."
+  (niwa-coordination-test--with-workspace
+    (niwa-test--with-local-shell-tramp '("other-mail-host")
+      (let* ((niwa-sessions-directory (file-name-concat root "shared-store"))
+             (niwa-session-durability-accept-target-storage t)
+             (native (file-name-as-directory (niwa-workspace-root workspace)))
+             (remote-root (concat "/niwamock:other-mail-host:" native))
+             (remote (niwa-workspace-get-or-create 'project remote-root remote-root "Other host"))
+             (sender (niwa-session-mail-test--root workspace "Local sender"))
+             (fingerprint (secure-hash 'sha256 "other-mail-host"))
+             (other (cl-letf (((symbol-function 'niwa-execution-target--probe-incarnation)
+                               (lambda (&rest _) fingerprint)))
+                      (niwa-session-mail-test--root remote "Remote origin")))
+             (session (buffer-local-value 'niwa--session other))
+             (id (niwa-session-session-id session))
+             (address (concat "session:" id))
+             (dir (niwa-session-save-path session)))
+        (niwa-session-mail-test--close other)
+        (let ((saved (niwa-session-persistence-load-sidecar
+                      (plist-get (niwa-session-publication-read dir) :sidecar)))
+              (target (niwa-session-execution-target (buffer-local-value 'niwa--session sender))))
+          (should (equal fingerprint (plist-get saved :target-incarnation)))
+          (should-not (equal fingerprint (niwa-execution-target-incarnation target)))
+          (should (niwa-session-persistence-workspace-matches-p workspace (plist-get saved :workspace))))
+        (if send
+            (progn
+              (should (string-search (format "resume %s to make it reachable again" id)
+                                     (error-message-string
+                                      (should-error
+                                       (niwa-session-mail-test--send sender address "Foreign host")
+                                       :type 'user-error))))
+              (should-not (niwa-session-control-transfer-root-buffer-for-id id))
+              (should-not (niwa-session-persistence-published-unread-mail-ids workspace id)))
+          (let ((rows (niwa-session-mail-test--rows sender)))
+            (should (member (list :address (concat "session:" (niwa-session-mail-test--id sender))
+                                  :title "Local sender" :state "idle") rows))
+            (should-not (cl-find address rows :key (lambda (row) (plist-get row :address))
+                                 :test #'equal))))))))
+
+(niwa-deftest niwa-tool-ui--session-mail/remote-origin (:quiet t)
+  (niwa-session-mail-test--remote-origin ,send)
+  (send)
+  :doc "a local root cannot list a remote-origin session in its own local store" nil
+  :doc "a local root cannot send to a remote-origin session in its own local store" t)
+
+(niwa-deftest niwa-tool-ui--workspace-roster/foreign-store
+  (:quiet t)
+  ,test
+  (test)
+  :doc "discovery never resolves a configured store on another host"
+  (niwa-coordination-test--with-workspace
+    (let* ((sender (niwa-session-mail-test--root workspace "Local sender"))
+           (address (concat "session:" (niwa-session-mail-test--id sender)))
+           (niwa-sessions-directory "/ssh:other-mail-host:~/sessions"))
+      (cl-letf (((symbol-function 'niwa-session-artifacts-sessions-dir)
+                 (lambda (&rest _) (ert-fail "Resolved an out-of-domain store"))))
+        (should (member (list :address address :title "Local sender" :state "idle")
+                        (niwa-session-mail-test--rows sender))))))
+  :doc "addressed mail never resolves a configured store on another host"
+  (niwa-coordination-test--with-workspace
+    (let* ((sender (niwa-session-mail-test--root workspace "Local sender"))
+           (niwa-sessions-directory "/ssh:other-mail-host:~/sessions"))
+      (cl-letf (((symbol-function 'niwa-session-artifacts-sessions-dir)
+                 (lambda (&rest _) (ert-fail "Resolved an out-of-domain store"))))
+        (should-error (niwa-session-mail-test--send sender "session:absent" "Foreign store")
+                      :type 'user-error)))))
 
 (niwa-deftest niwa-tool-ui--workspace-roster/unreadable
   (:doc "the incomplete roster counts unreadable sessions without naming them"

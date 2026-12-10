@@ -216,9 +216,9 @@ delivery. A busy root reads the mail at its next model boundary; an idle
 root can wake in the background. A closed root can be resumed for delivery
 without switching windows; a root whose lease is held elsewhere cannot be
 woken on this host. Background sends do not prompt to acquire storage
-consent or take over a lease. An unreachable saved remote root must be
-resumed on its target before it can receive mail. After a crash, a message
-can be delivered again if its receipt was not yet checkpointed.
+consent or take over a lease. A saved root with a different target incarnation
+is not reachable by mail; resume it manually on its intended target. After a
+crash, a message can be delivered again if its receipt was not yet checkpointed.
 No transcript access or tool authority crosses the session boundary.
 Plan sessions can send and receive mail without changing
 either session's permissions. Session targets do not accept `working_directory`.

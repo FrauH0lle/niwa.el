@@ -51,13 +51,13 @@
 
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-mail-incarnation-p "niwa-session-persistence" (target saved))
-(declare-function niwa-session-persistence-mail-target-p "niwa-session-persistence" (workspace path))
+(declare-function niwa-session-persistence-mail-store "niwa-session-persistence" (workspace))
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
                   (workspace session-id &optional mail-target))
 (declare-function niwa-session-persistence-workspace-matches-p "niwa-session-persistence"
                   (workspace saved))
 (autoload 'niwa-session-persistence-mail-incarnation-p "niwa-session-persistence")
-(autoload 'niwa-session-persistence-mail-target-p "niwa-session-persistence")
+(autoload 'niwa-session-persistence-mail-store "niwa-session-persistence")
 (autoload 'niwa-session-persistence-resume-id "niwa-session-persistence")
 (autoload 'niwa-session-persistence-workspace-matches-p "niwa-session-persistence")
 (defvar niwa-session--read-only-mode)
@@ -161,7 +161,8 @@
          (target (niwa-session-execution-target session))
          (roots (make-hash-table :test #'equal))
          (catalog (condition-case nil
-                      (niwa-session-persistence-mail-catalog workspace)
+                      (when (niwa-session-persistence-mail-store workspace)
+                        (niwa-session-persistence-mail-catalog workspace))
                     (file-error '(:unreadable-store t))))
          rows)
     (cl-labels ((add (id title state)
@@ -178,11 +179,10 @@
                (id (plist-get summary :session-id))
                (path (plist-get entry :save-path)))
           (when (and (equal id (file-name-nondirectory (directory-file-name path)))
-                     (niwa-session-persistence-mail-target-p workspace path)
-                     (niwa-session-persistence-workspace-matches-p
-                      workspace (plist-get summary :workspace))
                      (niwa-session-persistence-mail-incarnation-p
-                      target (plist-get summary :target-incarnation)))
+                      target (plist-get summary :target-incarnation))
+                     (niwa-session-persistence-workspace-matches-p
+                      workspace (plist-get summary :workspace)))
             (add id (plist-get summary :session-name) "closed")))))
     (let ((unreadable (or (plist-get catalog :unreadable) 0)))
       (append

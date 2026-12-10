@@ -1379,12 +1379,21 @@ Storage on the same host is checked separately before using this metadata."
   "Return non-nil if PATH is in WORKSPACE's filesystem domain."
   (niwa-execution-target-same-path-domain-p (niwa-workspace-root workspace) path))
 
+(defun niwa-session-persistence-mail-store (workspace)
+  "Return WORKSPACE's sessions directory only in its filesystem domain."
+  ;; Expanding a foreign TRAMP path with ~ can already contact its host.
+  (when (or (not (file-name-absolute-p niwa-sessions-directory))
+            (niwa-session-persistence-mail-target-p workspace niwa-sessions-directory))
+    (let ((store (niwa-session-artifacts-sessions-dir workspace)))
+      (when (niwa-session-persistence-mail-target-p workspace store)
+        store))))
+
 (defun niwa-session-persistence-mail-incarnation-p (target saved)
-  "Return non-nil if TARGET is local or matches the SAVED remote incarnation."
-  (or (not (niwa-execution-target-remote-p target))
-      (and (not (niwa-execution-target-incarnation-changed-p target))
-           (stringp saved)
-           (equal saved (niwa-execution-target-incarnation target)))))
+  "Return non-nil if TARGET matches the SAVED execution incarnation."
+  (and target
+       (not (niwa-execution-target-incarnation-changed-p target))
+       (stringp saved)
+       (equal saved (niwa-execution-target-incarnation target))))
 
 (defun niwa-session-persistence-resume-id (workspace session-id &optional mail-target)
   "Resume WORKSPACE session SESSION-ID, or return nil when unavailable.
@@ -1395,16 +1404,13 @@ membership and a writable restore without prompting."
                (equal session-id (file-name-nondirectory session-id))
                (not (member session-id '("." ".."))))
     (error "Invalid session id: %S" session-id))
-  (let ((session-dir
-         (file-name-as-directory
-          (file-name-concat
-           (niwa-session-artifacts-sessions-dir workspace)
-           session-id))))
-    (when (and (or (not mail-target)
-                   (niwa-session-persistence-mail-target-p workspace session-dir))
-               (file-directory-p session-dir))
-      (niwa-session-persistence-restore session-dir nil nil workspace
-                                        (and mail-target (cons session-id mail-target))))))
+  (when-let* ((store (if mail-target
+                        (niwa-session-persistence-mail-store workspace)
+                      (niwa-session-artifacts-sessions-dir workspace)))
+              (session-dir (file-name-as-directory (file-name-concat store session-id)))
+              ((file-directory-p session-dir)))
+    (niwa-session-persistence-restore session-dir nil nil workspace
+                                      (and mail-target (cons session-id mail-target)))))
 
 (defun niwa-session-persistence-published-unread-mail-ids (workspace session-id)
   "Return the committed unread root mail IDs published for SESSION-ID.
@@ -1503,14 +1509,15 @@ mentions-shown reset to empty hash tables on load."
          (_background-check
           (when background-id
             (unless (and (equal background-id (plist-get sidecar :session-id))
-                         (niwa-session-persistence-mail-target-p workspace session-dir)
-                         (niwa-session-persistence-workspace-matches-p
-                          workspace (plist-get sidecar :workspace)))
+                         (niwa-session-persistence-mail-target-p workspace session-dir))
               (user-error "Session is not addressable in this workspace"))
             (unless (niwa-session-persistence-mail-incarnation-p
                      (cdr background-mail) (plist-get sidecar :target-incarnation))
               (user-error "Session target changed; resume %s to make it reachable again"
-                          background-id))))
+                          background-id))
+            (unless (niwa-session-persistence-workspace-matches-p
+                     workspace (plist-get sidecar :workspace))
+              (user-error "Session is not addressable in this workspace"))))
          (had-sidecar-p    (not (null sidecar)))
          (opened-workspace
           (or workspace

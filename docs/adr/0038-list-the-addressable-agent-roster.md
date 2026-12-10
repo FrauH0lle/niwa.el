@@ -17,9 +17,12 @@ host-local state (`idle`, `busy`, or `closed`). Session addresses route mail
 between existing roots without delegation or a new conversation service.
 The workspace is the boundary, not the sessions directory: saved metadata
 must match the workspace's durable identity and native root on its execution
-host. Compare the saved session directory's filesystem domain (including any
-TRAMP hops) and the saved remote target incarnation before a background
-restore. If the incarnation changed, a manual resume must reconcile it first.
-An incomplete read reports
-only a count of unreadable entries, without their identities. Mail from roots
-never grants transcript access or execution under the other session's identity.
+host. Reject stores outside the workspace's filesystem domain (including any
+TRAMP hops) before reading them. Compare the saved incarnation against the
+caller's target for both local and remote sessions: the storage host alone
+does not identify the execution host. Read only the published metadata to
+make this comparison before listing a root or restoring it for mail. If the
+incarnation changed, a manual resume must reconcile it first. An incomplete
+read reports only a count of unreadable entries, without their identities.
+Mail from roots never grants transcript access or execution under the other
+session's identity.
