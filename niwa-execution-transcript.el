@@ -21,7 +21,7 @@
 (declare-function niwa-session-artifacts-publish-transcript-state
                   "niwa-session-artifacts"
                   (session root-buffer transcript-path content checkpoint
-                           &optional coding prepared-sidecar))
+                           &optional coding prepared token))
 (declare-function niwa-session-artifacts-read-artifact
                   "niwa-session-artifacts"
                   (session logical &optional committed-only))
@@ -53,6 +53,11 @@
 (autoload 'niwa-session-codec-portable-authority-p
   "niwa-session-codec")
 
+;; `niwa-session-publication'
+(declare-function niwa-session-publication-defer
+                  "niwa-session-publication" (session preparation &optional failure token))
+(autoload 'niwa-session-publication-defer "niwa-session-publication")
+
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-autosave-soon
                   "niwa-session-persistence" (buffer))
@@ -73,6 +78,9 @@
 
 (defvar-local niwa-execution-transcript--pending-terminals nil
   "Tool render-data updates waiting for their transcript rows.")
+
+(defvar-local niwa-execution-transcript--queued-retry nil
+  "Ticket for this buffer's queued pending-terminal retry, or nil.")
 
 (defvar-local niwa-execution-transcript--completion-index nil
   "(TICK . TABLE) mapping tool-use ids to their newest recorded render data.")
@@ -184,11 +192,12 @@ the new segment of the same transcript."
                     niwa--session (current-buffer)))))))
 
 (defun niwa-execution-transcript--persist-terminal-record
-    (record &optional terminal-data)
+    (record &optional terminal-data token)
   "Persist RECORD beside the current transcript without saving unsent edits.
 The visited buffer remains authoritative in memory.  Update only its last
 published file with the hidden record and, when TERMINAL-DATA is provided,
-the matching original Bash row; do not publish an unsent in-memory draft."
+the matching original Bash row; do not publish an unsent in-memory draft.
+TOKEN authorizes only the current publication preparation."
   (when-let* ((path buffer-file-name))
     (let* ((session (or niwa--session
                         (error "Transcript has no session")))
@@ -222,7 +231,7 @@ the matching original Bash row; do not publish an unsent in-memory draft."
              (buffer-substring-no-properties (point-min) (point-max))
              ;; These are committed bytes plus an audit, not a freeze of
              ;; the receiving live conversation.  Retain pending mail.
-             nil coding)))
+             nil coding nil token)))
         (set-visited-file-modtime)
         t))))
 
@@ -315,10 +324,11 @@ the parent's tool-use id; unlike the parent, these have no gptel segment."
        (string-match-p "/[0-9]+\\'" tool-use-id)))
 
 (defun niwa-execution-transcript--record-nested-terminal
-    (data-buffer event render-data)
+    (data-buffer event render-data &optional token)
   "Keep nested EVENT's terminal RENDER-DATA durable without a child tool row.
 The enclosing ToolCall row holds the child's initial output; the hidden
-completion holds its updated bounded output when it settles after the call."
+completion holds its updated bounded output when it settles after the call.
+TOKEN belongs to the current publication preparation."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
       (save-restriction
@@ -335,7 +345,7 @@ completion holds its updated bounded output when it settles after the call."
             (let ((persisted-p
                    (condition-case err
                        (niwa-execution-transcript--persist-terminal-record
-                        record)
+                        record nil token)
                      (error
                       (niwa-diagnostic-warning
                        (niwa-diagnostic-scope (or (plist-get event :session) data-buffer))
@@ -350,9 +360,10 @@ completion holds its updated bounded output when it settles after the call."
               (set-buffer-modified-p (or modified-p (not persisted-p))))))))))
 
 (defun niwa-execution-transcript--record-archived-terminal
-    (data-buffer event render-data)
+    (data-buffer event render-data &optional token)
   "Record terminal EVENT in DATA-BUFFER after its original row was archived.
-RENDER-DATA is retained in the hidden transcript audit record."
+RENDER-DATA is retained in the hidden transcript audit record.
+TOKEN belongs to the current publication preparation."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
       (save-restriction
@@ -400,7 +411,7 @@ RENDER-DATA is retained in the hidden transcript audit record."
                  (buffer-substring-no-properties (point-min) (point-max))
                  ;; Only enrich the committed archive; do not checkpoint
                  ;; unsaved live fields or retire pending consumption.
-                 nil coding)))
+                 nil coding nil token)))
             ;; The atomic rename changed the visited file.  Refresh the
             ;; buffer's baseline before applying the same replacement in
             ;; memory, otherwise Emacs may report a spurious file-supersession
@@ -555,12 +566,13 @@ after the text changes."
                table))))
 
 (defun niwa-execution-transcript--update-archived-render-data
-    (data-buffer tool-use-id updates)
+    (data-buffer tool-use-id updates &optional token)
   "Merge UPDATES into TOOL-USE-ID's archived row from DATA-BUFFER.
 Search only this receiving transcript's history, newest first.  Summary
 updates can outlive their Agent row after compaction; never discard them or
 substitute the root transcript for an agent's history.  Return non-nil only
-after publishing the updated archive."
+after publishing the updated archive.  TOKEN belongs to the current
+publication preparation."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
       (when-let* ((session niwa--session)
@@ -600,7 +612,7 @@ after publishing the updated archive."
                           (niwa-session-artifacts-publish-transcript-state
                            session (niwa-session-root-buffer session) path
                            (buffer-substring-no-properties (point-min) (point-max))
-                           nil coding)))
+                           nil coding nil token)))
                       (unless niwa-execution-transcript--archived-update-cache
                         (setq niwa-execution-transcript--archived-update-cache
                               (make-hash-table :test #'equal)))
@@ -615,8 +627,39 @@ after publishing the updated archive."
                     (with-current-buffer archive (set-buffer-modified-p nil))
                     (kill-buffer archive)))))))))))
 
-(defun niwa-execution-transcript-retry-pending-terminals (data-buffer)
-  "Persist pending tool updates whose rows exist in DATA-BUFFER."
+(defun niwa-execution-transcript--defer-terminal-retry (data-buffer token)
+  "Queue a fresh retry of DATA-BUFFER if TOKEN does not own its busy gate."
+  (when-let* ((session niwa--session)
+              ((niwa-session-save-path session))
+              ((niwa-session-codec-portable-authority-p session)))
+    (if (eq (car niwa-execution-transcript--queued-retry) session)
+        ;; Only the running preparation can supply TOKEN.
+        (not token)
+      (let ((ticket (list session)))
+        (cl-labels ((clear-ticket ()
+                      (when (buffer-live-p data-buffer)
+                        (with-current-buffer data-buffer
+                          (when (eq niwa-execution-transcript--queued-retry ticket)
+                            (setq niwa-execution-transcript--queued-retry nil)
+                            (eq niwa--session session))))))
+          (setq niwa-execution-transcript--queued-retry ticket)
+          (if (niwa-session-publication-defer
+               session
+               (lambda (token)
+                 (when (clear-ticket)
+                   (niwa-execution-transcript--retry-pending-terminals data-buffer token)))
+               (lambda (err)
+                 (when (clear-ticket)
+                   (niwa-diagnostic-warning
+                    (niwa-diagnostic-scope session) 'niwa (error-message-string err) :warning)))
+               token)
+              t
+            (clear-ticket)
+            nil))))))
+
+(defun niwa-execution-transcript--retry-pending-terminals (data-buffer token)
+  "Persist pending updates in DATA-BUFFER, using the preparation's TOKEN.
+Update live rows immediately; defer only work that can publish committed bytes."
   (when (buffer-live-p data-buffer)
     (with-current-buffer data-buffer
       (when (hash-table-p niwa-execution-transcript--pending-terminals)
@@ -624,31 +667,44 @@ after publishing the updated archive."
           (maphash
            (lambda (tool-use-id pending)
              (let ((event (plist-get pending :event))
-                   (render-data (plist-get pending :render-data)))
+                   (render-data (plist-get pending :render-data))
+                   writing-archive-p)
                ;; One unsettled entry must not abort the sweep, and this
                ;; runs before the caller releases its turn.
                (condition-case err
                    (cond
                     ((niwa-tool-render-data-update
                       data-buffer tool-use-id render-data)
-                     (push tool-use-id settled))
-                    ((and (not (eq (plist-get event :type) 'terminal))
-                          (niwa-execution-transcript--update-archived-render-data
-                           data-buffer tool-use-id render-data))
-                     (push tool-use-id settled))
-                    ((and (eq (plist-get event :type) 'terminal)
-                          (niwa-execution-transcript--archived-row-p
-                           data-buffer tool-use-id))
-                     (niwa-execution-transcript--record-archived-terminal
-                      data-buffer event render-data)
-                     (push tool-use-id settled))
-                    ((and (eq (plist-get event :type) 'terminal)
-                          (niwa-execution-transcript--nested-tool-use-id-p
-                           tool-use-id))
-                     (niwa-execution-transcript--record-nested-terminal
-                      data-buffer event render-data)
-                     (push tool-use-id settled)))
+                     (push (cons tool-use-id pending) settled))
+                    (t
+                     (let ((route
+                            (cond
+                             ((not (eq (plist-get event :type) 'terminal)) 'update)
+                             ((niwa-execution-transcript--archived-row-p
+                               data-buffer tool-use-id) 'archived)
+                             ((niwa-execution-transcript--nested-tool-use-id-p
+                               tool-use-id) 'nested))))
+                       (when (and route
+                                  (not (niwa-execution-transcript--defer-terminal-retry
+                                        data-buffer token))
+                                  (pcase route
+                                    ('update
+                                     (niwa-execution-transcript--update-archived-render-data
+                                      data-buffer tool-use-id render-data token))
+                                    ('archived
+                                     (setq writing-archive-p t)
+                                     (niwa-execution-transcript--record-archived-terminal
+                                      data-buffer event render-data token)
+                                     t)
+                                    ('nested
+                                     (niwa-execution-transcript--record-nested-terminal
+                                      data-buffer event render-data token)
+                                     t)))
+                         (push (cons tool-use-id pending) settled)))))
                  (error
+                  (when writing-archive-p
+                    (niwa-execution-transcript--retain-archived-terminal
+                     data-buffer event render-data))
                   (niwa-diagnostic-warning
                    (niwa-diagnostic-scope (or (plist-get event :session) data-buffer))
                    'niwa
@@ -656,14 +712,40 @@ after publishing the updated archive."
                            tool-use-id (error-message-string err))
                    :warning)))))
            niwa-execution-transcript--pending-terminals)
-          (dolist (tool-use-id settled)
-            (remhash tool-use-id
-                     niwa-execution-transcript--pending-terminals)))))))
+          (pcase-dolist (`(,tool-use-id . ,pending) settled)
+            ;; A callback while publishing may have replaced this entry.
+            (when (eq pending (gethash tool-use-id niwa-execution-transcript--pending-terminals))
+              (remhash tool-use-id niwa-execution-transcript--pending-terminals))))))))
+
+(defun niwa-execution-transcript-retry-pending-terminals (data-buffer)
+  "Persist pending tool updates whose rows exist in DATA-BUFFER."
+  (niwa-execution-transcript--retry-pending-terminals data-buffer nil))
 
 (defun niwa-execution-transcript-retry-terminals (&rest _args)
   "Persist pending tool updates in the current data buffer."
   (niwa-execution-transcript-retry-pending-terminals (current-buffer))
   nil)
+
+(defun niwa-execution-transcript--retain-archived-terminal (data-buffer event render-data)
+  "Keep EVENT's RENDER-DATA in DATA-BUFFER for an ordinary save after failure."
+  (when (buffer-live-p data-buffer)
+    (with-current-buffer data-buffer
+      (save-restriction
+        (widen)
+        (let* ((inhibit-read-only t)
+               (tool-use-id (plist-get event :tool-use-id))
+               (replacement (list :type 'execution-completion
+                                  :tool-use-id tool-use-id
+                                  :owner (plist-get event :owner)
+                                  :render-data render-data)))
+          (unless (or (condition-case nil
+                          (niwa-execution-transcript--replace-archived-record tool-use-id replacement)
+                        (error nil))
+                      (niwa-execution-transcript--completion-record-p tool-use-id replacement))
+            (save-excursion
+              (goto-char (point-max))
+              (insert (niwa--format-hook-audit-record replacement))))
+          (set-buffer-modified-p t))))))
 
 (defun niwa-execution-transcript-handle-event (event)
   "Persist terminal Bash EVENT in its authoritative transcript row.
@@ -683,41 +765,20 @@ Always return nil; only the mailbox sink may acknowledge durable delivery."
             (remhash tool-use-id table)))
          ((niwa-execution-transcript--archived-row-p
            data-buffer tool-use-id)
-          (condition-case err
-              (niwa-execution-transcript--record-archived-terminal
-               data-buffer event render-data)
-            (error
-             ;; If publication fails, a later ordinary transcript save still
-             ;; carries the terminal truth, even without another event or a
-             ;; pending-table retry.  Keep the retry for prompt disk recovery.
-             (when (buffer-live-p data-buffer)
-               (with-current-buffer data-buffer
-                 (save-restriction
-                   (widen)
-                   (let ((inhibit-read-only t)
-                         (replacement
-                          (list :type 'execution-completion
-                                :tool-use-id tool-use-id
-                                :owner (plist-get event :owner)
-                                :render-data render-data)))
-                     (unless (or (condition-case nil
-                                     (niwa-execution-transcript--replace-archived-record
-                                      tool-use-id replacement)
-                                   (error nil))
-                                 (niwa-execution-transcript--completion-record-p
-                                  tool-use-id replacement))
-                       (save-excursion
-                         (goto-char (point-max))
-                         (insert (niwa--format-hook-audit-record replacement))))
-                     (set-buffer-modified-p t)))))
-             (niwa-execution-transcript-store-pending-terminal
-              data-buffer event render-data)
-             (niwa-diagnostic-warning
-              (niwa-diagnostic-scope (or (plist-get event :session) data-buffer))
-              'niwa
-              (format "Could not persist archived execution %s: %s"
-                      tool-use-id (error-message-string err))
-              :warning))))
+          (if (with-current-buffer data-buffer
+                (niwa-execution-transcript--defer-terminal-retry data-buffer nil))
+              (niwa-execution-transcript-store-pending-terminal data-buffer event render-data)
+            (condition-case err
+                (niwa-execution-transcript--record-archived-terminal data-buffer event render-data)
+              (error
+               (niwa-execution-transcript--retain-archived-terminal data-buffer event render-data)
+               (niwa-execution-transcript-store-pending-terminal data-buffer event render-data)
+               (niwa-diagnostic-warning
+                (niwa-diagnostic-scope (or (plist-get event :session) data-buffer))
+                'niwa
+                (format "Could not persist archived execution %s: %s"
+                        tool-use-id (error-message-string err))
+                :warning)))))
          ((niwa-execution-transcript--nested-tool-use-id-p tool-use-id)
           (condition-case err
               (niwa-execution-transcript--record-nested-terminal

@@ -33,6 +33,7 @@
 (require 'niwa-transcript-audit)
 (require 'niwa-transcript-restore)
 (require 'niwa-tool-render-data)
+(require 'niwa-utilities)
 (require 'niwa-workspace)
 (require 'niwa-workspace-identity)
 
@@ -1183,6 +1184,62 @@ only through a publication, never a plain file under the save path."
                                        (current-buffer) "b")
                                       :execution-output)))))))
 
+(defun niwa-execution-transcript-test--deferred-terminal
+    (session buffer event effect-file direct)
+  "Settle an archived EVENT from BUFFER behind SESSION's publication gate."
+  (let* ((publish (symbol-function 'niwa-session-artifacts-publish-transcript-state))
+         (id (plist-get event :tool-use-id))
+         (event (append event (list :data-buffer buffer :whole-output "finished"
+                                    :facts '(:state completed :outcome success))))
+         (render-data (niwa-execution-transcript-terminal-render-data event))
+         warnings (publications 0))
+    ;; The effect has already happened when terminal evidence reaches Niwa.
+    (write-region "effect\n" nil effect-file t 'silent)
+    (unless direct
+      (niwa-execution-transcript-store-pending-terminal buffer event render-data))
+    (cl-letf (((symbol-function 'niwa-diagnostic-warning)
+               (lambda (_scope _type message &rest _) (push message warnings)))
+              ((symbol-function 'niwa-execution-start-bash)
+               (lambda (&rest _) (ert-fail "Terminal retry must not relaunch Bash")))
+              ((symbol-function 'niwa-session-artifacts-publish-transcript-state)
+               (lambda (&rest args)
+                 (prog1 (apply publish args)
+                   (cl-incf publications)
+                   (when (= 1 publications)
+                     (niwa-execution-transcript-retry-pending-terminals buffer))))))
+      (niwa-session-publication-enqueue
+       session
+       (lambda (_token)
+         (unless direct
+           (let ((niwa-session-publication--auto-retries (make-hash-table :test #'eq)))
+             (puthash session '(nil . t) niwa-session-publication--auto-retries)
+             (niwa-execution-transcript-retry-pending-terminals buffer))
+           (should (equal (list (error-message-string '(niwa-session-publication-pending))) warnings))
+           (setq warnings nil)
+           (should-not (niwa-session-publication-preparations session))
+           (with-current-buffer buffer
+             (should-not niwa-execution-transcript--queued-retry)
+             (should (gethash id niwa-execution-transcript--pending-terminals))))
+         (dotimes (_ 2)
+           (if direct (niwa-execution-transcript-handle-event event)
+             (niwa-execution-transcript-retry-pending-terminals buffer)))
+         (should-not warnings)
+         (should (= 1 (length (niwa-session-publication-preparations session))))
+         (should (= 0 publications)))
+       (lambda (err) (push (error-message-string err) warnings)))
+      (niwa-session-publication-barrier session)
+      (should-not warnings)
+      (niwa-execution-transcript-retry-pending-terminals buffer)
+      (should-not warnings)
+      (should (= 1 publications)))
+    (with-current-buffer buffer
+      (should-not (gethash id niwa-execution-transcript--pending-terminals)))
+    (should (equal render-data
+                   (niwa-execution-transcript-pending-render-data buffer id)))
+    (with-temp-buffer
+      (insert-file-contents effect-file)
+      (should (equal "effect\n" (buffer-string))))))
+
 (niwa-deftest niwa-execution-transcript--record-archived-terminal ()
   ,test
   (test)
@@ -1285,8 +1342,9 @@ only through a publication, never a plain file under the save path."
       (when (file-exists-p path) (delete-file path))))
   :doc "updates committed project transcripts through local and remote access"
   ;; PARTIAL commits the publication but fails the live replacement, then
-  ;; retries from a narrowed live buffer.
-  (pcase-dolist (`(,remote ,partial) '((nil nil) (t nil) (nil t)))
+  ;; retries from a narrowed live buffer.  The other cases hold the gate.
+  (pcase-dolist (`(,remote ,scenario)
+                '((nil nil) (t nil) (nil partial) (nil deferred) (nil direct)))
     (let* ((host "archived-terminal-publication")
            (local-root
             (file-name-as-directory
@@ -1324,9 +1382,10 @@ only through a publication, never a plain file under the save path."
                                                       (list :type 'terminal :session session :owner "main"
                                                             :tool-use-id "remote-call"))
                                                 (niwa-workspace-identity-ensure remote-root)
-                                                (setf (niwa-execution-target-incarnation
-                                                       (niwa-session-execution-target session))
-                                                      "mock-incarnation")
+                                                (when remote
+                                                  (setf (niwa-execution-target-incarnation
+                                                         (niwa-session-execution-target session))
+                                                        "mock-incarnation"))
                                                 (setf (niwa-session-session-id session) "archived-terminal"
                                                       (niwa-session-save-path session) session-dir
                                                       (niwa-session-current-segment session) 1)
@@ -1405,7 +1464,7 @@ only through a publication, never a plain file under the save path."
                                                            committed
                                                            (niwa-session-artifacts-read-artifact
                                                             session "agents/remote-call.chat.org" t))))
-                                                (when partial
+                                                (when (eq scenario 'partial)
                                                   (let ((replace
                                                          (symbol-function
                                                           'niwa-execution-transcript--replace-archived-record)))
@@ -1431,9 +1490,14 @@ only through a publication, never a plain file under the save path."
                                                              "remote-call"
                                                              niwa-execution-transcript--archived-rows))
                                                     (narrow-to-region (point-max) (point-max))))
-                                                (dotimes (_ 2)
-                                                  (niwa-execution-transcript--record-archived-terminal
-                                                   buffer event render-data))
+                                                (if (memq scenario '(deferred direct))
+                                                    (niwa-execution-transcript-test--deferred-terminal
+                                                     session buffer event
+                                                     (file-name-concat local-root "effect")
+                                                     (eq scenario 'direct))
+                                                  (dotimes (_ 2)
+                                                    (niwa-execution-transcript--record-archived-terminal
+                                                     buffer event render-data)))
                                                 (with-current-buffer buffer
                                                   (widen)
                                                   (should-not (gethash
