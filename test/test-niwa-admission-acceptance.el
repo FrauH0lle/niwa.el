@@ -1,0 +1,308 @@
+;;; test-niwa-admission-acceptance.el --- Session admission across engines -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Exercise the real composer, room and Inbox entry points.  Only the
+;; provider and external delivery transports are fixtures.
+
+;;; Code:
+
+(require 'niwa-engine-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-engine-test-support"))
+(require 'niwa-workspace-inbox-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-workspace-inbox-test-support"))
+(require 'niwa-acp-turn)
+(require 'niwa-collaboration)
+(require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-transport)
+(require 'niwa-mcp)
+(require 'niwa-pending-inputs)
+
+(defconst niwa-admission-test--task "Inspect the acceptance fixture."
+  "Identical task text submitted through all three input routes.")
+
+(defun niwa-admission-test--trace-prompts (file)
+  "Return the actual ACP session/prompt payloads logged in FILE."
+  (when (file-exists-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (cl-loop for line in (split-string (buffer-string) "\n" t)
+               for frame = (json-parse-string line :object-type 'alist)
+               when (equal "session/prompt" (alist-get 'method frame))
+               collect (json-serialize (alist-get 'params frame))))))
+
+(defun niwa-admission-test--acp-script (calls)
+  "Return the local peer script for the supplied tool CALLS."
+  (let ((batch (cl-loop for (name . args) in calls for i from 1
+                        collect `((name . ,name) (id . ,(format "probe-%s" i))
+                                  (args . ,(cl-loop for (key value) on args by #'cddr
+                                                    collect (cons (intern (substring (symbol-name key) 1))
+                                                                  value)))))))
+    `(:meta ((responseText . "Fixture done")
+             ,@(when batch `((toolBatches . ,(vector (vconcat batch)))))))))
+
+(defmacro niwa-admission-test--with-engine (engine &rest body)
+  "Run BODY in a real workspace with a fake provider for ENGINE."
+  (declare (indent 1) (debug (form body)))
+  `(niwa-inbox-test--with-workspace
+     (let* ((acp-p (eq ,engine 'acp))
+            (trace (file-name-concat root "acp.jsonl"))
+            (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
+            (niwa-claude-code-directory (file-name-concat root "claude"))
+            (acp--shutdown-grace-period 0)
+            (niwa-collaboration--rooms (make-hash-table :test #'eq))
+            (mcp-start (symbol-function 'niwa-mcp-start))
+            (gptel-result (symbol-function 'gptel--process-tool-call))
+            calls rosters results)
+       (cl-labels ((prompts () (if acp-p (niwa-admission-test--trace-prompts trace) payloads))
+                   (gptel-transport (fsm)
+                     (let ((info (gptel-fsm-info fsm)))
+                       (if (and calls (not (plist-get info :acceptance-probed)))
+                           (progn
+                             (niwa-coordination-test--transport fsm)
+                             (push (mapcar #'gptel-tool-name (plist-get info :tools)) rosters)
+                             (setf (gptel-fsm-info fsm) (plist-put info :acceptance-probed t))
+                             (run-at-time
+                              0 nil
+                              (lambda ()
+                                (plist-put info :tool-use
+                                           (cl-loop for (name . args) in calls for i from 1
+                                                    collect (list :name name :args args :id (format "probe-%s" i))))
+                                (gptel--fsm-transition fsm 'TOOL))))
+                         (let ((niwa-coordination-test--answers '("Fixture done")))
+                           (niwa-coordination-test--transport fsm))))))
+         (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                   ((symbol-function 'niwa-claude-code-launch)
+                    (niwa-engine-test--claude-launch
+                     (lambda (&rest _) (niwa-admission-test--acp-script calls))))
+                   ((symbol-function 'gptel-curl-get-response) #'gptel-transport)
+                   ((symbol-function 'gptel--url-get-response) #'gptel-transport)
+                   ((symbol-function 'gptel--process-tool-call)
+                    (lambda (fsm tool call result)
+                      (push (cons (plist-get call :name) (gptel--to-string result)) results)
+                      (funcall gptel-result fsm tool call result)))
+                   ((symbol-function 'niwa-mcp-start)
+                    (lambda (schemas dispatch &rest args)
+                      (when calls
+                        (push (mapcar (lambda (schema) (plist-get schema :name))
+                                      (append (funcall schemas) nil)) rosters))
+                      (apply mcp-start schemas
+                             (lambda (name arguments meta done)
+                               (funcall dispatch name arguments meta
+                                        (lambda (result &optional error)
+                                          (push (cons name (if (or error (eq t (plist-get result :isError)))
+                                                               (list 'error (or error result))
+                                                             (plist-get (aref (plist-get result :content) 0) :text)))
+                                                results)
+                                          (funcall done result error)))) args)))
+                   ((symbol-function 'niwa-collaboration--transport-send) #'ignore))
+           (when acp-p
+             (setq gptel-backend (niwa-claude-code-register)
+                   gptel-model 'sonnet
+                   niwa-launch-menu '((niwa-implement "Claude Code:sonnet"))))
+           ,@body)))))
+
+(defun niwa-admission-test--submit (workspace connection id author text status)
+  "Submit ID from AUTHOR with TEXT to WORKSPACE's CONNECTION; await STATUS."
+  (niwa-workspace-inbox-submit
+   workspace connection `(:event-id ,id :thread-id "thread" :facts (:author ,author :body ,text)) #'ignore)
+  (niwa-test--await 5 "Inbox receipt did not commit"
+    (eq status (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :status)))
+  (niwa-workspace-inbox-find-receipt workspace connection id))
+
+(defun niwa-admission-test--wait-turn (buffer marker payloads)
+  "Wait for MARKER in a PAYLOADS reader and for BUFFER's turn to settle."
+  (niwa-test--await 10 "Marker never reached the provider"
+    (cl-some (lambda (payload) (string-search marker payload)) (funcall payloads)))
+  (niwa-test--await 10 "Fixture turn did not settle" (not (niwa-turn-busy-p buffer))))
+
+(defun niwa-admission-test--owner-send (buffer text)
+  "Send TEXT through BUFFER's local owner composer."
+  (with-current-buffer (buffer-local-value 'niwa--view-buffer buffer)
+    (niwa-view-composer-replace text)
+    (niwa-view-send)))
+
+(defun niwa-admission-test--room (buffer)
+  "Register a local synthetic room with a full-link teammate for BUFFER."
+  (let* ((guests (make-hash-table :test #'eql))
+         (room (list :room-id "acceptance-room" :data-buffer buffer :guests guests
+                     :session (buffer-local-value 'niwa--session buffer))))
+    (puthash 1 (list :name "Teammate" :guest-id "peer-one" :role 'full :writable t) guests)
+    (puthash buffer room niwa-collaboration--rooms)
+    room))
+
+(defun niwa-admission-test--probes (root origin)
+  "Return independent tool calls for ORIGIN confined to fixture ROOT."
+  (let ((source (file-name-concat root (format "%s-source.txt" origin)))
+        (bridge (file-name-concat root (format "%s-bridge.txt" origin)))
+        (patch (file-name-concat root "patched.txt")))
+    (write-region "READ-MARKER" nil source nil 'silent)
+    (write-region "BRIDGE-MARKER" nil bridge nil 'silent)
+    `(("Read" :file_path ,source)
+      ("ApplyPatch" :patch ,(format "*** Begin Patch\n*** Add File: %s\n+PATCH-MARKER\n*** End Patch\n" patch))
+      ("Bash" :command "printf BASH-MARKER" :description "Print inert acceptance marker")
+      ("Eval" :mode "live"
+       :expression ,(format "(concat \"LIVE-MARKER \" (niwa-call-tool \"Read\" :file_path %S))" bridge)))))
+
+(defun niwa-admission-test--parity (engine)
+  "Verify the same admitted task has the same tools on ENGINE."
+  (niwa-admission-test--with-engine engine
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'committed))
+           (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
+           (patch (file-name-concat (niwa-workspace-root workspace) "patched.txt"))
+           baseline)
+      ;; Keep the bound session (and its StageReply capability) constant.
+      (niwa-admission-test--wait-turn buffer "Bind the fixture." #'prompts)
+      (let ((room (niwa-admission-test--room buffer)))
+        (dolist (origin '(owner teammate inbox))
+          (ert-info ((format "%s on %s" origin engine))
+            (setq results nil rosters nil
+                  calls (niwa-admission-test--probes (niwa-workspace-root workspace) origin))
+            (let* ((session (buffer-local-value 'niwa--session buffer))
+                   (turns (niwa-session-turn-count session))
+                   (before (length (prompts))))
+              (pcase origin
+                ('owner (niwa-admission-test--owner-send buffer niwa-admission-test--task))
+                ('teammate
+                 (niwa-collaboration--handle-prompt room 1 (list :text niwa-admission-test--task))
+                 (should (equal "acceptance-room" (plist-get (car (niwa-session-pending-follow-ups session)) :guest-room))))
+                ('inbox (niwa-admission-test--submit workspace connection "repeat" "alice"
+                                                     niwa-admission-test--task 'committed)))
+              (niwa-test--await 10 "The admitted origin did not finish one turn"
+                (and (> (length (prompts)) before) (> (niwa-session-turn-count session) turns)
+                     (not (niwa-turn-busy-p buffer))))
+              (should (= (1+ turns) (niwa-session-turn-count session)))
+              (should (string-search niwa-admission-test--task
+                                     (nth (if acp-p before (- (length (prompts)) before 1)) (prompts))))
+              (when (eq origin 'inbox)
+                (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "repeat") :attempted))))
+            (should (= 1 (length rosters)))
+            (let ((names (sort (car rosters) #'string<)))
+              (dolist (name '("Read" "ApplyPatch" "Bash" "Eval"))
+                (should (member name names)))
+              (if baseline (should (equal baseline names)) (setq baseline names)))
+            (should (= 4 (length results)))
+            (dolist (pair '(("Read" . "READ-MARKER") ("ApplyPatch" . "Applied patch: 1 change")
+                            ("Bash" . "BASH-MARKER")
+                            ("Eval" . "LIVE-MARKER")))
+              (should (string-search (cdr pair) (cdr (assoc (car pair) results)))))
+            (should (string-search "BRIDGE-MARKER" (cdr (assoc "Eval" results))))
+            (with-temp-buffer
+              (insert-file-contents patch)
+              (should (equal "PATCH-MARKER\n" (buffer-string))))
+            (delete-file patch)))))))
+
+(defun niwa-admission-test--rejection (engine kind)
+  "Refuse KIND of input before starting a turn on ENGINE."
+  (niwa-admission-test--with-engine engine
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'committed))
+           (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
+           (view (buffer-local-value 'niwa--view-buffer buffer))
+           (session (buffer-local-value 'niwa--session buffer))
+           (marker "WITHHELD-MARKER"))
+      (niwa-admission-test--wait-turn buffer "Bind the fixture." #'prompts)
+      (let ((before (length (prompts)))
+            (turns (niwa-session-turn-count session)))
+        ;; Hold the normal idle dispatch behind a real owner draft.
+        (with-current-buffer view (niwa-view-composer-replace "Owner draft"))
+        (pcase kind
+          ('room
+           (let ((room (niwa-admission-test--room buffer)))
+             (niwa-collaboration--handle-prompt room 1 (list :text marker))
+             (should (niwa-session-pending-follow-ups session))
+             (niwa-collaboration--stop-internal room 'revoked)))
+          ('revoked-rule
+           (niwa-admission-test--submit workspace connection "withheld" "alice" marker 'committed)
+           (should (niwa-agent-control-wake-pending-p session))
+           (niwa-workspace-inbox-write-settings workspace connection
+                                               '(:inbox (:start_rules nil))))
+          ('unmatched
+           (niwa-workspace-inbox-write-settings
+            workspace connection (niwa-recording-adapter-settings
+                                  connection 'allow (plist-get (plist-get settings :inbox) :start_rules)
+                                  '(:author "alice")))
+           (should-not (plist-get (niwa-admission-test--submit workspace connection "withheld" "bob" marker 'no-match)
+                                  :recipient-id))))
+        (should (= before (length (prompts))))
+        (with-current-buffer view (niwa-view-composer-replace ""))
+        (niwa-view--drain-follow-up buffer)
+        (niwa-pending-inputs--run-event-wake buffer)
+        (niwa-test--await 10 "Dispatch did not settle" (not (niwa-turn-busy-p buffer)))
+        (let ((after (list (length (prompts)) (niwa-session-turn-count session))))
+          ;; The same provider is still reachable and cannot inherit held input.
+          (niwa-admission-test--owner-send buffer "Allowed control.")
+          (niwa-admission-test--wait-turn buffer "Allowed control." #'prompts)
+          (should-not (cl-some (lambda (payload) (string-search marker payload)) (prompts)))
+          (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection "withheld") :attempted))
+          (ert-info ((format "%s on %s: provider prompts and settled turns" kind engine))
+            (should (equal (list before turns) after))))))))
+
+(defun niwa-admission-test--report (engine)
+  "Wake the idle owner from a worker report on ENGINE, without posting."
+  (niwa-admission-test--with-engine engine
+    (niwa-workspace-outbox-register-adapter workspace connection adapter)
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'committed))
+           (chat (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
+           (session (buffer-local-value 'niwa--session chat)))
+      (niwa-admission-test--wait-turn chat "Bind the fixture." #'prompts)
+      (should (eq 'allow (niwa-workspace-inbox-effective-permission workspace connection "thread")))
+      (let* ((request (niwa-coordination-test--delegate session "Internal assignment."))
+             (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+             (turns (niwa-session-turn-count session)))
+        (niwa-admission-test--wait-turn task "Internal assignment." #'prompts)
+        (niwa-coordination-report (buffer-local-value 'niwa--session task) "INTERNAL-REPORT-MARKER")
+        (niwa-admission-test--wait-turn chat "INTERNAL-REPORT-MARKER" #'prompts)
+        (should (= (1+ turns) (niwa-session-turn-count session)))
+        (should-not (niwa-workspace-outbox-sends workspace))
+        (should-not (niwa-recording-adapter-sent adapter))))))
+
+(defun niwa-admission-test--draft (engine)
+  "Stage a real reply through ENGINE with no connection reply setting."
+  (niwa-admission-test--with-engine engine
+    (let ((connection "no-reply-setting"))
+      (niwa-workspace-outbox-register-adapter workspace connection adapter)
+      (niwa-workspace-inbox-write-settings
+       workspace connection '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+      (setq calls '(("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER")))
+      (let* ((receipt (niwa-admission-test--submit workspace connection "draft-event" "alice" "Draft a reply." 'committed))
+             (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient-id))))
+        (niwa-admission-test--wait-turn buffer "Draft a reply." #'prompts)
+        (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
+        (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
+          (should (eq 'draft-only (plist-get record :status)))
+          (should (equal "EXACT-DRAFT-MARKER" (plist-get record :text)))
+          (should-error (niwa-workspace-outbox-deliver workspace (plist-get record :id) adapter)))
+        (should-not (niwa-recording-adapter-sent adapter))))))
+
+(niwa-deftest niwa-admission-acceptance (:quiet t)
+  ,test
+  (test)
+
+  :doc "gptel gives owner, teammate and Inbox identical tools and execution"
+  (niwa-admission-test--parity 'gptel)
+  :doc "ACP gives owner, teammate and Inbox identical tools and execution"
+  (niwa-admission-test--parity 'acp)
+  :doc "gptel never starts a turn from an input queued under a revoked link"
+  (niwa-admission-test--rejection 'gptel 'room)
+  :doc "ACP never starts a turn from an input queued under a revoked link"
+  (niwa-admission-test--rejection 'acp 'room)
+  :doc "gptel never starts a turn from Inbox input queued under a revoked rule"
+  (niwa-admission-test--rejection 'gptel 'revoked-rule)
+  :doc "ACP never starts a turn from Inbox input queued under a revoked rule"
+  (niwa-admission-test--rejection 'acp 'revoked-rule)
+  :doc "gptel receives no turn or content for an unmatched Inbox input"
+  (niwa-admission-test--rejection 'gptel 'unmatched)
+  :doc "ACP receives no turn or content for an unmatched Inbox input"
+  (niwa-admission-test--rejection 'acp 'unmatched)
+  :doc "an internal report wakes the gptel owner without producing an Outbox send"
+  (niwa-admission-test--report 'gptel)
+  :doc "an internal report wakes the ACP owner without producing an Outbox send"
+  (niwa-admission-test--report 'acp)
+  :doc "gptel stages but cannot deliver a reply without a connection reply setting"
+  (niwa-admission-test--draft 'gptel)
+  :doc "ACP stages but cannot deliver a reply without a connection reply setting"
+  (niwa-admission-test--draft 'acp))
+
+(provide 'test-niwa-admission-acceptance)
+;;; test-niwa-admission-acceptance.el ends here
