@@ -1002,6 +1002,8 @@ restart the stopped work."
                           (or (plist-get decision :stop-reason)
                               "no reason given"))))
       (unless (plist-get context :invocation)
+        (setf (niwa-engine-info fsm)
+              (plist-put (niwa-engine-info fsm) :niwa-hook-stop-reason reason))
         (niwa-goal-pause-runtime-failure (plist-get context :buffer) reason))
       (niwa-diagnostic-message
        (niwa-diagnostic-scope

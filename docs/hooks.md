@@ -391,6 +391,9 @@ is paused with the stop reason, because continuation would otherwise restart
 the stopped work; an agent's stop ends only that agent turn. A fail-closed
 handler's failure is such a decision too. When several handlers run, any
 stop wins: a later `continue: true` does not cancel it.
+If the root is carrying out a delegated assignment, it sends the stop reason
+to the requester as that assignment's report. Retrying the turn does not
+send a second report for the same assignment.
 Only a handler execution reaches a post-use hook: canonical success emits
 `PostToolUse`, while explicit or signaled handler failure emits
 `PostToolUseFailure`.  Validation, native-check, and aborted-interaction

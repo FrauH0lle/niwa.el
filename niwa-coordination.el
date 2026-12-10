@@ -711,18 +711,24 @@ change the status of a report already saved, even if its sender is gone."
     (dolist (request (niwa-coordination-requests workspace))
       (niwa-coordination--settle-lost workspace request))))
 
-(defun niwa-coordination-finish-task (session)
-  "Settle a consumed assignment when SESSION ends without a report or wait."
+(defun niwa-coordination-finish-task (session &optional blocker)
+  "Settle SESSION's consumed assignment at turn end, reporting BLOCKER if set."
   (when-let* (((eq niwa-coordination-room-kind 'task))
               (workspace (niwa-session-workspace session))
               (task-id (niwa-session-session-id session))
-              ((not (niwa-agent-control-root-waiting-p session)))
-              ((not (niwa-coordination-outstanding-requests workspace task-id)))
-              ((not (cl-find 'REPORT (niwa-agent-control-context-mailbox session)
-                             :key (lambda (record) (plist-get record :type))))))
+              ((or blocker
+                   (not (or (niwa-agent-control-root-waiting-p session)
+                            (niwa-coordination-outstanding-requests workspace task-id)
+                            (cl-find 'REPORT (niwa-agent-control-context-mailbox session)
+                                     :key (lambda (record) (plist-get record :type))))))))
     (dolist (request (niwa-coordination-requests workspace))
       (when (equal task-id (plist-get request :recipient-id))
-        (niwa-coordination--settle-lost workspace request (current-buffer))))))
+        (if blocker
+            (when (and (memq (niwa-coordination--phase request) '(launching awaiting))
+                       (niwa-coordination--assignment-consumed-p
+                        (current-buffer) (plist-get request :id)))
+              (niwa-coordination-report session blocker))
+          (niwa-coordination--settle-lost workspace request (current-buffer)))))))
 
 (defun niwa-coordination-replay (session)
   "Settle the requests SESSION made that a close or crash left uncertain.

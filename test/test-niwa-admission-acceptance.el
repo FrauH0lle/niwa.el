@@ -16,8 +16,10 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
+(require 'niwa-hooks)
 (require 'niwa-mcp)
 (require 'niwa-pending-inputs)
+(require 'niwa-transcript-audit)
 
 (defconst niwa-admission-test--task "Inspect the acceptance fixture."
   "Identical task text submitted through all three input routes.")
@@ -258,6 +260,125 @@
         (should-not (niwa-workspace-outbox-sends workspace))
         (should-not (niwa-recording-adapter-sent adapter))))))
 
+(defun niwa-admission-test--shared-report (engine)
+  "Receive one private report on ENGINE while a view link watches and a route exists."
+  (niwa-admission-test--with-engine engine
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice"
+                                                  "Bind a separate issue." 'committed))
+           (issue (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
+           (route (niwa-workspace-inbox-thread-binding workspace connection "thread"))
+           (chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (niwa-collaboration-relay-url "ws://fixture.invalid")
+           (marker "PRIVATE-SHARED-REPORT")
+           (niwa-pre-tool-use-functions
+            (list (lambda (event)
+                    (when (equal "Delegate" (plist-get event :tool-name)) (setq calls nil))
+                    nil)))
+           frames room observer-error)
+      (niwa-admission-test--wait-turn issue "Bind a separate issue." #'prompts)
+      (should (equal (plist-get receipt :recipient-id) (plist-get route :session-id)))
+      (should (eq 'allow (niwa-workspace-inbox-effective-permission workspace connection "thread")))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-open)
+                 (lambda (&rest _) 'fixture-transport))
+                ((symbol-function 'niwa-collaboration--transport-stop) #'ignore)
+                ((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame) (push (cons peer frame) frames) t))
+                ((symbol-function 'niwa-collaboration--observer-failure)
+                 (lambda (_room &optional error) (setq observer-error error))))
+        (setq room (niwa-collaboration--start session chat))
+        (unwind-protect
+            (progn
+              (niwa-collaboration--dispatch-frame
+               room 1 (list :t "hello" :proto niwa-collaboration--protocol-version
+                            :name "Viewer" :guestId "view-one"))
+              (let ((welcome (cl-find "welcome" frames :test #'equal
+                                      :key (lambda (entry) (plist-get (cdr entry) :t)))))
+                (should (eql (car welcome) 1))
+                (should (eq t (plist-get (cdr welcome) :readOnly)))
+                (should-not (plist-get (cdr welcome) :commands)))
+              (should-not (string-search marker (format "%S" frames)))
+              (setq calls `(("Delegate" :action "report" :text ,marker)))
+              (let* ((request (niwa-coordination-delegate session "Run and report privately."))
+                     (id (plist-get request :id))
+                     (task-id (plist-get request :recipient-id))
+                     (task (niwa-coordination--live-buffer task-id)))
+                (niwa-admission-test--wait-turn task "Run and report privately." #'prompts)
+                (niwa-admission-test--wait-turn chat marker #'prompts)
+                (niwa-test--await 5 "Connected viewer did not receive the later report"
+                  (or observer-error
+                      (cl-some (lambda (entry)
+                                 (let* ((frame (cdr entry)) (record (plist-get frame :record)))
+                                   (and (memq (car entry) '(0 1))
+                                        (equal "record" (plist-get frame :t))
+                                        (equal "report" (alist-get "mailType" record nil nil #'equal))
+                                        (equal task-id (alist-get "sender" record nil nil #'equal))
+                                        (equal marker (alist-get "text" record nil nil #'equal)))))
+                               frames)))
+                (should-not observer-error)
+                (niwa-collaboration--dispatch-frame
+                 room 1 '(:t "prompt" :text "Unauthorized viewer launch."))
+                (niwa-coordination-replay session)
+                (should-not (niwa-session-pending-follow-ups session))
+                (should-not (niwa-turn-busy-p chat))
+                (should (= 1 (niwa-session-turn-count session)))
+                (should (= 1 (cl-count-if (lambda (prompt) (string-search marker prompt)) (prompts))))
+                (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+                (should (= 1 (length (niwa-coordination-requests workspace))))
+                (should (equal route (niwa-workspace-inbox-thread-binding workspace connection "thread")))
+                (should-not (niwa-workspace-outbox-sends workspace))
+                (should-not (niwa-recording-adapter-sent adapter))))
+          (niwa-collaboration-stop-session chat))))))
+
+(defun niwa-admission-test--blocked-assignment (engine)
+  "Run a hook-stopped assignment and retry on ENGINE without a second report."
+  (niwa-admission-test--with-engine engine
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (blocked (file-name-concat (niwa-workspace-root workspace) "ran-command"))
+           (command `(("Bash" :command ,(concat "touch " (shell-quote-argument blocked))
+                       :description "Run fixture build")))
+           (blocker "Missing fixture build approval")
+           (stops 0)
+           (niwa-pre-tool-use-functions
+            (list (lambda (event)
+                    (when (equal "Bash" (plist-get event :tool-name))
+                      (cl-incf stops)
+                      (setq calls nil)
+                      (list :continue nil :stop-reason blocker))))))
+      (setq calls command)
+      (let* ((request (niwa-coordination-test--delegate session "Run the fixture build."))
+             (id (plist-get request :id))
+             (task-id (plist-get request :recipient-id))
+             (task (niwa-coordination--live-buffer task-id))
+             (report-id (format "report:%s" id)))
+        (niwa-admission-test--wait-turn task "Run the fixture build." #'prompts)
+        (ert-info ((format "Tool results: %S" results)) (should (= 1 stops)))
+        (should-not (file-exists-p blocked))
+        (niwa-admission-test--wait-turn chat blocker #'prompts)
+        (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+        (let (kill-buffer-query-functions) (kill-buffer task))
+        (setq task (niwa-coordination--session-buffer workspace task-id)
+              calls command)
+        (niwa-admission-test--owner-send task "Retry the blocked build.")
+        (niwa-admission-test--wait-turn task "Retry the blocked build." #'prompts)
+        (should (= 2 stops))
+        (niwa-coordination-replay session)
+        (with-current-buffer chat
+          (should (= 1 (cl-count report-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                                 :key (lambda (span) (plist-get (plist-get span :record) :id))
+                                 :test #'equal))))
+        (should (= 1 (niwa-session-turn-count session)))
+        (should-not (file-exists-p blocked))))))
+
+(niwa-deftest niwa-coordination-report/hook-stopped-assignment ()
+  ,test
+  (test)
+  :doc "gptel reports the blocker once on the addressed route"
+  (niwa-admission-test--blocked-assignment 'gptel)
+  :doc "ACP reports the blocker once on the addressed route"
+  (niwa-admission-test--blocked-assignment 'acp))
+
 (defun niwa-admission-test--draft (engine)
   "Stage a real reply through ENGINE with no connection reply setting."
   (niwa-admission-test--with-engine engine
@@ -300,6 +421,10 @@
   (niwa-admission-test--report 'gptel)
   :doc "an internal report wakes the ACP owner without producing an Outbox send"
   (niwa-admission-test--report 'acp)
+  :doc "a gptel shared chat and its view link receive a private report once"
+  (niwa-admission-test--shared-report 'gptel)
+  :doc "an ACP shared chat and its view link receive a private report once"
+  (niwa-admission-test--shared-report 'acp)
   :doc "gptel stages but cannot deliver a reply without a connection reply setting"
   (niwa-admission-test--draft 'gptel)
   :doc "ACP stages but cannot deliver a reply without a connection reply setting"
