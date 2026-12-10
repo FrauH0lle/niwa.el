@@ -243,11 +243,11 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
   (require 'niwa-tool-render-data)
   (require 'niwa-view)
   (require 'niwa-view-agent)
-  (require 'niwa-view-render)
-  (unless (file-equal-p (symbol-file 'niwa-view--full-rerender 'defun)
-                        (file-name-concat niwa-graphical-check--root
-                                          "niwa-view-render.el"))
-    (error "Graphical fixture loaded view code outside this checkout"))
+  (require 'niwa-view-redraw)
+  (let ((source (symbol-file 'niwa-view--full-rerender 'defun))
+        (expected (file-name-concat niwa-graphical-check--root "niwa-view-redraw.el")))
+    (unless (and source (file-equal-p source expected))
+      (error "Graphical fixture expected view code from %s, got %S" expected source)))
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data data-buf "Review the graphical fixture.\n\n" nil)
     (niwa-view-test--insert-data

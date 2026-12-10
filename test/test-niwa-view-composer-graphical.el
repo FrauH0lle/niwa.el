@@ -313,6 +313,7 @@
                                          (niwa-view-composer-graphical--header dock))))
             (should (<= queries 1))
             (set-window-start transcript (with-current-buffer view-buf (point-min)))
+            (niwa-view-composer-graphical--settle)
             (should (string-search "Back to bottom"
                                    (niwa-view-composer-graphical--header dock))))
         (advice-remove 'pos-visible-in-window-p observe)))))
