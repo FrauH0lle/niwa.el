@@ -295,6 +295,19 @@ The placement is (FRAME GEOMETRY FONT BACKGROUND)."
     (niwa-view-native--close (nth 2 entry)))
   (setq niwa-view-native--entries nil))
 
+(defun niwa-view-native--reusable-placement (key window)
+  "Return the placement of surface KEY in WINDOW when nothing could move it.
+Redisplay verified it against WINDOW's layout key, which holds every input
+placement depends on.  A rearm resubmits unchanged rows about once a second,
+and `posn-at-point' walks the display from the window start: several
+milliseconds in a long transcript."
+  (when-let* ((entry (assoc key niwa-view-native--entries))
+              ((window-live-p window))
+              ((eq (frame-visible-p (window-frame window)) t))
+              (checked (alist-get window niwa-view-native--checked))
+              ((equal checked (niwa-view-native--layout-key window))))
+    (nth 3 entry)))
+
 (defun niwa-view-native-sample (target)
   "Return TARGET's last native presentation phase, including invalidated pixels."
   (if-let* ((entry (cl-find target niwa-view-native--entries :key #'caar :test #'eq)))
@@ -453,7 +466,10 @@ animation stops: retrying reopened it about once a second."
                   (condition-case nil
                       (dolist (window (niwa-view--windows 'visibility))
                         (when (niwa-view-native--visible-p target window)
-                          (let* ((placement (niwa-view-native--placement target window))
+                          (let* ((placement
+                                  (or (niwa-view-native--reusable-placement
+                                       (list target window) window)
+                                      (niwa-view-native--placement target window)))
                                  (frame (car placement))
                                  (geometry (cadr placement))
                                  (font (nth 2 placement))

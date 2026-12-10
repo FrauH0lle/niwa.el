@@ -10,7 +10,9 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-view-native)
+(require 'niwa-view-animation)
 (require 'niwa-view)
+(require 'niwa-view-stream)
 (require 'hl-line)
 
 (defmacro niwa-view-native-test--deftest (object options &rest body)
@@ -222,6 +224,50 @@
             (redisplay--unhighlight-overlay-function
              (window-parameter window 'hl-line-overlay))
             (set-window-parameter window 'hl-line-overlay nil)))))))
+
+(niwa-view-native-test--deftest niwa-view-native-sync/verified-placement
+  (:doc "Reuses a placement redisplay verified until its layout inputs change.")
+  (let ((pre-redisplay-functions nil))
+    (save-window-excursion
+      (with-temp-buffer
+        (insert "Working... · 1s\n")
+        (set-window-buffer (selected-window) (current-buffer))
+        (goto-char (point-max))
+        (let* ((noninteractive nil)
+               (window (selected-window))
+               (niwa-view-native--views (make-hash-table :test #'eq))
+               (target (cons (copy-marker 1) (copy-marker 11)))
+               (specs (list (list target 'ascii "Working..." 'default 0.24)))
+               (placements 0) (opens 0))
+          (unwind-protect
+              (cl-letf (((symbol-function 'niwa-view-native-available-p) (lambda (_) t))
+                        ((symbol-function 'niwa-view-native--visible-p) (lambda (&rest _) t))
+                        ((symbol-function 'frame-visible-p) (lambda (_) t))
+                        ((symbol-function 'niwa-view-native--placement)
+                         (lambda (_target win)
+                           (cl-incf placements)
+                           (list (window-frame win) [8 42 80 21 16] "Mono 16px" "#000000")))
+                        ((symbol-function 'niwa-view-animation--colors)
+                         (lambda (&rest _) '("#ffffff" . "#000000")))
+                        ((symbol-function 'niwa-view-native--timeline) (lambda (&rest _) [1.0]))
+                        ((symbol-function 'niwa-view-native--move) (lambda (&rest _) t))
+                        ((symbol-function 'niwa-view-native--open)
+                         (lambda (&rest _) (cl-incf opens))))
+                (niwa-view-native-sync specs 0 #'ignore)
+                (run-hook-with-args 'pre-redisplay-functions window)
+                (should (= placements 1))
+                ;; The once-a-second rearm resubmits the unchanged row.
+                (niwa-view-native-sync specs 1 #'ignore)
+                (run-hook-with-args 'pre-redisplay-functions window)
+                (should (= placements 1))
+                ;; Changed text can move the row: place it again.
+                (goto-char (point-max))
+                (insert "more\n")
+                (niwa-view-native-sync specs 2 #'ignore)
+                (run-hook-with-args 'pre-redisplay-functions window)
+                (should (= placements 2))
+                (should (= opens 1)))
+            (niwa-view-native-stop)))))))
 
 (niwa-view-native-test--deftest niwa-view-native-sync/moved
   (:doc "Moves the surface of a replaced target that text above displaced.")
