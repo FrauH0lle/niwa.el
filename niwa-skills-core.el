@@ -273,11 +273,19 @@ skills."
   "Return persisted disabled skill keys for WORKSPACE."
   (plist-get (niwa-skills--read-state workspace) :disabled-keys))
 
+(defvar niwa-skills--source-key-cache (make-hash-table :test #'equal)
+  "Identity keys by skill source path, valid until the next skills scan.
+Every prompt build derives each listed skill's address from its key, and
+resolving the true name walks the file system, remotely over TRAMP.")
+
 (defun niwa-skills-source-key (source-file)
   "Return the stable identity key for SOURCE-FILE."
   (when source-file
-    (concat "file:" (or (ignore-errors (file-truename source-file))
-                        (expand-file-name source-file)))))
+    (or (gethash source-file niwa-skills--source-key-cache)
+        (puthash source-file
+                 (concat "file:" (or (ignore-errors (file-truename source-file))
+                                     (expand-file-name source-file)))
+                 niwa-skills--source-key-cache))))
 
 (defun niwa-skills--workspace-source-key (source-file workspace)
   "Return portable persisted identity for SOURCE-FILE in WORKSPACE."
@@ -1205,8 +1213,12 @@ are refreshed to match the freshly scanned skill set."
          (root (and ws (niwa-workspace-root ws)))
          (buffer (or buffer (current-buffer)))
          (old-skills (niwa-session-skills session))
-         (skills (niwa-skills--preserve-active-skills
-                  (niwa-skills-scan root nil ws) old-skills))
+         (skills (progn
+                   ;; A rescan re-establishes identity, so a moved symlink
+                   ;; target reaches the keys here.
+                   (clrhash niwa-skills--source-key-cache)
+                   (niwa-skills--preserve-active-skills
+                    (niwa-skills-scan root nil ws) old-skills)))
          (dirs (niwa-skills--collect-roots root skills ws)))
     (setf (niwa-session-skills session) skills)
     (when (buffer-live-p buffer)
@@ -1765,6 +1777,7 @@ restarting Emacs."
   (clrhash niwa-skills--dir-buffers)
   (clrhash niwa-skills--dirty-buffers)
   (clrhash niwa-skills--frontmatter-cache)
+  (clrhash niwa-skills--source-key-cache)
   (clrhash niwa-skills--mtime-cache)
   (clrhash niwa-skills--remote-watch-states))
 

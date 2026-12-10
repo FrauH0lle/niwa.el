@@ -439,6 +439,8 @@ target is gone, which is slow, noisy, and order dependent."
     (niwa-view--release-markdown-fontify-buffer))
   (when (boundp 'niwa-skills--frontmatter-cache)
     (clrhash niwa-skills--frontmatter-cache))
+  (when (boundp 'niwa-skills--source-key-cache)
+    (clrhash niwa-skills--source-key-cache))
   ;; A paced stream starts the Emacs-wide pause guard on first use.
   (when (bound-and-true-p niwa-transport--pause-guard)
     (delete-process niwa-transport--pause-guard)

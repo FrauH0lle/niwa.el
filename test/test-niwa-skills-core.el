@@ -1651,6 +1651,32 @@ description: Review changed code
           (should (equal (niwa-skills-source-key source)
                          (niwa-skills-source-key alias)))
           (should-not (niwa-skills-source-key nil)))
+      (delete-directory root t)))
+
+  :doc "keeps a key until the next scan re-establishes identity"
+  (let* ((niwa-skills-include-bundled nil)
+         (root (make-temp-file "niwa-skills-source-key-scan-" t))
+         (niwa-user-dir (file-name-as-directory
+                         (file-name-concat root "user")))
+         (first (file-name-concat root "first.md"))
+         (second (file-name-concat root "second.md"))
+         (alias (file-name-concat root "alias.md"))
+         (session (niwa-session-create
+                   "main" (niwa-skills-test--make-workspace root))))
+    (unwind-protect
+        (let ((niwa-skill-dirs nil))
+          (with-temp-file first)
+          (with-temp-file second)
+          (make-symbolic-link first alias)
+          (should (equal (niwa-skills-source-key first)
+                         (niwa-skills-source-key alias)))
+          (delete-file alias)
+          (make-symbolic-link second alias)
+          (should (equal (niwa-skills-source-key first)
+                         (niwa-skills-source-key alias)))
+          (niwa-skills-install session)
+          (should (equal (niwa-skills-source-key second)
+                         (niwa-skills-source-key alias))))
       (delete-directory root t))))
 
 (niwa-deftest niwa-skills--workspace-source-key ()
