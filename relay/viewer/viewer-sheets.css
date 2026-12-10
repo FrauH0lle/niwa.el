@@ -5,6 +5,7 @@
    in the row, their popover a mere wrapper, and Progress is a plain list. */
 .sheet-close,.lobby-more,.task-fold,.section-count { display:none; }
 .lobby-facts,.lobby-row-menu { display:contents; color:inherit; }
+#lobby-list .lobby-open[aria-disabled="true"] { color:var(--muted); cursor:default; transform:none; }
 @media (min-width:641px) {
   #activity > summary { pointer-events:none; cursor:default; }
   #session-box #activity > summary::after { content:none; }
@@ -101,7 +102,7 @@
   #lobby-list .lobby-open { position:absolute; inset:0; padding:11px 52px 0 0; border:0; border-radius:0; background:none; color:transparent; font-size:12px; line-height:22px; text-align:right; filter:none; }
   #lobby-list .lobby-open:active { background:color-mix(in srgb,var(--accent-soft) 55%,transparent); }
   #lobby-list .lobby-open:focus-visible { outline-offset:-2px; }
-  #lobby-list .lobby-open:disabled { display:flex; justify-content:flex-end; align-items:flex-start; opacity:1; color:var(--muted); background:color-mix(in srgb,var(--ground) 72%,transparent); }
+  #lobby-list .lobby-open[aria-disabled="true"] { display:flex; justify-content:flex-end; align-items:flex-start; background:color-mix(in srgb,var(--ground) 72%,transparent); }
   #lobby-list .lobby-more { position:relative; flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border:0; background:none; color:var(--muted); font-size:18px; }
   #lobby-list .lobby-row-menu { display:none; position:fixed; inset:auto; margin:0; min-width:11rem; padding:4px 0; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow); }
   #lobby-list .lobby-row-menu:popover-open { display:grid; }

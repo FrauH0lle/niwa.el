@@ -106,9 +106,11 @@
     }
 
     function open(row, button) {
+      // Keep the task in the focus order while the host resumes it.
+      if (button.ariaDisabled === 'true') return;
       const reqId = ++requestSequence;
       opening.set(reqId, {id: row.id, button});
-      button.disabled = true;
+      button.ariaDisabled = 'true';
       button.textContent = 'Opening…';
       send({t: 'open-session', reqId, id: row.id});
     }
@@ -126,7 +128,8 @@
     function restorePending(requests, id, button) {
       for (const request of requests.values()) {
         if (request.id !== id) continue;
-        button.disabled = true;
+        button.disabled = request.button.disabled;
+        button.ariaDisabled = request.button.ariaDisabled;
         button.textContent = request.button.textContent;
         request.button = button;
         break;
@@ -365,7 +368,7 @@
         navigate(frame.link);
         return;
       }
-      button.disabled = false;
+      button.ariaDisabled = null;
       button.textContent = 'Open';
       notice(typeof frame.message === 'string' ? frame.message
              : 'The session could not be opened.');

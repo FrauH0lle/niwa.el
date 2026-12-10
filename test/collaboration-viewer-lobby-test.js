@@ -119,8 +119,10 @@ function openButton(nodes, index) {
   lobby.show(listing);
   const button = openButton(nodes, 1);
   button.dispatch('click');
+  assert.ok(!button.disabled, 'pending Open stays in the focus order');
+  assert.equal(button.ariaDisabled, 'true');
+  button.dispatch('click');
   assert.deepEqual(plain(sent), [{t: 'open-session', reqId: 1, id: 'b'}]);
-  assert.equal(button.disabled, true);
   assert.equal(textOf(button), 'Opening…');
   lobby.opened({t: 'open-session', reqId: 1, ok: true,
                 link: 'https://relay.example/#room.secret'});
@@ -139,7 +141,7 @@ function openButton(nodes, index) {
   lobby.opened({t: 'open-session', reqId: 1, ok: false,
                 message: 'This session needs a decision in Emacs first'});
   assert.deepEqual(followed, []);
-  assert.equal(button.disabled, false);
+  assert.equal(button.ariaDisabled, null);
   assert.equal(textOf(button), 'Open');
   assert.deepEqual(notices, ['This session needs a decision in Emacs first']);
 }
@@ -229,11 +231,13 @@ function openButton(nodes, index) {
   lobby.show({...listing, sessions: [...listing.sessions].reverse(), schedules: jobs});
   assert.match(textOf(nodes['lobby-schedule-list']), /Build/);
   assert.equal(textOf(buttons()[0]), 'Opening…');
-  assert.deepEqual(buttons().map(b => !!b.disabled), [true, true, true]);
+  assert.equal(buttons()[0].ariaDisabled, 'true');
+  assert.deepEqual(buttons().map(b => !!b.disabled), [false, true, true]);
   lobby.renamed({reqId: 2, ok: false});
-  assert.deepEqual(buttons().map(b => !!b.disabled), [true, false, true]);
+  assert.deepEqual(buttons().map(b => !!b.disabled), [false, false, true]);
   lobby.disconnected();
   lobby.show({...listing, schedules: []});
+  assert.notEqual(buttons()[0].ariaDisabled, 'true');
   assert.deepEqual(buttons().map(b => !!b.disabled), [false, false, false]);
   lobby.opened({reqId: 1, ok: true, link: 'stale'});
   assert.deepEqual(followed, []);

@@ -82,7 +82,7 @@ const ARCHIVED_AGENT_ARTIFACT_TEXT = 'Archived agent artifact from segment 3.';
 const FILE_TEXT = 'The project file reached the new tab.';
 
 // What the stand-in host answers in each room.
-function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions) {
+function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession) {
   const store = {t: 'store-artifacts', artifacts: [
     {id: 'page', title: 'Page', kind: 'html', artifact: 'page/index.html',
      versions: 1, modified: 1, size: PAGE_HTML.length, attached: true},
@@ -159,7 +159,8 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
           {id: 's1', name: 'Feature work', updated: 1, preview: 'Hello',
            live: true, shared: true}]});
       } else if (frame.t === 'open-session') {
-        reply({t: 'open-session', reqId: frame.reqId, ok: true, link: sessionRoom.link});
+        if (openSession) openSession(frame, reply);
+        else reply({t: 'open-session', reqId: frame.reqId, ok: true, link: sessionRoom.link});
       } else if (frame.t === 'store-action' && frame.action === 'conversation') {
         // A whiteboard's conversation link names the item its editor opens.
         const hash = sessionRoom.link.indexOf('#');
@@ -194,10 +195,10 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
 
 async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [], sharedItem = null, coldAgent = false,
                               archives = null, agentRecords = null, viewport = {width: 1200, height: 800},
-                              touch = false, lobbySessions = null, timezoneId} = {}) {
+                              touch = false, lobbySessions = null, timezoneId, openSession} = {}) {
   const context = await browser.newContext({viewport, hasTouch: touch, timezoneId});
   const page = await context.newPage();
-  const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions);
+  const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession);
   const keys = {};
   for (const room of [lobbyRoom, sessionRoom, forkRoom]) {
     keys[room.id] = await crypto.subtle.importKey(
@@ -368,6 +369,53 @@ test('wake-up and late-delivery patches leave the active lobby row and pointer p
     const opened = page.waitForEvent('host-frame', {predicate: f => f.t === 'open-session'});
     await page.mouse.up();
     assert.equal((await opened).id, 'room15');
+  } finally { await browser.close(); }
+});
+
+test('a refused task open leaves keyboard focus on the task so the owner can retry', async () => {
+  const browser = await chromium.launch();
+  try {
+    const lobbySessions = [{id: 'task', kind: 'task', name: 'Fix parsing'},
+                           {id: 'workspace', kind: 'workspace', name: 'Workspace chat'}];
+    let answer;
+    let opens = 0;
+    const page = await open(browser, {viewport: {width: 375, height: 629}, lobbySessions,
+      openSession(frame, reply) {
+        assert.equal(frame.id, 'task');
+        if (++opens === 1) answer = fields => reply({t: 'open-session', reqId: frame.reqId, ...fields});
+        else reply({t: 'open-session', reqId: frame.reqId, ok: true, link: sessionRoom.link});
+      }});
+    await page.goto(lobbyRoom.link);
+    const task = page.getByRole('button', {name: 'Open Task · Fix parsing', exact: true});
+    await page.getByRole('button', {name: 'Open Workspace · proj', exact: true}).focus();
+    await page.keyboard.press('Tab'); // Workspace row's More actions
+    await page.keyboard.press('Tab');
+    const hasFocus = () => task.evaluate(node => node === document.activeElement && node.matches(':focus-visible'));
+    assert.ok(await hasFocus(), 'Tab reaches the task with a keyboard focus indicator');
+    const received = page.waitForEvent('host-frame', {predicate: frame => frame.t === 'open-session'});
+    await page.keyboard.press('Enter');
+    await received;
+    await task.and(page.getByText('Opening…', {exact: true})).waitFor();
+    assert.ok(await task.isDisabled(), 'the task exposes its pending disabled state');
+    const pendingFocus = [];
+    for (const width of [375, 390, 1200]) {
+      await page.setViewportSize({width, height: width === 1200 ? 800 : 629});
+      pendingFocus.push(await hasFocus());
+      assert.ok(await page.locator('#lobby-list').evaluate(list => list.scrollWidth <= list.clientWidth));
+      await capture(page, `task-open-pending-${width}`);
+    }
+    await page.setViewportSize({width: 375, height: 629});
+
+    await page.keyboard.press('Space'); // Must not submit again while the first open is pending.
+    await answer({ok: false, message: 'Session could not be opened.'});
+    await page.getByText('Session could not be opened.', {exact: true}).waitFor();
+    await capture(page, 'task-open-refused');
+    assert.deepEqual({pending: pendingFocus, refused: await hasFocus()}, {pending: [true, true, true], refused: true},
+      'focus stays on the task while opening and after a refusal');
+    assert.equal(opens, 1);
+    await page.keyboard.press('Enter');
+    await page.locator('#session-label').getByText('Feature work', {exact: true}).waitFor();
+    assert.equal(opens, 2);
   } finally { await browser.close(); }
 });
 
