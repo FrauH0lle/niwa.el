@@ -770,9 +770,6 @@ Journal, active-goal and goal-policy belong to other conversation context.")
 (niwa-define-prompt-component tool-orchestration
   :producer #'niwa-system--tool-orchestration-prompt)
 
-(niwa-define-prompt-component permission-review-role
-  :file "prompts/permissions/approval-review-system.md")
-
 (niwa-define-prompt-component buddy-role
   :file "prompts/system/buddy.md")
 
@@ -797,10 +794,6 @@ Journal, active-goal and goal-policy belong to other conversation context.")
                 skills
                 active-goal
                 goal-policy))
-
-(niwa-define-prompt-profile permission-review
-  :workspace-aware nil
-  :components '(permission-review-role))
 
 (niwa-define-prompt-profile buddy
   :workspace-aware t

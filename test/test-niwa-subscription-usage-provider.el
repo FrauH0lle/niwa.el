@@ -146,7 +146,9 @@
                         (apply original-retrieve (concat url "/usage") callback args)))
                      ((symbol-function 'niwa-transport-run-at-time)
                       (lambda (seconds function &rest args)
-                        (setq timer (apply original-timer (if (eql seconds 30) 0.2 seconds)
+                        (setq timer (apply original-timer
+                                           (if (and (eql seconds 30) (not ,status) (not ,cancel))
+                                               0.2 seconds)
                                            function args)))))
              (setq cancel (niwa-subscription-usage-provider-fetch backend
                             (lambda (text error) (push (list text error) results))))

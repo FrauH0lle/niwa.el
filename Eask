@@ -17,7 +17,6 @@
        '("prompts/goals" "prompts/goals/*.md")
        '("prompts/memory" "prompts/memory/*.md")
        '("prompts/init" "prompts/init/*.md")
-       '("prompts/permissions" "prompts/permissions/*.md")
        '("prompts/system" "prompts/system/*.md")
        '("prompts/tones" "prompts/tones/*.md")
        '("skills/analyze-log" "skills/analyze-log/SKILL.md")

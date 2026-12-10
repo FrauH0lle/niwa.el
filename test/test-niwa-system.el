@@ -113,7 +113,7 @@
     (should (string-search "check current sources" main))
     (should (string-match-p "evidence to use for the user's task" main))
     (should (string-match-p "weaken, delete, skip, or" main))
-    (should (string-match-p "final permission denial" main))
+    (should (string-search "do not repeat or circumvent it" main))
     (should (string-match-p "automatic compaction" main))
     (should (string-search "Tasks, blockers, deadlines, progress, and decisions belong" main))
     (should (string-search "No memory change is a successful outcome" main))
@@ -1104,7 +1104,7 @@
               (if (equal name "worker")
                   (should (string-search "Persistent memory" prompt))
                 (should (string-search "source/task attribution" prompt)))))
-          (dolist (profile '(permission-review buddy buddy-guide))
+          (dolist (profile '(buddy buddy-guide))
             (let ((prompt (niwa-system-build-prompt profile :workspace workspace
                                                       :working-directory root :session session)))
               (should-not (string-match-p "Recent journal evidence\\|Map-only lesson" prompt)))))
