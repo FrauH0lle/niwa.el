@@ -199,6 +199,37 @@
       (should (string-match-p "Keep this task"
                               (plist-get target :anchor-text)))))
 
+  :doc "anchors a child whose inherited context ends inside open reasoning"
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (let ((parent
+           (niwa-agent-invocation--create :path "/root/parent")))
+      (test-niwa-compact--insert-agent-task
+       parent "parent" "Inherited prompt."))
+    ;; The fork snapshot was taken while the parent was still reasoning.
+    (insert "#+begin_reasoning\nInherited thought.\n\n")
+    (test-niwa-compact--insert-agent-task
+     invocation "inspect" "Keep this task.")
+    (insert "#+begin_reasoning\nChild thought.\n#+end_reasoning\n")
+    (let ((start (point)))
+      (insert "Agent response.\n")
+      (put-text-property start (point) 'gptel 'response))
+    (should (niwa-agent-conversation-save invocation))
+    (let ((target (niwa-compact-target-agent-target invocation)))
+      (should target)
+      (should (string-match-p "Keep this task"
+                              (plist-get target :anchor-text)))
+      (should-not (string-match-p "Inherited"
+                                  (plist-get target :anchor-text)))
+      ;; Later continuations reuse the scan of the unchanged prefix.
+      (let ((start (point-max)))
+        (goto-char start)
+        (insert "More response.\n")
+        (put-text-property start (point) 'gptel 'response))
+      (should (equal (plist-get target :body-start)
+                     (plist-get (niwa-compact-target-agent-target invocation)
+                                :body-start)))))
+
   :doc "accepts a tool-only agent turn after the marked task"
   (test-niwa-compact--with-persisted-agent
       (agent-buffer invocation session canonical-path parent-buffer)

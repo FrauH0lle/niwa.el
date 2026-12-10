@@ -164,9 +164,11 @@
 ;; `niwa-transcript'
 (declare-function niwa-transcript--mailbox-any-block-at-point
                   "niwa-transcript" (limit))
-(declare-function niwa-transcript-segments
-                  "niwa-transcript" (start end))
-(autoload 'niwa-transcript-segments "niwa-transcript")
+(declare-function niwa-transcript-cache-create "niwa-transcript" (&rest slots))
+(declare-function niwa-transcript-cached-segments
+                  "niwa-transcript" (cache &optional origin))
+(autoload 'niwa-transcript-cache-create "niwa-transcript")
+(autoload 'niwa-transcript-cached-segments "niwa-transcript")
 
 ;; `niwa-utilities'
 (declare-function niwa--same-file-p "niwa-utilities" (a b))
@@ -205,6 +207,22 @@
 
 (defvar-local niwa-compact-target-current-request-hook-context nil
   "SessionStart context to inject into the current auto-compacted request.")
+
+(defvar-local niwa-compact-target--segment-caches nil
+  "Transcript caches for this buffer's compaction scans, by role.
+Every agent continuation segments the transcript after the task heading and
+after the summary again.  It grows at the end, so a cache rescans only the
+changed tail.")
+
+(defun niwa-compact-target--segments-after (role start)
+  "Return canonical segments from START to the end of the accessible buffer.
+ROLE names this buffer's cache for scans beginning at START."
+  (let ((cache (or (alist-get role niwa-compact-target--segment-caches)
+                   (setf (alist-get role niwa-compact-target--segment-caches)
+                         (niwa-transcript-cache-create)))))
+    (save-restriction
+      (narrow-to-region start (point-max))
+      (niwa-transcript-cached-segments cache))))
 
 (defun niwa-compact-target-current-persisted-p ()
   "Return non-nil when current buffer can use segment rotation."
@@ -306,7 +324,8 @@ inherited history.  A queued-mail wake prompt is not an assignment."
       ;; source so a restored user run cannot include the old task or summary.
       (narrow-to-region start (point-max))
       (save-excursion
-        (dolist (segment (niwa-transcript-segments (point-min) (point-max)))
+        (dolist (segment (niwa-compact-target--segments-after
+                          'assignment (point-min)))
           (pcase-let ((`(,type ,begin ,end) segment))
             (pcase type
               ('user
@@ -358,7 +377,7 @@ inherited history.  A queued-mail wake prompt is not an assignment."
                (cl-find-if
                 (lambda (segment)
                   (memq (car segment) '(response reasoning tool)))
-                (niwa-transcript-segments task-heading (point-max)))))
+                (niwa-compact-target--segments-after 'task task-heading))))
     (let* ((summary-bounds (niwa-compact-evidence-agent-summary-bounds invocation))
            (anchor-end (or (plist-get summary-bounds :begin)
                            (cadr first-output))))
