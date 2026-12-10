@@ -3304,6 +3304,11 @@ prepares evidence in a child and retains admission until the editor validates th
 unchanged source and publishes the pin; explicit checkpoints remain synchronous.
 
 A session with unread published mailbox items cannot be expired or deleted.
+An outstanding helper request also keeps its requester until the coordination
+record confirms the outcome and, for a report, its delivery.
+Expiry retains sessions whose published mailbox cannot be read. The Sessions
+picker labels that hold and offers permanent deletion after warning that
+unread mail may be lost. Other deletion blockers still apply.
 Deletion checks the publication named by the lease it acquired, not an earlier
 catalog scan. A committed report may therefore live only in its recipient's
 mailbox until the recipient reads it.

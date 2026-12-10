@@ -58,6 +58,11 @@
 (autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
 (autoload 'niwa-session-persistence-restore "niwa-session-persistence")
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-outstanding-requests
+                  "niwa-coordination" (workspace session-id))
+(autoload 'niwa-coordination-outstanding-requests "niwa-coordination")
+
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
 (declare-function niwa-session-publication-read-batch
@@ -412,7 +417,10 @@ OBSERVE-SIDECAR receives each compatible directory and its verified sidecar."
                            (list :status 'undiscoverable
                                  :diagnostic (error-message-string err)))))))
                  (if (eq (plist-get record :kind) 'incompatible)
-                     (push record incompatible)
+                     (push (if (plist-get observation :mailbox-unreadable)
+                               (plist-put record :mailbox-unreadable t)
+                             record)
+                           incompatible)
                    (when observe-sidecar
                      (funcall observe-sidecar entry (plist-get observation :sidecar-data)))
                    (push record sessions))))))
@@ -680,10 +688,11 @@ at `size unavailable' rather than hiding the chooser."
 
 (defun niwa-session-persistence--incompatible-reason (entry)
   "Return the human-readable incompatibility reason for ENTRY."
-  (if (eq (plist-get entry :status) 'unsupported)
-      (format "unsupported %s"
-              (or (plist-get entry :version) "version missing"))
-    (format "%s: %s" (plist-get entry :status) (plist-get entry :diagnostic))))
+  (cond
+   ((plist-get entry :mailbox-unreadable) "Unreadable mailbox; held from expiry")
+   ((eq (plist-get entry :status) 'unsupported)
+    (format "unsupported %s" (or (plist-get entry :version) "version missing")))
+   (t (format "%s: %s" (plist-get entry :status) (plist-get entry :diagnostic)))))
 
 (defun niwa-session-persistence--format-incompatible-candidate (entry)
   "Return a `completing-read' display string for incompatible ENTRY."
@@ -802,7 +811,7 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                (lambda (entry)
                  (cons
                   (format
-                   "%-10s %s" "Inspect"
+                   "%-10s %s" (if (plist-get entry :mailbox-unreadable) "Delete" "Inspect")
                    (niwa-session-persistence--format-incompatible-candidate
                     entry))
                   entry))
@@ -833,7 +842,16 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                 (setq niwa-session-persistence--shared-files-accepted-p t))
               'new)
           (let ((entry (cdr (assoc choice candidates))))
-            (if (eq (plist-get entry :kind) 'incompatible)
+            (cond
+             ((plist-get entry :mailbox-unreadable)
+              (let ((path (plist-get entry :save-path)))
+                (unless (yes-or-no-p
+                         (format "The mailbox could not be read; permanently delete %s and any unread mail? " path))
+                  (signal 'quit nil))
+                (unless (niwa-session-persistence--delete-saved workspace path 0 'unread t)
+                  (user-error "Session retained: another deletion blocker remains"))
+                'refresh))
+             ((eq (plist-get entry :kind) 'incompatible)
                 (if (eq (plist-get entry :status) 'undiscoverable)
                     (niwa-diagnostic-user-error (niwa-diagnostic-scope workspace) "Session transcript is not safely inspectable: %s"
 						   (plist-get entry :diagnostic))
@@ -842,7 +860,8 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                    :buffer
                    (niwa-session-artifacts-inspect-cold-session
                     (plist-get entry :save-path)
-                    (plist-get entry :publication) (niwa-diagnostic-scope workspace))))
+                    (plist-get entry :publication) (niwa-diagnostic-scope workspace)))))
+             (t
               (let* ((assessment (plist-get entry :cleanup))
                      (action (when (plist-get assessment :recoverable)
                                (completing-read
@@ -881,7 +900,7 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                                   (t "Review the last committed transcript; prior client-local staging may be unavailable."))))
                       (if (and fork-chat buffer)
                           (list :action 'fork-chat :buffer buffer :chat fork-chat)
-                        buffer)))))))))))))
+                        buffer))))))))))))))
 
 (defun niwa-session-persistence-choose-conversation-variant
     (variants current-session-id)
@@ -1134,6 +1153,7 @@ through their owners before deletion; failure may retain approved omissions."
             (niwa-session-durability-discard-session
              session
              (lambda ()
+               (niwa-session-persistence--assert-no-outstanding-request workspace directory)
                (niwa-session-persistence--discard-identity workspace entry session)
                (dolist (proof (cdr (niwa-journal-pins-observe directory)))
 		 (when (eq 'verify (plist-get proof :op))
@@ -1153,15 +1173,22 @@ through their owners before deletion; failure may retain approved omissions."
           (error (user-error "Session retained; approved recovery/capture actions may have completed: %s"
                              (error-message-string err))))))))
 
+(defun niwa-session-persistence--assert-no-outstanding-request (workspace save-path)
+  "Keep SAVE-PATH while WORKSPACE may still need it as a return address."
+  (when (niwa-coordination-outstanding-requests
+         workspace (file-name-nondirectory (directory-file-name save-path)))
+    (user-error "Session retained: it has an outstanding helper request")))
+
 (cl-defun niwa-session-persistence--delete-saved
     (workspace save-path max-age-seconds
-               &optional (note-session-ids 'unread))
+               &optional (note-session-ids 'unread) allow-unreadable)
   "Delete saved session SAVE-PATH unless something may still hold it.
 Journal pins always keep it.  Deletion uses
 `niwa-session-durability-delete-abandoned' with MAX-AGE-SECONDS.
 Original note conversations
 require proof that WORKSPACE no longer references them.  NOTE-SESSION-IDS
 is the sweep's reference snapshot, or `unread' to obtain it here.
+Only confirmed deletion allows ALLOW-UNREADABLE to discard unknown mail.
 Return non-nil only when the directory was deleted."
   (and (not (niwa-journal-pins-present-p save-path))
        (let ((sidecar (condition-case nil
@@ -1185,14 +1212,18 @@ Return non-nil only when the directory was deleted."
                 (member (file-name-nondirectory (directory-file-name save-path))
                         note-session-ids)))))
        (niwa-session-durability-delete-abandoned
-        save-path max-age-seconds)))
+        save-path max-age-seconds
+        (lambda ()
+          (niwa-session-persistence--assert-no-outstanding-request workspace save-path))
+        allow-unreadable)))
 
 (defun niwa-session-persistence-delete (workspace save-path)
   "Delete WORKSPACE's saved session at SAVE-PATH now.
 The safety rules of `niwa-session-persistence-cleanup-expired' apply
 without its age cap: a session a client may still hold, or with unread mail
 or pending journal captures, is kept.  Referenced note conversations and
-uncertain note stores are kept too.  Return non-nil only when it was deleted."
+uncertain note stores are kept too.  Deleting an unreadable mailbox requires
+confirmation in the Sessions picker.  Return non-nil only when deleted."
   (niwa-session-persistence--delete-saved
    workspace save-path 0))
 
@@ -1207,7 +1238,8 @@ The `niwa-session-keep-recent-count' most-recently-updated sessions are
 never deleted regardless of age.  Original note conversations do not count
 toward that floor, and are eligible only after their notes leave the store;
 an uncertain reference check retains them.  Pending journal capture pins and
-unread mail prevent deletion.  Sessions open in this Emacs are skipped.  The
+unread or unreadable mail and outstanding helper requests prevent deletion.
+Sessions open in this Emacs are skipped.  The
 others use `niwa-session-durability-delete-abandoned', which requires the last
 lease renewal to be older than the cap.  Throttled to at most one sweep
 per `(workspace-type . workspace-id)' within

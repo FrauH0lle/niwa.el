@@ -287,7 +287,7 @@
     onLoaded: () => pinnedPrompt.refresh(),
     renderRecord:record => window.niwaTranscriptRenderer.renderRecord(
       record, scopeChip, artifacts.open, null, openExecutionResult,
-      path => agents.open({path}), destinationURL),
+      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null),
   });
   const agents = window.niwaAgentView.create({
     send, el, scopeChip, openArtifact: artifacts.open,
@@ -431,6 +431,11 @@
   });
   const activeStore = () => (lobby.active() ? lobbyStore : roomStore);
   let storeArtifacts = null;
+
+  function openReportTask(id, button) {
+    if (typeof state.lobby !== 'string') return flashNotice('The workspace lobby is not running.');
+    lobby.open({id}, button);
+  }
 
   // Only host-resolved identifiers travel in links, not arbitrary frame
   // payloads. Keep content selectors in the fragment, out of relay requests.
@@ -1172,7 +1177,7 @@
     const current = state.elements.get(record.id);
     const turn = window.niwaTranscriptRenderer.renderRecord(
       record, scopeChip, artifacts.open, previous || current, openExecutionResult,
-      path => agents.open({path}), destinationURL);
+      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null);
     if (current) {
       turn.hidden = current.hidden;
       current.replaceWith(turn);

@@ -52,7 +52,16 @@
     (let ((records (niwa-collaboration--canonical-records (current-buffer))))
       (should (= 2 (length records)))
       (should (equal "message" (plist-get (car records) :mailType)))
-      (should-not (equal (plist-get (car records) :id) (plist-get (cadr records) :id))))))
+      (should-not (equal (plist-get (car records) :id) (plist-get (cadr records) :id)))))
+  :doc "a task report keeps its wire type and task session identity"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (insert "<agent-message type=\"REPORT\" sender=\"task-session\">\n"
+            "The independent task finished.\n</agent-message>\n")
+    (let* ((record (car (niwa-collaboration--canonical-records (current-buffer))))
+           (wire (niwa-collaboration--json-record record)))
+      (should (equal "report" (alist-get "mailType" wire nil nil #'equal)))
+      (should (equal "task-session" (alist-get "sender" wire nil nil #'equal))))))
 
 (niwa-deftest niwa-collaboration--activity-records ()
   (let* ((records

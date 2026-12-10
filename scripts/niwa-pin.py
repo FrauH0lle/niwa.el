@@ -21,6 +21,7 @@ Protocol: one JSON object per line on stdin, one answer per line on stdout.
   {"id": I, "op": "release", "pin": N}                  close pin N
 Write and unlink optionally take "expected": [SHA256, MODE] or "absent".
 A mismatch returns "stale": true before replacing or removing the entry.
+Write with "existing_parent": true refuses to create any missing parent.
 Writes never reopen anything by name: the directory is walked (creating
 missing components with mkdirat), a temporary file is created there with
 O_CREAT|O_EXCL|O_NOFOLLOW, written and fchmodded through its descriptor and
@@ -187,7 +188,7 @@ def rmdir(path, dev, ino):
         os.close(directory)
 
 
-def write(path, mode, data, keep_link, expected):
+def write(path, mode, data, keep_link, expected, existing_parent):
     """Atomically replace PATH with DATA at MODE through descriptors only.
     KEEP_LINK refuses to replace a symlink at PATH.  Return the directories
     created on the way.  A failed write removes them again and re-raises its
@@ -197,7 +198,8 @@ def write(path, mode, data, keep_link, expected):
         raise Refused("invalid mode")
     created = []
     try:
-        place(parent, name, path, mode, data, keep_link, created, expected)
+        place(parent, name, path, mode, data, keep_link,
+              None if existing_parent else created, expected)
     except BaseException:
         left = []
         for entry in reversed(created):
@@ -292,7 +294,8 @@ def answer(request, pins):
         return {"ok": True,
                 "created": write(request.get("path"), request.get("mode"),
                                  base64.b64decode(data, validate=True),
-                                 request.get("keep_link") is True, expected)}
+                                 request.get("keep_link") is True, expected,
+                                 request.get("existing_parent") is True)}
     if op == "unlink":
         unlink(request.get("path"), request.get("keep_link") is True, expected)
         return {"ok": True}

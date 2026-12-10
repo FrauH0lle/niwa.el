@@ -4817,11 +4817,11 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
               (kill-buffer buf))))
       (delete-directory tempdir t)
       (niwa-workspace-clear-registry)))
-  :doc "retains expired sessions when a published sidecar cannot prove the mailbox empty"
+  :doc "shows the unreadable-mailbox hold and permits confirmed deletion"
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
     (unwind-protect
-        (let* ((niwa-session-max-age-days 7)
+        (let* ((niwa-session-max-age-days 0)
                (niwa-session-keep-recent-count nil)
                (niwa-session-persistence--cleanup-throttle
                 (make-hash-table :test #'equal))
@@ -4843,10 +4843,31 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                   (delete-file sidecar)
                   (delete-file (niwa-session-artifacts-sidecar-path save-path))
                   (set-file-times save-path old-time)
-                  (should (= 0
-                             (test-niwa-session-persistence--cleanup-later
-                              workspace)))
-                  (should (file-directory-p save-path))))
+                  (require 'niwa-persistence)
+                  (let (confirmation consent)
+                    ;; An unknown Note store would retain the session on its own.
+                    (cl-letf (((symbol-function 'niwa-instruction-store-note-session-ids)
+                               (lambda (_) nil))
+                              ((symbol-function 'completing-read)
+                               (lambda (_prompt table &rest _)
+                                 (or (seq-find
+                                      (lambda (row) (string-search "Unreadable mailbox" row))
+                                      (all-completions "" table))
+                                     (ert-fail "Sessions view omitted the mailbox hold"))))
+                              ((symbol-function 'yes-or-no-p)
+                               (lambda (prompt) (setq confirmation prompt) consent)))
+                      (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
+                      (should (file-directory-p save-path))
+                      (should (eq 'cancelled
+                                  (condition-case nil
+                                      (niwa-session-persistence--choose-entry-once workspace nil)
+                                    (quit 'cancelled))))
+                      (should (file-directory-p save-path))
+                      (setq consent t)
+                      (should (eq 'refresh
+                                  (niwa-session-persistence--choose-entry-once workspace nil))))
+                    (should (string-search "mailbox could not be read" confirmation)))
+                  (should-not (file-directory-p save-path))))
             (when (buffer-live-p buf)
               (with-current-buffer buf (set-buffer-modified-p nil))
               (kill-buffer buf))))

@@ -354,6 +354,11 @@ a back link. Owner workspace and task rooms keep their unsent composer text and
 caret separately in the current browser tab. Returning restores the draft
 without focusing the composer.
 
+An owner can open an independent task from its report's **Open transcript**
+button while the workspace lobby is running. This opens a room rather than a
+retained agent sheet; it uses the lobby's normal session-open authority and
+never starts a lobby.
+
 Moves are browser history. Opening a room from the lobby, a menu or the
 back button pushes an entry, and so does opening an artifact or transcript
 panel; browser Back closes the panel, then returns to the page before, and

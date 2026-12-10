@@ -96,6 +96,9 @@
 ;; `niwa-collaboration-lobby'
 (declare-function niwa-collaboration-lobby--find
                   "niwa-collaboration-lobby" (workspace))
+(declare-function niwa-collaboration-lobby--handle-open
+                  "niwa-collaboration-lobby" (source peer frame))
+(autoload 'niwa-collaboration-lobby--handle-open "niwa-collaboration-lobby")
 
 ;; `niwa-collaboration-owner'
 (declare-function niwa-collaboration--handle-new-session
@@ -1488,6 +1491,8 @@ returns; for the room's own types the value is unspecified."
      (niwa-collaboration--handle-background-locate room peer frame))
     ("fetch-agent"
      (niwa-collaboration--handle-fetch-agent room peer frame))
+    ("open-session"
+     (niwa-collaboration-lobby--handle-open room peer frame))
     ("execution-result-get"
      (niwa-collaboration--handle-execution-result-get room peer frame))
     ("history-get"

@@ -692,6 +692,30 @@
           (delete-file (niwa-coordination--file workspace))
           (should-not (niwa-coordination-reserved-ids workspace)))))))
 
+(niwa-deftest niwa-coordination-report/requester-survives-expiry-before-delivery ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (save-path (niwa-session-save-path session))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (niwa-session-max-age-days 0)
+           (niwa-session-keep-recent-count 0))
+      (niwa-test--await 5 "Task never started" (= 1 (length payloads)))
+      (let (kill-buffer-query-functions)
+        (kill-buffer (buffer-local-value 'niwa--view-buffer chat))
+        (kill-buffer chat))
+      (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+      (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
+      (should (file-directory-p save-path))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Revision passes.")
+      (niwa-test--await 5 "Report never delivered to the retained requester"
+        (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+      (should (member (format "report:%s" id)
+                      (niwa-session-persistence-published-unread-mail-ids
+                       workspace (niwa-session-session-id session)))))))
+
 (niwa-deftest niwa-coordination-report/held-mail-survives-expiry-and-opens-once ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))

@@ -228,7 +228,7 @@ is set.  Return (PATH LENGTH)."
         content)
     (encode-coding-string content (or coding 'utf-8-unix))))
 
-(defun niwa-pin-write-file-atomically (path content &optional coding mode keep-link expected)
+(defun niwa-pin-write-file-atomically (path content &optional coding mode keep-link expected existing-parent)
   "Replace PATH with CONTENT through descriptors the helper holds.
 Like `niwa--write-file-atomically': CODING and MODE apply to the new
 file.  The helper walks PATH's directory without following symlinks,
@@ -240,6 +240,7 @@ redirect the bytes; a symlink planted at PATH is replaced, not followed,
 unless KEEP-LINK refuses it at the rename.
 EXPECTED is a vector [SHA256 MODE] or the string absent.  It checks the
 destination just before the rename, not atomically with it.
+EXISTING-PARENT refuses to create any missing parent directory.
 
 Return the directories this write created, outermost first, as (DIRECTORY
 DEVICE INODE) observed through the helper's own descriptor."
@@ -253,7 +254,8 @@ DEVICE INODE) observed through the helper's own descriptor."
                         :mode (or mode (default-file-modes))
                         :data (base64-encode-string (niwa-pin--encode content coding) t))
                   (and keep-link '(:keep_link t))
-                  (and expected (list :expected expected))))))
+                  (and expected (list :expected expected))
+                  (and existing-parent '(:existing_parent t))))))
     (niwa-pin--flush path)
     (niwa-pin--flush (file-name-directory path) t)
     (mapcar (lambda (entry)

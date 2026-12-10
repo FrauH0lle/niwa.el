@@ -974,7 +974,9 @@ handled separately, and incomplete envelopes are never guessed from prose."
                             (not (member type '("EXECUTION" "MONITOR" "MONITOR_TERMINAL")))))))
         (let ((outcome (niwa-view--mail-attribute open "outcome")))
           (list :type 'agent-notice :sender (plist-get block :id)
-                :mailType (if (eq kind 'agent-result) "result" "message")
+                :mailType (cond ((eq kind 'agent-result) "result")
+                                ((equal type "REPORT") "report")
+                                (t "message"))
                 :outcome (if (member outcome '("completed" "errored" "interrupted"))
                              outcome "incomplete")
                 :text (niwa-collaboration--truncate-bytes
@@ -1523,7 +1525,7 @@ transparent rows."
                                ("warning" 'warning)
                                (_ 'completed)))))
             ("agent-notice"
-             (list :role (if (equal (plist-get record :mailType) "message")
+             (list :role (if (member (plist-get record :mailType) '("message" "report"))
                              'member 'boundary)
                    :kind 'message))
             ("execution"

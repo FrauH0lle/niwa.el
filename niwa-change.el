@@ -347,8 +347,9 @@ Preserve `find-buffer-visiting' file identity and alias matching."
           (setq niwa--buffer-source-missing (plist-get snapshot :source-missing))
           (set-buffer-modified-p (plist-get snapshot :modified)))))))
 
-(defun niwa-change--pinned-mutate (before after keep-links check-at-write)
-  "Write AFTER over BEFORE through a pin, honoring KEEP-LINKS and CHECK-AT-WRITE."
+(defun niwa-change--pinned-mutate (before after keep-links check-at-write &optional existing-parent)
+  "Write AFTER over BEFORE through a pin, honoring KEEP-LINKS and CHECK-AT-WRITE.
+With EXISTING-PARENT, do not create missing parent directories."
   (let ((path (plist-get after :path))
         (expected (when check-at-write
                     (if (plist-get before :exists)
@@ -357,7 +358,7 @@ Preserve `find-buffer-visiting' file identity and alias matching."
                       "absent"))))
     (if (plist-get after :exists)
         (niwa-pin-write-file-atomically path (plist-get after :bytes) 'no-conversion
-                                       (plist-get after :mode) keep-links expected)
+                                       (plist-get after :mode) keep-links expected existing-parent)
       (niwa-pin-delete-file path keep-links expected)
       nil)))
 
@@ -365,11 +366,11 @@ Preserve `find-buffer-visiting' file identity and alias matching."
   "Roll back RECEIPT's committed files and visiting buffers.
 A file is restored only while it still holds the after-state the
 transaction wrote, and a buffer only while it holds the text the
-transaction gave it; an intervening edit is preserved.  A deleted file
-returns with its recorded bytes and mode.  A directory the transaction
-created is removed under its pinned parent only while empty and still the
-same directory; one whose identity cannot be established is left and
-reported.  Return nil after complete recovery;
+transaction gave it; an intervening edit is preserved.  The pinned writer
+restores a deleted file's bytes and mode only in an existing parent directory.
+A directory the transaction created is removed under its pinned parent only
+while empty and still the same directory; one whose identity cannot be
+established is left and reported.  Return nil after complete recovery;
 otherwise signal `niwa-change-partial-rollback' with CAUSE and the paths
 left unrestored, including buffers that could not be restored, after
 attempting every other path."
@@ -396,7 +397,7 @@ attempting every other path."
                     (error "File changed after the transaction write: %s" path))
                   (if mutate (funcall mutate after snapshot)
                     (niwa-change--pinned-mutate after snapshot (plist-get receipt :keep-links)
-                                                (plist-get receipt :check-at-write)))))
+                                                (plist-get receipt :check-at-write) t))))
             (error (push (cons path err) failures))))))
     (dolist (snapshot buffers)
       (when-let* ((buffer (plist-get snapshot :buffer)) ((buffer-live-p buffer)))

@@ -1816,8 +1816,9 @@ failure signals here."
 
 (defun niwa-session-publication-read-batch (directories listings)
   "Observe current publications for DIRECTORIES using fresh lease LISTINGS.
-Return an alist from directory to (:publication VALUE :sidecar-data PLIST),
-with :error CONDITION on failure.  A captured manifest is still returned
+Return publication and sidecar data per directory, with :error on failure.
+`:mailbox-unreadable' marks an unreadable lease-selected sidecar.
+A captured manifest is still returned
 when its sidecar fails, for callers that need the sidecar path.
 Each stage batches pinned reads across directories;
 lease, manifest and sidecar validation remain the ordinary native checks.
@@ -1891,11 +1892,14 @@ LISTINGS must be observations from this discovery, never a retained cache."
                 (plist-put row :sidecar-data
                            (car (read-from-string (decode-coding-string bytes 'utf-8-unix)))))
             (error (plist-put row :error err))))))
-    (mapcar (lambda (row)
-              (cons (plist-get row :directory)
-                    (list :publication (plist-get row :publication)
-                          :sidecar-data (plist-get row :sidecar-data)
-                          :error (plist-get row :error)))) rows)))
+      (mapcar (lambda (row)
+                (let ((data (plist-get row :sidecar-data)))
+                  (cons (plist-get row :directory)
+                        (append (list :publication (plist-get row :publication)
+                                      :sidecar-data data :error (plist-get row :error))
+                                (when (and (plist-get row :head)
+                                           (not (and (consp data) (plistp data))))
+                                  (list :mailbox-unreadable t)))))) rows)))
 
 (defun niwa-session-publication-read (session-dir &optional head names)
   "Return SESSION-DIR's captured immutable publication, or nil.

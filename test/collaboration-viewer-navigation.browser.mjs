@@ -123,6 +123,7 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
       reply({t: 'file', reqId: frame.reqId, mime: 'text/plain', size: FILE_TEXT.length,
              data: Buffer.from(FILE_TEXT).toString('base64'), final: true});
     } else if (frame.t === 'fetch-agent') {
+      if (frame.path === 'task-session') return; // Not a retained agent in this room.
       assert.equal(frame.path, '/root/reviewer');
       assert.ok(frame.segment === undefined || frame.segment === 3);
       // A cold live host starts hydration but intentionally sends no reply.
@@ -180,6 +181,8 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
         if (sharedItem) reply(store);
       } else if (frame.t === 'rewind' || frame.t === 'retry-turn') {
         reply({t: 'history-action', reqId: frame.reqId, ok: true});
+      } else if (frame.t === 'open-session') {
+        reply({t: 'open-session', reqId: frame.reqId, ok: true, link: forkRoom.link});
       } else content(frame, reply, guest);
     },
     [forkRoom.id]: (frame, reply) => {
@@ -294,6 +297,35 @@ test('standing schedules show only public metadata at phone width on every lobby
 });
 
 const LATE_DELIVERY = 'Wake-up delivered 7h 46m late · 2026-11-23 15:00 CET';
+
+test('a report sender opens its independent task, not a retained agent', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {lobbyRunning: lobbyRoom.link, records: [
+      {id: 'report', kind: 'agent-notice', mailType: 'report',
+       sender: 'task-session', text: 'Task report.'},
+      {id: 'mail', kind: 'agent-notice', mailType: 'message',
+       sender: '/root/reviewer', text: 'Agent message.'},
+    ]});
+    await page.goto(sessionRoom.link);
+    const activate = async id => {
+      const notice = page.locator(`[data-record-id="${id}"] .agent-notice`);
+      await notice.locator('summary').click();
+      const request = page.waitForEvent('host-frame', {timeout: 3000,
+        predicate: frame => ['fetch-agent', 'open-session'].includes(frame.t)});
+      await notice.getByText('Open transcript', {exact: true}).click();
+      return request;
+    };
+    assert.equal((await activate('mail')).path, '/root/reviewer');
+    await page.locator('#agent-close').click();
+    const request = await activate('report');
+    assert.deepEqual({t: request.t, id: request.id}, {t: 'open-session', id: 'task-session'});
+    assert.equal(page.received.find(({frame}) => frame === request).room, sessionRoom.id);
+    await page.getByText('Implement plan', {exact: true}).first().waitFor();
+    assert.equal(page.received.filter(({frame}) =>
+      frame.t === 'hello' && !frame.scheduleWorkspace).at(-1).room, forkRoom.id);
+  } finally { await browser.close(); }
+});
 
 test('closed-session wake-ups and late deliveries are informational at phone width', async () => {
   const browser = await chromium.launch();

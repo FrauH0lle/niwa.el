@@ -11,10 +11,13 @@
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
+(require 'niwa-acp)
 (require 'niwa-agent-control)
 (require 'niwa-claude-code)
+(require 'niwa-coordination)
 (require 'niwa-execution)
 (require 'niwa-pending-inputs)
+(require 'niwa-skills-ui)
 (require 'niwa-tool-exec)
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
@@ -126,6 +129,72 @@
   (niwa-coordination-acp-test--completion-admission 'gptel)
   :doc "ACP wire prompt"
   (niwa-coordination-acp-test--completion-admission 'acp))
+
+(defun niwa-coordination-acp-test--abort-lost-launch-ack (engine)
+  "Abort an ENGINE helper after admission but without its launch acknowledgement."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (segment (niwa-session-current-segment session))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (send (symbol-function 'niwa-coordination--send))
+           (acp-send (symbol-function 'niwa-acp--send))
+           launch-ack acp-result)
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch (lambda (&rest _) nil)))
+                ((symbol-function 'niwa-acp--send)
+                 (lambda (connection request success &optional failure)
+                   (funcall acp-send connection request
+                            (if (equal "session/prompt" (alist-get :method request))
+                                (lambda (result) (setq acp-result result))
+                              success)
+                            failure)))
+                ((symbol-function 'niwa-coordination--send)
+                 (lambda (ws id type sender recipient text done)
+                   (funcall send ws id type sender recipient text
+                            (lambda (success)
+                              (should success)
+                              (setq launch-ack done))))))
+        (when (eq engine 'acp)
+          (niwa-claude-code-register)
+          (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+        (let* ((request (niwa-coordination-delegate
+                         session "Check this revision."
+                         (and (eq engine 'acp) '(:model "Claude Code:sonnet"))))
+               (id (plist-get request :id))
+               (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+               (task-session (buffer-local-value 'niwa--session task)))
+          (niwa-test--await 10 "Helper never consumed the committed launch mail"
+            (and launch-ack (if (eq engine 'acp) acp-result payloads)
+                 (not (niwa-agent-control-session-mail-record
+                       task-session (format "request:%s" id)))))
+          (should (eq 'launching (plist-get (niwa-coordination--get workspace id) :status)))
+          (niwa-coordination-test--assert-clear-blocked
+           chat request task (buffer-local-value 'niwa--current-request task))
+          ;; Replay has observed `launching', but abort settles it while replay
+          ;; resolves the recipient. The stale observation must not revive it.
+          (let ((resolve (symbol-function 'niwa-coordination--session-buffer)))
+            (cl-letf (((symbol-function 'niwa-coordination--session-buffer)
+                       (lambda (ws sid)
+                         (niwa-abort task)
+                         (funcall resolve ws sid))))
+              (niwa-coordination-replay session)))
+          (with-current-buffer chat (niwa-cmd--clear nil))
+          (should-not (equal segment (niwa-session-current-segment session)))
+          ;; An acknowledgement arriving after abort/replay cannot revive it.
+          (funcall launch-ack t)
+          (niwa-coordination-replay session)
+          (should (eq 'aborted (plist-get (niwa-coordination--get workspace id) :status))))))))
+
+(niwa-deftest niwa-coordination-delegate/abort-with-lost-launch-ack ()
+  ,test
+  (test)
+  :doc "gptel"
+  (niwa-coordination-acp-test--abort-lost-launch-ack 'gptel)
+  :doc "ACP"
+  (niwa-coordination-acp-test--abort-lost-launch-ack 'acp))
 
 (niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
   (niwa-coordination-test--with-workspace

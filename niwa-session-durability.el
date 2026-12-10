@@ -1671,9 +1671,10 @@ an explicit takeover."
 (defvar niwa-session-durability-deleted-functions nil
   "Hook called with the session directory after a confirmed deletion.")
 
-(defun niwa-session-durability--delete-owned-session (session-dir lease)
+(defun niwa-session-durability--delete-owned-session (session-dir lease &optional allow-unreadable)
   "Delete SESSION-DIR only under LEASE's exact, newest, unexpired authority.
-Reobserve all blockers, then prove their absence under the election lock."
+Reobserve all blockers, then prove their absence under the election lock.
+ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read."
   (when (niwa-session-control-fs-async-busy-p session-dir)
     (error "Session deletion refused: a local control program is still pending"))
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
@@ -1682,21 +1683,28 @@ Reobserve all blockers, then prove their absence under the election lock."
          (path (niwa-session-durability-record-generation-path
                 directory (plist-get lease :generation)))
          (bytes (or (plist-get lease :bytes)
-                    (niwa-session-durability-record-bytes lease))))
+                    (niwa-session-durability-record-bytes lease)))
+         unreadable)
     (unless (and (eq 'owned (plist-get assessment :state))
                  (equal bytes (niwa-session-durability-record-bytes head))
                  (null (remq 'live-owner (copy-sequence (plist-get assessment :reasons)))))
       (error "Session deletion blocked: %S" (plist-get assessment :reasons)))
     ;; The lease verified by the deletion program also names this immutable head.
     (when-let* ((published-head (plist-get head :publication-head)))
-      (let* ((publication (niwa-session-publication-read session-dir published-head))
-             (sidecar (niwa-session-codec-read (plist-get publication :sidecar))))
-        (unless (and (consp sidecar) (plistp sidecar))
-          (error "Session deletion blocked: unreadable mailbox state"))
-        (when (or (plist-get sidecar :messages)
-                  (cl-some (lambda (agent) (plist-get agent :mailbox))
-                           (plist-get sidecar :agent-registry)))
-          (error "Session deletion blocked: unread mail"))))
+      (pcase (condition-case nil
+                 (let* ((publication (niwa-session-publication-read session-dir published-head))
+                        (sidecar (niwa-session-codec-read (plist-get publication :sidecar))))
+                   (cond
+                    ((not (and (consp sidecar) (plistp sidecar))) 'unreadable)
+                    ((or (plist-get sidecar :messages)
+                         (cl-some (lambda (agent) (plist-get agent :mailbox))
+                                  (plist-get sidecar :agent-registry))) 'unread)))
+               (error 'unreadable))
+        ('unread (error "Session deletion blocked: unread mail"))
+        ('unreadable
+         (unless allow-unreadable
+           (error "Session deletion blocked: unreadable mailbox state"))
+         (setq unreadable t))))
     (let* ((results
             (niwa-session-control-fs-run-program
              (list (list :op 'verify :path path :content bytes)
@@ -1719,6 +1727,8 @@ Reobserve all blockers, then prove their absence under the election lock."
                  (plist-get result :status))))
       (with-demoted-errors "niwa: session deletion observer: %S"
         (run-hook-with-args 'niwa-session-durability-deleted-functions session-dir))
+      (when unreadable
+        (message "Deleted %s; its mailbox could not be read" session-dir))
       t)))
 
 (defun niwa-session-durability-discard-session (session prepare-function)
@@ -1763,11 +1773,14 @@ The caller must ensure the previous client and its child writers have stopped."
         (setf (niwa-session-lease session) nil)))
     deleted))
 
-(defun niwa-session-durability-delete-abandoned (session-dir max-age-seconds)
+(defun niwa-session-durability-delete-abandoned
+    (session-dir max-age-seconds &optional check allow-unreadable)
   "Delete portable SESSION-DIR when no client held it for MAX-AGE-SECONDS.
 Unknown authority, publishing, unresolved mutation, recovery, journal pins and
 reserved transfers always retain storage.  Claim through the same generation
 election as takeover, then use the explicit discard's locked deletion boundary.
+Run CHECK, if supplied, with the claim held before deletion.  Only a caller
+that confirmed loss may pass ALLOW-UNREADABLE.
 Return non-nil only when deleted; automatic cleanup never prompts."
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
          (head (plist-get assessment :head))
@@ -1782,9 +1795,13 @@ Return non-nil only when deleted; automatic cleanup never prompts."
       (when-let* ((lease (niwa-session-durability--claim-next
                           directory head "session cleanup")))
         (unwind-protect
-            (setq deleted (condition-case nil
-                              (niwa-session-durability--delete-owned-session session-dir lease)
-                            (error nil)))
+            (setq deleted
+                  (condition-case nil
+                      (progn
+                        (when check (funcall check))
+                        (niwa-session-durability--delete-owned-session
+                         session-dir lease allow-unreadable))
+                    (error nil)))
           (unless deleted
             (niwa-session-durability-lease-release session-dir)))))
     deleted))

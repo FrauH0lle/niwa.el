@@ -109,7 +109,7 @@
       // Keep the task in the focus order while the host resumes it.
       if (button.ariaDisabled === 'true') return;
       const reqId = ++requestSequence;
-      opening.set(reqId, {id: row.id, button});
+      opening.set(reqId, {id: row.id, button, label: button.textContent});
       button.ariaDisabled = 'true';
       button.textContent = 'Opening…';
       send({t: 'open-session', reqId, id: row.id});
@@ -361,15 +361,16 @@
     }
 
     function opened(frame) {
-      const button = opening.get(frame.reqId)?.button;
-      if (!button) return;
+      const pending = opening.get(frame.reqId);
+      if (!pending) return;
+      const {button, label} = pending;
       opening.delete(frame.reqId);
       if (frame.ok === true && typeof frame.link === 'string') {
         navigate(frame.link);
         return;
       }
       button.ariaDisabled = null;
-      button.textContent = 'Open';
+      button.textContent = label;
       notice(typeof frame.message === 'string' ? frame.message
              : 'The session could not be opened.');
     }
@@ -423,7 +424,7 @@
       if (active) showRows(list, shown, renderRow);
     }
 
-    return Object.freeze({show, patchSession, opened, deleted, renamed, created, counts, select, scheduleResult,
+    return Object.freeze({show, patchSession, open, opened, deleted, renamed, created, counts, select, scheduleResult,
                           disconnected: () => {
                             for (const requests of [opening, deleting, renaming, scheduleActions]) requests.clear();
                           },

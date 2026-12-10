@@ -56,6 +56,8 @@
                   "niwa-collaboration-guest" (workspace))
 (declare-function niwa-collaboration--request-id-p
                   "niwa-collaboration-guest" (value))
+(declare-function niwa-collaboration--room-workspace
+                  "niwa-collaboration-guest" (room))
 (declare-function niwa-collaboration--workspace-key
                   "niwa-collaboration-guest" (room))
 (autoload 'niwa-collaboration--admit-hello "niwa-collaboration-guest")
@@ -67,6 +69,7 @@
   "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--model-labels "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--request-id-p "niwa-collaboration-guest")
+(autoload 'niwa-collaboration--room-workspace "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--workspace-key "niwa-collaboration-guest")
 
 ;; `niwa-collaboration-presence'
@@ -625,22 +628,30 @@ Signal an error when ID names no session of LOBBY's workspace."
              (plist-get entry :save-path) nil nil workspace)
           (error "No such session")))))
 
-(defun niwa-collaboration-lobby--open-reply (lobby peer request-id &rest keys)
-  "Send PEER in LOBBY the outcome KEYS of open REQUEST-ID."
+(defun niwa-collaboration-lobby--open-reply (source peer request-id &rest keys)
+  "Send PEER in SOURCE the outcome KEYS of open REQUEST-ID."
   (niwa-collaboration--transport-send
-   (plist-get lobby :transport) peer
+   (plist-get source :transport) peer
    (append (list :t "open-session" :reqId request-id) keys)))
 
-(defun niwa-collaboration-lobby--handle-open (lobby peer frame)
+(defun niwa-collaboration-lobby--handle-open (source peer frame)
   "Share the session FRAME names and hand writable PEER its link.
 The session is resumed when it is not live and shared when it is not
-already; PEER receives the room at its own tier."
-  (when-let* ((guest (niwa-collaboration--guest lobby peer))
+already; PEER receives the room at its own tier.  SOURCE can be the lobby
+or an owner's room in a workspace with a running lobby."
+  (when-let* ((guest (niwa-collaboration--guest source peer))
               (request-id (plist-get frame :reqId))
               ((niwa-collaboration--request-id-p request-id)))
     (let ((id (plist-get frame :id))
+          (lobby (if (plist-get source :session)
+                     (and (plist-get guest :owner)
+                          (when-let* ((workspace (niwa-collaboration--room-workspace source)))
+                            (niwa-collaboration-lobby--find workspace)))
+                   source))
           link failure)
       (cond
+       ((not lobby)
+        (setq failure "Opening another session requires a running owner lobby"))
        ((not (plist-get guest :writable))
         (setq failure "A view link cannot open sessions"))
        ((not (and (stringp id) (not (string-empty-p id))))
@@ -668,9 +679,9 @@ already; PEER receives the room at its own tier."
                                  (error-message-string err)))))))
       (if link
           (niwa-collaboration-lobby--open-reply
-           lobby peer request-id :ok t :link link)
+           source peer request-id :ok t :link link)
         (niwa-collaboration-lobby--open-reply
-         lobby peer request-id :ok :json-false :message failure)))))
+         source peer request-id :ok :json-false :message failure)))))
 
 
 ;;

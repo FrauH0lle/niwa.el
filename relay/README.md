@@ -107,6 +107,11 @@ republished after rename; `currentSegment` remains frame metadata.
   A one-time row carries `onceAt`; a repeating row can carry `nextRun`.
   These instants are ISO 8601 timestamps with an offset for browser-local
   display. Only writable peers receive `name`.
+- An `agent-notice` with `mailType: "report"` names an independent task
+  session in `sender`, not a retained agent path. Opening it sends the
+  existing `{"t":"open-session","reqId":N,"id":"session-id"}` on the
+  source room's connection. The host checks owner authority and a running
+  lobby for that workspace, then replies on the source connection.
 - Yielded root/child completions and forwarded child completions are projected
   as output-free `execution` records with `status` and
   `execution: {owner, ownPath, id, command, description, kind, eventCount, exitCode}`.

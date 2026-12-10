@@ -488,7 +488,7 @@
     return details;
   }
 
-  function renderContent(record, onArtifactOpen, disclosures, onExecutionOpen, onAgentOpen, href) {
+  function renderContent(record, onArtifactOpen, disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen) {
     if (record.kind === 'agent-notice') {
       const details = el('details', 'agent-notice');
       disclosures.set('mailbox', details);
@@ -500,13 +500,15 @@
         record.mailType === 'result' ? `● Agent ${sender} ${verb}` : `Message from ${sender}`));
       details.append(summary);
       details.append(renderMarkdown(record.text || ''));
-      const available = typeof onAgentOpen === 'function' && !!record.sender;
-      const open = el(available ? 'a' : 'button', 'btn quiet', 'Open transcript');
-      if (available) {
+      const report = record.mailType === 'report';
+      const available = typeof (report ? onReportOpen : onAgentOpen) === 'function' && !!record.sender;
+      const open = el(available && !report ? 'a' : 'button', 'btn quiet', 'Open transcript');
+      if (available && !report) {
         window.niwaNav.link(open, href({agent: {path: record.sender}}), () => onAgentOpen(record.sender));
       } else {
         open.type = 'button';
-        open.disabled = true;
+        open.disabled = !available;
+        if (available) open.addEventListener('click', () => onReportOpen(record.sender, open));
       }
       details.append(open);
       return details;
@@ -674,7 +676,7 @@
     scope.querySelectorAll('.activity-failed').forEach(fitFailure);
   }
 
-  function renderRecord(record, scopeChip, onArtifactOpen, previous, onExecutionOpen, onAgentOpen, href) {
+  function renderRecord(record, scopeChip, onArtifactOpen, previous, onExecutionOpen, onAgentOpen, href, onReportOpen) {
     const turn = el('article', `turn ${roleOf(record)}`);
     turn.dataset.recordId = record.id;
     if (record.toolUseId) turn.dataset.toolUseId = record.toolUseId;
@@ -738,7 +740,7 @@
     turn.append(rail);
     const content = el('div', 'content');
     content.append(whoLine(record, scopeChip));
-    const rendered = renderContent(record, onArtifactOpen, turn.disclosures, onExecutionOpen, onAgentOpen, href);
+    const rendered = renderContent(record, onArtifactOpen, turn.disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen);
     content.append(rendered);
     if (record.kind === 'user' || record.kind === 'assistant') {
       messageSources.set(turn, {text: typeof record.text === 'string' ? record.text : null, rendered});
