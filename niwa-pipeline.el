@@ -87,6 +87,7 @@
 ;; `niwa-tool-patch'
 (declare-function niwa-tool-patch-parse
                   "niwa-tool-patch" (patch &optional root))
+(declare-function niwa-tool-patch-resource-address-p "niwa-tool-patch" (value))
 (declare-function niwa-tool-patch-prepare-resources
                   "niwa-tool-patch" (proposal))
 (defvar niwa-tool-patch-prepared-proposal)
