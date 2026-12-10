@@ -17,10 +17,11 @@ List addressable agents retained by the current root session.
 - Activity is `starting`, `running`, `waiting`, `permission-blocked`,
   `interaction-blocked`, or `idle`. It describes retained state, not the quality
   or completeness of the agent's work.
-- With `scope="workspace"`, results contain `address`, `title`, and `state`
-  (`idle`, `busy`, or `closed` on this host). Only workspace roots are returned,
+- With `scope="workspace"`, each row in `sessions` has an `address`, a `title`,
+  and a `state` (`idle`, `busy`, or `closed` on this host). Only workspace roots are returned,
   not their retained agents. Pass an address unchanged to SendMessage.
-  Omit `path_prefix` in this scope.
+  Omit `path_prefix` in this scope. A `warning` means the roster is incomplete;
+  do not infer that a missing session does not exist.
 
 ### Examples of good usage
 

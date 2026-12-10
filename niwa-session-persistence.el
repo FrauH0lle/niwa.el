@@ -13,6 +13,7 @@
 
 ;;; Code:
 
+(require 'niwa-execution-target)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-catalog)
 (require 'niwa-session-codec)
@@ -737,14 +738,15 @@ already registered the session-owned data buffer."
 ;;; Locking
 
 (defun niwa-session-persistence-lock-acquire
-    (session-dir buffer-name &optional session)
+    (session-dir buffer-name &optional session no-prompt)
   "Acquire SESSION-DIR's portable lease for BUFFER-NAME.
 SESSION supplies the live owner.  Return nil when another client owns the
-lease, permitting read-only inspection; legacy pre-lease state is refused."
+lease, permitting read-only inspection; legacy pre-lease state is refused.
+With NO-PROMPT, do not ask for storage consent or lease takeover."
   (niwa-session-codec-authority-mode-for-path session-dir session)
   (when session
-    (niwa-session-durability-disclose session))
-  (niwa-session-durability-lease-acquire session-dir buffer-name session))
+    (niwa-session-durability-disclose session no-prompt))
+  (niwa-session-durability-lease-acquire session-dir buffer-name session nil nil no-prompt))
 
 (defun niwa-session-persistence-lock-release (session-dir &optional session token)
   "Release this client's portable lease for SESSION-DIR.
@@ -1359,9 +1361,8 @@ sidecar commit marker.  REPAIR-CHECKPOINT was frozen with the root repair."
   buf)
 
 (defun niwa-session-persistence-workspace-matches-p (workspace saved)
-  "Return non-nil if SAVED workspace metadata belongs to WORKSPACE.
-A shared sessions directory is not a workspace boundary.  Check both the
-project-owned identity and the native root, so a copy is not an alias."
+  "Return non-nil if SAVED workspace metadata matches WORKSPACE.
+Storage on the same host is checked separately before using this metadata."
   (let* ((root (niwa-workspace-root workspace))
          (target (niwa-execution-target-create root))
          (type (niwa-workspace-type workspace)))
@@ -1374,10 +1375,21 @@ project-owned identity and the native root, so a copy is not an alias."
          (when-let* ((id (niwa-workspace-identity-read root)))
            (equal id (plist-get saved :workspace-id))))))
 
-(defun niwa-session-persistence-resume-id (workspace session-id &optional background)
+(defun niwa-session-persistence-mail-target-p (workspace path)
+  "Return non-nil if PATH is in WORKSPACE's filesystem domain."
+  (niwa-execution-target-same-path-domain-p (niwa-workspace-root workspace) path))
+
+(defun niwa-session-persistence-mail-incarnation-p (target saved)
+  "Return non-nil if TARGET is local or matches the SAVED remote incarnation."
+  (or (not (niwa-execution-target-remote-p target))
+      (and (not (niwa-execution-target-incarnation-changed-p target))
+           (stringp saved)
+           (equal saved (niwa-execution-target-incarnation target)))))
+
+(defun niwa-session-persistence-resume-id (workspace session-id &optional mail-target)
   "Resume WORKSPACE session SESSION-ID, or return nil when unavailable.
-With BACKGROUND, require exact workspace membership and a writable restore
-without asking the user to rebind the session or choose a directory."
+With MAIL-TARGET, the sender's live execution target, require exact workspace
+membership and a writable restore without prompting."
   (unless (and (stringp session-id)
                (not (string-empty-p session-id))
                (equal session-id (file-name-nondirectory session-id))
@@ -1388,9 +1400,11 @@ without asking the user to rebind the session or choose a directory."
           (file-name-concat
            (niwa-session-artifacts-sessions-dir workspace)
            session-id))))
-    (when (file-directory-p session-dir)
+    (when (and (or (not mail-target)
+                   (niwa-session-persistence-mail-target-p workspace session-dir))
+               (file-directory-p session-dir))
       (niwa-session-persistence-restore session-dir nil nil workspace
-                                        (and background session-id)))))
+                                        (and mail-target (cons session-id mail-target))))))
 
 (defun niwa-session-persistence-published-unread-mail-ids (workspace session-id)
   "Return the committed unread root mail IDs published for SESSION-ID.
@@ -1442,7 +1456,7 @@ It has a PID lock or a plain sidecar, but no lease.  Only failure paths ask."
             (niwa-session-artifacts-sidecar-path session-dir)))))
 
 (defun niwa-session-persistence-restore
-    (session-dir &optional lifecycle-source session-override workspace background-id)
+    (session-dir &optional lifecycle-source session-override workspace background-mail)
   "Restore the chat buffer for the session at SESSION-DIR.
 
 Loads the exact current-version sidecar, opens the live segment file in a
@@ -1458,12 +1472,13 @@ alive (matched by session-id), switches to it instead of re-loading.
 LIFECYCLE-SOURCE defaults to \"resume\".  SESSION-OVERRIDE, when non-nil,
 is the already-projected in-memory session used by a newly published fork.
 WORKSPACE is the currently opened workspace authority.
-BACKGROUND-ID is the exact session id for a workspace-scoped background
+BACKGROUND-MAIL is (SESSION-ID . TARGET) for a workspace-scoped background
 restore; it cannot rebind the saved workspace or open a read-only inspection.
 
 Tasks are deserialized from the sidecar.  Touched-files and
 mentions-shown reset to empty hash tables on load."
-  (let* ((_authority-check
+  (let* ((background-id (car background-mail))
+         (_authority-check
           (condition-case err
               (niwa-session-codec-authority-mode-for-path
                session-dir session-override
@@ -1488,9 +1503,14 @@ mentions-shown reset to empty hash tables on load."
          (_background-check
           (when background-id
             (unless (and (equal background-id (plist-get sidecar :session-id))
+                         (niwa-session-persistence-mail-target-p workspace session-dir)
                          (niwa-session-persistence-workspace-matches-p
                           workspace (plist-get sidecar :workspace)))
-              (user-error "Session is not addressable in this workspace"))))
+              (user-error "Session is not addressable in this workspace"))
+            (unless (niwa-session-persistence-mail-incarnation-p
+                     (cdr background-mail) (plist-get sidecar :target-incarnation))
+              (user-error "Session target changed; resume %s to make it reachable again"
+                          background-id))))
          (had-sidecar-p    (not (null sidecar)))
          (opened-workspace
           (or workspace
@@ -1558,9 +1578,9 @@ mentions-shown reset to empty hash tables on load."
                        (niwa-session-durability-lease-owned-p session))
                   t
                 (niwa-session-persistence-lock-acquire
-                 session-dir buf-name session)))))
+                 session-dir buf-name session background-id)))))
       (when (and background-id (not (or live acquired)))
-        (user-error "Session is not writable here; retry when its lease is available"))
+        (user-error "Session is not writable here; resume it manually or retry when its lease is available"))
       (let ((repair-artifacts nil)
             repair-callback
             buf

@@ -204,18 +204,23 @@ The root session retains every child's storage identity, path, activity, and
 transcript location after the turn settles. `ListAgents` returns the full
 path-sorted retained roster without storage IDs or transcript content.
 `ListAgents(scope="workspace")` instead lists the roots of the current
-workspace, including saved roots not open on this host. Each row has an
-`address` (`session:<id>`), a `title`, and a `state` (`idle`, `busy`, or
-`closed`). Retained children and other workspaces are excluded, even when
-workspaces share a sessions directory.
+workspace, including reachable saved roots not open on this host. Each row
+in `sessions` has an `address` (`session:<id>`), a `title`, and a `state`
+(`idle`, `busy`, or `closed`). Retained children and other workspaces are excluded, even when
+workspaces share a sessions directory. If stored entries could not be read,
+the result includes an incomplete-roster warning without naming them.
 
-Pass a different root's `address` to `SendMessage` to commit mail to its
-mailbox. The recipient can reply to the sender's root address from the
+From a root, pass a different root's `address` to `SendMessage` to commit
+mail to its mailbox. The recipient can reply to the sender's root address from the
 delivery. A busy root reads the mail at its next model boundary; an idle
 root can wake in the background. A closed root can be resumed for delivery
 without switching windows; a root whose lease is held elsewhere cannot be
-woken on this host. No transcript access or tool authority crosses the
-session boundary. Plan sessions can send and receive mail without changing
+woken on this host. Background sends do not prompt to acquire storage
+consent or take over a lease. An unreachable saved remote root must be
+resumed on its target before it can receive mail. After a crash, a message
+can be delivered again if its receipt was not yet checkpointed.
+No transcript access or tool authority crosses the session boundary.
+Plan sessions can send and receive mail without changing
 either session's permissions. Session targets do not accept `working_directory`.
 
 `SendMessage` continues an idle retained conversation or delivers mail to a

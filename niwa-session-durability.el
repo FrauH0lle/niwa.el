@@ -277,28 +277,29 @@ advance."
   "Execution targets disclosed to the user in this Emacs process.")
 
 
-(defun niwa-session-durability-disclose (session)
+(defun niwa-session-durability-disclose (session &optional no-prompt)
   "Confirm SESSION's target-side durable storage before its first write.
 
 The acknowledgement is once per target for this Emacs process, or given
 in advance by `niwa-session-durability-accept-target-storage'.  Local
-project sessions need no disclosure."
+project sessions need no disclosure.  With NO-PROMPT, refuse if the user
+has not accepted storage already."
   (let ((target (niwa-session-execution-target session)))
     (when (and target (niwa-execution-target-remote-p target))
       (let ((key (niwa-execution-target-identity target)))
         (unless (gethash key niwa-session-durability--disclosed-targets)
-          (unless
-              (or niwa-session-durability-accept-target-storage
-                  (yes-or-no-p
-               (format
-                (concat
-                 "Store this project's niwa state on the target at %s? "
-                 "This includes conversations, permissions, agent state, "
-                 "checkpoints, snapshots, plans, durable tool results, and "
-                 "required logs. The data is not encrypted by niwa. ")
-                (niwa-workspace-state-dir
-                 (niwa-session-workspace session)))))
-            (user-error "Portable project session storage was not accepted"))
+          (unless niwa-session-durability-accept-target-storage
+            (when no-prompt
+              (user-error "Target storage needs consent; resume the session manually first"))
+            (unless (yes-or-no-p
+                     (format
+                      (concat
+                       "Store this project's niwa state on the target at %s? "
+                       "This includes conversations, permissions, agent state, "
+                       "checkpoints, snapshots, plans, durable tool results, and "
+                       "required logs. The data is not encrypted by niwa. ")
+                      (niwa-workspace-state-dir (niwa-session-workspace session))))
+              (user-error "Portable project session storage was not accepted")))
           (puthash key t niwa-session-durability--disclosed-targets)))))
   t)
 
@@ -1353,7 +1354,7 @@ already taken for the surrounding operation."
          (> (plist-get lease :expires-at) now))))
 
 (defun niwa-session-durability-lease-acquire
-    (session-dir buffer-name &optional session token force)
+    (session-dir buffer-name &optional session token force no-prompt)
   "Acquire SESSION-DIR's portable lease for BUFFER-NAME.
 
 Return non-nil when this client owns mutation authority and nil when another
@@ -1364,7 +1365,8 @@ When SESSION is non-nil, record the resulting lease state on it, after
 serializing behind its asynchronous publication: see
 `niwa-session-durability--gate' for TOKEN.
 FORCE offers explicit confirmation even for an unexpired foreign holder.
-Only an explicit user takeover command should pass FORCE."
+Only an explicit user takeover command should pass FORCE.  NO-PROMPT
+refuses expired foreign leases and any acquisition that needs confirmation."
   (require 'niwa-session-publication)
   (niwa-session-durability--gate session token)
   (let* ((remote-file-name-inhibit-cache t)
@@ -1441,6 +1443,7 @@ Only an explicit user takeover command should pass FORCE."
                  (memq (plist-get existing :status) '(claiming active)))
             (niwa-session-durability--claim-next
              directory existing buffer-name))
+           (no-prompt nil)
            ;; An expired claim never activated; fence its delayed activation
            ;; with a successor instead of waiting forever for that client.
            ((and (not force) (eq 'claiming (plist-get existing :status)))

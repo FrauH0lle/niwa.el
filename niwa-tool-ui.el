@@ -41,15 +41,23 @@
 (autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
 
 ;; `niwa-session-catalog'
-(declare-function niwa-session-persistence-list-sessions "niwa-session-catalog"
-                  (workspace &optional cached observe-sidecar))
-(autoload 'niwa-session-persistence-list-sessions "niwa-session-catalog")
+(declare-function niwa-session-persistence-mail-catalog "niwa-session-catalog" (workspace))
+(autoload 'niwa-session-persistence-mail-catalog "niwa-session-catalog")
+
+;; `niwa-session-durability'
+(declare-function niwa-session-durability-disclose "niwa-session-durability"
+                  (session &optional no-prompt))
+(autoload 'niwa-session-durability-disclose "niwa-session-durability")
 
 ;; `niwa-session-persistence'
+(declare-function niwa-session-persistence-mail-incarnation-p "niwa-session-persistence" (target saved))
+(declare-function niwa-session-persistence-mail-target-p "niwa-session-persistence" (workspace path))
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
-                  (workspace session-id &optional background))
+                  (workspace session-id &optional mail-target))
 (declare-function niwa-session-persistence-workspace-matches-p "niwa-session-persistence"
                   (workspace saved))
+(autoload 'niwa-session-persistence-mail-incarnation-p "niwa-session-persistence")
+(autoload 'niwa-session-persistence-mail-target-p "niwa-session-persistence")
 (autoload 'niwa-session-persistence-resume-id "niwa-session-persistence")
 (autoload 'niwa-session-persistence-workspace-matches-p "niwa-session-persistence")
 (defvar niwa-session--read-only-mode)
@@ -147,9 +155,15 @@
                      (eq workspace (niwa-session-workspace session)))
            collect session))
 
-(defun niwa-tool-ui--workspace-roster (workspace)
-  "Return only address, title and state for WORKSPACE's live and saved roots."
-  (let ((roots (make-hash-table :test #'equal)) rows)
+(defun niwa-tool-ui--workspace-roster (session)
+  "Return SESSION's workspace root roster and any incomplete-read warning."
+  (let* ((workspace (niwa-session-workspace session))
+         (target (niwa-session-execution-target session))
+         (roots (make-hash-table :test #'equal))
+         (catalog (condition-case nil
+                      (niwa-session-persistence-mail-catalog workspace)
+                    (file-error '(:unreadable-store t))))
+         rows)
     (cl-labels ((add (id title state)
                   (unless (gethash id roots)
                     (puthash id t roots)
@@ -159,15 +173,27 @@
       (dolist (session (niwa-tool-ui--workspace-roots workspace))
         (add (niwa-session-session-id session) (niwa-session-name session)
              (if (eq (niwa-session-agent-root-activity session) 'idle) "idle" "busy")))
-      (dolist (entry (niwa-session-persistence-list-sessions workspace))
+      (dolist (entry (plist-get catalog :sessions))
         (let* ((summary (plist-get entry :summary))
-               (id (plist-get summary :session-id)))
-          (when (and (equal id (file-name-nondirectory
-                                (directory-file-name (plist-get entry :save-path))))
+               (id (plist-get summary :session-id))
+               (path (plist-get entry :save-path)))
+          (when (and (equal id (file-name-nondirectory (directory-file-name path)))
+                     (niwa-session-persistence-mail-target-p workspace path)
                      (niwa-session-persistence-workspace-matches-p
-                      workspace (plist-get summary :workspace)))
+                      workspace (plist-get summary :workspace))
+                     (niwa-session-persistence-mail-incarnation-p
+                      target (plist-get summary :target-incarnation)))
             (add id (plist-get summary :session-name) "closed")))))
-    (sort rows :key (lambda (row) (plist-get row :address)) :lessp #'string-lessp)))
+    (let ((unreadable (or (plist-get catalog :unreadable) 0)))
+      (append
+       (list :sessions (vconcat (sort rows :key (lambda (row) (plist-get row :address))
+                                    :lessp #'string-lessp)))
+       (cond
+        ((plist-get catalog :unreadable-store)
+         (list :warning "Saved sessions could not be read; workspace roster is incomplete."))
+        ((> unreadable 0)
+         (list :warning (format "%d %s could not be read; workspace roster is incomplete."
+                                unreadable (if (= unreadable 1) "session" "sessions")))))))))
 
 (defun niwa-tool-ui--list-agents (args)
   "Return the session tree or workspace roster described by ARGS."
@@ -175,13 +201,12 @@
         (prefix (niwa-tool-ui--optional-string args :path_prefix)))
     (list :result
           (json-serialize
-           (vconcat
-            (pcase scope
-              ('nil (niwa-agent-control-list-agents niwa--session prefix))
-              ("workspace"
-               (when prefix (user-error "ListAgents path_prefix only filters the session tree"))
-               (niwa-tool-ui--workspace-roster (niwa-session-workspace niwa--session)))
-              (_ (user-error "ListAgents scope must be workspace or omitted"))))))))
+           (pcase scope
+             ('nil (vconcat (niwa-agent-control-list-agents niwa--session prefix)))
+             ("workspace"
+              (when prefix (user-error "ListAgents path_prefix only filters the session tree"))
+              (niwa-tool-ui--workspace-roster niwa--session))
+             (_ (user-error "ListAgents scope must be workspace or omitted")))))))
 
 (defun niwa-tool-ui--interrupt-agent (args)
   "Interrupt the retained agent turn described by ARGS."
@@ -208,21 +233,23 @@
 
 (defun niwa-tool-ui--send-session-mail (session address message directory)
   "Commit MESSAGE from SESSION to ADDRESS; DIRECTORY must be nil."
+  (when (or niwa--agent-invocation (niwa-session-audit-session session))
+    (user-error "Only root sessions can send session mail"))
   (unless (string-match "\\`session:\\([[:alnum:]_-]+\\)\\'" address)
     (user-error "Invalid session address; use ListAgents with scope workspace"))
   (let* ((id (match-string 1 address))
-         (workspace (niwa-session-workspace session))
-         (sender (or (niwa-session-audit-session session) session)))
+         (workspace (niwa-session-workspace session)))
     (unless (and (stringp message) (not (string-empty-p message)))
       (user-error "SendMessage message must be non-empty plain text"))
     (when directory
       (user-error "SendMessage working_directory needs a retained agent target"))
-    (when (equal id (niwa-session-session-id sender))
+    (when (equal id (niwa-session-session-id session))
       (user-error "Use a retained path to message your own session tree"))
     (let* ((recipient
             (or (cl-find id (niwa-tool-ui--workspace-roots workspace)
                          :key #'niwa-session-session-id :test #'equal)
-                (when-let* ((buffer (niwa-session-persistence-resume-id workspace id t)))
+                (when-let* ((buffer (niwa-session-persistence-resume-id
+                                     workspace id (niwa-session-execution-target session))))
                   (buffer-local-value 'niwa--session buffer))))
            (root (and recipient (niwa-session-root-buffer recipient))))
       (unless (and (buffer-live-p root)
@@ -232,11 +259,12 @@
       (when (buffer-local-value 'niwa-session--read-only-mode root)
         (user-error "Session is not writable here; retry when its lease is available"))
       ;; The mailbox commit needs a durable root even before its first turn.
-      (unless (or (niwa-session-save-path recipient)
-                  (niwa-session-artifacts-save recipient root nil t))
-        (user-error "Recipient session could not be saved"))
+      (unless (niwa-session-save-path recipient)
+        (niwa-session-durability-disclose recipient t)
+        (unless (niwa-session-artifacts-save recipient root nil t)
+          (user-error "Recipient session could not be saved")))
       (niwa-agent-control-enqueue-session-mail
-       recipient (list :type 'MAIL :sender (concat "session:" (niwa-session-session-id sender))
+       recipient (list :type 'MAIL :sender (concat "session:" (niwa-session-session-id session))
                        :recipient "/root" :payload message :timestamp (current-time)) nil)
       (list :result (format "Queued for %s." address)))))
 
@@ -382,8 +410,10 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                (headings (if workspace '("Address" "Title" "State")
                            '("Path" "Role" "Activity")))
                (keys (if workspace '(:address :title :state) '(:path :role :activity)))
-               (agents (json-parse-string
-                        result :array-type 'list :object-type 'plist))
+               (decoded (json-parse-string
+                         result :array-type 'list :object-type 'plist))
+               (agents (if workspace (plist-get decoded :sessions) decoded))
+               (warning (and workspace (plist-get decoded :warning)))
                (rows
                 (mapcar
                  (lambda (agent)
@@ -405,10 +435,11 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                                 (length rows) (if workspace "root" "agent")
                                 (if (= (length rows) 1) "" "s"))
                 :body
-                (mapconcat
-                 (lambda (row) (apply #'format row-format row))
-                 (cons headings rows)
-                 "\n")
+                (concat (when warning (concat warning "\n\n"))
+                        (mapconcat
+                         (lambda (row) (apply #'format row-format row))
+                         (cons headings rows)
+                         "\n"))
                 :body-mode nil
                 :initially-collapsed-p t))
       (error nil))))

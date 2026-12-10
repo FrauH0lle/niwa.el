@@ -14,7 +14,9 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code)
 (require 'niwa-plan-mode)
+(require 'niwa-session-durability)
 (require 'niwa-tool-ui)
+(require 'niwa-workspace-identity)
 
 (defun niwa-session-mail-test--root (workspace name &optional provider)
   "Open a root for WORKSPACE called NAME and optionally select PROVIDER."
@@ -36,6 +38,10 @@
   (with-current-buffer buffer
     (json-parse-string (plist-get (niwa-tool-ui--list-agents args) :result)
                        :object-type 'plist :array-type 'list)))
+
+(defun niwa-session-mail-test--rows (buffer)
+  "Return the workspace roster rows visible to BUFFER."
+  (plist-get (niwa-session-mail-test--roster buffer '(:scope "workspace")) :sessions))
 
 (defun niwa-session-mail-test--send (buffer address text)
   "Send TEXT from BUFFER to ADDRESS through the registered handler."
@@ -128,10 +134,9 @@
             (niwa-model-set-session-provider niwa--session
                                              (niwa-model-resolve-provider "Claude Code:opus") sender)
             (should (niwa-session-artifacts-save niwa--session sender nil t))))
-        (unless acp
-          (with-current-buffer sender
-            (niwa-plan-mode-enter)
-            (should (niwa-plan-read-only-p))))
+        (with-current-buffer sender
+          (niwa-plan-mode-enter)
+          (should (niwa-plan-read-only-p)))
         (let* ((recipient (niwa-session-mail-test--root workspace "Recipient"
                                                       (and acp "Claude Code:sonnet")))
                (id (niwa-session-mail-test--id recipient))
@@ -146,7 +151,8 @@
                          (niwa-session-artifacts-sessions-dir foreign)))
           (should (equal '((:path "/root" :role "default" :activity "idle"))
                          (niwa-session-mail-test--roster sender)))
-          (should (= 1 (length (niwa-session-mail-test--roster outsider '(:scope "workspace")))))
+          (should-not (member address (mapcar (lambda (row) (plist-get row :address))
+                                              (niwa-session-mail-test--rows outsider))))
           ;; The foreign id is valid and stored in the shared catalog.  Check
           ;; both directions and both live and cold target resolution.
           (should-error (niwa-session-mail-test--send outsider address "Foreign") :type 'user-error)
@@ -158,7 +164,7 @@
           (niwa-test--await 10 "Recipient never entered the engine"
             (if acp (file-exists-p (concat gate ".ready"))
               (cl-some (lambda (payload) (string-search busy-prompt payload)) payloads)))
-          (let ((rows (niwa-session-mail-test--roster sender '(:scope "workspace"))))
+          (let ((rows (niwa-session-mail-test--rows sender)))
             (should (= 2 (length rows)))
             (should (member (list :address address :title "Recipient" :state "busy") rows))
             (should (member (list :address sender-address :title "Sender" :state "idle") rows)))
@@ -197,9 +203,8 @@
                          (niwa-session-mail-test--delivery
                           (if acp (niwa-session-mail-test--acp-prompts trace)
                             (niwa-session-mail-test--gptel-payloads payloads)) reply)))
-          (unless acp
-            (with-current-buffer sender
-              (should (niwa-plan-read-only-p))))
+          (with-current-buffer sender
+            (should (niwa-plan-read-only-p)))
           (dolist (spec (list (list recipient id message)
                               (list sender sender-id reply)))
             (pcase-let ((`(,buffer ,root-id ,text) spec))
@@ -214,7 +219,7 @@
   (acp)
   :doc "a gptel Plan root sends and receives mail once, including across replay"
   nil
-  :doc "ACP receives a busy root's mail and replies to the sender's root"
+  :doc "an ACP Plan root sends and receives mail once, including across replay"
   t)
 
 (niwa-deftest niwa-tool-ui--workspace-roster
@@ -230,7 +235,7 @@
            (text "COLD-MAIL-24b1"))
       (niwa-session-mail-test--close closed)
       (should (member (list :address address :title "Closed" :state "closed")
-                      (niwa-session-mail-test--roster sender '(:scope "workspace"))))
+                      (niwa-session-mail-test--rows sender)))
       (should-not (niwa-session-control-transfer-root-buffer-for-id id))
       (setq niwa-coordination-test--answers '("Read after reopening."))
       (niwa-session-mail-test--send sender address text)
@@ -255,8 +260,106 @@
            (target (concat "session:" (niwa-session-mail-test--id other))))
       (should-error (niwa-session-mail-test--send sender target "Foreign") :type 'user-error)
       (niwa-session-mail-test--close other)
-      (should (= (length (niwa-session-mail-test--roster sender '(:scope "workspace"))) 1))
+      (should-not (cl-find target (niwa-session-mail-test--rows sender)
+                           :key (lambda (row) (plist-get row :address)) :test #'equal))
       (should-error (niwa-session-mail-test--send sender target "Foreign") :type 'user-error))))
+
+(niwa-deftest niwa-tool-ui--workspace-roster/remote-domain
+  (:doc "matching saved identity and native root do not cross execution targets"
+   :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((native-root (file-name-as-directory (niwa-workspace-root workspace)))
+           (remote-root (concat "/ssh:jump-a|ssh:target:" native-root))
+           (remote (niwa-workspace--create :root remote-root :type 'project))
+           (niwa-sessions-directory (file-name-concat root "shared-sessions"))
+           (sender (niwa-session-mail-test--root workspace "Sender"))
+           (recipient (niwa-session-mail-test--root workspace "Recipient"))
+           (id (niwa-session-mail-test--id recipient))
+           (address (concat "session:" id))
+           (identity (niwa-workspace-identity-read native-root)))
+      (niwa-session-mail-test--close recipient)
+      (should (member (list :address address :title "Recipient" :state "closed")
+                      (niwa-session-mail-test--rows sender)))
+      (should (niwa-session-persistence-mail-target-p remote (concat remote-root id)))
+      (should-not (niwa-session-persistence-mail-target-p
+                   remote (concat "/ssh:jump-b|ssh:target:" native-root id)))
+      (should-not (niwa-session-persistence-mail-target-p
+                   remote (concat "/ssh:jump-a|ssh:other:" native-root id)))
+      (cl-letf (((symbol-function 'niwa-workspace-identity-read) (lambda (_) identity)))
+        (should (niwa-session-persistence-workspace-matches-p
+                 remote (list :type 'project :target-native-root native-root
+                              :workspace-id identity)))
+        (with-temp-buffer
+          (setq-local niwa--session
+                      (niwa-session--create :workspace remote :session-id "remote-sender"
+                                            :execution-target (niwa-execution-target-create remote-root)))
+          (should-not (cl-find address (niwa-session-mail-test--rows (current-buffer))
+                               :key (lambda (row) (plist-get row :address)) :test #'equal))
+          (should-error (niwa-session-mail-test--send (current-buffer) address "Foreign target")
+                        :type 'user-error)))
+      (should-not (niwa-session-control-transfer-root-buffer-for-id id)))))
+
+(niwa-deftest niwa-tool-ui--workspace-roster/unreadable
+  (:doc "the incomplete roster counts unreadable sessions without naming them"
+   :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((sender (niwa-session-mail-test--root workspace "Sender"))
+           (closed (niwa-session-mail-test--root workspace "Unreadable title"))
+           (id (niwa-session-mail-test--id closed))
+           (path (niwa-session-save-path (buffer-local-value 'niwa--session closed)))
+           (mode (file-modes path)))
+      (niwa-session-mail-test--close closed)
+      (unwind-protect
+          (progn
+            (set-file-modes path 0)
+            (let* ((args '(:scope "workspace"))
+                   (result (with-current-buffer sender
+                             (plist-get (niwa-tool-ui--list-agents args) :result)))
+                   (rendering (niwa-tool-ui--render-list-agents "ListAgents" args result nil)))
+              (should (string-search "1 session could not be read" result))
+              (should-not (string-search id result))
+              (should-not (string-search "Unreadable title" result))
+              (should (string-search "roster is incomplete" (plist-get rendering :body)))))
+        (set-file-modes path mode)))))
+
+(niwa-deftest niwa-tool-ui--send-session-mail/child
+  (:doc "only workspace roots can send to a session address" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((sender (niwa-session-mail-test--root workspace "Sender"))
+           (recipient (niwa-session-mail-test--root workspace "Recipient"))
+           (address (concat "session:" (niwa-session-mail-test--id recipient)))
+           (session (buffer-local-value 'niwa--session sender)))
+      (with-temp-buffer
+        (setq-local niwa--session session
+                    niwa--agent-invocation (niwa-agent-invocation--create :path "/root/child"))
+        (should-error (niwa-session-mail-test--send (current-buffer) address "Child mail")
+                      :type 'user-error))
+      (should-not (niwa-session-messages (buffer-local-value 'niwa--session recipient))))))
+
+(niwa-deftest niwa-tool-ui--send-session-mail/expired-foreign-lease
+  (:doc "background mail refuses an expired foreign lease without prompting" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((sender (niwa-session-mail-test--root workspace "Sender"))
+           (recipient (niwa-session-mail-test--root workspace "Recipient"))
+           (id (niwa-session-mail-test--id recipient))
+           (path (niwa-session-save-path (buffer-local-value 'niwa--session recipient)))
+           (now (float-time))
+           (niwa-session-lease-seconds 10))
+      (niwa-session-mail-test--close recipient)
+      (cl-letf (((symbol-function 'niwa-session-durability-target-time) (lambda (&optional _) now))
+                ((symbol-function 'yes-or-no-p) (lambda (&rest _) (ert-fail "Unexpected prompt")))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Unexpected prompt"))))
+        (let ((niwa-session-durability--client-id (make-string 64 ?a)))
+          (should (niwa-session-durability-lease-acquire path "*foreign holder*")))
+        (setq now (+ now 20))
+        (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+          (should (eq 'expired (niwa-session-durability-lease-state path)))
+          (should (string-search "Session is not writable here"
+                                 (error-message-string
+                                  (should-error
+                                   (niwa-session-mail-test--send sender (concat "session:" id) "Mail")
+                                   :type 'user-error))))))
+      (should-not (niwa-session-control-transfer-root-buffer-for-id id)))))
 
 (provide 'test-niwa-tool-ui-session-mail)
 ;;; test-niwa-tool-ui-session-mail.el ends here

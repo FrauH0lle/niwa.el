@@ -143,6 +143,7 @@ session."
   "Return roster fields extracted from current SIDECAR."
   (list :session-id (plist-get sidecar :session-id)
         :session-name (plist-get sidecar :session-name)
+        :target-incarnation (plist-get sidecar :target-incarnation)
         :latest-late-delivery (plist-get sidecar :latest-late-delivery)
         :preset-name (plist-get sidecar :preset-name)
         :note-conversation (plist-get sidecar :note-conversation)
@@ -459,6 +460,16 @@ OBSERVE-SIDECAR forces a live read; it receives each compatible
 directory and its sidecar."
   (plist-get (niwa-session-persistence--enumerate-sessions workspace cached nil observe-sidecar)
              :sessions))
+
+(defun niwa-session-persistence-mail-catalog (workspace)
+  "Return WORKSPACE's readable sessions and count of unreadable entries.
+Return (:sessions LIST :unreadable COUNT) without exposing unknown entries."
+  (let ((catalog (niwa-session-persistence--enumerate-sessions workspace)))
+    (list :sessions (plist-get catalog :sessions)
+          :unreadable
+          (cl-count-if (lambda (entry)
+                         (memq (plist-get entry :status) '(unreadable undiscoverable)))
+                       (plist-get catalog :incompatible)))))
 
 (defun niwa-session-persistence-conversation-variants
     (session fork-point-id &optional sessions)
