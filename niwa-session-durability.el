@@ -771,6 +771,14 @@ unreadable generation is an expired claim, see
          (niwa-session-durability--elect
           directory fresh (niwa-session-durability--read-records fresh t)))))))
 
+(defun niwa-session-durability-dead-holder-p (session-dir)
+  "Return non-nil if SESSION-DIR's latest holder is provably dead.
+A released or merely expired lease is not proof of process death."
+  (let ((head (niwa-session-durability--strict-lease-head
+               (niwa-session-durability--lease-path session-dir))))
+    (and (memq (plist-get head :status) '(active claiming publishing))
+         (niwa-session-durability--holder-dead-p head))))
+
 (defun niwa-session-durability--ensure-lease-directory (directory)
   "Ensure that lease generation DIRECTORY exists."
   (niwa-session-control-fs-physical-path directory)

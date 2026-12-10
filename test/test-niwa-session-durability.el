@@ -927,7 +927,9 @@ holder identity is recorded by an owner lease acquired before the call."
             (head (niwa-session-durability-lease-head directory))
             (now (niwa-session-durability-target-time directory)))
        (should-not (niwa-session-durability--abandoned-head-p directory head now))
+       (should-not (niwa-session-durability-dead-holder-p root))
        (test-niwa-session-durability--kill-holder process)
+       (should (niwa-session-durability-dead-holder-p root))
        (should (niwa-session-durability--abandoned-head-p directory head now))))))
 
 (niwa-deftest niwa-session-durability-lease-status ()

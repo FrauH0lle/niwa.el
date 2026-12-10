@@ -18,7 +18,7 @@
 ;; requester's mailbox commit, so a closed or unreachable requester loses nothing.
 ;;
 ;;   launching -> awaiting -> reported -> delivering -> delivered
-;;                awaiting -> aborted (assigned task interrupted)
+;;                awaiting -> aborted or lost (no report will arrive)
 ;;
 ;; `launching' and `delivering' mark a commit whose acknowledgement may have
 ;; been lost.  Replay settles them only from positive evidence, the mail still
@@ -54,6 +54,13 @@
 ;; `niwa-session-control-transfer'
 (declare-function niwa-session-control-transfer-root-buffer-for-id
                   "niwa-session-control-transfer" (session-id))
+;; `niwa-session-artifacts', `niwa-session-control-fs', `niwa-session-durability'
+(declare-function niwa-session-artifacts-sessions-dir "niwa-session-artifacts"
+                  (workspace))
+(declare-function niwa-session-control-fs-path-exists-p "niwa-session-control-fs"
+                  (path))
+(declare-function niwa-session-durability-dead-holder-p "niwa-session-durability"
+                  (directory))
 ;; `niwa-models'
 (declare-function niwa-model-resolve-provider "niwa-models" (spec &optional noerror))
 (declare-function niwa-model-set-session-provider "niwa-models"
@@ -124,16 +131,28 @@ receives nil and its result is appended."
 
 (defun niwa-coordination--set-status (workspace id status &rest keys)
   "Set request ID's STATUS in WORKSPACE.
-KEYS may give a list of permitted `:from' states or fields to `:drop'."
+KEYS may give permitted `:from' phases or fields to `:drop'."
   (niwa-coordination--update
    workspace id
    (lambda (r)
      (if (and (plist-get keys :from)
-              (not (memq (plist-get r :status) (plist-get keys :from))))
+              (not (memq (niwa-coordination--phase r) (plist-get keys :from))))
          r
        (let ((r (copy-sequence r)))
          (dolist (key (plist-get keys :drop)) (cl-remf r key))
+         (if (eq status 'unknown)
+             (setq r (plist-put r :unknown-from (niwa-coordination--phase r)))
+           (cl-remf r :unknown-from))
          (plist-put r :status status))))))
+
+(defun niwa-coordination--phase (request)
+  "Return REQUEST's phase, including where an `unknown' originated."
+  (let ((status (plist-get request :status)))
+    (if (eq status 'unknown)
+        (or (plist-get request :unknown-from)
+            ;; Older unknown delivery records still contain the report body.
+            (if (plist-get request :report) 'delivering 'launching))
+      status)))
 
 (defun niwa-coordination--live-buffer (session-id)
   "Return the live root data buffer for SESSION-ID, or nil."
@@ -378,7 +397,7 @@ The commit acknowledges later; until then the request is `launching'."
            (lambda (success)
              (niwa-coordination--set-status workspace id
                                             (if success 'awaiting 'failed)
-                                            :from '(launching unknown))))
+                                            :from '(launching))))
     (niwa-coordination--set-status workspace id 'failed)
     (user-error "Request %s could not be delivered to task session %s"
                 id task-id))
@@ -522,6 +541,60 @@ with that same batch must not be mistaken for already-settled evidence."
                    (equal (plist-get (plist-get span :record) :id) mail-id))
                  (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))
 
+(defun niwa-coordination--assignment-consumed-p (buffer id)
+  "Return non-nil if BUFFER has read request ID, not merely received it."
+  (let ((mail-id (format "request:%s" id)))
+    (and (not (niwa-agent-control-session-mail-record
+               (buffer-local-value 'niwa--session buffer) mail-id))
+         (niwa-coordination-mail-seen-p buffer mail-id))))
+
+(defun niwa-coordination--task-gone-p (workspace task-id)
+  "Return non-nil on proof that TASK-ID in WORKSPACE is gone.
+Unreadable or inaccessible storage is not proof of absence."
+  (and (not (niwa-coordination--live-buffer task-id))
+       (condition-case nil
+           (let ((directory (file-name-concat
+                             (niwa-session-artifacts-sessions-dir workspace)
+                             task-id)))
+             (or (not (niwa-session-control-fs-path-exists-p directory))
+                 (niwa-session-durability-dead-holder-p directory)))
+         (error nil))))
+
+(defun niwa-coordination--settle-lost (workspace request &optional finished)
+  "Settle WORKSPACE's REQUEST if no report can arrive from its task.
+FINISHED is the data buffer of a task whose turn just settled.  Never
+change the status of a report already saved, even if its sender is gone."
+  (let ((id (plist-get request :id))
+        (task-id (plist-get request :recipient-id)))
+    (when (and (memq (niwa-coordination--phase request) '(launching awaiting))
+               (not (plist-get request :report))
+               (not (member id niwa-coordination--sending))
+               (if finished
+                   (niwa-coordination--assignment-consumed-p finished id)
+                 (niwa-coordination--task-gone-p workspace task-id)))
+      (when (eq 'lost (plist-get
+                      (niwa-coordination--set-status workspace id 'lost
+                                                     :from '(launching awaiting))
+                      :status))
+        (message "Task %s ended without reporting on request %s; see M-x niwa-coordination-status"
+                 task-id id)
+        t))))
+
+(defun niwa-coordination-settle-lost-tasks (workspace)
+  "Release WORKSPACE's pending requests whose tasks are definitively gone."
+  (with-demoted-errors "niwa: could not settle lost tasks: %S"
+    (dolist (request (niwa-coordination-requests workspace))
+      (niwa-coordination--settle-lost workspace request))))
+
+(defun niwa-coordination-finish-task (session)
+  "Settle a consumed assignment when SESSION's turn ends without a report."
+  (when (eq niwa-coordination-room-kind 'task)
+    (let ((workspace (niwa-session-workspace session))
+          (task-id (niwa-session-session-id session)))
+      (dolist (request (niwa-coordination-requests workspace))
+        (when (equal task-id (plist-get request :recipient-id))
+          (niwa-coordination--settle-lost workspace request (current-buffer)))))))
+
 (defun niwa-coordination-replay (session)
   "Settle the requests SESSION made that a close or crash left uncertain.
 A saved report is delivered; a commit with a lost acknowledgement becomes
@@ -532,29 +605,22 @@ settled only on evidence of the mail, otherwise `unknown'."
       (when (equal sid (plist-get request :requester-id))
         (let* ((id (plist-get request :id))
                (status (if (member id niwa-coordination--sending) 'live
-                         (plist-get request :status)))
+                         (niwa-coordination--phase request)))
                (holder (pcase status
                          ('delivering sid)
                          ('launching (plist-get request :recipient-id)))))
-          (if (eq status 'reported)
-              (niwa-coordination--deliver workspace id)
-            (when holder
-              (let ((buffer (niwa-coordination--session-buffer workspace holder)))
-                (niwa-coordination--set-status
-                 workspace id
-                 (if (and buffer
-                         (niwa-coordination-mail-seen-p
-                           buffer (format "%s:%s" (if (eq status 'launching)
-                                                      "request" "report")
-                                          id)))
-                     (if (eq status 'launching) 'awaiting 'delivered)
-                   'unknown)
-                 :from (list status)
-                 ;; The body goes only with a confirmed receipt.
-                 :drop (and (eq status 'delivering) buffer
-                            (niwa-coordination-mail-seen-p
-                             buffer (format "report:%s" id))
-                            '(:report)))))))))))
+          (cond
+           ((niwa-coordination--settle-lost workspace request))
+           ((eq status 'reported) (niwa-coordination--deliver workspace id))
+           (holder
+            (let* ((buffer (niwa-coordination--session-buffer workspace holder))
+                   (launching (eq status 'launching))
+                   (mail-id (format "%s:%s" (if launching "request" "report") id))
+                   (seen (and buffer (niwa-coordination-mail-seen-p buffer mail-id))))
+              (niwa-coordination--set-status
+               workspace id (if seen (if launching 'awaiting 'delivered) 'unknown)
+               :from (list status)
+               :drop (and seen (not launching) '(:report)))))))))))
 
 (defun niwa-coordination-abort-task (session)
   "Settle SESSION's accepted assignment when its running turn is aborted.
@@ -565,7 +631,7 @@ An unread assignment has not started; an already saved report still delivers."
       (when-let* ((request (cl-find-if
                             (lambda (r)
                               (and (equal task-id (plist-get r :recipient-id))
-                                   (memq (plist-get r :status) '(launching awaiting))))
+                                   (memq (niwa-coordination--phase r) '(launching awaiting))))
                             (niwa-coordination-requests workspace)))
                   (id (plist-get request :id))
                   (mail-id (format "request:%s" id))

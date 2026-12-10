@@ -3306,6 +3306,10 @@ unchanged source and publishes the pin; explicit checkpoints remain synchronous.
 A session with unread published mailbox items cannot be expired or deleted.
 An outstanding helper request also keeps its requester until the coordination
 record confirms the outcome and, for a report, its delivery.
+A helper that ends its assigned turn without reporting, or whose saved session
+is gone or held by a provably dead process, settles the request as `lost` in
+`M-x niwa-coordination-status`. It no longer blocks expiry or `/clear`. A saved
+report still follows the normal delivery path, even if its helper is gone.
 Expiry retains sessions whose published mailbox cannot be read. The Sessions
 picker labels that hold and offers permanent deletion after warning that
 unread mail may be lost. Other deletion blockers still apply.

@@ -62,6 +62,9 @@
 (declare-function niwa-coordination-outstanding-requests
                   "niwa-coordination" (workspace session-id))
 (autoload 'niwa-coordination-outstanding-requests "niwa-coordination")
+(declare-function niwa-coordination-settle-lost-tasks "niwa-coordination"
+                  (workspace))
+(autoload 'niwa-coordination-settle-lost-tasks "niwa-coordination")
 
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-read "niwa-session-publication" (session-dir &optional head names))
@@ -1258,6 +1261,7 @@ workspace was swept too recently."
               (now            (float-time))
               (deleted        0)
               (candidates     nil)
+              (ordinary-sessions nil)
               (note-candidates nil)
               (note-session-ids 'unread))
           (let ((rows (plist-get (or scan (niwa-session-persistence--scan workspace "\\`[^.]"))
@@ -1291,8 +1295,12 @@ workspace was swept too recently."
                           (if (niwa-session-persistence--note-p sidecar)
                               (push candidate note-candidates)
                             (push candidate candidates))))
-                       ((not (niwa-session-persistence--dedicated-p workspace sidecar))
-                        (push candidate candidates)))))))))
+                       (t
+                        (setq ordinary-sessions t)
+                        (unless (niwa-session-persistence--dedicated-p workspace sidecar)
+                          (push candidate candidates))))))))))
+          ;; Note-only catalogs need not probe the workspace's coordination store.
+          (when ordinary-sessions (niwa-coordination-settle-lost-tasks workspace))
           ;; The newest sessions are exempt regardless of age: the chooser
           ;; sweeps before any lock is taken, so without this floor a
           ;; 30-day absence would delete the session the user came back to
@@ -1325,6 +1333,7 @@ workspace was swept too recently."
                 (setf (plist-get scan :rows)
                       (assoc-delete-all save-path (plist-get scan :rows))))))
           (when (> deleted 0)
+            (when ordinary-sessions (niwa-coordination-settle-lost-tasks workspace))
             (message "Cleaned up %d expired session%s"
                      deleted (if (= deleted 1) "" "s")))
           deleted)))))

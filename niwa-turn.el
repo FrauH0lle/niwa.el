@@ -53,6 +53,9 @@
 (declare-function niwa-collaboration-notify-request-changed
                   "niwa-collaboration" (data-buffer &optional completed-trigger))
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-finish-task "niwa-coordination" (session))
+
 ;; `niwa-execution'
 (declare-function niwa-execution-session-live-p "niwa-execution" (session))
 
@@ -806,6 +809,9 @@ Run `niwa-turn-settled-functions' with OUTCOME in the chat buffer."
               ((buffer-live-p chat-buffer)))
     (with-current-buffer chat-buffer
       (when (bound-and-true-p niwa--session)
+        (when (fboundp 'niwa-coordination-finish-task)
+          (with-demoted-errors "niwa: could not settle finished task: %S"
+            (niwa-coordination-finish-task niwa--session)))
         (let* ((workspace (niwa-workspace))
                (reason (and (eq event 'StopFailure)
                             (or (and (not (eq status 'lost))

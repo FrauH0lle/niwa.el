@@ -692,6 +692,53 @@
           (delete-file (niwa-coordination--file workspace))
           (should-not (niwa-coordination-reserved-ids workspace)))))))
 
+(niwa-deftest niwa-coordination-report/finished-helper-without-report-is-lost ()
+  (niwa-coordination-test--with-workspace
+    (setq niwa-coordination-test--answers (list "I finished without reporting."))
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+      (niwa-test--await 5 "Helper never finished its assignment"
+        (and (= 1 (length payloads)) (not (niwa-turn-busy-p task))))
+      (niwa-coordination-replay session)
+      (should (eq 'lost (plist-get (niwa-coordination--get workspace id) :status)))
+      (with-current-buffer chat (niwa-cmd--clear nil))
+      (should-not (niwa-coordination-outstanding-requests
+                   workspace (niwa-session-session-id session))))))
+
+(niwa-deftest niwa-coordination-report/expiry-settles-reclaimed-helper ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (task-session (buffer-local-value 'niwa--session task))
+           (directory (niwa-session-save-path task-session))
+           (niwa-session-max-age-days 0)
+           (niwa-session-keep-recent-count 0))
+      (niwa-test--await 5 "Assignment was not consumed"
+        (and (= 1 (length payloads))
+             (not (niwa-agent-control-session-mail-record
+                   task-session (format "request:%s" id)))))
+      ;; Simulate storage removed after an unclean exit, with no abort callback.
+      (cl-letf (((symbol-function 'niwa-coordination-abort-task) #'ignore))
+        (let (kill-buffer-query-functions)
+          (kill-buffer (buffer-local-value 'niwa--view-buffer task))
+          (kill-buffer task)))
+      (delete-directory directory t)
+      (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+      (niwa-session-persistence-cleanup-expired workspace t)
+      (should (eq 'lost (plist-get (niwa-coordination--get workspace id) :status)))
+      (save-window-excursion
+        (niwa-coordination-show-status workspace)
+        (with-current-buffer "*niwa tasks*"
+          (should (string-search (concat (plist-get request :recipient-id) "  lost")
+                                 (buffer-string)))))
+      (with-current-buffer chat (niwa-cmd--clear nil)))))
+
 (niwa-deftest niwa-coordination-report/requester-survives-expiry-before-delivery ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
@@ -709,7 +756,18 @@
       (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
       (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
       (should (file-directory-p save-path))
-      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Revision passes.")
+      (let* ((helper (buffer-local-value 'niwa--session task))
+             (directory (niwa-session-save-path helper))
+             (kill-buffer-query-functions nil))
+        (cl-letf (((symbol-function 'niwa-coordination--send) #'ignore))
+          (niwa-coordination-report helper "Revision passes."))
+        (kill-buffer (buffer-local-value 'niwa--view-buffer task))
+        (kill-buffer task)
+        (delete-directory directory t))
+      (niwa-session-persistence-cleanup-expired workspace t)
+      (should (equal "Revision passes."
+                     (plist-get (niwa-coordination--get workspace id) :report)))
+      (niwa-coordination-replay session)
       (niwa-test--await 5 "Report never delivered to the retained requester"
         (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
       (should (member (format "report:%s" id)

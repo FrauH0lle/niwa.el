@@ -130,8 +130,9 @@
   :doc "ACP wire prompt"
   (niwa-coordination-acp-test--completion-admission 'acp))
 
-(defun niwa-coordination-acp-test--abort-lost-launch-ack (engine)
-  "Abort an ENGINE helper after admission but without its launch acknowledgement."
+(defun niwa-coordination-acp-test--abort-lost-launch-ack (engine &optional early-replay)
+  "Abort an ENGINE helper after admission with its launch ack withheld.
+With EARLY-REPLAY, also replay before publishing its assignment."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
@@ -140,7 +141,7 @@
            (acp--shutdown-grace-period 0)
            (send (symbol-function 'niwa-coordination--send))
            (acp-send (symbol-function 'niwa-acp--send))
-           launch-ack acp-result)
+           launch-ack acp-result early-record)
       (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch (lambda (&rest _) nil)))
@@ -153,6 +154,9 @@
                             failure)))
                 ((symbol-function 'niwa-coordination--send)
                  (lambda (ws id type sender recipient text done)
+                   (when early-replay
+                     (niwa-coordination-replay session)
+                     (setq early-record (niwa-coordination--get ws id)))
                    (funcall send ws id type sender recipient text
                             (lambda (success)
                               (should success)
@@ -170,7 +174,8 @@
             (and launch-ack (if (eq engine 'acp) acp-result payloads)
                  (not (niwa-agent-control-session-mail-record
                        task-session (format "request:%s" id)))))
-          (should (eq 'launching (plist-get (niwa-coordination--get workspace id) :status)))
+          (should (eq (if early-replay 'unknown 'launching)
+                      (plist-get (niwa-coordination--get workspace id) :status)))
           (niwa-coordination-test--assert-clear-blocked
            chat request task (buffer-local-value 'niwa--current-request task))
           ;; Replay has observed `launching', but abort settles it while replay
@@ -183,6 +188,8 @@
               (niwa-coordination-replay session)))
           (with-current-buffer chat (niwa-cmd--clear nil))
           (should-not (equal segment (niwa-session-current-segment session)))
+          (when early-replay
+            (should (eq 'launching (plist-get early-record :unknown-from))))
           ;; An acknowledgement arriving after abort/replay cannot revive it.
           (funcall launch-ack t)
           (niwa-coordination-replay session)
@@ -194,7 +201,11 @@
   :doc "gptel"
   (niwa-coordination-acp-test--abort-lost-launch-ack 'gptel)
   :doc "ACP"
-  (niwa-coordination-acp-test--abort-lost-launch-ack 'acp))
+  (niwa-coordination-acp-test--abort-lost-launch-ack 'acp)
+  :doc "gptel, replay before publication"
+  (niwa-coordination-acp-test--abort-lost-launch-ack 'gptel t)
+  :doc "ACP, replay before publication"
+  (niwa-coordination-acp-test--abort-lost-launch-ack 'acp t))
 
 (niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
   (niwa-coordination-test--with-workspace
@@ -202,11 +213,22 @@
            (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace)
                                       process-environment))
            (niwa-claude-code-directory (file-name-concat root "claude"))
-           (acp--shutdown-grace-period 0))
+           (acp--shutdown-grace-period 0)
+           (acp-send (symbol-function 'niwa-acp--send))
+           finish-sonnet)
       (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
-                  (lambda (&rest _) '(:meta ((responseText . "Task acknowledged")))))))
+                  (lambda (&rest _) '(:meta ((responseText . "Task acknowledged"))))))
+                ((symbol-function 'niwa-acp--send)
+                 (lambda (connection request success &optional failure)
+                   (funcall acp-send connection request
+                            (if (and (equal "session/prompt" (alist-get :method request))
+                                     (string-search "Investigate #42" (format "%S" request)))
+                                (lambda (result)
+                                  (setq finish-sonnet (lambda () (funcall success result))))
+                              success)
+                            failure))))
         (niwa-claude-code-register)
         (setq niwa-launch-menu '((niwa-implement "Claude Code:sonnet"
                                                  "Claude Code:opus")))
@@ -243,9 +265,15 @@
               (dolist (m messages)
                 (should-not (string-match-p "PRIVATE-SENTINEL\\|CREDENTIAL-SENTINEL"
                                             (json-serialize m)))))
-            ;; A direct steer from the owner reaches the same engine session.
+            ;; End the chat's fixture turn and report before the task settles.
+            (niwa-abort chat)
+            (niwa-test--await 10 "The ACP task never answered" finish-sonnet)
+            (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                      "Tested SHA abc123: passed.")
+            (funcall finish-sonnet)
             (niwa-test--await 10 "The ACP task never settled"
               (null (buffer-local-value 'niwa--current-request task)))
+            ;; A direct steer from the owner reaches the same engine session.
             (with-current-buffer (buffer-local-value 'niwa--view-buffer task)
               (niwa-view-composer-insert "Also check the flaky test.")
               (niwa-view-send))
@@ -253,15 +281,13 @@
               (cl-some (lambda (p) (string-match-p "flaky test" p))
                        (niwa-coordination-acp-test--sent
                         (niwa-coordination-acp-test--trace trace) "session/prompt")))
-            ;; The chat's own sentinel turn never gets an answer in this fixture;
-            ;; end it so the chat is idle when the report arrives.
-            (niwa-abort chat)
-            ;; The task's report reaches the gptel chat exactly once.
-            (niwa-coordination-report (buffer-local-value 'niwa--session task)
-                                      "Tested SHA abc123: passed.")
             (niwa-test--await 5 "The owner chat never read the report"
               (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
-                                payloads)))))))))
+                                payloads)))
+            (should (eq 'delivered (plist-get (niwa-coordination--get
+                                              workspace (plist-get sonnet :id)) :status)))
+            (should (eq 'lost (plist-get (niwa-coordination--get
+                                         workspace (plist-get opus :id)) :status)))))))))
 
 ;; An ACP owner chat is the requester here: its report arrives as the prompt the
 ;; engine is actually sent, for a gptel task and for an ACP task alike.

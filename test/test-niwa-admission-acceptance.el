@@ -250,8 +250,9 @@
       (let* ((request (niwa-coordination-test--delegate session "Internal assignment."))
              (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
              (turns (niwa-session-turn-count session)))
-        (niwa-admission-test--wait-turn task "Internal assignment." #'prompts)
+        ;; The fixture provider's final response does not itself send a report.
         (niwa-coordination-report (buffer-local-value 'niwa--session task) "INTERNAL-REPORT-MARKER")
+        (niwa-admission-test--wait-turn task "Internal assignment." #'prompts)
         (niwa-admission-test--wait-turn chat "INTERNAL-REPORT-MARKER" #'prompts)
         (should (= (1+ turns) (niwa-session-turn-count session)))
         (should-not (niwa-workspace-outbox-sends workspace))
