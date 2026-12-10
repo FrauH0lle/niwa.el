@@ -21,6 +21,7 @@
 (require 'niwa-session-persistence)
 (require 'niwa-session-artifacts)
 (require 'niwa-utilities)
+(require 'niwa-tool-patch)
 (require 'niwa-pending-inputs)
 (require 'niwa-acp)
 (require 'niwa-claude-code)
@@ -144,19 +145,22 @@
                           "data: {\"response\":{\"status\":\"completed\"}}\n\n")))
     (niwa-failed-retry-test--with-root
         (list response niwa-retry-test--failure niwa-retry-test--success)
-      (let ((path (file-name-concat directory "effect.txt")))
-      (write-region "before" nil path nil 'silent)
-      (plist-put (gptel-fsm-info fsm) :tools
-                 (list (gptel-make-tool :name "Once" :description "Count effects"
-                                        :function (lambda ()
-                                                    (cl-incf tool-runs)
-                                                    (puthash path "before" (niwa-request-file-snapshots
-                                                                           niwa--current-request))
-                                                    (write-region "after" nil path nil 'silent)
-                                                    "Done"))))
+      (let* ((path (file-name-concat directory "effect.txt"))
+             (patch (format "*** Begin Patch\n*** Update File: %s\n@@\n-before\n+after\n*** End Patch"
+                            path)))
+      (write-region "before\n" nil path nil 'silent)
+      (setf (niwa-session-permission-mode session) 'full-auto)
+      (unless (niwa-tool-get "ApplyPatch") (niwa-tool-patch-register))
+      (let ((apply-patch (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch")))))
+        (plist-put (gptel-fsm-info fsm) :tools
+                   (list (gptel-make-tool :name "Once" :description "Count effects" :async t
+                                          :function (lambda (notify)
+                                                      (cl-incf tool-runs)
+                                                      (funcall apply-patch notify patch))))))
       (gptel--fsm-transition fsm)
       (niwa-failed-retry-test--drain)
       (should (= 1 tool-runs))
+      (should (equal "after\n" (niwa-session-artifacts--file-text path)))
       (niwa-gptel-retry-failed-turn data-buf (niwa-gptel-retry-available-p data-buf))
       (setq fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request data-buf)))
       (niwa-failed-retry-test--drain)
@@ -164,7 +168,8 @@
       (should (= 3 (length requests)))
       (should (equal (car requests) (cadr requests)))
       (should (string-search "function_call_output" (car requests)))
-      (should (assoc 1 (niwa-session-file-snapshots session)))
+      (should (integerp (plist-get (cdr (assoc path (cdr (assq 1 (niwa-session-file-snapshots session)))))
+                                    :operation-mode)))
       (with-current-buffer data-buf
         (let ((target (copy-tree (cdar (niwa-session-rewind--prompt-candidates session)))))
           (cl-letf (((symbol-function 'display-buffer) #'ignore)
@@ -172,8 +177,12 @@
                     ((symbol-function 'niwa--run-session-start-hooks) #'ignore))
             (should (niwa-session-rewind-rewind data-buf target 'before))))
         (should (= 0 (niwa-session-turn-count session))))
-      (should (equal "before" (niwa-session-artifacts--file-text path)))
-      (when-let* ((impact (get-buffer "*niwa-rewind-impact*"))) (kill-buffer impact))))))
+      (should (equal "after\n" (niwa-session-artifacts--file-text path)))
+      (let ((review (get-buffer (format "*Rewind review: %s*" (niwa-session-name session)))))
+        (unwind-protect
+            (with-current-buffer review
+              (should (string-search (concat "Prepared (not applied): " path) (buffer-string))))
+          (when review (kill-buffer review))))))))
 
 (ert-deftest niwa-gptel-retry-failed-turn/preserves-unbounded-provider-error ()
   (let* ((message (concat "Model at capacity " (make-string 1500 ?x) " original-message-tail"))

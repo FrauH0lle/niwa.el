@@ -757,6 +757,7 @@ Created at request start, cleared in the termination handler."
   permission-mode-override ; scoped canonical authority, or nil for live baseline
   workspace-instruction-hashes ; isolated request's acknowledged path instructions
   file-snapshots    ; hash-table: filepath -> original content at request start
+  file-operations   ; alist: path -> checked local edit pair or an attribution gap
   untracked-effects ; alist: source -> reason capture cannot be complete
   plan-read-only    ; immutable Plan capability boundary for this request
   one-shot-mutations-p ; non-read-only tools require one-time approval

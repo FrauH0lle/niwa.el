@@ -641,8 +641,10 @@ them within its retention limits.
 Each chat lives in its own session under
 `<workspace>/.niwa/sessions/<timestamp>-<12-hex-suffix>/`. Sessions auto-save at
 turn boundaries and checkpoint periodically while a request runs, keep tracked-file backups, and can be reopened or renamed.
-Rewind is an in-place undo that truncates later conversation and restores
-captured files. Conversation Fork creates a child session that shares the
+Rewind truncates later conversation and can prepare eligible file reversals in
+a separate Emacs review. It does not write working files; review and save any
+changes yourself. Redo restores conversation history only. Conversation Fork
+creates a child session that shares the
 current files; Worktree Fork creates a child in a linked Git worktree and
 restores captured repository files there on a best-effort basis. Session
 directories use lock files; if another Emacs owns the session, resume can open

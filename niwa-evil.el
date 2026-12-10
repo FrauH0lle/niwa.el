@@ -45,7 +45,7 @@
     (niwa-subscription-usage niwa-subscription-usage-mode-map)
     (niwa-notes-list niwa-notes-list-mode-map)
     (niwa-collaboration-share niwa-collaboration--share-map)
-    (niwa-session-rewind niwa-session-rewind--plan-buffer-map)
+    (niwa-session-rewind-review niwa-session-rewind-review-mode-map)
     (niwa-view niwa-view-mode-map niwa-view--display-map)
     (niwa-view-agent niwa-view--agent-parent-map
                         niwa-view--agent-handle-map niwa-view--agent-label-map)
@@ -70,7 +70,7 @@
 registered here, in `niwa-evil--initial-states', or exempted there.")
 
 (defconst niwa-evil--local-maps
-  '(niwa-collaboration--share-map niwa-session-rewind--plan-buffer-map)
+  '(niwa-collaboration--share-map)
   "Registered buffer-local maps not named after a mode.
 Other registered maps without a -mode-map suffix are overlay maps.")
 
@@ -79,6 +79,7 @@ Other registered maps without a -mode-map suffix are overlay maps.")
     (niwa-view-mode . normal)
     (niwa-composer-mode . normal)
     (niwa-report-mode . normal)
+    (niwa-session-rewind-review-mode . normal)
     (niwa-notes-list-mode . normal)
     (niwa-worktree-setup-mode . normal))
   "Major modes and their initial Evil state; derived modes inherit it.

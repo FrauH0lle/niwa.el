@@ -115,7 +115,7 @@ Data model
 
 Chat / view
   niwa-chat.el             session lifecycle
-  niwa-session-rewind-merge.el staged smerge resolutions for atomic Rewind
+  niwa-session-rewind-review.el operation-proven file reversals and non-visiting Ediff proposals
   niwa-side-conversation.el  ephemeral /btw conversation lifecycle
   niwa-note-frame.el  note-anchored conversation child frame and right-hand fallback
   niwa-transcript.el       transcript span classification for view/persistence/compaction
@@ -232,7 +232,7 @@ Chat / view
   niwa-session-save-as.el portable Save As transaction and adoption
   niwa-session-persistence.el  lifecycle, save, resume and locking facade
   niwa-session-catalog.el      saved-session listing, chooser and cleanup
-  niwa-session-rewind.el   restore plans, transactional Rewind, published-head redo
+  niwa-session-rewind.el   conversation Rewind and published-head Redo
   niwa-session-fork.el     Fork/Worktree projection and publication
   niwa-session-naming.el   metadata-only rename and bounded background session titles
   niwa-session-control-fs.el   pinned target-side session control filesystem

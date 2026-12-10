@@ -10,6 +10,7 @@
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'niwa-session-rewind)
+(require 'niwa-session-rewind-review)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-publication)
 (require 'niwa-session-durability)
@@ -166,7 +167,7 @@
              (commit-head (symbol-function 'niwa-session-durability-commit-publication-head))
              (stage (symbol-function 'niwa-session-rewind--stage-rewind))
              pending deleted completion target original-head
-             (cas-attempts 0) (file-preparations 0) (confirmations 0))
+             (cas-attempts 0) (confirmations 0))
         (unwind-protect
             (with-current-buffer buffer
               (org-mode)
@@ -231,11 +232,8 @@
                          (lambda (&rest args)
                            (when (eq scenario 'precommit) (error "Injected staging failure"))
                            (apply stage args)))
-                        ((symbol-function 'niwa-session-rewind--prepare-buffers-for-restore)
-                         (lambda (_candidate _turn plan &rest _)
-                           (should-not (memq session niwa-claude-code-fork--sessions))
-                           (cl-incf file-preparations)
-                           plan))
+                        ((symbol-function 'niwa-session-rewind-review-plan)
+                         (lambda (&rest _) (ert-fail "Conversation-only Rewind/Redo must not plan files")))
                         ((symbol-function 'niwa--run-session-start-hooks) #'ignore))
                 (should (eq :pending
                             (niwa-session-rewind-rewind
@@ -275,13 +273,10 @@
                                         (lambda (_impact)
                                           (should-not (memq session niwa-claude-code-fork--sessions))
                                           (cl-incf confirmations) t)
-                                        nil
                                         (lambda (result error) (setq completion (list result error))))))
-                  (should (= 1 file-preparations))
                   (should (= 1 confirmations))
                   (should-not completion)
                   (funcall pending '(:status success :session-id "redo-fresh"))
-                  (should (= 1 file-preparations))
                   (should (= 1 confirmations))
                   (should (equal '(t nil) completion))
                   (should (= 2 (niwa-session-turn-count session)))

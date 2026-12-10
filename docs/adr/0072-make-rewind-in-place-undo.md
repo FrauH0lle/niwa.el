@@ -3,13 +3,13 @@
 Status: accepted
 
 The default file policy is defined by
-[ADR 0131: Rewind reverts recorded changes](0131-rewind-reverts-recorded-changes.md).
-Whole-file restoration is available only through its explicit force path.
+[ADR 0131: Rewind prepares recorded file reversals](0131-rewind-reverts-recorded-changes.md).
+Neither Rewind nor Redo writes checkout files.
 
 ## Current decision
 
-Rewind truncates the current session and transactionally reverses discarded
-turns' recorded file changes in its current checkout, preserving unrelated edits.
+Rewind transactionally truncates the current session. Emacs can separately
+prepare eligible recorded file reversals for review and manual saving.
 It creates no child session or parallel checkout.
 Conversation Fork preserves an alternative conversation; Worktree Fork also
 provides isolated file coexistence. [Sessions](../sessions.md#rewind) owns the
@@ -23,14 +23,12 @@ undo chain. Entry points choose a boundary appropriate to the object named:
 - The prompt picker returns to before the selected prompt, discarding its answer
   too; selecting the first prompt can empty the session.
 
-One candidate state determines the surviving turn count, transcript cutoff,
-note reconciliation, and file changes. Confirmation names both sides of the
-boundary and every known capture gap. A conflicting file refuses the whole
-Rewind; cancel, staged smerge resolution and explicit force snapshot restoration
-are the choices. Only force may overwrite newer edits after warning and approval.
-Rewind cannot restore uncaptured effects, Git HEAD or the index.
-Failure before commit rolls back the session/file transaction;
-rollback failures remain visible for recovery.
+One candidate state determines the surviving turn count, transcript cutoff
+and note reconciliation. Confirmation names both sides of the boundary. The
+optional file review reports its own prepared changes and known coverage gaps.
+Failure before commit leaves the old conversation head authoritative; no
+working file transaction needs rolling back. Rewind does not change Git HEAD
+or the index.
 
 Current session configuration and user-authored workspace notes
 survive. Rewind clears live workflow ownership whose tasks, Goals, agents, and
@@ -43,19 +41,18 @@ the workspace store's durable Rewind intent
 or rolled-back operations start no epoch.
 
 Project and file-workspace sessions expose Redo by republishing a selected
-immutable head as a new head. It restores the head's conversation artifacts, sidecar state,
-retained agent transcripts, persisted tool results, and captured working-tree
-files. Sessions keep no instruction snapshots, so Redo settles the workspace
-store for the restored turn count instead of loading a historical note set
-([ADR 0130](0130-keep-instructions-in-a-workspace-store.md)). It does not
-recover uncaptured effects.
+immutable head as a new head. Redo restores conversation artifacts, sidecar
+state, retained agent transcripts and persisted tool results. It retains
+captured bytes as session artifacts without restoring checkout files. Sessions
+keep no instruction snapshots, so Redo settles the workspace store for the
+restored turn count instead of loading historical notes
+([ADR 0130](0130-keep-instructions-in-a-workspace-store.md)).
 
 Redo preparation and confirmation read immutable bytes without reserving the
-lease. The reserved transaction then rechecks the current head and confirmed
-file plan, backs up and restores files, and commits the replacement head;
-pre-commit failure rolls files back. The picker groups heads by settled turn
-count and fork-point identity, offering the newest generation of each state and
-excluding the current state and incomplete turns.
+lease. The reserved transaction rechecks the current head and commits the
+replacement. The picker groups heads by settled turn count and fork point,
+offering the newest generation of each state and excluding the current state
+and incomplete turns.
 
 Publication collection is scheduled at every committed head, turn settlement,
 and lease-acquiring restore.
@@ -81,11 +78,10 @@ preserving the previous durable state when a save fails.
 
 ## Rationale and consequences
 
-An in-place operation makes one checkout and its conversation return to one
-boundary. Creating an apparently recoverable conversation variant while changing
-its shared checkout gave two histories incompatible file states. Checked reversal
-now lets independent note sessions share files without silently undoing another
-session's unrelated edits; overlapping changes still require a user decision.
+Keeping the same conversation identity makes its turn boundary unambiguous.
+The checkout may also contain work from the user or another session. A file
+review keeps those edits out of the conversation transaction and leaves the
+save decision in Emacs.
 
 Rewind and Redo share user vocabulary, but use different evidence: Rewind derives
 turn-exact boundaries from prompt/checkpoint history, while Redo selects stored
@@ -101,6 +97,12 @@ manifests can retain bytes in older generation directories.
 ## Decision history
 
 All revisions below belong to ADR 0072.
+
+- **Non-writing file review, 2026-12-10:** even a final pre-write check
+  couldn't prevent overwriting a save racing the rename. ADR 0131 replaces
+  Rewind's file writes with a non-visiting review and removes force. Redo no
+  longer restores snapshots: its immutable heads cannot prove what a user
+  accepted or saved independently of the conversation.
 
 - **Shared portable authority, 2026-11-14:** file-workspace sessions moved from
   PID locks and directory-swap Rewind to the same lease and replacement-head

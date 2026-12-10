@@ -1075,9 +1075,11 @@ A remote artifact's file is checked by its origin when it is written."
 
 (defun niwa-tool-patch-planned-changes (proposal)
   "Validate PROPOSAL and return its selected filesystem changes.
-Prepared note reviews select changes against their captured source snapshots."
+Prepared note reviews select changes against their captured source snapshots.
+A tracked local update guards its write with the exact bytes used for planning."
   (let* ((operations (plist-get proposal :operations))
          (snapshots (plist-get proposal :prepared-snapshots))
+         (owner (plist-get proposal :operation-owner))
          (read-source
           (lambda (path)
             (if-let* ((snapshot (cl-find path snapshots :test #'equal
@@ -1136,8 +1138,17 @@ Prepared note reviews select changes against their captured source snapshots."
                             (and (plist-get hunk :selected)
                                  (niwa-tool-patch-hunk-changes-p hunk)))
                           hunks)
-             (pcase-let* ((`(,content . ,coding)
-                           (funcall read-source path))
+             (pcase-let* ((before (and owner (not snapshots)
+                                         (not (or (file-remote-p path) (niwa-tool-patch-remote-p path)
+                                                  (plist-get operation :resource-path-p)))
+                                         (niwa-change-snapshot path)))
+                          (`(,content . ,coding)
+                           (if before
+                               (progn
+                                 (unless (plist-get before :exists)
+                                   (error "File does not exist: %s" path))
+                                 (niwa-change-text before))
+                             (funcall read-source path)))
                           (updated
                            (niwa-tool-patch-apply-hunks
                             content hunks (or (plist-get operation :rel-path) path))))
@@ -1145,6 +1156,9 @@ Prepared note reviews select changes against their captured source snapshots."
                              (and (plist-get operation :resource-path-p)
                                   '(:resource-p t))
                              (niwa-tool-patch--remote-change path)
+                             (when before
+                               (list :before before :user-revision
+                                     (cl-some (lambda (hunk) (plist-get hunk :modified)) hunks)))
                              (list :content updated
                                    :bytes
                                    (encode-coding-string updated coding)))
@@ -1191,6 +1205,8 @@ Prepared note reviews select changes against their captured source snapshots."
     (when checks
       (let ((check (lambda () (cl-every #'funcall checks))))
         (dolist (change changes) (plist-put change :resource-check check))))
+    (when owner
+      (dolist (change changes) (plist-put change :operation-owner owner)))
     (nreverse changes)))
 
 (defun niwa-tool-patch-apply (data-buffer changes continuation &optional fail)
@@ -1204,6 +1220,29 @@ signals here.  A remote change has no local file tracking or diagnostics."
        changes continuation (or fail (lambda (err) (signal (car err) (cdr err)))))
     (niwa-tool-patch--apply-local data-buffer changes continuation)))
 
+(defun niwa-tool-patch--record-operations (request changes receipt)
+  "Keep only checked, contiguous regular-file updates from RECEIPT for REQUEST.
+CHANGES supplies the immutable planning preimages and owner."
+  (dolist (after (plist-get receipt :expected))
+    (let* ((path (plist-get after :path))
+           (change (cl-find path changes :key (lambda (change) (plist-get change :path))
+                            :test #'equal))
+           (before (plist-get change :before)))
+      (when (and (eq request (plist-get change :operation-owner))
+                 (not (or (file-remote-p path) (plist-get change :resource-p))))
+        (let ((previous (alist-get path (niwa-request-file-operations request) nil nil #'equal)))
+          (setf (alist-get path (niwa-request-file-operations request) nil nil #'equal)
+                (cond
+                 ((stringp previous) previous)
+                 ((plist-get change :user-revision) "User revised this patch during review")
+                 ((not (and (plist-get before :exists) (plist-get after :exists)
+                            (equal (plist-get before :mode) (plist-get after :mode))))
+                  "ApplyPatch did not update an existing file in place")
+                 ((and previous (not (niwa-change-same-p (cdr previous) before)))
+                  "Unattributed changes between ApplyPatch operations")
+                 ((niwa-change-same-p before after) previous)
+                 (t (cons (if previous (car previous) before) after)))))))))
+
 (defun niwa-tool-patch--apply-local (data-buffer changes continuation)
   "Apply local CHANGES as `niwa-tool-patch-apply' does for DATA-BUFFER.
 Call CONTINUATION after diagnostics."
@@ -1212,7 +1251,12 @@ Call CONTINUATION after diagnostics."
     (unless (plist-get change :resource-p)
       (niwa-edit-diagnostics-before-edit
        data-buffer (plist-get change :path))))
-  (niwa-change-commit changes)
+  (let* ((request (plist-get (car changes) :operation-owner))
+         (receipt (niwa-change-commit changes)))
+    (when (and request (buffer-live-p data-buffer)
+               (eq request (buffer-local-value 'niwa--current-request data-buffer))
+               (not (niwa-session-note-conversation (niwa-request-session request))))
+      (niwa-tool-patch--record-operations request changes receipt)))
   (when-let* ((session (and (buffer-live-p data-buffer)
                             (buffer-local-value 'niwa--session
                                                 data-buffer))))
@@ -1720,6 +1764,9 @@ matches fails as it does for a local file."
           (let ((prepared niwa-tool-patch-prepared-proposal))
             (setq proposal (or prepared
                                (niwa-tool-patch-parse (plist-get args :patch))))
+            (when (and niwa--current-request
+                       (not (and niwa--session (niwa-session-note-conversation niwa--session))))
+              (setq proposal (plist-put proposal :operation-owner niwa--current-request)))
             (unless prepared
               (niwa-tool-patch-prepare-resources proposal))
             (niwa-tool-patch--materialize-resources proposal)

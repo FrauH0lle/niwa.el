@@ -2021,12 +2021,17 @@ Edits made after capture remain modified.  Nothing is published here."
         (niwa-session-artifacts--collecting-critical-artifacts-p t))
     ;; Finish I/O-backed preparation before freezing the transcript and every
     ;; root field.  Target I/O can run sentinels that advance the live turn.
-    (when niwa--current-request
-      (niwa-session-artifacts-snapshot-modified
-       session
-       (or (niwa-session-turn-count session) 0)
-       (niwa-request-file-snapshots niwa--current-request)
-       (niwa-request-untracked-effects niwa--current-request)))
+    (when-let* ((request niwa--current-request)
+                (settled-turn (or (niwa-session-turn-count session) 0))
+                (turn (or (and (not (niwa-session-note-conversation session))
+                               (niwa-request-turn request))
+                          settled-turn)))
+      ;; In-flight archival snapshots cannot replace the last settled turn's evidence.
+      (if (= turn settled-turn)
+          (niwa-session-artifacts--snapshot-request-files session turn request)
+        (niwa-session-artifacts-snapshot-modified
+         session turn (niwa-request-file-snapshots request)
+         (niwa-request-untracked-effects request))))
     (with-current-buffer buffer
       (when (buffer-modified-p)
         ;; The writer can run before chat setup; freeze canonical bounds
@@ -2447,6 +2452,40 @@ ACCEPTED, when supplied, is a completed transaction's exact after snapshot."
                               (list :backup-name backup-name
                                     :pre-backup-name pre-backup-name))))))
         (error (funcall gap (error-message-string err))))))))
+
+(defun niwa-session-artifacts--snapshot-request-files (session turn request)
+  "Snapshot REQUEST's files for SESSION TURN and annotate checked operations."
+  (let ((operations (copy-tree (niwa-request-file-operations request)))
+        (previous (cdr (assq turn (niwa-session-file-snapshots session)))))
+    (niwa-session-artifacts-snapshot-modified
+     session turn (niwa-request-file-snapshots request)
+     (niwa-request-untracked-effects request))
+    (when-let* ((cell (and operations (assq turn (niwa-session-file-snapshots session)))))
+      (pcase-dolist (`(,path . ,pair) operations)
+        (let* ((entry (assoc path (cdr cell)))
+               (capture (cdr entry))
+               (gap (cond ((stringp pair) pair)
+                          ((not entry) "No net turn snapshot for a recorded operation")
+                          ((plist-get capture :gap))
+                          ((not (and (equal (plist-get capture :pre-backup-name)
+                                            (niwa-session-artifacts--file-history-backup-name
+                                             (plist-get (car pair) :bytes)))
+                                     (equal (plist-get capture :backup-name)
+                                            (niwa-session-artifacts--file-history-backup-name
+                                             (plist-get (cdr pair) :bytes)))))
+                           "Turn snapshot does not match the checked ApplyPatch images"))))
+          ;; Other consumers still need the working-tree observations, not the
+          ;; operation's before/after.  An omitted no-net snapshot must still
+          ;; block Rewind from stepping past a recorded edit of this path.
+          (if entry
+              (setcdr entry (if gap (plist-put capture :operation-gap gap)
+                              (plist-put capture :operation-mode (plist-get (cdr pair) :mode))))
+            (push (cons path (list :gap gap :version
+                                   (or (plist-get (cdr (assoc path previous)) :version)
+                                       (1+ (niwa-session-artifacts--file-history-latest-version
+                                             session path)))))
+                  (cdr cell)))))
+      (setcdr cell (sort (cdr cell) (lambda (a b) (string< (car a) (car b))))))))
 
 (defun niwa-session-artifacts-snapshot-modified
     (session turn-n pre-snapshots &optional untracked accepted)

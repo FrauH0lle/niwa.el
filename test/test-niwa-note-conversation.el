@@ -8,11 +8,13 @@
 
 ;;; Code:
 
+(require 'button)
 (require 'niwa)
 (require 'niwa-chat)
 (require 'niwa-claude-code)
 (require 'niwa-note-frame)
 (require 'niwa-note-conversation)
+(require 'niwa-note-draft)
 (require 'niwa-notes)
 (require 'niwa-notes-list)
 (require 'niwa-models)
@@ -22,6 +24,7 @@
 (require 'niwa-session-control-fs)
 (require 'niwa-session-fork)
 (require 'niwa-session-rewind)
+(require 'niwa-session-rewind-review)
 (require 'niwa-telemetry)
 (require 'niwa-transport)
 (require 'niwa-journal-process)
@@ -568,13 +571,42 @@
           (should-not (buffer-local-value 'niwa--session buffer))
           (should-not (buffer-local-value 'niwa--data-buffer buffer)))))))
 
+(defun niwa-note-conversation-test--rewind-held (view data file response)
+  "Rewind VIEW, asserting RESPONSE removed in DATA and FILE held in its review."
+  (let ((session (buffer-local-value 'niwa--session data))
+        (display (symbol-function 'display-buffer))
+        review)
+    (with-current-buffer view
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _) (car (all-completions "" collection))))
+                ((symbol-function 'read-multiple-choice)
+                 (lambda (&rest _) '(?f "conversation and file review")))
+                ((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                ((symbol-function 'display-buffer)
+                 (lambda (target &rest args)
+                   (when-let* ((shown (get-buffer target))
+                               ((eq (buffer-local-value 'major-mode shown)
+                                    'niwa-session-rewind-review-mode)))
+                     (setq review shown))
+                   (apply display target args))))
+        (should (niwa-rewind))))
+    (should (zerop (niwa-session-turn-count session)))
+    (with-current-buffer data
+      (should-not (string-search response (buffer-string))))
+    (should (buffer-live-p review))
+    (with-current-buffer review
+      (should-not buffer-file-name)
+      (should (string-search (format "Not prepared: %s — Turn 1: No operation-time proof" file)
+                             (buffer-string)))
+      (should-not (next-button (point-min))))))
+
 (niwa-deftest niwa-rewind/note-session
   (:quiet t)
   (cl-letf (((symbol-function 'read-multiple-choice)
-             (lambda (&rest _) '(?f "conversation and files"))))
+             (lambda (&rest _) '(?f "conversation and file review"))))
     ,test)
   (test)
-  :doc "Rewind reverses only its applied first turn, keeping another session and user edits"
+  :doc "Rewind holds an applied Note and keeps its bytes, another session's edit, and a user save"
   (niwa-note-conversation-test--with-source
     (let* ((note (niwa-note-create "Improve this code"))
            (view (niwa-note-send note))
@@ -601,13 +633,8 @@
           (with-current-buffer other-view (niwa-note-conversation-close))))
       (with-current-buffer source
         (goto-char (point-min)) (insert "user edit\n") (save-buffer))
-      (with-current-buffer view
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (_prompt collection &rest _)
-                     (car (all-completions "" collection))))
-                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
-          (niwa-rewind)))
-      (should (equal "user edit\noutside-before\nselected code\nother session\n"
+      (niwa-note-conversation-test--rewind-held view data file "Ready to apply.")
+      (should (equal "user edit\noutside-before\nfirst proposal\nother session\n"
                      (niwa-test--read-file file)))))
   :doc "Rewind before first turn preserves the current note and makes it sendable again"
   (niwa-note-conversation-test--with-source
@@ -1561,6 +1588,8 @@
            (note-uuid (overlay-get note 'niwa-uuid))
            (view (niwa-note-send note))
            (data (buffer-local-value 'niwa--data-buffer view))
+           (session (buffer-local-value 'niwa--session data))
+           (draft-file (file-name-concat (niwa-note-draft-session-root session) "source.el"))
            outcome suggestion suggestion-uuid)
       (should (niwa-turn-busy-p data))
       (with-current-buffer data
@@ -1580,25 +1609,30 @@
       (niwa-note-apply-change suggestion)
       (should (equal "outside-before\nsuggested code\noutside-after\n"
                      (niwa-test--read-file file)))
-      (with-current-buffer view
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (_prompt collection &rest _) (car (all-completions "" collection))))
-                  ((symbol-function 'read-multiple-choice)
-                   (lambda (&rest _) '(?f "conversation and files")))
-                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
-          (niwa-rewind)))
       (should (equal "outside-before\nselected code\noutside-after\n"
+                     (niwa-test--read-file draft-file)))
+      (niwa-note-conversation-test--rewind-held view data file "The suggestion is ready.")
+      (should (equal "outside-before\nsuggested code\noutside-after\n"
                      (niwa-test--read-file file)))
+      (should (equal "outside-before\nselected code\noutside-after\n"
+                     (niwa-test--read-file draft-file)))
       (setq note (niwa-note-resolve note-uuid workspace))
       (with-current-buffer source
         (should (= 1 (length (niwa--instructions-in (point-min) (point-max))))))
       (should-not (niwa-note-resolve suggestion-uuid workspace))
+      ;; The user explicitly edits and saves the checkout before resending.
+      (with-current-buffer source
+        (goto-char (point-min))
+        (search-forward "suggested code")
+        (replace-match "selected code" t t)
+        (save-buffer))
       (niwa-note-send note)
       (with-current-buffer data
         (niwa-tool-patch-handler
          #'ignore
          '(:patch "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+new turn code\n*** End Patch")))
       (niwa-note-conversation-test--answer (car sent) "A different change in the reused turn.")
+      (should (= 1 (niwa-session-turn-count session)))
       (niwa-note-apply-change (niwa-note-resolve note-uuid workspace))
       (should (equal "outside-before\nnew turn code\noutside-after\n"
                      (niwa-test--read-file file)))

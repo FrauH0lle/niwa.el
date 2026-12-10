@@ -33,7 +33,7 @@
 (require 'niwa-permissions-list)
 (require 'niwa-plugin-ui)
 (require 'niwa-schedules-list)
-(require 'niwa-session-rewind)
+(require 'niwa-session-rewind-review)
 (require 'niwa-skills-ui)
 (require 'niwa-tools-list)
 (require 'niwa-worktree)
@@ -654,20 +654,21 @@ independently of the product's primitive change hooks."
                  (lambda (&rest _) (interactive) (push 'quit calls))))
         (niwa-evil-test--keys "g r ? x q")
         (should (equal (nreverse calls) '(refresh help done quit))))))
-  :doc "rewind impact report keeps d for the file diff beside report keys"
-  (niwa-evil-test--buffer
-    (niwa-report-mode)
-    (use-local-map niwa-session-rewind--plan-buffer-map)
-    (evil-normal-state)
-    (let (calls)
-      (cl-letf (((symbol-function 'niwa-session-rewind--plan-row-diff)
-                 (lambda () (interactive) (push 'diff calls)))
-                ((symbol-function 'niwa-report-refresh)
-                 (lambda () (interactive) (push 'refresh calls)))
-                ((symbol-function 'niwa-report-quit)
-                 (lambda () (interactive) (push 'quit calls))))
-        (niwa-evil-test--keys "d g r q")
-        (should (equal (nreverse calls) '(diff refresh quit)))))))
+  :doc "Rewind review keeps standard button navigation under Evil"
+  (let ((review (niwa-session-rewind-review-create
+                 (niwa-session--create :name "Evil review")
+                 '(:surviving-turns 0 :discarded-turns 1
+                   :file-plan ((:path "/tmp/review.txt" :after t :turns (1))))))
+        opened)
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer review)
+          (evil-local-mode 1)
+          (cl-letf (((symbol-function 'niwa-session-rewind-review--compare)
+                     (lambda (button) (setq opened (button-label button)))))
+            (niwa-evil-test--keys "TAB RET")
+            (should (equal "/tmp/review.txt" opened))))
+      (kill-buffer review))))
 
 (niwa-deftest niwa-evil--replacement
   (:before-each (niwa-evil-test--setup)

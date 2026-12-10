@@ -192,9 +192,9 @@ to the decision bearing that ID.
   owns current workspace note storage; ADR 0132 narrows its original directive
   record scope.
 
-- [ADR 0131: Rewind reverts recorded changes](0131-rewind-reverts-recorded-changes.md)
-  makes snapshot restoration ADR 0072's explicit force path and revises
-  ADR 0091's objection to independent conversation sessions.
+- [ADR 0131: Rewind prepares recorded file reversals](0131-rewind-reverts-recorded-changes.md)
+  makes checkout changes a separate Emacs review and manual save,
+  and revises ADR 0091's objection to independent conversation sessions.
 
 - [ADR 0132: Notes replace references, directives and Buddy notes](0132-notes-replace-references-directives-and-buddy-notes.md)
   supersedes ADRs 0087–0091's live directive workflow, complements

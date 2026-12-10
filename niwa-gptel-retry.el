@@ -332,6 +332,8 @@ Admission rechecks ownership and recovery before consuming the retry."
                      (setf (niwa-request-turn request) (niwa-request-turn old-request)
                              (niwa-request-file-snapshots request)
                              (copy-hash-table (niwa-request-file-snapshots old-request))
+                             (niwa-request-file-operations request)
+                             (copy-tree (niwa-request-file-operations old-request))
                              (niwa-request-untracked-effects request)
                              (copy-tree (niwa-request-untracked-effects old-request))))))
             (unless (and (eq request niwa--current-request)

@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; The one owner of a checked file change, shared by ApplyPatch, note
-;; changes, memory decisions and Rewind.  Snapshots contain :path, :exists,
+;; changes and memory decisions.  Snapshots contain :path, :exists,
 ;; literal :bytes, and :mode, read through a pin that refuses any symlink
 ;; component.
 ;;
@@ -14,9 +14,8 @@
 ;; `niwa-change-commit' writes final replacements as one transaction: it
 ;; rechecks each file just before its pinned write or delete, synchronizes
 ;; visiting buffers inside change groups, and on failure rolls files and
-;; buffers back.  It returns a receipt; `niwa-change-rollback' undoes a
-;; committed receipt with the same checks, so a later failure in the caller
-;; (Rewind's publication) restores exactly what the transaction wrote.
+;; buffers back.  It returns a receipt; `niwa-change-rollback' uses the
+;; same checks to restore exactly what the transaction wrote.
 ;; Rollback restores only the complete recorded after-state and preserves
 ;; any intervening edit, reporting the recovery as incomplete instead.
 ;; Plans, prompts and the modified-buffer policy stay with the callers.

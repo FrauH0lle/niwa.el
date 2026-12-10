@@ -2929,71 +2929,53 @@ inspection, while `C-n`/`C-p` move through user queries. These navigation action
 neither transcript nor session state; Rewind remains a separate explicit
 operation.
 
-When discarded turns have captured file snapshots, the Emacs entry points first
-offer **Conversation only**, **Conversation and files**, or Cancel. Choosing
-Conversation only is its confirmation: it skips file preparation, conflicts,
-modified-buffer prompts and the file impact card. It leaves working files and
-unsaved visiting buffers untouched. Conversation and files continues through
-the existing file impact and confirmation below. Without captured files, the
-ordinary confirmation remains. Owner browser links offer only conversation
-Rewind, with a short confirmation. Both scopes retain the same active-turn,
-pending-input and execution safeguards. Native histories use the recorded
-answer-boundary forks described above rather than reconstructing model history
-from the truncated transcript.
+When discarded turns have captured file snapshots, Emacs offers **Conversation
+only**, **Conversation and file review**, or Cancel. The confirmation names the
+boundary and turn counts. Conversation only does not read working files. The
+owner browser action is always conversation-only. Both options leave working
+files, unsaved visiting buffers, the composer draft, Git HEAD and the index
+unchanged. Native histories use their recorded answer-boundary forks.
 
-Rewind is an in-place logical transaction. It discards historical transcript
-and managed session state after the boundary, reverts the discarded turns'
-recorded file changes newest first when files are included, and keeps the same session identity, name,
-directory, working directory, and lineage. The candidate session state is the
-single place the boundary is decided; the transcript cutoff, instruction
-snapshot pruning, and remote staging pruning all derive their answers from its
-surviving turn count. The file plan uses each discarded turn's before/after
-contents. A `before` boundary includes that turn's changes; `after` keeps them.
-Unrelated current edits survive, including edits between discarded turns.
-Preparation computes the complete plan without writing. If any reversal
-conflicts, Rewind refuses as a whole and lists files, lines and turns. Lines for
-older turns refer to the intermediate text after reversing newer changes.
-Cancel leaves files and conversation unchanged. Force selects the old snapshot
-restore and requires a separate confirmation explicitly warning that newer
-edits will be overwritten. Merge opens the existing separate smerge editor;
-upper keeps the current intermediate text, lower takes the state before the
-discarded turn. `C-c C-c` accepts resolved conflicts in memory; older conflicts
-offer cancel, force or merge again. `C-c C-k` cancels without source writes. Once every
-conflict is resolved, the ordinary Rewind confirmation and transaction commit
-all files and the conversation together, rechecking changed sources. Binary
-conflicts cannot be edited in smerge; cancel or explicit force remain available.
-Creation, deletion and binary changes require the
-complete recorded post-state to match, unless the file already equals the
-recorded pre-state and needs no write. See
-[ADR 0131](adr/0131-rewind-reverts-recorded-changes.md) for the revised policy.
-Project and file-workspace sessions leave the directory and control state in
-place and commit one complete replacement manifest through the owned lease head.
-The impact lists the discarded prompt suffix in order, alongside affected files
-and every known gap. Former directive turns in old sessions are ordinary turns.
-Only the force path overwrites external working-tree changes. Git HEAD and
-the index are not changed, so the impact identifies staged files whose index
-content will diverge from the restored working tree. Failure before the commit
-point leaves the prior session head authoritative and rolls back file changes.
-Rollback first revalidates
-the same lease authority and never substitutes fixed session caches for the
-captured manifest. A failed rollback reports every inconsistent path and
-promotes its temporary repair directory to the target-side specialized
-recovery marker and bytes described above; a successful Rewind removes those
-rollback bytes and does not create a recovery tree. Every settled model turn, including the first, owns a durable pre-turn
-checkpoint. The impact marks coverage as complete or lists known gaps, including
-turns that ran Bash, Eval, Agent or SendMessage. These effects appear once per
-tool, with the number of discarded turns; file capture gaps remain separate.
-Gaps do not disable Rewind and are never presented as restored paths. Rewind creates no child session. A portable
-session's superseded head stays published, so `niwa-redo` can restore its
-conversation as described below. Existing
-child sessions and worktrees are not removed; children forked after the target
-become detached from the Source's visible history.
+With file review, a successful Rewind opens or names a separate **Rewind
+review** buffer. It distinguishes the committed conversation change from
+prepared, unapplied file reversals and lists paths it couldn't prepare. Use
+`RET` on a prepared file to compare the working buffer (A) with the non-visiting
+proposal (B) in Ediff. Use `b` on a difference to copy it to A, then save A
+with `C-x C-s` if you want to keep those edits. Opening
+Rewind or its review does not modify A; if the file or its visiting buffer no
+longer matches the reviewed source, opening that comparison refuses. Close the
+review without saving A to leave the checkout as it was.
+
+Review selects only exact, operation-proven text updates to existing local
+files. It starts at the newest discarded operation and stops at the first
+postimage mismatch. A matching suffix can still be prepared, with the older
+turns marked held. A live file matching the latest *preimage* does not let
+Rewind step past that operation: a person may have deliberately saved that
+version. Legacy snapshots, mixed or ambiguous paths, dirty buffers, links,
+remote files, and creations, deletions and binary changes are not selected.
+There is no force or automatic merge path. See
+[ADR 0131](adr/0131-rewind-reverts-recorded-changes.md) for proof and coverage.
+
+Rewind commits the conversation in place. Its candidate determines the
+transcript cutoff, instruction pruning and staging prune. Project and
+file-workspace sessions publish one replacement head under the owned lease;
+a failure before commit leaves the old head authoritative. Rewind keeps the
+session identity, name, directory and lineage, and creates no child. Existing
+children and worktrees are kept; forks after the boundary become detached from
+the Source's visible history.
+
+Every settled model turn, including the first, owns a durable pre-turn
+checkpoint. The review groups untracked Bash, Eval, Agent and SendMessage effects
+by tool and shows capture gaps separately. Gaps don't block conversation
+Rewind. The superseded head stays published for conversation-only Redo.
 
 Workspace-owned notes are not historical session state. Rewind keeps every
 note's text, anchor and session link. It clears waiting prepared changes made by
 discarded turns of that session, and a Rewind to before the first turn makes
 that conversation's sent notes unsent (see
-[note conversations](#note-conversations)). In a workspace with an instruction store, the
+[note conversations](#note-conversations)). To reverse an applied Note using
+its own recorded change, use the Note's Revert before rewinding away that turn.
+In a workspace with an instruction store, the
 store changes only after the commit point:
 
 - Before its first irreversible step, Rewind records an intent in the store:
@@ -3014,8 +2996,7 @@ store changes only after the commit point:
 Another client re-reading the store in between still sees the discarded
 note state. Actions that run in the session need its lease, whose acquisition
 settles the intent first. Rewind does not roll back notes created by other
-sessions. A source file restored by Rewind uses the normal safe anchor
-reattachment path.
+sessions or change their source files.
 
 Only a committed Rewind emits `SessionStart(rewind)`; it does not emit
 `SessionEnd`. Any context produced by that event belongs to the next accepted
@@ -3044,9 +3025,8 @@ clear them with `C-c C-q` before a destructive transcript operation.
 
 `niwa-redo`, also available as `D` in the session cockpit beside
 Rewind's `R`, restores a portable session's conversation to one of its
-superseded published heads.  The cockpit entry is inapt for a file
-session, which publishes no immutable heads and therefore has nothing to
-restore. Every committed head is immutable, so the state a
+superseded published heads. Sessions without portable storage have no heads
+to restore. Every committed head is immutable, so the state a
 Rewind moved away from is still on disk as a complete, hash-verified
 generation; redo is an exposure of that state rather than a new mechanism.
 
@@ -3070,38 +3050,19 @@ of consuming history. Where a session lives and what it talks to -- save path,
 execution target, working directory -- stays live and is never adopted from the
 snapshot.
 
-Before restoration, Redo offers **Conversation only**, **Conversation and
-files**, or Cancel. Conversation only leaves working files and unsaved buffers
-untouched, and its scope choice is the confirmation. Conversation and files
-retains the file-impact confirmation described below. This explicit choice
-also makes conversation-only Rewind undoable without modifying files.
-Redo always asks the scope, including for heads with no captured files: its
-head-picker metadata does not carry the captured-file index.
+Redo confirms the number of turns it will restore. It republishes the
+transcript, sidecar state, retained agent transcripts and persisted tool
+results. It also retains that head's `file-history` artifacts, but neither
+reads nor restores checkout files or changes an open Rewind review. A saved
+snapshot does not show which Ediff changes the user chose or saved. Redo does
+not replay or reverse those choices, recover uncaptured effects, or recreate
+note state cleared by Rewind.
 
-Redo returns the transcript, sidecar state, retained
-agent transcripts, and persisted tool results, and it restores captured
-working-tree files in the same transaction when that scope is chosen. Captured bytes live in published
-`file-history` artifacts indexed by the sidecar's per-turn snapshots: a Rewind
-trims that index while republishing the bytes, so the head being restored still
-names its own captured file state. Coverage is Rewind's coverage -- uncaptured
-filesystem effects remain -- and note state a Rewind cleared does not come back.
-
-Because files are involved, redo is a two-phase transaction and follows
-Rewind's ordering. Preparation reads only immutable published bytes, so
-materialization, the file plan, the modified-buffer prompt, and the
-confirmation all run with no lease held. The confirmation names the turns and
-captured files the restore returns, plus any captured file whose current
-contents changed externally and would be overwritten. One reserved-lease
-operation then rechecks that the current head is still the one the caller saw,
-rechecks the confirmed file plan, backs up current contents, and restores the
-files; the head CAS follows, and any failure before it rolls those files back.
-Declining the confirmation mutates nothing.
-
-Project and file-workspace sessions both retain immutable heads, so their
-Rewind confirmations offer conversation and captured-file redo. Redo refuses
-under the same stable-source conditions as Rewind, and a failed buffer install degrades to a
-warning naming its own frame rather than abandoning the refreshes that follow
-a committed head.
+Preparation reads the immutable head before reserving the lease. The reserved
+operation rechecks the live head before committing the replacement. Declining
+confirmation changes nothing. Redo refuses under the same stable-source
+conditions as Rewind. A failed buffer install after commit reports a warning
+and does not abandon the remaining refreshes.
 
 ### Fork
 

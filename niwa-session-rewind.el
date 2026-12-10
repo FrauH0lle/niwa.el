@@ -2,19 +2,14 @@
 
 ;;; Commentary:
 
-;; Owns restore plans and the complete transactional Rewind and Redo
-;; lifecycles.
+;; Owns the transactional conversation Rewind and Redo lifecycles.
+;; Checkout reversals are a separate, optional Emacs review.
 
 ;;; Code:
 
-(require 'niwa-engine)
-(require 'niwa-change)
-(require 'niwa-pin)
-
-(require 'niwa-utilities)
-(require 'niwa-report)
-
 (require 'cl-lib)
+(require 'niwa-engine)
+(require 'niwa-utilities)
 
 (eval-when-compile
   (require 'niwa-agents)
@@ -25,9 +20,6 @@
 (declare-function backtrace-to-string "backtrace" (&optional frames))
 (autoload 'backtrace-get-frames "backtrace")
 (autoload 'backtrace-to-string "backtrace")
-
-;; `diff'
-(declare-function diff "diff" (old new &optional switches no-async))
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-active-turn-p "niwa-agent-control" (session))
@@ -71,7 +63,6 @@
 (declare-function niwa-session-artifacts-load-instructions "niwa-session-artifacts" (session))
 (declare-function niwa-session-artifacts-printed-value "niwa-session-artifacts" (value))
 (declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts" (session logical &optional committed-only))
-(declare-function niwa-session-artifacts-read-backup "niwa-session-artifacts" (session backup-name))
 (declare-function niwa-session-artifacts-replace-transcript-contents "niwa-session-artifacts" (source))
 (declare-function niwa-session-artifacts-segment-path "niwa-session-artifacts" (save-path n))
 (declare-function niwa-session-artifacts-sidecar-path "niwa-session-artifacts" (save-path))
@@ -80,7 +71,6 @@
 (declare-function niwa-session-artifacts-update-prompt-index "niwa-session-artifacts" (session buffer))
 (autoload 'niwa-session-artifacts-assert-mutation-authority
   "niwa-session-artifacts")
-(autoload 'niwa-session-artifacts-read-backup "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts--live-sidecar "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-collect-prompts
   "niwa-session-artifacts")
@@ -167,13 +157,14 @@
 (autoload 'niwa-session-publication-read "niwa-session-publication")
 
 ;; `niwa-session-recovery'
-(declare-function niwa-session-recovery-record-failure "niwa-session-recovery" (session reason recovery-path))
 (declare-function niwa-session-recovery-refresh-session-buffers
                   "niwa-session-recovery" (session))
-(autoload 'niwa-session-recovery-record-failure
-  "niwa-session-recovery")
 (autoload 'niwa-session-recovery-refresh-session-buffers
   "niwa-session-recovery")
+
+;; `niwa-session-rewind-review'
+(autoload 'niwa-session-rewind-review-create "niwa-session-rewind-review")
+(autoload 'niwa-session-rewind-review-plan "niwa-session-rewind-review")
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript--skip-leading-properties-drawer "niwa-transcript" (pos))
@@ -195,17 +186,6 @@
 
 ;;
 ;;; File restore plan
-
-(defun niwa-session-rewind--latest-snapshot-entry (session path)
-  "Return the highest-version snapshot plist for PATH in SESSION, or nil."
-  (let ((best nil) (best-version 0))
-    (dolist (turn-entry (niwa-session-file-snapshots session) best)
-      (when-let* ((entry (assoc path (cdr turn-entry)))
-                  ((not (plist-get (cdr entry) :gap)))
-                  (v     (plist-get (cdr entry) :version)))
-        (when (> v best-version)
-          (setq best-version v
-                best          (cdr entry)))))))
 
 (defun niwa-session-rewind-state-at-turn
     (session cum-turn &optional before-turn)
@@ -232,157 +212,6 @@ picks its earliest checkpoint in the discarded suffix instead."
       (maphash (lambda (k v) (push (cons k v) result)) state)
       result)))
 
-(defun niwa-session-rewind--checked-path (path)
-  "Return PATH or refuse to restore through a symbolic link."
-  (unless (equal path (file-truename path))
-    (user-error "Rewind refuses a linked path: %s" path))
-  path)
-
-(defun niwa-session-rewind--plan-action
-    (session path target-plist &optional before-turn)
-  "Return SESSION restore action plist for PATH.
-
-TARGET-PLIST is the snapshot entry recorded for PATH at the picked turn
-or earlier.  Possible `:action' values are:
-
-  noop       File already matches target state.
-  delete     Target state is absent; file currently exists.
-  create     Target has content; file currently absent.
-  restore    Target has content; file differs but matches its own
-             latest snapshot (i.e., no detected external changes).
-  overwrite  Target has content; file differs from target AND from
-             latest snapshot (external edits will be overwritten)."
-  (let* ((target-backup-name
-          (plist-get target-plist
-                     (if before-turn :pre-backup-name :backup-name)))
-         (current (niwa-change-snapshot (niwa-session-rewind--checked-path path)))
-         (currently-exists (plist-get current :exists)))
-    (cond
-     ;; Target says "absent" at the picked turn.
-     ((null target-backup-name)
-      (if currently-exists
-          (list :action 'delete :path path :before current)
-        (list :action 'noop :path path)))
-     ;; Target has content; file currently absent.
-     ((not currently-exists)
-      (list :action 'create
-            :path path :before current
-            :backup-name target-backup-name))
-     ;; Target has content; file currently present -- compare.
-     (t
-      (let* ((target-content
-              (niwa-session-artifacts-read-backup
-               session target-backup-name))
-             (current-content
-              (plist-get current :bytes)))
-        (if (string-equal current-content target-content)
-            (list :action 'noop :path path)
-          ;; Differs from target.  Check vs LATEST snapshot to detect
-          ;; external changes since.
-          (let* ((latest (niwa-session-rewind--latest-snapshot-entry
-                          session path))
-                 (latest-name (and latest (plist-get latest :backup-name)))
-                 (latest-content
-                  (and latest-name
-                       (niwa-session-artifacts-read-backup
-                        session latest-name)))
-                 (diverged (not (and latest-content
-                                     (string-equal current-content
-                                                   latest-content)))))
-            (list :action (if diverged 'overwrite 'restore)
-                  :path path :before current
-                  :backup-name target-backup-name
-                  :diverged diverged))))))))
-
-(defun niwa-session-rewind-restore-plan
-    (session cum-turn &optional before-turn)
-  "Compute SESSION's captured file-restore plan at CUM-TURN.
-
-Returns a list of plan-entry plists (see
-`niwa-session-rewind--plan-action').  An empty list means
-nothing to do.  When BEFORE-TURN is non-nil, target the pre-turn checkpoint."
-  (let ((target-state
-         (niwa-session-rewind-state-at-turn
-          session cum-turn before-turn))
-        (plan nil))
-    (dolist (entry target-state)
-      (unless (plist-get (cdr entry) :gap)
-        (push (niwa-session-rewind--plan-action
-               session (car entry) (cdr entry) before-turn)
-              plan)))
-    (cl-remove-if
-     (lambda (e) (eq 'noop (plist-get e :action)))
-     (nreverse plan))))
-
-(defun niwa-session-rewind--recorded-state (session path name mode)
-  "Read SESSION's recorded PATH from backup NAME, retaining current MODE."
-  (list :path path :exists (and name t) :mode (and name mode)
-        :bytes (and name (niwa-session-artifacts-read-backup session name))))
-
-(defvar niwa-session-rewind--merge-resolutions nil
-  "Dynamically scoped, checked resolutions while resuming a Rewind merge.")
-
-(autoload 'niwa-session-rewind-merge-open "niwa-session-rewind-merge")
-
-(defun niwa-session-rewind--revert-plan (session cum-turn before-turn &optional resolutions)
-  "Prepare reversals of SESSION's discarded changes at CUM-TURN.
-BEFORE-TURN includes that turn.  Reverse newest first in memory, preserving
-unrelated current edits.  Return ordinary restore entries with literal
-`:bytes' and a checked `:before' state; never write during preparation.
-RESOLUTIONS supplies checked intermediate states from the merge editor."
-  (let ((states (make-hash-table :test #'equal))
-        (originals (make-hash-table :test #'equal))
-        (conflicts (make-hash-table :test #'equal))
-        plan)
-    (dolist (turn (sort (copy-sequence (niwa-session-file-snapshots session))
-                       (lambda (a b) (> (car a) (car b)))))
-      (when (>= (car turn) (if before-turn cum-turn (1+ cum-turn)))
-        (dolist (entry (cdr turn))
-          (unless (or (plist-get (cdr entry) :gap)
-                      (gethash (car entry) conflicts))
-            (let* ((path (car entry))
-                   (current (or (gethash path states)
-                                (let ((state (niwa-change-snapshot
-                                              (niwa-session-rewind--checked-path path))))
-                                  (puthash path state originals)
-                                  state)))
-                   (before (niwa-session-rewind--recorded-state
-                            session path (plist-get (cdr entry) :pre-backup-name)
-                            (plist-get current :mode)))
-                   (after (niwa-session-rewind--recorded-state
-                           session path (plist-get (cdr entry) :backup-name)
-                           (plist-get current :mode)))
-                   (resolution (cdr (assoc (cons path (car turn)) resolutions)))
-                   (result
-                    (cond
-                     (resolution
-                      (unless (niwa-change-same-p current (plist-get resolution :before))
-                        (user-error "Source changed since Rewind merge: %s" path))
-                      (list :after (plist-get resolution :after)))
-                     ((niwa-change-same-p before current) (list :after current))
-                     (t (niwa-change-prepare before after current t)))))
-              (if-let* ((found (plist-get result :conflicts)))
-                  (puthash path
-                           (list :path path :action 'conflict
-                                 :turn (car turn) :conflicts found
-                                 :current current :base after :proposed before)
-                           conflicts)
-                (puthash path (plist-get result :after) states)))))))
-    (maphash
-     (lambda (path state)
-       (let ((original (gethash path originals)))
-         (unless (or (gethash path conflicts)
-                     (niwa-change-same-p original state))
-           (push (list :path path
-                       :action (cond ((not (plist-get state :exists)) 'delete)
-                                     ((not (plist-get original :exists)) 'create)
-                                     (t 'restore))
-                       :before original :bytes (plist-get state :bytes))
-                 plan))))
-     states)
-    (maphash (lambda (_path entry) (push entry plan)) conflicts)
-    (niwa-session-rewind--sorted-file-plan plan)))
-
 (defun niwa-session-rewind--checkpoint-gaps (session cum-turn)
   "Return SESSION gaps from CUM-TURN onwards, grouping tool effects by tool."
   (let (tools)
@@ -407,180 +236,6 @@ RESOLUTIONS supplies checked intermediate states from the merge editor."
                        :reason (format "%d turn%s: %s" count (if (= count 1) "" "s")
                                        (string-join (nreverse (nth 2 entry)) "; ")))))
              (nreverse tools)))))
-
-(defvar-local niwa-session-rewind--plan-buffer-session nil
-  "Buffer-local session for the `*niwa-rewind-impact*' buffer.
-Consumed by `niwa-session-rewind--plan-row-diff' so `d' on a
-plan row can resolve the backup file.")
-
-(defvar niwa-session-rewind--plan-buffer-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map niwa-report-mode-map)
-    (define-key map (kbd "d")
-      #'niwa-session-rewind--plan-row-diff)
-    map)
-  "Keymap for the `*niwa-rewind-impact*' buffer.
-Adds `d' -- show diff between current file and target snapshot.")
-
-(defun niwa-session-rewind--plan-row-diff ()
-  "Show a diff between the current file and the restore target backup.
-Invoked from `*niwa-rewind-impact*' via the `d' binding.  The row
-at point identifies the path; its `niwa-plan-entry' text property
-carries the plan-entry plist."
-  (interactive)
-  (let* ((entry
-          (get-text-property (line-beginning-position) 'niwa-plan-entry))
-         (session niwa-session-rewind--plan-buffer-session))
-    (unless entry
-      (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "No restore plan row at point"))
-    (unless session
-      (niwa-diagnostic-user-error 'unavailable "Plan buffer has no associated session"))
-    (let* ((path (plist-get entry :path))
-           (action (plist-get entry :action))
-           (backup-name (plist-get entry :backup-name)))
-      (pcase action
-        ('conflict
-         (niwa-diagnostic-user-error
-          (niwa-diagnostic-scope session)
-          "Rewind conflict; cancel or force snapshot restore"))
-        ('delete
-         (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "Row is a delete action; nothing to diff against"))
-        ('noop
-         (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "Row is a noop; nothing to diff"))
-        (_
-         (let ((backup-path (make-temp-file "niwa-rewind-backup-")))
-           (unwind-protect
-               (progn
-                 (with-temp-buffer
-                   (set-buffer-multibyte nil)
-                   (insert
-                    (if (plist-member entry :bytes)
-                        (plist-get entry :bytes)
-                      (niwa-session-artifacts-read-backup
-                       session backup-name)))
-                   (let ((coding-system-for-write 'no-conversion))
-                     (write-region nil nil backup-path nil 'silent)))
-                 (diff (or (and (file-exists-p path) path) "/dev/null")
-                       backup-path nil 'no-async))
-             (delete-file backup-path))))))))
-
-(defun niwa-session-rewind--restore-change (session entry)
-  "Return the checked file change for SESSION restore ENTRY, or nil."
-  (let* ((path (niwa-session-rewind--checked-path (plist-get entry :path)))
-         (change
-          (pcase (plist-get entry :action)
-            ('noop nil)
-            ('conflict (user-error "Unresolved Rewind conflict: %s" path))
-            ('delete (list :path path :action 'delete))
-            ((or 'create 'restore 'overwrite)
-             (let ((bytes (if (plist-member entry :bytes)
-                              (plist-get entry :bytes)
-                            (niwa-session-artifacts-read-backup
-                             session (plist-get entry :backup-name)))))
-               (unless (stringp bytes) (error "Missing Rewind bytes: %s" path))
-               (list :path path :action 'write :bytes bytes)))
-            (action (error "Unknown Rewind action: %s" action)))))
-    (when (and change (plist-member entry :before))
-      (setq change (plist-put change :before (plist-get entry :before))))
-    change))
-
-(defun niwa-session-rewind--report-restore (session title body)
-  "Render SESSION's restore result with TITLE and BODY."
-  (with-current-buffer (get-buffer-create "*niwa-restore-results*")
-    (niwa-report-render
-     (list :title "Restore results" :identity session
-           :sections (list (list :id 'result :title title :body body))))))
-
-(defun niwa-session-rewind-execute-restore (session plan &optional ticks operation)
-  "Apply PLAN for SESSION as one checked change and return its receipt.
-TICKS, from `niwa-session-rewind--visiting-ticks' at confirmation, are
-rechecked just before each path is written; OPERATION names the refusal."
-  (let ((receipt
-         (condition-case err
-             (niwa-change-commit
-              (delq nil (mapcar (lambda (entry)
-                                  (niwa-session-rewind--restore-change session entry))
-                                plan))
-              :before-write
-              (lambda (path)
-                (niwa-session-rewind--assert-visiting-ticks
-                 (delq nil (list (assoc path ticks))) operation))
-              ;; The preflight checks before the transaction; this keeps a
-              ;; link planted later from being replaced at the write.
-              :keep-links t)
-           (error
-            (unwind-protect
-                (niwa-session-rewind--report-restore
-                 session "Restore failed" (error-message-string err))
-              (signal (car err) (cdr err)))))))
-    (condition-case err
-        (progn
-          (niwa-session-rewind--report-restore
-           session "Restored files" (format "Restored %d files" (length plan)))
-          receipt)
-      ((error quit)
-       (niwa-change-rollback receipt err)
-       (signal (car err) (cdr err))))))
-
-(defun niwa-session-rewind--modified-buffers-for-plan (plan)
-  "Return modified buffers visiting files affected by restore PLAN."
-  (let (buffers)
-    (dolist (entry plan)
-      (when-let* ((path (plist-get entry :path))
-                  (buf (find-buffer-visiting path))
-                  ((buffer-live-p buf)))
-        (with-current-buffer buf
-          (when (buffer-modified-p)
-            (push buf buffers)))))
-    (nreverse (cl-remove-duplicates buffers))))
-
-(defun niwa-session-rewind--prepare-buffers-for-restore
-    (session cum-turn plan &optional operation before-turn replan)
-  "Prepare visiting buffers before restoring PLAN for SESSION at CUM-TURN.
-
-If modified buffers visit affected files, prompt the user to save,
-discard, or abort.  Returns the current restore plan, recomputing it
-after saves.  Returns `:abort' when the restore should be abandoned.
-
-OPERATION names the operation in the prompt and defaults to Rewind.
-BEFORE-TURN selects the pre-turn checkpoint when the plan is recomputed,
-as Rewind needs; a restore targets the state at CUM-TURN itself.
-REPLAN, when non-nil, recomputes the plan after saves instead."
-  (let ((current-plan plan)
-        (operation (or operation "Rewind"))
-        done)
-    (while (not done)
-      (let ((buffers
-             (niwa-session-rewind--modified-buffers-for-plan
-              current-plan)))
-        (if (null buffers)
-            (setq done t)
-          (pcase (read-char-choice
-                  (format
-                   "%s affects %d modified buffer%s (%s): [s]ave, [d]iscard, [a]bort? "
-                   operation
-                   (length buffers)
-                   (if (= 1 (length buffers)) "" "s")
-                   (mapconcat #'buffer-name buffers ", "))
-                  '(?s ?d ?a))
-            (?s
-             (save-some-buffers
-              nil
-              (lambda ()
-                (memq (current-buffer) buffers)))
-             (setq current-plan
-                   (if replan (funcall replan)
-                     (niwa-session-rewind-restore-plan
-                      session cum-turn before-turn))))
-            (?d
-             (dolist (buf buffers)
-               (with-current-buffer buf
-                 (revert-buffer t t t)))
-             (setq done t))
-            (?a
-             (setq current-plan :abort
-                   done t))))))
-    current-plan))
 
 ;;
 ;;; Rewind picker
@@ -819,24 +474,6 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
     (and (niwa-session-permission-queue session) "permission queue")
     (and (niwa-session-execution-state session) "execution state"))))
 
-(defun niwa-session-rewind--staged-file-p (path)
-  "Return non-nil when PATH differs in the Git index."
-  (let ((directory (file-name-directory path)))
-    (when (file-directory-p directory)
-      (let* ((target (niwa-execution-target-create directory))
-             (default-directory (file-name-as-directory directory))
-             (remote (file-remote-p default-directory))
-             (process-environment
-              (unless remote process-environment)))
-        (and (executable-find "git" remote)
-             (= 1
-                (process-file
-                 "git" nil nil nil
-                 "-C"
-                 (niwa-execution-target-native-path target directory)
-                 "diff" "--cached" "--quiet" "--"
-                 (niwa-execution-target-native-path target path))))))))
-
 (defun niwa-session-rewind--detached-child-count
     (session target-turn)
   "Return direct child count detached by rewinding SESSION to TARGET-TURN."
@@ -889,14 +526,6 @@ default -- when it is discarded with everything later."
         (< (plist-get a :cum-turn) (plist-get b :cum-turn))))
      :checkpoint-gaps
      (niwa-session-rewind--checkpoint-gaps session first-discarded)
-     :external-overwrites
-     (cl-count 'overwrite file-plan
-               :key (lambda (entry) (plist-get entry :action)))
-     :staged-files
-     (cl-loop for entry in file-plan
-              for path = (plist-get entry :path)
-              when (niwa-session-rewind--staged-file-p path)
-              collect path)
      :detached-children
      (niwa-session-rewind--detached-child-count
       session surviving-turn)
@@ -909,99 +538,6 @@ default -- when it is discarded with everything later."
        (null (plist-get impact :file-plan))
        (null (plist-get impact :checkpoint-gaps))
        (null (plist-get impact :cleared-state))))
-
-(defun niwa-session-rewind--render-rewind-impact (session impact)
-  "Display inspectable SESSION Rewind IMPACT."
-  (let* ((target (plist-get impact :target))
-         (plan (plist-get impact :file-plan))
-         (restored-count (cl-count-if-not
-                          (lambda (entry) (eq (plist-get entry :action) 'conflict))
-                          plan))
-         (gaps (plist-get impact :checkpoint-gaps))
-         (staged (plist-get impact :staged-files))
-         (discarded-prompts (plist-get impact :discarded-prompts))
-         (cleared (plist-get impact :cleared-state)))
-    (let ((buffer
-           (niwa-report-show
-            "*niwa-rewind-impact*"
-            (list :title "Rewind impact" :identity session
-                  :subtitle (format "Rewind %s %s S%d T%d"
-                                    (niwa-session-name session)
-                                    (if (eq (plist-get impact :boundary) 'after) "keeping" "before")
-                                    (plist-get target :segment) (plist-get target :turn))
-                  :sections
-                  (list
-                   (list :id 'impact :title "Consequences" :body (with-temp-buffer
-								   (insert (format "Turns kept: %d\n"
-										   (plist-get impact :surviving-turns)))
-								   (insert (format "Turns discarded: %d\n"
-										   (plist-get impact :discarded-turns)))
-								   (insert (format "Captured files restored: %d\n" restored-count))
-								   (insert (format "Checkpoint coverage: %s\n"
-										   (if gaps
-										       (format "incomplete (%d known gap%s)"
-											       (length gaps)
-											       (if (= 1 (length gaps)) "" "s"))
-										     "no known gaps")))
-								   (insert (format "External changes overwritten: %d\n"
-										   (plist-get impact :external-overwrites)))
-								   (insert (format "Staged files left in the index: %d\n"
-										   (length staged)))
-								   (insert (format "Child forks detached: %d\n"
-										   (plist-get impact :detached-children)))
-								   (insert (format "Cleared live state: %s\n"
-										   (if cleared
-										       (string-join cleared ", ")
-										     "none")))
-								   (insert (format "Redo: %s\n\n"
-										   (niwa-session-rewind--redo-availability session)))
-								   (buffer-string)))
-                   (list :id 'events :title "Discarded session events" :body (with-temp-buffer
-									       (when discarded-prompts
-										 (insert "Discarded session events:\n")
-										 (dolist (prompt discarded-prompts)
-										   (insert (format "  S%d T%d  %s\n"
-												   (plist-get prompt :segment)
-												   (plist-get prompt :turn)
-												   (niwa-session-rewind--prompt-label
-												    prompt))))
-										 (insert "\n"))
-									       (unless discarded-prompts (insert "No session events discarded.\n"))
-									       (buffer-string)))
-                   (list :id 'conflicts :title "Conflicts" :body
-                         (with-temp-buffer
-                           (dolist (entry plan)
-                             (dolist (conflict (plist-get entry :conflicts))
-                               (insert (format "%s: lines %d-%d (reverting turn %d)\n"
-                                               (plist-get entry :path)
-                                               (plist-get conflict :start-line)
-                                               (plist-get conflict :end-line)
-                                               (plist-get entry :turn)))))
-                           (unless (zerop (buffer-size))
-                             (insert "Nothing has been changed. Lines refer to the text after newer turns are reverted.\n"))
-                           (buffer-string)))
-                   (list :id 'files :title "File changes and coverage gaps" :body (with-temp-buffer
-										    (dolist (gap gaps)
-										      (insert (format "gap       %s (%s)\n"
-												      (plist-get gap :path)
-												      (plist-get gap :reason))))
-										    (dolist (entry plan)
-										      (let ((start (point)))
-											(insert (format "%-9s %s%s\n"
-													(plist-get entry :action)
-													(plist-get entry :path)
-													(if (member (plist-get entry :path) staged)
-													    " (staged index retained)"
-													  "")))
-											(put-text-property start (point)
-													   'niwa-plan-entry entry)))
-										    (unless (or gaps plan) (insert "No captured file changes.\n"))
-										    (buffer-string))))) t)))
-      (with-current-buffer buffer
-        (use-local-map niwa-session-rewind--plan-buffer-map)
-        (setq-local niwa-session-rewind--plan-buffer-session session
-                    header-line-format "d inspect file diff · RET fold · TAB next heading · q close"))
-      buffer)))
 
 (defun niwa-session-rewind-reduce-prompt-index
     (index picked-segment picked-cum-turn &optional before-turn)
@@ -1364,24 +900,6 @@ publication control directories are never copied."
           (niwa-session-checkpoint-state (plist-get decoded :session)))
     decoded))
 
-(defun niwa-session-rewind--backup-restore-files (plan directory)
-  "Copy current PLAN files under DIRECTORY for manual recovery."
-  (cl-loop for entry in plan
-           for path = (niwa-session-rewind--checked-path (plist-get entry :path))
-           for index from 1
-           when (file-exists-p path) do
-           (niwa-pin-with-file path
-             (copy-file (niwa-pin-open-path path)
-                        (file-name-concat directory (format "%06d" index)) t t t))))
-
-(defun niwa-session-rewind--rollback-files (session receipt)
-  "Roll back RECEIPT under SESSION's lease; return incomplete recovery paths."
-  (condition-case err
-      (niwa-session-durability-call-with-reserved-lease
-       session (lambda () (niwa-change-rollback receipt)))
-    (niwa-change-partial-rollback (nth 2 err))
-    (error (list (format "Rollback authority (%s)" (error-message-string err))))))
-
 (defun niwa-session-rewind-rewind-publication-artifacts
     (session buffer staging-path &optional state)
   "Return STAGING-PATH as SESSION replacement artifacts, sidecar last.
@@ -1475,11 +993,9 @@ drops it without pruning anything."
       :warning))))
 
 (defun niwa-session-rewind--commit-rewind
-    (session buffer target plan &optional boundary replan prepared ticks)
-  "Commit SESSION, BUFFER, TARGET, and file PLAN through one head CAS.
-BOUNDARY selects the turn side; REPLAN rechecks the confirmed plan.
-PREPARED supplies a candidate with independently forked native histories.
-TICKS are the visiting buffers confirmed with PLAN, rechecked before writes."
+    (session buffer target boundary prepared)
+  "Commit SESSION and BUFFER to TARGET through one head CAS.
+BOUNDARY selects the turn side; PREPARED supplies forked native histories."
   (let* ((workspace (niwa-session-workspace session))
          (save-path (niwa-session-save-path session))
          (publication
@@ -1489,29 +1005,25 @@ TICKS are the visiting buffers confirmed with PLAN, rechecked before writes."
          (head-before (plist-get publication :head))
          (temporary-root (make-temp-file "niwa-remote-rewind-" t))
          (staging-path (file-name-concat temporary-root "staging"))
-         (file-backup-dir (file-name-concat temporary-root "files"))
          (candidate
           (or prepared (niwa-session-rewind--rewind-candidate
                         session target boundary)))
          (staging-buffer
           (generate-new-buffer " *niwa-remote-rewind-staging*"))
          (niwa-instruction-store--inhibit workspace)
-         receipt
          publish-attempted
          committed
          post-commit-error
-         operation-error
-         rollback-failures)
+         operation-error)
     (unwind-protect
         (condition-case err
             (progn
               (with-current-buffer staging-buffer
                 (funcall (buffer-local-value 'major-mode buffer)))
-              (make-directory file-backup-dir t)
               (niwa-instruction-store-rewind-begin
                session (or (niwa-session-turn-count candidate) 0)
                (plist-get target :cum-turn))
-              ;; Materialization, project backup, recheck, and restore are one
+              ;; Session materialization and the head recheck are one
               ;; synchronous target operation.  Timer renewal stays off-target
               ;; until the wrapper proves the same generation still owns it.
               (niwa-session-durability-call-with-reserved-lease
@@ -1527,25 +1039,10 @@ TICKS are the visiting buffers confirmed with PLAN, rechecked before writes."
                       "Session state changed before portable project Rewind; retry"))
                    (setq publication current)
                    (setf (niwa-session-publication session) current))
-                 (niwa-session-rewind--backup-restore-files plan file-backup-dir)
                  (niwa-session-rewind--stage-rewind
                   session candidate target staging-path staging-buffer
                   publication)
-                 (let ((rechecked
-                        (if replan (funcall replan)
-                          (niwa-session-rewind-restore-plan
-                           session (plist-get target :cum-turn)
-                           (not (eq boundary 'after))))))
-                   (unless
-                       (equal
-                        (niwa-session-rewind--sorted-file-plan plan)
-                        (niwa-session-rewind--sorted-file-plan rechecked))
-                     (error
-                      "Captured files changed after Rewind confirmation")))
-                 ;; Discard definitions before changing their source history.
-                 (niwa-session-rewind--assert-visiting-ticks ticks)
-                 (niwa-execution-stop-services session)
-                 (setq receipt (niwa-session-rewind-execute-restore session plan ticks))))
+                 (niwa-execution-stop-services session)))
               (setq publish-attempted t)
               (condition-case publish-error
                   (niwa-session-publication-publish
@@ -1601,40 +1098,22 @@ TICKS are the visiting buffers confirmed with PLAN, rechecked before writes."
               ;; here and in the store.
               (niwa-session-rewind--end-store-intent
                session t "Portable project Rewind"))
-          (niwa-change-partial-rollback
-           (setq rollback-failures (nth 2 err) operation-error err))
           (error (setq operation-error err)))
       (unless committed
         (niwa-session-rewind--end-store-intent
          session nil "Portable project Rewind")
-        (when receipt
-          (setq rollback-failures (niwa-session-rewind--rollback-files session receipt)))
-        (when (and publish-attempted (null rollback-failures))
-          (condition-case discard-error
-              (niwa-session-publication-discard-rolled-back
-               session)
+        (when publish-attempted
+          (condition-case err
+              (niwa-session-publication-discard-rolled-back session)
             (error
-             (push
-              (format "Publication recovery cleanup (%s)"
-                      (error-message-string discard-error))
-              rollback-failures)))))
+             (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+              (format "Rewind publication cleanup failed: %s" (error-message-string err)))))))
       (when (buffer-live-p staging-buffer)
         (with-current-buffer staging-buffer
           (set-buffer-modified-p nil))
         (kill-buffer staging-buffer))
-      (unless rollback-failures
-        (when (file-directory-p temporary-root)
-          (delete-directory temporary-root t))))
-    (when rollback-failures
-      (let ((reason
-             (format
-              "Portable project Rewind rollback incomplete: %s"
-              (string-join (nreverse rollback-failures) ", "))))
-        (condition-case nil
-            (niwa-session-recovery-record-failure
-             session reason temporary-root)
-          (error nil))
-        (error "%s; recovery data: %s" reason temporary-root)))
+      (when (file-directory-p temporary-root)
+        (delete-directory temporary-root t)))
     (when operation-error
       (if committed
           (error "Portable project Rewind committed, but local state failed: %s"
@@ -1650,9 +1129,10 @@ TICKS are the visiting buffers confirmed with PLAN, rechecked before writes."
 
 The prompt names the boundary and both sides of it, because naming only
 the selected turn leaves the reader to guess whether it survives."
-  (let ((target (plist-get impact :target))
-        (plan (plist-get impact :file-plan)))
-    (format "Rewind %s %s S%d T%d: keep %d turn%s, discard %d (%d file%s; %s)? "
+  (let* ((target (plist-get impact :target))
+         (plan (plist-get impact :file-plan))
+         (prepared (cl-count-if (lambda (entry) (plist-get entry :after)) plan)))
+    (format "Rewind %s %s S%d T%d: keep %d turn%s, discard %d (%s%sno checkout writes; %s)? "
             (niwa-session-name session)
             (if (eq (plist-get impact :boundary) 'after) "keeping" "to before")
             (plist-get target :segment)
@@ -1660,66 +1140,19 @@ the selected turn leaves the reader to guess whether it survives."
             (plist-get impact :surviving-turns)
             (if (= 1 (plist-get impact :surviving-turns)) "" "s")
             (plist-get impact :discarded-turns)
-            (length plan)
-            (if (= 1 (length plan)) "" "s")
+            (if plan (format "%d file(s) prepared, %d held; " prepared (- (length plan) prepared)) "")
+            (if-let* ((gaps (plist-get impact :checkpoint-gaps)))
+                (format "%d coverage gap(s); " (length gaps)) "")
             (niwa-session-rewind--redo-availability session))))
 
-(defun niwa-session-rewind--prepare-rewind-files (session target boundary)
-  "Prepare SESSION files for TARGET and BOUNDARY, offering cancel, force or merge.
-Return the plan, its recheck function and force choice, or `:abort'."
-  (catch 'cancel
-    (let* ((turn (plist-get target :cum-turn))
-           (before-p (not (eq boundary 'after)))
-           (force nil)
-           (resolutions niwa-session-rewind--merge-resolutions)
-           (replan (lambda ()
-                     (if force
-                         (niwa-session-rewind-restore-plan session turn before-p)
-                       (niwa-session-rewind--revert-plan session turn before-p resolutions))))
-           (select
-            (lambda ()
-              (let ((plan (funcall replan)))
-                (when (cl-some (lambda (entry) (plist-get entry :conflicts)) plan)
-                  (niwa-session-rewind--render-rewind-impact
-                   session (niwa-session-rewind--rewind-impact
-                            session target plan boundary))
-                  (pcase (read-char-choice
-                            "Rewind conflicts; [c]ancel, [f]orce snapshot restore or [m]erge? "
-                            '(?c ?f ?m))
-                    (?f (setq force t plan (funcall replan)))
-                    (?m (throw 'cancel (list :merge plan)))
-                    (_ (throw 'cancel :abort))))
-                plan)))
-           (plan (niwa-session-rewind--prepare-buffers-for-restore
-                  session turn (funcall select) "Rewind" before-p select)))
-      (if (eq plan :abort) :abort
-        (list :plan plan :replan replan :force force)))))
-
-(defun niwa-session-rewind--visiting-ticks (plan)
-  "Return the buffer visiting each PLAN path and its modification tick."
-  (mapcar (lambda (entry)
-            (let* ((path (plist-get entry :path))
-                   (buffer (find-buffer-visiting path)))
-              (list path buffer (and buffer (buffer-chars-modified-tick buffer)))))
-          plan))
-
-(defun niwa-session-rewind--assert-visiting-ticks (ticks &optional operation)
-  "Refuse when a buffer visiting a TICKS path gained unsaved edits since then.
-A newly visiting buffer with unsaved edits refuses too.  OPERATION names
-the refused operation and defaults to Rewind."
-  (pcase-dolist (`(,path ,buffer ,tick) ticks)
-    (when-let* ((current (find-buffer-visiting path))
-                ((buffer-modified-p current))
-                ((not (and (eq current buffer) (= tick (buffer-chars-modified-tick current))))))
-      (user-error "%s stopped: %s has unsaved edits made after you confirmed.  Nothing changed and your edits are kept; save or discard them, then try again"
-                  (or operation "Rewind") path))))
-
-(defun niwa-session-rewind--choose-scope (operation detail)
-  "Choose OPERATION's scope before reading working files, naming DETAIL."
+(defun niwa-session-rewind--choose-scope (target boundary)
+  "Choose Rewind's scope at TARGET and BOUNDARY before reading files."
   (pcase (car (read-multiple-choice
-               (format "%s %s?" operation detail)
-               '((?c "conversation only" "Leave working files unchanged; undo with Redo")
-                 (?f "conversation and files" "Review captured file changes before proceeding")
+               (format "Rewind %s S%d T%d?"
+                       (if (eq boundary 'after) "keeping" "to before")
+                       (plist-get target :segment) (plist-get target :turn))
+               '((?c "conversation only" "Do not inspect working files")
+                 (?f "conversation and file review" "Prepare eligible reversals without writing files")
                  (?q "cancel" "Change nothing"))))
     (?c 'conversation)
     (?f 'files)
@@ -1748,11 +1181,10 @@ response asks for.  With `before' -- the default -- TARGET's turn is
 discarded with everything later, which is what picking one of the user's
 own prompts asks for, since the point of naming a prompt is to return to
 just before sending it.
-SCOPE is `conversation' to leave files alone, or `files' to restore them.
+SCOPE is `conversation' to leave files alone, or `files' to prepare a review.
 With `choose', offer a scope choice if discarded turns have captured files.
-Nil preserves the captured-file restore for noninteractive callers.
-CONFIRM-FUNCTION, when supplied, confirms a conversation-only impact without
-opening host UI; browser callers have already asked their owner.
+Nil prepares a review for programmatic callers.
+CONFIRM-FUNCTION confirms impact without opening host UI.
 COMPLETE receives (RESULT ERROR), where ERROR is nil or a string.  Native
 preparation returns `:pending'; local history still completes synchronously."
   (let ((session (buffer-local-value 'niwa--session buffer))
@@ -1768,96 +1200,57 @@ preparation returns `:pending'; local history still completes synchronously."
      session buffer "rewinding")
     (when (niwa-session-note-conversation session)
       (niwa-instruction-store-sync (niwa-session-workspace session)))
-    (let* ((chosen-scope
-            (if (not (eq scope 'choose)) (or scope 'files)
-              (or (and (cl-some
-                      (lambda (entry)
-                        (and (cdr entry)
-                             (if (eq boundary 'after)
-                                 (> (car entry) (plist-get target :cum-turn))
-                               (>= (car entry) (plist-get target :cum-turn)))))
-                      (niwa-session-file-snapshots session))
-                     (niwa-session-rewind--choose-scope
-                      "Rewind" (format "%s S%d T%d"
-                                       (if (eq boundary 'after) "keeping" "to before")
-                                       (plist-get target :segment)
-                                       (plist-get target :turn))))
-                  'files)))
-           (conversation-only (eq chosen-scope 'conversation))
-           (selection (cond
-                       ((eq chosen-scope 'abort) :abort)
-                       (conversation-only (list :replan (lambda () nil)))
-                       (t (niwa-session-rewind--prepare-rewind-files
-                           session target boundary))))
-           (prepared (unless (eq selection :abort) (plist-get selection :plan))))
-      (when (eq selection :abort)
-        (when-let* ((impact-buffer (get-buffer "*niwa-rewind-impact*")))
-          (quit-windows-on impact-buffer t)
-          (when (buffer-live-p impact-buffer)
-            (kill-buffer impact-buffer))))
-      (if (plist-get (and (listp selection) selection) :merge)
-          (progn
-            (when-let* ((impact-buffer (get-buffer "*niwa-rewind-impact*")))
-              (quit-windows-on impact-buffer t)
-              (when (buffer-live-p impact-buffer)
-                (kill-buffer impact-buffer)))
-            (niwa-session-rewind-merge-open
-             buffer target boundary (plist-get selection :merge)
-             niwa-session-rewind--merge-resolutions)
-            nil)
-        (unless (eq selection :abort)
-        (let ((impact
-               (niwa-session-rewind--rewind-impact
-                session target prepared boundary)))
-          (if (niwa-session-rewind--rewind-impact-empty-p impact)
-              (message "Already at this state")
-            (unless conversation-only
-              (niwa-session-rewind--render-rewind-impact session impact))
-            (let ((confirmed
-                   (if conversation-only
-                       (if confirm-function (funcall confirm-function impact)
-                         (or (eq scope 'choose)
-                             (yes-or-no-p
-                              "Rewind conversation only, leaving files unchanged (undo with Redo)? ")))
-                     (yes-or-no-p
-                    (concat
-                     (when (plist-get selection :force)
-                       "Force snapshot restore (overwrite newer edits). ")
-                     (niwa-session-rewind--rewind-confirmation
-                      session impact))))))
-              (unless confirmed
-                (when-let* ((impact-buffer (get-buffer "*niwa-rewind-impact*")))
-                  (quit-windows-on impact-buffer t)
-                  (when (buffer-live-p impact-buffer) (kill-buffer impact-buffer))))
-              (when confirmed
-                (niwa-session-artifacts-assert-mutation-authority session buffer)
-                (let* ((ticks (niwa-session-rewind--visiting-ticks prepared))
-                       (finish
-                       (lambda (candidate)
-                         ;; Native preparation can wait; a draft typed meanwhile
-                         ;; must stop Rewind before files or history change.
-                         (niwa-session-rewind--assert-visiting-ticks ticks)
-                         (niwa-session-rewind--commit-rewind
-                          session buffer target prepared boundary
-                          (plist-get selection :replan) candidate ticks)
-                         (when-let* ((impact-buffer (get-buffer "*niwa-rewind-impact*")))
-                           (quit-windows-on impact-buffer t)
-                           (when (buffer-live-p impact-buffer) (kill-buffer impact-buffer)))
-                         (with-current-buffer buffer
-                           (niwa--run-session-start-hooks "rewind"))
-                         (message "niwa: rewound %s %s S%d T%d, %d turn%s discarded"
-                                  (niwa-session-name session)
-                                  (if (eq boundary 'after) "keeping" "to before")
-                                  (plist-get target :segment) (plist-get target :turn)
-                                  (plist-get impact :discarded-turns)
-                                  (if (= 1 (plist-get impact :discarded-turns)) "" "s"))
-                         t)))
-                  (if (niwa-session-external-conversations session)
-                      (niwa-session-rewind--prepare-native
-                       session buffer
-                       (niwa-session-rewind--rewind-candidate session target boundary)
-                       finish complete)
-                    (funcall finish nil))))))))))))
+    (let* ((turn (plist-get target :cum-turn))
+           (first-discarded (if (eq boundary 'after) (1+ turn) turn))
+           (captured (cl-some (lambda (entry)
+                               (and (>= (car entry) first-discarded) (cdr entry)))
+                             (niwa-session-file-snapshots session)))
+           (head (plist-get (niwa-session-publication session) :head))
+           (chosen-scope (if (eq scope 'choose)
+                             (if captured (niwa-session-rewind--choose-scope target boundary)
+                               'conversation)
+                           (or scope 'files)))
+           (review (eq chosen-scope 'files))
+           (impact (unless (eq chosen-scope 'abort)
+                     (niwa-session-rewind--rewind-impact
+                      session target
+                      (and review (niwa-session-rewind-review-plan session first-discarded))
+                      boundary))))
+      (when impact
+        (cond
+         ((niwa-session-rewind--rewind-impact-empty-p impact)
+          (message "Already at this state") nil)
+         ((if confirm-function (funcall confirm-function impact)
+            (yes-or-no-p (niwa-session-rewind--rewind-confirmation session impact)))
+          (niwa-session-artifacts-assert-mutation-authority session buffer)
+          (niwa-session-rewind-assert-stable-source session buffer "rewinding")
+          (unless (equal head (plist-get (niwa-session-publication session) :head))
+            (user-error "Session changed while confirming Rewind; retry"))
+            (let* ((native (niwa-session-external-conversations session))
+                 (finish
+                  (lambda (candidate)
+                    (niwa-session-rewind--commit-rewind session buffer target boundary candidate)
+                    (with-current-buffer buffer (niwa--run-session-start-hooks "rewind"))
+                    (let ((review-buffer
+                           (and (or (and review (plist-get impact :file-plan))
+                                    (and (or review (and (eq scope 'choose) (not confirm-function)))
+                                         (plist-get impact :checkpoint-gaps)))
+                                (niwa-session-rewind-review-create session impact))))
+                      (when (and review-buffer (not native) (not confirm-function))
+                        (display-buffer review-buffer '(nil (inhibit-same-window . t))))
+                      (message "niwa: rewound %s %s S%d T%d; discarded %d turn(s); no checkout files changed%s"
+                               (niwa-session-name session)
+                               (if (eq boundary 'after) "keeping" "to before")
+                               (plist-get target :segment) (plist-get target :turn)
+                               (plist-get impact :discarded-turns)
+                               (if review-buffer (format "; review: %s" (buffer-name review-buffer)) "")))
+                    t)))
+            (if native
+                (niwa-session-rewind--prepare-native
+                 session buffer
+                 (niwa-session-rewind--rewind-candidate session target boundary)
+                 finish complete)
+              (funcall finish nil)))))))))
 
 
 ;;
@@ -1937,69 +1330,27 @@ facts from the published sidecar.  Workspace-free sessions have no heads."
       (setq buffer-file-name nil)
       (set-buffer-modified-p nil))))
 
-(defun niwa-session-rewind--restore-file-plan (candidate)
-  "Return the captured file-restore plan for restored CANDIDATE state.
-
-CANDIDATE carries the published head's file snapshots and resolves its
-backup bytes through that head's publication, so the plan describes the
-captured working-tree state the restored turns owned."
-  (niwa-session-rewind-restore-plan
-   candidate (or (niwa-session-turn-count candidate) 0)))
-
-(defun niwa-session-rewind--restore-impact (candidate plan)
-  "Return the impact of restoring CANDIDATE with file PLAN."
-  (list :restored-turns (or (niwa-session-turn-count candidate) 0)
-        :file-plan plan
-        :external-overwrites
-        (cl-count 'overwrite plan
-                  :key (lambda (entry) (plist-get entry :action)))))
-
-(defun niwa-session-rewind--sorted-file-plan (plan)
-  "Return PLAN ordered by path for comparison."
-  (sort (copy-sequence plan)
-        (lambda (left right)
-          (string< (plist-get left :path) (plist-get right :path)))))
-
 (defun niwa-session-rewind-restore-head
-    (session buffer head &optional confirm-function conversation-only complete)
+    (session buffer head &optional confirm-function complete)
   "Restore SESSION and BUFFER to HEAD, optionally notifying COMPLETE.
-CONFIRM-FUNCTION and CONVERSATION-ONLY control the existing restore transaction.
+CONFIRM-FUNCTION may confirm the conversation-only impact.
 COMPLETE receives (RESULT ERROR), with ERROR nil or a string.  Native history
 is forked asynchronously before restoration and returns `:pending'."
   (let* ((niwa-session-rewind--native-committed nil)
          (result
          (catch 'niwa-native-preparation
            (niwa-session-rewind--restore-head
-            session buffer head confirm-function conversation-only nil complete))))
+            session buffer head confirm-function nil complete))))
     (when (and complete (not (eq result :pending)))
       (funcall complete result nil))
     result))
 
 (defun niwa-session-rewind--restore-head
-    (session buffer head &optional confirm-function conversation-only prepared complete
-             confirmed-plan confirmed-ticks)
-  "Restore SESSION and BUFFER to published HEAD through one head CAS.
-
-HEAD is an immutable published generation, as returned by
-`niwa-session-rewind-published-heads'.  Its conversation state --
-transcript, sidecar, retained agent transcripts,
-and persisted tool results -- is republished as a new head, so the
-restore is itself an ordinary committed publication rather than a
-rollback.  Captured working-tree files are restored from that head's
-retained file history in the same transaction; coverage is limited to
-what niwa captured, so uncaptured filesystem effects may remain.
-
-CONFIRM-FUNCTION receives the impact plist from
-`niwa-session-rewind--restore-impact' before anything is mutated and
-must return non-nil for the restore to proceed.  Preparation, including
-the modified-buffer prompt, happens before the session lease is
-reserved; the reserved transaction then rechecks both the current head
-and the file plan the caller confirmed.  CONVERSATION-ONLY skips all working
-file reads and restores, including modified-buffer prompts.
-PREPARED supplies independently forked native histories; COMPLETE receives
-the asynchronous result and error string, if any.  CONFIRMED-PLAN supplies
-the file plan already confirmed before native preparation, and
-CONFIRMED-TICKS its visiting buffers' ticks at that confirmation."
+    (session buffer head &optional confirm-function prepared complete)
+  "Republish SESSION's immutable HEAD and install its conversation in BUFFER.
+No working files are read or written.  CONFIRM-FUNCTION can confirm the
+restored turn count.  PREPARED supplies forked native histories and COMPLETE
+receives the asynchronous result and error, if any."
   (unless (niwa-session-codec-portable-authority-p session)
     (user-error "A workspace session is required to restore published heads"))
   (niwa-session-rewind-assert-stable-source session buffer "restoring")
@@ -2011,12 +1362,10 @@ CONFIRMED-TICKS its visiting buffers' ticks at that confirmation."
           (plist-get (niwa-session-publication session) :head))
          (temporary-root (make-temp-file "niwa-session-restore-" t))
          (staging-path (file-name-concat temporary-root "staging"))
-         (file-backup-dir (file-name-concat temporary-root "files"))
          (source (copy-sequence session))
          (staging-buffer (generate-new-buffer " *niwa-restore-staging*"))
          (workspace (niwa-session-workspace session))
-         candidate plan ticks receipt committed
-         rollback-failures)
+         candidate committed)
     (setf (niwa-session-publication source) publication)
     (unwind-protect
         (progn
@@ -2056,163 +1405,91 @@ CONFIRMED-TICKS its visiting buffers' ticks at that confirmation."
           (niwa-session-rewind--load-restored-transcript
            staging-buffer staging-path
            (or (niwa-session-current-segment candidate) 1))
-          (when prepared (setq plan confirmed-plan))
-          (unless (or prepared conversation-only)
-            (setq plan (niwa-session-rewind--restore-file-plan candidate))
-            (setq plan
-                  (niwa-session-rewind--prepare-buffers-for-restore
-                   candidate (or (niwa-session-turn-count candidate) 0)
-                   plan "Restore" nil)))
-          (unless (eq plan :abort)
-            (when (or prepared (null confirm-function)
-                      (funcall confirm-function
-                               (niwa-session-rewind--restore-impact
-                                candidate plan)))
-              (setq ticks (if prepared confirmed-ticks
-                            (niwa-session-rewind--visiting-ticks plan)))
-              (when (and (not prepared)
-                         (niwa-session-external-conversations candidate))
-                (throw 'niwa-native-preparation
-                       (niwa-session-rewind--prepare-native
-                        session buffer candidate
-                        (lambda (ready)
-                          ;; A draft typed while history was prepared stops Redo.
-                          (niwa-session-rewind--assert-visiting-ticks ticks "Redo")
-                          (niwa-session-rewind--restore-head
-                           session buffer head nil conversation-only ready nil plan ticks))
-                        complete)))
-              (make-directory file-backup-dir t)
-              ;; Recheck, file backup, and file restore are one
-              ;; synchronous target operation under the reserved lease,
-              ;; exactly as Rewind stages its own file restore.
-              (niwa-session-durability-call-with-reserved-lease
-               session
-               (lambda ()
-                 (let ((current
-                        (niwa-session-publication-read save-path)))
-                   (unless (and current
-                                (equal head-before
-                                       (plist-get current :head)))
-                     (user-error
-                      "Session state changed before restore; retry"))
-                   (setf (niwa-session-publication session) current))
-                 (unless (or conversation-only (equal
-                          (niwa-session-rewind--sorted-file-plan plan)
-                          (niwa-session-rewind--sorted-file-plan
-                           (niwa-session-rewind--restore-file-plan
-                            candidate))))
-                   (error "Captured files changed after restore confirmation"))
-                 (niwa-session-rewind--backup-restore-files plan file-backup-dir)
-                 (niwa-session-rewind--assert-visiting-ticks ticks "Redo")
-                 ;; Redo replaces history just as Rewind does.
-                 (niwa-execution-stop-services session)
-                 (when plan
-                   (condition-case err
-                       (setq receipt (niwa-session-rewind-execute-restore
-                                      candidate plan ticks "Redo"))
-                     (niwa-change-partial-rollback
-                      (setq rollback-failures (nth 2 err))
-                      (signal (car err) (cdr err)))))))
-              (unwind-protect
-                  (niwa-session-publication-publish
-                   session
-                   (niwa-session-rewind-rewind-publication-artifacts
-                    session staging-buffer staging-path candidate)
-                   t)
-                (unless (equal head-before
-                               (plist-get (niwa-session-publication session) :head))
-                  (setq committed t niwa-session-rewind--native-committed t)))
-              (when (equal head-before
-                           (plist-get (niwa-session-publication session)
-                                      :head))
-                (error "Restore did not commit a publication head"))
-              (setq committed t)
-              ;; Only the successful head CAS installs logical session state.
-              (niwa-session-rewind--copy-rewind-session-state
-               candidate session)
-              (let (install-backtrace)
-                (condition-case install-error
-                    (handler-bind
-                        ((error
-                          (lambda (_error)
-                            (setq install-backtrace
-                                  (niwa-session-rewind--failure-backtrace)))))
-                      (niwa-session-rewind--install-rewind-buffer
-                       buffer staging-buffer session
-                       (list :segment
-                             (or (niwa-session-current-segment session) 1))))
-                  (error
-                   (niwa-diagnostic-warning (niwa-diagnostic-scope session)
-                    'niwa
-                    (concat
-                     (format
-                      "Session restored, but the transcript buffer did not install: %s"
-                      (error-message-string install-error))
-                     (and install-backtrace (concat "\n" install-backtrace)))
-                    :warning))))
-              (condition-case instruction-error
-                  ;; The store owns the notes: settle it for the restored turn
-                  ;; count and observe it, instead of loading a historical set.
-                  (niwa-session-artifacts-load-instructions session)
+          (when (or prepared (null confirm-function)
+                    (funcall confirm-function
+                             (list :restored-turns (or (niwa-session-turn-count candidate) 0))))
+            (when (and (not prepared)
+                       (niwa-session-external-conversations candidate))
+              (throw 'niwa-native-preparation
+                     (niwa-session-rewind--prepare-native
+                      session buffer candidate
+                      (lambda (ready)
+                        (niwa-session-rewind--restore-head session buffer head nil ready))
+                      complete)))
+            (niwa-session-durability-call-with-reserved-lease
+             session
+             (lambda ()
+               (let ((current (niwa-session-publication-read save-path)))
+                 (unless (and current (equal head-before (plist-get current :head)))
+                   (user-error "Session state changed before restore; retry"))
+                 (setf (niwa-session-publication session) current))
+               (niwa-execution-stop-services session)))
+            (unwind-protect
+                (niwa-session-publication-publish
+                 session
+                 (niwa-session-rewind-rewind-publication-artifacts
+                  session staging-buffer staging-path candidate)
+                 t)
+              (unless (equal head-before
+                             (plist-get (niwa-session-publication session) :head))
+                (setq committed t niwa-session-rewind--native-committed t)))
+            (when (equal head-before
+                         (plist-get (niwa-session-publication session)
+                                    :head))
+              (error "Restore did not commit a publication head"))
+            (setq committed t)
+            ;; Only the successful head CAS installs logical session state.
+            (niwa-session-rewind--copy-rewind-session-state
+             candidate session)
+            (let (install-backtrace)
+              (condition-case install-error
+                  (handler-bind
+                      ((error
+                        (lambda (_error)
+                          (setq install-backtrace
+                                (niwa-session-rewind--failure-backtrace)))))
+                    (niwa-session-rewind--install-rewind-buffer
+                     buffer staging-buffer session
+                     (list :segment
+                           (or (niwa-session-current-segment session) 1))))
                 (error
                  (niwa-diagnostic-warning (niwa-diagnostic-scope session)
                   'niwa
-                  (format
-                   "Session restored, but instructions did not refresh: %s"
-                   (error-message-string instruction-error))
-                  :warning)))
-              (condition-case refresh-error
-                  (niwa-session-recovery-refresh-session-buffers session)
-                (error
-                 (niwa-diagnostic-warning (niwa-diagnostic-scope session)
-                  'niwa
-                  (format "Session restored, but buffers did not refresh: %s"
-                          (error-message-string refresh-error))
-                  :warning)))
-              t)))
+                  (concat
+                   (format
+                    "Session restored, but the transcript buffer did not install: %s"
+                    (error-message-string install-error))
+                   (and install-backtrace (concat "\n" install-backtrace)))
+                  :warning))))
+            (condition-case instruction-error
+                ;; The store owns the notes: settle it for the restored turn
+                ;; count and observe it, instead of loading a historical set.
+                (niwa-session-artifacts-load-instructions session)
+              (error
+               (niwa-diagnostic-warning (niwa-diagnostic-scope session)
+                'niwa
+                (format
+                 "Session restored, but instructions did not refresh: %s"
+                 (error-message-string instruction-error))
+                :warning)))
+            (condition-case refresh-error
+                (niwa-session-recovery-refresh-session-buffers session)
+              (error
+               (niwa-diagnostic-warning (niwa-diagnostic-scope session)
+                'niwa
+                (format "Session restored, but buffers did not refresh: %s"
+                        (error-message-string refresh-error))
+                :warning)))
+            t))
       (when (buffer-live-p staging-buffer)
-        (with-current-buffer staging-buffer
-          (set-buffer-modified-p nil))
+        (with-current-buffer staging-buffer (set-buffer-modified-p nil))
         (kill-buffer staging-buffer))
-      (unless committed
-        (when receipt
-          (setq rollback-failures (niwa-session-rewind--rollback-files session receipt)))
-        (when (and (null rollback-failures)
-                   (niwa-session-pending-publication session))
-          (condition-case nil
-              (niwa-session-publication-discard-rolled-back session)
-            (error nil))))
-      (unless rollback-failures
-        (when (file-directory-p temporary-root)
-          (delete-directory temporary-root t)))
-      (when rollback-failures
-        (let ((reason
-               (format "Restore rollback incomplete: %s"
-                       (string-join (nreverse rollback-failures) ", "))))
-          (condition-case nil
-              (niwa-session-recovery-record-failure
-               session reason temporary-root)
-            (error nil))
-          (error "%s; recovery data: %s" reason temporary-root))))))
-
-(defun niwa-session-rewind--restore-confirmation (session entry impact)
-  "Return the restore confirmation for SESSION, head ENTRY, and IMPACT.
-
-The prompt names what the restore returns -- turns and captured files --
-and how many captured files it would overwrite after an external change,
-because coverage is limited to what niwa captured."
-  (let* ((plan (plist-get impact :file-plan))
-         (overwrites (plist-get impact :external-overwrites)))
-    (format "Restore %s to %s (%d turns, %d captured file%s%s%s)? "
-            (niwa-session-name session)
-            (niwa-session-rewind--published-head-label entry)
-            (plist-get impact :restored-turns)
-            (length plan)
-            (if (= 1 (length plan)) "" "s")
-            (if (> overwrites 0)
-                (format ", %d externally changed" overwrites)
-              "")
-            (if plan "; uncaptured effects remain" ""))))
+      (when (and (not committed) (niwa-session-pending-publication session))
+        (condition-case nil
+            (niwa-session-publication-discard-rolled-back session)
+          (error nil)))
+      (when (file-directory-p temporary-root)
+        (delete-directory temporary-root t)))))
 
 (defun niwa-session-rewind--published-head-label (entry)
   "Return the completion label for published head ENTRY.
@@ -2247,9 +1524,7 @@ because coverage is limited to what niwa captured."
 
 This is the conversation-scope inverse of Rewind: every published head
 stays immutable, so the state a Rewind moved away from can be
-republished.  Captured working-tree files return with that state;
-uncaptured filesystem effects do not come back.  Workspace notes remain
-current, rather than returning to their historical state."
+republished.  Redo never restores checkout files or workspace notes."
   (interactive)
   (let* ((buffer (niwa-session-rewind--command-buffer))
          (session (buffer-local-value 'niwa--session buffer))
@@ -2275,32 +1550,23 @@ current, rather than returning to their historical state."
               (completing-read
                "Restore session to published head: "
                (mapcar #'car table) nil t nil nil (caar table)))
-             (entry (cdr (assoc choice table)))
-             (scope-choice
-              (and entry
-                   (niwa-session-rewind--choose-scope
-                    "Restore" (niwa-session-rewind--published-head-label entry)))))
+             (entry (cdr (assoc choice table))))
         (unless entry
           (niwa-diagnostic-user-error (niwa-diagnostic-scope session) "No published head selected"))
-        (unless (eq scope-choice 'abort)
-          (niwa-with-diagnostic-errors scope
-            (niwa-session-rewind-restore-head
-                 session buffer (plist-get entry :head)
-                 (unless (eq scope-choice 'conversation)
-                   (lambda (impact)
-                     (yes-or-no-p
-                      (niwa-session-rewind--restore-confirmation
-                       session entry impact))))
-                 (eq scope-choice 'conversation)
-                 (lambda (result failure)
-                   (cond
-                    (failure (niwa-diagnostic-warning scope 'niwa failure))
-                    (result
-                     (with-current-buffer buffer
-                       (niwa--run-session-start-hooks "restore"))
-                     (message "niwa: restored %s to %s"
-                              (niwa-session-name session)
-                              (plist-get entry :head))))))))))))
+        (niwa-with-diagnostic-errors scope
+          (niwa-session-rewind-restore-head
+           session buffer (plist-get entry :head)
+           (lambda (impact)
+             (yes-or-no-p
+              (format "Redo %s (%d turns; conversation only, no checkout files written)? "
+                      choice (plist-get impact :restored-turns))))
+           (lambda (result failure)
+             (cond
+              (failure (niwa-diagnostic-warning scope 'niwa failure))
+              (result
+               (with-current-buffer buffer (niwa--run-session-start-hooks "restore"))
+               (message "niwa: restored %s to %s; no checkout files changed"
+                        (niwa-session-name session) (plist-get entry :head)))))))))))
 
 (defun niwa-session-rewind-rewind-checkpoint
     (workspace checkpoint &optional buffer)
@@ -2334,9 +1600,9 @@ BUFFER is the already-live execution session when available."
   "Return how Rewind describes what SESSION can restore afterwards.
 
 A workspace session's superseded head stays published, so its
-conversation and captured files can be restored with `niwa-redo'."
+conversation can be restored with `niwa-redo'."
   (if (niwa-session-codec-portable-authority-p session)
-      "conversation and captured-file redo"
+      "conversation-only redo"
     "no redo"))
 
 (defun niwa-session-rewind--command-buffer ()

@@ -1,77 +1,44 @@
-# Rewind reverts recorded changes
+# Rewind prepares recorded file reversals
 
 Status: accepted. Revises the file policy in ADR 0072 and the objection to
 independent conversation sessions in ADR 0091.
 
 ## Decision
 
-When the user includes files, Rewind prepares the reverse of each discarded turn's recorded file changes,
-newest first, using its existing before/after `file-history` contents. It
-preserves current edits outside those changed line runs, including edits made
-between discarded turns. The transcript boundary, session identity, local
-directory transaction, portable publication commit, rollback and Redo contracts
-remain those of [ADR 0072](0072-make-rewind-in-place-undo.md).
+Rewind commits the conversation under [ADR 0072](0072-make-rewind-in-place-undo.md).
+Its Emacs file review prepares text reversals without modifying checkout files,
+visiting buffers or the index. The user can compare a proposal in Ediff,
+transfer selected differences, and save through normal Emacs commands. The
+browser's conversation-only Rewind skips working file reads. Redo republishes
+conversation history, not checkout files: publication does not prove what the
+user chose to transfer or save.
 
-Conversation-only Rewind uses the same transaction with an empty file plan and
-an empty recheck, without preparing or reading working files. Emacs asks the
-scope before file preparation when the discarded snapshot index is nonempty;
-the owner browser action is always conversation-only. Redo offers the same
-explicit scopes, so restoring conversation history need not overwrite later
-file edits. This reuses immutable publications rather than adding an undo store.
+Use the checked local ApplyPatch operation's before and after bytes and mode,
+not a file observed at the end of a turn. Within a turn, known operations must
+form a contiguous chain. User-revised patches, breaks in that chain, and
+legacy turn snapshots have no single attributable result. Their paths are
+held, as are dirty visiting buffers, remote files, links, creations, deletions
+and binary changes. For paths with proof, walk the discarded turns newest
+first while each exact postimage matches. If an older operation doesn't match,
+show the exact newer suffix as prepared and name the older hold. If the newest
+operation doesn't match, prepare nothing: a deliberate human save of its
+preimage is not permission to skip it and reverse an earlier operation.
 
-Preparation writes nothing. A conflict in any file refuses the whole Rewind,
-listing the file, line range and discarded turn. For an older turn the line
-range refers to the intermediate text after newer changes have been reversed.
-The user can cancel, merge in a separate smerge editor, or choose **force
-snapshot restore**, then explicitly confirm overwriting newer edits. Merge
-resolutions stay in memory until all discarded turns can be reversed. An older
-conflict opens against the intermediate result of newer reversals, not the
-original file. Confirmation rechecks source text, disk bytes and conversation
-identity; conflict markers never enter source. Force uses the previous
-whole-file restoration plan. Redo continues to restore a selected published head's captured state;
-it is not changed into replay of recorded changes.
-
-Rewind recomputes the plan after confirmation, then passes one final replacement
-per file to `niwa-change`. A symlink in any restore path refuses the whole plan.
-Because that check precedes the writes, Rewind's commit also asks the pinned
-writer to refuse a link found at the target when it renames, rather than
-replace it as ApplyPatch does. The transaction rechecks each file before its
-pinned write and synchronizes visiting buffers without reloading them. If
-publication fails, Rewind uses the receipt to roll back files and buffers
-without overwriting intervening edits; a buffer that cannot be restored is
-reported as incomplete recovery, so the backups below are kept.
-Rewind retains separate on-disk backup copies for incomplete recovery. Modified visiting
-buffers retain their save/discard/abort prompt; a save recomputes the reverse
-plan rather than silently switching to snapshot restoration. Creation, deletion
-and binary changes require the complete recorded post-state to match. There is
-no write when the current file already equals the recorded pre-state. There is
-no inferred file-mode history: existing checkpoints record bytes and absence,
-not permissions.
-
-Capture coverage is unchanged. Shell, Eval and uncaptured agent effects are not
-made reversible. After permission, the pipeline records each turn's Bash, Eval
-and other unsnapshotted mutating tools, Agent and SendMessage as untracked
-effects. Rewind and the impact report treat them, like capture failures, as
-known gaps, never as restored paths, so coverage is reported incomplete.
-New pre-change captures use literal bytes, matching post-change capture; the
-human-facing final diff decodes them for presentation. Existing backup artifacts
-and the persisted index format remain unchanged and readable. Old backups
-already captured with decoding cannot recover their original byte encoding.
+Coverage is unchanged for shell, Eval, and uncaptured agent effects; reports
+list these gaps separately. Operation evidence uses the existing literal
+`file-history` backups, marked as operation-proven in their snapshot entries.
+Ordinary snapshots remain available to history consumers, but cannot select a
+Rewind reversal. Note Apply and its explicit per-note revert are separate
+commands and keep their own contracts.
 
 ## Rationale and evidence
 
-ADR 0072 selected snapshot restoration without comparing it to checked reverse
-changes. Its concern about selective undo was silent loss of intervening work.
-Refusing overlapping edits addresses that concern without restoring unrelated
-lines. The existing capture boundary records ApplyPatch and SharedSaveImage;
-whole-file snapshots cover no additional filesystem effects.
-
-The Rewind regression reproduced the difference with two recorded edits to one
-line and a later user edit elsewhere: snapshot restoration lost the user's
-edit, whereas newest-first reversal preserves it. Another regression runs a
-real ApplyPatch through the pipeline on a CRLF file: decoded pre-capture and
-literal post-capture falsely conflict with an unrelated later edit. Literal
-capture removes that mismatch without changing the storage format.
+A human save might race the pinned writer's rename after its last comparison.
+The old transaction could not preserve that save. Rewind does not need to own
+the write: preparing a review separates turn attribution from Emacs's normal
+save and external-change checks. An exact chain also avoids attributing the
+human text between tool operations to the tool. A turn's final snapshot alone
+cannot distinguish those cases.
 
 The rejection of a session per directive in
 [ADR 0091](0091-render-directive-turns-in-the-shared-session-view.md) depended on
@@ -93,24 +60,13 @@ or expiry refuses without touching source.
 
 ## Decision history
 
-The previous default restored whole captured files after confirmation, including
-external edits. That behavior remains available only as the explicit force
-choice. The shared transaction and published-head Redo remain independent of
-the default file-change policy.
-
-The initial reversal implementation offered only cancel and force. The notes
-redesign adds staged smerge resolutions so overlapping edits need not force a
-choice between abandoning Rewind and overwriting unrelated work. It reuses the
-prepared-change editor while retaining the all-or-nothing transaction.
-
-Rewind and note revert share the checked per-file reversal, not one reversal
-plan. A single plan for both was considered and rejected: the rest is
-deliberately different policy. Rewind reverses several discarded turns newest
-first with staged merge resolutions and keeps its save/discard/abort prompt for
-modified buffers. Note revert reverses one applied turn's own entries, reads
-unsaved buffer text as the current state, keeps the current file mode and
-refuses every conflict. A common plan would move little code behind policy
-parameters.
+ADR 0072 originally restored whole captured files, including external edits.
+The first revision of this ADR made conflict-checked reversals the default,
+retained force as a separate snapshot restore, and later added a staged smerge
+resolution. The conversation and checkout were still committed together.
+A real local write could still race an external save at rename. The non-writing
+review removes that transaction and both of its fallbacks. Note revert retains
+its independent per-turn policy; this decision does not change it.
 
 Removing directive records also removed the pipeline step that recorded
 untracked effects, because it was gated on a directive. A note turn running
