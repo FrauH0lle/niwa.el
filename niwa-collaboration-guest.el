@@ -150,6 +150,7 @@
 (declare-function niwa-coordination-navigation "niwa-coordination" (workspace))
 (autoload 'niwa-coordination-navigation "niwa-coordination")
 (declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
+(autoload 'niwa-coordination-navigation-kind "niwa-coordination")
 
 ;; `niwa-permission-queue'
 (declare-function niwa-permission-queue-redraw "niwa-permission-queue" (session))
