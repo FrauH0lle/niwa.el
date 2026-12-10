@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-coordination)
+(require 'niwa-session-persistence)
 (require 'niwa-tool-delegate)
 (require 'niwa-launch-policy)
 (require 'niwa-collaboration-lobby)
@@ -134,10 +135,51 @@
                                  (niwa-coordination--live-buffer
                                   (plist-get request :recipient-id)))
              "Leak.")
-            (should (eq 'reported (plist-get (niwa-coordination--get workspace id) :status)))
+            (let ((answer (niwa-coordination--get workspace id)))
+              (should (eq 'undeliverable (plist-get answer :status)))
+              (should (eq 'revoked (plist-get answer :report-destination))))
             (should-not (niwa-agent-control-context-mailbox
                          (buffer-local-value 'niwa--session stranger))))
         (delete-directory other-root t)))))
+
+(defun niwa-coordination-test--report-destination (failure expected)
+  "Check that destination FAILURE produces the EXPECTED report state."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (directory (niwa-session-save-path session))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (resume (symbol-function 'niwa-session-persistence-resume-id))
+           (report "The exact report body."))
+      (let (kill-buffer-query-functions) (kill-buffer chat))
+      (when (eq failure 'gone) (delete-directory directory t))
+      (cl-letf (((symbol-function 'niwa-session-persistence-resume-id)
+                 (if (eq failure 'inaccessible)
+                     (lambda (&rest _) (signal 'file-error '("Storage is offline")))
+                   resume)))
+        (let ((answer (niwa-coordination-report (buffer-local-value 'niwa--session task)
+                                                report)))
+          (should (eq expected (plist-get answer :status)))
+          (should (eq failure (plist-get answer :report-destination)))
+          (should (equal (symbol-name failure)
+                         (plist-get (niwa-tool-delegate--request-json answer)
+                                    :report_destination)))
+          (should (equal report (plist-get answer :report)))))
+      (when (eq failure 'inaccessible)
+        (niwa-coordination-chat workspace)
+        (niwa-test--await 5 "Saved report was not delivered on resume"
+          (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+        (should-not (plist-get (niwa-coordination--get workspace id) :report-destination))))))
+
+(niwa-deftest niwa-coordination-report/distinguishes-destination-failures ()
+  ,test
+  (test)
+  :doc "a confirmed deletion is terminal, but the report body is kept"
+  (niwa-coordination-test--report-destination 'gone 'undeliverable)
+  :doc "unavailable storage is retryable, and its report is later delivered"
+  (niwa-coordination-test--report-destination 'inaccessible 'reported))
 
 (niwa-deftest niwa-coordination-replay/never-repeats-a-read-report ()
   (niwa-coordination-test--with-workspace
@@ -707,6 +749,65 @@
       (with-current-buffer chat (niwa-cmd--clear nil))
       (should-not (niwa-coordination-outstanding-requests
                    workspace (niwa-session-session-id session))))))
+
+(defun niwa-coordination-test--unreachable-task-store (missing)
+  "Keep a task when its sessions store is MISSING or its ancestor denies access."
+  (niwa-coordination-test--with-workspace
+    (let* ((niwa-sessions-directory "artifacts/sessions/")
+           (chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (store (directory-file-name (niwa-session-artifacts-sessions-dir workspace)))
+           (offline (concat store ".offline"))
+           (parent (file-name-directory store))
+           (mode (file-modes parent)))
+      (niwa-test--await 5 "Assignment was not consumed" (= 1 (length payloads)))
+      (cl-letf (((symbol-function 'niwa-coordination-abort-task) #'ignore)
+                ((symbol-function 'niwa-coordination-finish-task) #'ignore))
+        (let (kill-buffer-query-functions) (kill-buffer task)))
+      (should (file-directory-p (file-name-concat store (plist-get request :recipient-id))))
+      (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+      (unwind-protect
+          (progn
+            (if missing (rename-file store offline)
+              (set-file-modes parent 0)
+              (when (file-accessible-directory-p parent) (ert-skip "Can bypass file modes")))
+            (niwa-coordination-replay session)
+            (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+            (should (niwa-coordination-clear-blocker session)))
+        (if missing (rename-file offline store) (set-file-modes parent mode))))))
+
+(niwa-deftest niwa-coordination-report/unreachable-store-is-not-a-lost-task ()
+  ,test
+  (test)
+  :doc "sessions directory moved"
+  (niwa-coordination-test--unreachable-task-store t)
+  :doc "access denied on an ancestor of sessions"
+  (niwa-coordination-test--unreachable-task-store nil))
+
+(niwa-deftest niwa-coordination-report/unreadable-store-pins-requester ()
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate session "Test this revision."))
+           (id (plist-get request :id))
+           (path (niwa-session-save-path session))
+           (directory (file-name-directory (niwa-coordination--file workspace)))
+           (mode (file-modes directory))
+           (niwa-session-max-age-days 0)
+           (niwa-session-keep-recent-count 0))
+      (niwa-test--await 5 "Assignment was not consumed" (= 1 (length payloads)))
+      (let (kill-buffer-query-functions) (kill-buffer chat))
+      (unwind-protect
+          (progn
+            (set-file-modes directory 0)
+            (when (file-accessible-directory-p directory) (ert-skip "Can bypass file modes"))
+            (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
+            (should (file-directory-p path)))
+        (set-file-modes directory mode))
+      (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))))))
 
 (niwa-deftest niwa-coordination-report/expiry-settles-reclaimed-helper ()
   (niwa-coordination-test--with-workspace

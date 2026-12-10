@@ -35,11 +35,13 @@
 
 (defun niwa-tool-delegate--request-json (request)
   "Return REQUEST's model-facing route and status."
-  (list :request_id (plist-get request :id)
-        :task_session (plist-get request :recipient-id)
-        :requester_session (plist-get request :requester-id)
-        :status (symbol-name (plist-get request :status))
-        :provider (plist-get (plist-get request :launch) :provider)))
+  (append (list :request_id (plist-get request :id)
+                :task_session (plist-get request :recipient-id)
+                :requester_session (plist-get request :requester-id)
+                :status (symbol-name (plist-get request :status))
+                :provider (plist-get (plist-get request :launch) :provider))
+          (when-let* ((destination (plist-get request :report-destination)))
+            (list :report_destination (symbol-name destination)))))
 
 (defun niwa-tool-delegate--handle (callback args)
   "Start, report or list delegated requests as ARGS ask; answer CALLBACK."
