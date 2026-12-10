@@ -9,6 +9,8 @@
 
 (require 'cl-lib)
 (require 'niwa-engine)
+(require 'niwa-session-checkpoint)
+(require 'niwa-transcript-audit)
 (require 'niwa-utilities)
 
 (eval-when-compile
@@ -20,6 +22,10 @@
 (declare-function backtrace-to-string "backtrace" (&optional frames))
 (autoload 'backtrace-get-frames "backtrace")
 (autoload 'backtrace-to-string "backtrace")
+
+;; `niwa-coordination'
+(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session))
+(autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-active-turn-p "niwa-agent-control" (session))
@@ -851,6 +857,27 @@ TARGET identifies the retained segment and turn."
       (when (file-directory-p plans)
         (delete-directory plans t)))))
 
+(defun niwa-session-rewind--retained-mail-receipts (session directory buffer)
+  "Read SESSION's coordination receipts from DIRECTORY and BUFFER.
+BUFFER contains the already trimmed last segment of the retained history."
+  (let ((last (buffer-local-value 'buffer-file-name buffer)) ids)
+    (cl-labels ((collect-ids ()
+                  (dolist (span (niwa-transcript-audit-buffer-spans 'mailbox-receipt))
+                    (let ((id (plist-get (plist-get span :record) :id)))
+                      (when (and (stringp id)
+                                 (or (string-prefix-p "request:" id) (string-prefix-p "report:" id)))
+                        (cl-pushnew id ids :test #'equal))))))
+      (dolist (path (directory-files directory t "\\`segment-[0-9]+\\.chat\\.org\\'"))
+        (unless (equal path last)
+          (with-temp-buffer
+            (insert-file-contents path)
+            (delay-mode-hooks (org-mode))
+            (niwa-transcript-restore-properties)
+            (collect-ids))))
+      (with-current-buffer buffer (collect-ids)))
+    (when ids
+      (cl-set-difference ids (niwa-coordination-acknowledged-mail-ids session) :test #'equal))))
+
 (defun niwa-session-rewind--stage-rewind
     (session candidate target staging-path staging-buffer publication)
   "Stage CANDIDATE and TARGET from SESSION under STAGING-PATH.
@@ -886,7 +913,9 @@ publication control directories are never copied."
    candidate target staging-path)
   (niwa-session-codec-write
    (niwa-session-artifacts-sidecar-path staging-path)
-   (niwa-session-artifacts--live-sidecar candidate staging-buffer))
+   (niwa-session-checkpoint-add-receipts
+    candidate (niwa-session-artifacts--live-sidecar candidate staging-buffer)
+    (niwa-session-rewind--retained-mail-receipts session staging-path staging-buffer)))
   (let ((decoded
          (niwa-session-codec-deserialize
           (niwa-session-codec-read
@@ -925,8 +954,8 @@ replacing SESSION's live lease runtime."
          :path (niwa-session-artifacts-sidecar-path save-path)
          :content
          (niwa-session-artifacts-printed-value
-          (niwa-session-artifacts--live-sidecar
-           (or state session) buffer))
+          (niwa-session-checkpoint-add-receipts
+           (or state session) (niwa-session-artifacts--live-sidecar (or state session) buffer)))
          :commit-marker t
          :replace t))))))
 

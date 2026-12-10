@@ -28,6 +28,10 @@
 (defvar gptel--markdown-block-map)
 (defvar gptel-system-prompt)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session))
+(autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
+
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-fenced-p
                   "niwa-agent-conversation" (invocation))
@@ -2870,14 +2874,16 @@ nil if SESSION is not yet materialized."
        (lambda ()
          (niwa-session-artifacts--rotate-segment
           session buffer summary :tail-text tail-text :pending-text pending-text
-          :archive-text archive-text :truncated-tail-p truncated-tail-p))))))
+          :archive-text archive-text :truncated-tail-p truncated-tail-p
+          :acknowledged (and (niwa-session-checkpoint-coordination-mail-p session)
+                             (niwa-coordination-acknowledged-mail-ids session))))))))
 
 (cl-defun niwa-session-artifacts--rotate-segment
     (session buffer summary &key tail-text pending-text archive-text
-             truncated-tail-p)
+             truncated-tail-p acknowledged)
   "Perform SESSION's guarded segment rotation in BUFFER using SUMMARY.
 TAIL-TEXT, PENDING-TEXT, ARCHIVE-TEXT and TRUNCATED-TAIL-P describe the
-successor segment."
+successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
   (when (niwa-session-save-path session)
     (with-current-buffer buffer
       ;; 1. Save the current segment before replacing the buffer body.
@@ -2919,7 +2925,7 @@ successor segment."
                   (let ((inhibit-read-only t))
                     (niwa-session-artifacts--delete-trailing-text
                      pending-text)))
-                (setq checkpoint (niwa-session-checkpoint-capture session "/root")
+                (setq checkpoint (niwa-session-checkpoint-capture session "/root" nil acknowledged)
                       old-freeze-tick (buffer-chars-modified-tick))
                 (setq old-publish-text
                       (niwa-session-artifacts-finalized-segment-text

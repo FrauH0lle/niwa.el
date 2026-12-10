@@ -25,13 +25,16 @@
     :untracked-effects :chapters :first-user-message :latest-user-message)
   "Root fields that advance only with a matching transcript commit.")
 
+(defconst niwa-session-checkpoint-receipt-limit 64
+  "Maximum coordination receipts in a committed session sidecar.")
+
 (cl-defstruct (niwa-session-checkpoint--state
                (:constructor niwa-session-checkpoint--state-create))
-  epoch root consumed retired-mail receipts)
+  epoch root consumed retired-mail receipts receipt-limit-warned)
 
 (cl-defstruct (niwa-session-checkpoint--candidate
                (:constructor niwa-session-checkpoint--candidate-create))
-  epoch conversation consumed-ids root)
+  epoch conversation consumed-ids root acknowledged)
 
 (defun niwa-session-checkpoint--copy (value)
   "Copy checkpoint data VALUE, including mutable strings and vectors."
@@ -156,6 +159,26 @@ owner state is created or changed."
   (when-let* ((state (niwa-session-checkpoint-state session)))
     (and (member id (niwa-session-checkpoint--state-receipts state)) t)))
 
+(defun niwa-session-checkpoint-coordination-mail-p (session)
+  "Return non-nil if SESSION has committed receipts or pending coordination mail."
+  (when-let* ((state (niwa-session-checkpoint-state session)))
+    (or (niwa-session-checkpoint--state-receipts state)
+        (cl-find-if (lambda (record) (memq (plist-get record :type) '(REQUEST REPORT)))
+                    (assoc-default "/root" (niwa-session-checkpoint--state-consumed state))))))
+
+(defun niwa-session-checkpoint-add-receipts (session sidecar &optional receipts)
+  "Return SIDECAR with SESSION's recorded RECEIPTS or its current durable set."
+  (let* ((state (niwa-session-checkpoint--state session))
+         (ids (or receipts (niwa-session-checkpoint--state-receipts state))))
+    (when (> (length ids) niwa-session-checkpoint-receipt-limit)
+      (unless (niwa-session-checkpoint--state-receipt-limit-warned state)
+        (setf (niwa-session-checkpoint--state-receipt-limit-warned state) t)
+        (message "Niwa: coordination receipt limit reached; unresolved mail evidence kept"))
+      (user-error "Coordination receipt limit reached; reconcile outstanding requests and compact"))
+    (if ids (plist-put sidecar :coordination-receipts (niwa-session-checkpoint--copy ids))
+      (cl-remf sidecar :coordination-receipts)
+      sidecar)))
+
 (defun niwa-session-checkpoint--receipts-after (state candidate)
   "Return STATE's receipts including root coordination mail retired by CANDIDATE."
   (let ((receipts (niwa-session-checkpoint--state-receipts state)))
@@ -165,21 +188,26 @@ owner state is created or changed."
           (when (and (memq (plist-get record :type) '(REQUEST REPORT))
                      (member (plist-get record :id) ids))
             (cl-pushnew (plist-get record :id) receipts :test #'equal)))))
-    receipts))
+    (if (and candidate (niwa-session-checkpoint--candidate-acknowledged candidate))
+        (cl-set-difference receipts (niwa-session-checkpoint--candidate-acknowledged candidate)
+                           :test #'equal)
+      receipts)))
 
 (defun niwa-session-checkpoint-capture
-    (session conversation &optional root-projection)
+    (session conversation &optional root-projection acknowledged)
   "Freeze SESSION's pending identities for CONVERSATION.
 ROOT-PROJECTION, when supplied, is a raw sidecar whose root fields
 describe the frozen root transcript.  Otherwise attach them later using
 `niwa-session-checkpoint-with-root'.  Capture neither commits state nor
-retires records.  Store the opaque result on the final artifact's `:checkpoint'."
+retires records.  ACKNOWLEDGED lists IDs no longer needed for coordination
+replay.  Store the opaque result on the final artifact's `:checkpoint'."
   (niwa-session-checkpoint--conversation conversation)
   (let* ((state (niwa-session-checkpoint--state session))
          (candidate
           (niwa-session-checkpoint--candidate-create
            :epoch (niwa-session-checkpoint--state-epoch state)
            :conversation (copy-sequence conversation)
+           :acknowledged (niwa-session-checkpoint--copy acknowledged)
            :consumed-ids
            (niwa-session-checkpoint--copy
             (niwa-session-checkpoint--ids
@@ -253,7 +281,7 @@ neither input nor owner state changes."
                 live (alist-get path consumed nil nil #'equal)
                 (append
                  (and (equal path conversation) excluded)
-                 (and (equal path "/root") receipts)
+                 (and (equal path "/root") (niwa-session-checkpoint--state-receipts state))
                  (alist-get path
                             (niwa-session-checkpoint--state-retired-mail state)
                             nil nil #'equal)))
@@ -271,10 +299,9 @@ neither input nor owner state changes."
                                (mailbox (plist-get record :path)
                                         (plist-get record :mailbox)))))
                 (plist-get sidecar :agent-registry)))))
-      (if receipts
-          (setq result (plist-put result :coordination-receipts
-                                  (niwa-session-checkpoint--copy receipts)))
-        (cl-remf result :coordination-receipts))
+      (cl-remf result :coordination-receipts)
+      (when receipts
+        (setq result (niwa-session-checkpoint-add-receipts session result receipts)))
       result)))
 
 (defun niwa-session-checkpoint-install (session candidate)
@@ -306,6 +333,7 @@ installation, or nil for a candidate invalidated by restore or adoption."
                    (append
                     (niwa-session-checkpoint--copy
                      (niwa-session-checkpoint--candidate-consumed-ids candidate))
+                    (niwa-session-checkpoint--candidate-acknowledged candidate)
                     (alist-get conversation retired nil nil #'equal)))
                   (niwa-session-checkpoint--state-retired-mail state) retired)))
         (setf (alist-get conversation consumed nil nil #'equal)

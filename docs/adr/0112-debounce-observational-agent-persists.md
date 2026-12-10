@@ -119,6 +119,12 @@ retaining session-lifetime identity history for ordinary mail. For root
 coordination `REQUEST` and `REPORT` mail, the same checkpoint that retires the
 record persists its ID in the sidecar: an interrupted sender can retry after
 rotation or reopen, long after temporary publication proofs have been released.
+Compaction prunes receipts with positive acknowledgement from settled
+coordination records. Rewind derives its receipts from trusted audit spans in
+the retained prefix, including archived segments, then prunes acknowledged IDs.
+The sidecar holds at most 64 such receipts. Exceeding that limit refuses the
+checkpoint, leaving its pending consumption in the ledger rather than forgetting
+an unresolved identity; a session warns once when it first crosses the limit.
 Restore and intentional replacement seed a new owner epoch; stale candidates
 cannot install into it.
 

@@ -3324,6 +3324,15 @@ Deletion checks the publication named by the lease it acquired, not an earlier
 catalog scan. A committed report may therefore live only in its recipient's
 mailbox until the recipient reads it.
 
+A checkpoint that records consumption of a coordination request or report keeps
+its receipt across rotation and reopen, so replay can finish an interrupted
+delivery without showing the same mail twice. Compaction drops receipts whose
+delivery is acknowledged and whose request has settled. Rewind keeps only the
+receipts in the retained transcript that can still prevent a replay. At 64
+unresolved receipts, Niwa warns once if another receipt would exceed the limit.
+That checkpoint does not commit; pending consumption remains in the ledger
+until coordination can reconcile enough receipts for compaction to succeed.
+
 A checkpoint containing all of an
 unsealed predecessor's turns replaces that predecessor's pin only after its
 own pin and ready marker are durable. Compaction success, `/clear`, a quiet

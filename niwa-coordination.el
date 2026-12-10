@@ -216,6 +216,8 @@ KEYS may give permitted `:from' phases, fields to `:drop', or a failed
          r
        (let ((r (copy-sequence r)))
          (dolist (key (plist-get keys :drop)) (cl-remf r key))
+         (when (eq status 'awaiting)
+           (setq r (plist-put r :assignment-acknowledged t)))
          (if-let* ((destination (plist-get keys :destination)))
              (setq r (plist-put r :report-destination destination))
            (cl-remf r :report-destination))
@@ -837,6 +839,24 @@ An unread assignment has not started; an already saved report still delivers."
           (memq (plist-get request :status)
                 '(launching awaiting reported delivering unknown))))
    (niwa-coordination-requests workspace)))
+
+(defun niwa-coordination-acknowledged-mail-ids (session)
+  "Return SESSION's settled mail IDs proven by the workspace request store."
+  (when-let* ((workspace (niwa-session-workspace session))
+              (sid (niwa-session-session-id session)))
+    (cl-loop for request in (ignore-errors (niwa-coordination-requests workspace))
+             for id = (plist-get request :id)
+             for status = (plist-get request :status)
+             unless (member id niwa-coordination--sending)
+             append (delq nil
+                          (list (and (eq status 'delivered)
+                                     (equal sid (plist-get request :requester-id))
+                                     (concat "report:" id))
+                                (and (memq status '(delivered undeliverable lost aborted failed))
+                                     (or (memq status '(delivered undeliverable))
+                                         (plist-get request :assignment-acknowledged))
+                                     (equal sid (plist-get request :recipient-id))
+                                     (concat "request:" id)))))))
 
 (defun niwa-coordination-clear-blocker (session)
   "Return why /clear must refuse in SESSION, or nil.
