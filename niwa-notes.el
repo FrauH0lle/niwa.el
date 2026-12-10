@@ -751,6 +751,21 @@ Touch the store once."
               (plist-put stored 'niwa-note-attention-state nil)))))))
   (niwa-instruction-store-touch workspace))
 
+(defun niwa-note-mark-applying (record attempt workspace)
+  "Set RECORD's ATTEMPT on its open notes in WORKSPACE without settling them."
+  (dolist (entry (niwa-notes-open workspace))
+    (let* ((props (plist-get entry :properties))
+           (waiting (plist-get props 'niwa-note-prepared-change))
+           (source (plist-get entry :source)))
+      (when (equal (plist-get record :id) (plist-get waiting :id))
+        (setq waiting (plist-put (copy-sequence waiting) :apply-attempt attempt))
+        (if (overlayp source)
+            (progn
+              (overlay-put source 'niwa-note-prepared-change waiting)
+              (niwa-note-conversation-refresh-hint source))
+          (plist-put (plist-get source :properties) 'niwa-note-prepared-change waiting)))))
+  (niwa-instruction-store-touch workspace))
+
 (defun niwa-note-mark-stale (note)
   "Mark NOTE's prepared change stale and render it."
   (overlay-put note 'niwa-note-attention-state 'stale)

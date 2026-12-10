@@ -76,6 +76,16 @@ rechecks current source before writing. Resource-address patches retain their
 ordinary ApplyPatch behavior; preparation is not a general sandbox for Bash,
 Eval or other tools.
 
+The Note records the selected paths and a digest of their exact before and
+accepted images before writing any file. File writes and the final applied
+history are separate: an interruption can leave some or all files updated
+with the proposal still pending. Reopening reports the observed file states,
+not an inferred history. A new Apply requires explicit confirmation if all
+files match their before images; mixed, accepted, diverged or unverifiable
+states are not replayed. A selected unsaved visiting buffer blocks Apply
+before any writes, rather than silently saving unrelated typing. Detailed
+review can omit a conflicting file without touching it.
+
 A newer proposal replaces the waiting one, while older proposals remain in
 conversation history. Applying records the actual file changes under the
 originating session turn, clears that waiting record and closes the notes in the

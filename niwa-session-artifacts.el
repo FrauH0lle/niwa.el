@@ -1899,6 +1899,9 @@ never enrich it from live fields after an I/O or hook boundary."
         :checkpoint checkpoint
         :commit-marker t)))
 
+(defvar niwa-session-artifacts--retaining-note-files nil
+  "Application files to retain until the Note records their references.")
+
 (defun niwa-session-artifacts--obsolete-snapshot-artifacts (session)
   "Return tombstones for backups absent from SESSION's checkpoint index.
 Older published heads keep their own references to their immutable bytes."
@@ -1910,6 +1913,10 @@ Older published heads keep their own references to their immutable bytes."
         (dolist (key '(:backup-name :pre-backup-name))
           (when-let* ((name (plist-get (cdr entry) key)))
             (puthash (file-name-concat "file-history" name) t retained)))))
+    (dolist (entry (cdr (assq session niwa-session-artifacts--retaining-note-files)))
+      (dolist (key '(:backup-name :pre-backup-name))
+        (when-let* ((name (plist-get (cdr entry) key)))
+          (puthash (file-name-concat "file-history" name) t retained))))
     (let ((applied (niwa-instruction-store-applied-backups session)))
       (unless (eq applied t)
         (dolist (name applied)
@@ -2376,7 +2383,7 @@ Resolve only the committed immutable publication."
       (niwa--write-file-atomically dest content 'no-conversion #o600))))
 
 (defun niwa-session-artifacts--file-history-maybe-snapshot
-    (session path pre-content &optional checkpoint)
+    (session path pre-content &optional checkpoint accepted)
   "Return SESSION's pre-turn checkpoint entry for changed PATH.
 
 PATH is an absolute filesystem path that was touched by the just-completed
@@ -2386,8 +2393,9 @@ or nil if it did not exist.
 Returns nil when PATH did not change.  PRE-CONTENT is a string, nil for a
 previously absent path, or `(:gap REASON)' when pre-turn capture failed.
 CHECKPOINT is this turn's previous capture for PATH.  Reuse its version and
-timestamp: another save updates this checkpoint, not the file's turn history."
-  (let* ((current-exists (file-exists-p path))
+timestamp: another save updates this checkpoint, not the file's turn history.
+ACCEPTED, when supplied, is a completed transaction's exact after snapshot."
+  (let* ((current-exists (if accepted (plist-get accepted :exists) (file-exists-p path)))
          (version (or (plist-get checkpoint :version)
                       (1+ (niwa-session-artifacts--file-history-latest-version session path))))
          (base (list :version version
@@ -2408,13 +2416,14 @@ timestamp: another save updates this checkpoint, not the file's turn history."
       (funcall gap
                (format "pre-turn content exceeds %d bytes"
                        niwa-file-history-max-snapshot-bytes)))
-     ((and current-exists (not (file-regular-p path)))
+     ((and (not accepted) current-exists (not (file-regular-p path)))
       (funcall gap "post-turn path is not a regular file"))
      (t
       (condition-case err
           (let ((current-content
                  (and current-exists
-                      (niwa-session-artifacts-read-file-raw path))))
+                         (if accepted (plist-get accepted :bytes)
+                           (niwa-session-artifacts-read-file-raw path)))))
             (unless (if current-exists
                         (and (stringp pre-content)
                              (string-equal pre-content current-content))
@@ -2440,7 +2449,7 @@ timestamp: another save updates this checkpoint, not the file's turn history."
         (error (funcall gap (error-message-string err))))))))
 
 (defun niwa-session-artifacts-snapshot-modified
-    (session turn-n pre-snapshots &optional untracked)
+    (session turn-n pre-snapshots &optional untracked accepted)
   "Snapshot files modified during TURN-N for SESSION.
 
 PRE-SNAPSHOTS is a hash-table mapping absolute path to the file's content
@@ -2448,6 +2457,7 @@ at turn start (nil for paths that did not yet exist).  Typically the
 `file-snapshots' slot of the just-completed request.
 UNTRACKED is the request's alist of tool effects outside those snapshots;
 when non-nil it is recorded under TURN-N for Rewind's coverage report.
+ACCEPTED is an alist of paths and exact after snapshots from a completed Apply.
 
 For each changed path, persist its pre- and post-turn content or absence
 under TURN-N.  Known capture failures remain explicit gap entries.  TURN-N
@@ -2463,7 +2473,8 @@ names written."
       (maphash
        (lambda (path pre-content)
          (when-let* ((entry (niwa-session-artifacts--file-history-maybe-snapshot
-                            session path pre-content (cdr (assoc path previous)))))
+                            session path pre-content (cdr (assoc path previous))
+                            (cdr (assoc path accepted)))))
            (push entry entries)
            (when-let* ((name (plist-get (cdr entry) :backup-name)))
              (push name written))
@@ -2484,13 +2495,15 @@ names written."
       (sort written #'string<))))
 
 (cl-defun niwa-session-artifacts-record-applied
-    (session turn changes &key application-backups then)
+    (session turn changes &key application-backups then accepted)
   "Record the applied prepared CHANGES under SESSION's TURN, then save.
 Each change is a plist with :path, :before and optionally :history-before, as
 `niwa-change-commit' takes.  The source is already written.  TURN's
 previous capture supplies each path's turn pre-content: an existing gap is
 kept, later edits give an `edited after turn N' gap, and a path never captured
 uses the change's before bytes.  Entries for untouched paths stay.
+ACCEPTED records the transaction's exact after snapshots instead of rereading
+the checkout, where the user could have saved again after Apply.
 
 With APPLICATION-BACKUPS also write backups of the change's own before bytes
 and pass their entries (without :version and :backup-time) to THEN.  THEN is
@@ -2517,14 +2530,15 @@ leaves THEN uncalled and the session unsaved; the source stays changed."
     (let ((niwa-session-artifacts--collecting-critical-artifacts-p
            (niwa-session-codec-portable-authority-p session))
           (niwa-session-artifacts--critical-artifacts nil))
-      (niwa-session-artifacts-snapshot-modified session turn pre)
+      (niwa-session-artifacts-snapshot-modified session turn pre nil accepted)
       (when application-backups
         (dolist (change changes)
           (when-let* ((entry (niwa-session-artifacts--file-history-maybe-snapshot
                               session (plist-get change :path)
                               (plist-get (or (plist-get change :history-before)
                                              (plist-get change :before))
-                                         :bytes))))
+                                         :bytes)
+                              nil (cdr (assoc (plist-get change :path) accepted)))))
             (cl-remf (cdr entry) :version)
             (cl-remf (cdr entry) :backup-time)
             (push entry files))))
@@ -2547,7 +2561,9 @@ leaves THEN uncalled and the session unsaved; the source stays changed."
                                         niwa--current-request)))
                  pre))
       ;; The live turn would otherwise re-snapshot over the merged cell.
-      (let ((niwa--current-request nil))
+      (let ((niwa--current-request nil)
+            (niwa-session-artifacts--retaining-note-files
+             (cons (cons session files) niwa-session-artifacts--retaining-note-files)))
         (niwa-session-artifacts-save session (current-buffer) nil t)))))
 
 ;;

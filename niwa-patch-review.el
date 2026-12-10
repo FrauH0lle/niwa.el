@@ -1365,7 +1365,7 @@ refuses it later, leaves the review open with the conflict shown."
                              :body-kind "text"))
               (niwa-patch-review--render proposal)
               (niwa--prompt-announce overlay)
-              (when changes
+              (when (and changes (not (plist-get proposal :commit)))
                 (niwa-patch-review--remind-of-revisions proposal))
               (if changes
                   (funcall (or (plist-get proposal :commit) #'niwa-tool-patch-apply)

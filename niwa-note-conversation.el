@@ -25,6 +25,7 @@
 
 ;; `niwa-note-change'
 (declare-function niwa-note-change--note "niwa-note-change" (&optional note))
+(autoload 'niwa-note-change-recovery "niwa-note-change")
 (autoload 'niwa-note-apply-change "niwa-note-change" nil t)
 (autoload 'niwa-note-revert-change "niwa-note-change" nil t)
 (autoload 'niwa-note-merge-change "niwa-note-merge" nil t)
@@ -144,8 +145,9 @@ Without NOTE, restore this session's hint during note conversation setup."
                           (plist-get properties 'niwa-note-prepared-change))))
                  (niwa-notes-open (niwa-session-workspace session)))))
              (hint (propertize
-                    (if waiting "C-c C-z close · C-c C-a apply · C-c C-g merge"
-                      "C-c C-z close") 'face 'niwa-view-dim)))
+                    (cond ((plist-get waiting :apply-attempt) "C-c C-z close · C-c C-a inspect Apply")
+                          (waiting "C-c C-z close · C-c C-a apply · C-c C-g merge")
+                          (t "C-c C-z close")) 'face 'niwa-view-dim)))
         (with-current-buffer view
           (unless (equal hint niwa-view--input-hint)
             (setq-local niwa-view--input-hint hint)
@@ -383,7 +385,13 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
              (if (overlay-buffer note) note
                (niwa-note-resolve (overlay-get note 'niwa-uuid) workspace))
              view t)
-            (with-current-buffer view (goto-char (point-max))))
+            (with-current-buffer view (goto-char (point-max)))
+            (when-let* ((record (overlay-get note 'niwa-note-prepared-change))
+                        ((and (stringp (plist-get record :id))
+                              (equal id (plist-get record :session-id))
+                              (niwa-session-save-path session)))
+                        (recovery (niwa-note-change-recovery session record)))
+              (message "%s" (cdr recovery))))
           view)))))
 
 ;;;###autoload

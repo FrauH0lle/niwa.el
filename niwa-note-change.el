@@ -12,6 +12,7 @@
 (require 'niwa-change)
 (require 'niwa-notes)
 (require 'niwa-persistence)
+(require 'niwa-reminders)
 (require 'niwa-tool-patch)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-transfer)
@@ -22,6 +23,9 @@
 
 ;; `niwa-session-rewind'
 (autoload 'niwa-session-artifacts-read-backup "niwa-session-artifacts")
+
+(defvar niwa-note-change--applying nil
+  "Proposal IDs actively applying in this Emacs.")
 
 (defun niwa-note-change-record (proposal changes data-buffer)
   "Capture prepared PROPOSAL and CHANGES owned by DATA-BUFFER's current turn."
@@ -182,63 +186,72 @@ Return an ordinary tool result immediately; no tool callback is retained."
                             buffer-file-coding-system))))))
     snapshot))
 
-(defun niwa-note-change--plan (note &optional selected)
+(defun niwa-note-change--saved (path)
+  "Refuse to replace or save a dirty buffer visiting PATH."
+  (when-let* ((buffer (niwa-change--visiting-buffer path))
+              ((buffer-modified-p buffer)))
+    (user-error "Unsaved buffer for %s; save it yourself or omit it in review" path)))
+
+(defun niwa-note-change--image (change before)
+  "Return the exact file snapshot CHANGE would write over BEFORE."
+  (let ((write (eq (plist-get change :action) 'write)))
+    (list :path (plist-get change :path) :exists write
+          :bytes (when write (or (plist-get change :bytes)
+                                 (encode-coding-string (plist-get change :content) 'utf-8-unix)))
+          :mode (when write (or (plist-get change :mode) (plist-get before :mode)
+                               (default-file-modes))))))
+
+(defun niwa-note-change--plan (note &optional selected review-snapshots)
   "Prepare NOTE's waiting changes against current source, without writes.
-When SELECTED is non-nil, prepare only those reviewed changes."
+In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
   (let ((record (niwa-note-change--record note))
         changes conflicts)
-    (when (or (eq 'stale (niwa-notes-attention-state note))
-              (cl-some
-               (lambda (entry)
-                 (let ((props (plist-get entry :properties)))
-                   (and (equal (plist-get record :id)
-                               (plist-get (plist-get props 'niwa-note-prepared-change) :id))
-                        (eq 'stale (plist-get props 'niwa-note-attention-state)))))
-               (niwa-notes-open
-                (niwa--instruction-buffer-workspace (overlay-buffer note)))))
+    (when (and (not review-snapshots)
+               (or (eq 'stale (niwa-notes-attention-state note))
+                   (cl-some
+                    (lambda (entry)
+                      (let ((props (plist-get entry :properties)))
+                        (and (equal (plist-get record :id)
+                                    (plist-get (plist-get props 'niwa-note-prepared-change) :id))
+                             (eq 'stale (plist-get props 'niwa-note-attention-state)))))
+                    (niwa-notes-open
+                     (niwa--instruction-buffer-workspace (overlay-buffer note))))))
       (user-error "Change stale; ask in the conversation or merge"))
-    (dolist (before (plist-get record :before))
-      (let* ((path (plist-get before :path))
-             (extents (cl-remove-if-not
-                       (lambda (extent) (equal path (plist-get extent :path)))
-                       (plist-get record :note-extents))))
-        (when extents
-          (let ((current (niwa-note-change--source-snapshot
-                          (niwa-change-snapshot path))))
-            (cond
-             ((not (eq (plist-get before :exists) (plist-get current :exists)))
-              (push (list :path path :start-line 1 :end-line 1) conflicts))
-             (t
-              (dolist (mapped (niwa-change-map-extents
-                               (or (plist-get before :bytes) "") (or (plist-get current :bytes) "")
-                               (mapcar (lambda (extent)
-                                         (cons (plist-get extent :start-line)
-                                               (plist-get extent :end-line))) extents)))
-                (dolist (run (plist-get mapped :touched))
-                  (cl-pushnew (list :path path :start-line (1+ (car run))
-                                    :end-line (max (1+ (car run)) (cdr run))) conflicts :test #'equal)))))))))
     (dolist (change (or selected (plist-get record :changes)))
       (let* ((path (plist-get change :path))
              (before (cl-find path (plist-get record :before)
-                              :key (lambda (snapshot) (plist-get snapshot :path)) :test #'equal))
-             (after (list :path path :exists (eq (plist-get change :action) 'write)
-                          :bytes (when (eq (plist-get change :action) 'write)
-                                   (or (plist-get change :bytes)
-                                       (encode-coding-string (plist-get change :content) 'utf-8-unix)))
-                          :mode (when (eq (plist-get change :action) 'write)
-                                  (or (plist-get change :mode) (plist-get before :mode)
-                                      (default-file-modes)))))
+                              :key (lambda (item) (plist-get item :path)) :test #'equal))
              (disk (niwa-change-snapshot path))
-             (current (niwa-note-change--source-snapshot disk))
-             (prepared (niwa-change-prepare before after current)))
+             (extents (cl-remove-if-not
+                       (lambda (extent) (equal path (plist-get extent :path)))
+                       (plist-get record :note-extents)))
+             (after (niwa-note-change--image change before))
+             (prepared (niwa-change-prepare before after disk)))
+        (niwa-note-change--saved path)
+        (when (and review-snapshots
+                   (not (niwa-change-same-p disk (cdr (assoc path review-snapshots)))))
+          (user-error "Source changed during review: %s; reopen the review" path))
+        (when extents
+          (cond
+           ((not (eq (plist-get before :exists) (plist-get disk :exists)))
+            (push (list :path path :start-line 1 :end-line 1) conflicts))
+           (t
+            (dolist (mapped (niwa-change-map-extents
+                             (or (plist-get before :bytes) "") (or (plist-get disk :bytes) "")
+                             (mapcar (lambda (extent)
+                                       (cons (plist-get extent :start-line)
+                                             (plist-get extent :end-line))) extents)))
+              (dolist (run (plist-get mapped :touched))
+                (cl-pushnew (list :path path :start-line (1+ (car run))
+                                  :end-line (max (1+ (car run)) (cdr run))) conflicts :test #'equal))))))
         (setq conflicts (append conflicts (plist-get prepared :conflicts)))
         (unless (plist-get prepared :conflicts)
           (let* ((result (plist-get prepared :after))
                  (buffer (find-buffer-visiting path))
                  (coding (if buffer (buffer-local-value 'buffer-file-coding-system buffer)
-                           (if (plist-get current :exists)
-                               (cdr (niwa-change-text current)) 'utf-8-unix))))
-            (push (list :path path :before disk :history-before current
+                           (if (plist-get disk :exists)
+                               (cdr (niwa-change-text disk)) 'utf-8-unix))))
+            (push (list :path path :before disk
                         :action (if (plist-get result :exists) 'write 'delete)
                         :bytes (plist-get result :bytes)
                         :content (and (plist-get result :exists)
@@ -253,27 +266,144 @@ When SELECTED is non-nil, prepare only those reviewed changes."
                                        (plist-get conflict :end-line))) conflicts ", ")))
     (nreverse changes)))
 
-(defun niwa-note-change--commit (note record changes)
-  "Commit NOTE's CHANGES and retain their actual pair under RECORD's turn."
+(defun niwa-note-change--data (note record)
+  "Resolve RECORD's preparing session for NOTE."
+  (let ((id (plist-get record :session-id)))
+    (or (niwa-session-control-transfer-root-buffer-for-id id)
+        (niwa-session-persistence-resume-id
+         (niwa--instruction-buffer-workspace (overlay-buffer note)) id)
+        (user-error "Note conversation is unavailable: %s" id))))
+
+(defun niwa-note-change--intent-name (record)
+  "Return the session artifact name for RECORD's Apply intent."
+  (concat "note-apply-" (secure-hash 'sha256 (plist-get record :id)) ".eld"))
+
+(defun niwa-note-change--disk-state (path pair)
+  "Classify PATH against the two published snapshots in PAIR."
+  (condition-case nil
+      (if (and (equal path (plist-get (car pair) :path))
+               (equal path (plist-get (cdr pair) :path)))
+          (let ((current (niwa-change-snapshot path)))
+            (cond ((file-symlink-p path) 'changed)
+                  ;; A failed existence probe alone does not prove a deletion.
+                  ((and (not (plist-get current :exists))
+                        (directory-files (file-name-directory path) nil
+                                         (concat "\\`" (regexp-quote (file-name-nondirectory path)) "\\'") t))
+                   'unknown)
+                  ((niwa-change-same-p current (car pair)) 'before)
+                  ((niwa-change-same-p current (cdr pair)) 'accepted)
+                  (t 'changed)))
+        'unknown)
+    (error 'unknown)))
+
+(defun niwa-note-change-recovery (session record)
+  "Return RECORD's interrupted Apply in SESSION as (ALL-BEFORE . REPORT), or nil."
+  (let* ((attempt (plist-get record :apply-attempt))
+         (logical (niwa-note-change--intent-name record))
+         (present (condition-case nil
+                      (niwa-session-artifacts-artifact-present-p session logical t)
+                    (error 'unknown))))
+    (when (or attempt present)
+      (let* ((paths (or (plist-get attempt :paths)
+                        (mapcar (lambda (change) (plist-get change :path)) (plist-get record :changes))))
+             (pairs
+              (condition-case nil
+                  (when (and attempt (eq present t))
+                    (let ((bytes (niwa-session-artifacts-read-artifact session logical t)))
+                      (when (equal (plist-get attempt :digest) (secure-hash 'sha256 bytes))
+                        (let ((intent (car (read-from-string (decode-coding-string bytes 'utf-8-unix)))))
+                          (when (cl-every (lambda (key) (equal (plist-get intent key) (plist-get record key)))
+                                          '(:id :session-id :turn))
+                            (plist-get intent :pairs))))))
+                (error nil)))
+             (states (mapcar (lambda (path) (cons path (niwa-note-change--disk-state path (pop pairs)))) paths))
+             (all-before (and states (cl-every (lambda (entry) (eq (cdr entry) 'before)) states))))
+        (cons all-before
+              (format "Apply interrupted: %s. %s"
+                      (mapconcat (lambda (entry) (format "%s (%s)" (car entry) (cdr entry))) states ", ")
+                      (if all-before "No selected file differs from its before image"
+                        "Check the files manually; nothing replayed")))))))
+
+(defun niwa-note-change--check-recovery (session record &optional confirm)
+  "Report SESSION's interrupted RECORD, and require CONFIRM for a fresh Apply."
+  (when-let* ((recovery (niwa-note-change-recovery session record)))
+    (unless (car recovery) (user-error "%s" (cdr recovery)))
+    (message "%s" (cdr recovery))
+    (when (and confirm (not (yes-or-no-p "All selected files match their before images.  Apply again? ")))
+      (user-error "Apply cancelled"))))
+
+(defun niwa-note-change--commit (note record plan)
+  "Commit NOTE's changes from PLAN and retain exact pairs under RECORD's turn."
   (let* ((workspace (niwa--instruction-buffer-workspace (overlay-buffer note)))
+         (uuid (overlay-get note 'niwa-uuid))
          (id (plist-get record :session-id))
-         (data (or (niwa-session-control-transfer-root-buffer-for-id id)
-                   (niwa-session-persistence-resume-id workspace id)
-                   (user-error "Note conversation is unavailable: %s" id)))
+         (data (niwa-note-change--data note record))
          (session (buffer-local-value 'niwa--session data))
          (turn (plist-get record :turn))
-         (foreign (not (equal id (overlay-get note 'niwa-note-session-id)))))
-    (niwa-session-artifacts-assert-new-mutation-authority session)
-    (dolist (change changes)
-      (when-let* ((buffer (find-buffer-visiting (plist-get change :path))))
-        (with-current-buffer buffer (undo-boundary))))
-    (niwa-change-commit changes)
-    (dolist (change changes)
-      (when-let* ((buffer (find-buffer-visiting (plist-get change :path))))
-        (with-current-buffer buffer (undo-boundary))))
-    (niwa-session-artifacts-record-applied
-     session turn changes :application-backups foreign
-     :then (lambda (files) (niwa-note-change--finish note record files workspace)))))
+         (proposal-id (plist-get record :id))
+         (logical (niwa-note-change--intent-name record)))
+    (when (member proposal-id niwa-note-change--applying)
+      (user-error "This proposal is already applying"))
+    (let ((niwa-note-change--applying (cons proposal-id niwa-note-change--applying)))
+      (niwa-session-artifacts-assert-new-mutation-authority session)
+      (niwa-instruction-store-observe workspace)
+      (setq note (niwa-note-resolve uuid workspace))
+      (unless (and note (equal proposal-id
+                               (plist-get (niwa-note-change--record note) :id)))
+        (user-error "The waiting change changed; reopen its review"))
+      (niwa-note-change--check-recovery session (niwa-note-change--record note) t)
+      (let* ((changes (funcall plan note))
+             (pairs (mapcar (lambda (change)
+                              (let ((before (plist-get change :before)))
+                                (cons before (niwa-note-change--image change before)))) changes))
+             (offered (plist-get record :changes))
+             (as-proposed (and (= (length pairs) (length offered))
+                               (cl-every (lambda (change)
+                                           (let* ((path (plist-get change :path))
+                                                  (base (cl-find path (plist-get record :before)
+                                                                 :key (lambda (item) (plist-get item :path))
+                                                                 :test #'equal)))
+                                             (cl-find (niwa-note-change--image change base) pairs
+                                                      :key #'cdr :test #'niwa-change-same-p))) offered)))
+             (intent (list :id proposal-id :session-id id :turn turn
+                           :as-proposed as-proposed :offered (length offered) :pairs pairs))
+             (bytes (encode-coding-string (niwa-session-artifacts-printed-value intent) 'utf-8-unix))
+             (attempt (list :digest (secure-hash 'sha256 bytes)
+                            :paths (mapcar (lambda (change) (plist-get change :path)) changes)))
+             files)
+        (dolist (change changes) (niwa-note-change--saved (plist-get change :path)))
+        ;; The application can be interrupted between any two renames.  Publish
+        ;; the exact accepted result before creating the first such window.
+        (niwa-session-artifacts-publish-transcript-state
+         session data (file-name-concat (niwa-session-save-path session) logical)
+         bytes nil 'no-conversion)
+        (niwa-note-mark-applying record attempt workspace)
+        (unless (memq (niwa-instruction-store-sync workspace) '(written unchanged merged))
+          (user-error "Could not commit Note Apply evidence; nothing written"))
+        (niwa-instruction-store-observe workspace)
+        (setq note (niwa-note-resolve uuid workspace))
+        (unless (and note
+                     (let ((waiting (niwa-note-change--record note)))
+                       (and (equal proposal-id (plist-get waiting :id))
+                            (equal attempt (plist-get waiting :apply-attempt)))))
+          (user-error "The waiting change changed during Apply; reopen its review"))
+        (dolist (change changes)
+          (when-let* ((buffer (niwa-change--visiting-buffer (plist-get change :path))))
+            (with-current-buffer buffer (undo-boundary))))
+        (niwa-change-commit changes :keep-links t :before-write #'niwa-note-change--saved)
+        (dolist (change changes)
+          (when-let* ((buffer (niwa-change--visiting-buffer (plist-get change :path))))
+            (with-current-buffer buffer (undo-boundary))))
+        (niwa-session-artifacts-record-applied
+         session turn changes :application-backups (not (equal id (overlay-get note 'niwa-note-session-id)))
+         :accepted (mapcar (lambda (pair) (cons (plist-get (car pair) :path) (cdr pair))) pairs)
+         :then (lambda (applied) (setq files applied)))
+        (niwa-note-change--finish note record files workspace)
+        (let ((summary (format "Note Apply, turn %s: %d of %d files applied (%s). No checkout tests were run."
+                               turn (length pairs) (length offered)
+                               (if as-proposed "as proposed" "differs from proposal"))))
+          (niwa-reminders-queue-turn-event data (cons 'note-apply proposal-id) summary)
+          (message "niwa: %s" summary))))))
 
 (defun niwa-note-change--finish (note record files &optional workspace)
   "Record applied RECORD and FILES, then close its conversation's notes.
@@ -286,12 +416,13 @@ NOTE identifies the applying suggestion; WORKSPACE survives source deletion."
 (defun niwa-note-change--review (note record)
   "Open the existing detailed review for NOTE's waiting RECORD."
   (require 'niwa-patch-review)
-  (let* ((workspace (niwa--instruction-buffer-workspace (overlay-buffer note)))
-         (id (plist-get record :session-id))
-         (data (or (niwa-session-control-transfer-root-buffer-for-id id)
-                   (niwa-session-persistence-resume-id workspace id)
-                   (user-error "Note conversation is unavailable: %s" id)))
-         (proposal (copy-tree (plist-get record :proposal))))
+  (let* ((data (niwa-note-change--data note record))
+         (_ (niwa-note-change--check-recovery (buffer-local-value 'niwa--session data) record))
+         (proposal (copy-tree (plist-get record :proposal)))
+         (review-snapshots
+          (mapcar (lambda (change)
+                    (let ((path (plist-get change :path)))
+                      (cons path (niwa-change-snapshot path)))) (plist-get record :changes))))
     (plist-put proposal :prepared-snapshots (copy-tree (plist-get record :before)))
     (dolist (operation (plist-get proposal :operations))
       (when-let* ((before (cl-find (niwa-tool-patch-physical-path operation)
@@ -302,11 +433,8 @@ NOTE identifies the applying suggestion; WORKSPACE survives source deletion."
                    (decode-coding-string (plist-get before :bytes) 'undecided))))
     (plist-put proposal :commit
                (lambda (_data selected done _failed)
-                 (unless (equal (plist-get record :id)
-                                (plist-get (overlay-get note 'niwa-note-prepared-change) :id))
-                   (user-error "The waiting change changed; reopen its review"))
                  (niwa-note-change--commit
-                  note record (niwa-note-change--plan note selected))
+                  note record (lambda (live) (niwa-note-change--plan live selected review-snapshots)))
                  (funcall done)))
     (niwa-patch-review-start proposal #'ignore data)
     (if (overlay-get note 'niwa-note-session-id)
@@ -326,12 +454,10 @@ Confirming a partial selection drops the rest of this waiting change."
       (niwa-instruction-store-observe workspace)
       (setq note (or (niwa-note-resolve uuid workspace)
                      (user-error "Note no longer available: %s" uuid)))
-      (let ((record (niwa-note-change--record note))
-            (changes (niwa-note-change--plan note)))
+      (let ((record (niwa-note-change--record note)))
         (if review
             (niwa-note-change--review note record)
-          (niwa-note-change--commit note record changes)
-          (message "niwa: change applied; conversation notes closed"))))))
+          (niwa-note-change--commit note record #'niwa-note-change--plan))))))
 
 (defun niwa-note-change--revert-plan (session turn entries)
   "Prepare SESSION's applied TURN ENTRIES for reversal, refusing all conflicts."

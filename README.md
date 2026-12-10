@@ -311,6 +311,14 @@ proposal replaces the waiting one, while earlier proposals remain in the
 conversation. Applying closes every note included in that conversation as done;
 notes excluded because they have their own conversation stay open.
 
+Apply never saves unsaved typing in a selected file. Save that file yourself,
+or leave it out in detailed review. If a selected file changed on disk while
+the review was open, close the review and open it again before confirming.
+If Apply was interrupted, reopen the Note to see which files match their
+before or accepted versions, which changed, and which Niwa cannot verify.
+Niwa does not replay the writes. It offers to try again only if every selected
+file still matches its before version; otherwise inspect the files yourself.
+
 An overlapping source edit makes apply refuse and shows **change stale**.
 Continue in the ordinary composer to request a revised change, or use
 `C-c C-g` to open a separate three-way smerge editor. Resolve there, then use

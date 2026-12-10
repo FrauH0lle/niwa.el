@@ -16,6 +16,7 @@
 (require 'niwa-note-merge)
 (require 'niwa-patch-review)
 (require 'niwa-view)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
 (require 'niwa-session-codec)
 (require 'niwa-session-fork)
@@ -171,6 +172,8 @@
        data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
       (should (eq 'ready (niwa-notes-attention-state note)))
       (should-not (eq 'ready (niwa-notes-attention-state sibling)))
+      (should-error (niwa-note-apply-change note) :type 'user-error)
+      (with-current-buffer source (save-buffer))
       (niwa-note-apply-change note)
       (should (equal "heading\nbefore\nnew\nafter\n" (niwa-test--read-file file)))))
   :doc "a hunk already present in unsaved text notifies only its own batch note"
@@ -322,18 +325,20 @@
       (should (eq 'ready (niwa-notes-attention-state sibling)))
       (should-error (niwa-note-apply-change sibling) :type 'user-error)
       (should (equal "bmy efore\nold\nafter\n" (niwa-test--read-file file)))))
-  :doc "apply preserves unsaved disjoint visiting text in the applied pair"
+  :doc "an unsaved second target prevents every write"
   (niwa-note-change-test--with-note
-    (niwa-note-change-test--propose
-     data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
-    (with-current-buffer source
-      (goto-char (point-max))
-      (insert "unsaved\n")
-      (niwa-note-apply-change note)
-      (should (equal "before\nnew\nafter\nunsaved\n" (buffer-string))))
-    (should (equal "before\nnew\nafter\nunsaved\n" (niwa-test--read-file file)))
-    (niwa-note-revert-change note 0)
-    (should (equal "before\nold\nafter\nunsaved\n" (niwa-test--read-file file))))
+    (let ((two (file-name-concat root "two.txt")))
+      (write-region "two old\n" nil two nil 'silent)
+      (niwa-note-change-test--propose
+       data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** Update File: two.txt\n@@\n-two old\n+two new\n*** End Patch")
+      (with-current-buffer (find-file-noselect two)
+        (goto-char (point-max))
+        (insert "unsaved\n")
+        (should-error (niwa-note-apply-change note) :type 'user-error)
+        (should (buffer-modified-p))
+        (should (equal "two old\nunsaved\n" (buffer-string))))
+      (should (equal "two old\n" (niwa-test--read-file two)))
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))))
   :doc "apply preserves external disk edits and refuses unsaved buffers with outdated disk state"
   (dolist (modified '(nil t))
     (niwa-note-change-test--with-note
@@ -441,7 +446,8 @@
                         (if revert (niwa-note-revert-change note 0)
                           (niwa-note-apply-change note))
                         :type 'user-error)))
-              (should (string-search "coding cannot write" (error-message-string err))))
+              (should (string-search (if revert "coding cannot write" "Unsaved buffer")
+                                     (error-message-string err))))
             (should (equal (concat before "5\u20ac\n") (buffer-string)))
             (should (buffer-modified-p)))
           (should (equal before (niwa-session-artifacts-read-file-raw file))))))))
@@ -535,7 +541,9 @@
      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
     (with-current-buffer source
       (goto-char (overlay-start note))
-      (insert "my "))
+      (insert "my ")
+      (should-error (niwa-note-merge-change note) :type 'user-error)
+      (save-buffer))
     (let ((merge (niwa-note-merge-change note)))
       (with-current-buffer merge
         (should smerge-mode)
@@ -546,7 +554,7 @@
         (goto-char (point-min))
         (search-forward "<<<<<<<")
         (smerge-keep-lower)
-        (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+        (should (equal "before\nmy old\nafter\n" (niwa-test--read-file file)))
         (niwa-note-merge-confirm))
       (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
       (with-current-buffer source
@@ -592,14 +600,15 @@
       (should (equal "before\nnew\nafter\nuser addition\n"
                      (niwa-session-artifacts-read-artifact
                       session (file-name-concat "file-history" (plist-get entry :backup-name)) t)))))
-  :doc "manual merge retains the actual unsaved source and confirmed result in file history"
+  :doc "manual merge retains its saved source and exact confirmed result in file history"
   (niwa-note-change-test--with-note
     (setf (niwa-session-turn-count session) 3)
     (niwa-note-change-test--propose
      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
     (with-current-buffer source
       (goto-char (overlay-start note))
-      (insert "my "))
+      (insert "my ")
+      (save-buffer))
     (with-current-buffer (niwa-note-merge-change note)
       (goto-char (point-min))
       (search-forward "<<<<<<<")
@@ -671,7 +680,8 @@
       (goto-char (overlay-start note))
       (insert "my ")
       (goto-char (point-max))
-      (insert "user addition\n"))
+      (insert "user addition\n")
+      (save-buffer))
     (with-current-buffer (niwa-note-merge-change note)
       (goto-char (point-min))
       (while (search-forward "<<<<<<<" nil t) (smerge-keep-lower))
@@ -744,6 +754,58 @@
         (should (equal (if save "before\nold\nafter\nlater user edit\n" "before\nold\nafter\n")
                        (niwa-test--read-file file)))))))
 
+(niwa-deftest niwa-note-apply-recovery
+  (:quiet t :doc "reopening a pending Apply reports disk state and never replays changed files")
+  ,test
+  (test)
+  (niwa-note-change-test--with-note
+    (let ((two (file-name-concat root "two.txt"))
+          (uuid (overlay-get note 'niwa-uuid)))
+      (write-region "two old\n" nil two nil 'silent)
+      (niwa-note-change-test--propose
+       data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** Update File: two.txt\n@@\n-two old\n+two new\n*** End Patch")
+      ;; Leave the published intent and actual writes, without settling history.
+      (cl-letf (((symbol-function 'niwa-session-artifacts-record-applied)
+                 (lambda (&rest _) (throw 'pause :files-written))))
+        (should (eq :files-written (catch 'pause (niwa-note-apply-change note)))))
+      (niwa--clear-instruction-state workspace)
+      (niwa-instruction-store-observe workspace)
+      (setq note (niwa-note-resolve uuid workspace))
+      (let ((record (overlay-get note 'niwa-note-prepared-change)))
+        (should (plist-get record :apply-attempt))
+        (dolist (state '(accepted before changed))
+          (unless (eq state 'accepted)
+            (write-region (if (eq state 'before) "two old\n" "my edit\n") nil two nil 'silent))
+          (let ((report (cdr (niwa-note-change-recovery session record)))
+                (saved (niwa-test--read-file two)))
+            (should (string-search (format "%s (accepted)" file) report))
+            (should (string-search (format "%s (%s)" two state) report))
+            (should-error (niwa-note-apply-change note) :type 'user-error)
+            (should (equal saved (niwa-test--read-file two)))
+            (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))))
+        (let ((copy (copy-tree record)))
+          (setf (plist-get (plist-get copy :apply-attempt) :digest) "mismatch")
+          (should (string-search (format "%s (unknown)" file)
+                                 (cdr (niwa-note-change-recovery session copy)))))))))
+
+(niwa-deftest niwa-note-apply-recovery/absence
+  (:quiet t :doc "accept a recorded deletion only when the parent can confirm absence")
+  ,test
+  (test)
+  (niwa-note-change-test--with-note
+    (let* ((dir (make-temp-file (file-name-concat root "subdir") t))
+           (path (file-name-concat dir "created"))
+           (absent (niwa-change-snapshot path)) present)
+      (write-region "result" nil path nil 'silent)
+      (setq present (niwa-change-snapshot path))
+      (should (eq 'accepted (niwa-note-change--disk-state path (cons absent present))))
+      (set-file-modes path (logxor #o100 (file-modes path)))
+      (should (eq 'changed (niwa-note-change--disk-state path (cons absent present))))
+      (delete-file path)
+      (should (eq 'accepted (niwa-note-change--disk-state path (cons present absent))))
+      (delete-directory dir)
+      (should (eq 'unknown (niwa-note-change--disk-state path (cons present absent)))))))
+
 (niwa-deftest niwa-note-reviewed-apply
   (:quiet t)
   ,test
@@ -774,7 +836,7 @@
         (should (assoc file entries))
         (should-not (assoc two entries)))))
 
-  :doc "detailed review merges saved disjoint edits made before or during review"
+  :doc "detailed review merges earlier saved edits, but only after reopening for newer saves"
   (dolist (timing '(before during))
     (niwa-note-change-test--with-note
       (niwa-note-change-test--propose
@@ -789,6 +851,17 @@
         (goto-char (point-min))
         (search-forward "ApplyPatch ·")
         (niwa-patch-review-submit))
+      (when (eq timing 'during)
+        (should (equal "before\nold\nafter\nsaved user edit\n" (niwa-test--read-file file)))
+        (with-current-buffer view-buf
+          (goto-char (point-min))
+          (search-forward "ApplyPatch ·")
+          (niwa-patch-review-reject))
+        (niwa-note-apply-change note t)
+        (with-current-buffer view-buf
+          (goto-char (point-min))
+          (search-forward "ApplyPatch ·")
+          (niwa-patch-review-submit)))
       (should (equal "before\nnew\nafter\nsaved user edit\n" (niwa-test--read-file file)))
       (niwa-note-revert-change note 0)
       (should (equal "before\nold\nafter\nsaved user edit\n" (niwa-test--read-file file)))))
@@ -810,7 +883,7 @@
       (niwa-patch-review-submit))
     (should (equal (encode-coding-string "before\nn\u00e9w\nafter\nsaved\n" 'utf-8-dos)
                    (niwa-session-artifacts-read-file-raw file))))
-  :doc "detailed review preserves unsaved disjoint source text at confirmation"
+  :doc "detailed review refuses unsaved disjoint source text at confirmation"
   (niwa-note-change-test--with-note
     (niwa-note-change-test--propose
      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
@@ -822,8 +895,11 @@
       (goto-char (point-min))
       (search-forward "ApplyPatch ·")
       (niwa-patch-review-submit))
-    (should (equal "before\nnew\nafter\nunsaved\n" (niwa-test--read-file file))))
-  :doc "partial review refuses disk edits inside the owning note in an unselected file"
+    (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+    (with-current-buffer source
+      (should (buffer-modified-p))
+      (should (equal "before\nold\nafter\nunsaved\n" (buffer-string)))))
+  :doc "detailed review omits an already conflicting file without touching it"
   (niwa-note-change-test--with-note
     (let ((two (file-name-concat root "two.txt")))
       (write-region "two old\n" nil two nil 'silent)
@@ -831,18 +907,18 @@
         (move-overlay note (point-min) (point-max)))
       (niwa-note-change-test--propose
        data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** Update File: two.txt\n@@\n-two old\n+two new\n*** End Patch")
+      (with-temp-file file (insert "before\nhuman\nafter\n"))
+      (should-error (niwa-note-apply-change note) :type 'user-error)
       (niwa-note-apply-change note t)
       (with-current-buffer view-buf
         (goto-char (point-min))
         (search-forward "M source.txt")
         (niwa-patch-review-toggle-selection)
-        (with-temp-file file (insert "external before\nold\nafter\n"))
         (goto-char (point-min))
         (search-forward "ApplyPatch ·")
         (niwa-patch-review-submit))
-      (should (equal "two old\n" (niwa-test--read-file two)))
-      (should (eq 'stale (niwa-notes-attention-state note)))
-      (should (equal "external before\nold\nafter\n" (niwa-test--read-file file))))))
+      (should (equal "two new\n" (niwa-test--read-file two)))
+      (should (equal "before\nhuman\nafter\n" (niwa-test--read-file file))))))
 
 (niwa-deftest niwa-note-change-replacement
   (:quiet t)
@@ -914,7 +990,8 @@
      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
     (with-current-buffer source
       (goto-char (overlay-start note))
-      (insert "my "))
+      (insert "my ")
+      (save-buffer))
     (with-current-buffer (niwa-note-merge-change note)
       (goto-char (point-min))
       (search-forward "<<<<<<<")
@@ -1020,13 +1097,14 @@
       (should-not (file-exists-p new))
       (should (eq 'deleted (plist-get (plist-get (car (niwa-notes-closed workspace))
                                                 :instruction) :closed-reason)))))
-  :doc "revert of a manual merge restores its actual unsaved pre-image"
+  :doc "revert of a manual merge restores its saved pre-image"
   (niwa-note-change-test--with-note
     (niwa-note-change-test--propose
      data-buf "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")
     (with-current-buffer source
       (goto-char (overlay-start note))
-      (insert "my "))
+      (insert "my ")
+      (save-buffer))
     (with-current-buffer (niwa-note-merge-change note)
       (goto-char (point-min))
       (search-forward "<<<<<<<")
