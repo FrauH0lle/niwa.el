@@ -18,6 +18,20 @@
 ;; `helpers'
 (defvar niwa-test--write-roots)
 
+(declare-function niwa-tool-exec-handle-execution-event
+                  "niwa-tool-exec" (event owner-context acknowledgement))
+
+(defun test-niwa-execution--deliver-synthetic-event (event context ack)
+  "Exercise the execution sink with EVENT, a matching job for CONTEXT and ACK."
+  (let ((niwa-execution--mailbox-record
+         (niwa-execution--record-create
+          :execution-id (plist-get (plist-get event :facts) :execution-id)
+          :origin (niwa-execution--origin-create
+                   :owner-context context :owner (plist-get event :owner)
+                   :session (plist-get event :session)
+                   :data-buffer (plist-get event :data-buffer)))))
+    (niwa-tool-exec-handle-execution-event event context ack)))
+
 (defun test-niwa-execution--workspace (root)
   "Return an execution workspace rooted at ROOT.
 

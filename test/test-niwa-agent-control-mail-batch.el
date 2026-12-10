@@ -71,7 +71,7 @@
 
 (defun test-niwa-mail-batch--send (session id ack)
   "Deliver one Monitor batch for ID through SESSION's production sink with ACK."
-  (niwa-tool-exec-handle-execution-event
+  (test-niwa-execution--deliver-synthetic-event
    (list :type 'monitor-batch :session session :owner "/root"
          :facts (list :kind 'monitor :execution-id id :event-count 1
                       :description id)

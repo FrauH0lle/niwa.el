@@ -17,6 +17,9 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-execution-test-helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-execution-test-helpers"))
 
 (defun test-niwa-tool-exec-ack--event (&optional facts)
   "Return a mailbox terminal event for the root with FACTS."
@@ -36,7 +39,7 @@
                (lambda (&rest _) (push 'wake log))))
       (should
        (eq 'pending
-           (niwa-tool-exec-handle-execution-event
+           (test-niwa-execution--deliver-synthetic-event
             (test-niwa-tool-exec-ack--event) session
             (lambda (success error) (push (list 'ack success error) log)))))
       (should-not log)
@@ -50,7 +53,7 @@
                (lambda (&rest args) (setq secured (nth 6 args)) 'pending))
               ((symbol-function 'niwa-pending-inputs-offer-root-event)
                (lambda (&rest _) (push 'wake log))))
-      (niwa-tool-exec-handle-execution-event
+      (test-niwa-execution--deliver-synthetic-event
        (test-niwa-tool-exec-ack--event) session
        (lambda (success error) (push (list 'ack success error) log)))
       (funcall secured nil "Disk full")
@@ -62,7 +65,7 @@
                (lambda (&rest args) (setq secured (nth 6 args)) 'pending))
               ((symbol-function 'niwa-pending-inputs-offer-root-event)
                (lambda (&rest _) (push 'wake log))))
-      (niwa-tool-exec-handle-execution-event
+      (test-niwa-execution--deliver-synthetic-event
        (test-niwa-tool-exec-ack--event
         '(:execution-id "e1" :termination stopped))
        session
@@ -77,7 +80,7 @@
                (lambda (&rest args) (setq secured (nth 6 args)) 'pending))
               ((symbol-function 'niwa-pending-inputs-offer-root-event)
                (lambda (&rest _) (push 'wake log))))
-      (niwa-tool-exec-handle-execution-event
+      (test-niwa-execution--deliver-synthetic-event
        (test-niwa-tool-exec-ack--event) session
        (lambda (success error) (push (list 'ack success error) log)))
       (funcall secured t nil)
@@ -89,7 +92,7 @@
                (lambda (&rest args) (setq secured (nth 6 args)) 'pending))
               ((symbol-function 'niwa-pending-inputs-offer-root-event)
                (lambda (&rest _) (error "No timers"))))
-      (niwa-tool-exec-handle-execution-event
+      (test-niwa-execution--deliver-synthetic-event
        (test-niwa-tool-exec-ack--event) session
        (lambda (success error) (push (list 'ack success error) log)))
       (niwa-test--with-captured-diagnostics nil
@@ -104,7 +107,7 @@
                 ((symbol-function 'niwa-pending-inputs-offer-root-event)
                  #'ignore))
         (setq result
-              (niwa-tool-exec-handle-execution-event
+              (test-niwa-execution--deliver-synthetic-event
                (list :type type :delivery 'mailbox :owner "/root"
                      :facts '(:execution-id "m1" :description "w" :kind monitor
                               :termination exited)

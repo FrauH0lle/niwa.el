@@ -262,6 +262,9 @@ after a definitive failure that left nothing queued.  The function returns
 already ran.  This is deliberately separate from passive event hooks; the
 context is never published to them.")
 
+(defvar niwa-execution--mailbox-record nil
+  "Producing execution record during synchronous mailbox admission.")
+
 ;;
 ;;; State and environment
 
@@ -1134,6 +1137,18 @@ execution's progress cost."
           "Execution event consumer failed: %s"
           (error-message-string err)))))))
 
+(defun niwa-execution-mailbox-event-matches-p (event owner-context)
+  "Return non-nil if EVENT and OWNER-CONTEXT match the producing job."
+  (when-let* ((record niwa-execution--mailbox-record)
+              (id (niwa-execution--record-execution-id record))
+              (origin (niwa-execution--record-origin record)))
+    (and (equal id (plist-get (plist-get event :facts) :execution-id))
+         (eq owner-context (niwa-execution--origin-owner-context origin))
+         (eq (plist-get event :session) (niwa-execution--origin-session origin))
+         (eq (plist-get event :data-buffer)
+             (niwa-execution--origin-data-buffer origin))
+         (equal (plist-get event :owner) (niwa-execution--origin-owner origin)))))
+
 (defun niwa-execution--deliver-mailbox-event (record event acknowledgement)
   "Hand RECORD's EVENT to the mailbox sink; ACKNOWLEDGEMENT runs exactly once.
 ACKNOWLEDGEMENT receives SUCCESS and ERROR.  A missing sink, a sink that
@@ -1156,12 +1171,13 @@ outstanding, else nil."
     (if (not (functionp niwa-execution-mailbox-delivery-function))
         (funcall ack nil "No mailbox consumer")
       (condition-case err
-          (let ((result
-                 (funcall niwa-execution-mailbox-delivery-function
-                          (niwa-execution--copy-value event)
-                          (niwa-execution--origin-owner-context
-                           (niwa-execution--record-origin record))
-                          ack)))
+          (let* ((niwa-execution--mailbox-record record)
+                 (result
+                  (funcall niwa-execution-mailbox-delivery-function
+                           (niwa-execution--copy-value event)
+                           (niwa-execution--origin-owner-context
+                            (niwa-execution--record-origin record))
+                           ack)))
             (unless (or done (eq result 'pending))
               (funcall ack nil "Mailbox sink returned without acknowledging")))
         (error

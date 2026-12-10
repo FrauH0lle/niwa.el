@@ -21,6 +21,9 @@ as yielded Bash and batch Eval IDs. They are scoped to the calling agent in the 
 session; monitors belong to root. ListExecutions lists only live caller-owned
 executions, not completed ones or other agents' commands. A known settled ID
 can still be observed while its execution record is retained.
+Only completions matching the producing job and its owner enter the mailbox.
+A rejected delivery does not wake a session or appear in its next prompt;
+the producing execution retains its output for inspection.
 
 WriteStdin polls the combined unread stdout/stderr spool, including for Monitor.
 That cursor is separate from Monitor's stdout event delivery: polling a running

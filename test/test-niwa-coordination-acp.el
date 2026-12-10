@@ -13,6 +13,9 @@
                            "niwa-engine-test-support"))
 (require 'niwa-agent-control)
 (require 'niwa-claude-code)
+(require 'niwa-execution)
+(require 'niwa-pending-inputs)
+(require 'niwa-tool-exec)
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
@@ -34,6 +37,95 @@
   (cl-loop for message in trace
            when (equal (alist-get 'method message) method)
            collect (json-serialize (alist-get 'params message))))
+
+(defun niwa-coordination-acp-test--completion-admission (engine)
+  "Check completion admission at ENGINE's actual prompt boundary."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (trace (file-name-concat root "completion-acp.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace)
+                                      process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (release (file-name-concat root "release-job"))
+           offers yielded unknown wrong known)
+      (cl-labels ((prompt ()
+                    (if (eq engine 'acp)
+                        (car (niwa-coordination-acp-test--sent
+                              (niwa-coordination-acp-test--trace trace) "session/prompt"))
+                      (car payloads))))
+        (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (&rest _) '(:meta ((responseText . "Acknowledged"))))))
+                  ((symbol-function 'niwa-pending-inputs-offer-root-event)
+                   (lambda (&rest _) (cl-incf offers))))
+          (when (eq engine 'acp)
+            (niwa-claude-code-register)
+            (niwa-model-set-session-provider
+             session (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+          (setq offers 0)
+          (let ((niwa-execution-mailbox-delivery-function
+                 (lambda (original owner acknowledge)
+                   (let ((mismatch (copy-tree original)))
+                     (plist-put (plist-get mismatch :facts) :execution-id "wrong-id")
+                     (plist-put mismatch :observation '(:output "wrong-job-marker"))
+                     (niwa-tool-exec-handle-execution-event
+                      mismatch owner (lambda (&rest result) (setq wrong result))))
+                   (niwa-tool-exec-handle-execution-event
+                    original owner
+                    (lambda (success error)
+                      (funcall acknowledge success error)
+                      (setq known (list success error)))))))
+            (unwind-protect
+                (progn
+                  (niwa-execution-start-bash
+                   (lambda (result) (setq yielded result))
+                   :session session :owner "/root" :owner-context session
+                   :data-buffer chat :workdir root :read-only-p t :yield-time-ms 250
+                   :command (list "sh" "-c"
+                                  (concat "while [ ! -e release-job ]; do sleep .02; done; "
+                                          "printf admitted-job-marker")))
+                  (niwa-test--await 5 "Positive job did not yield" yielded)
+                  (should (plist-get (plist-get yielded :facts) :execution-id))
+                  (niwa-tool-exec-handle-execution-event
+                   (list :type 'terminal :delivery 'mailbox :owner "/root"
+                         :session session :data-buffer chat
+                         :facts '(:execution-id "unknown-id" :termination exited)
+                         :observation '(:output "unknown-job-marker"))
+                   session
+                   (lambda (&rest result) (setq unknown result)))
+                  (niwa-test--await 5 "Unknown completion did not settle" unknown)
+                  (should (= 0 offers))
+                  (write-region "go" nil release nil 'silent)
+                  (niwa-test--await 5 "Completion acknowledgements did not settle"
+                    (and wrong known))
+                  (should (car known))
+                  (niwa-test--await 5 "Positive job did not offer to wake the owner"
+                    (> offers 0)))
+              (niwa-execution-teardown-session session)))
+          (with-current-buffer view
+            (niwa-view-composer-insert "Inspect the fixture.")
+            (niwa-view-send))
+          (niwa-test--await 10 "Owner prompt did not reach its engine" (prompt))
+          (let ((submitted (prompt)))
+            (should (string-search "Inspect the fixture" submitted))
+            (should (string-search "admitted-job-marker" submitted))
+            (should-not (string-search "unknown-job-marker" submitted))
+            (should-not (string-search "wrong-job-marker" submitted)))
+          (should-not (car unknown))
+          (should-not (car wrong))
+          (should (= 1 offers)))))))
+
+(niwa-deftest niwa-coordination/completion-job-admission ()
+  ,test
+  (test)
+  :doc "gptel prompt"
+  (niwa-coordination-acp-test--completion-admission 'gptel)
+  :doc "ACP wire prompt"
+  (niwa-coordination-acp-test--completion-admission 'acp))
 
 (niwa-deftest niwa-coordination-delegate/acp-engine-receives-what-was-requested ()
   (niwa-coordination-test--with-workspace

@@ -401,6 +401,14 @@ record is durable or has definitively failed.  Return `pending' when it will
 run later, else t after it ran.  A yielded root result that ended on its own
 wakes an idle model once secured; a stopped one does not."
   (pcase (plist-get event :type)
+    ((and (or 'monitor-batch
+              (and 'terminal (guard (eq (plist-get event :delivery) 'mailbox))))
+          (guard (not (niwa-execution-mailbox-event-matches-p event owner-context))))
+     (let ((reason "Mailbox event does not match the producing execution"))
+       (niwa--warn-once (niwa-diagnostic-scope owner-context)
+                        'execution-mailbox-job "%s" reason)
+       (funcall acknowledgement nil reason))
+     nil)
     ('monitor-batch
      (let ((facts (plist-get event :facts)))
        (niwa-tool-exec--delivery-result

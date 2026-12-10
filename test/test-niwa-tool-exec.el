@@ -36,6 +36,9 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-execution-test-helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-execution-test-helpers"))
 
 (declare-function gptel-tool-args "gptel" (tool))
 (declare-function gptel-tool-function "gptel" (tool))
@@ -52,7 +55,7 @@
   "Deliver EVENT for CONTEXT and return the handler's result.
 A synchronous result must come with exactly one matching acknowledgement."
   (setq niwa-tool-exec-test--acks nil)
-  (let ((result (niwa-tool-exec-handle-execution-event
+  (let ((result (test-niwa-execution--deliver-synthetic-event
                  event context
                  (lambda (success error)
                    (push (list success error) niwa-tool-exec-test--acks)))))
@@ -66,7 +69,7 @@ A synchronous result must come with exactly one matching acknowledgement."
   (setq niwa-tool-exec-test--acks nil)
   (let (result error)
     (condition-case err
-        (setq result (niwa-tool-exec-handle-execution-event
+        (setq result (test-niwa-execution--deliver-synthetic-event
                       event context
                       (lambda (success reason)
                         (push (list success reason)
@@ -596,6 +599,7 @@ A synchronous result must come with exactly one matching acknowledgement."
      (niwa-tool-exec-test--handle
       (list :type 'terminal :delivery 'mailbox
             :session session :owner "/root"
+            :facts '(:execution-id "exec-1" :termination exited)
             :tool-args '(:command "printf done")
             :observation
             '(:output "done"
