@@ -447,9 +447,10 @@ When BEFORE-TURN is non-nil, discard TARGET itself as well as later text."
      (user-error "Assistant fork point no longer exists"))))
 
 (defun niwa-session-rewind-assert-stable-source
-    (session buffer operation)
-  "Refuse OPERATION when SESSION or BUFFER owns live work."
-  (unless (member operation '("rewinding" "restoring"))
+    (session buffer operation &optional native)
+  "Refuse OPERATION when SESSION or BUFFER owns live work.
+NATIVE allows retained native history when OPERATION handles it explicitly."
+  (unless (or native (member operation '("rewinding" "restoring")))
     (niwa-engine-assert-local-history session operation))
   (when (niwa-session-pending-input-p session)
     (user-error
@@ -710,7 +711,7 @@ candidate's surviving turn count."
        (list (cons scope record)))))))
 
 (defvar niwa-session-rewind--native-committed nil
-  "Non-nil after the current prepared native transaction commits its head.")
+  "Non-nil once a publication may own the prepared native histories.")
 
 (defun niwa-session-rewind--prepare-native
     (session buffer candidate continue complete)
@@ -750,6 +751,15 @@ COMPLETE, asynchronous failures are reported in SESSION's diagnostic scope."
              (when failure
                (niwa-diagnostic-warning scope 'niwa failure)))))
        session))))
+
+(defun niwa-session-rewind-prepare-origin-fork (session buffer target continue complete)
+  "Prepare SESSION's native history through TARGET for CONTINUE.
+BUFFER owns SESSION; COMPLETE receives the result and an optional error."
+  (let ((candidate (niwa-session-rewind--rewind-candidate session target 'after)))
+    (when (and (niwa-engine-external-history-p session t)
+               (not (niwa-engine-external-history-p candidate t)))
+      (user-error "No retained native history at the accepted Plan answer"))
+    (niwa-session-rewind--prepare-native session buffer candidate continue complete)))
 
 (defun niwa-session-rewind-copy-session-state (from to)
   "Copy every cl-struct slot from session FROM into TO."

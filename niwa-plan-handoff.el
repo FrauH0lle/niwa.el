@@ -92,7 +92,7 @@
 
 ;; `niwa-session-fork'
 (declare-function niwa-session-fork-create
-                  "niwa-session-fork" (buffer target type))
+                  "niwa-session-fork" (buffer target type &optional complete))
 (declare-function niwa-session-fork-retarget-worktree-path
                   "niwa-session-fork" (session path))
 (autoload 'niwa-session-fork-create "niwa-session-fork")
@@ -113,7 +113,7 @@
 
 ;; `niwa-session-rewind'
 (declare-function niwa-session-rewind-assert-stable-source
-                  "niwa-session-rewind" (session buffer operation))
+                  "niwa-session-rewind" (session buffer operation &optional native))
 (autoload 'niwa-session-rewind-assert-stable-source "niwa-session-rewind")
 
 ;; `niwa-skills-core'
@@ -329,12 +329,15 @@ Checked before acceptance, so a session that cannot fork keeps its proposal."
 (autoload 'niwa-plan-mode-draft-p "niwa-plan-mode")
 (autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
 
-(defun niwa-plan-handoff-assert-draft-ready (session buffer)
-  "Signal unless SESSION in BUFFER can hand off its private Plan now."
+(defun niwa-plan-handoff-assert-draft-ready (session buffer &optional selection)
+  "Signal unless SESSION in BUFFER can hand off its private Plan with SELECTION."
   (unless (niwa-plan-mode-draft-root session)
     (user-error "This Plan no longer owns a private draft"))
+  (when (and selection (niwa-engine-external-history-p session)
+             (not (eq (plist-get selection :context) 'current)))
+    (user-error "Choose Current to hand off a private Plan with native history"))
   (niwa-session-rewind-assert-stable-source
-   session buffer "implementing from a private Plan"))
+   session buffer "implementing from a private Plan" t))
 
 (defun niwa-plan-handoff--latest-fork-point-id (session buffer)
   "Return the fork point of SESSION's latest settled reply in BUFFER.
@@ -385,10 +388,11 @@ Saving first indexes the fork point recorded when the reply settled."
       (error "The prepared implementation session does not belong to this plan"))
     buffer))
 
-(defun niwa-plan-handoff--worktree-fork (session chat-buffer record)
+(defun niwa-plan-handoff--worktree-fork (session chat-buffer record &optional complete)
   "Return RECORD's implementation fork of SESSION, creating it at most once.
 A fork published before an interruption is found again by its recorded
-save path, or, when even that was not saved, by its directory and parent."
+save path, or, when even that was not saved, by its directory and parent.
+For native preparation COMPLETE receives the fork buffer and an optional error."
   (let* ((origin-p (eq (plist-get record :step) 'prepare-origin))
          (reservation (plist-get record :worktree-reservation))
          (directory (if origin-p
@@ -398,12 +402,13 @@ save path, or, when even that was not saved, by its directory and parent."
          (save-path (or (plist-get record :target-save-path)
                         (niwa-plan-handoff--find-fork session directory fork-point))))
     (if save-path
-        (niwa-plan-handoff--open-fork session directory save-path fork-point)
+        (let ((fork (niwa-plan-handoff--open-fork session directory save-path fork-point)))
+          (if complete (funcall complete fork nil) fork))
       (niwa-session-fork-create
        chat-buffer
        (list :fork-point-id (plist-get record :fork-point-id)
              :worktree-reservation reservation)
-       (if origin-p 'plan-origin 'worktree)))))
+       (if origin-p 'plan-origin 'worktree) complete))))
 
 (defun niwa-plan-handoff--install-in-fork (session record fork fork-buffer)
   "Give FORK RECORD's accepted plan and an equivalent Here handoff.
@@ -446,10 +451,11 @@ returned as it now is, nil when the fork already started it."
         (niwa-session-artifacts-save fork fork-buffer)
         prepared))))
 
-(defun niwa-plan-handoff--hand-over (chat-buffer fork-buffer)
+(defun niwa-plan-handoff--hand-over (chat-buffer fork-buffer &optional background)
   "Show FORK-BUFFER's view where CHAT-BUFFER's was, then close CHAT-BUFFER.
 The planning session is saved and finished; its conversation continues in
-the fork.  Closing waits for the accepting command to return."
+the fork.  Closing waits for the accepting command to return.  BACKGROUND
+updates windows still showing the Plan without selecting another window."
   (let ((source-view (buffer-local-value 'niwa--view-buffer chat-buffer))
         (fork-view (or (buffer-local-value 'niwa--view-buffer fork-buffer)
                        fork-buffer))
@@ -458,7 +464,7 @@ the fork.  Closing waits for the accepting command to return."
       (setq windows (get-buffer-window-list source-view nil t))
       (dolist (window windows)
         (set-window-buffer window fork-view)))
-    (unless windows
+    (unless (or windows background)
       (niwa--display-chat-buffer fork-buffer))
     ;; Sharing is optional; a shared source necessarily loaded its owner.
     ;; Deliver fresh continuation credentials before buffer teardown revokes it.
@@ -473,48 +479,66 @@ the fork.  Closing waits for the accepting command to return."
          (when (buffer-live-p buffer)
            (kill-buffer buffer)))))))
 
+(defun niwa-plan-handoff--finish-fork (session chat-buffer prepared fork-buffer &optional background)
+  "Transfer SESSION's PREPARED handoff from CHAT-BUFFER to FORK-BUFFER.
+BACKGROUND limits window changes to windows still showing the Plan."
+  (let ((fork (buffer-local-value 'niwa--session fork-buffer)))
+    (unless (plist-get prepared :target-save-path)
+      (setq prepared (plist-put prepared :target-save-path (niwa-session-save-path fork)))
+      (niwa-plan--metadata-put session :implementation-retry prepared)
+      (niwa-session-artifacts-save session chat-buffer))
+    (let ((fork-record (niwa-plan-handoff--install-in-fork session prepared fork fork-buffer))
+          (metadata (copy-sequence (niwa-session-plan-metadata session))))
+      ;; The fork owns the implementation now; the source keeps its archive.
+      (cl-remf metadata :implementation-retry)
+      (setf (niwa-session-plan-metadata session) metadata)
+      (niwa-session-artifacts-save session chat-buffer)
+      (niwa-plan-handoff--hand-over chat-buffer fork-buffer background)
+      (when fork-record (niwa-plan-handoff--begin fork fork-buffer))
+      nil)))
+
 (defun niwa-plan-handoff--prepare-worktree (session chat-buffer record)
   "Fork SESSION into RECORD's implementation checkout and hand off to it.
 The fork carries the planning conversation; it receives the accepted plan
 and runs the selected context and execution as an ordinary Here handoff.
 Each durable step is recorded before the next, so a retry neither forks
 twice nor installs the plan twice.  Return nil: the fork continues alone."
-  (let ((prepared (copy-tree record)))
-    (when (eq (plist-get record :step) 'prepare-origin)
-      (niwa-plan-handoff-assert-draft-ready session chat-buffer))
+  (let ((prepared (copy-tree record))
+        (origin-p (eq (plist-get record :step) 'prepare-origin)))
+    (when origin-p
+      (niwa-plan-handoff-assert-draft-ready session chat-buffer (plist-get record :selection)))
     (unless (plist-get prepared :fork-point-id)
       (setq prepared (plist-put prepared :fork-point-id
                                 (niwa-plan-handoff--latest-fork-point-id
                                  session chat-buffer))))
-    (unless (or (eq (plist-get prepared :step) 'prepare-origin)
-                (plist-get prepared :worktree-reservation))
+    (unless (or origin-p (plist-get prepared :worktree-reservation))
       (setq prepared
             (plist-put prepared :worktree-reservation
                        (with-current-buffer chat-buffer
                          (niwa-worktree-fork-reservation
                           session nil
-                          (plist-get (plist-get prepared :selection) :branch)))))
+                          (plist-get (plist-get prepared :selection) :branch))))))
+    (unless (equal prepared record)
       (niwa-plan--metadata-put session :implementation-retry prepared)
       (niwa-session-artifacts-save session chat-buffer))
-    (let* ((fork-buffer (niwa-plan-handoff--worktree-fork
-                         session chat-buffer prepared))
-           (fork (buffer-local-value 'niwa--session fork-buffer)))
-      (unless (plist-get prepared :target-save-path)
-        (setq prepared (plist-put prepared :target-save-path
-                                  (niwa-session-save-path fork)))
-        (niwa-plan--metadata-put session :implementation-retry prepared)
-        (niwa-session-artifacts-save session chat-buffer))
-      (let ((fork-record (niwa-plan-handoff--install-in-fork
-                          session prepared fork fork-buffer))
-            (metadata (copy-sequence (niwa-session-plan-metadata session))))
-        ;; The fork owns the implementation now; the source keeps its archive.
-        (cl-remf metadata :implementation-retry)
-        (setf (niwa-session-plan-metadata session) metadata)
-        (niwa-session-artifacts-save session chat-buffer)
-        (niwa-plan-handoff--hand-over chat-buffer fork-buffer)
-        (when fork-record
-          (niwa-plan-handoff--begin fork fork-buffer))
-        nil))))
+    (if (and origin-p (niwa-engine-external-history-p session))
+        (progn
+          (niwa-plan-handoff--worktree-fork
+           session chat-buffer prepared
+           (lambda (fork-buffer failure)
+             (cond
+              (failure
+               (when (and (buffer-live-p chat-buffer)
+                          (equal prepared (plist-get (niwa-session-plan-metadata session)
+                                                      :implementation-retry)))
+                 (niwa-plan-handoff--implementation-failed session chat-buffer failure)))
+              (t
+               (condition-case err
+                   (niwa-plan-handoff--finish-fork session chat-buffer prepared fork-buffer t)
+                 (error (niwa-plan-handoff--implementation-failed session chat-buffer err)))))))
+          nil)
+      (niwa-plan-handoff--finish-fork
+       session chat-buffer prepared (niwa-plan-handoff--worktree-fork session chat-buffer prepared)))))
 
 (defun niwa-plan-handoff--summary-focus (plan selection)
   "Return exact PLAN and SELECTION instructions as relevance focus."
@@ -982,6 +1006,8 @@ the durable retry was retained"
                             :implementation-retry))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
                                     "No accepted plan implementation to retry"))
+    (when (memq session (bound-and-true-p niwa-claude-code-fork--sessions))
+      (user-error "Native history preparation is already pending"))
     (niwa-plan-handoff--dispatch-accepted session chat-buffer)))
 
 

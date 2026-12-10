@@ -63,7 +63,7 @@
 (defvar niwa-plan--relative-current-path)
 
 ;; `niwa-plan-handoff'
-(declare-function niwa-plan-handoff-assert-draft-ready "niwa-plan-handoff" (session buffer))
+(declare-function niwa-plan-handoff-assert-draft-ready "niwa-plan-handoff" (session buffer &optional selection))
 (declare-function niwa-plan-handoff-assert-worktree-ready
                   "niwa-plan-handoff" (session buffer))
 (declare-function niwa-plan-handoff-selection-valid-p
@@ -374,7 +374,7 @@ forks the planning session."
   (when (niwa-plan-mode-draft-p session)
     (unless (eq (plist-get selection :location) 'here)
       (user-error "Private Plans can implement in the original checkout only"))
-    (niwa-plan-handoff-assert-draft-ready session chat-buffer))
+    (niwa-plan-handoff-assert-draft-ready session chat-buffer selection))
   (let* ((artifacts (niwa-plan-accept
                      plan-markdown session chat-buffer t))
          (accepted (plist-get artifacts :accepted)))

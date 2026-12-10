@@ -116,7 +116,11 @@
 (autoload 'niwa-session-publication-read "niwa-session-publication")
 
 ;; `niwa-session-rewind'
-(declare-function niwa-session-rewind-assert-stable-source "niwa-session-rewind" (session buffer operation))
+(declare-function niwa-session-rewind-assert-stable-source "niwa-session-rewind" (session buffer operation &optional native))
+(declare-function niwa-session-rewind-prepare-origin-fork "niwa-session-rewind"
+                  (session buffer target continue complete))
+(autoload 'niwa-session-rewind-prepare-origin-fork "niwa-session-rewind")
+(defvar niwa-session-rewind--native-committed)
 (declare-function niwa-session-rewind-load-rewind-target "niwa-session-rewind" (session buffer target &optional before-turn))
 (declare-function niwa-session-artifacts-read-backup "niwa-session-artifacts" (session backup-name))
 (declare-function niwa-session-rewind-reduce-agent-transcripts "niwa-session-rewind" (entries picked-cum-turn))
@@ -303,7 +307,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
 
 (cl-defun niwa-session-fork-clone-session
     (session policy &key name save-path session-id created-at updated-at
-             current-segment forked-from-session-id forked-from-turn)
+             current-segment forked-from-session-id forked-from-turn native-candidate)
   "Build an explicit independent logical clone of SESSION for POLICY.
 
 POLICY is `fork', `save-as', or `plan-origin'.  A conversation fork from a
@@ -312,8 +316,10 @@ without the draft's authority or project-file history.  Ordinary clones
 share the workspace and target.
 Every other slot is decided here: durable logical containers are copied,
 fork-only projections are reduced, and runtime/control state starts empty.
-The identity and timestamp keywords describe the new materialized child."
-  (niwa-engine-assert-local-history session "Session cloning")
+The identity and timestamp keywords describe the new materialized child.
+NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
+  (unless (and (eq policy 'plan-origin) native-candidate)
+    (niwa-engine-assert-local-history session "Session cloning"))
   (niwa-session-fork--assert-clone-slot-completeness)
   (unless (memq policy '(fork save-as plan-origin))
     (error "Unknown session clone policy: %S" policy))
@@ -355,7 +361,8 @@ The identity and timestamp keywords describe the new materialized child."
            :preset-name (niwa-session-preset-name session)
            :note-conversation (unless fork-p (niwa-session-note-conversation session))
            :model-provider (niwa-session-model-provider session)
-           :external-conversations nil
+           :external-conversations (when native-candidate
+                                     (niwa-session-external-conversations native-candidate))
            :last-outcome nil
            :recovery-issues nil
            :reasoning-effort (niwa-session-reasoning-effort session)
@@ -684,6 +691,9 @@ caches never become fork authority."
              (rename-file (directory-file-name staging-path)
                           (directory-file-name new-save-path))
              (setq published t)
+             (when (niwa-session-external-conversations child)
+               ;; An interrupted restore can leave the published child visible.
+               (setq niwa-session-rewind--native-committed t))
              ;; Reservation finalization must address the moved lease.
              (setf (niwa-session-save-path child) new-save-path)))
           (setf (niwa-session-publication child)
@@ -760,8 +770,9 @@ provenance is session state, true for the fork's whole life."
                "Source session: %s\n"
                "Working directory: %s\n"
                "Files were not restored.  This fork uses the current files "
-               "in the Source working directory, so they may be newer than "
-               "the selected conversation point and changes are shared.")
+               "in the working directory above, so they may differ from "
+               "the selected conversation point.  File changes are shared "
+               "with other sessions using this directory.")
        (niwa-session-forked-from-session-id session)
        (niwa-session-working-directory session)))))
 
@@ -976,14 +987,30 @@ separately by `niwa-session-fork-provenance-body'."
     session (plist-get reservation :directory))
    (plist-get reservation :cleanup-command)))
 
-(defun niwa-session-fork-create (buffer target type)
+(defun niwa-session-fork-create (buffer target type &optional complete)
   "Create and open a fork of BUFFER at stable TARGET of TYPE.
 TYPE is `conversation', `worktree', or internal `plan-origin'.  Only a
 worktree fork creates a checkout and restores captured files.  A regular
 conversation fork shares the source directory; `plan-origin' targets the
 private Plan's original checkout without restoring files.
 Return the child data buffer, stopping the source's transient services.
-The source's durable state and lock remain unchanged."
+The source's durable state and lock remain unchanged.
+For native `plan-origin', return `:pending' and call COMPLETE with the child
+buffer and an optional error; native history is prepared before publication."
+  (let ((session (buffer-local-value 'niwa--session buffer)))
+    (if (and session (eq type 'plan-origin) (niwa-engine-external-history-p session))
+        (progn
+          (unless complete (error "Native Plan fork needs a completion callback"))
+          (niwa-session-artifacts-assert-mutation-authority session buffer)
+          (niwa-session-rewind-assert-stable-source session buffer "forking" t)
+          (setq target (niwa-session-rewind-resolve-fork-target session target))
+          (niwa-session-rewind-prepare-origin-fork
+           session buffer target
+           (lambda (prepared) (niwa-session-fork--create buffer target type prepared)) complete))
+      (niwa-session-fork--create buffer target type))))
+
+(defun niwa-session-fork--create (buffer target type &optional native-candidate)
+  "Publish BUFFER's fork at TARGET of TYPE with prepared NATIVE-CANDIDATE."
   (niwa--with-gc-busy
     (unless (memq type '(conversation worktree plan-origin))
       (error "Unknown session fork type: %S" type))
@@ -1001,7 +1028,7 @@ The source's durable state and lock remain unchanged."
            (target
             (niwa-session-rewind-resolve-fork-target session target))
            (_ (niwa-session-rewind-assert-stable-source
-               session buffer "forking"))
+               session buffer "forking" (and plan-origin-p native-candidate)))
            (parent-save-path (niwa-session-save-path session))
            (_ (unless parent-save-path
                 (user-error "Save the session before forking")))
@@ -1049,7 +1076,8 @@ The source's durable state and lock remain unchanged."
                          :current-segment picked-segment
                          :forked-from-session-id
                          (niwa-session-session-id session)
-                         :forked-from-turn picked-cum-turn)))
+                         :forked-from-turn picked-cum-turn
+                         :native-candidate native-candidate)))
                 (setf (niwa-session-fork-type child) (if plan-origin-p 'conversation type)
                       (niwa-session-forked-from-fork-point-id child)
                       (plist-get target :fork-point-id))

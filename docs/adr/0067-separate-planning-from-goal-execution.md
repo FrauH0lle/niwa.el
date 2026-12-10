@@ -25,7 +25,12 @@ not OS isolation. The original checkout is never a fallback for a missing copy.
 Private Plan Here acceptance makes a transcript-only fork in the original
 checkout before the ordinary handoff. It drops draft project-file history,
 grants, and runtime state. With Current it preserves the conversation and exact
-accepted plan in the existing window. No experiment patches are replayed. The
+accepted plan in the existing window. No experiment patches are replayed.
+For Claude Code, the transcript fork alone cannot preserve the provider's
+history. Reuse Rewind's native fork at the accepted answer before publishing
+the new session. Keep the adapter in its neutral conversation directory; only
+Niwa's project tool target changes. A failed native preparation keeps the
+accepted plan retryable instead of starting an empty conversation. The
 fork-point identity distinguishes successive handoffs from one source session.
 The legacy sticky Plan path and ordinary Worktree handoff are unchanged.
 
