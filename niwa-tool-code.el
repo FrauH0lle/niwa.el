@@ -104,6 +104,15 @@
   "Return the execution target containing absolute PATH."
   (niwa-execution-target-create (file-name-directory path)))
 
+(defmacro niwa-tool-code--with-transient-visit (&rest body)
+  "Run BODY, which visits files that are killed after use, quietly.
+Major-mode hooks still run, so a language server can answer.  Globalized
+minor modes, which enable themselves through
+`after-change-major-mode-hook', only add cost to a buffer nobody sees."
+  (declare (indent 0) (debug t))
+  `(let ((after-change-major-mode-hook nil))
+     (niwa-tool--with-quiet-file-visit ,@body)))
+
 (defun niwa-tool-code--with-file-buffer (file-path callback)
   "Call CALLBACK with FILE-PATH's target-native path and visiting buffer.
 CALLBACK also receives the qualified expanded file name.  If this function
@@ -116,7 +125,7 @@ opens the buffer itself, kill it afterward unless it was modified."
       (error "File %s does not exist" native-path))
     (let* ((existing-buffer (find-buffer-visiting full-path))
            (target-buffer (or existing-buffer
-                              (niwa-tool--with-quiet-file-visit
+                              (niwa-tool-code--with-transient-visit
                                 (find-file-noselect full-path)))))
       (unwind-protect
           (funcall callback native-path full-path target-buffer)
@@ -127,7 +136,7 @@ opens the buffer itself, kill it afterward unless it was modified."
 
 (defun niwa-tool-code--xref-location-line (location)
   "Return LOCATION's line number without leaving visited files behind."
-  (niwa-tool--with-quiet-file-visit
+  (niwa-tool-code--with-transient-visit
     (or (xref-location-line location)
         (let ((before-buffers (buffer-list))
               marker marker-buffer line)

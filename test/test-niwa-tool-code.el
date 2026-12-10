@@ -210,6 +210,25 @@ formatter without a compiled grammar."
           (should-not (buffer-live-p opened)))
       (when (buffer-live-p opened)
         (kill-buffer opened))
+      (delete-file tmp)))
+
+  :doc "runs major-mode hooks but not globalized minor-mode activation"
+  (let* ((ran nil)
+         (tmp (make-temp-file "niwa-test-" nil ".el"))
+         (emacs-lisp-mode-hook (list (lambda () (push 'major ran))))
+         (after-change-major-mode-hook (list (lambda () (push 'global ran)))))
+    (unwind-protect
+        (progn
+          (with-temp-file tmp
+            (insert "(defun buffer-transient-visit-test () nil)\n"))
+          (niwa-tool-code--with-file-buffer
+           tmp
+           (lambda (_file-path _full-path target-buffer)
+             (should (eq 'emacs-lisp-mode
+                         (buffer-local-value 'major-mode target-buffer)))))
+          (should (equal '(major) ran)))
+      (when-let* ((buf (find-buffer-visiting tmp)))
+        (kill-buffer buf))
       (delete-file tmp))))
 
 (niwa-deftest niwa-tool-code--xref-location-line ()
