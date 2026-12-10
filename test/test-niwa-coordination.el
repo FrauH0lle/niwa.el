@@ -197,12 +197,13 @@
       (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
       (should-not (niwa-agent-control-context-mailbox session))
       (should (= 2 (length payloads)))
-      ;; With no trace of it anywhere the outcome is shown as unknown, not resent.
+      ;; An unavailable mailbox cannot prove a receipt or accept a retry.
       (niwa-coordination--update
        workspace "r-other"
        (lambda (_) (list :id "r-other" :requester-id (niwa-session-session-id session)
                          :recipient-id "x" :status 'delivering :report "Lost.")))
-      (niwa-coordination-replay session)
+      (cl-letf (((symbol-function 'niwa-coordination--session-buffer) #'ignore))
+        (niwa-coordination-replay session))
       (should (eq 'unknown (plist-get (niwa-coordination--get workspace "r-other") :status)))
       ;; The exact body stays with the unknown outcome for the owner to inspect.
       (should (equal "Lost." (plist-get (niwa-coordination--get workspace "r-other")
@@ -842,8 +843,8 @@
   :doc "access denied on an ancestor of sessions"
   (niwa-coordination-test--unreachable-task-store nil))
 
-(defun niwa-coordination-test--unavailable-coordination-store (missing &optional premarker)
-  "Keep the requester with its store MISSING or denied, including PREMARKER stores."
+(defun niwa-coordination-test--unavailable-coordination-store (missing &optional reader)
+  "Keep the requester with its store MISSING or denied after a READER lookup."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
@@ -857,9 +858,16 @@
            (niwa-session-keep-recent-count 0))
       (niwa-test--await 5 "Assignment was not consumed" (= 1 (length payloads)))
       (let (kill-buffer-query-functions) (kill-buffer chat))
-      (when premarker
+      (when reader
         (delete-file (niwa-coordination--initialization-marker workspace))
-        (should (niwa-coordination--with-store workspace #'identity)))
+        (pcase reader
+          ('request
+           (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))))
+          ('outstanding
+           (should (equal (list id)
+                          (mapcar (lambda (item) (plist-get item :id))
+                                  (niwa-coordination-outstanding-requests
+                                   workspace (niwa-session-session-id session))))))))
       (unwind-protect
           (progn
             (if missing (rename-file directory offline)
@@ -877,8 +885,10 @@
   (niwa-coordination-test--unavailable-coordination-store nil)
   :doc ".niwa/state moved while the sessions remain present"
   (niwa-coordination-test--unavailable-coordination-store t)
-  :doc "a store read under lock is protected even if written before the marker existed"
-  (niwa-coordination-test--unavailable-coordination-store t t))
+  :doc "a normal request lookup protects a store written before the marker existed"
+  (niwa-coordination-test--unavailable-coordination-store t 'request)
+  :doc "an outstanding-request lookup protects a store written before the marker existed"
+  (niwa-coordination-test--unavailable-coordination-store t 'outstanding))
 
 (niwa-deftest niwa-coordination-report/retention-ignores-cached-tramp-absence ()
   (niwa-coordination-test--with-workspace

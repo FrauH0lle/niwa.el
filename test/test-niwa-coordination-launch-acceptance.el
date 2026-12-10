@@ -6,6 +6,7 @@
 
 ;;; Code:
 
+(require 'niwa-acp)
 (require 'niwa-claude-code)
 (require 'niwa-menu)
 (require 'niwa-coordination-test-support
@@ -27,6 +28,7 @@
 
 (defun niwa-coordination-launch-test--mcp-roster (servers)
   "Query the actual MCP endpoint advertised in ACP SERVERS."
+  (should (and (vectorp servers) (> (length servers) 0)))
   (with-temp-buffer
     (let* ((configuration (aref servers 0))
            (socket (aref (alist-get 'args configuration) 2))
@@ -70,24 +72,28 @@
            (providers (mapcar (lambda (model) (concat prefix model)) models))
            (niwa-launch-default-preset 'launch-task)
            (niwa-launch-menu (list (cons 'launch-task providers)))
-           gptel-data mcp-tools)
+           (send (symbol-function 'niwa-acp--send))
+           gptel-data finish-prompt)
       (cl-labels ((capture (fsm)
                     (push (plist-get (gptel-fsm-info fsm) :data) gptel-data)
                     (niwa-coordination-test--transport fsm))
                   (reset ()
-                    (setq gptel-data nil mcp-tools nil)
+                    (setq gptel-data nil)
                     (when (file-exists-p trace) (delete-file trace))
                     (setq niwa-coordination-test--answers '("Fixture complete.")))
-                  (observe (marker model)
+                  (observe (marker model &optional resume)
                     (cl-labels ((prompt () (if native (niwa-coordination-launch-test--wire trace "session/prompt")
                                              (car gptel-data))))
                       (niwa-test--await 10 "Assignment never reached the destination engine"
                         (string-search marker (format "%S" (prompt)))))
-                    (let* ((params (when native (or (niwa-coordination-launch-test--wire trace "session/resume")
-                                                    (niwa-coordination-launch-test--wire trace "session/new"))))
+                    (let* ((params (when native
+                                     (niwa-coordination-launch-test--wire
+                                      trace (if resume "session/resume" "session/new"))))
                            (options (alist-get 'options (alist-get 'claudeCode (alist-get '_meta params))))
                            (data (car gptel-data))
-                           (tools (if native mcp-tools
+                           (tools (if native
+                                      (niwa-coordination-launch-test--mcp-roster
+                                       (alist-get 'mcpServers params))
                                     (mapcar (lambda (item) (plist-get (plist-get item :function) :name))
                                             (plist-get data :tools)))))
                       (should-not (if native gptel-data (file-exists-p trace)))
@@ -96,14 +102,26 @@
                                              (if native (alist-get 'prompt (alist-get 'systemPrompt options))
                                                (format "%S" (plist-get data :messages)))))
                       (should (member "Read" tools))
-                      (should-not (member "Bash" tools)))))
+                      (should-not (member "Bash" tools)))
+                    (when native
+                      (niwa-test--await 5 "ACP prompt did not finish" finish-prompt)
+                      (funcall finish-prompt)
+                      (setq finish-prompt nil))))
         (cl-letf (((symbol-function 'gptel-curl-get-response) #'capture)
                   ((symbol-function 'gptel--url-get-response) #'capture)
                   ((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-acp--send)
+                   (lambda (connection request success &optional failure)
+                     (funcall send connection request
+                              (if (equal "session/prompt" (alist-get :method request))
+                                  ;; Keep MCP live until the wire endpoint has been queried.
+                                  (lambda (result)
+                                    (setq finish-prompt (lambda () (funcall success result))))
+                                success)
+                              failure)))
                   ((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
-                    (lambda (_system mcp &rest _)
-                      (setq mcp-tools (niwa-coordination-launch-test--mcp-roster mcp))
+                    (lambda (&rest _)
                       '(:meta ((responseText . "Fixture complete.")))))))
           (niwa-preset--define
            'launch-task `(:backend ,(if native (niwa-claude-code-register) check-backend)
@@ -137,7 +155,7 @@
                 (niwa-menu--open-model))
               (niwa-view-composer-insert "owner switch marker")
               (niwa-view-send))
-            (observe "owner switch marker" owner-model)))))))
+            (observe "owner switch marker" owner-model t)))))))
 
 (niwa-deftest niwa-coordination/launch-acceptance (:quiet t)
   ,test

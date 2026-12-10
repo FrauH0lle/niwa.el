@@ -131,6 +131,107 @@
   :doc "ACP wire prompt"
   (niwa-coordination-acp-test--completion-admission 'acp))
 
+(defun niwa-coordination-acp-test--delay-commit-reply (workspace phase dispatch)
+  "Delay the helper's reply to DISPATCH after it saves PHASE in WORKSPACE."
+  (let* ((marker (file-name-concat (niwa-workspace-root workspace) "reply-withheld"))
+         (reply "  printf 'end %s\\0' \"$status\"")
+         (delay (format (concat "  if [[ $held == */coordination-lock && ! -e %s ]] "
+                                "&& grep -Fq -- %s %s; then touch %s; IFS= read -r -t 3 _ || :; fi\n")
+                        (shell-quote-argument marker)
+                        (shell-quote-argument (format ":status %s" phase))
+                        (shell-quote-argument (niwa-coordination--file workspace))
+                        (shell-quote-argument marker))))
+    (should (string-search reply niwa-session-control-fs--program-script))
+    (let ((niwa-session-control-fs--program-script
+           (string-replace reply (concat delay reply) niwa-session-control-fs--program-script))
+          (inhibit-quit t))
+      (should-error (funcall dispatch) :type 'niwa-session-control-fs-reply-timeout))
+    (should (file-exists-p marker))))
+
+(defun niwa-coordination-acp-test--replay-before-enqueue (engine report)
+  "Recover a REQUEST or REPORT sent to ENGINE after a durable write times out."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (native (eq engine 'acp))
+           (trace (file-name-concat root "replay.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (marker "replay-enqueue-marker")
+           (phase (if report 'delivering 'launching))
+           (segment (niwa-session-current-segment session))
+           launch)
+      (cl-labels ((received ()
+                    (cl-count-if
+                     (lambda (payload) (string-search marker payload))
+                     (if native
+                         (niwa-coordination-acp-test--sent
+                          (niwa-coordination-acp-test--trace trace) "session/prompt")
+                       payloads))))
+        (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch (lambda (&rest _) nil)))
+                  ((symbol-function 'niwa-acp--send)
+                   (let ((send (symbol-function 'niwa-acp--send)))
+                     (lambda (connection request success &optional failure)
+                       (funcall send connection request
+                                (if (equal "session/prompt" (alist-get :method request)) #'ignore success)
+                                failure)))))
+          (when native
+            (niwa-claude-code-register)
+            (if report
+                (niwa-model-set-session-provider
+                 session (niwa-model-resolve-provider "Claude Code:sonnet") chat)
+              (setq launch '(:model "Claude Code:sonnet")
+                    niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet")))))
+          (if report
+              (let* ((request (niwa-coordination-test--delegate session "Inspect this change."))
+                     (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+                (niwa-test--await 5 "Task did not receive the original assignment" payloads)
+                (niwa-coordination-acp-test--delay-commit-reply
+                 workspace phase (lambda () (niwa-coordination-report
+                                             (buffer-local-value 'niwa--session task) marker))))
+            (niwa-coordination-acp-test--delay-commit-reply
+             workspace phase (lambda () (niwa-coordination-delegate session marker launch))))
+          (let* ((request (car (niwa-coordination-requests workspace)))
+                 (id (plist-get request :id))
+                 (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+                 (mail-id (concat (if report "report:" "request:") id)))
+            (should (eq phase (plist-get request :status)))
+            (should-not (niwa-coordination-mail-seen-p (if report chat task) mail-id))
+            (should (= 0 (received)))
+            (niwa-coordination-replay session)
+            (niwa-coordination-replay session)
+            (niwa-test--await 5 "Replay did not reach the engine"
+              (and (= 1 (received))
+                   (if report (niwa-coordination-mail-seen-p chat mail-id)
+                     (niwa-coordination--assignment-consumed-p task id))))
+            (unless report (niwa-abort task))
+            (niwa-coordination-replay session)
+            (should (= 1 (received)))
+            (should (eq (if report 'delivered 'aborted)
+                        (plist-get (niwa-coordination--get workspace id) :status)))
+            (should-not (niwa-coordination-clear-blocker session))
+            (with-current-buffer chat (niwa-cmd--clear nil))
+            (should-not (equal segment (niwa-session-current-segment session)))))))))
+
+(niwa-deftest niwa-coordination-delegate/replay-after-timeout-before-enqueue ()
+  ,test
+  (test)
+  :doc "gptel task"
+  (niwa-coordination-acp-test--replay-before-enqueue 'gptel nil)
+  :doc "ACP task"
+  (niwa-coordination-acp-test--replay-before-enqueue 'acp nil))
+
+(niwa-deftest niwa-coordination-report/replay-after-timeout-before-enqueue ()
+  ,test
+  (test)
+  :doc "gptel requester"
+  (niwa-coordination-acp-test--replay-before-enqueue 'gptel t)
+  :doc "ACP requester"
+  (niwa-coordination-acp-test--replay-before-enqueue 'acp t))
+
 (defun niwa-coordination-acp-test--lost-launch-ack (engine &optional early-replay report)
   "Abort an ENGINE helper after admission with its launch ack withheld.
 With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
@@ -176,8 +277,7 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
             (and launch-ack (if (eq engine 'acp) acp-result payloads)
                  (not (niwa-agent-control-session-mail-record
                        task-session (format "request:%s" id)))))
-          (should (eq (if early-replay 'unknown 'launching)
-                      (plist-get (niwa-coordination--get workspace id) :status)))
+          (should (eq 'launching (plist-get (niwa-coordination--get workspace id) :status)))
           (niwa-coordination-test--assert-clear-blocked
            chat request task (buffer-local-value 'niwa--current-request task))
           (if report
@@ -196,7 +296,7 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
           (with-current-buffer chat (niwa-cmd--clear nil))
           (should-not (equal segment (niwa-session-current-segment session)))
           (when early-replay
-            (should (eq 'launching (plist-get early-record :unknown-from))))
+            (should (eq 'launching (plist-get early-record :status))))
           ;; An acknowledgement arriving after abort/replay cannot revive it.
           (funcall launch-ack t)
           (niwa-coordination-replay session)
@@ -326,7 +426,7 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
   :doc "ACP child lost"
   (niwa-coordination-acp-test--waiting-for-subtask 'acp 'lost))
 
-(niwa-deftest niwa-coordination-report/reopen-releases-parent-after-child-loss ()
+(niwa-deftest niwa-coordination-report/reopen-releases-parent-after-child-loss (:quiet t)
   ,test
   (test)
   :doc "gptel child aborted"

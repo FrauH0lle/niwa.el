@@ -60,6 +60,7 @@
 (declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs"
                   (directories function))
 (autoload 'niwa-session-control-fs-call-with-locks "niwa-session-control-fs")
+(defvar niwa-session-control-fs--lock-budget)
 (declare-function niwa-session-control-fs-lock-session-run "niwa-session-control-fs"
                   (session operations))
 (declare-function niwa-session-control-fs-program-value "niwa-session-control-fs" (result))
@@ -103,20 +104,40 @@
   (list :op 'write :path (niwa-coordination--initialization-marker workspace)
         :content "initialized\n"))
 
-(defun niwa-coordination--read (workspace)
-  "Read WORKSPACE's coordination plist; return nil only before initialization."
+(defun niwa-coordination--lock-directory (workspace)
+  "Return the directory all WORKSPACE coordination writers lock."
+  (file-name-concat (niwa-workspace-state-dir workspace) "coordination-lock"))
+
+(defun niwa-coordination--ensure-initialized (workspace lock)
+  "Mark WORKSPACE's observed store under LOCK, acquiring it if nil."
+  (unless (file-exists-p (niwa-coordination--initialization-marker workspace))
+    (if lock
+        (niwa-session-control-fs-program-value
+         (car (niwa-session-control-fs-lock-session-run
+               lock (list (niwa-coordination--mark-initialized-op workspace)))))
+      (let ((niwa-session-control-fs--lock-budget 2))
+        (niwa-session-control-fs-call-with-locks
+         (list (niwa-coordination--lock-directory workspace))
+         (lambda (owner) (niwa-coordination--ensure-initialized workspace owner)))))))
+
+(defun niwa-coordination--read (workspace &optional lock)
+  "Read WORKSPACE's coordination plist, using LOCK if already held.
+Return nil only before initialization."
   (let ((remote-file-name-inhibit-cache t)
-        (file (niwa-coordination--file workspace)))
+        (file (niwa-coordination--file workspace))
+        store)
     (with-temp-buffer
       (condition-case nil
-          (progn (insert-file-contents file) (read (current-buffer)))
+          (progn (insert-file-contents file) (setq store (read (current-buffer))))
         (file-missing
          (condition-case nil
              (progn
                ;; TRAMP can return an empty partial read for a missing file.
                (insert-file-contents (niwa-coordination--initialization-marker workspace))
                (signal 'file-error (list "Initialized coordination store is unavailable" file)))
-           (file-missing nil)))))))
+           (file-missing nil)))))
+    (when store (niwa-coordination--ensure-initialized workspace lock))
+    store))
 
 (defvar niwa-coordination--writer nil
   "Lock-owning helper for the current coordination write transaction.")
@@ -125,17 +146,10 @@
   "Call FUNCTION on WORKSPACE's freshly read store under its writer lock.
 Keep mailbox and session operations outside FUNCTION."
   (niwa-session-control-fs-call-with-locks
-   (list (file-name-concat (niwa-workspace-state-dir workspace) "coordination-lock"))
+   (list (niwa-coordination--lock-directory workspace))
    (lambda (lock)
-     (let ((niwa-coordination--writer lock)
-           (store (niwa-coordination--read workspace)))
-       (when (and store
-                  (let ((remote-file-name-inhibit-cache t))
-                    (not (file-exists-p (niwa-coordination--initialization-marker workspace)))))
-         (niwa-session-control-fs-program-value
-          (car (niwa-session-control-fs-lock-session-run
-                lock (list (niwa-coordination--mark-initialized-op workspace))))))
-       (funcall function store)))))
+     (let ((niwa-coordination--writer lock))
+       (funcall function (niwa-coordination--read workspace lock))))))
 
 (defun niwa-coordination--write (workspace store)
   "Replace WORKSPACE's coordination record with STORE under its writer lock."
@@ -174,6 +188,8 @@ For a new ID, FUNCTION receives nil and its result is appended."
                             :test #'equal))
          (record (funcall function previous)))
     (unless (eq previous record)
+      (unless (eq 'launching (niwa-coordination--phase record))
+        (cl-remf record :assignment))
       (niwa-coordination--write
        workspace
        (plist-put store :requests
@@ -470,35 +486,42 @@ nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
                      id (error-message-string err)) :warning)))))
       t)))
 
+(defun niwa-coordination--dispatch-assignment (workspace request)
+  "Enqueue REQUEST's saved assignment in WORKSPACE under its stable mail ID."
+  (let* ((id (plist-get request :id))
+         (niwa-coordination--sending (cons id niwa-coordination--sending)))
+    (niwa-coordination--send
+     workspace id 'REQUEST (plist-get request :requester-id)
+     (plist-get request :recipient-id) (plist-get request :assignment)
+     (lambda (success)
+       (niwa-coordination--set-status workspace id (if success 'awaiting 'failed)
+                                      :from '(launching))))))
+
 (defun niwa-coordination--request (workspace session id task-id assignment launch
-                                             &optional origin)
+                                            &optional origin)
   "Record request ID of WORKSPACE from SESSION to TASK-ID; commit its REQUEST mail.
 ASSIGNMENT is the mail body and LAUNCH the resolved launch kept for display.
 When LAUNCH is nil, check and reuse TASK-ID's launch within the write.
-The commit acknowledges later; until then the request is `launching'."
-  (niwa-coordination--with-store
-   workspace
-   (lambda (store)
-     (let ((launch (or launch
-                       (plist-get (niwa-coordination--follow-up-target
-                                   session task-id (plist-get store :requests)) :launch))))
-       (niwa-coordination--update-in-store
-        workspace store id
-        (lambda (_) (list :id id :requester-id (niwa-session-session-id session)
-                          :recipient-id task-id :launch launch :status 'launching
-                          :origin (or origin (list :kind 'owner))))))))
-  (unless (niwa-coordination--send
-           workspace id 'REQUEST (niwa-session-session-id session) task-id
-           (concat assignment
-                   "\n\nWhen finished, send one report to the requester with "
-                   "the Delegate tool's report action.")
-           (lambda (success)
-             (niwa-coordination--set-status workspace id
-                                            (if success 'awaiting 'failed)
-                                            :from '(launching))))
-    (niwa-coordination--set-status workspace id 'failed :from '(launching))
-    (user-error "Request %s could not be delivered to task session %s"
-                id task-id))
+The saved assignment allows replay until the mailbox acknowledges the commit."
+  (let ((request
+         (niwa-coordination--with-store
+          workspace
+          (lambda (store)
+            (let ((launch (or launch
+                              (plist-get (niwa-coordination--follow-up-target
+                                          session task-id (plist-get store :requests)) :launch))))
+              (niwa-coordination--update-in-store
+               workspace store id
+               (lambda (_)
+                 (list :id id :requester-id (niwa-session-session-id session)
+                       :recipient-id task-id :launch launch :status 'launching
+                       :assignment (concat assignment
+                                           "\n\nWhen finished, send one report to the requester with "
+                                           "the Delegate tool's report action.")
+                       :origin (or origin (list :kind 'owner))))))))))
+    (unless (niwa-coordination--dispatch-assignment workspace request)
+      (niwa-coordination--set-status workspace id 'failed :from '(launching))
+      (user-error "Request %s could not be delivered to task session %s" id task-id)))
   (niwa-coordination--get workspace id))
 
 (defun niwa-coordination--follow-up-target (session task-id requests)
@@ -567,13 +590,13 @@ request record."
         (niwa-coordination--request workspace session id (cdr result) assignment
                                     (car result) origin)))))
 
-(defun niwa-coordination--deliver (workspace id)
+(defun niwa-coordination--deliver (workspace id &optional retry)
   "Commit request ID's saved report in WORKSPACE to its requester's mailbox.
-The record is marked `delivering' first, so a lost acknowledgement leaves a
-state replay can examine but never blindly repeat.  An unavailable requester
-leaves the report saved."
+Mark the record `delivering' first.  RETRY resumes that phase when replay has
+checked for an existing receipt.  An unavailable requester leaves the report
+saved."
   (when-let* ((request (niwa-coordination--set-status workspace id 'delivering
-                                                     :from '(reported))))
+                                                     :from (if retry '(delivering) '(reported)))))
     ;; A refusal or error signalled before the commit leaves the report exactly
     ;; as the task wrote it, still `reported'; only a lost acknowledgement after
     ;; a possible commit stays `delivering' for replay to classify.
@@ -751,9 +774,9 @@ change the status of a report already saved, even if its sender is gone."
 
 (defun niwa-coordination-replay (session)
   "Settle the requests SESSION made that a close or crash left uncertain.
-A saved report is delivered; a commit with a lost acknowledgement becomes
-settled only on evidence of the mail, otherwise `unknown'.  Recheck an idle
-task whose last child may have ended while it was closed."
+Settle on evidence of a receipt, or retry saved mail with its original ID.
+Keep inaccessible deliveries `unknown'.  Recheck an idle task whose last
+child may have ended while it was closed."
   (let ((workspace (niwa-session-workspace session))
         (sid (niwa-session-session-id session)))
     (dolist (request (niwa-coordination-requests workspace))
@@ -772,10 +795,19 @@ task whose last child may have ended while it was closed."
                    (launching (eq status 'launching))
                    (mail-id (format "%s:%s" (if launching "request" "report") id))
                    (seen (and buffer (niwa-coordination-mail-seen-p buffer mail-id))))
-              (niwa-coordination--set-status
-               workspace id (if seen (if launching 'awaiting 'delivered) 'unknown)
-               :from (list status)
-               :drop (and seen (not launching) '(:report)))))))))
+              (cond
+               (seen
+                (niwa-coordination--set-status workspace id (if launching 'awaiting 'delivered)
+                                               :from (list status)
+                                               :drop (and (not launching) '(:report))))
+               ((and buffer launching (plist-get request :assignment))
+                (when-let* ((current (niwa-coordination--get workspace id))
+                            ((eq 'launching (niwa-coordination--phase current))))
+                  (unless (niwa-coordination--dispatch-assignment workspace current)
+                    (niwa-coordination--set-status workspace id 'unknown :from '(launching)))))
+               ((and buffer (not launching) (plist-get request :report))
+                (niwa-coordination--deliver workspace id t))
+               (t (niwa-coordination--set-status workspace id 'unknown :from (list status))))))))))
     (niwa-coordination--recheck-idle-task workspace sid)))
 
 (defun niwa-coordination-abort-task (session)
