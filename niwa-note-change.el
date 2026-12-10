@@ -497,6 +497,30 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
     (when (and confirm (not (yes-or-no-p "All selected files match their before images.  Apply again? ")))
       (user-error "Apply cancelled"))))
 
+(defun niwa-note-change--compare-test-run (binding run &optional prediction)
+  "Compare RUN to the checkout for BINDING, or use PREDICTION's pending pairs."
+  (let* ((tested (plist-get run :revision))
+         (result (plist-get run :result))
+         (ignore-change (cl-some (lambda (pair)
+                                   (equal ".gitignore" (file-name-nondirectory
+                                                        (plist-get (car pair) :path))))
+                                 prediction))
+         (revision (and run (not ignore-change)
+                        (condition-case err
+                            (niwa-note-draft-revision binding (plist-get binding :origin) prediction)
+                          (error (message "niwa: Could not compare draft revision: %s"
+                                          (error-message-string err))
+                                 nil))))
+         (match (and revision (equal tested revision))))
+    (list :summary (cond
+                    ((not run) "No draft test recorded.")
+                    (ignore-change "Apply changes ignore rules; comparison will follow Apply.")
+                    ((and match (eq result 'passed)) "Matches the passing draft run.")
+                    ((not revision) "Could not compare the accepted bytes with the draft run.")
+                    ((not match) "Accepted bytes differ from the last draft run.")
+                    (t "Matches the last draft run, but no pass was verified."))
+          :tested-revision tested :revision revision :draft-result result :match match)))
+
 (defun niwa-note-change--test-evidence (session record pairs)
   "Compare SESSION's tested draft to RECORD's proposed accepted PAIRS."
   (if (not (plist-get record :draft-id))
@@ -506,30 +530,16 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
            (_ (unless (equal root (plist-get record :draft-id))
                 (user-error "This change's draft is unavailable; nothing applied")))
            (run (niwa-note-draft-last-run binding))
-           (tested (plist-get run :revision))
-           (result (plist-get run :result))
-           (accepted (and run
-                          (condition-case err
-                              (niwa-note-draft-revision binding (plist-get binding :origin) pairs)
-                            (error (message "niwa: Could not compare draft revision: %s"
-                                            (error-message-string err))
-                                   nil))))
-           (match (and accepted (equal tested accepted)))
-           (summary
-            (cond
-             ((not run) "No draft test recorded.")
-             ((and match (eq result 'passed)) "Matches the passing draft run.")
-             ((not accepted) "Could not compare the accepted bytes with the draft run.")
-             ((not match) "Accepted bytes differ from the last draft run.")
-             (t "Matches the last draft run, but no pass was verified."))))
-      (when (and run (not (and match (eq result 'passed))) (not noninteractive))
-        (pcase (read-char-choice (concat summary "  [r] Rerun current draft  [a] Apply  [q] Cancel ")
+           (prediction (niwa-note-change--compare-test-run binding run pairs)))
+      (when (and run (not (and (plist-get prediction :match) (eq (plist-get run :result) 'passed)))
+                 (not noninteractive))
+        (pcase (read-char-choice (concat (plist-get prediction :summary)
+                                         "  [r] Rerun current draft  [a] Apply  [q] Cancel ")
                                  '(?r ?a ?q))
           (?r (niwa-note-conversation-rerun session run)
               (user-error "Rerunning in the draft; Apply again after it finishes"))
           (?q (user-error "Apply cancelled"))))
-      (list :summary summary :tested-revision tested :accepted-revision accepted
-            :draft-result result))))
+      (plist-put prediction :run run))))
 
 (defun niwa-note-change--commit (note record plan)
   "Commit NOTE's changes from PLAN and retain exact pairs under RECORD's turn."
@@ -567,7 +577,9 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
              (test-evidence (niwa-note-change--test-evidence session record pairs))
              (intent (list :id proposal-id :session-id id :turn turn
                            :as-proposed as-proposed :offered (length offered) :pairs pairs
-                           :test-evidence test-evidence))
+                           :test-preflight (list :tested-revision (plist-get test-evidence :tested-revision)
+                                                 :predicted-revision (plist-get test-evidence :revision)
+                                                 :draft-result (plist-get test-evidence :draft-result))))
              (bytes (encode-coding-string (niwa-session-artifacts-printed-value intent) 'utf-8-unix))
              (attempt (list :digest (secure-hash 'sha256 bytes)
                             :paths (mapcar (lambda (change) (plist-get change :path)) changes)))
@@ -593,6 +605,8 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
             (with-current-buffer buffer (undo-boundary))))
         (niwa-change-commit changes :keep-links t :before-write #'niwa-note-change--saved
                             :check-at-write t)
+        (setq test-evidence (niwa-note-change--compare-test-run
+                             (niwa-session-draft session) (plist-get test-evidence :run)))
         (dolist (change changes)
           (when-let* ((buffer (niwa-change--visiting-buffer (plist-get change :path))))
             (with-current-buffer buffer (undo-boundary))))

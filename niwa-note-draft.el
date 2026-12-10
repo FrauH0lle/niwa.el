@@ -137,8 +137,8 @@ Recognize drafts from other Emacs configurations without trusting their paths."
     (when (file-exists-p file) (delete-file file))
     (delete-directory draft t)))
 
-(defun niwa-note-draft-discard-published (session)
-  "Remove SESSION's validated private Note draft, not its conversation."
+(defun niwa-note-draft-discard-published (session archive)
+  "Remove SESSION's validated private Note draft after ARCHIVE saves its status."
   (unless (niwa-session-note-conversation session)
     (user-error "Only Note drafts can be discarded here"))
   (let* ((binding (niwa-session-draft session))
@@ -147,7 +147,9 @@ Recognize drafts from other Emacs configurations without trusting their paths."
          (evidence (niwa-note-draft--run-file binding)))
     (niwa-note-draft-restore draft (niwa-workspace-root (niwa-session-workspace session))
                              (niwa-session-session-id session))
+    (funcall archive)
     (delete-directory draft t)
+    (setf (niwa-session-draft session) nil)
     (when (file-exists-p evidence) (delete-file evidence))
     (delete-file file)))
 
@@ -280,7 +282,7 @@ Recognize drafts from other Emacs configurations without trusting their paths."
                 (if (stringp link)
                     (let ((peer (concat (file-name-directory name) link))
                           (parent (file-name-directory path)))
-                      (unless (and (not (file-name-absolute-p link))
+                (unless (and (not (file-name-absolute-p link))
                                    (equal parent (file-truename parent))
                                    (gethash peer inputs)
                                    (niwa-note-draft--file origin peer))
@@ -327,25 +329,27 @@ Hash literal bytes: attributes and clean filters must not rewrite a baseline."
     (pcase-dolist (`(,name ,_ ,stat) inventory)
       ;; shortcut: scan common build entry points and generated dependency metadata,
       ;; extend the list when a real project exposes another recurring format.
-      (when (and (not (cadr stat))
-                 (string-match-p
-                  (rx (or bos "/")
-                      (or "Makefile" "makefile" "GNUmakefile" "CMakeCache.txt"
-                          "CMakeLists.txt" "package.json" "package-lock.json"
-                          "pyproject.toml" "direct_url.json" "Cargo.toml" "go.mod"
-                          (seq (+ (not (any "/"))) (or ".pth" ".egg-link" ".pc"))) eos)
-                  name))
-        (with-temp-buffer
-          (insert-file-contents-literally (file-name-concat draft name)
-                                          nil 0 (min (nth 2 stat) 65536))
-          (when (re-search-forward origin-pattern nil t)
-            (push (format "%S" name) absolute))
-          (goto-char (point-min))
-          (when (re-search-forward
-                 (rx (or (seq symbol-start "git" (+ blank)
-                              (or "describe" "log" "show" "rev-list"))
-                         "setuptools_scm" "hatch-vcs")) nil t)
-            (push (format "%S" name) history)))))
+      (when (string-match-p
+             (rx (or bos "/")
+                 (or "Makefile" "makefile" "GNUmakefile" "CMakeCache.txt"
+                     "CMakeLists.txt" "package.json" "package-lock.json"
+                     "pyproject.toml" "direct_url.json" "Cargo.toml" "go.mod"
+                     (seq (+ (not (any "/"))) (or ".pth" ".egg-link" ".pc"))) eos)
+             name)
+        (let* ((link (cadr stat))
+               (file (niwa-note-draft--file
+                      draft (if link (concat (file-name-directory name) link) name))))
+          (with-temp-buffer
+            (insert-file-contents-literally file nil 0
+                                            (min (file-attribute-size (file-attributes file)) 65536))
+            (when (re-search-forward origin-pattern nil t)
+              (push (format "%S" name) absolute))
+            (goto-char (point-min))
+            (when (re-search-forward
+                   (rx (or (seq symbol-start "git" (+ blank)
+                                (or "describe" "log" "show" "rev-list"))
+                           "setuptools_scm" "hatch-vcs")) nil t)
+              (push (format "%S" name) history))))))
     (delq nil
           (list (when absolute
                   (format "Absolute checkout paths in %s can read or write the original"
@@ -481,7 +485,7 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
                           (link (unless (and (not (file-name-absolute-p link))
                                              (string-prefix-p root (file-truename path)))
                                   (user-error "Draft revision cannot verify an external link: %s" name))
-                                (list 'link link))
+                                (list 'link (secure-hash 'sha256 (encode-coding-string link 'utf-8-unix))))
                           ((file-regular-p path)
                            (let ((stat (niwa-note-draft--stat path))
                                  (snapshot (niwa-change-snapshot path)))
@@ -492,8 +496,9 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
                                    (secure-hash 'sha256 (plist-get snapshot :bytes)))))
                           ((file-exists-p path)
                            (user-error "Unsupported draft revision input: %s" name)))))
-              (prin1 (cons name entry) (current-buffer))
-              (terpri (current-buffer))))))
+              (insert (secure-hash 'sha256 (encode-coding-string name 'utf-8-unix)) " "
+                      (if (eq (car entry) 'link) "link" (number-to-string (car entry)))
+                      " " (cadr entry) "\n")))))
       (secure-hash 'sha256 (current-buffer)))))
 
 (defun niwa-note-draft--run-file (binding)
@@ -511,7 +516,8 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
 (defun niwa-note-draft--save-run (binding run)
   "Write the private command evidence RUN for BINDING."
   (niwa--write-file-atomically (niwa-note-draft--run-file binding)
-                               (prin1-to-string run) 'utf-8-unix #o600))
+                               (let ((print-length nil) (print-level nil)) (prin1-to-string run))
+                               'utf-8-unix #o600))
 
 (defun niwa-note-draft-start-run (session command directory kind)
   "Capture SESSION's saved draft revision before COMMAND runs in DIRECTORY.
@@ -522,7 +528,11 @@ KIND identifies Bash versus an Emacs compilation command."
     (condition-case err
         (let ((run (list :command command :kind kind :directory directory
                          :capture (make-temp-name "run-")
-                         :revision (niwa-note-draft-revision binding root))))
+                         :revision (condition-case err
+                                       (niwa-note-draft-revision binding root)
+                                     (error (message "niwa: Could not hash draft inputs: %s"
+                                                     (error-message-string err))
+                                            nil)))))
           (niwa-note-draft--save-run binding run)
           run)
       (error (message "niwa: Could not capture draft command revision: %s"
@@ -539,6 +549,7 @@ KIND identifies Bash versus an Emacs compilation command."
             (niwa-note-draft--save-run
              binding (append run (list :result
                                        (cond ((not success) 'failed)
+                                             ((not (plist-get run :revision)) 'unknown)
                                              ((equal (plist-get run :revision)
                                                      (niwa-note-draft-revision binding root))
                                               'passed)

@@ -736,20 +736,26 @@ owners is dropped."
                (or (plist-get plist :note-conversation)
                    (eq (plist-get plist :preset-name) 'niwa-note))))
          (raw-directory (plist-get plist :working-directory))
-         (draft (when (or note-conversation
-                          (niwa-note-draft-directory-name-p raw-directory))
+         (discarded (eq note-conversation 'discarded))
+         (draft (when (and (not discarded)
+                           (or note-conversation (niwa-note-draft-directory-name-p raw-directory)))
                   (niwa-note-draft-restore raw-directory (niwa-workspace-root workspace)
                                            (plist-get plist :session-id))))
+         (draft-directory (cond (draft (plist-get draft :draft))
+                                (discarded
+                                 (unless (niwa-note-draft-directory-name-p raw-directory)
+                                   (user-error "Invalid discarded Note draft directory"))
+                                 raw-directory)))
          (execution-target
           (let* ((target
                   (niwa-execution-target-create
-                   (if draft (plist-get draft :draft) (niwa-workspace-root workspace))))
+                   (or draft-directory (niwa-workspace-root workspace))))
                  (incarnation (plist-get plist :target-incarnation)))
             (niwa-execution-target-restore-incarnation
              target incarnation)
             target))
          (working-directory
-          (if draft (plist-get draft :draft)
+          (or draft-directory
             (niwa-session-codec--working-directory-from-plist
              plist workspace execution-target)))
          (prompt-index (plist-get plist :prompt-index))

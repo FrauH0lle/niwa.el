@@ -691,9 +691,6 @@ caches never become fork authority."
              (rename-file (directory-file-name staging-path)
                           (directory-file-name new-save-path))
              (setq published t)
-             (when (niwa-session-external-conversations child)
-               ;; An interrupted restore can leave the published child visible.
-               (setq niwa-session-rewind--native-committed t))
              ;; Reservation finalization must address the moved lease.
              (setf (niwa-session-save-path child) new-save-path)))
           (setf (niwa-session-publication child)
@@ -706,8 +703,10 @@ caches never become fork authority."
           (kill-buffer staging-buffer)
           (setq child-buffer
                 (niwa-session-persistence-restore
-                 new-save-path "fork" child)
-                committed t)
+                 new-save-path "fork" child))
+          (setq committed t)
+          (when (niwa-session-external-conversations child)
+            (setq niwa-session-rewind--native-committed t))
           child-buffer)
       (unless committed
         (when-let* ((failed-buffer

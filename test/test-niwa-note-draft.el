@@ -57,6 +57,35 @@
           (should-not (directory-files parent nil directory-files-no-dot-files-regexp)))
       (delete-directory root t))))
 
+(niwa-deftest niwa-note-draft-create/linked-makefile-warning
+  (:quiet t)
+  (let ((root (make-temp-file "niwa-draft-linked-makefile-" t)) prompt)
+    (unwind-protect
+        (pcase-let ((`(,origin ,parent) (niwa-note-draft-test--fixture root)))
+          (write-region (format "all:\n\ttouch %s/out\n\tgit describe\n" origin)
+                        nil (file-name-concat origin "rules.mk") nil 'silent)
+          (make-symbolic-link "rules.mk" (file-name-concat origin "Makefile"))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (text) (setq prompt text) t)))
+            (niwa-note-draft-create origin parent nil #'always))
+          (should (and prompt (string-search "Absolute checkout paths" prompt)))
+          (should (string-search "Git history" prompt))
+          (should (string-search "Makefile" prompt)))
+      (delete-directory root t))))
+
+(niwa-deftest niwa-note-draft-revision/print-limits
+  (:quiet t)
+  (let ((root (make-temp-file "niwa-draft-print-limits-" t)))
+    (unwind-protect
+        (pcase-let* ((`(,origin ,parent) (niwa-note-draft-test--fixture root))
+                     (binding (niwa-note-draft-create origin parent nil #'always))
+                     (draft (plist-get binding :draft))
+                     (revision (niwa-note-draft-revision binding draft)))
+          (let ((print-length 2) (print-level 1))
+            (should (equal revision (niwa-note-draft-revision binding draft)))
+            (write-region "new bytes\n" nil (file-name-concat draft "source.txt") nil 'silent)
+            (should-not (equal revision (niwa-note-draft-revision binding draft)))))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-note-draft-create ()
   ,test
   (test)

@@ -1062,12 +1062,14 @@ buffer created from them with a `default-directory' that no longer exists.
 Every process started from such a buffer then fails, including publication,
 so the session would be stuck behind a pending publication it cannot retry.
 Retarget the session and every live buffer still naming the missing
-directory, then report the move once.  Remote directories are not probed:
+directory, then report the move once.  Notes never fall back to the checkout.
+Remote directories are not probed:
 this runs on every mutation and must not add a target round trip.  Return
 the new directory when SESSION was moved, nil otherwise."
   (let ((old (niwa-session-working-directory session))
         (workspace (niwa-session-workspace session)))
     (when (and (stringp old)
+               (not (niwa-session-note-conversation session))
                (not (file-remote-p old))
                (not (file-directory-p old))
                workspace)

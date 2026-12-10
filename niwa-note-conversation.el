@@ -144,7 +144,16 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
                                               'niwa-note-conversation--compile-session buffer))
                                  (get-buffer-process buffer))) (buffer-list)))
         (user-error "Stop active work and resolve pending input before discarding the draft"))
-      (niwa-note-draft-discard-published session)
+      (niwa-note-draft-discard-published
+       session
+       (lambda ()
+         (let ((previous (niwa-session-note-conversation session)))
+           (setf (niwa-session-note-conversation session) 'discarded)
+           (condition-case err
+               (niwa-session-artifacts-save session data nil t)
+             ((error quit)
+              (setf (niwa-session-note-conversation session) previous)
+              (signal (car err) (cdr err)))))))
       (message "niwa: Note draft discarded. Changes outside it were not reverted."))))
 
 (defun niwa-note-conversation-attention-state (properties)

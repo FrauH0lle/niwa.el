@@ -1816,7 +1816,6 @@ process-filter appends use the published path."
    (round (* 1000.0 (- (float-time) (niwa-execution--record-started-at record)))))
   (niwa-execution--arm-mutation record)
   (when-let* (((eq (niwa-execution--record-kind record) 'bash))
-              ((niwa-execution--record-mutating-p record))
               (session (niwa-execution--origin-session (niwa-execution--record-origin record)))
               ((niwa-session-draft session))
               (args (niwa-execution--origin-tool-args (niwa-execution--record-origin record)))

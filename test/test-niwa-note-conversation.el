@@ -18,6 +18,7 @@
 (require 'niwa-notes)
 (require 'niwa-notes-list)
 (require 'niwa-models)
+(require 'niwa-reminders)
 
 (require 'niwa-session-persistence)
 (require 'niwa-session-codec)
@@ -172,11 +173,14 @@
     (niwa-test--await 5 "Note answer did not settle"
       (not (niwa-turn-busy-p (plist-get info :buffer))))))
 
-(defun niwa-note-conversation-test--build-journey (engine)
-  "Run Note Send, draft build, reopen and Apply through fixture ENGINE."
+(defun niwa-note-conversation-test--build-journey (engine &optional expose-input)
+  "Run the Note build and Apply through ENGINE.
+With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
   (let ((niwa-note-conversation-test--linked t))
     (niwa-note-conversation-test--with-source
-      (let* ((patch "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+proposed code\n*** End Patch\n")
+      (let* ((patch (concat "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+proposed code\n"
+                            (when expose-input "*** Update File: .gitignore\n@@\n-config.local\n")
+                            "*** End Patch\n"))
              (effect (file-name-concat fixture "outside"))
              (command (format "make --no-print-directory && printf effect > %s"
                               (shell-quote-argument effect)))
@@ -185,7 +189,9 @@
              (acp--shutdown-grace-period 0)
              (niwa-claude-code-directory (file-name-concat fixture "claude"))
              view data session draft id uuid)
-        (write-region "required.env\nbuild.ok\n" nil (file-name-concat root ".gitignore") nil 'silent)
+        (write-region "required.env\nbuild.ok\nconfig.local\n" nil (file-name-concat root ".gitignore") nil 'silent)
+        (when expose-input
+          (write-region "checkout only\n" nil (file-name-concat root "config.local") nil 'silent))
         (write-region "enabled\n" nil (file-name-concat root "required.env") nil 'silent)
         (write-region (concat "all:\n\ttest \"$$(cat required.env)\" = enabled\n"
                               "\tgrep -Fxq 'proposed code' source.el\n\tprintf passed > build.ok\n")
@@ -201,7 +207,10 @@
                                                  (args . ((patch . ,patch))))]
                                                [((name . "Bash") (id . "build")
                                                  (args . ((command . ,command)
-                                                          (description . "Build note fixture"))))]])))))))
+                                                          (description . "Build note fixture"))))]
+                                               [((name . "Bash") (id . "read-check")
+                                                 (args . ((command . "grep -Fxq 'absent line' source.el")
+                                                          (description . "Check proposed bytes"))))]])))))))
           (when (eq engine 'acp)
             (setq gptel-backend (niwa-claude-code-register) gptel-model 'sonnet))
           (let ((note (niwa-note-create "Build the proposed change")))
@@ -227,9 +236,11 @@
           (should (equal "effect" (niwa-test--read-file effect)))
           (let* ((binding (niwa-session-draft session))
                  (run (niwa-note-draft-last-run binding)))
-            (should (eq 'passed (plist-get run :result)))
+            (should (eq (if (eq engine 'acp) 'failed 'passed) (plist-get run :result)))
+            (when (eq engine 'acp)
+              (should (equal "grep -Fxq 'absent line' source.el" (plist-get run :command))))
             (should (equal (niwa-note-draft-revision binding draft) (plist-get run :revision))))
-          (when (eq engine 'gptel)
+          (when (and (eq engine 'gptel) (not expose-input))
             (let* ((note (niwa-note-resolve uuid workspace))
                    (record (overlay-get note 'niwa-note-prepared-change))
                    (before (niwa-change-snapshot file))
@@ -254,20 +265,38 @@
                  (session (buffer-local-value 'niwa--session data))
                  (save-path (niwa-session-save-path session)))
             (should (equal id (niwa-session-session-id session)))
-            (niwa-note-apply-change note)
+            (let (summary)
+              (cl-letf (((symbol-function 'niwa-reminders-queue-turn-event)
+                         (lambda (_data _event text) (setq summary text))))
+                (niwa-note-apply-change note))
+              (should (string-search (cond (expose-input "Accepted bytes differ")
+                                             ((eq engine 'acp) "Matches the last draft run, but no pass was verified")
+                                             (t "Matches the passing draft run"))
+                                     summary)))
             (should (string-search "proposed code" (niwa-test--read-file file)))
             (let* ((logical (niwa-note-change--intent-name record))
                    (intent (car (read-from-string
                                  (niwa-session-artifacts-read-artifact session logical t))))
-                   (evidence (plist-get intent :test-evidence)))
-              (should (eq 'passed (plist-get evidence :draft-result)))
-              (should (equal (plist-get evidence :accepted-revision) (plist-get evidence :tested-revision))))
+                   (evidence (plist-get intent :test-preflight)))
+              (should (eq (if (eq engine 'acp) 'failed 'passed) (plist-get evidence :draft-result)))
+              (if expose-input
+                  (should-not (plist-get evidence :predicted-revision))
+                (should (equal (plist-get evidence :predicted-revision) (plist-get evidence :tested-revision)))))
             (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
               (with-current-buffer reopened (niwa-note-discard-draft)))
             (should-not (file-exists-p draft))
             (should (file-directory-p save-path))
             (should (equal "effect" (niwa-test--read-file effect)))
-            (should (string-search "proposed code" (niwa-test--read-file file)))))))))
+            (should (string-search "proposed code" (niwa-test--read-file file)))
+            (niwa-chat-discard-buffers data t)
+            (should-not (buffer-live-p data))
+            (niwa-note-revert-change uuid nil workspace)
+            (let* ((data (niwa-session-control-transfer-root-buffer-for-id id))
+                   (archived (buffer-local-value 'niwa--session data)))
+              (should (equal draft (niwa-session-working-directory archived)))
+              (should-error (niwa-note-draft-session-root archived) :type 'user-error))
+            (should (string-search "selected code" (niwa-test--read-file file)))
+            (should (equal "effect" (niwa-test--read-file effect)))))))))
 
 (niwa-deftest niwa-note-draft-build-journey
   (:quiet t)
@@ -276,7 +305,9 @@
   :doc "gptel builds and applies the proposed bytes using a copied ignored input"
   (niwa-note-conversation-test--build-journey 'gptel)
   :doc "ACP builds and applies the proposed bytes using a copied ignored input"
-  (niwa-note-conversation-test--build-journey 'acp))
+  (niwa-note-conversation-test--build-journey 'acp)
+  :doc "Apply detects a checkout-only input exposed by the accepted ignore rules"
+  (niwa-note-conversation-test--build-journey 'gptel t))
 
 (niwa-deftest niwa-note-send/streaming-frame
   (:quiet t)
