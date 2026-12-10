@@ -44,6 +44,10 @@
     (should (string-search "draft inputs changed after the recorded command"
                            (plist-get (niwa-note-change--compare-test-run
                                        nil '(:command "pwd" :result passed :revision changed))
+                                      :summary)))
+    (should (string-search "Draft inputs were not captured for `false`"
+                           (plist-get (niwa-note-change--compare-test-run
+                                       nil '(:command "false" :result failed :revision not-captured))
                                       :summary)))))
 
 (defvar niwa-note-change-test--workspace-type 'file

@@ -518,6 +518,7 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
                     (ignore-change "Apply changes ignore rules; comparison will follow Apply.")
                     ((and match (eq result 'passed)) (format "Matches the draft run of `%s` (exit 0)." command))
                     ((eq tested 'changed) "Could not compare: draft inputs changed after the recorded command.")
+                    ((eq tested 'not-captured) (format "Draft inputs were not captured for `%s`." command))
                     ((not revision) "Could not compare the accepted bytes with the draft run.")
                     ((not match) "Accepted bytes differ from the last draft run.")
                     (t (format "Matches the draft run of `%s`, but no pass was verified." command)))

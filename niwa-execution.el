@@ -1826,7 +1826,8 @@ process-filter appends use the published path."
                                      (niwa-execution--record-workdir record) 'bash)))
   (niwa-execution--launch-managed
    record (if-let* ((run (niwa-execution--record-draft-run record)))
-              (niwa-note-draft-run-command run command)
+              (let ((default-directory (niwa-execution--record-workdir record)))
+                (niwa-note-draft-run-command run command))
             command))
   (unless (niwa-execution--record-finished-p record)
     (niwa-execution--arm-managed-timers record)))

@@ -670,7 +670,9 @@ caches never become fork authority."
     (child buffer staging-buffer parent-save-path staging-path new-save-path
            picked-segment picked-cum-turn additional-roots)
   "Stage, publish, and restore CHILD as one session-artifact transaction."
-  (let (child-buffer published committed)
+  (let ((native (niwa-session-external-conversations child))
+        (prior-native-commit (bound-and-true-p niwa-session-rewind--native-committed))
+        child-buffer published committed)
     (unwind-protect
         (progn
           (unless (niwa-session-persistence-lock-acquire
@@ -688,14 +690,15 @@ caches never become fork authority."
           (niwa-session-durability-call-with-reserved-lease
            child
            (lambda ()
-             (rename-file (directory-file-name staging-path)
-                          (directory-file-name new-save-path))
-             (setq published t)
-             ;; Reservation finalization must address the moved lease.
-             (setf (niwa-session-save-path child) new-save-path)))
+             (let ((inhibit-quit t))
+               (rename-file (directory-file-name staging-path)
+                            (directory-file-name new-save-path))
+               (setq published t)
+               (when native (setq niwa-session-rewind--native-committed t))
+               ;; Reservation finalization must address the moved lease.
+               (setf (niwa-session-save-path child) new-save-path))))
           (setf (niwa-session-publication child)
                 (niwa-session-publication-read new-save-path))
-          (setq published t)
           (with-current-buffer staging-buffer
             (set-buffer-modified-p nil)
             (set-visited-file-name nil t)
@@ -705,52 +708,51 @@ caches never become fork authority."
                 (niwa-session-persistence-restore
                  new-save-path "fork" child))
           (setq committed t)
-          (when (niwa-session-external-conversations child)
-            (setq niwa-session-rewind--native-committed t))
           child-buffer)
-      (unless committed
-        (when-let* ((failed-buffer
-                     (or child-buffer
-                         (niwa-session-persistence-find-live-buffer
-                          (niwa-session-session-id child)
-                          (niwa-session-buffer-name
-                           (niwa-session-name child)
-                           (niwa-session-workspace child))))))
-          (with-current-buffer failed-buffer
+      (unwind-protect
+          (unless committed
+            (unwind-protect
+                (when-let* ((failed-buffer
+                             (or child-buffer
+                                 (niwa-session-persistence-find-live-buffer
+                                  (niwa-session-session-id child)
+                                  (niwa-session-buffer-name
+                                   (niwa-session-name child)
+                                   (niwa-session-workspace child))))))
+                  (with-current-buffer failed-buffer
+                    (set-buffer-modified-p nil)
+                    (setq-local kill-buffer-hook nil
+                                kill-buffer-query-functions nil))
+                  (when (buffer-live-p failed-buffer)
+                    (kill-buffer failed-buffer)))
+              (let ((inhibit-quit t))
+                (when published
+                  (condition-case nil
+                      (progn
+                        (delete-directory new-save-path t)
+                        (unless (file-attributes (directory-file-name new-save-path))
+                          (setq published nil)
+                          (when native
+                            (setq niwa-session-rewind--native-committed prior-native-commit))))
+                    ((error quit) nil)))
+                (when (file-directory-p staging-path)
+                  (ignore-errors (delete-directory staging-path t)))
+                (let ((remaining
+                       (cond
+                        ((and published (ignore-errors (file-directory-p new-save-path)))
+                         new-save-path)
+                        ((ignore-errors (file-directory-p staging-path))
+                         staging-path))))
+                  (if remaining
+                      (ignore-errors
+                        (niwa-session-persistence-lock-release remaining child))
+                    (ignore-errors
+                      (niwa-session-durability-forget-removed-session child)))))))
+        (when (buffer-live-p staging-buffer)
+          (with-current-buffer staging-buffer
             (set-buffer-modified-p nil)
-            (setq-local kill-buffer-hook nil
-                        kill-buffer-query-functions nil))
-          (when (buffer-live-p failed-buffer)
-            (kill-buffer failed-buffer)))
-        (when published
-          (condition-case nil
-              (progn
-                (delete-directory new-save-path t)
-                (unless (file-attributes (directory-file-name new-save-path))
-                  (setq published nil)))
-            ((error quit) nil))
-          ;; If removal is unconfirmed, retry may still use the published child.
-          (when (and published (niwa-session-external-conversations child))
-            (setq niwa-session-rewind--native-committed t)))
-        (when (file-directory-p staging-path)
-          (ignore-errors (delete-directory staging-path t)))
-        (let ((remaining
-               (cond
-                ((and published
-                      (ignore-errors (file-directory-p new-save-path)))
-                 new-save-path)
-                ((ignore-errors (file-directory-p staging-path))
-                 staging-path))))
-          (if remaining
-              (ignore-errors
-                (niwa-session-persistence-lock-release remaining child))
-            (ignore-errors
-              (niwa-session-durability-forget-removed-session child)))))
-      (when (buffer-live-p staging-buffer)
-        (with-current-buffer staging-buffer
-          (set-buffer-modified-p nil)
-          (setq-local kill-buffer-hook nil))
-        (kill-buffer staging-buffer)))))
+            (setq-local kill-buffer-hook nil))
+          (kill-buffer staging-buffer))))))
 
 (defun niwa-session-fork-provenance-body (session)
   "Return SESSION's fork provenance reminder body, or nil for a non-fork.

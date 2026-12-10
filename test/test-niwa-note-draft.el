@@ -141,6 +141,96 @@
                 (niwa-note-draft-finish-run session run nil)))))
       (delete-directory root t))))
 
+(defmacro niwa-note-draft-test--with-session (&rest body)
+  "Run BODY in a saved local Note draft fixture."
+  (declare (indent 0) (debug body))
+  `(let* ((root (make-temp-file "niwa-draft-test-" t))
+          (user-emacs-directory (file-name-as-directory root)))
+     (unwind-protect
+         (pcase-let* ((`(,origin ,_) (niwa-note-draft-test--fixture root))
+                      (parent (niwa-note-draft--parent)))
+           (make-directory parent)
+           (set-file-modes parent #o700)
+           (let* ((binding (niwa-note-draft-create origin parent nil #'always))
+                  (draft (plist-get binding :draft))
+                  (session (niwa-session-create "draft" (niwa-workspace-for-directory origin)
+                                                draft "draft-regression" binding t))
+                  (default-directory draft))
+             (niwa-note-draft-save binding (niwa-session-session-id session))
+             ,@body))
+       (delete-directory root t))))
+
+(niwa-deftest niwa-note-draft-run/exec-path
+  (:quiet t)
+  (niwa-note-draft-test--with-session
+    (let* ((program "niwa-fixture-exit")
+           (script (file-name-concat parent program))
+           (exec-path (cons parent exec-path)))
+      (write-region "#!/bin/sh\nexit 37\n" nil script nil 'silent)
+      (set-file-modes script #o700)
+      (should (= (call-process program nil nil nil) 37))
+      (let* ((run (niwa-note-draft-start-run session program draft 'bash))
+             (argv (niwa-note-draft-run-command run (list program))))
+        (should (plist-get run :capture))
+        (should (= (apply #'call-process (car argv) nil nil nil (cdr argv)) 37))))))
+
+(niwa-deftest niwa-note-draft-run/capture-setup-failure
+  (:quiet t)
+  (niwa-note-draft-test--with-session
+    (let* ((prior (list :command "true" :result 'passed :revision "old-pass"))
+           (make-temp (symbol-function 'make-temp-file)))
+      (niwa-note-draft--save-run binding prior)
+      (cl-letf (((symbol-function 'make-temp-file)
+                 (lambda (prefix &rest args)
+                   (if (string-prefix-p (file-name-concat draft ".git/") prefix)
+                       (signal 'file-error '("Read-only draft .git"))
+                     (apply make-temp prefix args)))))
+        (let* ((run (niwa-note-draft-start-run session "false" draft 'bash))
+               (argv (niwa-note-draft-run-command run '("false"))))
+          (should (= (apply #'call-process (car argv) nil nil nil (cdr argv)) 1))
+          (niwa-note-draft-finish-run session run nil)))
+      (let ((run (niwa-note-draft-last-run binding)))
+        (should (equal "false" (plist-get run :command)))
+        (should (eq 'failed (plist-get run :result)))
+        (should (eq 'not-captured (niwa-note-draft-tested-revision session run)))))))
+
+(niwa-deftest niwa-note-draft-discard/replacement-during-archive
+  (:quiet t)
+  (niwa-note-draft-test--with-session
+    (let ((moved (file-name-concat parent "moved-draft")))
+      (should-error
+       (niwa-note-draft-discard-published
+        session (lambda (state)
+                  (setf (niwa-session-note-conversation session) state)
+                  (when (eq state 'discarding)
+                    (rename-file (directory-file-name draft) moved)
+                    (make-directory draft)
+                    (write-region "Keep me" nil (file-name-concat draft "sentinel") nil 'silent))))
+       :type 'user-error)
+      (should (eq 'discarding (niwa-session-note-conversation session)))
+      (should (file-exists-p (file-name-concat draft "sentinel")))
+      (should (file-exists-p (file-name-concat moved "source.txt"))))))
+
+(niwa-deftest niwa-note-draft-discard/replacement-at-rename
+  (:quiet t)
+  (niwa-note-draft-test--with-session
+    (let ((moved (file-name-concat parent "moved-draft"))
+          (rename (symbol-function 'rename-file)))
+      (cl-letf (((symbol-function 'rename-file)
+                 (lambda (path target &rest args)
+                   (when (equal path (directory-file-name draft))
+                     (funcall rename path moved)
+                     (make-directory draft)
+                     (write-region "Keep me" nil (file-name-concat draft "sentinel") nil 'silent))
+                   (apply rename path target args))))
+        (should-error
+         (niwa-note-draft-discard-published
+          session (lambda (state) (setf (niwa-session-note-conversation session) state)))
+         :type 'user-error))
+      (should (eq 'discarding (niwa-session-note-conversation session)))
+      (should (file-exists-p (file-name-concat draft "sentinel")))
+      (should (file-exists-p (file-name-concat moved "source.txt"))))))
+
 (niwa-deftest niwa-note-draft-create ()
   ,test
   (test)
