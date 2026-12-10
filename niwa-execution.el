@@ -45,6 +45,7 @@
 
 (declare-function niwa-note-draft-start-run "niwa-note-draft" (session command directory kind))
 (declare-function niwa-note-draft-finish-run "niwa-note-draft" (session run success))
+(declare-function niwa-note-draft-run-command "niwa-note-draft" (run command))
 (autoload 'niwa-note-draft-start-run "niwa-note-draft")
 (autoload 'niwa-note-draft-finish-run "niwa-note-draft")
 
@@ -1823,7 +1824,10 @@ process-filter appends use the published path."
     (setf (niwa-execution--record-draft-run record)
           (niwa-note-draft-start-run session command-text
                                      (niwa-execution--record-workdir record) 'bash)))
-  (niwa-execution--launch-managed record command)
+  (niwa-execution--launch-managed
+   record (if-let* ((run (niwa-execution--record-draft-run record)))
+              (niwa-note-draft-run-command run command)
+            command))
   (unless (niwa-execution--record-finished-p record)
     (niwa-execution--arm-managed-timers record)))
 

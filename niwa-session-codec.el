@@ -35,7 +35,7 @@
 (autoload 'niwa-execution-target-create "niwa-execution-target")
 
 (declare-function niwa-note-draft-directory-name-p "niwa-note-draft" (directory))
-(declare-function niwa-note-draft-restore "niwa-note-draft" (directory origin session-id))
+(declare-function niwa-note-draft-restore "niwa-note-draft" (directory origin session-id &optional discarding))
 (autoload 'niwa-note-draft-directory-name-p "niwa-note-draft")
 (autoload 'niwa-note-draft-restore "niwa-note-draft")
 (autoload 'niwa-execution-target-expand-path "niwa-execution-target")
@@ -740,7 +740,8 @@ owners is dropped."
          (draft (when (and (not discarded)
                            (or note-conversation (niwa-note-draft-directory-name-p raw-directory)))
                   (niwa-note-draft-restore raw-directory (niwa-workspace-root workspace)
-                                           (plist-get plist :session-id))))
+                                           (plist-get plist :session-id)
+                                           (eq note-conversation 'discarding))))
          (draft-directory (cond (draft (plist-get draft :draft))
                                 (discarded
                                  (unless (niwa-note-draft-directory-name-p raw-directory)

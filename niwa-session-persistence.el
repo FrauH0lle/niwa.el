@@ -1501,7 +1501,7 @@ mentions-shown reset to empty hash tables on load."
                           session-id buf-name))
            (cwd-retargeted-p
             (when (and (not live)
-                       (not (eq (niwa-session-note-conversation session) 'discarded))
+                       (not (memq (niwa-session-note-conversation session) '(discarding discarded)))
                        (not (file-directory-p
                              (niwa-session-working-directory session))))
               (setf (niwa-session-working-directory session)

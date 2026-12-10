@@ -325,11 +325,12 @@ proposal replaces the waiting one, while earlier proposals remain in the
 conversation. Applying closes every note included in that conversation as done;
 notes excluded because they have their own conversation stay open.
 
-Note Apply reports whether the checkout, under its new ignore rules, matches
-the last recorded draft run (including read-only checks). Niwa compares saved
-project inputs (including selected ignored inputs) at command start and finish,
-not Git history, other ignored files,
-or the outside environment. When the result does not match, `r` reruns the
+Note Apply names the last draft command, including read-only checks, and
+reports whether the checkout under its new ignore rules matches that run.
+Niwa records saved input metadata in the command process before it runs, and
+hashes the bytes at Apply only if those inputs are unchanged. The comparison includes selected
+ignored inputs but not Git history, other ignored files, or the outside
+environment. When the result does not match, `r` reruns the
 last command in the current draft and leaves the checkout untouched by Apply;
 review selections and concurrent checkout edits can still differ after that
 run. Rerunning can repeat any outside effects of the command.

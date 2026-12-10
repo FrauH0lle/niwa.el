@@ -67,6 +67,9 @@
 (defvar-local niwa-note-conversation--compile-session nil
   "Draft session responsible for this compilation buffer.")
 
+(defvar niwa-note-conversation--rerun nil
+  "Original command evidence while rerunning through compilation.")
+
 (defun niwa-note-conversation--compile (command &rest args)
   "Run ordinary compilation COMMAND with ARGS against this Note's draft.
 Also scope Emacs' pre-compilation saves and the resulting error buffer."
@@ -78,7 +81,7 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
         (apply command args)
       (let* ((root (niwa-note-draft-session-root session))
              (setup compilation-process-setup-function)
-             run
+             run shell-buffer local-shell prior-shell
              (prior-directory (default-value 'compilation-directory))
              (default-directory root)
              (compilation-directory root)
@@ -93,7 +96,15 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
               (lambda ()
                 (when setup (funcall setup))
                 (setq run (niwa-note-draft-start-run
-                           session (car compilation-arguments) default-directory 'compile))))
+                           session (or (plist-get niwa-note-conversation--rerun :command)
+                                       (car compilation-arguments))
+                           (or (plist-get niwa-note-conversation--rerun :directory) default-directory)
+                           (or (plist-get niwa-note-conversation--rerun :kind) 'compile)))
+                (when-let* ((launcher (niwa-note-draft-run-shell run shell-file-name)))
+                  (setq shell-buffer (current-buffer)
+                        local-shell (local-variable-p 'shell-file-name)
+                        prior-shell shell-file-name)
+                  (setq-local shell-file-name launcher))))
              (compilation-start-hook
               (cons (lambda (process)
                       (setq-local niwa-note-conversation--compile-session session)
@@ -106,6 +117,10 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
                                   nil t)))
                     compilation-start-hook)))
         (unwind-protect (apply command args)
+          (when (buffer-live-p shell-buffer)
+            (with-current-buffer shell-buffer
+              (if local-shell (setq shell-file-name prior-shell)
+                (kill-local-variable 'shell-file-name))))
           (setq-default compilation-directory prior-directory))))))
 
 (advice-add 'compile :around #'niwa-note-conversation--compile)
@@ -116,6 +131,7 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
   (let* ((root (niwa-note-draft-session-root session))
          (directory (plist-get run :directory))
          (command (plist-get run :command))
+         (niwa-note-conversation--rerun run)
          (niwa-note-conversation--compile-session session))
     (niwa-note-draft-assert-path root (file-truename directory))
     (compile (if (eq (plist-get run :kind) 'bash)
@@ -146,9 +162,9 @@ Also scope Emacs' pre-compilation saves and the resulting error buffer."
         (user-error "Stop active work and resolve pending input before discarding the draft"))
       (niwa-note-draft-discard-published
        session
-       (lambda ()
+       (lambda (state)
          (let ((previous (niwa-session-note-conversation session)))
-           (setf (niwa-session-note-conversation session) 'discarded)
+           (setf (niwa-session-note-conversation session) state)
            (condition-case err
                (niwa-session-artifacts-save session data nil t)
              ((error quit)

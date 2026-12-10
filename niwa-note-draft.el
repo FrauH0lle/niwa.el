@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'crm)
+(require 'json)
 (require 'seq)
 (require 'subr-x)
 (require 'niwa-change)
@@ -116,9 +117,10 @@ Recognize drafts from other Emacs configurations without trusting their paths."
    (let ((print-length nil) (print-level nil)) (prin1-to-string (cons session-id binding)))
    'utf-8-unix #o600))
 
-(defun niwa-note-draft-restore (directory origin session-id)
-  "Load and validate DIRECTORY's binding for ORIGIN and SESSION-ID."
-  (unless (file-directory-p directory)
+(defun niwa-note-draft-restore (directory origin session-id &optional discarding)
+  "Load DIRECTORY's binding for ORIGIN and SESSION-ID.
+DISCARDING permits a partially removed draft, but never a replacement."
+  (unless (or discarding (file-directory-p directory))
     (user-error "This draft is gone; checkout execution is disabled"))
   (let* ((file (niwa-note-draft--binding-file directory))
          (record (when (and (file-regular-p file) (not (file-symlink-p file)))
@@ -126,7 +128,16 @@ Recognize drafts from other Emacs configurations without trusting their paths."
                      (insert-file-contents file)
                      (let ((read-circle nil)) (read (current-buffer)))))))
     (unless (and record (equal session-id (car record))
-                 (equal directory (niwa-note-draft-directory (cdr record) origin)))
+                 (if discarding
+                     (and (equal directory (plist-get (cdr record) :draft))
+                          (equal (niwa-note-draft--root origin) (plist-get (cdr record) :origin))
+                          (not (file-symlink-p (directory-file-name directory)))
+                          (let ((attrs (file-attributes (directory-file-name directory))))
+                            (or (not attrs)
+                                (and (eq t (file-attribute-type attrs))
+                                     (equal (file-attribute-file-identifier attrs)
+                                            (plist-get (cdr record) :draft-id))))))
+                   (equal directory (niwa-note-draft-directory (cdr record) origin))))
       (user-error "Note draft binding is missing or invalid; checkout execution is disabled"))
     (cdr record)))
 
@@ -138,17 +149,21 @@ Recognize drafts from other Emacs configurations without trusting their paths."
     (delete-directory draft t)))
 
 (defun niwa-note-draft-discard-published (session archive)
-  "Remove SESSION's validated private Note draft after ARCHIVE saves its status."
+  "Remove SESSION's private Note draft; ARCHIVE saves each deletion status."
   (unless (niwa-session-note-conversation session)
     (user-error "Only Note drafts can be discarded here"))
   (let* ((binding (niwa-session-draft session))
-         (draft (niwa-note-draft-session-root session))
+         (draft (plist-get binding :draft))
          (file (niwa-note-draft--binding-file draft))
-         (evidence (niwa-note-draft--run-file binding)))
+         (evidence (niwa-note-draft--run-file binding))
+         (retrying (eq 'discarding (niwa-session-note-conversation session))))
     (niwa-note-draft-restore draft (niwa-workspace-root (niwa-session-workspace session))
-                             (niwa-session-session-id session))
-    (funcall archive)
-    (delete-directory draft t)
+                             (niwa-session-session-id session) retrying)
+    (unless retrying (funcall archive 'discarding))
+    (when (file-directory-p draft) (delete-directory draft t))
+    (when (file-attributes (directory-file-name draft))
+      (user-error "The Note draft was not removed; retry discarding it"))
+    (funcall archive 'discarded)
     (setf (niwa-session-draft session) nil)
     (when (file-exists-p evidence) (delete-file evidence))
     (delete-file file)))
@@ -156,6 +171,8 @@ Recognize drafts from other Emacs configurations without trusting their paths."
 (defun niwa-note-draft-session-root (session)
   "Return SESSION's validated draft directory; return nil for ordinary Chat."
   (when session
+    (when (eq 'discarding (niwa-session-note-conversation session))
+      (user-error "Finish discarding this Note draft before continuing"))
     (if-let* ((binding (niwa-session-draft session)))
         (niwa-note-draft-directory binding
                                    (niwa-workspace-root (niwa-session-workspace session)) t)
@@ -452,26 +469,106 @@ IDENTITY-ONLY skips verifying the baseline's Git object on routine dispatch."
       (user-error "Note draft binding is no longer valid"))
     draft))
 
+(defun niwa-note-draft--revision-names (binding root &optional extra)
+  "List the saved input paths in ROOT for BINDING and proposed EXTRA names."
+  (unless (plist-member binding :ignored-inputs)
+    (user-error "This draft predates revision capture; its copied ignored inputs are unknown"))
+  (let ((stores (niwa-note-draft--session-store-paths (plist-get binding :origin))))
+    (seq-remove
+     (lambda (name) (niwa-note-draft--excluded-input-p name stores))
+     (sort (delete-dups (append (niwa-note-draft--names
+                                root "ls-files" "--cached" "--others" "--exclude-standard" "-z")
+                               (copy-sequence (plist-get binding :ignored-inputs))
+                               extra)) #'string<))))
+
+(defconst niwa-note-draft--fingerprint-script
+  "import hashlib, json, os, subprocess, sys
+
+def fingerprint(config):
+    root, extra, stores = config
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ATTR_NOSYSTEM='1')
+    names = subprocess.check_output(
+        ['git', '--no-optional-locks', '--literal-pathspecs', 'ls-files',
+         '--cached', '--others', '--exclude-standard', '-z'],
+        cwd=root, env=env, stderr=subprocess.DEVNULL).split(b'\\0')
+    digest = hashlib.sha256()
+    reserved = {b'.git', b'.niwa', b'.worktrees', b'.scratch'}
+    stores = tuple(map(os.fsencode, stores))
+    root = os.fsencode(root)
+    for name in sorted(set(names).union(map(os.fsencode, extra)) - {b''}):
+        parts = name.lower().split(b'/')
+        if reserved.intersection(parts) or (name + b'/').startswith(stores):
+            continue
+        if any(part in (b'', b'.', b'..') for part in parts):
+            raise ValueError('invalid draft input path')
+        try:
+            st = os.lstat(os.path.join(root, name))
+            info = (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        except FileNotFoundError:
+            info = None
+        digest.update(repr((name, info)).encode('ascii') + b'\\n')
+    return digest.hexdigest()
+
+if len(sys.argv) == 1:
+    print(fingerprint(json.load(sys.stdin)))
+else:
+    capture = sys.argv[1]
+    try:
+        with open(os.path.join(capture, 'inputs'), encoding='utf-8') as config:
+            stamp = fingerprint(json.load(config))
+        with open(os.path.join(capture, 'fingerprint'), 'x', encoding='ascii') as out:
+            out.write(stamp + '\\n')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass"
+  "Inventory draft metadata, optionally recording it for the shell launcher.")
+
+(defun niwa-note-draft--input-config (binding root)
+  "Return the fingerprint inventory configuration for BINDING at ROOT."
+  (when (plist-member binding :ignored-inputs)
+    (json-serialize
+     (vector root (vconcat (plist-get binding :ignored-inputs))
+             (vconcat (niwa-note-draft--session-store-paths (plist-get binding :origin)))))))
+
+(defun niwa-note-draft--input-fingerprint (binding root)
+  "Fingerprint ROOT's saved input metadata for BINDING at Apply."
+  (when-let* ((config (niwa-note-draft--input-config binding root))
+              (python (executable-find "python3")))
+    (with-temp-buffer
+      (insert config)
+      (let ((coding-system-for-write 'utf-8-unix))
+        (when (eq 0 (call-process-region (point-min) (point-max) python t '(t nil) nil
+                                         "-I" "-c" niwa-note-draft--fingerprint-script))
+          (string-trim (buffer-string)))))))
+
+(defun niwa-note-draft-tested-revision (session run)
+  "Hash RUN's inputs for Apply only if SESSION's draft is unchanged.
+Return `changed' on a verified mismatch, or nil if evidence is missing."
+  (when (plist-get run :result)
+    (if-let* ((fingerprint (plist-get run :fingerprint)))
+        (when-let* ((binding (niwa-session-draft session))
+                    (root (niwa-note-draft-session-root session))
+                    (before (niwa-note-draft--input-fingerprint binding root)))
+          (if (not (equal fingerprint before))
+              'changed
+            (let ((revision (niwa-note-draft-revision binding root)))
+              (when-let* ((after (niwa-note-draft--input-fingerprint binding root)))
+                (if (equal fingerprint after) revision 'changed)))))
+      (plist-get run :revision))))
+
 (defun niwa-note-draft-revision (binding root &optional accepted)
   "Hash saved project inputs in ROOT for BINDING, with ACCEPTED image overrides.
 Include explicitly copied ignored inputs, but not other ignored output or
 Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
-  (unless (plist-member binding :ignored-inputs)
-    (user-error "This draft predates revision capture; its copied ignored inputs are unknown"))
   (let* ((overrides
           (mapcar (lambda (pair)
                     (cons (file-relative-name (plist-get (cdr pair) :path) root)
                           (cdr pair))) accepted))
-         (stores (niwa-note-draft--session-store-paths (plist-get binding :origin)))
-         (names (sort (delete-dups
-                       (append (niwa-note-draft--names
-                                root "ls-files" "--cached" "--others" "--exclude-standard" "-z")
-                               (copy-sequence (plist-get binding :ignored-inputs))
-                               (mapcar #'car overrides))) #'string<)))
+         (names (niwa-note-draft--revision-names binding root (mapcar #'car overrides))))
     (with-temp-buffer
       (dolist (name names)
-        (unless (niwa-note-draft--excluded-input-p name stores)
-          (let* ((path (niwa-note-draft--path root name))
+        (let* ((path (niwa-note-draft--path root name))
                  (parent (file-name-directory path))
                  (image (cdr (assoc name overrides)))
                  (link (file-symlink-p path)))
@@ -498,7 +595,7 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
                            (user-error "Unsupported draft revision input: %s" name)))))
               (insert (secure-hash 'sha256 (encode-coding-string name 'utf-8-unix)) " "
                       (if (eq (car entry) 'link) "link" (number-to-string (car entry)))
-                      " " (cadr entry) "\n")))))
+                      " " (cadr entry) "\n"))))
       (secure-hash 'sha256 (current-buffer)))))
 
 (defun niwa-note-draft--run-file (binding)
@@ -520,40 +617,76 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
                                'utf-8-unix #o600))
 
 (defun niwa-note-draft-start-run (session command directory kind)
-  "Capture SESSION's saved draft revision before COMMAND runs in DIRECTORY.
+  "Prepare to capture SESSION's inputs before COMMAND runs in DIRECTORY.
 KIND identifies Bash versus an Emacs compilation command."
   (when-let* ((binding (niwa-session-draft session))
               (root (niwa-note-draft-session-root session))
               ((string-prefix-p root (file-name-as-directory directory))))
-    (condition-case err
-        (let ((run (list :command command :kind kind :directory directory
-                         :capture (make-temp-name "run-")
-                         :revision (condition-case err
-                                       (niwa-note-draft-revision binding root)
-                                     (error (message "niwa: Could not hash draft inputs: %s"
-                                                     (error-message-string err))
-                                            nil)))))
-          (niwa-note-draft--save-run binding run)
-          run)
-      (error (message "niwa: Could not capture draft command revision: %s"
-                      (error-message-string err))
-             nil))))
+    (let (capture)
+      (condition-case err
+          (let* ((config (niwa-note-draft--input-config binding root))
+                 (python (and config (executable-find "python3")))
+                 (run (list :command command :kind kind :directory directory
+                            :id (make-temp-name "run-") :python python
+                            :capture (and python
+                                          (setq capture (make-temp-file
+                                                         (file-name-concat root ".git/niwa-run-") t))))))
+            (when capture
+              (let ((coding-system-for-write 'utf-8-unix))
+                (write-region config nil (file-name-concat capture "inputs") nil 'silent)))
+            (niwa-note-draft--save-run binding run)
+            run)
+        (error (when capture (delete-directory capture t))
+               (message "niwa: Could not capture draft command revision: %s"
+                        (error-message-string err))
+               nil)))))
+
+(defun niwa-note-draft-run-command (run command)
+  "Wrap COMMAND to fingerprint RUN's inputs before executing it."
+  (if-let* ((capture (plist-get run :capture)))
+      ;; Python changes signal dispositions and can change locale variables.
+      (append (list "/bin/sh" "-p" "-c" "\"$1\" -I -c \"$2\" \"$3\"; shift 3; exec \"$@\""
+                    "niwa-draft" (plist-get run :python) niwa-note-draft--fingerprint-script capture)
+              command)
+    command))
+
+(defun niwa-note-draft-run-shell (run shell)
+  "Create a compilation launcher for RUN that delegates to SHELL."
+  (when-let* ((capture (plist-get run :capture)))
+    (let ((launcher (file-name-concat capture "shell")))
+      (niwa--write-file-atomically
+       launcher (concat "#!/bin/sh\nexec "
+                        (mapconcat (lambda (arg) (shell-quote-argument arg t))
+                                   (niwa-note-draft-run-command run (list shell)) " ")
+                        " \"$@\"\n")
+       'utf-8-unix #o700)
+      launcher)))
+
+(defun niwa-note-draft--run-fingerprint (capture)
+  "Read only the fixed-size evidence produced in CAPTURE before exec."
+  (when-let* ((capture)
+              (file (file-name-concat capture "fingerprint"))
+              (attrs (file-attributes file))
+              ((and (not (file-attribute-type attrs)) (= 65 (file-attribute-size attrs))
+                    (file-regular-p file))))
+    (with-temp-buffer
+      (insert-file-contents-literally file nil 0 65)
+      (when (looking-at "\\`[[:xdigit:]]\\{64\\}\n\\'")
+        (buffer-substring-no-properties (point-min) (1- (point-max)))))))
 
 (defun niwa-note-draft-finish-run (session run success)
-  "Record RUN's SUCCESS for SESSION only if its saved inputs still match."
+  "Record RUN's SUCCESS without reading SESSION's draft inputs again."
   (when run
     (condition-case err
         (let ((binding (niwa-session-draft session))
-              (root (niwa-note-draft-session-root session)))
-          (when (equal run (niwa-note-draft-last-run binding))
-            (niwa-note-draft--save-run
-             binding (append run (list :result
-                                       (cond ((not success) 'failed)
-                                             ((not (plist-get run :revision)) 'unknown)
-                                             ((equal (plist-get run :revision)
-                                                     (niwa-note-draft-revision binding root))
-                                              'passed)
-                                             (t 'changed)))))))
+              (capture (plist-get run :capture)))
+          (unwind-protect
+              (when (equal run (niwa-note-draft-last-run binding))
+                (let ((fingerprint (niwa-note-draft--run-fingerprint capture)))
+                  (niwa-note-draft--save-run
+                   binding (append run (list :fingerprint fingerprint
+                                             :result (if success 'passed 'failed))))))
+            (when (and capture (file-directory-p capture)) (delete-directory capture t))))
       (error (message "niwa: Could not finish draft command evidence: %s"
                       (error-message-string err))))))
 

@@ -501,11 +501,12 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
   "Compare RUN to the checkout for BINDING, or use PREDICTION's pending pairs."
   (let* ((tested (plist-get run :revision))
          (result (plist-get run :result))
+         (command (plist-get run :command))
          (ignore-change (cl-some (lambda (pair)
                                    (equal ".gitignore" (file-name-nondirectory
                                                         (plist-get (car pair) :path))))
                                  prediction))
-         (revision (and run (not ignore-change)
+         (revision (and (stringp tested) (not ignore-change)
                         (condition-case err
                             (niwa-note-draft-revision binding (plist-get binding :origin) prediction)
                           (error (message "niwa: Could not compare draft revision: %s"
@@ -515,11 +516,12 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
     (list :summary (cond
                     ((not run) "No draft test recorded.")
                     (ignore-change "Apply changes ignore rules; comparison will follow Apply.")
-                    ((and match (eq result 'passed)) "Matches the passing draft run.")
+                    ((and match (eq result 'passed)) (format "Matches the draft run of `%s` (exit 0)." command))
+                    ((eq tested 'changed) "Could not compare: draft inputs changed after the recorded command.")
                     ((not revision) "Could not compare the accepted bytes with the draft run.")
                     ((not match) "Accepted bytes differ from the last draft run.")
-                    (t "Matches the last draft run, but no pass was verified."))
-          :tested-revision tested :revision revision :draft-result result :match match)))
+                    (t (format "Matches the draft run of `%s`, but no pass was verified." command)))
+          :tested-revision (and (stringp tested) tested) :revision revision :draft-result result :match match)))
 
 (defun niwa-note-change--test-evidence (session record pairs)
   "Compare SESSION's tested draft to RECORD's proposed accepted PAIRS."
@@ -530,6 +532,13 @@ In review, prepare only SELECTED against the pinned REVIEW-SNAPSHOTS."
            (_ (unless (equal root (plist-get record :draft-id))
                 (user-error "This change's draft is unavailable; nothing applied")))
            (run (niwa-note-draft-last-run binding))
+           (run (when run
+                  (plist-put run :revision
+                             (condition-case err
+                                 (niwa-note-draft-tested-revision session run)
+                               (error (message "niwa: Could not verify draft run: %s"
+                                               (error-message-string err))
+                                      nil)))))
            (prediction (niwa-note-change--compare-test-run binding run pairs)))
       (when (and run (not (and (plist-get prediction :match) (eq (plist-get run :result) 'passed)))
                  (not noninteractive))

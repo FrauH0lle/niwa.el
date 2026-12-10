@@ -723,7 +723,15 @@ caches never become fork authority."
           (when (buffer-live-p failed-buffer)
             (kill-buffer failed-buffer)))
         (when published
-          (ignore-errors (delete-directory new-save-path t)))
+          (condition-case nil
+              (progn
+                (delete-directory new-save-path t)
+                (unless (file-attributes (directory-file-name new-save-path))
+                  (setq published nil)))
+            ((error quit) nil))
+          ;; If removal is unconfirmed, retry may still use the published child.
+          (when (and published (niwa-session-external-conversations child))
+            (setq niwa-session-rewind--native-committed t)))
         (when (file-directory-p staging-path)
           (ignore-errors (delete-directory staging-path t)))
         (let ((remaining

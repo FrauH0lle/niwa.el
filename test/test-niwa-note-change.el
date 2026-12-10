@@ -11,6 +11,7 @@
 (require 'niwa-notes-list)
 (require 'niwa-buddy)
 (require 'niwa-note-conversation)
+(require 'niwa-note-change)
 (require 'niwa-note-draft)
 (require 'niwa-note-write)
 (require 'niwa-tool-patch)
@@ -32,6 +33,18 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+
+(niwa-deftest niwa-note-apply/names-matching-command
+  (:quiet t)
+  (cl-letf (((symbol-function 'niwa-note-draft-revision) (lambda (&rest _) "tested")))
+    (should (string-search "Matches the draft run of `pwd`"
+                           (plist-get (niwa-note-change--compare-test-run
+                                       nil '(:command "pwd" :result passed :revision "tested"))
+                                      :summary)))
+    (should (string-search "draft inputs changed after the recorded command"
+                           (plist-get (niwa-note-change--compare-test-run
+                                       nil '(:command "pwd" :result passed :revision changed))
+                                      :summary)))))
 
 (defvar niwa-note-change-test--workspace-type 'file
   "Workspace authority exercised by the note fixture.")
