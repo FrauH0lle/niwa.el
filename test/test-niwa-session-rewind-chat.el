@@ -110,7 +110,11 @@
             (should (equal ref-bytes (mapcar read-bytes refs)))
             (should (equal objects (directory-files-recursively ".git/objects" ".")))
             (should (equal "human=saved\n" (funcall read-bytes human)))
-            (should (equal "untracked after\n" (funcall read-bytes shell)))))
+            (should (equal "untracked after\n" (funcall read-bytes shell)))
+            (when timeout
+              (let ((niwa-workspace-snapshot--timeout 2.0))
+                (should-not (plist-get (niwa-request-context (niwa-request-begin session)) :workspace-before))
+                (niwa-request-end)))))
       (when dirty (with-current-buffer dirty (set-buffer-modified-p nil)) (kill-buffer dirty))
       (when review (kill-buffer review))
       (kill-buffer buffer)
@@ -125,7 +129,7 @@
   (niwa-test-rewind-chat--workspace 'gptel)
   :doc "finds the same unselected differences via ACP"
   (niwa-test-rewind-chat--workspace 'acp)
-  :doc "keeps exact evidence and reports missing Bash coverage on timeout"
+  :doc "keeps exact evidence and skips later captures in the timed-out session"
   (niwa-test-rewind-chat--workspace 'gptel t))
 
 (defun niwa-test-rewind-chat--patch (engine path old new)

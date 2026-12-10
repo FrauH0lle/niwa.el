@@ -104,7 +104,14 @@
             ;; Move the tool's edit into the baseline, leaving only the other differences.
             (let* ((base (list :path path :exists t :mode old-mode :bytes (car pair)))
                    (applied (plist-put (copy-sequence base) :bytes (cadr pair)))
-                   (start (plist-put (copy-sequence base) :bytes pre)))
+                   (start (plist-put (copy-sequence base) :bytes pre))
+                   (end (plist-put (copy-sequence base) :bytes post))
+                   (without-tool (plist-get (niwa-change-prepare base applied end t) :after))
+                   (round-trip (and without-tool
+                                    (plist-get (niwa-change-prepare base applied without-tool) :after))))
+              ;; A reverse can succeed if somebody already restored a hunk; the round trip exposes it.
+              (unless (equal post (plist-get round-trip :bytes))
+                (user-error "Other changes overlap the recorded tool edit"))
               (setq pre (plist-get (plist-get (niwa-change-prepare base applied start) :after) :bytes))
               (unless pre (user-error "Other changes overlap the recorded tool edit"))))
           (unless (and (equal pre post) (equal old-mode new-mode))

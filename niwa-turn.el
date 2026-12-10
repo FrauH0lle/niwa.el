@@ -559,6 +559,7 @@ recovery state alone."
                            niwa--agent-invocation)))
                    :started-at (current-time)
                    :origin origin)))
+    ;; shortcut: capture is synchronous (~165 ms / 1.5k files), move async when large trees hurt
     (let* ((capture (and (eq (current-buffer) (niwa-session-root-buffer session))
                          (not niwa--agent-invocation)
                          (not (niwa-session-note-conversation session))

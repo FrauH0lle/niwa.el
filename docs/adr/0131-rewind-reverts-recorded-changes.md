@@ -27,17 +27,20 @@ preimage is not permission to skip it and reverse an earlier operation.
 Operation evidence uses the existing literal `file-history` backups, marked as
 operation-proven in their snapshot entries. For both engines, Direct Chat also
 captures the saved workspace at request admission and turn settlement. The
-private Git store under Niwa's user state directory never uses the project's
+private Git store under Niwa's user state directory uses the project's index
+and ignore rules only to list eligible paths. It never writes the project's
 index or refs. Turn pairs are keyed by fork-point identity, so reusing a turn
 number cannot inherit a discarded checkpoint.
 
 Workspace differences are unselected candidates, not evidence that Bash,
 Eval, or an agent authored them. Within a file, subtract a checked tool edit
-from the candidate; hold the candidate if it cannot be separated. Snapshots
+from the candidate; hold the candidate if it cannot be separated or the tool
+hunk no longer matches at the end of the turn. Snapshots
 skip ignored files, Niwa session storage, dependency and cache directories,
 links, and files over 1 MiB. Remote
 workspaces, missing Git, and failed or timed-out captures fall back to exact
-review. Unsaved buffers, writes outside the workspace and network effects are
+review. A capture timeout disables further captures for that live session.
+Unsaved buffers, writes outside the workspace and network effects are
 not covered. Note Apply and its explicit per-note revert keep their contracts.
 
 ## Rationale and evidence
