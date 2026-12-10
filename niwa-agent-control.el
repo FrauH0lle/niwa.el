@@ -178,8 +178,11 @@
                   "niwa-session-checkpoint" (session conversation records))
 (declare-function niwa-session-checkpoint-pending-message-p
                   "niwa-session-checkpoint" (session conversation id))
+(declare-function niwa-session-checkpoint-mail-receipt-p
+                  "niwa-session-checkpoint" (session id))
 (autoload 'niwa-session-checkpoint-consume "niwa-session-checkpoint")
 (autoload 'niwa-session-checkpoint-pending-message-p "niwa-session-checkpoint")
+(autoload 'niwa-session-checkpoint-mail-receipt-p "niwa-session-checkpoint")
 
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-portable-authority-p
@@ -841,6 +844,11 @@ Recovery repairs neither mark records nor release waits."
     (error "Invalid mailbox message identity"))
   record)
 
+(defun niwa-agent-control--mail-consumed-p (session recipient id)
+  "Return non-nil if mail ID was consumed by RECIPIENT in SESSION."
+  (or (niwa-session-checkpoint-pending-message-p session recipient id)
+      (and (equal recipient "/root") (niwa-session-checkpoint-mail-receipt-p session id))))
+
 (defun niwa-agent-control--commit-mail-batch (session token &optional failure)
   "Commit SESSION's pending background arrivals together under gate TOKEN.
 Until success every record is hidden and every producer retains its output.
@@ -857,17 +865,20 @@ FAILURE declines a queued batch locally without attempting a commit."
                 (when prepare
                   (setf (nth 1 entry) (setq records (cl-remove-if-not prepare records))))
                 (let ((present (mapcar (lambda (record) (plist-get record :id))
-                                      (niwa-agent-control--mailbox-queue session recipient))))
+                                      (niwa-agent-control--mailbox-queue session recipient)))
+                      accepted)
                   (dolist (record records)
                     (unless (or (member (plist-get record :id) present)
-                                (niwa-session-checkpoint-pending-message-p
+                                (niwa-agent-control--mail-consumed-p
                                  session recipient (plist-get record :id)))
                       (plist-put record :uncommitted t)
                       (push (cons recipient record) added)
+                      (push record accepted)
                       (push (plist-get record :id) present)
                       (niwa-agent-control--set-mailbox-queue
                        session recipient
-                       (cons record (niwa-agent-control--mailbox-queue session recipient))))))))
+                       (cons record (niwa-agent-control--mailbox-queue session recipient)))))
+                  (setf (nth 1 entry) (nreverse accepted)))))
             (niwa-agent-control-commit-session session token))
         ((error quit) (setq failure err))))
     (dolist (entry added)
@@ -938,7 +949,7 @@ record; nil omits that record (for example, a wake-up that just expired)."
            (setq records (cl-remove-if
                           (lambda (record)
                             (or (member (plist-get record :id) present)
-                                (niwa-session-checkpoint-pending-message-p
+                                (niwa-agent-control--mail-consumed-p
                                  session recipient (plist-get record :id)))) records)))
          (when prepare (setq records (cl-remove-if-not prepare records)))
          (dolist (record records) (plist-put record :uncommitted t))
@@ -965,6 +976,11 @@ record; nil omits that record (for example, a wake-up that just expired)."
    (t
     (niwa-session-publication-barrier session)
     (when prepare (setq records (cl-remove-if-not prepare records)))
+    (when (eq wake-reason 'session-mail)
+      (setq records (cl-remove-if
+                     (lambda (record)
+                       (niwa-agent-control-mail-committed-p session (plist-get record :id)))
+                     records)))
     (dolist (record records)
       (niwa-agent-control--identify-record record)
       (plist-put record :uncommitted t))
@@ -1198,9 +1214,9 @@ call is always safe."
 
 (defun niwa-agent-control-mail-committed-p (session id)
   "Return non-nil when SESSION's root mail ID was durably committed.
-A tentative mailbox record is not evidence; a checkpointed consumption is."
+A tentative mailbox record is not evidence; a receipt survives consumption."
   (and (or (niwa-agent-control-session-mail-record session id)
-           (niwa-session-checkpoint-pending-message-p session "/root" id))
+           (niwa-agent-control--mail-consumed-p session "/root" id))
        t))
 
 (defun niwa-agent-control-restore-lost-monitors (session monitors)

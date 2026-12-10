@@ -73,12 +73,12 @@
            (niwa-launch-default-preset 'launch-task)
            (niwa-launch-menu (list (cons 'launch-task providers)))
            (send (symbol-function 'niwa-acp--send))
-           gptel-data finish-prompt)
+           gptel-data finish-prompt fixture-session-id)
       (cl-labels ((capture (fsm)
                     (push (plist-get (gptel-fsm-info fsm) :data) gptel-data)
                     (niwa-coordination-test--transport fsm))
-                  (reset ()
-                    (setq gptel-data nil)
+                  (reset (target)
+                    (setq gptel-data nil fixture-session-id (concat "fixture-" target))
                     (when (file-exists-p trace) (delete-file trace))
                     (setq niwa-coordination-test--answers '("Fixture complete.")))
                   (observe (marker model &optional resume)
@@ -97,6 +97,12 @@
                                     (mapcar (lambda (item) (plist-get (plist-get item :function) :name))
                                             (plist-get data :tools)))))
                       (should-not (if native gptel-data (file-exists-p trace)))
+                      (when native
+                        (should (equal fixture-session-id
+                                       (alist-get 'sessionId
+                                                  (niwa-coordination-launch-test--wire trace "session/prompt"))))
+                        (when resume
+                          (should (equal fixture-session-id (alist-get 'sessionId params)))))
                       (should (equal model (if native (alist-get 'model options) (plist-get data :model))))
                       (should (string-search "DESTINATION-SYSTEM"
                                              (if native (alist-get 'prompt (alist-get 'systemPrompt options))
@@ -122,7 +128,8 @@
                   ((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (&rest _)
-                      '(:meta ((responseText . "Fixture complete.")))))))
+                      `(:meta ((responseText . "Fixture complete.")
+                               (fixtureSessionId . ,fixture-session-id)))))))
           (niwa-preset--define
            'launch-task `(:backend ,(if native (niwa-claude-code-register) check-backend)
                           :model ,(intern (car models)) :system "DESTINATION-SYSTEM"
@@ -140,14 +147,14 @@
                      for launch in (list nil '(:workload verifier)
                                          (list :workload 'verifier :model (nth 2 providers)))
                      for model in models do
-                     (reset)
+                     (reset marker)
                      (let* ((request (niwa-coordination-test--delegate session marker launch))
                             (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
                        (observe marker model)
                        (niwa-test--await 10 "Destination turn did not settle"
                          (not (buffer-local-value 'niwa--current-request task)))
                        (when (equal marker "verifier marker") (setq verifier-task task))))
-            (reset)
+            (reset "verifier marker")
             (with-current-buffer (buffer-local-value 'niwa--view-buffer verifier-task)
               (cl-letf (((symbol-function 'niwa-menu-open-model-selection)
                          (lambda (&rest args)

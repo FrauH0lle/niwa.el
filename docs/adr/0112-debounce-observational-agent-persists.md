@@ -115,8 +115,12 @@ Queued sidecars are reprojected through the current committed owner before
 publication. Retirement proofs survive only while publication work is active,
 queued, or pending retry. This prevents an older queued sidecar from resurrecting
 mail or ToolCall rows after their receipts move to an archived segment, without
-retaining session-lifetime identity history. Restore and intentional replacement
-seed a new owner epoch; stale candidates cannot install into it.
+retaining session-lifetime identity history for ordinary mail. For root
+coordination `REQUEST` and `REPORT` mail, the same checkpoint that retires the
+record persists its ID in the sidecar: an interrupted sender can retry after
+rotation or reopen, long after temporary publication proofs have been released.
+Restore and intentional replacement seed a new owner epoch; stale candidates
+cannot install into it.
 
 Preparation excludes overlapping transcript serializers, but ordinary sidecar
 writes from save hooks are safe through the projection. Terminal settlement

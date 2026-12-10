@@ -521,6 +521,13 @@ transcript or add an acknowledgement publication. Canonical hidden delivery
 receipts let restore suppress an already represented record without confusing
 two different messages with identical text.
 
+Root coordination `REQUEST` and `REPORT` mail also retain their consumed IDs
+in the committed session sidecar. The receiving checkpoint retires the unread
+record and records its ID together. Replay and mailbox admission check these
+IDs, so a lost sender acknowledgement cannot cause a second delivery after
+autosave, compaction, or reopen. These IDs last for the session; they hold no
+message body and do not wake the recipient or pin a session against expiry.
+
 A writer freezes transcript bytes together with an opaque checkpoint candidate:
 the matching root projection and that conversation's captured consumption IDs.
 Only that candidate's IDs may be

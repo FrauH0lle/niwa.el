@@ -687,9 +687,8 @@ Only the designated recipient of an outstanding request can report, once."
 
 (defun niwa-coordination-mail-seen-p (buffer mail-id)
   "Return non-nil when session BUFFER still holds mail MAIL-ID or has read it.
-Only a durably committed mailbox record counts, never a merely tentative
-one from a concurrent prepare/pending commit batch -- a retry mid-flight
-with that same batch must not be mistaken for already-settled evidence."
+The mailbox and checkpoint cover coordination mail across segments.  Other
+mail can have a transcript receipt.  Tentative mailbox rows never count."
   (or (niwa-agent-control-mail-committed-p
        (buffer-local-value 'niwa--session buffer) mail-id)
       (with-current-buffer buffer

@@ -27,7 +27,7 @@
 
 (cl-defstruct (niwa-session-checkpoint--state
                (:constructor niwa-session-checkpoint--state-create))
-  epoch root consumed retired-mail)
+  epoch root consumed retired-mail receipts)
 
 (cl-defstruct (niwa-session-checkpoint--candidate
                (:constructor niwa-session-checkpoint--candidate-create))
@@ -66,6 +66,7 @@ call this for ordinary metadata-only publication or on a save's return."
   (setf (niwa-session-checkpoint-state session)
         (niwa-session-checkpoint--state-create
          :epoch (make-symbol "checkpoint")
+         :receipts (niwa-session-checkpoint--copy (plist-get sidecar :coordination-receipts))
          :root (niwa-session-checkpoint--root sidecar)))
   session)
 
@@ -150,6 +151,22 @@ owner state is created or changed."
                       nil nil #'equal)))
          t)))
 
+(defun niwa-session-checkpoint-mail-receipt-p (session id)
+  "Return non-nil if SESSION checkpointed consumption of coordination mail ID."
+  (when-let* ((state (niwa-session-checkpoint-state session)))
+    (and (member id (niwa-session-checkpoint--state-receipts state)) t)))
+
+(defun niwa-session-checkpoint--receipts-after (state candidate)
+  "Return STATE's receipts including root coordination mail retired by CANDIDATE."
+  (let ((receipts (niwa-session-checkpoint--state-receipts state)))
+    (when (niwa-session-checkpoint-root-p candidate)
+      (let ((ids (niwa-session-checkpoint--candidate-consumed-ids candidate)))
+        (dolist (record (assoc-default "/root" (niwa-session-checkpoint--state-consumed state)))
+          (when (and (memq (plist-get record :type) '(REQUEST REPORT))
+                     (member (plist-get record :id) ids))
+            (cl-pushnew (plist-get record :id) receipts :test #'equal)))))
+    receipts))
+
 (defun niwa-session-checkpoint-capture
     (session conversation &optional root-projection)
   "Freeze SESSION's pending identities for CONVERSATION.
@@ -222,7 +239,8 @@ neither input nor owner state changes."
                 (niwa-session-checkpoint--candidate-conversation candidate)))
           (excluded
            (and candidate
-                (niwa-session-checkpoint--candidate-consumed-ids candidate))))
+                (niwa-session-checkpoint--candidate-consumed-ids candidate)))
+          (receipts (niwa-session-checkpoint--receipts-after state candidate)))
       (cl-loop for (key value) on root by #'cddr do
                (setq result
                      (plist-put result key
@@ -235,6 +253,7 @@ neither input nor owner state changes."
                 live (alist-get path consumed nil nil #'equal)
                 (append
                  (and (equal path conversation) excluded)
+                 (and (equal path "/root") receipts)
                  (alist-get path
                             (niwa-session-checkpoint--state-retired-mail state)
                             nil nil #'equal)))
@@ -252,6 +271,10 @@ neither input nor owner state changes."
                                (mailbox (plist-get record :path)
                                         (plist-get record :mailbox)))))
                 (plist-get sidecar :agent-registry)))))
+      (if receipts
+          (setq result (plist-put result :coordination-receipts
+                                  (niwa-session-checkpoint--copy receipts)))
+        (cl-remf result :coordination-receipts))
       result)))
 
 (defun niwa-session-checkpoint-install (session candidate)
@@ -261,6 +284,8 @@ added after capture.  Repeated installation is harmless.  Return non-nil on
 installation, or nil for a candidate invalidated by restore or adoption."
   (let ((state (niwa-session-checkpoint--state session)))
     (when (niwa-session-checkpoint--current-p state candidate)
+      (setf (niwa-session-checkpoint--state-receipts state)
+            (niwa-session-checkpoint--receipts-after state candidate))
       (when-let* ((root
                    (niwa-session-checkpoint--candidate-root candidate)))
         (setf (niwa-session-checkpoint--state-root state)
