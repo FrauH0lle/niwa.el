@@ -1412,21 +1412,24 @@ membership and a writable restore without prompting."
     (niwa-session-persistence-restore session-dir nil nil workspace
                                       (and mail-target (cons session-id mail-target)))))
 
-(defun niwa-session-persistence-published-unread-mail-ids (workspace session-id)
+(defun niwa-session-persistence-published-unread-mail-ids (workspace session-id &optional strict)
   "Return the committed unread root mail IDs published for SESSION-ID.
 Reads WORKSPACE's session through its verified publication and sidecar
 only: no restore, lease, callback or write.  Return nil when nothing is
-published, so nil is no evidence of absence for an unreadable session.  A
+published, or signal in that case if STRICT is non-nil.  A
 present publication whose sidecar is not current signals, as do access and
 validation errors, for the caller to handle."
   (unless (and (stringp session-id) (not (string-empty-p session-id))
                (equal session-id (file-name-nondirectory session-id))
                (not (member session-id '("." ".."))))
     (error "Invalid session id: %S" session-id))
-  (let ((directory (file-name-concat
-                    (niwa-session-artifacts-sessions-dir workspace) session-id)))
-    (when-let* (((file-directory-p directory))
-                (publication (niwa-session-publication-read directory))
+  (let* ((directory (file-name-concat
+                     (niwa-session-artifacts-sessions-dir workspace) session-id))
+         (publication (and (file-directory-p directory)
+                           (niwa-session-publication-read directory))))
+    (when (and strict (not publication))
+      (error "No readable publication for session %s" session-id))
+    (when-let* ((publication)
                 (classified (niwa-session-persistence--classify-sidecar
                              (plist-get publication :sidecar))))
       (unless (eq 'current (plist-get classified :status))

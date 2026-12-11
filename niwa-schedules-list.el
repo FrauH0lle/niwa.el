@@ -34,14 +34,23 @@
   "Format SECONDS as a local date and time, or a dash when absent."
   (if seconds (format-time-string "%Y-%m-%d %H:%M" seconds) "—"))
 
+(defun niwa-schedules-list--mode (job)
+  "Describe JOB's delivery mode and current binding."
+  (if (eq 'bound (plist-get job :mode))
+      (concat "Bound: " (or (plist-get job :session-id) "first firing"))
+    "Fresh"))
+
 (defun niwa-schedules-list--entry (job _context)
   "Return JOB's tabulated entry."
   (list (plist-get job :id)
         (vector (plist-get job :name)
-                (niwa-state-cell (symbol-name (plist-get job :status)))
+                (niwa-state-cell (if (and (eq 'active (plist-get job :status))
+                                          (plist-get job :hold-reason))
+                                     "held" (symbol-name (plist-get job :status))))
                 (niwa-schedules-list--time (niwa-schedule-job-run-time job))
                 (niwa-schedules-list--time (plist-get job :expires-at))
-                (niwa-schedule-timing-label (plist-get job :timing)))))
+                (niwa-schedule-timing-label (plist-get job :timing))
+                (niwa-schedules-list--mode job))))
 
 (defvar-local niwa-schedules-list--receipts nil
   "Confirmed deliveries by session ID in this cockpit's workspace.")
@@ -101,7 +110,8 @@
                                            (vector (plist-get wake :id) (niwa-state-cell "pending")
                                                    (niwa-schedules-list--time (plist-get wake :due))
                                                    "—"
-                                                   (string-join (split-string (plist-get wake :note)) " ")))))))))
+                                                   (string-join (split-string (plist-get wake :note)) " ")
+                                                   "—"))))))))
 
 (defun niwa-schedules-list--run-line (workspace run)
   "Describe RUN, linking to its saved session in WORKSPACE when present."
@@ -130,6 +140,9 @@
           :sections (list (list :id 'job :title "Standing job"
                                 :body (niwa-report-fields
                                        (list "Status" (plist-get job :status))
+                                       (list "Mode" (niwa-schedules-list--mode job))
+                                       (when-let* ((reason (plist-get job :hold-reason)))
+                                         (list "Held firing" reason))
                                        (when-let* ((reason (plist-get job :pause-reason)))
                                          (list "Pause reason" reason))
                                        (list "Timing" (niwa-schedule-timing-label timing))
@@ -172,7 +185,7 @@
     :keys (("p" "Pause job" niwa-schedules-list-pause)
            ("r" "Resume job" niwa-schedules-list-resume)
            ("d" "Delete job" niwa-schedules-list-delete))
-    :format [("Job" 20 t) ("Status" 8 t) ("Run time" 16 t) ("Expires" 16 t) ("Timing / Note" 16 t)]
+    :format [("Job" 20 t) ("Status" 8 t) ("Run time" 16 t) ("Expires" 16 t) ("Timing / Note" 16 t) ("Mode" 19 t)]
     :entry niwa-schedules-list--entry
     :details niwa-schedules-list--details
     :setup niwa-schedules-list--discover

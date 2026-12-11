@@ -231,6 +231,7 @@ for line in sys.stdin:
         elif method == "session/prompt":
             if not prompt_number:
                 wait_gate("NIWA_ACP_TEST_FIRST_PROMPT_GATE")
+            history_response = None
             if history_root:
                 history_path = Path(history_root, session_id + ".json")
                 history = json.loads(history_path.read_text())
@@ -247,9 +248,7 @@ for line in sys.stdin:
                                       "error": {"code": -32603, "message": "Fixture prompt failed"}}), flush=True)
                     continue
                 if not tool_batches and not compaction_events and response_text is None:
-                    chunk("History: " + " | ".join(history))
-                    reply(request_id, {"stopReason": "end_turn"})
-                    continue
+                    history_response = "History: " + " | ".join(history)
             if inspection:
                 with open(inspection["promptLog"], "a", encoding="utf-8") as log:
                     log.write(json.dumps(params) + "\n")
@@ -318,6 +317,10 @@ for line in sys.stdin:
                     else:
                         print(json.dumps(receipt), flush=True)
                         print(json.dumps(receipt), flush=True)
+            if history_response is not None:
+                chunk(history_response)
+                reply(request_id, {"stopReason": "end_turn"})
+                continue
             if expected_image:
                 images = [block for block in params["prompt"] if block["type"] == "image"]
                 if images == [{"type": "image", "data": expected_image, "mimeType": "image/png"}]:

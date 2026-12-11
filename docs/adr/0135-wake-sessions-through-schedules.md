@@ -109,12 +109,8 @@ starts a fresh session for each run.
   the run prompt, the same timing forms, an optional expiry (no default), a
   base preset (default `niwa-implement`) and one implementation policy in
   the strict shape of accepted plans and Goals. At most 50 are active or
-  paused per workspace. Creating or changing one always goes through a
-  `schedule` permission card, also in Full Access and never settled by
-  automatic review, showing everything a run will use and flagging a mode
-  above the creating session's (or, for a change, the stored one). The
-  approved mode is not capped by the creating session's mode. Deleting needs
-  no card.
+  paused per workspace. Schedule follows the deployment's normal
+  [tool admission](../permissions.md). Bound mode does not change it.
 - **Workspace store and runs.** The workspace state holds each schedule and
   one record per run, keyed by schedule and scheduled time. Every change runs
   as one target program under a lock on the store directory that proves the
@@ -123,14 +119,38 @@ starts a fresh session for each run.
   Emacs fires each run and records it before the session starts. A run past
   the expiry is recorded `expired`; one due while the previous run still works
   is recorded `skipped`; otherwise a new saved session named after the
-  schedule and run time starts with the approved preset, model, effort and
-  permission mode as its own selection, so every turn in it runs under them
+  schedule and run time starts with the stored preset, model and effort
+  as its own selection, so every turn in it runs under them
   until someone changes them there, and gets the prompt as a quiet first
   turn, without a window. A request-local override was rejected because later
   background turns in the same session (wake-ups, Monitor and Goal turns)
   fell back to whatever the session had selected. A session that cannot
   start is recorded as a setup error under the
   same key. Run sessions are ordinary sessions under automatic cleanup.
+- **Bound workspace jobs.** Fresh runs remain the default. A bound job names
+  one saved session, or saves and binds it on the first firing before delivering
+  any mail. The same exclusive run claim precedes the `WAKE_UP` mailbox commit;
+  under the mailbox gate a later firing coalesces behind an unread one from that
+  job. The existing background wake offers the next supported turn. The job
+  keeps its due time and surfaces a hold when the target cannot be written or
+  read; confirmed deletion pauses the job instead of retrying. The active
+  binding pins the target in its own session directory before it becomes active.
+  The pin key is the durable workspace identity and job ID, not the workspace
+  path. Expiry proves there are no pins under the same lock used to change them.
+  An interrupted update can leave a pin. Expiry never clears pins or consults
+  job stores: a different copy of the workspace can have an incomplete view of
+  those jobs. A leftover pin keeps the session until it is explicitly deleted or
+  the job binds that target again and then releases it. Unread mail independently
+  blocks deletion at the published session head. A crash after the workspace
+  claim but before publication can lose that firing rather than duplicate it;
+  a committed unread record can be offered again on restore without recreating
+  the firing.
+  Restore offers only unsettled runs' mail to their original targets, even
+  after rebinding. It never wakes a paused job. Turn settlement names the
+  exact run and requires the session lease.
+  An unreadable mailbox stays indexed for retry. A preflight failure settles
+  the run as failed without retiring its unread record; the next firing may
+  retry the same record as a separate attempt.
 - **Workspace restore.** An index under `niwa-user-dir`, separate from the
   wake-up index, names workspaces with active schedules; startup restore arms
   them and, like the wake-up index, prunes only entries proven stale: the
@@ -227,14 +247,9 @@ and its day, at the cost of running half an hour "early" in wall terms on one
 night a year. Firing a repeated wall time only once matches what a calendar
 entry means; firing twice would duplicate work with no request for it.
 
-A workspace schedule grants standing authority to work nobody watches, so its
-card cannot be skipped by a permissive session: Full Access means the user
-trusts this conversation's actions, not that it may create unattended jobs.
-Capping a schedule's mode at the creating session's was rejected because the
-user may deliberately want Full Access for unattended work from a cautious
-session; the card shows the mode and flags the escalation instead. Each run
-gets a new session rather than continuing one, so context stays lean and
-continuity comes from memory and the agent's notes.
+Fresh workspace runs keep context lean; continuity comes from memory and
+the agent's notes. Bound jobs opt into conversation continuity, keeping the
+session's normal engine and tool selection.
 
 Pushing after every finished turn reached the user too often: thirty
 overnight Goal turns meant thirty pushes, and the agent had no way to stay
@@ -262,6 +277,10 @@ session's own lease, since only the owner sees the active request.
 
 ## Decision history
 
+- Workspace schedule creation and changes originally required a dedicated
+  standing-authority card even in Full Access. The direct-tool admission
+  model removed permission modes and these cards; Schedule follows the same
+  admission path as other tools.
 - Originally a pending wake-up did not hold the sleep inhibitor, because timers
   run on wake. Reversed: KDE idle-suspended a machine during a planned pause
   with a wake-up due at 01:03 and a watchdog Monitor running, so the promised

@@ -233,7 +233,8 @@
                  (niwa-test-memory-pass-notes--without-prompts
                   (let ((path (note "plan.md" "The parser must reject duplicate index destinations.\n"))
                         (start-original (symbol-function 'niwa-memory-pass-start))
-                        (reversing nil) inside outside)
+                        (read-accepted (symbol-function 'niwa-memory-store-accepted))
+                        (reversing nil) dispatched inside outside)
                     (should (start :automatic t))
                     (setq reply (text (list (list "parser.md" "Reject duplicate index destinations."
                                                   (list (address "plan.md"))))))
@@ -243,16 +244,26 @@
                                (lambda (&rest args)
                                  (push t (if reversing inside outside))
                                  (apply start-original args)))
-                              ((symbol-value 'niwa-session-control-fs--lock-budget) 1))
+                              ((symbol-function 'niwa-memory-store-accepted)
+                               (lambda (&rest args)
+                                 (when (and reversing (not dispatched))
+                                   (setq dispatched t)
+                                   ;; Deliver the due admission during the initial
+                                   ;; accepted-bundle read, before lock acquisition.
+                                   (niwa-memory-pass-schedule workspace)
+                                   (let ((timer (gethash workspace niwa-memory-pass--pending))
+                                         (niwa-transport--background-resume-at 0))
+                                     (should (timerp timer))
+                                     (cancel-timer timer)
+                                     (apply (timer--function timer) (timer--args timer))))
+                                 (apply read-accepted args))))
                       (let ((extraction (proposal 'promote)))
-                        ;; The admission `finish' queued is due, and a turn finishing
-                        ;; offers another, while the reversal waits on its pin helper.
-                        (run-at-time 0 nil (lambda () (niwa-memory-pass-schedule workspace)))
                         (setq reversing t)
                         (should (eq 'reversed (plist-get (niwa-memory-decision-reverse
                                                           workspace (pass) (plist-get extraction :id))
                                                          :status)))
                         (setq reversing nil))
+                      (should dispatched)
                       (should-not inside)
                       ;; Deferred, not dropped or repeated: it starts once, after the locks.
                       (with-timeout (10 (ert-fail "Offered admission never started"))

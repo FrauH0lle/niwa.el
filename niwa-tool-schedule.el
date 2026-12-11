@@ -5,9 +5,7 @@
 ;; One model tool creates, lists, changes and cancels the root conversation's
 ;; one-shot and recurring wake-ups, and creates, changes, lists and deletes workspace
 ;; schedules.  It is visible to root requests only; a child agent asks the
-;; root to schedule instead.  Creating or changing a workspace schedule
-;; grants standing authority, so it always asks the person through a card,
-;; `niwa-schedule' and
+;; root to schedule instead.  `niwa-schedule' and
 ;; `niwa-workspace-schedule' own timing, storage and firing.
 
 ;;; Code:
@@ -51,6 +49,9 @@ session's."
         (expires (plist-get entry :expires-at)))
     (list :id (plist-get entry :id)
           :target "workspace"
+          :mode (symbol-name (or (plist-get entry :mode) 'fresh))
+          :session_id (plist-get entry :session-id)
+          :hold (plist-get entry :hold-reason)
           :name (plist-get entry :name)
           :time (and due (niwa-schedule-format-time due))
           :repeat (niwa-schedule-repeat-label (plist-get entry :timing))
@@ -95,10 +96,12 @@ default to PREVIOUS's, else the current buffer's session selection."
 PREVIOUS is the existing schedule when changing one."
   (let* ((workspace (niwa-session-workspace session))
          (preset (plist-get args :preset))
+         (mode (plist-get args :mode))
          (entry (niwa-workspace-schedule-propose
                  (list :name (plist-get args :name) :prompt (plist-get args :note)
                        :when (plist-get args :when) :expires (plist-get args :expires)
                        :preset (and preset (intern preset))
+                       :mode (and mode (intern mode)) :session-id (plist-get args :session_id)
                        :policy (niwa-tool-schedule--policy args previous))
                  previous)))
     (niwa-tool-schedule--result
@@ -128,6 +131,10 @@ PREVIOUS is the existing schedule when changing one."
          (stored (lambda ()
                    (or (and id (niwa-workspace-schedule-get workspace id))
                        (user-error "No workspace schedule with id %s" id)))))
+    (when (and (or (plist-get args :mode) (plist-get args :session_id))
+               (not (or (equal "workspace" (plist-get args :target))
+                        (and id (string-prefix-p "s-" id)))))
+      (user-error "Mode and session_id are for workspace schedules"))
     (pcase (plist-get args :action)
       ((and "create" (guard (equal "workspace" (plist-get args :target))))
        (funcall callback (niwa-tool-schedule--store session args)))
@@ -178,19 +185,24 @@ PREVIOUS is the existing schedule when changing one."
   "Register the Schedule tool."
   (niwa-define-tool
    :name "Schedule"
-   :description "Wake this conversation later, or run a prompt in a new session on a workspace schedule; list, change or cancel schedules."
+   :description "Wake this conversation later, or run a workspace schedule in fresh or bound sessions; list, change or cancel schedules."
    :prompt-file "prompts/tools/schedule.md"
    :handler #'niwa-tool-schedule--handle
    :async-p t
    :args ((action string :required "What to do."
                   :enum ["create" "list" "change" "cancel"])
           (target string :optional
-                  "For create: session (default) wakes this conversation; workspace runs each time in a new session."
+                  "For create: session (default) wakes this conversation; workspace creates a standing job."
                   :enum ["session" "workspace"])
+          (mode string :optional
+                "For workspace create: fresh (default) starts a new session each time; bound continues one saved session."
+                :enum ["fresh" "bound"])
+          (session_id string :optional
+                      "For bound workspace create or change: saved session ID. Omit at creation to bind the session started by the first firing.")
           (when string :optional
                 "For create or change: a duration such as 20m or a local time such as 2026-11-21 10:00; every 20m or a cron expression such as 0 9 * * 1-5 to repeat.")
           (note string :optional
-                "For create or change: what the woken turn should do, written for yourself; for a workspace schedule, each run's first message.")
+                "For create or change: what to do when woken or when a workspace job fires.")
           (expires string :optional
                    "For create or change: optional duration or local time after which a run is dropped; never removes it.")
           (name string :optional
@@ -202,7 +214,7 @@ PREVIOUS is the existing schedule when changing one."
           (effort string :optional
                   "For create or change: reasoning effort. Omit for the session's.")
           (id string :optional "For change or cancel: the schedule id."))
-   ;; Keeps wake-ups card-free in Ask and Edits; workspace schedules ask themselves.
+   ;; Wake-ups and workspace schedules register timing, not new tool access.
    :read-only-p t
    :groups (util)))
 

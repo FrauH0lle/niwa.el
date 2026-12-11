@@ -376,6 +376,28 @@ presets are registered.  `workspace' is the session's workspace."
       (should-not (plist-get stored :expires-at))
       (should (string-search (plist-get stored :id) (plist-get outcome :result)))))
 
+  :doc "bound creation and listing expose the owner-named saved session ID"
+  (niwa-tool-schedule-test--with-workspace
+    (let* ((target (niwa-session-create "Build" workspace))
+           (id (niwa-session-session-id target))
+           (path (file-name-concat (niwa-session-artifacts-sessions-dir workspace) id)))
+      (make-directory path t)
+      (niwa-session-codec-write (file-name-concat path "session.meta.eld")
+                               (niwa-session-codec-serialize target))
+      (let* ((outcome (niwa-tool-schedule-test--call
+                       (format (concat "(Schedule :action \"create\" :target \"workspace\" :mode \"bound\" "
+                                       ":name \"Follow CI\" :session_id %S :when \"every 20m\" :note \"Check CI\")") id)))
+             (stored (car (niwa-workspace-schedule-list workspace)))
+             (listed (json-parse-string
+                      (plist-get (niwa-tool-schedule-test--call "(Schedule :action \"list\")") :result)
+                      :object-type 'plist :array-type 'list)))
+        (ert-info ((format "%S" outcome))
+          (should (eq 'success (plist-get outcome :status))))
+        (should (eq 'bound (plist-get stored :mode)))
+        (should (equal id (plist-get stored :session-id)))
+        (should (equal "bound" (plist-get (car (plist-get listed :schedules)) :mode)))
+        (should (equal id (plist-get (car (plist-get listed :schedules)) :session_id))))))
+
   :doc "at capacity, a creation or a change reactivating a finished schedule fails"
   (niwa-tool-schedule-test--with-workspace
     (let ((niwa-workspace-schedule-max 1))

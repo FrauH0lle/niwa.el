@@ -248,7 +248,7 @@ Prompt / presets / agents
   niwa-recording-adapter.el local receipt and delivery recording without a service
   niwa-github-adapter.el    one pinned GitHub issue: comment intake, exact reply post, one-off PR merge notice
   niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
-  niwa-workspace-schedule.el workspace schedules: locked store, exclusive run claims, headless run sessions
+  niwa-workspace-schedule.el workspace schedules: locked claims, fresh sessions and bound mailbox wakes
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume
   niwa-schedules-list.el   standing jobs cockpit and linked run history
   niwa-review.el           /review picker, reviewer output parsing, parent transcript injection

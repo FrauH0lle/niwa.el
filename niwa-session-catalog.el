@@ -620,7 +620,7 @@ Pending journal captures are omitted: the journal settles them unattended."
        ('live-owner "live owner")
        ('transfer-reserved "control transfer reserved")
        (_ "unreadable control data")))
-   (remq 'journal-pins (plist-get assessment :reasons)) ", "))
+   (remq 'schedule-pins (remq 'journal-pins (plist-get assessment :reasons))) ", "))
 
 (defun niwa-session-persistence--entry-authority (workspace entry &optional assessment)
   "Return `(:action LABEL :detail TEXT :held BOOL)' for WORKSPACE session ENTRY.
@@ -651,8 +651,8 @@ ASSESSMENT, when supplied, is the picker batch's observation of ENTRY."
            (elsewhere (and host (not (equal host (system-name))) host)))
       (cond
        ((and (plist-get status :recoverable)
-             ;; Pending captures alone are routine; the journal drains them on its own.
-             (remq 'journal-pins (plist-get status :reasons)))
+             ;; Retention pins alone do not require recovery.
+             (remq 'schedule-pins (remq 'journal-pins (plist-get status :reasons))))
         (list :action "Recover"
               :detail (concat "cleanup blocked: "
                               (niwa-session-persistence--cleanup-reasons status))
@@ -788,33 +788,34 @@ REFRESHED keeps an empty chooser open after deleting its last session."
       (let* ((new-label "Start new session")
              (held-p nil)
              (remote (file-remote-p (niwa-workspace-root workspace)))
-             (probe-entries (if remote sessions
-                              (seq-remove #'niwa-session-persistence--entry-live-buffer sessions)))
              (assessments
-              (when probe-entries
-                (let ((paths (mapcar (lambda (entry) (plist-get entry :save-path)) probe-entries)))
+              (when sessions
+                (let ((paths (mapcar (lambda (entry) (plist-get entry :save-path)) sessions)))
                   (if remote (niwa-session-durability-assess-batch paths)
                     ;; A failed local batch falls back to the per-row authority checks.
                     (ignore-errors (niwa-session-durability-assess-batch paths))))))
              (session-candidates
               (mapcar
                (lambda (entry)
-                 (let* ((authority
+                 (let* ((assessment (cdr (assoc (plist-get entry :save-path) assessments)))
+                        (authority
                          (if assessments
-                             (niwa-session-persistence--entry-authority
-                              workspace entry (cdr (assoc (plist-get entry :save-path) assessments)))
+                             (niwa-session-persistence--entry-authority workspace entry assessment)
                            (niwa-session-persistence--entry-authority workspace entry)))
-                        (action (plist-get authority :action)))
+                        (action (plist-get authority :action))
+                        (detail (plist-get authority :detail)))
                    ;; Whether another writer is live is already answered by
                    ;; the row's own authority read; asking the target again per
                    ;; candidate is a second round trip for the same fact.
                    (when (plist-get authority :held)
                      (setq held-p t))
+                   (when (memq 'schedule-pins (plist-get assessment :reasons))
+                     (setq detail (if detail (concat detail "; kept by schedule pin") "kept by schedule pin")))
                    (cons
                     (format
                      "%-10s %s" action
                      (niwa-session-persistence--format-session-candidate
-                      entry (plist-get authority :detail)))
+                      entry detail))
                     (append entry
                             (list :row-action action)
                             (when (plist-get authority :cleanup)
@@ -1195,7 +1196,7 @@ through their owners before deletion; failure may retain approved omissions."
 
 (cl-defun niwa-session-persistence--delete-saved
     (workspace save-path max-age-seconds
-               &optional (note-session-ids 'unread) allow-unreadable)
+               &optional (note-session-ids 'unread) allow-unreadable protect-binding)
   "Delete saved session SAVE-PATH unless something may still hold it.
 Journal pins always keep it.  Deletion uses
 `niwa-session-durability-delete-abandoned' with MAX-AGE-SECONDS.
@@ -1203,6 +1204,7 @@ Original note conversations
 require proof that WORKSPACE no longer references them.  NOTE-SESSION-IDS
 is the sweep's reference snapshot, or `unread' to obtain it here.
 Only confirmed deletion allows ALLOW-UNREADABLE to discard unknown mail.
+PROTECT-BINDING honors the session's workspace schedule pins during expiry.
 Return non-nil only when the directory was deleted."
   (and (not (niwa-journal-pins-present-p save-path))
        (let ((sidecar (condition-case nil
@@ -1229,7 +1231,7 @@ Return non-nil only when the directory was deleted."
         save-path max-age-seconds
         (lambda ()
           (niwa-session-persistence--assert-no-outstanding-request workspace save-path))
-        allow-unreadable)))
+        allow-unreadable protect-binding)))
 
 (defun niwa-session-persistence-delete (workspace save-path)
   "Delete WORKSPACE's saved session at SAVE-PATH now.
@@ -1260,6 +1262,7 @@ per `(workspace-type . workspace-id)' within
 `niwa-session-persistence--cleanup-interval'; when FORCE is non-nil
 the throttle is bypassed.  SCAN may supply the picker's fresh directory and
 publication observations; entries deleted by the sweep are removed from it.
+Workspace schedule pins prevent expiry, but not explicit deletion.
 
 Returns the number of sessions deleted, or nil when the cap is nil or the
 workspace was swept too recently."
@@ -1337,7 +1340,7 @@ workspace was swept too recently."
                        ;; the sweep.
                        (condition-case nil
                            (niwa-session-persistence--delete-saved
-                            workspace save-path threshold-secs note-session-ids)
+                            workspace save-path threshold-secs note-session-ids nil t)
                          (error nil)))
               (cl-incf deleted)
               (when scan

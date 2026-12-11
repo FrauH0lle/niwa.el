@@ -117,6 +117,32 @@ would; `live' returns the session's live root buffer, or nil."
   (mapcar (lambda (record) (plist-get record :type))
           (plist-get (niwa-schedule-restart-test--stored session) :messages)))
 
+(niwa-deftest niwa-schedule-settle-wake/mail-race (:quiet t)
+  ,test
+  (test)
+  :doc "an ordinary wake settlement cannot erase mail committed during accounting"
+  (niwa-schedule-restart-test--with-saved
+    (let ((wake (niwa-schedule-create session buffer "5m" "Check CI"))
+          queued committed)
+      (let ((niwa-schedule-clock
+             (lambda ()
+               (unless queued
+                 (setq queued t)
+                 (niwa-agent-control-enqueue-session-mail
+                  session (list :id "concurrent-report" :type 'REPORT :sender "/producer"
+                                :recipient "/root" :payload "Report" :timestamp (current-time) :held t)
+                  (lambda (ok _) (setq committed ok)))
+                 ;; Model an I/O callback that pumps events when no gate owns the update.
+                 (unless (niwa-session-publication-preparation-token session)
+                   (niwa-session-publication-barrier session)))
+               now)))
+        (niwa-schedule-settle-wake
+         session buffer (list :wake-runs (list (list :id "wake" :meta (list :schedule-id (plist-get wake :id)))))
+         'error "Rejected"))
+      (should committed)
+      (should (niwa-agent-control-session-mail-record session "concurrent-report"))
+      (should (memq 'REPORT (niwa-schedule-restart-test--stored-mail session))))))
+
 (niwa-deftest niwa-schedule-pending-snapshot ()
   ,test
   (test)

@@ -385,6 +385,28 @@ Return the normalized payload stored in the record."
         (error "Agent state could not be persisted"))))
   t)
 
+(defun niwa-agent-control-commit-retiring-mail (session ids token)
+  "Commit SESSION under gate TOKEN, retiring just the root mail with IDS."
+  (let (removed)
+    (when ids
+      (niwa-session--set-messages
+       session (cl-loop for record in (niwa-session-messages session)
+                        for index from 0
+                        if (member (plist-get record :id) ids) do (push (cons index record) removed)
+                        else collect record)))
+    (condition-case err
+        (niwa-agent-control-commit-session session token)
+      ((error quit)
+       (when removed
+         (setq removed (nreverse removed))
+         ;; Restore only the records this attempt removed, in mailbox order.
+         (niwa-session--set-messages
+          session (cl-loop with live = (niwa-session-messages session)
+                           for index from 0 while (or live removed)
+                           collect (if (or (not live) (eq index (caar removed)))
+                                       (cdr (pop removed)) (pop live)))))
+       (signal (car err) (cdr err))))))
+
 (defun niwa-agent-control--persist-session (session)
   "Best-effort persist SESSION's changed agent state.
 

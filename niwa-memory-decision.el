@@ -980,8 +980,12 @@ Elect a separate reversal slot and retain all prior decisions.
 Shared-note disposal is permanent.  Reversing an extraction never restores
 notes.  The result and CONTINUATION are as for `niwa-memory-decision-apply'."
   (ignore continuation)
-  (niwa-session-control-fs-with-reuse
-   (niwa-memory-decision--result (niwa-memory-decision--transact workspace pass proposal 'reverse))))
+  ;; The initial accepted-bundle read and recovery can yield before either
+  ;; transaction lock is acquired.
+  (niwa-transport-call-in-section
+   (lambda ()
+     (niwa-session-control-fs-with-reuse
+      (niwa-memory-decision--result (niwa-memory-decision--transact workspace pass proposal 'reverse))))))
 
 (defun niwa-memory-decision--worker-local-p (workspace &optional display)
   "Whether WORKSPACE's authenticated retained scopes need no remote target IO.

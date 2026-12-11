@@ -50,6 +50,7 @@
 (declare-function niwa-agent-control-notify
                   "niwa-agent-control" (session key function))
 (autoload 'niwa-agent-control-commit-session "niwa-agent-control")
+(autoload 'niwa-agent-control-commit-retiring-mail "niwa-agent-control")
 (autoload 'niwa-agent-control-context-mailbox "niwa-agent-control")
 (autoload 'niwa-agent-control-enqueue-wake-up "niwa-agent-control")
 (autoload 'niwa-agent-control-notify "niwa-agent-control")
@@ -88,6 +89,7 @@
 (declare-function niwa-session-publication-read
                   "niwa-session-publication" (session-dir &optional head names))
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
+(autoload 'niwa-session-publication-enqueue "niwa-session-publication")
 (autoload 'niwa-session-publication-read "niwa-session-publication")
 
 ;; `niwa-utilities'
@@ -548,10 +550,12 @@ Return nil when no receipt is recorded; signal if the read fails."
   "Return the wake-up in ENTRIES whose id is ID, or nil."
   (cl-find id entries :key (lambda (entry) (plist-get entry :id)) :test #'equal))
 
-(defun niwa-schedule--commit (session previous)
-  "Commit SESSION's schedules, restoring PREVIOUS and re-signalling on failure."
+(defun niwa-schedule--commit (session previous &optional token retire)
+  "Commit SESSION's schedules under TOKEN, restoring PREVIOUS on failure.
+RETIRE optionally names wake mail IDs to remove in the same commit."
   (condition-case err
-      (niwa-agent-control-commit-session session)
+      (if token (niwa-agent-control-commit-retiring-mail session retire token)
+        (niwa-agent-control-commit-session session))
     ((error quit)
      (setf (niwa-session-schedules session) previous)
      (signal (car err) (cdr err)))))
@@ -1109,14 +1113,14 @@ by the same turn keeps the session's selection.  The result is for
   (plist-put (copy-sequence entry) :runs
              (seq-take (cons run (plist-get entry :runs)) niwa-schedule-run-history-length)))
 
-(defun niwa-schedule-settle-wake (session buffer context outcome reason)
-  "Record OUTCOME and REASON for the wake records in BUFFER's request CONTEXT.
-An ordinary user turn owns no wake runs, even if it consumed SESSION's mail."
-  (niwa-session-publication-barrier session)
-  (let ((previous (niwa-session-schedules session))
-        (mail (niwa-session-messages session)) retired notices)
-    (dolist (record (plist-get context :wake-runs))
+(autoload 'niwa-workspace-schedule-settle-bound-wake "niwa-workspace-schedule-runs")
+
+(defun niwa-schedule--settle-local-wakes (session records outcome reason token)
+  "Record local RECORDS' OUTCOME and REASON in SESSION under gate TOKEN."
+  (let ((previous (niwa-session-schedules session)) retired notices)
+    (dolist (record records)
       (when-let* ((id (plist-get (plist-get record :meta) :schedule-id)))
+        (push (plist-get record :id) retired)
         (let* ((entries (niwa-session-schedules session))
                (entry (niwa-schedule--find id entries))
                (status (pcase outcome ('success 'done) ((or 'abort 'aborted) 'skipped) (_ 'failed)))
@@ -1126,7 +1130,6 @@ An ordinary user turn owns no wake runs, even if it consumed SESSION's mail."
                            (eq (plist-get entry :status) 'pending)))
                (run (list :id (plist-get record :id) :time (niwa-schedule-now)
                           :outcome status :reason (if (eq status 'skipped) "Interrupted" reason))))
-          (push (plist-get record :id) retired)
           (if entry
             (let ((updated (niwa-schedule--with-run entry run)))
               (setf (plist-get updated :failures) (if (eq status 'done) 0 count))
@@ -1152,16 +1155,32 @@ An ordinary user turn owns no wake runs, even if it consumed SESSION's mail."
                                       niwa-schedule-max-failures)
                             ""))
                   notices)))))
-    ;; Preflight may have failed before either engine injected the mail.
-    ;; Retire only accounted wake records, together with their outcome.
-    (niwa-session--set-messages
-     session (cl-remove-if (lambda (r) (member (plist-get r :id) retired)) mail))
-    (condition-case err
-        (niwa-schedule--commit session previous)
-      ((error quit) (niwa-session--set-messages session mail) (signal (car err) (cdr err))))
-    (setf (plist-get context :wake-runs) nil)
-    (dolist (notice (nreverse notices)) (niwa-notify session 'failure notice))
-    (niwa-schedule--changed session buffer)))
+    (when (or retired (not (eq previous (niwa-session-schedules session))))
+      (niwa-schedule--commit session previous token retired))
+    ;; Rejected bound mail stops waking until the next firing, but stays unread.
+    (unless (eq outcome 'success)
+      (dolist (record records)
+        (when-let* ((unread (niwa-agent-control-session-mail-record session (plist-get record :id))))
+          (setf (plist-get unread :wake) nil))))
+    notices))
+
+(defun niwa-schedule-settle-wake (session buffer context outcome reason)
+  "Settle SESSION's wakes in BUFFER's request CONTEXT with OUTCOME and REASON."
+  (when-let* ((records (plist-get context :wake-runs)))
+    (let (notices failure)
+      (niwa-session-publication-enqueue
+       session
+       (lambda (token)
+         (dolist (record records)
+           (when (plist-get (plist-get record :meta) :workspace-schedule)
+             (niwa-workspace-schedule-settle-bound-wake session record outcome reason)))
+         (setq notices (niwa-schedule--settle-local-wakes session records outcome reason token)))
+       (lambda (err) (setq failure err)))
+      (niwa-session-publication-barrier session)
+      (when failure (signal (car failure) (cdr failure)))
+      (setf (plist-get context :wake-runs) nil)
+      (dolist (notice (nreverse notices)) (niwa-notify session 'failure notice))
+      (niwa-schedule--changed session buffer))))
 
 (defun niwa-schedule--retain-history (all)
   "Retain active schedules and the most recent terminal entries from ALL."

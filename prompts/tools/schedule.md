@@ -1,5 +1,5 @@
-Wake this conversation later with a note for yourself, or run a prompt
-unattended in a new session on a workspace schedule; list, change or cancel
+Wake this conversation later with a note for yourself, or run a workspace
+schedule in fresh sessions or one continuing session. List, change or cancel
 schedules.
 
 ### When to use `Schedule`
@@ -43,13 +43,19 @@ schedules.
 
 ### Workspace schedules
 
-- `create` with `target: "workspace"` needs `name`, `when` and `note`, the
-  first message of every run; write it for a fresh session that knows nothing
-  of this conversation. Optional: `preset` (default `niwa-implement`),
-  `model` and `effort` (default this session's), and
+- `create` with `target: "workspace"` needs `name`, `when` and `note`.
+  Optional: `preset` (default `niwa-implement`), `model` and `effort`
+  (default this session's selection for a new session), and
   `expires` (no default; `never` on `change` removes it).
-- `change` takes the `id` and only the fields to change.
-- Each run is a new session named after the schedule and run time. A run due
-  while the previous one is still working is skipped. Runs finish quietly;
-  the prompt should say when to call `Notify`.
+- Default `mode: "fresh"` starts each run in a new session; write `note`
+  for a session that knows nothing of this conversation. Overlaps are skipped.
+- Use `mode: "bound"` for a job that should remember its previous runs.
+  Omit `session_id` to create the session on the first firing, or use the
+  saved session ID the owner names. The note arrives in that session's
+  mailbox as `WAKE_UP`, with at most one unread firing per job. An inaccessible
+  session holds the firing; confirmed deletion pauses the job. Neither starts
+  a replacement.
+- `change` takes the `id` and only the fields to change, including `session_id`
+  to rebind a bound job. The mode cannot change. Runs finish quietly; say
+  in the note when to call `Notify`.
 - `cancel` deletes a workspace schedule by its `id`.

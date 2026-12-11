@@ -1602,8 +1602,9 @@ Emacs restart; the index, startup restore and lease rule are described under
 
 ### Workspace schedules
 
-`create` with `target` `workspace` makes a workspace schedule: each run starts
-a new session with `note` as its first message. It also requires a one-line
+`create` with `target` `workspace` makes a workspace schedule. By default
+(`mode` `fresh`), each run starts a new session with `note` as its first message.
+It also requires a one-line
 `name` of at most 80 characters and takes the same `when` forms as a wake-up.
 There is no default expiry; an optional `expires` drops runs after it, and
 `expires` `never` on a change removes it. The
@@ -1644,10 +1645,39 @@ after its run; one whose next run would pass its expiry is `expired`. While a
 run's first request is in flight, [Notify](#notify) receipts belong to the
 schedule, so identical text from consecutive runs is suppressed for 24 hours.
 
+Choose `mode` `bound` to reuse one conversation. Give the owner's saved
+`session_id`, or omit it to create and bind a session on the first firing.
+Preset, model and effort are used when creating a session; an existing session
+keeps its own selection. Each firing delivers `note` as `WAKE_UP` mail at the
+next supported boundary, with at most one unread firing per job. The run
+history shows `mailed` while the wake is pending and records how the wake turn
+settles, or `coalesced` if an earlier wake is still pending. If the turn cannot
+start, the run fails but the note stays unread. The next firing retries that
+note and counts as a separate attempt. Restart offers only unsettled firings
+and never wakes a paused job. An active binding leaves a pin in the session
+itself. The Sessions chooser marks it “kept by schedule pin”. Expiry never
+removes pins. If an interrupted update leaves one behind, explicitly delete
+the session or bind the job to it again and then pause, rebind, or delete the
+job.
+
+Do not share an absolute `niwa-sessions-directory` between independent
+workspace copies that include the same `.niwa/workspace-id` and schedule
+store. Their copied jobs share pin keys, so deleting or unbinding a copied job
+can release the original's pin. A workspace rename or accessing the same
+checkout over TRAMP does not create independent copies.
+
+Unread mail prevents cleanup even after a job is paused or cancelled. An
+unreadable or unwritable target holds the firing
+for retry; confirmed deletion pauses the job. See the reason in Standing jobs
+or Schedule results. Restore the target or `change` the `session_id`, then
+resume a paused job from Standing jobs. Resume refuses a target that cannot
+be pinned. A hold never starts a replacement.
+A job's mode is fixed at creation.
+
 A run is unattended and uses the deployment’s normal tool access.
 
 Use `M-x niwa-schedules-list-open` (Standing jobs in the workspace menu)
-to see the cadence, run time, expiry and status. A one-time job shows its
+to see the cadence, run time, expiry, status and delivery mode. A one-time job shows its
 scheduled time once; a repeating job shows its next run when one is scheduled.
 Cron rules with a fixed time and `*` in both the day-of-month and month fields
 also show their configured host hour, even when paused or expired.
@@ -1664,8 +1694,9 @@ record does not delete its saved session.
 
 Standing jobs also lists **Session wake-ups**, grouped by session, including
 closed sessions in this workspace. These read-only rows show the note and
-its actual due time. Unlike a workspace job, each wake-up continues its own
-conversation. Restoring the pending index doesn't open the session to list it.
+its actual due time. Unlike a bound workspace job, a session wake-up is owned
+by the session that set it. Restoring the pending index doesn't open the
+session to list it.
 The session heading shows its latest confirmed late delivery and the host-local
 date and time, even if nothing else is pending. This notice survives restart
 and drops off on the first open or refresh 24 hours after delivery. The session

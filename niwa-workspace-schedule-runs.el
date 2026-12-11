@@ -25,7 +25,8 @@ Return the committed schedule.  Repeating the same operation is harmless."
            (let* ((now (niwa-schedule-now))
                   (timing (plist-get entry :timing))
                   (due (plist-get entry :due))
-                  (next (if (and due (or (> due now) (eq (plist-get timing :kind) 'once)))
+                  (next (if (and due (or (> due now) (plist-get entry :hold-reason)
+                                        (eq (plist-get timing :kind) 'once)))
                             due (niwa-schedule-next-run timing now)))
                   (expiry (plist-get entry :expires-at)))
              (when (or (null next) (and expiry (> (max now next) expiry)))
@@ -38,8 +39,9 @@ Return the committed schedule.  Repeating the same operation is harmless."
 
 (defvar niwa-turn-settlement-reason)
 
-(defun niwa-workspace-schedule--account (workspace run outcome &optional session error-text)
-  "Commit RUN's terminal OUTCOME in WORKSPACE, notifying SESSION with ERROR-TEXT."
+(defun niwa-workspace-schedule--account (workspace run outcome &optional session error-text previous-outcome owner)
+  "Commit RUN's terminal OUTCOME in WORKSPACE, notifying SESSION with ERROR-TEXT.
+Allow replacing PREVIOUS-OUTCOME and require OWNER's lease when supplied."
   (let* ((id (plist-get run :schedule-id))
          (at (plist-get run :scheduled-at))
          (job-path (niwa-workspace-schedule--path workspace id "schedule.eld"))
@@ -48,11 +50,12 @@ Return the committed schedule.  Repeating the same operation is harmless."
     (cl-loop repeat 5 do
              (pcase-let* ((`(,job . ,job-bytes) (niwa-workspace-schedule--read job-path))
                           (`(,record . ,run-bytes) (niwa-workspace-schedule--read run-path)))
-               (unless (and job record (not (plist-get record :outcome))
+               (unless (and job record (memq (plist-get record :outcome) (list nil previous-outcome))
                             (or (not (plist-member run :status))
                                 (eq (plist-get run :status) (plist-get record :status))))
                  (cl-return nil))
-               (let* ((counts (and (memq outcome '(done failed))
+               (let* ((old (copy-sequence job))
+                      (counts (and (memq outcome '(done failed))
                                    (> at (or (plist-get job :last-counted-at) 0))))
                       (count (or (plist-get job :failures) 0))
                       (reason (or error-text (plist-get record :error) "request failed"))
@@ -62,6 +65,8 @@ Return the committed schedule.  Repeating the same operation is harmless."
                  (setf (plist-get record :outcome) outcome
                        (plist-get record :settled-at) (niwa-schedule-now)
                        (plist-get record :notified) (or failed (plist-get record :notified)))
+                 (when (or previous-outcome (eq 'mailed (plist-get record :status)))
+                   (setf (plist-get record :status) 'settled))
                  (when failed (setf (plist-get record :error) reason))
                  ;; A newer overlap skip owns the displayed outcome, not the streak.
                  (when (eql at (plist-get job :last-scheduled-at))
@@ -73,13 +78,16 @@ Return the committed schedule.  Repeating the same operation is harmless."
                    (setf (plist-get job :status) 'paused
                          (plist-get job :pause-reason)
                          (format "%d consecutive failures: %s" niwa-schedule-max-failures reason)))
-                 (unless (niwa-workspace-schedule--commit
+                 (pcase (niwa-workspace-schedule--commit
                           workspace (list (list :op 'verify :path job-path :content job-bytes)
                                           (list :op 'verify :path run-path :content run-bytes)
                                           (list :op 'write :path run-path
                                                 :content (niwa-workspace-schedule--bytes record))
                                           (list :op 'write :path job-path
-                                                :content (niwa-workspace-schedule--bytes job))))
+                                                :content (niwa-workspace-schedule--bytes job)))
+                          :old old :new job :owner owner)
+                   ('lease-lost (cl-return nil))
+                   ('nil
                    (when failed
                      (niwa-notify (or session workspace) 'failure
                                      (format "Schedule %s failed: %s%s" (plist-get job :name) reason
@@ -88,7 +96,7 @@ Return the committed schedule.  Repeating the same operation is harmless."
                                                          niwa-schedule-max-failures)
                                                ""))))
                    (niwa-workspace-schedule--refresh workspace)
-                   (cl-return record))))
+                    (cl-return record)))))
              finally (error "Schedule run %s@%d keeps changing" id at))))
 
 (defun niwa-workspace-schedule-run-settled (run outcome)
@@ -98,11 +106,23 @@ Return the committed schedule.  Repeating the same operation is harmless."
    (pcase outcome ('success 'done) ((or 'abort 'aborted) 'skipped) (_ 'failed))
    niwa--session (bound-and-true-p niwa-turn-settlement-reason)))
 
+(defun niwa-workspace-schedule-settle-bound-wake (session record outcome reason)
+  "Account for bound wake RECORD's request OUTCOME and REASON in SESSION."
+  (let* ((meta (plist-get record :meta))
+         (workspace (niwa-session-workspace session))
+         (id (plist-get meta :workspace-schedule))
+         (at (or (plist-get meta :workspace-run-at)
+                 (floor (float-time (date-to-time (plist-get meta :scheduled-at)))))))
+    (niwa-workspace-schedule--account
+     workspace (list :schedule-id id :scheduled-at at)
+     (pcase outcome ('success 'done) ((or 'abort 'aborted) 'skipped) (_ 'failed))
+     session reason 'delivered session)))
+
 (defun niwa-workspace-schedule-run-fired (workspace run)
   "Account for RUN in WORKSPACE if the firing itself was terminal.
 A run still `claimed' was recorded by a firing that never launched it."
   (pcase (plist-get run :status)
-    ((and status (or 'skipped 'expired))
+    ((and status (or 'skipped 'expired 'delivered 'coalesced))
      (niwa-workspace-schedule--account workspace run status))
     ('claimed
      (niwa-workspace-schedule--account workspace run 'failed nil
@@ -148,7 +168,8 @@ A run still `claimed' was recorded by a firing that never launched it."
 (defun niwa-workspace-schedule-reconcile-run (workspace run &optional lease)
   "Settle an interrupted RUN in WORKSPACE, reusing LEASE if already assessed."
   (pcase (plist-get run :status)
-    ((or 'skipped 'expired 'setup-error) (niwa-workspace-schedule-run-fired workspace run))
+    ((or 'skipped 'expired 'setup-error 'delivered 'coalesced)
+     (niwa-workspace-schedule-run-fired workspace run))
     ((or 'launched 'claimed)
      (when (if (plist-get run :session-id)
                (let ((lease (or lease (niwa-workspace-schedule--run-lease workspace run))))

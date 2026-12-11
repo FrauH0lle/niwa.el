@@ -1532,6 +1532,7 @@ refuses expired foreign leases and any acquisition that needs confirmation."
         (list :op 'observation-time :path session-dir :optional t)
         (list :op 'list-directory :path (niwa-session-durability--lease-path session-dir) :optional t)
         (list :op 'list-directory :path (file-name-concat session-dir ".journal-pins") :optional t)
+        (list :op 'list-directory :path (file-name-concat session-dir ".schedule-pins") :optional t)
         (list :op 'directory-p :path (niwa-session-recovery--root session-dir) :optional t)))
 
 (defun niwa-session-durability-assess-batch (directories)
@@ -1542,10 +1543,10 @@ These observations are display evidence only, not permission to mutate."
          (rows
           (mapcar
            (lambda (directory)
-             (let* ((probes (seq-take results 5))
+             (let* ((probes (seq-take results 6))
                     (listing (nth 2 probes))
                     (names (plist-get listing :value)))
-               (setq results (nthcdr 5 results))
+               (setq results (nthcdr 6 results))
                (list :directory directory :probes probes :head nil :fence nil
                      :paths (when (eq 'ok (plist-get listing :status))
                               (condition-case nil
@@ -1586,6 +1587,7 @@ These observations are display evidence only, not permission to mutate."
 Return :state, :host, validated :head, symbolic :reasons, and :recoverable.
 Recovery blockers are publishing, unsettled-mutation, recovery and journal-pins;
 live-owner, transfer-reserved and invalid-authority prohibit explicit discard.
+Schedule-pins block automatic expiry, not recovery or explicit deletion.
 Unreadable generation listings or records are unknown authority, not absence.
 OBSERVATION supplies the picker batch's probes, validated head and fence read.
 The returned observations belong to this call only, never a status cache."
@@ -1601,7 +1603,8 @@ The returned observations belong to this call only, never a status cache."
                            (niwa-session-durability--assessment-operations session-dir))))
                (listing (nth 2 results))
                (pin-result (nth 3 results))
-               (recovery-result (nth 4 results)))
+               (schedule-pin-result (nth 4 results))
+               (recovery-result (nth 5 results)))
           (niwa-session-control-fs-program-value (nth 0 results))
           (setq now
                 (let ((niwa-session-durability--observed-time
@@ -1646,6 +1649,9 @@ The returned observations belong to this call only, never a status cache."
                          (plist-get pin-result :value)
                        'unknown))
           (when pins (push 'journal-pins reasons))
+          (when (or (plist-get schedule-pin-result :value)
+                    (not (memq (plist-get schedule-pin-result :status) '(ok absent))))
+            (push 'schedule-pins reasons))
           (condition-case nil
               (progn
                 (setq recovery (niwa-session-recovery-read session-dir recovery-result))
@@ -1658,9 +1664,9 @@ The returned observations belong to this call only, never a status cache."
           (when recovery (push 'recovery reasons)))
       (error (setq state 'unknown head nil reasons '(invalid-authority))))
     (list :state state :host (plist-get head :host) :head head
-          :reasons (nreverse reasons)
+          :reasons (reverse reasons)
           :recoverable (and (memq state '(available expired))
-                            (not fence) (and reasons t))
+                            (not fence) (and (remq 'schedule-pins reasons) t))
           :pins pins :recovery recovery :now now
           :names names :recovery-names recovery-names)))
 
@@ -1682,10 +1688,12 @@ an explicit takeover."
 (defvar niwa-session-durability-deleted-functions nil
   "Hook called with the session directory after a confirmed deletion.")
 
-(defun niwa-session-durability--delete-owned-session (session-dir lease &optional allow-unreadable)
+(defun niwa-session-durability--delete-owned-session
+    (session-dir lease &optional allow-unreadable expiry)
   "Delete SESSION-DIR only under LEASE's exact, newest, unexpired authority.
 Reobserve all blockers, then prove their absence under the election lock.
-ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read."
+ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read.
+EXPIRY requires absence of workspace schedule binding pins."
   (when (niwa-session-control-fs-async-busy-p session-dir)
     (error "Session deletion refused: a local control program is still pending"))
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
@@ -1698,7 +1706,7 @@ ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read."
          unreadable)
     (unless (and (eq 'owned (plist-get assessment :state))
                  (equal bytes (niwa-session-durability-record-bytes head))
-                 (null (remq 'live-owner (copy-sequence (plist-get assessment :reasons)))))
+                 (null (remq 'live-owner (remq 'schedule-pins (plist-get assessment :reasons)))))
       (error "Session deletion blocked: %S" (plist-get assessment :reasons)))
     ;; The lease verified by the deletion program also names this immutable head.
     (when-let* ((published-head (plist-get head :publication-head)))
@@ -1718,19 +1726,23 @@ ALLOW-UNREADABLE accepts loss only when the mailbox cannot be read."
          (setq unreadable t))))
     (let* ((results
             (niwa-session-control-fs-run-program
-             (list (list :op 'verify :path path :content bytes)
-                   (list :op 'verify-latest :path path :content ".eld")
-                   (niwa-session-control-fs-listing-proof
-                    directory (plist-get assessment :names))
-                   (list :op 'absent :path (file-name-concat session-dir ".lock"))
-                   (list :op 'verify-list :path (file-name-concat session-dir ".journal-pins")
-                         :content "")
-                   (list :op 'verify-list :path (niwa-session-recovery--root session-dir)
-                         :content "")
-                   ;; Fresh target time is checked last, never a transaction cache.
-                   (list :op 'before-time :path directory
-                         :content (number-to-string (floor (plist-get head :expires-at))))
-                   (list :op 'delete-directory :path session-dir))
+             (append
+              (when expiry
+                (list (list :op 'verify-list :path (file-name-concat session-dir ".schedule-pins")
+                            :content "")))
+              (list (list :op 'verify :path path :content bytes)
+                    (list :op 'verify-latest :path path :content ".eld")
+                    (niwa-session-control-fs-listing-proof
+                     directory (plist-get assessment :names))
+                    (list :op 'absent :path (file-name-concat session-dir ".lock"))
+                    (list :op 'verify-list :path (file-name-concat session-dir ".journal-pins")
+                          :content "")
+                    (list :op 'verify-list :path (niwa-session-recovery--root session-dir)
+                          :content "")
+                    ;; Fresh target time is checked last, never a transaction cache.
+                    (list :op 'before-time :path directory
+                          :content (number-to-string (floor (plist-get head :expires-at))))
+                    (list :op 'delete-directory :path session-dir)))
              (niwa-session-durability--lease-lock-directory directory))))
       (dolist (result results)
         (unless (eq 'ok (plist-get result :status))
@@ -1785,20 +1797,22 @@ The caller must ensure the previous client and its child writers have stopped."
     deleted))
 
 (defun niwa-session-durability-delete-abandoned
-    (session-dir max-age-seconds &optional check allow-unreadable)
+    (session-dir max-age-seconds &optional check allow-unreadable expiry)
   "Delete portable SESSION-DIR when no client held it for MAX-AGE-SECONDS.
 Unknown authority, publishing, unresolved mutation, recovery, journal pins and
 reserved transfers always retain storage.  Claim through the same generation
 election as takeover, then use the explicit discard's locked deletion boundary.
 Run CHECK, if supplied, with the claim held before deletion.  Only a caller
 that confirmed loss may pass ALLOW-UNREADABLE.
+EXPIRY requires absence of workspace schedule binding pins.
 Return non-nil only when deleted; automatic cleanup never prompts."
   (let* ((assessment (niwa-session-durability-cleanup-assessment session-dir))
          (head (plist-get assessment :head))
          (directory (niwa-session-durability--lease-path session-dir))
          deleted)
     (when (and (memq (plist-get assessment :state) '(available expired))
-               (null (plist-get assessment :reasons))
+               (null (if expiry (plist-get assessment :reasons)
+                       (remq 'schedule-pins (plist-get assessment :reasons))))
                ;; A zero cap deletes a session released this very second.
                (<= (or (plist-get head :renewed-at) 0)
                    (- (plist-get assessment :now) max-age-seconds)))
@@ -1811,7 +1825,7 @@ Return non-nil only when deleted; automatic cleanup never prompts."
                       (progn
                         (when check (funcall check))
                         (niwa-session-durability--delete-owned-session
-                         session-dir lease allow-unreadable))
+                         session-dir lease allow-unreadable expiry))
                     (error nil)))
           (unless deleted
             (niwa-session-durability-lease-release session-dir)))))
@@ -2202,6 +2216,21 @@ NOW, a target clock reading already taken, makes this free of target I/O."
 (defun niwa-session-durability-lease-state (session-dir)
   "Return this client's read-only lease state for portable SESSION-DIR."
   (plist-get (niwa-session-durability-lease-status session-dir) :state))
+
+(defun niwa-session-durability-prove-writer (session lock)
+  "Prove SESSION's lease while the caller holds its stable sessions lock.
+Run the check on LOCK, a pinned program carrier on the same target."
+  (when-let* (((niwa-session-durability-lease-owned-p session 0))
+              (lease (niwa-session-lease session))
+              (bytes (plist-get lease :bytes))
+              (directory (niwa-session-durability--lease-path (niwa-session-save-path session)))
+              (path (niwa-session-durability-record-generation-path directory (plist-get lease :generation))))
+    (cl-every (lambda (result) (eq 'ok (plist-get result :status)))
+              (niwa-session-control-fs-lock-session-run
+               lock (list (list :op 'verify :path path :content bytes)
+                          (list :op 'verify-latest :path path :content ".eld")
+                          (list :op 'before-time :path directory
+                                :content (number-to-string (floor (plist-get lease :expires-at)))))))))
 
 (defun niwa-session-durability-lease-status (session-dir)
   "Return `(:state STATE :host HOST)' for portable SESSION-DIR.

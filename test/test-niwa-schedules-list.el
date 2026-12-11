@@ -95,9 +95,13 @@
                    (:id "s-a00001" :name "Check CI" :status paused :due 1800010000
                     :timing (:kind cron :expression "0 8 * * 1-5") :expires-at 1800050000)
                    (:id "s-a00002" :name "Morning job" :status expired
-                    :timing (:kind cron :expression "0 8 * * *")))))
+                    :timing (:kind cron :expression "0 8 * * *"))
+                   (:id "s-a00003" :name "Recurring check" :status active :due 1800015000
+                    :mode bound :session-id "build-session" :hold-reason "Bound session is unreadable"
+                    :timing (:kind interval :seconds 600)))))
       (unwind-protect
           (progn
+            (make-directory (file-name-concat (niwa-session-artifacts-sessions-dir ws) "build-session") t)
             (dolist (job jobs)
               (niwa-workspace-schedule-create
                ws (append job '(:prompt "Check the build" :created-at 1799990000
@@ -108,7 +112,8 @@
             (dolist (row (list (list "Check the pilot" (format-time-string "%Y-%m-%d %H:%M" 1800000000) "Once")
                                (list "Check CI" (format-time-string "%Y-%m-%d %H:%M" 1800050000)
                                      "Weekdays at 08:00 (host time)")
-                               '("Morning job" "Daily at 08:00 (host time)")))
+                               '("Morning job" "Daily at 08:00 (host time)")
+                               '("Recurring check" "held" "Bound: build-session")))
               (goto-char (point-min))
               (search-forward (car row))
               (let ((line (thing-at-point 'line t)))

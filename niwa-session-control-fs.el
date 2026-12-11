@@ -450,6 +450,7 @@ before the operation ran."
    ;; program can refuse to mutate after something was added or removed.
    ;; Both sides sort by bytes; an absent directory holds nothing.
    "    verify-list)\n"
+   "      test -r . && test -x . || exit 67\n"
    "      if test ! -e \"$leaf\" && test ! -L \"$leaf\"; then\n"
    "        test -z \"${payload//$'\\n'/}\" || exit 72\n"
    "        exit 0\n"
@@ -459,31 +460,25 @@ before the operation ran."
    "      test ! -L \"$leaf\" || exit 69\n"
    "      cd -- /proc/self/fd/8 || exit 70\n"
    "      observed=$(set -o pipefail\n"
-   "        for entry in ./* ./.[!.]* ./..?*; do\n"
-   "          test -e \"$entry\" || test -L \"$entry\" || continue\n"
-   "          printf '%s\\0' \"${entry#./}\"\n"
-   "        done | LC_ALL=C sort -z | base64 -w0) || exit 67\n"
+   "        find -P . -mindepth 1 -maxdepth 1 -printf '%f\\0' | LC_ALL=C sort -z | base64 -w0) || exit 67\n"
    "      test \"$observed\" = \"${payload//$'\\n'/}\" || exit 72\n"
    "      ;;\n"
-   "    list)\n"
+   "    list|list-names)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
    "      test -e \"$leaf\" || exit 77\n"
    "      exec 8<\"$leaf\" || exit 67\n"
    "      test ! -L \"$leaf\" || exit 69\n"
    "      cd -- /proc/self/fd/8 || exit 70\n"
-   ;; A symlink entry fails the whole listing, so it is proved absent before
-   ;; any name is emitted: `exit' from inside the emitting pipeline would
-   ;; leave only its own subshell and report success.
-   "      for entry in ./* ./.[!.]* ./..?*; do\n"
-   "        if test -L \"$entry\"; then exit 76; fi\n"
-   "      done\n"
-   ;; Names stay NUL separated inside the payload: a newline is a legal
-   ;; filename byte, and one crafted entry must not arrive as two.
-   "      { for entry in ./* ./.[!.]* ./..?*; do\n"
-   "          test -e \"$entry\" || continue\n"
-   "          printf '%s\\0' \"${entry#./}\"\n"
-   "        done\n"
-   "      } | base64 -w0\n"
+   ;; Unlike a shell glob, find reports an unsuccessful directory read.
+   "      if test \"$op\" = list-names; then\n"
+   "        (set -o pipefail; find -P . -mindepth 1 -maxdepth 1 -printf '%f\\0' | base64 -w0) || exit 67\n"
+   "        exit 0\n"
+   "      fi\n"
+   "      (set -o pipefail; find -P . -mindepth 1 -maxdepth 1 -printf '%y%f\\0' |\n"
+   "        { while IFS= read -r -d '' entry; do\n"
+   "            test \"${entry:0:1}\" != l || exit 76\n"
+   "            printf '%s\\0' \"${entry:1}\"\n"
+   "          done; } | base64 -w0) || exit 67\n"
    "      ;;\n"
    "    stat-tree)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
@@ -794,6 +789,7 @@ parent must not turn into a `Setting current directory' failure."
     (target-time . "clock")
     (observation-time . "observation-clock")
     (list-directory . "list")
+    (list-names . "list-names")
     (stat-tree . "stat-tree")
     (verify-list . "verify-list")
     (tree-size . "tree-size")
@@ -817,7 +813,7 @@ parent must not turn into a `Setting current directory' failure."
   (pcase (plist-get op :op)
     ('read (decode-coding-string payload
                                  (or (plist-get op :coding) 'utf-8-unix)))
-    ((or 'list-directory 'stat-tree) (split-string payload "\0" t))
+    ((or 'list-directory 'list-names 'stat-tree) (split-string payload "\0" t))
     ('observation-time
      (unless (string-match-p "\\`[0-9]+\\.[0-9]+\\'" payload)
        (signal 'file-error (list "Target observation clock is unavailable" (plist-get op :path))))
@@ -2163,6 +2159,20 @@ left different content.  CODING-SYSTEM defaults to UTF-8."
         (niwa-session-control-fs--run-1 'path-exists-p path)
         t)
     (niwa-session-control-fs-absent nil)))
+
+(defun niwa-session-control-fs-prove-absent (path)
+  "Return non-nil only if a successful listing proves PATH is absent.
+A missing-looking parent must itself be proved absent; other failures
+propagate rather than authorizing deletion or pruning."
+  (let* ((path (directory-file-name path))
+         (parent (directory-file-name (file-name-directory path))))
+    (unless (equal parent path)
+      (condition-case err
+          (not (member (file-name-nondirectory path)
+                       (niwa-session-control-fs--run-1 'list-names parent)))
+        (niwa-session-control-fs-absent
+         (or (niwa-session-control-fs-prove-absent parent)
+             (signal (car err) (cdr err))))))))
 
 (defun niwa-session-control-fs-paths-exist (paths)
   "Return, in PATHS order, whether each target path exists.

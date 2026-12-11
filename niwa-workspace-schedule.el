@@ -2,9 +2,8 @@
 
 ;;; Commentary:
 
-;; A workspace schedule is a schedule whose target is the workspace: each run
-;; starts a new session with the schedule's prompt, base preset and
-;; implementation policy.  The workspace state is the source of truth:
+;; A workspace schedule starts a fresh session per run by default.  A bound
+;; schedule instead wakes one saved session through its mailbox.
 ;;
 ;;   .niwa/schedules/ID/schedule.eld        the schedule
 ;;   .niwa/schedules/ID/runs/SECONDS.eld   one record per run
@@ -32,6 +31,11 @@
 (require 'niwa-session-control-fs)
 (require 'niwa-structs)
 (require 'niwa-workspace)
+(require 'niwa-workspace-identity)
+
+;; `niwa-agent-control'
+(autoload 'niwa-agent-control-mark-wake "niwa-agent-control")
+(autoload 'niwa-agent-control-session-mail-record "niwa-agent-control")
 
 ;; `niwa-chat'
 (declare-function niwa--chat-buffer "niwa-chat"
@@ -65,6 +69,10 @@
 (autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-sessions-dir "niwa-session-artifacts")
 
+;; `niwa-session-persistence'
+(autoload 'niwa-session-persistence-resume-id "niwa-session-persistence")
+(autoload 'niwa-session-persistence-published-unread-mail-ids "niwa-session-persistence")
+
 ;; `niwa-session-durability'
 (autoload 'niwa-session-durability--holder "niwa-session-durability")
 
@@ -82,7 +90,7 @@
   "Statuses of a workspace schedule.  Only an `active' one fires.")
 
 (defconst niwa-workspace-schedule-run-statuses
-  '(claimed launched skipped expired setup-error)
+  '(claimed launched skipped expired setup-error delivered coalesced mailed settled)
   "Statuses this module records for a run.")
 
 (define-error 'niwa-workspace-schedule-missing
@@ -91,12 +99,13 @@
 (autoload 'niwa-workspace-schedule-run-fired "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-run-settled "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-reconcile-run "niwa-workspace-schedule-runs")
+(autoload 'niwa-workspace-schedule--account "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-run-blocks-p "niwa-workspace-schedule-runs")
 
 (defvar niwa-workspace-schedule-fired-functions '(niwa-workspace-schedule-run-fired)
   "Abnormal hook run once a firing has recorded its run.
-Each function receives the workspace and the run record, whatever its
-status: `launched', `skipped', `expired' or `setup-error'.")
+Each function receives the workspace and the run record after launch,
+mailbox adoption or a terminal firing outcome.")
 
 (defvar niwa-workspace-schedule-run-settled-functions nil
   "Abnormal hook run when a run's first root request settles.
@@ -163,13 +172,65 @@ Ids name store directories, so nothing else may reach a store path."
         (cons (niwa-workspace-schedule--parse bytes) bytes))
     (niwa-session-control-fs-absent nil)))
 
-(defun niwa-workspace-schedule--commit (workspace operations)
+(cl-defun niwa-workspace-schedule--commit (workspace operations &key old new owner)
   "Run store OPERATIONS under WORKSPACE's schedule lock.
 Return nil when every required operation succeeded, else the status of the
 first that did not: `mismatch' or `absent' for a failed proof, `conflict'
-for an exclusive creation another writer won.  Other failures signal."
-  (let ((results (niwa-session-control-fs-run-program
-                  operations (niwa-workspace-schedule--path workspace))))
+for an exclusive creation another writer won.  Other failures signal.
+OLD and NEW describe a job change that may move its retention pin.
+OWNER requires proof of the session lease or returns `lease-lost'."
+  (let* ((store (niwa-workspace-schedule--path workspace))
+         (old-target (niwa-workspace-schedule--pin-target old))
+         (new-target (niwa-workspace-schedule--pin-target new))
+         (move (not (equal old-target new-target)))
+         (sessions (if-let* ((path (and owner (niwa-session-save-path owner))))
+                       (file-name-directory (directory-file-name path))
+                     (when (or move owner) (niwa-session-artifacts-sessions-dir workspace)))))
+    (if (not sessions)
+        (niwa-workspace-schedule--run-program operations store)
+      (niwa-session-control-fs-call-with-locks
+       (list store sessions)
+       (lambda (lock pin-lock)
+         (if (and owner (not (niwa-session-durability-prove-writer owner pin-lock)))
+             'lease-lost
+           (let* ((root (and move (niwa-workspace-schedule--root workspace)))
+                  (key (when root
+                         (let ((niwa-workspace-identity--cache (make-hash-table :test #'equal)))
+                           (concat (niwa-workspace-identity-ensure root) "-" (plist-get (or new old) :id)))))
+                  (before (and key old-target (file-name-concat sessions old-target ".schedule-pins" key)))
+                  (after (and key new-target (file-name-concat sessions new-target ".schedule-pins" key)))
+                  (created (and after (niwa-session-control-fs-prove-absent after))))
+             ;; Pin before publishing a binding; release only after its removal.
+             ;; An uncertain write conservatively leaves the pin in place.
+             (when after
+               (when (niwa-session-control-fs-prove-absent
+                      (file-name-concat sessions new-target))
+                 (user-error "Bound session %s was deleted; restore it or choose another target"
+                             new-target))
+               ;; A separate mkdir treats an existing directory as success
+               ;; without skipping the subsequent required write.
+               (niwa-session-control-fs-make-directory (directory-file-name (file-name-directory after)))
+               (when (niwa-workspace-schedule--run-program
+                      (list (list :op 'write :path after :content "")) pin-lock)
+                 (error "Could not write schedule binding pin %s" after)))
+             (let* ((status (niwa-workspace-schedule--run-program operations lock))
+                    (release (if status (and created after) before)))
+               (when (and release (not (niwa-session-control-fs-prove-absent release)))
+                 (niwa-workspace-schedule--run-program (list (list :op 'delete-file :path release)) pin-lock))
+               status))))))))
+
+(defun niwa-workspace-schedule--pin-target (job)
+  "Return JOB's active binding target, or nil."
+  (when-let* (((eq (plist-get job :status) 'active))
+              ((eq (plist-get job :mode) 'bound))
+              (target (plist-get job :session-id))
+              ((niwa-workspace-schedule--session-id-p target))
+              ((niwa-workspace-schedule-id-p (plist-get job :id))))
+    target))
+
+(defun niwa-workspace-schedule--run-program (operations lock)
+  "Return the first conditional failure of OPERATIONS under LOCK."
+  (let ((results (niwa-session-control-fs-run-program operations lock)))
     (cl-loop for operation in operations
              for result in results
              for status = (plist-get result :status)
@@ -236,6 +297,10 @@ Keys this module does not own are allowed."
          (and preset (symbolp preset)))
        (plist-get entry :policy)
        (ignore-errors (niwa-implementation-policy-validate (plist-get entry :policy)))
+       (memq (plist-get entry :mode) '(nil fresh bound))
+       (or (not (plist-get entry :session-id))
+           (and (eq 'bound (plist-get entry :mode))
+                (niwa-workspace-schedule--session-id-p (plist-get entry :session-id))))
        (eq 'skip (plist-get entry :overlap))))
 
 (defun niwa-workspace-schedule-run-p (run)
@@ -257,11 +322,11 @@ Statuses and keys added by other modules are allowed."
     (dolist (directory (niwa-session-control-fs-list-directory
                         (niwa-workspace-schedule--path workspace)
                         "\\`s-[0-9a-f]\\{6\\}\\'"))
-      (when-let* ((entry (car (niwa-workspace-schedule--read
-                               (file-name-concat directory "schedule.eld"))))
-                  ((niwa-workspace-schedule-entry-p entry))
-                  ((equal (plist-get entry :id) (file-name-nondirectory directory))))
-        (push entry schedules)))
+      (when-let* ((stored (niwa-workspace-schedule--read (file-name-concat directory "schedule.eld"))))
+        (let ((entry (car stored)))
+          (when (and (niwa-workspace-schedule-entry-p entry)
+                     (equal (plist-get entry :id) (file-name-nondirectory directory)))
+            (push entry schedules)))))
     (sort schedules (lambda (a b) (< (plist-get a :created-at) (plist-get b :created-at))))))
 
 (defun niwa-workspace-schedule-get (workspace id)
@@ -322,7 +387,8 @@ Signal for an ID that is not a canonical schedule id."
                                   (or (plist-member job :last-claimed-at)
                                       (not (niwa-workspace-schedule--overlap-candidate-p run)))
                                   (memq (plist-get run :status) niwa-workspace-schedule-run-statuses)
-                                  (memq (plist-get run :outcome) '(done failed skipped expired))
+                                  (memq (plist-get run :outcome)
+                                        '(done failed skipped expired delivered coalesced))
                                   (integerp (plist-get run :settled-at))
                                   (< (plist-get run :settled-at) cutoff))
                          (push proof proofs)
@@ -357,7 +423,8 @@ the committed value.  REFRESHING means the caller is already arming the timer."
                 workspace
                 (if (and slot-p (funcall slot-p new) (not (funcall slot-p value)))
                     (append (niwa-workspace-schedule-admit workspace) operations)
-                  operations)))
+                  operations)
+                :old (and slot-p value) :new (and slot-p new)))
           (unless refreshing (niwa-workspace-schedule--refresh workspace))
           (cl-return new))))
    finally (error "Schedule record %s keeps changing; try again" path)))
@@ -386,12 +453,17 @@ FUNCTION receives the current record and returns the new one, as for
 
 (defun niwa-workspace-schedule-delete (workspace id)
   "Delete WORKSPACE's schedule ID with its run records."
-  (unless (niwa-workspace-schedule-get workspace id)
-    (user-error "No workspace schedule with id %s" id))
-  (when (niwa-workspace-schedule--commit
-         workspace (list (list :op 'delete-directory
-                               :path (niwa-workspace-schedule--path workspace id))))
-    (user-error "No workspace schedule with id %s" id))
+  (let* ((directory (niwa-workspace-schedule--path workspace (niwa-workspace-schedule--id id)))
+         (file (file-name-concat directory "schedule.eld")))
+    (cl-loop repeat 5
+             for (job . bytes) = (niwa-workspace-schedule--read file)
+             unless (niwa-workspace-schedule-entry-p job)
+             do (user-error "No workspace schedule with id %s" id)
+             unless (niwa-workspace-schedule--commit
+                     workspace (list (list :op 'verify :path file :content bytes)
+                                     (list :op 'delete-directory :path directory)) :old job)
+             return t
+             finally (error "Schedule record %s keeps changing; try again" file)))
   (niwa-workspace-schedule--refresh workspace))
 
 
@@ -405,11 +477,17 @@ FUNCTION receives the current record and returns the new one, as for
       (setq id (format "s-%06x" (random #x1000000))))
     id))
 
+(defun niwa-workspace-schedule--session-id-p (id)
+  "Return non-nil when ID is safe to use as a saved session directory name."
+  (and (stringp id) (string-match-p "\\`[[:alnum:]_-]+\\'" id)))
+
 (defun niwa-workspace-schedule-propose (args &optional previous)
   "Return the schedule ARGS describe, without storing it, or signal `user-error'.
 ARGS is a plist of `:name', `:prompt', `:when' and `:expires' (timing
 texts; see `niwa-schedule-parse-expiry'), `:preset' (a symbol, default
-`niwa-implement') and `:policy' (an implementation policy).  For a
+`niwa-implement') and `:policy' (an implementation policy).  `:mode' is
+`fresh' (default) or `bound' and is fixed at creation; `:session-id' names
+the saved session to bind, leaving first firing to create it if omitted.  For a
 change, PREVIOUS is the stored schedule and supplies whatever ARGS omits;
 it keeps its timing and next run unless ARGS gives `:when', and an
 `:expires' of \"never\" removes its expiry.  Workspace schedules have no
@@ -431,6 +509,8 @@ default expiry."
                        (plist-get previous :expires-at)))
          (preset (or (funcall field :preset) 'niwa-implement))
          (policy (funcall field :policy))
+         (mode (or (funcall field :mode) 'fresh))
+         (session-id (funcall field :session-id))
          (status (cond ((null previous) 'active)
                        ((eq 'paused (plist-get previous :status)) 'paused)
                        (t 'active))))
@@ -446,7 +526,7 @@ default expiry."
       (user-error "Schedule prompt exceeds %d characters" niwa-schedule-max-note-length))
     (unless timing
       (user-error "A workspace schedule needs `when'"))
-    (unless (and due (> due now))
+    (unless (and due (or (> due now) (and (not when-text) (plist-get previous :hold-reason))))
       (user-error "This schedule has no future run; give a new `when'"))
     (when (and expires-at (<= expires-at due))
       (user-error "Schedule expiry %s is not after its next run %s"
@@ -456,6 +536,12 @@ default expiry."
       (user-error "Unknown preset %s" preset))
     (unless (and policy (ignore-errors (niwa-implementation-policy-validate policy)))
       (user-error "A workspace schedule needs a model"))
+    (unless (memq mode '(fresh bound)) (user-error "Unknown schedule mode %s" mode))
+    (when (and previous (not (eq mode (or (plist-get previous :mode) 'fresh))))
+      (user-error "Schedule mode is fixed at creation"))
+    (when (and session-id (not (and (eq mode 'bound)
+                                    (niwa-workspace-schedule--session-id-p session-id))))
+      (user-error "A saved session ID requires bound mode"))
     (append (list :id (or (plist-get previous :id) (format "s-%06x" (random #x1000000)))
                   :name name
                   :prompt prompt
@@ -465,12 +551,13 @@ default expiry."
                   :expires-at expires-at
                   :preset preset
                   :policy (niwa-implementation-policy-validate policy)
+                  :mode mode :session-id session-id
                   :overlap 'skip
                   :status status)
             ;; Keys owned by other modules survive a change.
             (cl-loop for (key value) on previous by #'cddr
                      unless (memq key '(:id :name :prompt :timing :created-at :due
-                                            :expires-at :preset :policy :overlap :status))
+                                            :expires-at :preset :policy :mode :session-id :overlap :status))
                      append (list key value)))))
 
 (defun niwa-workspace-schedule-create (workspace entry)
@@ -494,7 +581,8 @@ active or paused schedules."
                            (list (list :op 'create
                                        :path (niwa-workspace-schedule--path
                                               workspace (plist-get entry :id) "schedule.eld")
-                                       :content (niwa-workspace-schedule--bytes entry)))))
+                                       :content (niwa-workspace-schedule--bytes entry))))
+                   :new entry)
      until (null status)
      when (eq status 'conflict)
      do (error "Workspace schedule %s already exists" (plist-get entry :id))
@@ -546,6 +634,9 @@ active or paused schedules."
          current)
        nil t))))
 
+(defvar niwa-workspace-schedule--restore-retries nil
+  "Earliest mailbox restore retry by workspace root.")
+
 (defun niwa-workspace-schedule--refresh (workspace)
   "Schedule WORKSPACE's earliest active schedule and index the workspace.
 Return its due time, or nil when nothing is active.  Only startup restore
@@ -554,7 +645,9 @@ otherwise drop each other's entry."
   (let* ((root (niwa-workspace-schedule--root workspace))
          (active (seq-filter (lambda (schedule) (eq 'active (plist-get schedule :status)))
                              (niwa-workspace-schedule-list workspace)))
-         (due (and active (cl-loop for job in active minimize (plist-get job :due)))))
+         (due (and active (cl-loop for job in active minimize (plist-get job :due))))
+         (retry (alist-get root niwa-workspace-schedule--restore-retries nil nil #'equal)))
+    (when retry (setq due (if due (min due retry) retry)))
     (dolist (job active) (niwa-workspace-schedule--seed-overlap workspace job))
     (setq niwa-schedule--workspaces
           (cl-remove root niwa-schedule--workspaces :key #'car :test #'equal))
@@ -575,16 +668,43 @@ otherwise drop each other's entry."
 
 (defun niwa-workspace-schedule--restore-workspace (workspace)
   "Reconcile WORKSPACE's runs and timer.  Return non-nil if still indexed."
-  (let (pending)
+  (let ((root (niwa-workspace-schedule--root workspace)) pending retry)
     (dolist (job (niwa-workspace-schedule-list workspace))
-      (dolist (run (niwa-workspace-schedule-runs workspace (plist-get job :id)))
-        (unless (or (plist-get run :outcome)
-                    (niwa-workspace-schedule-reconcile-run workspace run))
-          (setq pending t))))
+      (pcase (niwa-workspace-schedule--restore-job workspace job)
+        ('retry (setq retry t))
+        ('pending (setq pending t))))
+    (setf (alist-get root niwa-workspace-schedule--restore-retries nil t #'equal)
+          (and retry (+ (niwa-schedule-now) niwa-schedule-retry-delay)))
     (or (niwa-workspace-schedule--refresh workspace)
         (when pending
-          (niwa-workspace-schedule--index (niwa-workspace-schedule--root workspace))
+          (niwa-workspace-schedule--index root)
           t))))
+
+(cl-defun niwa-workspace-schedule--restore-job (workspace job)
+  "Restore JOB in WORKSPACE, returning `retry', `pending' or nil."
+  (let* ((id (plist-get job :id))
+         (bound (eq 'bound (plist-get job :mode)))
+         (_ (when (and bound (eq 'paused (plist-get job :status)))
+              (cl-return-from niwa-workspace-schedule--restore-job nil)))
+         (runs (cl-remove-if (lambda (run) (plist-get run :outcome))
+                             (niwa-workspace-schedule-runs workspace id)))
+         (targets (and bound (seq-group-by (lambda (run) (plist-get run :session-id)) runs)))
+         (mailboxes (cl-loop for (sid . pending) in targets when sid
+                             collect (cons sid (niwa-workspace-schedule--reoffer-bound workspace sid pending))))
+         pending)
+    (dolist (run runs)
+      (let ((unread (cdr (assoc (plist-get run :session-id) mailboxes))))
+        (unless (cond
+                 ((eq unread 'retry) nil)
+                 ((eq unread 'deleted)
+                  (niwa-workspace-schedule--account workspace run 'failed nil "Bound session was deleted"))
+                 ((member (niwa-workspace-schedule--mail-id run) unread) nil)
+                 ((eq (plist-get run :status) 'mailed)
+                  ;; An ordinary user turn can read the note too.
+                  (niwa-workspace-schedule--account workspace run 'delivered))
+                 (t (niwa-workspace-schedule-reconcile-run workspace run)))
+          (setq pending t))))
+    (cond ((rassq 'retry mailboxes) 'retry) (pending 'pending))))
 
 (defun niwa-workspace-schedule--prune (workspace file)
   "Delete WORKSPACE's index FILE after its store read as inactive.
@@ -640,11 +760,15 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
   (condition-case err
       (let ((workspace (niwa-workspace-schedule-workspace root))
             failed)
+        (when (<= (or (alist-get root niwa-workspace-schedule--restore-retries nil nil #'equal)
+                      (1+ now)) now)
+          (niwa-workspace-schedule--restore-workspace workspace))
         (dolist (schedule (niwa-workspace-schedule-list workspace))
           (when (and (eq 'active (plist-get schedule :status))
                      (<= (plist-get schedule :due) now))
             (condition-case err
-                (niwa-workspace-schedule--fire workspace (plist-get schedule :id) now)
+                (when (eq 'held (niwa-workspace-schedule--fire workspace (plist-get schedule :id) now))
+                  (setq failed t))
               (error
                (setq failed t)
                (niwa-diagnostic-warning
@@ -703,7 +827,7 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
 (defun niwa-workspace-schedule--fire (workspace id now)
   "Fire WORKSPACE's schedule ID, due by clock seconds NOW, at most once.
 Return the recorded run, or nil when there was nothing to fire or another
-Emacs fired it."
+Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
   (cl-loop
    repeat 5
    do (pcase-let* ((path (niwa-workspace-schedule--path workspace id "schedule.eld"))
@@ -715,7 +839,11 @@ Emacs fired it."
         (let* ((due (plist-get schedule :due))
                (expires (plist-get schedule :expires-at))
                (late (and expires (> now expires)))
-               (previous (niwa-workspace-schedule--previous-run workspace schedule))
+               (bound (eq 'bound (plist-get schedule :mode)))
+               (target (and bound (not late) (plist-get schedule :session-id)
+                            (niwa-workspace-schedule--bound-target workspace (plist-get schedule :session-id))))
+               (previous (unless (and bound (plist-get schedule :session-id))
+                           (niwa-workspace-schedule--previous-run workspace schedule)))
                (next (and (not late) (niwa-schedule-next-run (plist-get schedule :timing) now)))
                (status (cond (late 'expired)
                              ((null next) 'finished)
@@ -730,10 +858,16 @@ Emacs fired it."
                                         ((niwa-workspace-schedule--previous-busy-p workspace previous due)
                                          'skipped)
                                         (t 'claimed)))))
+          (when (and target (symbolp target))
+            (cl-return (and (niwa-workspace-schedule--hold workspace path bytes schedule target)
+                            (not (eq target 'deleted)) 'held)))
+          (cl-remf updated :hold-reason)
           ;; Keep the candidate if this run skips or never acquires a session.
           (setf (plist-get updated :last-claimed-at) (plist-get previous :scheduled-at))
           (when (eq 'claimed (plist-get run :status))
-            (setf (plist-get run :holder) (niwa-session-durability--holder)))
+            (setf (plist-get run :holder) (niwa-session-durability--holder))
+            (when (bufferp target)
+              (setf (plist-get run :session-id) (plist-get schedule :session-id))))
           (pcase (niwa-workspace-schedule--commit
                   workspace
                   (list (list :op 'verify :path path :content bytes)
@@ -741,7 +875,8 @@ Emacs fired it."
                               :path (niwa-workspace-schedule--run-path workspace id due)
                               :content (niwa-workspace-schedule--bytes run))
                         (list :op 'write :path path
-                              :content (niwa-workspace-schedule--bytes updated))))
+                              :content (niwa-workspace-schedule--bytes updated)))
+                  :old schedule :new updated)
             ('mismatch nil)
             ('absent (cl-return nil))
             ;; This run was recorded by a firing whose schedule write never
@@ -753,7 +888,8 @@ Emacs fired it."
                                     (list (list :op 'verify :path path :content bytes)
                                           (list :op 'write :path path
                                                 :content (niwa-workspace-schedule--bytes
-                                                          updated)))))
+                                                          updated)))
+                                    :old schedule :new updated))
                (when-let* ((recorded (car (niwa-workspace-schedule--read
                                            (niwa-workspace-schedule--run-path workspace id due))))
                            ((not (plist-get recorded :outcome))))
@@ -761,10 +897,13 @@ Emacs fired it."
                                      workspace recorded))
                (cl-return nil)))
             (_
-             (when (eq 'claimed (plist-get run :status))
-               (setq run (niwa-workspace-schedule--launch workspace updated run)))
-             (run-hook-with-args 'niwa-workspace-schedule-fired-functions workspace run)
-             (cl-return run)))))
+             (cl-return
+              (if (and bound (eq 'claimed (plist-get run :status)))
+                  (niwa-workspace-schedule--deliver-bound workspace updated run target)
+                (when (eq 'claimed (plist-get run :status))
+                  (setq run (niwa-workspace-schedule--launch workspace updated run)))
+                (run-hook-with-args 'niwa-workspace-schedule-fired-functions workspace run)
+                run))))))
    finally (error "Schedule %s keeps changing while it fires" id)))
 
 (defun niwa-workspace-schedule--record (workspace run &rest keys)
@@ -787,6 +926,163 @@ Emacs fired it."
               (niwa-schedule-format-time (plist-get run :scheduled-at))
               (niwa--duration-label late)))))
 
+(defun niwa-workspace-schedule--bound-target-present-p (workspace id)
+  "Test whether WORKSPACE's bound session ID exists, signalling on access errors."
+  (let ((path (file-name-concat (niwa-session-artifacts-sessions-dir workspace) id)))
+    (or (niwa-session-control-fs-path-exists-p path)
+        (unless (niwa-session-control-fs-prove-absent path)
+          (error "Cannot confirm absence of bound session %s" id)))))
+
+(defun niwa-workspace-schedule--bound-target (workspace id)
+  "Resume WORKSPACE's session ID headlessly, or return the reason it is held."
+  (condition-case nil
+      (let* ((inhibit-interaction t)
+             (existing (buffer-list))
+             (buffer (niwa-session-persistence-resume-id workspace id))
+             (session (niwa-schedule--session buffer)))
+        (cond
+         (session (if (and (equal id (niwa-session-session-id session))
+                           (eq workspace (niwa-session-workspace session))) buffer 'unreadable))
+         (buffer
+          (unless (memq buffer existing)
+            (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))
+          'unavailable)
+         ((niwa-workspace-schedule--bound-target-present-p workspace id) 'unreadable)
+         (t 'deleted)))
+    (error 'unreadable)))
+
+(defun niwa-workspace-schedule--hold (workspace path bytes job reason)
+  "Hold JOB with REASON if PATH in WORKSPACE still matches BYTES.
+Confirmed deletion pauses the job until the owner resumes it."
+  (let ((old (copy-sequence job))
+        (text (format "Bound session %s %s" (plist-get job :session-id)
+                      (pcase reason
+                        ('deleted "was deleted; restore it before resuming the job")
+                        ('unreadable "or its store is unreadable")
+                        (_ "is unavailable for writing")))))
+    (or (and (not (eq reason 'deleted)) (equal text (plist-get job :hold-reason)))
+        (progn
+          (when (eq reason 'deleted)
+            (setf (plist-get job :status) 'paused))
+          (setf (plist-get job :hold-reason) text)
+          (unless (niwa-workspace-schedule--commit
+                   workspace (list (list :op 'verify :path path :content bytes)
+                                   (list :op 'write :path path :content
+                                         (niwa-workspace-schedule--bytes job))) :old old :new job)
+            (niwa-diagnostic-warning (niwa-workspace-schedule--root workspace) 'niwa
+                                     (format "Schedule %s held: %s" (plist-get job :name) text) :warning)
+            t)))))
+
+(defun niwa-workspace-schedule--offer-bound (session buffer)
+  "Offer committed schedule mail to SESSION in BUFFER at its normal boundary."
+  (niwa-agent-control-notify
+   session (list 'root-wake buffer)
+   (lambda () (niwa-pending-inputs-offer-root-event session buffer))))
+
+(defun niwa-workspace-schedule--reoffer-bound (workspace session-id runs)
+  "Reoffer WORKSPACE's SESSION-ID mail for only the given unsettled RUNS.
+Return unread IDs, `deleted' on confirmed absence, or `retry' if unavailable."
+  (condition-case err
+      (if (not (niwa-workspace-schedule--bound-target-present-p workspace session-id))
+          'deleted
+        (when-let* ((ids (niwa-session-persistence-published-unread-mail-ids workspace session-id t))
+                    (unread (cl-remove-if-not (lambda (run) (member (niwa-workspace-schedule--mail-id run) ids)) runs)))
+          (if-let* ((buffer (niwa-workspace-schedule--bound-target workspace session-id))
+                    ((bufferp buffer))
+                    (session (buffer-local-value 'niwa--session buffer)))
+              (progn
+                ;; The mailbox codec keeps unread mail, not its transient wake flag.
+                (dolist (run unread)
+                  (let ((mail-id (niwa-workspace-schedule--mail-id run)))
+                    (niwa-agent-control-mark-wake session mail-id)
+                    (niwa-workspace-schedule--associate-wake session mail-id run)))
+                (niwa-workspace-schedule--offer-bound session buffer)
+                ids)
+            'retry)))
+    (error
+     (niwa-diagnostic-warning
+      (niwa-workspace-schedule--root workspace) 'niwa
+      (format "Schedule mailbox for %s could not be restored: %s" session-id (error-message-string err)) :warning)
+     'retry)))
+
+(defun niwa-workspace-schedule--mail-id (run)
+  "Return the bound mailbox record ID for RUN."
+  (or (plist-get run :mail-id)
+      (format "%s:%d" (plist-get run :schedule-id) (plist-get run :scheduled-at))))
+
+(defun niwa-workspace-schedule--associate-wake (session mail-id run)
+  "Carry RUN's identity on SESSION's MAIL-ID into the next request context."
+  (when-let* ((mail (niwa-agent-control-session-mail-record session mail-id)))
+    (setf (plist-get mail :meta)
+          (plist-put (copy-sequence (plist-get mail :meta)) :workspace-run-at (plist-get run :scheduled-at)))))
+
+(defun niwa-workspace-schedule--deliver-bound (workspace job run buffer)
+  "Deliver claimed RUN of WORKSPACE's bound JOB to BUFFER, creating it if needed."
+  (let ((inhibit-interaction t) (id (plist-get job :id)))
+    (condition-case err
+        (progn
+          (unless buffer
+            (setq buffer (niwa-workspace-schedule--new-session workspace job run))
+            (niwa-workspace-schedule-update
+             workspace id
+             (lambda (current)
+               (unless (equal current job) (error "Schedule changed during session creation"))
+               (plist-put current :session-id
+                          (niwa-session-session-id (buffer-local-value 'niwa--session buffer))))))
+          (let ((session (buffer-local-value 'niwa--session buffer)) coalesced)
+            (unless (plist-get run :session-id)
+              (setq run (niwa-workspace-schedule--record workspace run :session-id
+                                                         (niwa-session-session-id session))))
+            (niwa-agent-control-enqueue-wake-up
+             session (plist-get job :prompt)
+             (list :workspace-schedule id
+                   :scheduled-at (niwa-schedule-format-time (plist-get run :scheduled-at))
+                   :fired-at (niwa-schedule-format-time (plist-get run :fired-at)))
+             (lambda (success failure)
+               (let ((retry-id (and success coalesced (plist-get coalesced :id))))
+                 ;; Once a failed attempt stops waking, the next cadence owns
+                 ;; a new attempt on the same note, not another mailbox item.
+                 (when (and retry-id (not (niwa-agent-control-mark-wake session retry-id)))
+                   (setq retry-id nil))
+                 (when retry-id (niwa-workspace-schedule--associate-wake session retry-id run))
+                 (when success (niwa-workspace-schedule--offer-bound session buffer))
+                 (run-hook-with-args
+                  'niwa-workspace-schedule-fired-functions workspace
+                  (niwa-workspace-schedule--record
+                   workspace run :status (cond ((not success) 'setup-error)
+                                               ((and coalesced (not retry-id)) 'coalesced)
+                                               (t 'mailed))
+                   :mail-id retry-id :error (and failure (error-message-string failure))))))
+             (lambda (record)
+               ;; Check under the mailbox gate, including tentative records in this batch.
+               (setq coalesced
+                     (cl-find-if (lambda (mail) (equal id (plist-get (plist-get mail :meta) :workspace-schedule)))
+                                 (niwa-session-messages session)))
+               (setf (plist-get record :id) (niwa-workspace-schedule--mail-id run))
+               (not coalesced))))
+          run)
+      (error
+       (let ((failed (niwa-workspace-schedule--record
+                      workspace run :status 'setup-error :error (error-message-string err))))
+         (run-hook-with-args 'niwa-workspace-schedule-fired-functions workspace failed)
+         failed)))))
+
+(defun niwa-workspace-schedule--new-session (workspace schedule run)
+  "Create and save an undisplayed session for WORKSPACE's SCHEDULE and RUN."
+  (let* ((base (format "%s %s" (plist-get schedule :name)
+                       (format-time-string "%F %R" (plist-get run :scheduled-at))))
+         (name base) (count 1) (policy (plist-get schedule :policy)))
+    (while (assoc name (niwa--workspace-sessions workspace))
+      (setq name (format "%s (%d)" base (cl-incf count))))
+    (let ((buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace))))
+      (with-current-buffer buffer
+        (niwa-preset-apply (plist-get schedule :preset) buffer)
+        (niwa-model-set-session-provider
+         niwa--session (niwa-model-resolve-provider (plist-get policy :model-provider)) buffer)
+        (niwa-model-set-session-effort niwa--session (plist-get policy :reasoning-effort) buffer)
+        (niwa-session-artifacts-save niwa--session buffer nil t))
+      buffer)))
+
 (cl-defun niwa-workspace-schedule--launch (workspace schedule run)
   "Start claimed RUN of SCHEDULE in a new session of WORKSPACE.
 The new session starts with the stored preset, model and effort.  It is
@@ -794,8 +1090,6 @@ saved before its first message is submitted, without opening a window.
   Return the committed run record, `setup-error' on failure."
   (let ((inhibit-interaction t)
         (root (niwa-workspace-schedule--root workspace))
-        (name (format "%s %s" (plist-get schedule :name)
-                      (format-time-string "%F %R" (plist-get run :scheduled-at))))
         buffer)
     (condition-case err
         (progn
@@ -804,22 +1098,9 @@ saved before its first message is submitted, without opening a window.
                                 workspace (plist-get run :schedule-id) (plist-get run :scheduled-at))))))
             (unless (and (eq 'claimed (plist-get current :status)) (not (plist-get current :outcome)))
               (cl-return-from niwa-workspace-schedule--launch current)))
-          ;; An open session with this name, as from a same-named schedule
-          ;; due at the same time, must not receive this run.
-          (let ((base name) (count 1))
-            (while (assoc name (niwa--workspace-sessions workspace))
-              (setq name (format "%s (%d)" base (cl-incf count)))))
-          (setq buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace)))
+          (setq buffer (niwa-workspace-schedule--new-session workspace schedule run))
           (with-current-buffer buffer
-            (let ((session niwa--session)
-                  (policy (plist-get schedule :policy)))
-              (niwa-preset-apply (plist-get schedule :preset) buffer)
-              (niwa-model-set-session-provider
-               session (niwa-model-resolve-provider (plist-get policy :model-provider))
-               buffer)
-              (niwa-model-set-session-effort
-               session (plist-get policy :reasoning-effort) buffer)
-              (niwa-session-artifacts-save session buffer nil t)
+            (let ((session niwa--session))
               (setq run (niwa-workspace-schedule--record
                          workspace run :status 'launched
                          :session-id (niwa-session-session-id session)))
