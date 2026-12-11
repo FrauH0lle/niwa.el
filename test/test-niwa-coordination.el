@@ -361,6 +361,14 @@
       (niwa-tool-delegate--handle (lambda (value) (setq result value)) args))
     (json-parse-string (plist-get result :result) :object-type 'plist)))
 
+(defun niwa-coordination-test--workspace-buffers (workspace)
+  "Return WORKSPACE's root chats, excluding fixtures with the same project ID."
+  (cl-loop for (_ . buffer) in (niwa--workspace-sessions workspace)
+           for session = (buffer-local-value 'niwa--session buffer)
+           when (equal (niwa-workspace-root (niwa-session-workspace session))
+                       (niwa-workspace-root workspace))
+           collect buffer))
+
 (niwa-deftest niwa-tool-delegate/start-status-report-and-rejection ()
   (niwa-coordination-test--with-workspace
     (let ((chat (niwa-coordination-chat workspace)))
@@ -374,13 +382,7 @@
                             :preset "niwa-review"))
                     :type 'niwa-launch-rejected)
       (should-not (niwa-coordination-requests workspace))
-      ;; Other workspace fixtures can share our synthetic project ID.
-      (should (equal (list chat)
-                     (cl-loop for (_ . buffer) in (niwa--workspace-sessions workspace)
-                              for session = (buffer-local-value 'niwa--session buffer)
-                              when (equal (niwa-workspace-root (niwa-session-workspace session))
-                                          (niwa-workspace-root workspace))
-                              collect buffer)))
+      (should (equal (list chat) (niwa-coordination-test--workspace-buffers workspace)))
       (let* ((started (niwa-coordination-test--tool
                        chat '(:action "start" :assignment "Investigate #42."
                               :model "co-test:co-other")))
@@ -495,7 +497,7 @@
                      chat '(:action "start" :assignment "x"))
                     :type 'error)
       (should-not (niwa-coordination-requests workspace))
-      (should (= 1 (length (niwa--workspace-sessions workspace))))
+      (should (equal (list chat) (niwa-coordination-test--workspace-buffers workspace)))
       (setf (niwa-session-plan-mode session) nil))))
 
 (niwa-deftest niwa-tool-delegate/report-ignores-a-sender-supplied-route ()
@@ -776,7 +778,8 @@
         (should-error (niwa-coordination-test--tool
                        plain '(:action "report" :text "x"))
                       :type 'user-error)
-        (should (= 3 (length (niwa--workspace-sessions workspace))))
+        (should-not (cl-set-exclusive-or (list chat task plain)
+                                        (niwa-coordination-test--workspace-buffers workspace)))
         ;; A roster is never provenance, either way: a guest admitted to the room
         ;; neither grants nor takes away the tool from the owner's turn.
         (let ((guests (make-hash-table :test #'eql)))
