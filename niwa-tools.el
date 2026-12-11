@@ -836,7 +836,8 @@ With UNCLAIMED, skip the claim function; the caller claims what it emits with
 `niwa-tools--mailbox-claim'."
   (let ((messages (niwa-agent-control-context-mailbox context)))
     (if (not (and messages (buffer-live-p buffer)))
-        messages
+        (if unclaimed messages
+          (cl-remove-if (lambda (message) (niwa-tools--mailbox-claim context message)) messages))
       (let* ((delivered (make-hash-table :test #'equal))
              (owner (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer)))
              (router-mail (and owner (plist-get (niwa-engine-info owner) :niwa-router-mail)))

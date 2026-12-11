@@ -15,6 +15,7 @@
 (require 'niwa-claude-code-context)
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
+(require 'niwa-tools)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -1562,6 +1563,47 @@ disk.")
                                    :settings))))
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
+
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/dropped-mail
+  (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (let* ((buffer (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session buffer))
+           (id (niwa-workspace-inbox--mail-id connection "dropped"))
+           (text "DROPPED-INBOX-MAIL")
+           (data (list :messages []))
+           (info (list :buffer (and ,live buffer) :data data)))
+      (niwa-workspace-inbox-submit
+       workspace connection '(:event-id "dropped" :thread-id "thread" :facts (:author "bob"))
+       #'ignore)
+      (niwa-inbox-test--await-receipt workspace connection "dropped" 'no-match)
+      (niwa-agent-control-enqueue-session-mail
+       session (list :id id :type 'REQUEST :sender (concat "/inbox/" connection)
+                     :recipient "/root" :payload text
+                     :meta (list :connection connection :event-id "dropped")) nil)
+      (should (niwa-inbox-test--mailbox-record session id))
+      (if (eq ,engine 'acp)
+          (let ((request (niwa-request--create :session session)))
+            (setf (niwa-engine-info request) info)
+            (should-not (string-search text (or (niwa-claude-code-context-prepare request t) ""))))
+        (let ((fsm (gptel-make-fsm :info info)))
+          (if ,live
+              (niwa-tools--handle-message-inject fsm)
+            ;; gptel normally gets its session from the live buffer. Supply
+            ;; it explicitly to probe uptake even if the buffer is absent.
+            (cl-letf (((symbol-function 'niwa-tools--context-for) (lambda (_) session))
+                      ((symbol-function 'niwa-tools--insert-session-injected-prompt) #'always))
+              (niwa-tools--handle-message-inject fsm)))
+          (should (equal [] (plist-get data :messages)))))))
+  (engine live)
+  :doc "gptel with a live buffer"
+  'gptel t
+  :doc "gptel without a live buffer"
+  'gptel nil
+  :doc "ACP with a live buffer"
+  'acp t
+  :doc "ACP without a live buffer"
+  'acp nil)
 
 (defun niwa-inbox-test--hook-request (workspace connection sizes &rest event-ids)
   "Return (SESSION REQUEST . RECORDS) for Inbox mail on one thread.
