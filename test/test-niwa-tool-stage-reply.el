@@ -81,6 +81,7 @@
       (let ((names (mapcar (lambda (tool) (plist-get tool :name))
                            (plist-get (read (car payloads)) :tools))))
         (should (member "Read" names))
+        (should (member "Delegate" names))
         (should-not (member "StageReply" names)))
       (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-one-way"))
              (buffer (cadr (niwa-workspace-inbox-session-status
