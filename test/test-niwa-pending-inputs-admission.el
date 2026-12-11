@@ -232,6 +232,8 @@
                                       (push (list kind (plist-get details :text)) notices))))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                    ;; Drive wakes here; the fixture stores one continuation.
+                    ((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore)
                     ((symbol-function 'gptel--url-get-response) receive)
                     ((symbol-function 'gptel-curl-get-response) receive)
                     ((symbol-function 'niwa-claude-code-launch)
