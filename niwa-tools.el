@@ -50,6 +50,8 @@
 ;; `cl-extra'
 (declare-function cl-some "cl-extra" (cl-pred cl-seq &rest cl-rest))
 
+(declare-function niwa-workspace-inbox-configured-p "niwa-workspace-inbox" (workspace))
+
 ;; `gptel'
 (defvar gptel-tools)
 
@@ -200,7 +202,11 @@ Without OWNER, use the current conversation, including before admission."
     (lambda (name)
       (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate"))))
            (or (not (equal name "Delegate"))
-               (and session (not (niwa-coordination-delegate-denial session))))
+               (and session
+                    (or (not (niwa-coordination-delegate-denial session))
+                        (and (featurep 'niwa-workspace-inbox)
+                             (not (niwa-session-audit-session session))
+                             (niwa-workspace-inbox-configured-p (niwa-session-workspace session))))))
            (or (not (equal name "Notify"))
                (and session (not (niwa-goal--context-summary-request-p info))
                     (or (null request)

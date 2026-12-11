@@ -27,6 +27,8 @@
 (declare-function niwa-workspace-router-bound "niwa-workspace-router" (workspace connection thread))
 (declare-function niwa-workspace-router-hand-back "niwa-workspace-router"
                   (session connection thread reason callback))
+(declare-function niwa-workspace-inbox-set-observer "niwa-workspace-inbox"
+                  (workspace connection thread-id id subscribe))
 
 (defun niwa-tool-delegate--arg (args key)
   "Return ARGS' non-empty value for KEY, or nil."
@@ -95,16 +97,27 @@
                         (niwa-workspace-inbox-recent-threads
                          (niwa-tool-delegate--inbox-workspace session))))))
 
+(defun niwa-tool-delegate--observe (session args subscribe)
+  "Set SESSION's own subscription from ARGS according to SUBSCRIBE."
+  (when (niwa-session-audit-session session)
+    (user-error "Only root sessions can subscribe to Inbox threads"))
+  (require 'niwa-workspace-inbox)
+  (let ((responsible (niwa-workspace-inbox-set-observer
+                      (niwa-session-workspace session) (plist-get args :connection)
+                      (plist-get args :thread_id) (niwa-session-session-id session) subscribe)))
+    (list :subscribed (if subscribe t :false) :responsible_session (concat "session:" responsible))))
+
 (defun niwa-tool-delegate--handle (callback args)
-  "Start, report or list delegated requests as ARGS ask; answer CALLBACK."
+  "Handle coordination or Inbox subscription ARGS; answer CALLBACK."
   (unless (equal (niwa-current-origin) "/root")
     (error "Delegate is available only to /root"))
-  (when-let* ((session (bound-and-true-p niwa--session))
+  (when-let* (((not (member (plist-get args :action) '("subscribe" "unsubscribe"))))
+              (session (bound-and-true-p niwa--session))
               (reason (niwa-coordination-delegate-denial session)))
     (user-error "Delegate is unavailable: %s" reason))
   (when (and (not (member (plist-get args :action) '("status" "threads")))
              (niwa-plan-read-only-p))
-    (error "Plan mode is read-only: Delegate cannot start or report work"))
+    (error "Plan mode is read-only: Delegate cannot update workspace coordination"))
   (let* ((session (or (bound-and-true-p niwa--session)
                       (error "Delegate needs a niwa session")))
          (name (lambda (key) (niwa-tool-delegate--arg args key)))
@@ -125,6 +138,8 @@
              (niwa-workspace-router-hand-back session (funcall name :connection) (funcall name :thread_id)
                                               (funcall name :text) callback)
              :async)
+            ("subscribe" (niwa-tool-delegate--observe session args t))
+            ("unsubscribe" (niwa-tool-delegate--observe session args nil))
             ("report"
              (niwa-tool-delegate--request-json
               (niwa-coordination-report session (plist-get args :text))))
@@ -148,12 +163,12 @@
   "Register the Delegate tool."
   (niwa-define-tool
    :name "Delegate"
-   :description "Hand work to an independent task, optionally bound to a known Inbox thread, or report assigned work."
+   :description "Delegate or report assigned work, or subscribe yourself to read-only context from a bound Inbox thread."
    :prompt-file "prompts/tools/delegate.md"
    :handler #'niwa-tool-delegate--handle
    :async-p t
    :args ((action string :required "What to do."
-                  :enum ["start" "report" "status" "threads" "bind" "hand_back"])
+                  :enum ["start" "report" "status" "threads" "bind" "hand_back" "subscribe" "unsubscribe"])
           (assignment string :optional
                       "For start: everything the new session needs; it sees nothing else of this conversation.")
           (preset string :optional
@@ -165,8 +180,8 @@
           (effort string :optional "For start: reasoning effort.")
           (task_session string :optional
                         "For start: task to follow up with. For bind: existing workspace task to attach.")
-          (connection string :optional "For thread start, bind or hand_back: Inbox connection.")
-          (thread_id string :optional "For thread start, bind or hand_back: known thread ID on that connection.")
+          (connection string :optional "For start, bind, hand_back, subscribe or unsubscribe: Inbox connection.")
+          (thread_id string :optional "For start, bind, hand_back, subscribe or unsubscribe: known thread ID on that connection.")
           (text string :optional
                 "For report: outcome and evidence. For hand_back: a short reason."))
    :groups (util)))

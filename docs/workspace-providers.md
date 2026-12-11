@@ -159,6 +159,22 @@ result. Lookup does not grant posting authority.
 
 ### Reply and execution boundaries
 
+To follow a bound thread without taking responsibility, choose **Subscribe a
+session** in **Inbox threads**, or use Delegate's `subscribe` action from
+the session itself with the exact `connection` and `thread_id`. The session
+receives new admitted events as read-only context, not assignments. It can
+send a private finding with `SendMessage` to the responsible `session:` address
+in the mail, but cannot use `StageReply` for that event. Delegate's
+`unsubscribe` action stops delivery to the calling session. Releasing the
+binding ends its subscriptions; a later binding starts with none.
+An attempted delivery does not consume unread context. Replay reoffers it
+unless the receiving session saved the receipt. Observer context, like
+session mail, is [delivered at least once](adr/0097-store-durable-sessions-with-their-execution-target.md):
+after a crash, an observer may see an event twice if the engine received it
+before the receipt was saved. If the saved-session catalog cannot be read,
+the Inbox keeps the subscription and waits for a source retry before
+acknowledging a pending copy.
+
 - Admitted input runs like the owner's prompts. It has the deployment's
   access to files, shell, network, and live Lisp. Connect only inputs you
   trust with that access. See [Tool execution and access](permissions.md).
@@ -235,10 +251,12 @@ the thread for it when reconciling, and never retry an uncertain intent.
 
 ## One delivering Emacs per workspace
 
-Only the process that holds the workspace writer claim starts connectors or
-delivers replies. A second Emacs leaves sends staged. The claim lasts as long
-as the holder is alive; a paused host does not lose it. A proven-dead host can
-be replaced, but any send already started must be reconciled, not resent.
+Only the process that holds the workspace writer claim starts connectors,
+changes Inbox bindings, subscriptions or dispatch receipts, or delivers
+replies. A second Emacs leaves sends staged and Inbox mail unread. The claim
+lasts as long as the holder is alive; a paused host does not lose it. A
+proven-dead host can be replaced, but any send already started must be
+reconciled, not resent.
 
 Supported: every host uses one Linux kernel and PID namespace, the same
 user, and a local `.niwa/` store. A remote or inconclusive claim holds

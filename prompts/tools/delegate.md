@@ -26,6 +26,13 @@ its one report, or report on work another session assigned to you.
   tested, the result and where any change is. The report goes to whoever
   asked; it is not a push, a public reply or permission to act further.
 - `status`: see the state of requests you made or received.
+- `subscribe` / `unsubscribe`: start or stop receiving read-only context in
+  this session for an exact `connection` and `thread_id` with a responsible
+  task. This assigns no work and grants no `StageReply` authority. To share
+  a private finding, use `SendMessage` with the context mail's responsible
+  `session:` address (through `Eval` if `SendMessage` is a specialist).
+  Ordinary workspace sessions can use these two actions without being
+  delegated tasks.
 
 ### When NOT to use `Delegate`
 

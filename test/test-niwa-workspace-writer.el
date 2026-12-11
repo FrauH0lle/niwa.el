@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-workspace-writer)
+(require 'niwa-workspace-inbox)
 (require 'niwa-workspace-outbox)
 (require 'niwa-workspace-writer-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
@@ -255,6 +256,59 @@
                                       %S)"
                                    root root connection body))))
 
+(niwa-deftest niwa-workspace-writer/non-writer-cannot-resurrect-released-observers (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (let* ((root (niwa-workspace-root workspace))
+           (generation (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule"))
+           (settings (niwa-workspace-inbox-connection-settings workspace connection))
+           (receipt (list :connection connection :thread-id "thread" :event-id "event"
+                          :recipient-id "primary" :generation generation :status 'committed
+                          :admission (niwa-workspace-inbox--admission-proof settings "alice-rule" t)
+                          :observers (list (cons "observer" 'committed) (list "pending"))))
+           child)
+      (niwa-workspace-writer-require workspace)
+      (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
+      (niwa-workspace-inbox--change-observer workspace connection "thread" "pending" t)
+      (niwa-workspace-inbox--write-receipt workspace receipt)
+      (unwind-protect
+          (progn
+            (setq child
+                  (niwa-writer-test--spawn-emacs
+                   root connection
+                   '(let ((session (niwa-session-create "Observer" workspace root "observer"))
+                          (message (list :type 'MAIL :recipient "/root" :sender (concat "/inbox/" connection)
+                                         :id (niwa-workspace-inbox--mail-id connection "event")
+                                         :meta (list :connection connection :event-id "event")))
+                          (write-store (symbol-function 'niwa-workspace-inbox--write)))
+                      (cl-letf (((symbol-function 'niwa-workspace-inbox--write)
+                                 (lambda (workspace store)
+                                   ;; Hold the non-writer exactly between its read and write.
+                                   (write-region "" nil (file-name-concat root "stale-read") nil 'silent)
+                                   (while (not (file-exists-p (file-name-concat root "released")))
+                                     (sleep-for 0.02))
+                                   (funcall write-store workspace store))))
+                        (unless (niwa-workspace-inbox--claim-dispatch session message)
+                          (write-region "" nil (file-name-concat root "dispatched") nil 'silent)))
+                      (write-region "" nil (file-name-concat root "finished") nil 'silent))))
+            (niwa-test--await 10 "Contender did not reach a decision"
+              (or (file-exists-p (file-name-concat root "stale-read"))
+                  (file-exists-p (file-name-concat root "finished"))))
+            (niwa-workspace-inbox-release workspace connection "thread")
+            (should-not (niwa-workspace-inbox-thread-binding workspace connection "thread"))
+            (write-region "" nil (file-name-concat root "released") nil 'silent)
+            (niwa-test--await 10 "Contender did not finish" (not (process-live-p child)))
+            (should (file-exists-p (file-name-concat root "finished")))
+            (should-not (niwa-workspace-inbox-thread-binding workspace connection "thread"))
+            (should-not (file-exists-p (file-name-concat root "dispatched")))
+            ;; Even a delayed callback on the writer cannot change the released generation.
+            (should-not (niwa-workspace-inbox--advance-observer workspace receipt "pending" nil 'committed))
+            (should (> (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule") generation))
+            (niwa-workspace-inbox--change-observer workspace connection "thread" "pending" t)
+            (should-not (niwa-workspace-inbox--advance-observer workspace receipt "pending" nil 'committed)))
+        (when child
+          (when (process-live-p child) (kill-process child))
+          (kill-buffer (process-buffer child)))))))
+
 (defun niwa-writer-test--attempt-adapter (workspace root)
   "Return a WORKSPACE adapter that logs each attempt under ROOT, then accepts."
   (make-niwa-writer-test--gate
@@ -296,9 +350,10 @@
 Binds `root', `old' and `send-id'; SIGKILLs the child on exit."
   (declare (indent 2))
   `(niwa-inbox-test--with-workspace
-     (niwa-workspace-inbox--bind workspace connection "th-x" "sess-x")
      (let* ((root (niwa-workspace-root workspace))
-            (old (niwa-writer-test--spawn-emacs root connection ,body))
+            (old (niwa-writer-test--spawn-emacs
+                  root connection
+                  (list 'progn '(niwa-workspace-inbox--bind workspace connection "th-x" "sess-x") ,body)))
             send-id)
        (unwind-protect
            (progn

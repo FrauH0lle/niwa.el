@@ -1735,9 +1735,13 @@ configured menu. An owner link is the owner only when it authenticated as one.
 `/collab` and the share panel warn what access forwarding a link grants. Once
 work is admitted, the sender does not change the tools available to the turn.
 
-**Who has it.** Only the workspace chat and delegated tasks are offered the
-tool. The handler refuses other roots, including ordinary sessions. It is
-unavailable to child agents and when the coordination record is unreadable.
+**Who has it.** Assignments and reports are limited to the workspace chat
+and its delegated tasks, and fail closed if the coordination record is
+unreadable. In an Inbox workspace, any root can use `subscribe` or
+`unsubscribe` with an exact `connection` and `thread_id` for a bound thread.
+That changes only the caller's [context subscription](workspace-providers.md#read-and-reply-authority),
+not who owns the thread or can stage a reply. After a crash, an observer may
+see an event twice. The tool is unavailable to child agents.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the

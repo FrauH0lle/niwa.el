@@ -594,6 +594,7 @@ exactly as an unbound thread would.")
     ;; Hand-bind straight to a session-id that was never actually created:
     ;; `niwa-workspace-inbox-route' reports it bound, but it is confirmed
     ;; `:deleted', not stale and not inaccessible.
+    (make-directory (niwa-session-artifacts-sessions-dir workspace) t)
     (niwa-workspace-inbox--bind workspace connection "th-gone" "sess-never-existed" "alice-rule")
     (should (equal "sess-never-existed" (niwa-workspace-inbox-route workspace connection "th-gone")))
     (should (eq :deleted (car (niwa-workspace-inbox-session-status workspace "sess-never-existed"))))
@@ -773,6 +774,7 @@ connection ceiling.")
   (niwa-inbox-test--with-workspace
     ;; The sessions directory itself is real and listable; this id simply
     ;; never existed in it -- confirmed absence, not a guess.
+    (make-directory (niwa-session-artifacts-sessions-dir workspace) t)
     (should (eq :deleted (car (niwa-workspace-inbox-session-status
                                workspace "never-existed-id"))))))
 

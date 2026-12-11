@@ -380,6 +380,27 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
                                                assignment nil nil (cons connection thread-id))))
       (message "Delegated %s to task %s" thread-id (plist-get request :recipient-id)))))
 
+(declare-function niwa-tool-ui-workspace-roster "niwa-tool-ui" (workspace target))
+
+(defun niwa-connections--subscribe-thread (workspace connection thread-id)
+  "Choose a session to observe CONNECTION's THREAD-ID in WORKSPACE."
+  (require 'niwa-tool-ui)
+  (let* ((route (niwa-workspace-inbox-thread-binding workspace connection thread-id))
+         (responsible (plist-get route :session-id))
+         (target (and responsible (niwa-workspace-inbox-observer-target workspace responsible)))
+         (excluded (mapcar (lambda (id) (concat "session:" id))
+                           (cons responsible (plist-get route :observers))))
+         (choices (when target
+                    (cl-loop for entry across (plist-get (niwa-tool-ui-workspace-roster workspace target) :sessions)
+                             for address = (plist-get entry :address)
+                             unless (member address excluded)
+                             collect (cons (format "%s [%s]" (plist-get entry :title) address)
+                                           (substring address (length "session:")))))))
+    (unless choices (user-error "No other addressable session to subscribe"))
+    (let ((id (cdr (assoc (completing-read "Subscribe session: " choices nil t) choices))))
+      (niwa-workspace-inbox-set-observer workspace connection thread-id id t)
+      (message "Subscribed session:%s to read-only context for %s" id thread-id))))
+
 (defun niwa-connections--github-pr-p (workspace connection)
   "Return non-nil if CONNECTION has accepted GitHub PR intake in WORKSPACE."
   (let ((settings (niwa-workspace-inbox-connection-settings workspace connection)))
@@ -436,11 +457,14 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
               (insert (format "  Semantic %s: %s\n" (plist-get receipt :semantic-decision) reason)))
             (insert (format "  Event %s  " (plist-get receipt :event-id)))
             (when url (insert-text-button "Open on forge" 'action (lambda (_) (browse-url url))) (insert "  "))
-            (unless (or (eq status 'semantic-held) (plist-get receipt :bound-p))
+            (if (plist-get receipt :bound-p)
+                (insert-text-button "Subscribe a session" 'action
+                                    (lambda (_) (niwa-connections--subscribe-thread workspace connection thread)))
+              (unless (eq status 'semantic-held)
               (insert-text-button "Delegate this thread" 'action
                                   (lambda (_)
                                     (niwa-connections--delegate-thread workspace connection thread)
-                                    (niwa-connections--show-inbox workspace connection))))
+                                    (niwa-connections--show-inbox workspace connection)))))
             (insert "\n\n")))
         (goto-char (point-min))))
     (pop-to-buffer buffer)))

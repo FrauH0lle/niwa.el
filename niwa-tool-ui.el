@@ -155,11 +155,9 @@
                      (eq workspace (niwa-session-workspace session)))
            collect session))
 
-(defun niwa-tool-ui--workspace-roster (session)
-  "Return SESSION's workspace root roster and any incomplete-read warning."
-  (let* ((workspace (niwa-session-workspace session))
-         (target (niwa-session-execution-target session))
-         (roots (make-hash-table :test #'equal))
+(defun niwa-tool-ui-workspace-roster (workspace target)
+  "Return WORKSPACE's root roster for TARGET and any incomplete-read warning."
+  (let* ((roots (make-hash-table :test #'equal))
          (catalog (condition-case nil
                       (when (niwa-session-persistence-mail-store workspace)
                         (niwa-session-persistence-mail-catalog workspace))
@@ -205,7 +203,8 @@
              ('nil (vconcat (niwa-agent-control-list-agents niwa--session prefix)))
              ("workspace"
               (when prefix (user-error "ListAgents path_prefix only filters the session tree"))
-              (niwa-tool-ui--workspace-roster niwa--session))
+              (niwa-tool-ui-workspace-roster (niwa-session-workspace niwa--session)
+                                           (niwa-session-execution-target niwa--session)))
              (_ (user-error "ListAgents scope must be workspace or omitted")))))))
 
 (defun niwa-tool-ui--interrupt-agent (args)

@@ -40,6 +40,12 @@
 ;;    mail; a lost acknowledgement without that evidence stays `committing'
 ;;    (exposed, not resent) until the plugin's own retry or a later replay
 ;;    finds the evidence.
+;;  - For a bound follow-up, the receipt freezes the observer recipients.
+;;    After the primary commits, each observer commits the same mail ID in
+;;    its own mailbox before source ack.  Replay can recover a lost observer
+;;    commit callback from unread mail; only source retry supplies a missing
+;;    body.  An observer attempt is not uptake: unread context is reoffered,
+;;    and the receiving transcript and mailbox checkpoint deduplicate it.
 ;;
 ;; Routing: `.niwa/state/inbox.eld' keeps a route per (connection . thread),
 ;; naming the responsible session and a generation counter bumped on every
@@ -92,6 +98,9 @@
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-sessions-dir "niwa-session-artifacts"
                   (workspace))
+(declare-function niwa-session-artifacts-save "niwa-session-artifacts"
+                  (session buffer &optional settled force token acknowledge))
+(declare-function niwa-session-durability-disclose "niwa-session-durability" (session &optional no-prompt))
 
 ;; `niwa-session-control-transfer'
 (declare-function niwa-session-control-transfer-root-buffer-for-id
@@ -99,7 +108,10 @@
 
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
-                  (workspace session-id))
+                  (workspace session-id &optional mail-target))
+(declare-function niwa-session-persistence-mail-store "niwa-session-persistence" (workspace))
+(declare-function niwa-session-persistence-mail-incarnation-p "niwa-session-persistence" (target saved))
+(defvar niwa-session--read-only-mode)
 (declare-function niwa-session-persistence-published-unread-mail-ids
                   "niwa-session-persistence" (workspace session-id))
 (autoload 'niwa-session-persistence-published-unread-mail-ids "niwa-session-persistence")
@@ -116,6 +128,10 @@
   "Return the Inbox state file path for WORKSPACE."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "inbox.eld"))
 
+(defun niwa-workspace-inbox-configured-p (workspace)
+  "Return non-nil if WORKSPACE has saved Inbox routes or receipts."
+  (and (niwa-workspace-p workspace) (file-exists-p (niwa-workspace-inbox--file workspace))))
+
 (defun niwa-workspace-inbox--read (workspace)
   "Return WORKSPACE's Inbox plist, or nil when none was ever written."
   (let ((file (niwa-workspace-inbox--file workspace)))
@@ -130,9 +146,17 @@ Uses `niwa--write-private-data-file', which binds `print-length' and
 `print-level' to nil around its own write: an ambient small value of
 either (global customization, a dynamic binding some caller left active)
 must never silently truncate a receipt or route record on disk."
+  (niwa-workspace-writer-require workspace)
   (niwa--write-private-data-file (niwa-workspace-inbox--file workspace) store)
   (cl-incf niwa-agent-control-mail-admission-revision)
   store)
+
+(defun niwa-workspace-inbox--read-for-write (workspace)
+  "Read WORKSPACE's Inbox store after acquiring its exclusive writer claim.
+A newly acquired claim does not authorize publishing a snapshot read under
+the previous writer."
+  (niwa-workspace-writer-require workspace)
+  (niwa-workspace-inbox--read workspace))
 
 ;;; Receipts: compact, keyed (connection . event-id), no event body
 
@@ -152,11 +176,15 @@ must never silently truncate a receipt or route record on disk."
         (when value (setq receipt (plist-put receipt key value)))))
     receipt))
 
-(defun niwa-workspace-inbox-find-receipt (workspace connection event-id)
-  "Return the receipt for CONNECTION + EVENT-ID in WORKSPACE, or nil."
+(defun niwa-workspace-inbox--receipt-in (store connection event-id)
+  "Return the receipt for CONNECTION + EVENT-ID in STORE, or nil."
   (cl-find-if (lambda (r) (and (equal (plist-get r :connection) connection)
                                (equal (plist-get r :event-id) event-id)))
-              (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
+              (plist-get store :receipts)))
+
+(defun niwa-workspace-inbox-find-receipt (workspace connection event-id)
+  "Return the receipt for CONNECTION + EVENT-ID in WORKSPACE, or nil."
+  (niwa-workspace-inbox--receipt-in (niwa-workspace-inbox--read workspace) connection event-id))
 
 (defun niwa-workspace-inbox-recent-threads (workspace &optional connection)
   "Return up to 25 latest thread receipts in WORKSPACE.
@@ -261,7 +289,7 @@ arbitrarily, because that risks staging a reply against the wrong event."
 (defun niwa-workspace-inbox--write-receipt (workspace receipt &optional completed-watch)
   "Replace or append RECEIPT (by connection + event-id) in WORKSPACE.
 Clear COMPLETED-WATCH in the same commit, when supplied."
-  (let* ((store (niwa-workspace-inbox--read workspace))
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
          superseded
          (old (cl-remove-if (lambda (r) (and (equal (plist-get r :connection)
                                                      (plist-get receipt :connection))
@@ -364,8 +392,7 @@ Keep its original queue position across retries."
 
 (defun niwa-workspace-inbox-watch-merge (workspace connection thread-id)
   "Request one merge notice for THREAD-ID on CONNECTION in WORKSPACE."
-  (niwa-workspace-writer-require workspace)
-  (let* ((store (niwa-workspace-inbox--read workspace))
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
          (watches (plist-get store :merge-watches))
          (key (cons connection thread-id)))
     (unless (member key watches)
@@ -423,14 +450,15 @@ this thread -- the Outbox's authority anchor, re-checked by name against
 current settings at stage and delivery time rather than cached here.
 OWNER-BOUND admits follow-ups but grants no posting permission.
 RECEIPT fences an automatic bind to the generation it was admitted under."
-  (let* ((store (or (niwa-workspace-inbox--read workspace) '(:receipts nil :routing nil)))
-         (previous (niwa-workspace-inbox--latest-route (plist-get store :routing) connection thread-id))
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
+         (routing (plist-get store :routing))
+         (previous (niwa-workspace-inbox--latest-route routing connection thread-id))
          (prior (or (plist-get previous :generation) 0))
          (generation (1+ prior))
          (kept (cl-remove-if
                 (lambda (r) (and (equal (plist-get r :connection) connection)
                                  (equal (plist-get r :thread-id) thread-id)))
-                (plist-get store :routing)))
+                routing))
          (route (list :connection connection :thread-id thread-id :session-id session-id
                       :generation generation :released nil :rule rule-name
                       :last-activity (float-time))))
@@ -469,7 +497,7 @@ RECEIPT fences an automatic bind to the generation it was admitted under."
   "Record now as CONNECTION + THREAD-ID's last activity in WORKSPACE.
 Called on every local ingress that actually uses an existing binding (a
 routed follow-up).  Only refresh the unreleased GENERATION that accepted it."
-  (let* ((store (or (niwa-workspace-inbox--read workspace) '(:receipts nil :routing nil)))
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
          (routing (plist-get store :routing))
          ;; `current' must come from THIS SAME `store' read, not a second,
          ;; independent `niwa-workspace-inbox--thread-record' call: two
@@ -564,6 +592,45 @@ falling back to the connection's raw ceiling."
   (niwa-workspace-inbox--latest-route
    (plist-get (niwa-workspace-inbox--read workspace) :routing) connection thread-id))
 
+(defun niwa-workspace-inbox--change-observer (workspace connection thread-id id subscribe &optional generation)
+  "Add or remove ID on the active THREAD-ID of CONNECTION in WORKSPACE.
+SUBSCRIBE means add.  With GENERATION, change only that binding."
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
+         (route (niwa-workspace-inbox--latest-route (plist-get store :routing) connection thread-id)))
+    (when (and route (not (plist-get route :released))
+               (or (not generation) (equal generation (plist-get route :generation))))
+      (let* ((old (plist-get route :observers))
+             (new (if subscribe (cl-adjoin id old :test #'equal) (remove id old))))
+        (unless (equal new old)
+          (plist-put route :observers new)
+          (niwa-workspace-inbox--write workspace store)))
+      (plist-get route :session-id))))
+
+(defun niwa-workspace-inbox-set-observer (workspace connection thread-id id subscribe)
+  "Set ID's SUBSCRIBE status on CONNECTION and THREAD-ID in WORKSPACE.
+Return the responsible session ID without changing the route generation."
+  (niwa-workspace-writer-require workspace)
+  (unless (and (stringp connection) (stringp thread-id) (stringp id)
+               (string-match-p "\\`[[:alnum:]_-]+\\'" id))
+    (user-error "Choose a connection, thread ID and root session"))
+  (let* ((route (niwa-workspace-inbox-thread-binding workspace connection thread-id))
+         (responsible (plist-get route :session-id)))
+    (unless responsible (user-error "Choose a thread with an active responsible task"))
+    (when subscribe
+      (when (equal id responsible)
+        (user-error "This session already receives the thread as its responsible task"))
+      (if-let* ((target (niwa-workspace-inbox-observer-target workspace responsible))
+                (buffer (cadr (niwa-workspace-inbox-session-status workspace id target)))
+                (session (buffer-local-value 'niwa--session buffer)))
+          (unless (niwa-session-save-path session)
+            (niwa-session-durability-disclose session t)
+            (unless (niwa-session-artifacts-save session buffer nil t)
+              (user-error "Subscriber session could not be saved")))
+        (user-error "Choose a writable root session in this workspace and execution target")))
+    (or (niwa-workspace-inbox--change-observer workspace connection thread-id id subscribe
+                                              (plist-get route :generation))
+        (user-error "The thread binding changed; choose it again"))))
+
 (defun niwa-workspace-inbox-effective-permission (workspace connection thread-id)
   "Return CONNECTION + THREAD-ID's current effective reply permission.
 Combines the connection's current ceiling with the thread's original start
@@ -633,10 +700,10 @@ read at all."
 
 (defun niwa-workspace-inbox-release (workspace connection thread-id)
   "Release CONNECTION + THREAD-ID's binding in WORKSPACE.
-Stops new follow-ups from reaching the formerly responsible session; a later
-rule match binds a fresh generation.  Never drops pending mail or reports."
+Stops follow-ups and observer delivery; a later rule match binds a fresh
+generation.  Never drops pending mail or reports."
   (niwa-workspace-inbox--write
-   workspace (niwa-workspace-inbox--end-thread (niwa-workspace-inbox--read workspace) connection thread-id)))
+   workspace (niwa-workspace-inbox--end-thread (niwa-workspace-inbox--read-for-write workspace) connection thread-id)))
 
 (defun niwa-workspace-inbox--end-thread (store connection thread)
   "End CONNECTION and THREAD's authority and decision in Inbox STORE."
@@ -645,6 +712,7 @@ rule match binds a fresh generation.  Never drops pending mail or reports."
            (route (niwa-workspace-inbox--latest-route routes connection thread))
            (ended (or (copy-sequence route) (list :connection connection :thread-id thread))))
       (setf (plist-get ended :released) t
+            (plist-get ended :observers) nil
             (plist-get ended :generation) (1+ (or (plist-get route :generation) 0))
             (plist-get store :routing) (cons ended (remq route routes))
             (plist-get store :router-decisions) (assoc-delete-all (cons connection thread) (plist-get store :router-decisions)))
@@ -794,11 +862,11 @@ The epoch advances when ACTIVE narrows what EXISTING granted."
   (let ((settings (niwa-workspace-inbox-connection-settings workspace connection)))
     (niwa-workspace-inbox-commit-settings workspace connection
                                          (list :source (plist-get settings :source) :removed t)))
-  (let* ((store (niwa-workspace-inbox--read workspace))
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
          (routes (plist-get store :routing)))
     (dolist (route routes)
       (when (equal connection (plist-get route :connection))
-        (setf (plist-get route :released) t)))
+        (setf (plist-get route :released) t (plist-get route :observers) nil)))
     (when store (niwa-workspace-inbox--write workspace store))))
 
 (defun niwa-workspace-inbox-write-settings (workspace connection settings &rest keys)
@@ -1067,7 +1135,7 @@ requires fresh input, not a reconstruction from the rendered mail."
 
 ;;; Resolving a recipient: live, resumed, confirmed-deleted, or inaccessible
 
-(defun niwa-workspace-inbox-session-status (workspace session-id)
+(defun niwa-workspace-inbox-session-status (workspace session-id &optional mail-target)
   "Return the true state of SESSION-ID in WORKSPACE.
 One of (`:live' BUFFER), (`:resumed' BUFFER), `:deleted', or `:inaccessible'.
 `:deleted' requires an actual listing of the sessions directory that
@@ -1075,26 +1143,32 @@ succeeds and omits SESSION-ID -- a bare stat failure on the session's own
 path is not enough, because an inaccessible parent (an unmounted remote, a
 permission problem) looks the same as absence.  Any catalog-listing failure,
 any restore signal on a directory that is confirmed present, or an unreadable
-session struct, is `:inaccessible': unknown, never a license to replace it."
+session struct, is `:inaccessible': unknown, never a license to replace it.
+With MAIL-TARGET, also require a writable recipient on that execution target."
+  (when mail-target (require 'niwa-session-persistence))
   (or (when-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id session-id))
                   ((buffer-live-p buffer)))
-        (list :live buffer))
+        (let ((session (buffer-local-value 'niwa--session buffer)))
+          (if (or (not mail-target)
+                  (and (niwa-session-p session) (eq workspace (niwa-session-workspace session))
+                       (not (niwa-session-audit-session session))
+                       (not (buffer-local-value 'niwa-session--read-only-mode buffer))
+                       (niwa-session-persistence-mail-incarnation-p
+                        mail-target (niwa-execution-target-incarnation
+                                     (niwa-session-execution-target session)))))
+              (list :live buffer)
+            '(:inaccessible))))
       (condition-case nil
-          (let* ((sessions-dir (niwa-session-artifacts-sessions-dir workspace))
-                 ;; A workspace that never saved a session has no sessions
-                 ;; directory yet; creating the empty directory here (we own
-                 ;; this workspace) lets a real listing confirm absence
-                 ;; instead of mistaking "never created" for "inaccessible".
-                 (_ (unless (file-directory-p sessions-dir)
-                      (make-directory sessions-dir t)))
-                 (present (member session-id (directory-files sessions-dir nil nil t))))
-            (if (not present)
-                '(:deleted)
-              (condition-case nil
-                  (if-let* ((buffer (niwa-session-persistence-resume-id workspace session-id)))
-                      (list :resumed buffer)
-                    '(:inaccessible))
-                (error '(:inaccessible)))))
+          (if-let* ((sessions-dir (if mail-target (niwa-session-persistence-mail-store workspace)
+                                    (niwa-session-artifacts-sessions-dir workspace))))
+              (if (not (member session-id (directory-files sessions-dir nil nil t)))
+                  '(:deleted)
+                (if-let* ((buffer (if mail-target
+                                      (niwa-session-persistence-resume-id workspace session-id mail-target)
+                                    (niwa-session-persistence-resume-id workspace session-id))))
+                    (list :resumed buffer)
+                  '(:inaccessible)))
+            '(:inaccessible))
         (error '(:inaccessible)))))
 
 (defun niwa-workspace-inbox--resolve-session (workspace session-id)
@@ -1104,6 +1178,12 @@ apart use `niwa-workspace-inbox-session-status' directly."
   (pcase (niwa-workspace-inbox-session-status workspace session-id)
     (`(,(or :live :resumed) ,buffer)
      (buffer-local-value 'niwa--session buffer))))
+
+(defun niwa-workspace-inbox-observer-target (workspace responsible-id)
+  "Return the execution target for WORKSPACE's RESPONSIBLE-ID, when reachable."
+  (when-let* ((session (niwa-workspace-inbox--resolve-session workspace responsible-id))
+              ((eq workspace (niwa-session-workspace session))))
+    (niwa-session-execution-target session)))
 
 (defun niwa-workspace-inbox-restore-session-tools (session)
   "Restore SESSION's StageReply grant when saved routing confirms its role."
@@ -1142,6 +1222,7 @@ make two distinct (CONNECTION . EVENT-ID) pairs collide on the same id."
   "Retire RECORD in SESSION as an unsettled, interrupted Inbox dispatch.
 Record the interruption in WORKSPACE for CONNECTION and EVENT-ID without
 generating new model input."
+  (niwa-workspace-writer-require workspace)
   (niwa-agent-control-acknowledge-mail session (list record))
   (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection event-id)))
     (unless (plist-get receipt :interrupted)
@@ -1153,15 +1234,16 @@ generating new model input."
                connection event-id)
        :warning))))
 
-(defun niwa-workspace-inbox--admission-current-p (workspace receipt)
-  "Return non-nil if WORKSPACE still proves RECEIPT's Inbox admission."
+(defun niwa-workspace-inbox--admission-current-p (workspace receipt &optional binding)
+  "Return non-nil if WORKSPACE still proves RECEIPT's Inbox admission.
+An already verified BINDING can come from the writer's store read."
   (condition-case nil
       (pcase-let* ((`(,rule-name ,follow-up ,digest) (plist-get receipt :admission))
                    (connection (plist-get receipt :connection))
                    (thread-id (plist-get receipt :thread-id))
                    (generation (plist-get receipt :generation))
                    (settings (niwa-workspace-inbox-connection-settings workspace connection))
-                   (binding (niwa-workspace-inbox-thread-binding workspace connection thread-id)))
+                   (binding (or binding (niwa-workspace-inbox-thread-binding workspace connection thread-id))))
         (and (stringp digest)
              (equal (plist-get receipt :admission)
                     (niwa-workspace-inbox--admission-proof
@@ -1190,7 +1272,7 @@ generating new model input."
              (connection (plist-get meta :connection))
              (event-id (plist-get meta :event-id))
              (recipient-id (niwa-session-session-id session)))
-        (when (and (eq 'REQUEST (plist-get message :type))
+        (when (and (memq (plist-get message :type) '(REQUEST MAIL))
                    (equal "/root" (plist-get message :recipient))
                    (stringp recipient-id)
                    (stringp connection) (stringp event-id)
@@ -1199,7 +1281,9 @@ generating new model input."
           (let ((receipt (niwa-workspace-inbox-find-receipt
                           (niwa-session-workspace session) connection event-id)))
             (and (eq 'committed (plist-get receipt :status))
-                 (equal (plist-get receipt :recipient-id) recipient-id)
+                 (if (eq 'REQUEST (plist-get message :type))
+                     (equal (plist-get receipt :recipient-id) recipient-id)
+                   (assoc recipient-id (plist-get receipt :observers)))
                  (equal (plist-get meta :generation) (plist-get receipt :generation))
                  receipt))))
     (error nil)))
@@ -1261,6 +1345,49 @@ generating new model input."
             (cl-remf message :pending-recheck)
           (niwa-workspace-inbox--retract-stale-pending workspace session message))))))
 
+(defun niwa-workspace-inbox--observer-current-p (workspace receipt id)
+  "Return non-nil if ID still observes RECEIPT's binding in WORKSPACE."
+  (let ((route (niwa-workspace-inbox-thread-binding
+                workspace (plist-get receipt :connection) (plist-get receipt :thread-id))))
+    (and route (equal (plist-get route :generation) (plist-get receipt :generation))
+         (member id (plist-get route :observers)))))
+
+(defun niwa-workspace-inbox--observer-state (receipt id)
+  "Return ID's delivery state in RECEIPT."
+  (cdr (assoc id (plist-get receipt :observers))))
+
+(defun niwa-workspace-inbox--advance-observer (workspace receipt id from to)
+  "Advance ID's observer state FROM to TO for RECEIPT in WORKSPACE.
+Verify the receipt and route in one claim-checked read.  `skipped' removes
+a confirmed deleted subscriber.  `attempted' also rechecks admission."
+  (when-let* ((store (niwa-workspace-inbox--read-for-write workspace))
+              (connection (plist-get receipt :connection))
+              (current (niwa-workspace-inbox--receipt-in store connection (plist-get receipt :event-id)))
+              ((eq 'committed (plist-get current :status)))
+              (route (niwa-workspace-inbox--latest-route
+                      (plist-get store :routing) connection (plist-get current :thread-id)))
+              ((not (plist-get route :released)))
+              ((equal (plist-get current :generation) (plist-get receipt :generation)))
+              ((equal (plist-get current :generation) (plist-get route :generation)))
+              ((equal (plist-get current :recipient-id) (plist-get route :session-id)))
+              ((member id (plist-get route :observers)))
+              (slot (assoc id (plist-get current :observers)))
+              ((or (eq to 'skipped) (eq from (cdr slot))))
+              ((or (not (eq to 'attempted))
+                   (niwa-workspace-inbox--admission-current-p workspace current route))))
+    (when (eq to 'skipped)
+      (setf (plist-get route :observers) (remove id (plist-get route :observers))))
+    (unless (eq to (cdr slot))
+      (setcdr slot to)
+      (niwa-workspace-inbox--write workspace store))
+    t))
+
+(defun niwa-workspace-inbox--observer-admitted-p (workspace receipt id)
+  "Verify ID's observer eligibility and RECEIPT's admission in WORKSPACE."
+  (and (niwa-workspace-inbox--admission-current-p workspace receipt)
+       (condition-case nil (niwa-workspace-inbox--observer-current-p workspace receipt id)
+         (error nil))))
+
 (defun niwa-workspace-inbox--recheck-wake (session message)
   "Hold MESSAGE's wake if SESSION can no longer verify its Inbox admission."
   (cond
@@ -1271,14 +1398,19 @@ generating new model input."
     (niwa-workspace-router-recheck-wake session message))
    ((niwa-workspace-inbox--root-mail-p session message)
     (let ((workspace (niwa-session-workspace session))
+          (id (niwa-session-session-id session))
           (receipt (niwa-workspace-inbox--dispatch-receipt session message)))
-      (unless (and receipt (niwa-workspace-inbox--admission-current-p workspace receipt))
-        (niwa-workspace-inbox--hold-dispatch workspace message))))))
+      (if (eq 'MAIL (plist-get message :type))
+          (unless (and (memq (niwa-workspace-inbox--observer-state receipt id) '(committed attempted))
+                       (niwa-workspace-inbox--observer-admitted-p workspace receipt id))
+            (plist-put message :wake nil))
+        (unless (and receipt (niwa-workspace-inbox--admission-current-p workspace receipt))
+          (niwa-workspace-inbox--hold-dispatch workspace message)))))))
 
 (defun niwa-workspace-inbox--claim-dispatch (context message)
-  "Gate inbox-owned MESSAGE's first dispatch attempt in CONTEXT.
-Return non-nil to exclude an unverifiable or previously attempted message.
-Mark before engine uptake because a rendered receipt may not survive a crash."
+  "Gate inbox-owned MESSAGE's dispatch in CONTEXT.
+Return non-nil to exclude unverifiable mail or a repeated primary attempt.
+An observer attempt can be repeated until the receiving mailbox consumes it."
   (cond
    ((plist-get message :pending-recheck) t)
    ((and (niwa-session-p context) (niwa-workspace-inbox--assignment-route message))
@@ -1288,20 +1420,29 @@ Mark before engine uptake because a rendered receipt may not survive a crash."
     (niwa-workspace-router-skip-mail-p context message))
    ((niwa-workspace-inbox--root-mail-p context message)
     (let ((workspace (niwa-session-workspace context))
-          (receipt (niwa-workspace-inbox--dispatch-receipt context message)))
-      (cond
-       ((null receipt) (niwa-workspace-inbox--hold-dispatch workspace message))
-       ((plist-get receipt :attempted)
-        (niwa-workspace-inbox--retire-interrupted workspace context
-                                                 (plist-get receipt :connection)
-                                                 (plist-get receipt :event-id) message)
-        t)
-       ((not (niwa-workspace-inbox--admission-current-p workspace receipt))
-        (niwa-workspace-inbox--hold-dispatch workspace message))
-       (t
-        (niwa-workspace-inbox--write-receipt
-         workspace (plist-put (copy-sequence receipt) :attempted t))
-        nil))))))
+          (id (niwa-session-session-id context)))
+      (condition-case nil
+          (progn
+            (niwa-workspace-writer-require workspace)
+            (let ((receipt (niwa-workspace-inbox--dispatch-receipt context message)))
+              (cond
+               ((eq 'MAIL (plist-get message :type))
+                (let ((state (niwa-workspace-inbox--observer-state receipt id)))
+                  (not (and (memq state '(committed attempted))
+                            (niwa-workspace-inbox--advance-observer workspace receipt id state 'attempted)))))
+               ((null receipt) (niwa-workspace-inbox--hold-dispatch workspace message))
+               ((plist-get receipt :attempted)
+                (niwa-workspace-inbox--retire-interrupted workspace context
+                                                         (plist-get receipt :connection)
+                                                         (plist-get receipt :event-id) message)
+                t)
+               ((not (niwa-workspace-inbox--admission-current-p workspace receipt))
+                (niwa-workspace-inbox--hold-dispatch workspace message))
+               (t
+                (niwa-workspace-inbox--write-receipt
+                 workspace (plist-put (copy-sequence receipt) :attempted t))
+                nil))))
+        (niwa-workspace-writer-held (plist-put message :wake nil) t))))))
 
 (setq niwa-agent-control-recheck-wake-function #'niwa-workspace-inbox--recheck-wake
       niwa-tools-mailbox-claim-function #'niwa-workspace-inbox--claim-dispatch)
@@ -1335,7 +1476,7 @@ is idle.  Mark unattempted mail even while busy, for the next idle turn."
       (format "\n\nReferenced comment (context only): %s\n%s"
               url (substring body 0 (min 1200 (length body)))))))
 
-(defun niwa-workspace-inbox--render-payload (event-id facts)
+(defun niwa-workspace-inbox--render-payload (event-id facts &optional observer)
   "Render EVENT-ID and FACTS as a bounded authored/body mailbox payload.
 The mailbox record's `:payload' must be a string; FACTS is the plugin's own
 arbitrary event plist.  This rendered text is the only copy of FACTS this
@@ -1343,10 +1484,10 @@ module keeps in the recipient's mailbox -- never a second event-body store.
 Unrecognized keys in FACTS are not rendered; this produces a prompt, not a
 transport for arbitrary structured data.  EVENT-ID is exposed verbatim as
 the StageReply tool's `event_ref' -- the only way the model can learn which
-id to reply to -- and no other source field accompanies it."
+id to reply to.  For OBSERVER context, label it as a source event instead."
   (let* ((author (or (plist-get facts :author_login) (plist-get facts :author)))
          (body (or (plist-get facts :body) ""))
-         (text (format "[event_ref: %s] %s" event-id
+         (text (format "[%s: %s] %s" (if observer "source event" "event_ref") event-id
                       (if (and (stringp author) (not (string-empty-p author)))
                           (format "%s: %s" author body)
                         (format "%s" body))))
@@ -1362,7 +1503,8 @@ Call ACKNOWLEDGE only after durable commit and before offering the wake."
               (event-id (plist-get receipt :event-id))
               (recipient-id (plist-get receipt :recipient-id))
               (session (niwa-workspace-inbox--resolve-session workspace recipient-id))
-              (mail-id (niwa-workspace-inbox--mail-id connection event-id)))
+              (mail-id (niwa-workspace-inbox--mail-id connection event-id))
+              (payload (niwa-workspace-inbox--render-payload event-id facts)))
     (when (plist-get receipt :thread-id) (niwa-workspace-inbox--grant-stage-reply recipient-id))
     (let (refused)
       (niwa-agent-control-enqueue-session-mail
@@ -1375,10 +1517,11 @@ Call ACKNOWLEDGE only after durable commit and before offering the wake."
        (lambda (success error)
          (cond
           (success
-           (niwa-workspace-inbox--write-receipt
-            workspace (plist-put (copy-sequence receipt) :status 'committed))
-           (funcall acknowledge t)
-           (niwa-workspace-inbox--reoffer workspace connection event-id recipient-id mail-id))
+           (when-let* ((current (niwa-workspace-inbox--confirm-primary-commit workspace receipt)))
+             (niwa-workspace-inbox--finish-delivery
+              workspace current acknowledge
+              (when (plist-get current :observers)
+                (niwa-workspace-inbox--render-payload event-id facts t)))))
           ((and refused (not error)) (niwa-workspace-inbox--retry-unpublished workspace receipt facts))))
        (lambda (_mail)
          (let* ((current (niwa-workspace-inbox-find-receipt workspace connection event-id))
@@ -1405,6 +1548,18 @@ Call ACKNOWLEDGE only after durable commit and before offering the wake."
       (setq current (plist-put current :status 'admitting))
       (niwa-workspace-inbox--resume-held workspace (niwa-workspace-inbox--hold workspace current facts)))))
 
+(defun niwa-workspace-inbox--confirm-primary-commit (workspace receipt)
+  "Settle primary mail for RECEIPT with its current observer slots in WORKSPACE."
+  (let* ((store (niwa-workspace-inbox--read-for-write workspace))
+         (current (niwa-workspace-inbox--receipt-in
+                   store (plist-get receipt :connection) (plist-get receipt :event-id))))
+    (when (and (equal (plist-get receipt :generation) (plist-get current :generation))
+               (equal (plist-get receipt :recipient-id) (plist-get current :recipient-id)))
+      (pcase (plist-get current :status)
+        ('committing
+         (niwa-workspace-inbox--write-receipt workspace (plist-put current :status 'committed)))
+        ('committed current)))))
+
 (defun niwa-workspace-inbox--settle (workspace receipt)
   "Return the current truth of RECEIPT in WORKSPACE from durable evidence.
 One of `committed', `unknown' (a `committing' receipt without mailbox or
@@ -1424,21 +1579,110 @@ for every other case (`no-match', `admitting')."
          'unknown)))
     (status status)))
 
-(defun niwa-workspace-inbox--settle-and-ack (workspace receipt acknowledge)
+(defun niwa-workspace-inbox--offer-observer (workspace receipt session mail-id)
+  "Reoffer unread observer MAIL-ID from RECEIPT to WORKSPACE's SESSION."
+  (let ((id (niwa-session-session-id session)))
+    (when (and (memq (niwa-workspace-inbox--observer-state receipt id) '(committed attempted))
+               (niwa-workspace-inbox--observer-admitted-p workspace receipt id)
+               (niwa-agent-control-session-mail-record session mail-id))
+      (niwa-agent-control-mark-wake session mail-id)
+      (niwa-pending-inputs-offer-root-event session))))
+
+(defun niwa-workspace-inbox--sync-observer (workspace receipt id target payload cold-mail done)
+  "Settle ID's context for RECEIPT in WORKSPACE with execution TARGET.
+Only a source retry with PAYLOAD can write missing mail.  Replay uses
+COLD-MAIL to find unread evidence without resuming already settled roots.
+Call DONE with non-nil once ID's delivery has settled or been skipped."
+  (let* ((connection (plist-get receipt :connection))
+         (event-id (plist-get receipt :event-id))
+         (thread (plist-get receipt :thread-id))
+         (mail-id (niwa-workspace-inbox--mail-id connection event-id))
+         (state (niwa-workspace-inbox--observer-state receipt id)))
+    (cond
+     ((eq state 'skipped) (funcall done t))
+     ((not (niwa-workspace-inbox--observer-current-p workspace receipt id))
+      (funcall done t))
+     ((and cold-mail (not (niwa-workspace-inbox--unread-p workspace receipt cold-mail id)))
+      (funcall done state))
+     (t
+      (pcase (and target (niwa-workspace-inbox-session-status workspace id target))
+        (`(,(or :live :resumed) ,buffer)
+         (let ((session (buffer-local-value 'niwa--session buffer)))
+           (cond
+            ((or state (niwa-coordination-mail-seen-p buffer mail-id))
+             (unless state
+               (niwa-workspace-inbox--advance-observer workspace receipt id nil 'committed))
+             (niwa-workspace-inbox--offer-observer workspace
+              (niwa-workspace-inbox-find-receipt workspace connection event-id) session mail-id)
+             (funcall done t))
+            (payload
+             (niwa-agent-control-enqueue-session-mail
+              session
+              (list :type 'MAIL :id mail-id :sender (concat "/inbox/" connection) :recipient "/root"
+                    :held t :timestamp (current-time)
+                    :meta (list :connection connection :event-id event-id
+                                :generation (plist-get receipt :generation))
+                    :payload (concat
+                              (format "Read-only Inbox context for %s / %s (not an assignment).\n"
+                                      connection thread)
+                              (format "Responsible session: session:%s. Send private findings there with SendMessage; do not StageReply for this event.\n\n"
+                                      (plist-get receipt :recipient-id))
+                              payload))
+              (lambda (success _error)
+                (when success
+                  (niwa-workspace-inbox--advance-observer workspace receipt id nil 'committed)
+                  (niwa-workspace-inbox--offer-observer workspace
+                   (niwa-workspace-inbox-find-receipt workspace connection event-id) session mail-id))
+                (funcall done success))))
+            (t (funcall done nil)))))
+        ('(:deleted)
+         (niwa-workspace-inbox--advance-observer workspace receipt id nil 'skipped)
+         (funcall done t))
+        (_ (funcall done state)))))))
+
+(defun niwa-workspace-inbox--finish-delivery (workspace receipt acknowledge &optional payload cold-mail)
+  "Settle RECEIPT's observer copies in WORKSPACE, then ACKNOWLEDGE and reoffer.
+PAYLOAD is available on source delivery; COLD-MAIL is for startup replay.
+Other recipients can still receive mail if one observer fails; the source
+is not acknowledged until every copy settles."
+  (let* ((connection (plist-get receipt :connection))
+         (event-id (plist-get receipt :event-id))
+         (recipient (plist-get receipt :recipient-id))
+         (observers (plist-get receipt :observers))
+         (target (and observers (niwa-workspace-inbox-observer-target workspace recipient)))
+         (remaining (length observers)) failed)
+    (cl-labels ((finish ()
+                  (unless failed (funcall acknowledge t))
+                  (niwa-workspace-inbox--reoffer workspace connection event-id recipient
+                                                (niwa-workspace-inbox--mail-id connection event-id))))
+      (if (zerop remaining)
+          (finish)
+        (dolist (entry observers)
+          (let ((id (car entry)) called)
+            (cl-labels ((done (success)
+                          (unless called
+                            (setq called t)
+                            (unless success
+                              (setq failed t)
+                              (when payload
+                                (niwa--warn-once (niwa-diagnostic-scope workspace)
+                                 (list 'inbox-observer connection event-id id)
+                                 "Connection %s: context for %s on event %s could not settle; awaiting source retry"
+                                 connection id event-id)))
+                            (when (zerop (cl-decf remaining)) (finish)))))
+              (condition-case err
+                  (niwa-workspace-inbox--sync-observer workspace receipt id target payload cold-mail #'done)
+                (error (if called (signal (car err) (cdr err)) (done nil)))))))))))
+
+(defun niwa-workspace-inbox--settle-and-ack (workspace receipt acknowledge &optional payload cold-mail)
   "Settle RECEIPT in WORKSPACE and return its status.
-Call ACKNOWLEDGE only on positive evidence, before reoffering unread mail."
+Call ACKNOWLEDGE only on positive evidence, before reoffering primary mail.
+PAYLOAD supports a source retry; COLD-MAIL caches unread evidence on replay."
   (let ((status (niwa-workspace-inbox--settle workspace receipt)))
     (pcase status
       ('committed
-       (unless (eq 'committed (plist-get receipt :status))
-         (niwa-workspace-inbox--write-receipt
-          workspace (plist-put (copy-sequence receipt) :status 'committed)))
-       (funcall acknowledge t)
-       (niwa-workspace-inbox--reoffer
-        workspace (plist-get receipt :connection) (plist-get receipt :event-id)
-        (plist-get receipt :recipient-id)
-        (niwa-workspace-inbox--mail-id (plist-get receipt :connection)
-                                      (plist-get receipt :event-id))))
+       (when-let* ((current (niwa-workspace-inbox--confirm-primary-commit workspace receipt)))
+         (niwa-workspace-inbox--finish-delivery workspace current acknowledge payload cold-mail)))
       ((or 'no-match 'duplicate 'closed 'router-routed 'router-declined 'router-revoked)
        (funcall acknowledge t)))
     status))
@@ -1521,7 +1765,7 @@ see one without the other.  THREAD-ID may be nil, already released, or
 never bound at all -- then nothing releases, only the receipt is added.
 Store only display metadata from FACTS.  Start nothing, send no mail, and
 leave every other receipt and already admitted mail untouched."
-  (let* ((store (niwa-workspace-inbox--end-thread (niwa-workspace-inbox--read workspace) connection thread-id))
+  (let* ((store (niwa-workspace-inbox--end-thread (niwa-workspace-inbox--read-for-write workspace) connection thread-id))
          (receipts (cons (niwa-workspace-inbox--receipt connection event-id thread-id 'closed facts)
                          (cl-remove-if (lambda (item)
                                          (and (equal connection (plist-get item :connection))
@@ -1644,7 +1888,8 @@ RESERVATION identifies prior side effects, never an exception to policy."
               (let* ((generation (plist-get binding :generation))
                      (admission (niwa-workspace-inbox--gate-proof settings 'follow-up binding))
                      (receipt (append (niwa-workspace-inbox--receipt connection event-id thread-id 'committing facts)
-                                      (list :recipient-id bound :generation generation :admission admission))))
+                                      (list :recipient-id bound :generation generation :admission admission
+                                            :observers (mapcar #'list (plist-get binding :observers))))))
                 (niwa-workspace-inbox--touch-route workspace connection thread-id generation)
                 (niwa-workspace-inbox--write-receipt workspace receipt)
                 (niwa-workspace-inbox--commit-mail workspace receipt facts acknowledge)))))
@@ -1813,6 +2058,7 @@ authority always matches current policy, not a value a caller could pass.
 A retry of the same connection + event-id is admitted at most once; an
 unfinished launch revalidates the facts and reuses the reserved identity.
 ACTIVE, if supplied, must remain true to resume after async filtering."
+  (niwa-workspace-writer-require workspace)
   (let* ((event-id (plist-get event :event-id))
          (thread-id (plist-get event :thread-id))
          (facts (plist-get event :facts))
@@ -1843,7 +2089,11 @@ ACTIVE, if supplied, must remain true to resume after async filtering."
              (when-let* ((session (niwa-workspace-inbox--resolve-session workspace (plist-get existing :recipient-id))))
                (niwa-agent-control-pending-mail session (niwa-workspace-inbox--mail-id connection event-id))))
         (niwa-workspace-inbox--commit-mail workspace existing facts done))
-       (terminal (niwa-workspace-inbox--settle-and-ack workspace existing done))
+       (terminal
+        (niwa-workspace-inbox--settle-and-ack
+         workspace existing done
+         (when (plist-get existing :observers)
+           (niwa-workspace-inbox--render-payload event-id facts t))))
        ((eq 'router-pending (plist-get existing :status))
         (niwa-workspace-router-resume workspace existing facts))
        ((and front (not (equal event-id (plist-get front :event-id))))
@@ -1854,10 +2104,10 @@ ACTIVE, if supplied, must remain true to resume after async filtering."
            workspace connection event-id thread-id facts effective-settings done check
            (and (plist-get existing :recipient-id) existing)))))))
 
-(defun niwa-workspace-inbox--unread-p (workspace receipt cold-mail)
+(defun niwa-workspace-inbox--unread-p (workspace receipt cold-mail &optional id)
   "Find positive unread evidence for RECEIPT in WORKSPACE.
-Cache each cold recipient's published mail IDs in COLD-MAIL."
-  (when-let* ((id (plist-get receipt :recipient-id))
+Use ID for an observer; cache cold roots' published IDs in COLD-MAIL."
+  (when-let* ((id (or id (plist-get receipt :recipient-id)))
               (mail-id (niwa-workspace-inbox--mail-id (plist-get receipt :connection)
                                                       (plist-get receipt :event-id))))
     (if-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id id))
@@ -1882,6 +2132,7 @@ Cache each cold recipient's published mail IDs in COLD-MAIL."
   "Reconcile attempted mail in WORKSPACE, optionally for CONNECTION.
 Call ACKNOWLEDGE, if given, with the event ID before offering a wake.
 Unadmitted events wait for a current offer from their connector."
+  (niwa-workspace-writer-require workspace)
   (let* ((cold-mail (make-hash-table :test #'equal))
          (receipts (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
     (dolist (receipt receipts)
@@ -1890,11 +2141,14 @@ Unadmitted events wait for a current offer from their connector."
         (when (and (or (null connection) (equal connection source))
                    (or (eq 'committing (plist-get receipt :status))
                        (and (eq 'committed (plist-get receipt :status))
-                            (niwa-workspace-inbox--unread-p workspace receipt cold-mail))))
+                            (or (niwa-workspace-inbox--unread-p workspace receipt cold-mail)
+                                (cl-some (lambda (entry)
+                                           (niwa-workspace-inbox--unread-p workspace receipt cold-mail (car entry)))
+                                         (plist-get receipt :observers))))))
           (when (eq 'unknown
                     (niwa-workspace-inbox--settle-and-ack
                      workspace receipt
-                     (lambda (_ok) (when acknowledge (funcall acknowledge event-id)))))
+                     (lambda (_ok) (when acknowledge (funcall acknowledge event-id))) nil cold-mail))
             (niwa--warn-once (niwa-diagnostic-scope workspace)
                              (list 'inbox-unknown source event-id)
                              "Connection %s: delivery of event %s is unknown; no acknowledgement or automatic retry"
