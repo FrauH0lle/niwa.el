@@ -429,6 +429,63 @@
   :doc "the preset rejects a scheduled turn after asynchronous preparation without running user hooks"
   'async-preflight)
 
+;; A wake turn that ends before WAIT must release its reservation (R3-B1).
+(niwa-deftest niwa-pending-inputs--wake-for-event/reservation-released-on-early-failure (:quiet t)
+  (niwa-engine-test--with-session :file-workspace t
+    (niwa-request-end)
+    (let ((gptel--known-backends nil) (gptel--known-presets nil) (niwa-preset--registry nil)
+          (view (generate-new-buffer " *early-failure-wake-view*"))
+          (connection "wake-inbox") (fsms nil) (auto-offers 0))
+      (unwind-protect
+          (cl-letf* ((receive #'ignore)
+                     ((symbol-function 'gptel--url-get-response) receive)
+                     ((symbol-function 'gptel-curl-get-response) receive)
+                     ((symbol-function 'niwa-pending-inputs--run-event-wake)
+                      (lambda (&rest _) (cl-incf auto-offers))))
+            (gptel-make-openai "Wake" :key "k" :models '(wake))
+            (niwa-model-set-session-provider session (niwa-model-resolve-provider "Wake:wake") buffer)
+            (setq-local gptel-use-curl nil gptel-stream nil gptel-tools nil gptel-system-prompt "Probe"
+                        gptel-send--handlers (niwa-preset--build-handlers
+                                              (copy-tree (default-value 'gptel-send--handlers)))
+                        gptel-prompt-transform-functions
+                        (list #'niwa-skills--transform-apply-request-model-policy
+                              (lambda (_continue fsm) (push fsm fsms))))
+            (niwa-chat-install-request-hooks)
+            (niwa-view--setup view buffer)
+            (should (niwa-session-artifacts-save session buffer nil t))
+            (niwa-workspace-inbox-write-settings workspace connection '(:inbox nil))
+            (niwa-workspace-inbox--bind workspace connection "thread" (niwa-session-session-id session))
+            (niwa-workspace-inbox-submit
+             workspace connection '(:event-id "event" :thread-id "thread" :facts (:body "Source text"))
+             #'ignore (lambda () t))
+            (niwa-test--await 5 "Wake did not commit" (niwa-agent-control-wake-pending-p session))
+            (niwa-pending-inputs--wake-for-event buffer)
+            (should niwa-pending-inputs--event-wake-reservation)
+            ;; Same terminal transition as niwa--compact-auto-failure.
+            (niwa--compact-terminate-request (car fsms) " Compaction failed" "test failure")
+            (niwa-test--await 5 "Failed wake did not settle" (not (niwa-turn-busy-p buffer)))
+            (should-not niwa-pending-inputs--event-wake-reservation)
+            ;; A failed wake does not re-offer itself.
+            (should (= 0 auto-offers))
+            (should (niwa-agent-control-wake-pending-p session))
+            ;; A normal offer still reaches the gates and starts a new turn.
+            (niwa-pending-inputs--wake-for-event buffer)
+            (should (= 2 (length fsms)))
+            (niwa--compact-terminate-request (car fsms) " Compaction failed" "test cleanup")
+            (niwa-test--await 5 "Second wake did not settle" (not (niwa-turn-busy-p buffer))))
+        (kill-buffer view)))))
+
+(niwa-deftest niwa--turn-release-wake-reservation/keeps-newer-reservation (:quiet t)
+  (niwa-engine-test--with-session :file-workspace t
+    (let* ((old (list session 'old)) (newer (list session 'newer))
+           (fsm (gptel-make-fsm :info (list :buffer buffer :context (list :wake-reservation old)))))
+      (setq-local niwa-pending-inputs--event-wake-reservation newer)
+      (niwa--turn-release-wake-reservation fsm)
+      (should (eq newer niwa-pending-inputs--event-wake-reservation))
+      (setq-local niwa-pending-inputs--event-wake-reservation old)
+      (niwa--turn-release-wake-reservation fsm)
+      (should-not niwa-pending-inputs--event-wake-reservation))))
+
 (niwa-deftest niwa-pending-inputs--wake-for-event/suspended (:quiet t)
   (niwa-engine-test--with-session :file-workspace t
     (niwa-request-end)

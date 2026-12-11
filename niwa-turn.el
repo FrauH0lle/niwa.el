@@ -1358,6 +1358,23 @@ touch.  The buffer remains busy until this deferred chain finishes."
 (declare-function niwa-workspace-router-complete-turn "niwa-workspace-router" (fsm))
 (autoload 'niwa-workspace-router-complete-turn "niwa-workspace-router")
 
+(defvar niwa-pending-inputs--event-wake-reservation)
+
+(defun niwa--turn-release-wake-reservation (fsm)
+  "Release FSM's own event-wake reservation, if it still holds it.
+Settlement reaches here from every terminal state, so a wake turn that ends
+before WAIT cannot block later wakes.  A newer reservation is left alone.
+This does not re-offer: a failing wake must not trigger itself again."
+  (when-let* ((info (niwa-engine-info fsm))
+              (context (plist-get info :context))
+              ((listp context))
+              (reservation (plist-get context :wake-reservation))
+              (buffer (plist-get info :buffer))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (when (eq reservation niwa-pending-inputs--event-wake-reservation)
+        (setq niwa-pending-inputs--event-wake-reservation nil)))))
+
 (defun niwa--complete-turn (fsm)
   "Run the canonical successful top-level turn transaction for FSM.
 
@@ -1372,6 +1389,7 @@ command.
 The chain retains one admission hold across event-loop breaks because its order
 is load-bearing: `niwa--turn-end-request\=' follows the autosave, and
 inverting them drops the turn's file-history checkpoints."
+  (niwa--turn-release-wake-reservation fsm)
   (cond
    ((niwa--turn-settled-p fsm)
     (niwa--turn-stamp-settled fsm))
@@ -1455,6 +1473,7 @@ An older terminal callback must not clear a replacement submission."
 Deferred for the same reason as `niwa--complete-turn\=': the failure chain
 also autosaves, and it reaches here from the same process sentinel."
   (niwa--turn-clear-pending-policy fsm)
+  (niwa--turn-release-wake-reservation fsm)
   (cond
    ((niwa--turn-settled-p fsm)
     (let* ((info (niwa-engine-info fsm))

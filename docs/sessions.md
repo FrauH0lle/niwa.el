@@ -2817,7 +2817,10 @@ index from the latest earlier claimed run or run with a session. It preserves
 run files and refuses missing or invalid history before writing. The project
 command also removes known retired permission modes from schedule policies,
 preserving all other fields. Until migrated, Niwa refuses either old instruction
-path and refuses schedules with an obsolete policy or missing overlap index.
+path. A workspace schedule with a missing overlap index is left untouched and
+the others keep running, but one with an obsolete policy makes reading the
+workspace's schedules fail, which pauses every schedule in that workspace until
+the project is migrated.
 
 Validation uses a private staging copy and checks metadata and publication
 checksums. A v0.6.0 session is copied and renamed first, so the validation reads
