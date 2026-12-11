@@ -18,8 +18,8 @@
 ;;   NIWA_TB_OUT          local output directory
 ;;   NIWA_TB_MODEL        model registered on the exported backend
 ;;   NIWA_TB_EFFORT       reasoning effort symbol, such as high
-;;   NIWA_TB_PRESET       niwa preset, default niwa-implement; also niwa-tb-lean
-;;                        or niwa-tb-bare, defined below
+;;   NIWA_TB_PRESET       niwa preset, default niwa-implement; also the opt-in
+;;                        lean presets niwa-lean or niwa-bash
 ;;   NIWA_TB_TIMEOUT      wall-clock seconds before the session is aborted
 ;;   NIWA_TB_QUIET        quiet seconds that count as finished, default 30
 ;;
@@ -74,55 +74,6 @@
 (require 'niwa)
 (require 'gptel-openai-oauth)
 (niwa-install)
-
-;; Slimmed presets for measuring what each request carries.  They keep
-;; niwa's loop, transport, permissions and cache routing, and change only
-;; the tools, system prompt and context reminders.
-;;   niwa-tb-lean  Bash, ApplyPatch and Read; niwa's role, task policy and
-;;                 tone; workspace and environment reminders only
-;;   niwa-tb-bare  Bash only; a short task prompt; no reminders
-(niwa-define-prompt-profile niwa-tb-lean
-  :workspace-aware t
-  :components '(main-role task-policy main-tone workspace-config environment))
-
-(niwa-define-prompt-profile niwa-tb-bare
-  :workspace-aware nil
-  :components
-  '((niwa-tb-bare-role
-     :text "You are an autonomous coding agent working in a Linux container \
-through the Bash tool.  Complete the user's task without asking questions: \
-inspect the environment, make the changes, and check them by running them.  \
-When the task is done, reply with a brief summary of what you changed and \
-how you checked it.")))
-
-(niwa-define-preset niwa-tb-lean
-  :description "Benchmark: Bash, ApplyPatch and Read with niwa's core prompt"
-  :tools ((:tool "Bash") (:tool "ApplyPatch") (:tool "Read"))
-  :agents nil
-  :system (lambda ()
-            (niwa-system-build-prompt
-             'niwa-tb-lean :retained t :session niwa--session
-             :refresh-buffer (current-buffer))))
-
-(niwa-define-preset niwa-tb-bare
-  :description "Benchmark: Bash only with a short task prompt"
-  :tools ((:tool "Bash"))
-  :agents nil
-  :system (lambda ()
-            (niwa-system-build-prompt
-             'niwa-tb-bare :retained t :session niwa--session
-             :refresh-buffer (current-buffer))))
-
-(defvar niwa-tb--context-components
-  (pcase (getenv "NIWA_TB_PRESET")
-    ("niwa-tb-lean" '(workspace-config environment))
-    ("niwa-tb-bare" nil)
-    (_ 'default))
-  "Context reminders the slimmed presets deliver, or `default'.")
-
-(unless (eq niwa-tb--context-components 'default)
-  (advice-add 'niwa-system-context-components :override
-              (lambda (&optional _session) niwa-tb--context-components)))
 
 (defvar niwa-tb--events nil
   "Reverse chronological (TIME . OUTCOME) settlement records.")

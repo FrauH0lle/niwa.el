@@ -188,6 +188,17 @@ Live Eval runs one Emacs Lisp form in the editor process. With `preserve_ui`
 call and on return. Calls through `niwa-call-tool` use Niwa's ordinary tool
 pipeline; arbitrary Lisp is not mediated by hooks.
 
+`(niwa-call-tool "NAME" :ARG VALUE ...)` reaches the session's native and
+discoverable tools. Arguments are keyword/value pairs: arrays are vectors,
+objects keyword plists, booleans `t` or `:json-false`. A call returns the
+tool's Lisp value; a failure signals `niwa-tool-error`, which stops evaluation
+unless handled with `condition-case`. Each call has its own transcript row.
+Asynchronous calls wait for their result or yield without blocking the command
+loop. Interrupting the turn stops evaluation and cancels pending work where
+possible; continuing does not replay the form or undo completed effects. Lisp
+runs with the editor's authority and is not sandboxed; Eval must not be used
+to work around a tool denial.
+
 Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.
 It does not share editor buffers, definitions, or the live tool bridge. It

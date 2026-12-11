@@ -440,7 +440,74 @@
                           (gptel-get-preset 'niwa-implement)
                           :system))))
       (should (string-match-p "Task execution protocol" main))
-      (should-not (gptel-get-preset 'niwa-revise)))))
+      (should-not (gptel-get-preset 'niwa-revise))))
+
+  :doc "offers the lean presets' tools with short descriptions as copies"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "Bash" "ApplyPatch" "Eval")
+                                         (niwa-bash "Bash" "Eval")))
+      (with-temp-buffer
+        (niwa-preset--refresh-tools preset)
+        (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
+        (dolist (tool gptel-tools)
+          (let ((registered (niwa-tool-gptel-tool (niwa-tool-get (gptel-tool-name tool)))))
+            ;; A copy: the shared registered tool keeps its full description.
+            (should-not (eq tool registered))
+            (should (eq (niwa-tool-get (gptel-tool-name tool)) (niwa-tool-for-gptel tool)))
+            (should (string-search "Manual: niwa://tools/" (gptel-tool-description tool)))
+            (should-not (string-search "Manual: niwa://tools/"
+                                       (gptel-tool-description registered)))
+            (should (< (length (gptel-tool-description tool))
+                       (length (gptel-tool-description registered)))))))
+      (let ((deferred (mapcar #'niwa-tool-name
+                              (plist-get (niwa-tool-resolve
+                                          (plist-get (niwa-preset--resolved-metadata preset)
+                                                     :tool-specs))
+                                         :discoverable))))
+        (should (equal '("WriteStdin" "ListExecutions" "StopExecution") deferred))))
+    ;; Negative control: the default preset offers the registered tools.
+    (with-temp-buffer
+      (niwa-preset--refresh-tools 'niwa-implement)
+      (let ((read (cl-find "Read" gptel-tools :key #'gptel-tool-name :test #'equal)))
+        (should (eq read (niwa-tool-gptel-tool (niwa-tool-get "Read")))))))
+
+  :doc "keeps lean description copies until a registration invalidates them"
+  (let ((specs '((:tool "Read" :description "Short."))))
+    (niwa-tools-register)
+    (let ((first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))
+      (should (equal "Short." (gptel-tool-description first)))
+      (should (eq first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))
+      (niwa-tools-register)
+      (should-not (eq first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))))
+
+  :doc "renders the lean presets' short prompts without niwa's policies"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (pcase-dolist (`(,preset . ,marker) '((niwa-lean . "running inside niwa, a coding agent harness")
+                                          (niwa-bash . "You run inside a minimal framework")))
+      (let ((prompt (funcall (plist-get (gptel-get-preset preset) :system))))
+        (should (string-search marker prompt))
+        (should-not (string-match-p "Task execution protocol" prompt))
+        (should (< (length prompt) 2000)))))
+
+  :doc "selects context observations by preset and restores them on switch"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (with-temp-buffer
+      (setq-local niwa--session (niwa-session--create :name "test"))
+      (cl-letf (((symbol-function 'niwa-agents--setup-for-request) #'ignore))
+        (should (equal niwa-system-retained-components (niwa-system-context-components)))
+        (niwa-preset-apply 'niwa-bash)
+        (should (equal '(workspace-config environment) (niwa-system-context-components)))
+        (niwa-preset-apply 'niwa-implement)
+        (should (equal niwa-system-retained-components (niwa-system-context-components)))))))
 
 (niwa-deftest niwa-preset--variable-for-key
   ()

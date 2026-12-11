@@ -454,18 +454,79 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
                       (list key
                             (if (memq key '(:parents :tools :agents
                                            :model-tiers :model-workloads))
-                                (if (eq (car-safe value) 'quote)
+                                (if (memq (car-safe value) '(quote \`))
                                     value
                                   `',value)
                               value))))))
     `(niwa-preset--define ',name (list ,@forms))))
 
+;; Short tool descriptions for the lean presets, adapted from Pi's (MIT; see
+;; prompts/system/THIRD-PARTY-NOTICES.md).  Details stay in niwa:// manuals.
+(defconst niwa-preset--lean-read
+  "Read the contents of a file or resource address such as `niwa://tools/`. \
+Supports text files and images (PNG, JPEG, GIF, WEBP). Text output is limited \
+to 2000 lines and 50 Ki characters; files over 512 KB need offset/limit. Use \
+offset/limit for large files. When you need the full file, continue with \
+offset until complete. Manual: niwa://tools/files.md."
+  "Short Read description for the lean presets.")
+
+(defconst niwa-preset--lean-bash
+  "Execute a bash command in the session working directory. Returns stdout \
+and stderr. A command still running after `yield_time_ms` (default 10 s, at \
+most 30 s) keeps running and returns an `execution_id`; its completion is \
+delivered to you automatically, so do not poll. Use the native `timeout` \
+command for a deadline. Through Eval, WriteStdin reads unread output or sends \
+input and StopExecution stops a command. Manual: niwa://tools/execution.md."
+  "Short Bash description for the lean presets.")
+
+(defconst niwa-preset--lean-applypatch
+  "Create, edit, delete or move text files with one patch:
+
+```text
+*** Begin Patch
+*** Add File: new-path
++new line
+*** Update File: existing-path
+@@
+ unchanged context
+-removed line
++replacement line
+*** Delete File: obsolete-path
+*** End Patch
+```
+
+Paths are absolute or relative to the working directory. Each hunk's old \
+lines must match the file unambiguously; include enough unchanged context. \
+Move a file with `*** Update File: old-path` followed by `*** Move to: \
+new-path`. Manual: niwa://tools/applypatch.md."
+  "Short ApplyPatch description for the lean presets.")
+
+(defconst niwa-preset--lean-eval
+  "Evaluate one Emacs Lisp form. `live` (default) runs in the running Emacs, \
+where `(niwa-call-tool \"NAME\" :ARG VALUE ...)` calls niwa's other tools and \
+returns their Lisp values, so one form can run several calls and keep only \
+what you need. Pass arrays as vectors, objects as keyword plists and booleans \
+as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
+separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \
+authority; do not use Eval to work around a tool denial. Manual: \
+niwa://tools/execution.md."
+  "Short Eval description for the lean presets.")
+
+(defconst niwa-preset--lean-execution-tools
+  '((:discoverable (:tool "WriteStdin"))
+    (:discoverable (:tool "ListExecutions"))
+    (:discoverable (:tool "StopExecution")))
+  "Execution controls the lean presets reach through Eval.")
+
 ;;;###autoload
 (defun niwa--define-presets ()
   "Define gptel presets for niwa actions."
+  ;; `:context-components' resolves only once its variable is defined.
+  (require 'niwa-system)
   ;; Full editing preset for implementation
   (niwa-define-preset niwa-implement
     :description "Full editing capabilities with patch review workflow"
+    :context-components t
     :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
             (:discoverable read)
             (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
@@ -484,6 +545,33 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
                'main
                :retained t
                :session niwa--session
+               :refresh-buffer (current-buffer))))
+  ;; Opt-in lean presets for the harness benchmark: a short prompt, few
+  ;; tools with short descriptions, and only workspace and environment
+  ;; observations.  They change no default until measurements show a gain.
+  (niwa-define-preset niwa-lean
+    :description "Lean: Read, Bash, ApplyPatch and Eval with a short prompt"
+    :context-components '(workspace-config environment)
+    :tools `((:tool "Read" :description ,niwa-preset--lean-read)
+             (:tool "Bash" :description ,niwa-preset--lean-bash)
+             (:tool "ApplyPatch" :description ,niwa-preset--lean-applypatch)
+             (:tool "Eval" :description ,niwa-preset--lean-eval)
+             ,@niwa-preset--lean-execution-tools)
+    :agents nil
+    :system (lambda ()
+              (niwa-system-build-prompt
+               'lean :retained t :session niwa--session
+               :refresh-buffer (current-buffer))))
+  (niwa-define-preset niwa-bash
+    :description "Lean: Bash and Eval with a short autonomous-task prompt"
+    :context-components '(workspace-config environment)
+    :tools `((:tool "Bash" :description ,niwa-preset--lean-bash)
+             (:tool "Eval" :description ,niwa-preset--lean-eval)
+             ,@niwa-preset--lean-execution-tools)
+    :agents nil
+    :system (lambda ()
+              (niwa-system-build-prompt
+               'bash :retained t :session niwa--session
                :refresh-buffer (current-buffer)))))
 
 (defun niwa-preset-prepare-request (request)

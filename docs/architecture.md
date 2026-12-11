@@ -604,6 +604,24 @@ Presets can also merge named model tiers and workload maps.
 Dispatch resolves session values, tier values, workload values, then explicit
 Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
+
+Two opt-in lean presets exist for the harness benchmark; defaults change only
+when it shows a gain. `niwa-lean` follows Pi: Read, Bash, ApplyPatch and Eval
+with a short role prompt (`prompts/system/lean.md`). `niwa-bash` follows
+Freehand: Bash and Eval with a short autonomous-task prompt
+(`prompts/system/bash.md`); it suits Delegate tasks and standing assignments
+through `niwa-launch-default-preset` and `niwa-launch-menu`. Both give their
+tools short descriptions that point to the `niwa://tools/` manuals, reach
+WriteStdin, ListExecutions and StopExecution only through Eval, register no
+agents, and receive only workspace configuration and environment
+observations: no memory, journal, skills, tool listing, resources or Goal.
+Their prompts do not describe composing tools in Eval; Eval's description
+already does. A `(:tool NAME :description TEXT)` spec gives a preset a copy of
+the provider tool with TEXT as its description, and `:context-components`
+sets `niwa-context-components`, the observations a root receives (t for all).
+Wording adapted from Pi and Freehand is MIT-licensed; its notices are in
+`prompts/system/THIRD-PARTY-NOTICES.md`.
+
 System prompts are assembled dynamically from ordered profiles in
 `niwa-system.el`. `niwa-define-prompt-component` registers reusable
 Markdown, literal text, or dynamic producers.

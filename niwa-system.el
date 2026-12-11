@@ -761,12 +761,27 @@ catalog rather than its root session's."
   "Automatic observations included in independent note conversations.
 Journal, active-goal and goal-policy belong to other conversation context.")
 
+(defcustom niwa-context-components t
+  "Automatic context observations for root requests.
+t selects every name in `niwa-system-retained-components'.  A list,
+possibly empty, selects those names instead; presets set it with
+`:context-components'.  Note conversations still drop names outside
+`niwa-system-note-context-components'."
+  :type '(choice (const :tag "All retained components" t)
+                 (repeat symbol))
+  :group 'niwa)
+
 (defun niwa-system-context-components (&optional session)
   "Return automatic context components for SESSION, defaulting to this session."
-  (if (and (setq session (or session niwa--session))
-           (niwa-session-note-conversation session))
-      niwa-system-note-context-components
-    niwa-system-retained-components))
+  (let ((selected (if (listp niwa-context-components)
+                      niwa-context-components
+                    niwa-system-retained-components)))
+    (if (and (setq session (or session niwa--session))
+             (niwa-session-note-conversation session))
+        (cl-remove-if-not
+         (lambda (name) (memq name niwa-system-note-context-components))
+         selected)
+      selected)))
 
 (niwa-define-prompt-component resources
   :producer #'niwa-system--resource-roster)
@@ -821,6 +836,18 @@ Journal, active-goal and goal-policy belong to other conversation context.")
 (niwa-define-prompt-profile buddy-guide
   :workspace-aware t
   :components '(buddy-guide-role memory-policy workspace-config memory environment))
+
+;; Opt-in lean presets (`niwa-lean', `niwa-bash'): a short role after Pi or
+;; Freehand; workspace-config and environment arrive as observations.
+(niwa-define-prompt-profile lean
+  :workspace-aware t
+  :components '((lean-role :file "prompts/system/lean.md")
+                workspace-config environment))
+
+(niwa-define-prompt-profile bash
+  :workspace-aware t
+  :components '((bash-role :file "prompts/system/bash.md")
+                workspace-config environment))
 
 
 ;;
