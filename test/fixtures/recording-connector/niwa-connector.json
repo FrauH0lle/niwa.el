@@ -1,0 +1,8 @@
+{
+  "name": "recording",
+  "version": "1",
+  "protocol": 1,
+  "command": ["python3", "main.py"],
+  "settings": "settings.json",
+  "provides": ["inbox", "outbox"]
+}

@@ -195,7 +195,7 @@
                   "niwa-session-publication" (session))
 (declare-function niwa-session-publication-submit
                   "niwa-session-publication"
-                  (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded))
+                  (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded eligible))
 (autoload 'niwa-session-publication-async-eligible-p "niwa-session-publication")
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
 (autoload 'niwa-session-publication-busy-p "niwa-session-publication")

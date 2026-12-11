@@ -245,8 +245,9 @@ Prompt / presets / agents
   niwa-workspace-inbox.el   connection event receipts, thread routes and addressed intake
   niwa-workspace-outbox.el  exact reply drafts, review/approval, owner notices, delivery checks and send reconciliation
   niwa-workspace-writer.el  the claim that lets exactly one live Emacs write the Outbox
-  niwa-recording-adapter.el local receipt and delivery recording without a service
-  niwa-github-adapter.el    one pinned GitHub issue: comment intake, exact reply post, one-off PR merge notice
+  niwa-connector.el         external connector packages, process lifecycle and Inbox/Outbox bridge
+  niwa-connector.el         connector packages, JSON Lines transport and Inbox/Outbox bridge
+  niwa-connector-settings.el  connection JSON, acceptance and Emacs settings form
   niwa-launch-policy.el    owner launch menu and strict preset/model resolution for delegated tasks
   niwa-workspace-schedule.el workspace schedules: locked claims, fresh sessions and bound mailbox wakes
   niwa-workspace-schedule-runs.el   run outcomes, failure notices and standing-job pause/resume

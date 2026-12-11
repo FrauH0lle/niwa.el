@@ -9,7 +9,8 @@
 ;;; Code:
 
 (require 'niwa-workspace-inbox)
-(require 'niwa-recording-adapter)
+(require 'niwa-connector)
+(require 'niwa-coordination)
 (require 'niwa-session-artifacts)
 (require 'niwa-claude-code-context)
 (require 'niwa-agent-control)
@@ -44,20 +45,15 @@
 
 (niwa-deftest niwa-workspace-inbox-submit/dispatches-via-real-launch-primitive ()
   (niwa-inbox-test--with-workspace
-    (let (acked)
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-01" :thread-id "th-01" :facts (:author "alice" :body "Fix this"))
-       (lambda (ok) (setq acked ok)))
-      (niwa-inbox-test--await-receipt workspace connection "ev-01" 'committed)
-      (should (eq t acked))
-      (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-01"))
-             (task-id (plist-get receipt :recipient-id)))
-        (should task-id)
-        ;; The task is a real, independently resumable root -- the same
-        ;; primitive Delegate uses, not a bespoke buffer.
-        (should (eq :live (car (niwa-workspace-inbox-session-status workspace task-id))))
-        (should (equal task-id (niwa-workspace-inbox-route workspace connection "th-01")))))))
+    (niwa-recording-test--offer
+     (niwa-recording-test--start workspace connection)
+     '(:event-id "ev-01" :thread-id "th-01" :facts (:author "alice" :body "Fix this")))
+    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-01"))
+           (task-id (plist-get receipt :recipient-id)))
+      (should (eq 'committed (plist-get receipt :status)))
+      (should task-id)
+      (should (eq :live (car (niwa-workspace-inbox-session-status workspace task-id))))
+      (should (equal task-id (niwa-workspace-inbox-route workspace connection "th-01"))))))
 
 (niwa-deftest niwa-workspace-inbox-submit/same-truncated-event-id-across-connections-stays-independent
   (:doc "Two different connections admitting event ids that share the same
@@ -71,24 +67,16 @@ random component, never by event-id alone.")
     (let ((other-connection "other-connection"))
       (niwa-workspace-inbox-write-settings
        workspace other-connection
-       (niwa-recording-adapter-settings
+       (niwa-recording-test--settings
         other-connection 'allow
         (list (list :name "alice-rule" :when '(:author "alice") :reply_permission 'inherit))))
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-same-prefix-a" :thread-id "th-collide-a" :facts (:author "alice"))
-       #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-same-prefix-a" 'committed)
-      (niwa-workspace-inbox-submit
-       workspace other-connection
-       '(:event-id "ev-same-prefix-b" :thread-id "th-collide-b" :facts (:author "alice"))
-       #'ignore)
-      (niwa-inbox-test--await-receipt workspace other-connection "ev-same-prefix-b" 'committed)
-      ;; Both receipts commit synchronously, so `niwa-inbox-test--await-receipt'
-      ;; never actually pumps the event queue; explicitly pump here, still
-      ;; inside this test's own active transport stub, so neither task's
-      ;; offered turn is left dangling to run (unstubbed) during a later test.
-      (dotimes (_ 10) (accept-process-output nil 0.02))
+      (niwa-recording-test--offer
+       (niwa-recording-test--start workspace connection)
+       '(:event-id "ev-same-prefix-a" :thread-id "th-collide-a" :facts (:author "alice")))
+      (niwa-recording-test--offer
+       (niwa-recording-test--start workspace other-connection)
+       '(:event-id "ev-same-prefix-b" :thread-id "th-collide-b" :facts (:author "alice")))
+      (niwa-test--await 5 "Both independent turns must run in this fixture" (= 2 (length payloads)))
       (let ((task-a (niwa-workspace-inbox-route workspace connection "th-collide-a"))
             (task-b (niwa-workspace-inbox-route workspace other-connection "th-collide-b")))
         (should task-a)
@@ -116,19 +104,13 @@ random component, never by event-id alone.")
 
 (niwa-deftest niwa-workspace-inbox-submit/deduplicates-same-event-id ()
   (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-dup" :thread-id "th-dup" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-dup" 'committed)
-    (let ((before (length (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
-          (acked nil))
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-dup" :thread-id "th-dup" :facts (:author "alice"))
-       (lambda (ok) (setq acked ok)))
-      (should (eq t acked))
-      (should (= before (length (plist-get (niwa-workspace-inbox--read workspace) :receipts)))))))
+    (let ((instance (niwa-recording-test--start workspace connection))
+          (event '(:event-id "ev-dup" :thread-id "th-dup" :facts (:author "alice"))))
+      (niwa-recording-test--offer instance event)
+      (let ((before (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
+        (niwa-recording-test--offer instance event)
+        (should (equal '("ev-dup" "ev-dup") (niwa-recording-test--received instance)))
+        (should (= (length before) (length (plist-get (niwa-workspace-inbox--read workspace) :receipts))))))))
 
 ;;; Source-close rule: unconditional precedence, no turn/launch
 
@@ -401,7 +383,7 @@ start-rule matching, same as any other never-bound thread.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "alice-rule" :when '(:author "alice") :reply_permission 'inherit)
             (list :name "bob-rule" :when '(:author "bob") :reply_permission 'inherit))))
@@ -696,7 +678,7 @@ ceiling as though the thread had never carried a rule at all.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'draft-only
       (list (list :name "r" :when nil :reply_permission 'allow))))
     (niwa-workspace-inbox--bind workspace connection "th-ceiling" "sess-x" "r")
@@ -707,7 +689,7 @@ ceiling as though the thread had never carried a rule at all.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'inherit))))
     (niwa-workspace-inbox--bind workspace connection "th-inherit" "sess-x" "r")
@@ -722,19 +704,19 @@ connection ceiling.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'inherit))))
     (niwa-workspace-inbox--bind workspace connection "th-del" "sess-x" "r")
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'allow nil))
+     workspace connection (niwa-recording-test--settings connection 'allow nil))
     (should (eq 'draft-only (niwa-workspace-inbox-effective-permission
                             workspace connection "th-del")))))
 
 (niwa-deftest niwa-workspace-inbox-effective-permission/direct-bind-without-rule-uses-ceiling ()
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'allow nil))
+     workspace connection (niwa-recording-test--settings connection 'allow nil))
     (niwa-workspace-inbox--bind workspace connection "th-direct" "sess-x")
     (should (eq 'allow (niwa-workspace-inbox-effective-permission
                         workspace connection "th-direct")))))
@@ -742,14 +724,14 @@ connection ceiling.")
 (niwa-deftest niwa-workspace-inbox-effective-permission/never-bound-thread-uses-ceiling ()
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'draft-only nil))
+     workspace connection (niwa-recording-test--settings connection 'draft-only nil))
     (should (eq 'draft-only (niwa-workspace-inbox-effective-permission
                             workspace connection "th-never-bound")))))
 
 (niwa-deftest niwa-workspace-inbox-effective-permission/unreadable-settings-store-denies ()
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'allow nil))
+     workspace connection (niwa-recording-test--settings connection 'allow nil))
     (niwa-workspace-inbox--bind workspace connection "th-corrupt" "sess-x")
     (should (eq 'allow (niwa-workspace-inbox-effective-permission
                         workspace connection "th-corrupt")))
@@ -762,7 +744,7 @@ connection ceiling.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'inherit))))
     (niwa-workspace-inbox--bind workspace connection "th-route-corrupt" "sess-x" "r")
@@ -823,8 +805,9 @@ connection ceiling.")
                  (lambda (_category text &rest _)
                    (when (string-search "ev-uncertain" text) (push text warnings)))))
         (dotimes (_ 2)
-          (should-not (niwa-recording-adapter-received
-                       (niwa-recording-connection-start workspace connection)))))
+          (let ((instance (niwa-recording-test--start workspace connection)))
+            (niwa-recording-test--stop instance)
+            (should-not (niwa-recording-test--received instance)))))
       (should (= (length warnings) 1))
       (should (string-search "unknown" (car warnings)))
       (should (equal receipt (niwa-workspace-inbox-find-receipt workspace connection
@@ -971,10 +954,15 @@ connection ceiling.")
       (should-not (niwa-agent-control-wake-pending-p session)))))
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/revalidates-queued-follow-up (:quiet t)
-  (dolist (change '(rebind rule-removed duplicate-rule follow-up-rule legacy unreadable outbox-only))
+  (dolist (change '(rebind rule-removed duplicate-rule follow-up-rule notice-only source-changed
+                           legacy unreadable outbox-only))
     (ert-info ((format "Admission change: %s" change))
       (niwa-inbox-test--with-workspace
         (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+          (when (eq change 'source-changed)
+            (niwa-workspace-inbox-commit-settings
+             workspace connection (plist-put (niwa-workspace-inbox-connection-settings workspace connection)
+                                             :source '("recording" ("repo" . "original")))))
           (niwa-workspace-inbox-submit
            workspace connection '(:event-id "start" :thread-id "thread" :facts (:author "alice")) #'ignore)
           (niwa-inbox-test--await-receipt workspace connection "start" 'committed)
@@ -1002,6 +990,8 @@ connection ceiling.")
                  (push '(:name "alice-rule" :when (:author "bob"))
                        (plist-get (plist-get current :inbox) :start_rules)))
                 ('follow-up-rule (setf (plist-get (plist-get current :inbox) :follow_up_when) '(:author "alice")))
+                ('notice-only (setf (plist-get (plist-get current :inbox) :notify_owner_when) '(:author "bob")))
+                ('source-changed (setf (plist-get current :source) '("recording" ("repo" . "other"))))
                 ('legacy (niwa-workspace-inbox--write-receipt workspace (plist-put receipt :admission nil)))
                 ('outbox-only (setf (plist-get (plist-get current :outbox) :reply_permission) 'draft-only)))
               (niwa-workspace-inbox-write-settings workspace connection current)
@@ -1171,19 +1161,45 @@ occupied; this asserts the durable `:wake' mark survives regardless.")
     (niwa-inbox-test--await-receipt workspace connection "ev-mid" 'committed)
     (should (niwa-workspace-inbox-route workspace connection "th-mid"))))
 
+(niwa-deftest niwa-workspace-inbox-replay/resumes-intended-task-after-launch-before-binding ()
+  (niwa-inbox-test--with-workspace
+    (let ((event '(:event-id "crash" :thread-id "thread" :facts (:author "alice")))
+          (launch (symbol-function 'niwa-coordination-launch-task))
+          reserved ack)
+      (cl-letf (((symbol-function 'niwa-coordination-launch-task)
+                 (lambda (&rest args)
+                   (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection "crash")))
+                     (should (eq 'admitting (plist-get receipt :status)))
+                     (setq reserved (plist-get receipt :recipient-id))
+                     (should (equal reserved (nth 3 args))))
+                   (apply launch args)))
+                ((symbol-function 'niwa-workspace-inbox--bind)
+                 (lambda (&rest _) (error "Interrupted after saving the root"))))
+        (should-error (niwa-workspace-inbox-submit workspace connection event
+                                                   (lambda (ok) (setq ack ok)))))
+      (should reserved)
+      (should-not ack)
+      (should (equal (list reserved) (plist-get (niwa-coordination--read workspace) :tasks)))
+      (should-not (niwa-workspace-inbox-route workspace connection "thread"))
+      (niwa-workspace-inbox-replay workspace)
+      (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (setq ack ok)))
+      (niwa-test--await 5 "Retried launch did not settle" ack)
+      (should (equal reserved (niwa-workspace-inbox-route workspace connection "thread")))
+      (should (equal (list reserved) (plist-get (niwa-coordination--read workspace) :tasks))))))
+
 ;;; Settings widening waits for owner acceptance
 
 (niwa-deftest niwa-workspace-inbox-write-settings/widening-waits-for-acceptance (:quiet t)
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'draft-only))
+     workspace connection (niwa-recording-test--settings connection 'draft-only))
     (should (eq 'draft-only
                (plist-get (plist-get (niwa-workspace-inbox-connection-settings
                                       workspace connection)
                                      :outbox)
                           :reply_permission)))
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'allow))
+     workspace connection (niwa-recording-test--settings connection 'allow))
     ;; Still draft-only: the widening is pending, not applied.
     (should (eq 'draft-only
                (plist-get (plist-get (niwa-workspace-inbox-connection-settings
@@ -1207,7 +1223,7 @@ assumption, so this also covers a rule kept at the same name throughout.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'draft-only))))
     (niwa-workspace-inbox--bind workspace connection "th-rulewiden" "sess-x" "r")
@@ -1215,7 +1231,7 @@ assumption, so this also covers a rule kept at the same name throughout.")
                             workspace connection "th-rulewiden")))
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'allow))))
     ;; Still draft-only: the connection ceiling never changed, but the
@@ -1236,7 +1252,7 @@ would make that unusable.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "new-rule" :when nil :reply_permission 'allow))))
     (should-not (niwa-workspace-inbox-pending-settings workspace connection))
@@ -1251,13 +1267,13 @@ gated; it must apply at once, with nothing left pending.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'allow))))
     (niwa-workspace-inbox--bind workspace connection "th-narrow" "sess-x" "r")
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "r" :when nil :reply_permission 'draft-only))))
     (should-not (niwa-workspace-inbox-pending-settings workspace connection))
@@ -1386,7 +1402,7 @@ with no OWNER-OVERRIDES argument must still reuse it.")
            (defaults-1 (list :outbox (list :reply_permission 'allow)
                              :inbox (list :start_rules (list rule-allow)))))
       (niwa-workspace-inbox-write-settings
-       workspace connection (niwa-recording-adapter-settings connection 'draft-only))
+       workspace connection (niwa-recording-test--settings connection 'draft-only))
       (niwa-workspace-inbox-refresh-settings workspace connection defaults-1 overrides)
       (should (niwa-workspace-inbox-pending-settings workspace connection))
       (niwa-workspace-inbox-accept-pending-settings workspace connection)
@@ -1409,7 +1425,7 @@ with no OWNER-OVERRIDES argument must still reuse it.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
      workspace connection
-     (niwa-recording-adapter-settings
+     (niwa-recording-test--settings
       connection 'allow
       (list (list :name "bug" :when '(:kind "bug") :reply_permission 'inherit)
             (list :name "other" :when nil :reply_permission 'draft-only))))
@@ -1422,7 +1438,7 @@ with no OWNER-OVERRIDES argument must still reuse it.")
 receipt or touches routing: only the connection's own settings are read.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-write-settings
-     workspace connection (niwa-recording-adapter-settings connection 'allow nil))
+     workspace connection (niwa-recording-test--settings connection 'allow nil))
     (niwa-workspace-inbox-sample-match workspace connection '(:author "alice"))
     (should-not (plist-get (niwa-workspace-inbox--read workspace) :receipts))
     (should-not (plist-get (niwa-workspace-inbox--read workspace) :routing))))
@@ -1690,17 +1706,21 @@ before it offers the wake.")
     (let* ((session (niwa-inbox-test--lose-wake workspace connection "ev-post-ack"))
            (order nil))
       (niwa-inbox-test--undispatch workspace session connection "ev-post-ack")
-      (cl-letf* ((receive (symbol-function 'niwa-recording-adapter-acknowledge))
+      (cl-letf* ((receive (symbol-function 'niwa-connector--ack))
                  (offer (symbol-function 'niwa-workspace-inbox--reoffer))
-                 ((symbol-function 'niwa-recording-adapter-acknowledge)
-                  (lambda (adapter event-id)
+                 ;; The real handshake pumps timers; hold consumption, not the mark.
+                 ((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore)
+                 ((symbol-function 'niwa-connector--ack)
+                  (lambda (instance process event-id)
                     (push (list 'ack event-id) order)
-                    (funcall receive adapter event-id)))
+                    (funcall receive instance process event-id)))
                  ((symbol-function 'niwa-workspace-inbox--reoffer)
                   (lambda (&rest args)
                     (push (list 'wake (nth 2 args)) order)
                     (apply offer args))))
-        (niwa-recording-connection-start workspace connection))
+        (let ((instance (niwa-recording-test--start workspace connection)))
+          (niwa-test--await 5 "Connector did not receive the replayed acknowledgement"
+            (equal '("ev-post-ack") (niwa-recording-test--received instance)))))
       (should (equal '((ack "ev-post-ack") (wake "ev-post-ack")) (reverse order)))
       (should (niwa-agent-control-wake-pending-p session)))))
 
@@ -1713,8 +1733,8 @@ before it offers the wake.")
       (cl-letf* ((resolve (symbol-function 'niwa-workspace-inbox--resolve-session))
                  ((symbol-function 'niwa-workspace-inbox--resolve-session)
                   (lambda (ws id) (push id resolved) (funcall resolve ws id))))
-        (should-not (niwa-recording-adapter-received
-                     (niwa-recording-connection-start workspace connection))))
+        (should-not (niwa-recording-test--received
+                     (niwa-recording-test--start workspace connection))))
       (should-not resolved))))
 
 (niwa-deftest niwa-workspace-inbox-startup/retires-attempted-unread-but-skips-consumed-mail
@@ -1750,10 +1770,11 @@ before it offers the wake.")
       (cl-letf* ((resolve (symbol-function 'niwa-workspace-inbox--resolve-session))
                  ((symbol-function 'niwa-workspace-inbox--resolve-session)
                   (lambda (ws id) (push id resumed) (funcall resolve ws id))))
-        (setq adapter (niwa-recording-connection-start workspace connection)))
+        (setq adapter (niwa-recording-test--start workspace connection)))
       (should (equal (list attempted-id) resumed))
       (should-not (niwa-session-control-transfer-root-buffer-for-id consumed-id))
-      (should (equal '("ev-dispatched") (niwa-recording-adapter-received adapter)))
+      (niwa-test--await 5 "The restarted connector never received the durable ack"
+        (equal '("ev-dispatched") (niwa-recording-test--received adapter)))
       (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-dispatched")
                          :interrupted))
       (should-not (niwa-agent-control-wake-pending-p

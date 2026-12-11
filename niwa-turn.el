@@ -187,7 +187,7 @@
 (autoload 'niwa-session-publication-submit "niwa-session-publication")
 (declare-function niwa-session-publication-submit
                   "niwa-session-publication"
-                  (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded))
+                  (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded eligible))
 (autoload 'niwa-session-artifacts-assert-mutation-authority
   "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
@@ -1321,6 +1321,9 @@ touch.  The buffer remains busy until this deferred chain finishes."
            (setf (niwa-session-agent-root-activity niwa--session)
                  'idle)))))))
 
+(declare-function niwa-workspace-router-complete-turn "niwa-workspace-router" (fsm))
+(autoload 'niwa-workspace-router-complete-turn "niwa-workspace-router")
+
 (defun niwa--complete-turn (fsm)
   "Run the canonical successful top-level turn transaction for FSM.
 
@@ -1354,6 +1357,9 @@ inverting them drops the turn's file-history checkpoints."
            #'niwa-compact-estimation-record-token-baseline
            #'niwa--turn-save
            #'niwa--turn-checkpoint
+           (lambda (machine)
+             (when (plist-get (niwa-engine-info machine) :niwa-router-mail)
+               (niwa-workspace-router-complete-turn machine)))
            (lambda (machine)
              (niwa--run-turn-terminal-hook machine 'Stop 'completed))
            #'niwa--turn-end-request

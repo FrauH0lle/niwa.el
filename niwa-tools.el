@@ -125,6 +125,7 @@
   (niwa-tool-editing--register)
   (niwa-tool-introspect--register)
   (niwa-tool-usage--register)
+  (niwa-tool-ensure "InboxLookup")
   (niwa-tool-stage-reply--register))
 
 (defun niwa-tools-active-count (&optional buffer)
@@ -786,6 +787,22 @@ their normal user-visible communication blocks."
                       '(EXECUTION MAIL MONITOR MONITOR_TERMINAL REPORT REQUEST RESULT USER WAKE_UP))
             (niwa-agent-control-message-receipt message))))
 
+(declare-function niwa-workspace-router-capture "niwa-workspace-router" (fsm messages))
+(autoload 'niwa-workspace-router-capture "niwa-workspace-router")
+
+(defun niwa-tools--router-mail-p (message)
+  "Return non-nil if MESSAGE is owned by the Inbox Router."
+  (plist-get (plist-get message :meta) :router))
+
+(defun niwa-tools-acknowledge-turn-mail (context fsm messages)
+  "Acknowledge MESSAGES delivered to CONTEXT by FSM.
+Router mail stays unread until its decision is durable."
+  (if (and (niwa-session-p context) (cl-some #'niwa-tools--router-mail-p messages))
+      (progn
+        (niwa-workspace-router-capture fsm messages)
+        (niwa-agent-control-acknowledge-mail context (cl-remove-if #'niwa-tools--router-mail-p messages)))
+    (niwa-agent-control-acknowledge-mail context messages)))
+
 (defvar niwa-tools-mailbox-claim-function nil
   "Function to durably gate a mailbox message's first dispatch, or nil.
 Called by `niwa-tools--mailbox-new-messages' as (FUNCTION CONTEXT MESSAGE)
@@ -814,13 +831,22 @@ With UNCLAIMED, skip the claim function; the caller claims what it emits with
   (let ((messages (niwa-agent-control-context-mailbox context)))
     (if (not (and messages (buffer-live-p buffer)))
         messages
-      (let ((delivered (make-hash-table :test #'equal)) repeated fresh)
+      (let* ((delivered (make-hash-table :test #'equal))
+             (owner (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer)))
+             (router-mail (and owner (plist-get (niwa-engine-info owner) :niwa-router-mail)))
+             repeated fresh)
         (with-current-buffer buffer
           (dolist (span (niwa-transcript-audit-buffer-spans 'mailbox-receipt))
             (when-let* ((id (plist-get (plist-get span :record) :id)))
               (puthash id t delivered))))
         (dolist (message messages)
           (cond
+           ((niwa-tools--router-mail-p message)
+            ;; Transcript delivery is not a decision, and a failed turn can
+            ;; leave a delivery span behind. Only skip it within its own turn.
+            (unless (or (member (plist-get message :id) router-mail)
+                        (and (not unclaimed) (niwa-tools--mailbox-claim context message)))
+              (push message fresh)))
            ((gethash (plist-get message :id) delivered) (push message repeated))
            ;; A buffer's own rendered receipt span is the only "already
            ;; delivered" evidence this function otherwise has, and it is not
@@ -1085,7 +1111,7 @@ model-visible communication in conversation history."
           (plist-get info :backend) data
           (list :role "user" :content block))))
       (when (and messages data)
-        (niwa-agent-control-acknowledge-mail ctx messages)))))
+        (niwa-tools-acknowledge-turn-mail ctx fsm messages)))))
 
 (defun niwa-tools-agent-roster (owner &optional full-p)
   "Return OWNER's new direct children as reminder body and deferred commit.

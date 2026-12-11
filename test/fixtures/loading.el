@@ -19,7 +19,7 @@
     niwa-collaboration-artifact niwa-collaboration-editing
     niwa-collaboration-transport niwa-claude-code niwa-acp acp
     niwa-mcp niwa-claude-code-usage
-    niwa-workspace-inbox niwa-workspace-outbox niwa-recording-adapter))
+    niwa-workspace-inbox niwa-workspace-outbox niwa-connector))
 
 (defconst niwa-test-loading--answer "cold stub answer")
 
@@ -316,7 +316,7 @@ temporary one."
              (niwa-test-loading--send "first cold message")
              ;; Memory writes load the patch implementation on demand.
              (should-not (featurep 'niwa-tool-patch))
-             (dolist (feature '(niwa-workspace-inbox niwa-workspace-outbox niwa-recording-adapter))
+             (dolist (feature '(niwa-workspace-inbox niwa-workspace-outbox niwa-connector))
                (should-not (featurep feature)))
              (with-current-buffer (niwa-test-loading--session)
                (call-interactively #'niwa-save-session)))

@@ -380,7 +380,7 @@ session."
                     (kill-buffer-query-functions nil))
                 (ignore-errors (kill-buffer buffer))))))))))
 
-(defun niwa--chat-buffer (session-name &optional create workspace working-directory draft note-conversation)
+(defun niwa--chat-buffer (session-name &optional create workspace working-directory draft note-conversation session-id)
   "Get or create the niwa chat buffer SESSION-NAME for WORKSPACE.
 
 This buffer is where LLM interactions occur.  If CREATE is non-nil,
@@ -391,7 +391,8 @@ workspace.
 WORKING-DIRECTORY is used only when creating a fresh session.  If an
 existing live session with SESSION-NAME has a different working
 directory, signal `user-error' instead of silently switching context.
-DRAFT and NOTE-CONVERSATION bind a new session to its private draft."
+DRAFT and NOTE-CONVERSATION bind a new session to its private draft.
+SESSION-ID can supply an identity already reserved by the caller."
   (let* ((workspace (or workspace (niwa-workspace)))
          (matches (and session-name
                        (cl-remove-if-not
@@ -413,10 +414,13 @@ DRAFT and NOTE-CONVERSATION bind a new session to its private draft."
         (unwind-protect
             (progn
               (niwa--chat-buffer-setup
-               buf workspace session-name working-directory draft note-conversation)
+               buf workspace session-name working-directory draft note-conversation session-id)
               (setq setup-complete-p t))
           (unless setup-complete-p
             (niwa-chat-discard-buffers buf)))))
+    (when (and buf session-id (not created-p)
+               (not (equal session-id (niwa-session-session-id (buffer-local-value 'niwa--session buf)))))
+      (user-error "Session %s already has a different identity" session-name))
     (when (and buf working-directory (not created-p))
       (with-current-buffer buf
         (when (and (bound-and-true-p niwa--session)
@@ -695,9 +699,10 @@ M-x niwa-retry-plan-implementation resumes it")))
     (unless inspection-p
       (niwa--run-session-start-hooks source))))
 
-(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory draft note-conversation)
+(defun niwa--chat-buffer-setup (buf workspace session-name &optional working-directory draft note-conversation session-id)
   "Set up BUF in WORKSPACE with SESSION-NAME and WORKING-DIRECTORY.
-DRAFT and NOTE-CONVERSATION specify a private Note session."
+DRAFT and NOTE-CONVERSATION specify a private Note session.
+Use the reserved SESSION-ID if supplied."
   (require 'niwa-session-persistence)
   (with-current-buffer buf
     ;; The data buffer is locked to `org-mode' so the persistence layer
@@ -707,8 +712,8 @@ DRAFT and NOTE-CONVERSATION specify a private Note session."
     (setq-local niwa--session
                 (niwa-session-create
                  session-name workspace working-directory
-                 (niwa-session-persistence-allocate-session-id
-                  (niwa-session-artifacts-sessions-dir workspace))
+                 (or session-id (niwa-session-persistence-allocate-session-id
+                                 (niwa-session-artifacts-sessions-dir workspace)))
                  draft note-conversation))
     (rename-buffer (niwa-session-buffer-name
                     (niwa-session-name niwa--session) workspace) t)

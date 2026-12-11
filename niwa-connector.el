@@ -1,0 +1,564 @@
+;;; niwa-connector.el --- External workspace connectors -*- lexical-binding: t -*-
+
+;;; Commentary:
+
+;; Connector packages are separate from harness plugins.  Only starting a
+;; connection starts its command.  This bridge carries evidence, never authority.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'json)
+(require 'subr-x)
+(require 'niwa-workspace-outbox)
+
+(cl-defstruct niwa-connector-package
+  "Validated connector package manifest."
+  name version root command settings provides)
+
+(cl-defstruct niwa-connector--instance
+  "Running or restarting connector for one workspace connection."
+  workspace connection package values state-dir log process timer failures
+  configuration phase pending probe stopped)
+
+(defvar niwa-connector--instances (make-hash-table :test #'equal)
+  "Connector instances keyed by workspace root and connection name.")
+
+(defun niwa-connector--name-p (value)
+  "Return non-nil if VALUE can name a single connector path component."
+  (and (stringp value) (string-match-p "\\`[[:alnum:]][[:alnum:]_.-]*\\'" value)))
+
+(defun niwa-connector--text-p (value)
+  "Return non-nil for a nonempty string VALUE."
+  (and (stringp value) (not (string-empty-p value))))
+
+(defun niwa-connector--directory ()
+  "Return the managed connector package directory."
+  (file-name-concat niwa-user-dir "connectors"))
+
+(defun niwa-connector-read-package (root)
+  "Read and validate the connector manifest at ROOT, without executing it."
+  (let* ((root (file-name-as-directory (expand-file-name root)))
+         (manifest (with-temp-buffer
+                     (insert-file-contents (file-name-concat root "niwa-connector.json"))
+                     (json-parse-buffer :array-type 'list)))
+         (name (gethash "name" manifest)) (version (gethash "version" manifest))
+         (command (gethash "command" manifest)) (provides (gethash "provides" manifest))
+         (settings (gethash "settings" manifest)))
+    (unless (and (eql (gethash "protocol" manifest) 1)
+                 (niwa-connector--name-p name) (niwa-connector--text-p version)
+                 (consp command) (niwa-connector--text-p (car command))
+                 (cl-every #'stringp command)
+                 (consp provides) (cl-every (lambda (p) (member p '("inbox" "outbox"))) provides)
+                 (niwa-connector--text-p settings) (not (file-name-absolute-p settings)))
+      (error "Invalid connector manifest in %s" root))
+    (setq settings (file-truename (expand-file-name settings root)))
+    ;; Containment depends on resolved names, not racing directory timestamps.
+    (unless (and (string-prefix-p (file-name-as-directory (file-truename root)) settings)
+                 (file-regular-p settings)
+                 (file-readable-p settings))
+      (error "Settings description must be a readable file inside %s" root))
+    (make-niwa-connector-package :name name :version version :root root
+                                 :command command :settings settings :provides provides)))
+
+(defun niwa-connector--installed-root (name)
+  "Return the managed path for connector NAME."
+  (unless (niwa-connector--name-p name) (user-error "Invalid connector name"))
+  (file-name-concat (niwa-connector--directory) name))
+
+(defun niwa-connector--package-names ()
+  "List the names of installed connector directories."
+  (when (file-directory-p (niwa-connector--directory))
+    (cl-loop for name in (directory-files (niwa-connector--directory) nil "\\`[^.]")
+             for root = (file-name-concat (niwa-connector--directory) name)
+             when (and (niwa-connector--name-p name) (not (file-symlink-p root))
+                       (file-regular-p (file-name-concat root "niwa-connector.json")))
+             collect name)))
+
+(defun niwa-connector--git (directory &rest args)
+  "Run Git with ARGS in DIRECTORY and return its output on success."
+  (let ((default-directory directory))
+    (with-temp-buffer
+      (unless (eq 0 (apply #'process-file "git" nil (list (current-buffer) t) nil args))
+        (error "Git %s failed; check the connector source" (car args)))
+      (string-trim (buffer-string)))))
+
+(defun niwa-connector--publish (source &optional replace)
+  "Stage and publish a package from SOURCE, optionally replacing REPLACE by name."
+  (when (file-remote-p source) (user-error "Connector source paths must be local"))
+  (let ((base (niwa-connector--directory))
+        (local (file-directory-p source)))
+    (unless (or local (string-match-p "\\`\\(?:https://[^/@]+\\|ssh://[^/]+\\)/.+\\'" source))
+      (user-error "Use a local connector directory or an HTTPS/SSH Git URL"))
+    (when local
+      (setq source (file-truename source))
+      (niwa-connector-read-package source)
+      (when (file-in-directory-p base source)
+        (user-error "The connector source contains the install directory")))
+    (make-directory base t)
+    (let* ((stage (make-temp-file (file-name-concat base ".stage-") t))
+           (package-root (file-name-concat stage "package"))
+           (metadata (file-name-concat package-root ".niwa-source"))
+           (previous (file-name-concat stage "previous")))
+      (unwind-protect
+          (progn
+            (if local (copy-directory source package-root)
+              (niwa-connector--git stage "clone" "--depth" "1" "--" source package-root))
+            (let* ((package (niwa-connector-read-package package-root))
+                   (name (niwa-connector-package-name package))
+                   (dest (niwa-connector--installed-root name))
+                   (revision (unless local (niwa-connector--git package-root "rev-parse" "HEAD"))))
+              (when (or (file-exists-p metadata) (file-symlink-p metadata))
+                (error "Connector package includes the reserved .niwa-source file"))
+              (write-region source nil metadata nil 'silent)
+              (if replace
+                  (progn
+                    (unless (equal replace name) (error "Connector update changed its name"))
+                    (rename-file dest previous)
+                    (unwind-protect (rename-file package-root dest)
+                      (unless (file-exists-p dest) (rename-file previous dest)))
+                    (delete-directory previous t))
+                (rename-file package-root dest))
+              (niwa-diagnostic-message 'global "Installed connector %s %s (%s)" name
+                                       (niwa-connector-package-version package)
+                                       (or revision "local snapshot"))
+              name))
+        ;; Keep the last working package if rollback itself failed.
+        (unless (file-exists-p previous) (delete-directory stage t))))))
+
+;;;###autoload
+(defun niwa-connector-install (source)
+  "Install the connector at SOURCE without starting a connection."
+  (interactive "sConnector Git URL or local path: ")
+  (niwa-with-diagnostic-errors 'global (niwa-connector--publish source)))
+
+(defun niwa-connector--read-installed-name (prompt)
+  "Read an installed connector name using PROMPT."
+  (completing-read prompt (niwa-connector--package-names) nil t))
+
+(defun niwa-connector--assert-stopped (name)
+  "Refuse to replace or remove package NAME while it is running."
+  (maphash (lambda (_key instance)
+             (when (equal name (niwa-connector-package-name
+                                (niwa-connector--instance-package instance)))
+               (user-error "Pause connections using %s first" name)))
+           niwa-connector--instances))
+
+;;;###autoload
+(defun niwa-connector-update (name)
+  "Replace installed connector NAME with a validated snapshot of its source."
+  (interactive (list (niwa-connector--read-installed-name "Update connector: ")))
+  (niwa-with-diagnostic-errors 'global
+    (niwa-connector--assert-stopped name)
+    (let ((root (niwa-connector--installed-root name)))
+      (unless (member name (niwa-connector--package-names)) (user-error "Unknown connector"))
+      (niwa-connector--publish
+       (with-temp-buffer
+         (insert-file-contents (file-name-concat root ".niwa-source"))
+         (buffer-string))
+       name))))
+
+;;;###autoload
+(defun niwa-connector-remove (name)
+  "Remove installed connector NAME without deleting workspace data."
+  (interactive (list (niwa-connector--read-installed-name "Remove connector: ")))
+  (niwa-with-diagnostic-errors 'global
+    (niwa-connector--assert-stopped name)
+    (unless (member name (niwa-connector--package-names)) (user-error "Unknown connector"))
+    (let ((references (file-name-concat (niwa-connector--directory) ".connections" name)))
+      (when (and (file-directory-p references) (directory-files references nil "\\`[^.]"))
+        (user-error "Remove the connections using %s first" name)))
+    (when (yes-or-no-p (format "Remove connector %s? " name))
+      (delete-directory (niwa-connector--installed-root name) t))))
+
+;;;###autoload
+(defun niwa-connector-list ()
+  "Return installed connector names, or display them interactively."
+  (interactive)
+  (let ((names (niwa-connector--package-names)))
+    (when (called-interactively-p 'interactive)
+      (niwa-diagnostic-message 'global "%s" (if names (string-join names ", ")
+                                              "No connectors installed")))
+    names))
+
+
+;;; Connection transport
+
+(defconst niwa-connector--max-line (expt 2 20)
+  "Upper bound on a decoded connector message, in characters.")
+
+(defun niwa-connector--key (workspace connection)
+  "Return the instance key for CONNECTION in WORKSPACE."
+  (cons (niwa-workspace-root workspace) connection))
+
+(defun niwa-connector--log (instance format-string &rest args)
+  "Append FORMAT-STRING with ARGS to INSTANCE's stderr log."
+  (when-let* ((buffer (niwa-connector--instance-log instance)) ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (save-excursion
+        (goto-char (point-max))
+        (insert (apply #'format format-string args) "\n")))))
+
+(defun niwa-connector--emit (process message)
+  "Write the JSON object MESSAGE to PROCESS as one line."
+  (let ((line (json-serialize message)))
+    (when (> (length line) niwa-connector--max-line) (error "Connector message is too long"))
+    (process-send-string process (concat line "\n"))))
+
+(defun niwa-connector--facts (object)
+  "Convert a flat facts JSON OBJECT to a rule matcher plist."
+  (unless (hash-table-p object) (error "Expected a connector facts object"))
+  (let (facts)
+    (maphash (lambda (key value)
+               (when (or (stringp value) (numberp value) (memq value '(t nil :false :null)))
+                 (push (intern (concat ":" key)) facts)
+                 (push value facts)))
+             object)
+    (nreverse facts)))
+
+(defun niwa-connector--ack (instance process event-id)
+  "Acknowledge persisted EVENT-ID only on INSTANCE's original PROCESS."
+  (when (and (eq process (niwa-connector--instance-process instance))
+             (process-live-p process))
+    (condition-case nil
+        (niwa-connector--emit process (list :type "ack" :event_id event-id))
+      (error (niwa-connector--log instance "Could not write an event acknowledgement")))))
+
+(defun niwa-connector--event (instance process message)
+  "Submit MESSAGE from INSTANCE to Inbox and ack on PROCESS after persistence."
+  (let ((id (gethash "event_id" message)) (thread (gethash "thread_id" message)))
+    (when (eq thread :null) (setq thread nil))
+    (unless (and (niwa-connector--text-p id) (or (null thread) (niwa-connector--text-p thread)))
+      (error "Invalid connector event or thread ID"))
+    (niwa-workspace-inbox-submit
+     (niwa-connector--instance-workspace instance) (niwa-connector--instance-connection instance)
+     (list :event-id id :thread-id thread :facts (niwa-connector--facts (gethash "facts" message)))
+     (lambda (ok) (when ok (niwa-connector--ack instance process id)))
+     (lambda () (and (eq 'configured (niwa-connector--instance-phase instance))
+                     (eq process (niwa-connector--instance-process instance))
+                     (process-live-p process))))))
+
+(defun niwa-connector--result (instance message)
+  "Settle an outstanding send or status query on INSTANCE from MESSAGE."
+  (let* ((id (gethash "send_id" message))
+         (pending (niwa-connector--instance-pending instance))
+         (request (gethash id pending)))
+    (when request
+      (let* ((send (car request)) (callback (cdr request))
+             (workspace (niwa-connector--instance-workspace instance))
+             (connection (niwa-connector--instance-connection instance))
+             (remote (gethash "remote_id" message)) (url (gethash "url" message))
+             (outcome (pcase (gethash "state" message)
+                        ("sent" (unless (niwa-connector--text-p remote)
+                                  (error "Missing remote ID in accepted send")) 'sent)
+                        ("gone" 'gone) ("not_sent" 'refused) ("unknown" 'unknown)
+                        (_ (error "Unknown connector send outcome"))))
+             (error-text (gethash "error" message))
+             (reason (and (eq 'refused outcome) (stringp error-text)
+                          (truncate-string-to-width
+                           (replace-regexp-in-string "[[:cntrl:]]" " " error-text) 300)))
+             (evidence (list :remote-id remote :url (and (stringp url) url) :reason reason)))
+        (if callback
+            (progn
+              (pcase outcome
+                ('sent (niwa-workspace-outbox-write-ack workspace id (append evidence send)))
+                ('gone (niwa-workspace-outbox-write-gone
+                        workspace connection (plist-get send :thread-id) send)))
+              (funcall callback (pcase outcome ('sent t) ('unknown nil) (_ outcome)) reason))
+          (niwa-workspace-outbox-reconcile-send workspace connection id outcome evidence))
+        (remhash id pending)
+        (when (memq outcome '(unknown refused))
+          (niwa-connector--log instance "Send %s: %s%s" id outcome
+                               (if reason (concat " — " reason) "")))))))
+
+(defun niwa-connector--request (instance process send &optional callback)
+  "Ask INSTANCE on PROCESS for SEND's status, or send it if CALLBACK is given."
+  (let ((id (plist-get send :id)) (pending (niwa-connector--instance-pending instance)))
+    (puthash id (cons send callback) pending)
+    (condition-case err
+        (niwa-connector--emit
+         process (if callback (list :type "send" :send_id id :thread_id (plist-get send :thread-id)
+                                    :text (plist-get send :text) :in_reply_to (plist-get send :event-ref))
+                   (list :type "status" :send_id id)))
+      (error (remhash id pending) (signal (car err) (cdr err))))))
+
+(cl-defmethod niwa-workspace-adapter-available-p ((adapter niwa-connector--instance))
+  "Return non-nil if ADAPTER is configured and can post."
+  (and (eq 'configured (niwa-connector--instance-phase adapter))
+       (process-live-p (niwa-connector--instance-process adapter))
+       (eq t (gethash "can_post" (niwa-connector--instance-configuration adapter)))))
+
+(cl-defmethod niwa-workspace-adapter-send ((adapter niwa-connector--instance) send-record callback)
+  "Send SEND-RECORD through ADAPTER and settle it via CALLBACK."
+  (unless (and (niwa-workspace-adapter-available-p adapter)
+               (equal (niwa-connector--instance-connection adapter) (plist-get send-record :connection)))
+    (signal 'niwa-workspace-outbox-refused '("Connector is not available for this connection")))
+  (niwa-connector--request adapter (niwa-connector--instance-process adapter) send-record callback))
+
+(defun niwa-connector--configure-timeout (instance process &optional retry-in)
+  "Watch PROCESS for configuration of INSTANCE after RETRY-IN seconds."
+  (when-let* ((timer (niwa-connector--instance-timer instance))) (cancel-timer timer))
+  (setf (niwa-connector--instance-timer instance)
+        (run-at-time (+ 30 (if (numberp retry-in) (min 86400 (max 0 retry-in)) 0))
+                     nil (lambda ()
+                           (niwa-connector--log instance "Configuration timed out")
+                           (delete-process process)))))
+
+(defun niwa-connector--configured (instance process message)
+  "Record INSTANCE's configuration MESSAGE and recover via PROCESS if usable."
+  (when-let* ((timer (niwa-connector--instance-timer instance))) (cancel-timer timer))
+  (setf (niwa-connector--instance-timer instance) nil
+        (niwa-connector--instance-configuration instance) message)
+  (cond
+   ((niwa-connector--instance-probe instance)
+    (delete-process process))
+   ((not (eq t (gethash "ok" message)))
+    (niwa-connector--log instance "Configuration failed: %s" (gethash "error" message))
+    (if (eq t (gethash "retryable" message))
+        (niwa-connector--configure-timeout instance process (gethash "retry_in" message))
+      (setf (niwa-connector--instance-phase instance) 'failed)
+      (delete-process process)))
+   (t
+    (setf (niwa-connector--instance-phase instance) 'configured)
+    (process-put process 'niwa-configured-at (float-time))
+    (let* ((workspace (niwa-connector--instance-workspace instance))
+           (connection (niwa-connector--instance-connection instance))
+           (provides (niwa-connector-package-provides (niwa-connector--instance-package instance))))
+      (when (member "outbox" provides)
+        (when (niwa-workspace-adapter-available-p instance)
+          (niwa-workspace-outbox-register-adapter workspace connection instance))
+        (niwa-workspace-outbox-replay workspace instance connection)
+        (dolist (send (niwa-workspace-outbox-sends workspace))
+          (when (and (eq 'unknown (plist-get send :status))
+                     (equal connection (plist-get send :connection)))
+            (niwa-connector--request instance process send))))
+      (when (and (member "inbox" provides) (eq t (gethash "can_read" message)))
+        (niwa-workspace-inbox-replay workspace connection
+                                     (lambda (id) (niwa-connector--ack instance process id))))))))
+
+(defun niwa-connector-configuration-summary (message)
+  "Describe the connector's configured MESSAGE."
+  (if (eq t (gethash "ok" message))
+      (let ((account (gethash "account" message)) (readable (gethash "can_read" message))
+            (reason (gethash "error" message)))
+        (concat (format "%s (read %s, post %s)" (if (stringp account) account "Configured")
+                        (pcase readable ('t "yes") (':null "unknown") (_ "no"))
+                        (if (eq t (gethash "can_post" message)) "yes" "no"))
+                (when (and (eq readable :null) (stringp reason)) (concat ": " reason))))
+    (format "Configuration failed: %s" (or (gethash "error" message) "see connector log"))))
+
+(defun niwa-connector--finish-fetch (process id status &optional body)
+  "Settle PROCESS's fetch ID with STATUS and BODY, or cancel if STATUS is nil."
+  (when-let* ((pending (process-get process 'niwa-fetches))
+              (entry (gethash id pending)))
+    (remhash id pending)
+    (cancel-timer (nth 2 entry))
+    (when status (funcall (nth 1 entry) status body))))
+
+(defun niwa-connector--inbox-reading-p (instance)
+  "Return non-nil if INSTANCE declared and configured Inbox reads."
+  (and (eq 'configured (niwa-connector--instance-phase instance))
+       (member "inbox" (niwa-connector-package-provides (niwa-connector--instance-package instance)))
+       (eq t (gethash "can_read" (niwa-connector--instance-configuration instance)))))
+
+(defun niwa-connector-fetch (workspace connection event-id callback)
+  "Fetch EVENT-ID on WORKSPACE's CONNECTION for CALLBACK.
+Only call with an authorized receipt key.  CALLBACK receives status and body.
+Return a cancellation function."
+  (let* ((instance (gethash (niwa-connector--key workspace connection) niwa-connector--instances))
+         (process (and instance (niwa-connector--instance-process instance)))
+         (configuration (and instance (niwa-connector--instance-configuration instance))))
+    (cond
+     ((not (and process (process-live-p process) (niwa-connector--inbox-reading-p instance)))
+      (funcall callback 'unavailable nil) #'ignore)
+     ((not (eq t (gethash "can_fetch" configuration)))
+      (funcall callback 'unsupported nil) #'ignore)
+     (t
+      (let* ((pending (or (process-get process 'niwa-fetches) (make-hash-table :test #'equal)))
+             (serial (1+ (or (process-get process 'niwa-fetch-serial) 0)))
+             (id (number-to-string serial)))
+        (process-put process 'niwa-fetches pending)
+        (process-put process 'niwa-fetch-serial serial)
+        (puthash id (list event-id callback (run-at-time 15 nil #'niwa-connector--finish-fetch process id 'unavailable))
+                 pending)
+        (condition-case nil
+            (niwa-connector--emit process (list :type "fetch" :request_id id :event_id event-id))
+          (error (niwa-connector--finish-fetch process id 'unavailable)))
+        (lambda () (niwa-connector--finish-fetch process id nil)))))))
+
+(defun niwa-connector--fetch-result (process message)
+  "Accept MESSAGE only for its pending event and request on PROCESS."
+  (when-let* ((id (gethash "request_id" message))
+              (pending (process-get process 'niwa-fetches))
+              (entry (gethash id pending))
+              ((equal (car entry) (gethash "event_id" message))))
+    (let ((body (gethash "body" message)))
+      (if (stringp body)
+          (niwa-connector--finish-fetch process id 'fetched body)
+        (niwa-connector--finish-fetch process id 'unavailable)))))
+
+(defun niwa-connector--dispatch (instance process line)
+  "Dispatch one JSON LINE from INSTANCE's current PROCESS."
+  (let* ((message (json-parse-string line :null-object :null :false-object :false))
+         (phase (niwa-connector--instance-phase instance)))
+    (pcase (gethash "type" message)
+      ("ready"
+       (when (eq phase 'starting)
+         (setf (niwa-connector--instance-phase instance) 'configuring)
+         (niwa-connector--emit
+          process (append (list :type "configure"
+                                :connection (niwa-connector--instance-connection instance)
+                                :values (niwa-connector--instance-values instance)
+                                :state_dir (niwa-connector--instance-state-dir instance))
+                          (when (niwa-connector--instance-probe instance) '(:probe t))))))
+      ("configured"
+       (when (eq phase 'configuring) (niwa-connector--configured instance process message)))
+      ("event"
+       (when (niwa-connector--inbox-reading-p instance)
+         (niwa-connector--event instance process message)))
+      ("send_result" (niwa-connector--result instance message))
+      ("fetch_result" (when (eq phase 'configured) (niwa-connector--fetch-result process message))))))
+
+(defun niwa-connector--filter (instance process chunk)
+  "Buffer and dispatch complete lines from PROCESS's CHUNK for INSTANCE."
+  (when (eq process (niwa-connector--instance-process instance))
+    (process-put process 'niwa-lines (concat (process-get process 'niwa-lines) chunk))
+    ;; Writing a response can re-enter this filter; finish the current frame first.
+    (unless (process-get process 'niwa-dispatching)
+      (process-put process 'niwa-dispatching t)
+      (unwind-protect
+          (let (input end)
+            (while (and (eq process (niwa-connector--instance-process instance))
+                        (setq input (process-get process 'niwa-lines))
+                        (setq end (string-search "\n" input)))
+              (process-put process 'niwa-lines (substring input (1+ end)))
+              (if (> end niwa-connector--max-line)
+                  (delete-process process)
+                (condition-case err (niwa-connector--dispatch instance process (substring input 0 end))
+                  (error (niwa-connector--log instance "Message rejected: %s" (car err))))))
+            (when (> (length (process-get process 'niwa-lines)) niwa-connector--max-line)
+              (delete-process process)))
+        (process-put process 'niwa-dispatching nil)))))
+
+(defun niwa-connector--restart (instance)
+  "Schedule a new INSTANCE process with capped exponential backoff."
+  (let ((failures (niwa-connector--instance-failures instance)))
+    (setf (niwa-connector--instance-phase instance) 'backoff
+          (niwa-connector--instance-failures instance) (min 7 (1+ failures))
+          (niwa-connector--instance-timer instance)
+          (run-at-time (min 60 (expt 2 failures)) nil #'niwa-connector--spawn instance))))
+
+(defun niwa-connector--forget (instance)
+  "Forget stopped INSTANCE without deleting its diagnostic log."
+  (if (niwa-connector--instance-probe instance)
+      (progn
+        (delete-directory (niwa-connector--instance-state-dir instance) t)
+        (niwa-diagnostic-message
+         (niwa-diagnostic-scope (niwa-connector--instance-workspace instance))
+         "%s" (if-let* ((message (niwa-connector--instance-configuration instance)))
+                   (niwa-connector-configuration-summary message)
+                 (format "Configuration failed: see %s" (buffer-name (niwa-connector--instance-log instance))))))
+    (remhash (niwa-connector--key (niwa-connector--instance-workspace instance)
+                                 (niwa-connector--instance-connection instance))
+             niwa-connector--instances))
+  (when-let* ((callback (niwa-connector--instance-stopped instance))) (funcall callback)))
+
+(defun niwa-connector--sentinel (instance process event)
+  "Clean up INSTANCE after PROCESS exits with EVENT."
+  (when (and (eq process (niwa-connector--instance-process instance)) (not (process-live-p process)))
+    (when-let* ((timer (niwa-connector--instance-timer instance))) (cancel-timer timer))
+    (setf (niwa-connector--instance-process instance) nil
+          (niwa-connector--instance-timer instance) nil)
+    (unless (niwa-connector--instance-probe instance)
+      (niwa-workspace-outbox-unregister-adapter (niwa-connector--instance-workspace instance)
+                                               (niwa-connector--instance-connection instance) instance))
+    (maphash (lambda (_id request)
+               (when-let* ((callback (cdr request)))
+                 (condition-case err (funcall callback nil)
+                   (error (niwa-connector--log instance "Could not settle send: %s" (car err))))))
+             (niwa-connector--instance-pending instance))
+    (clrhash (niwa-connector--instance-pending instance))
+    (when-let* ((pending (process-get process 'niwa-fetches)))
+      (maphash (lambda (id _)
+                 (condition-case err (niwa-connector--finish-fetch process id 'unavailable)
+                   (error (niwa-connector--log instance "Could not settle fetch: %s" (car err)))))
+               pending))
+    (niwa-connector--log instance "%s" (string-trim event))
+    (cond
+     ((or (eq 'stopping (niwa-connector--instance-phase instance))
+          (niwa-connector--instance-probe instance)) (niwa-connector--forget instance))
+     ((eq 'failed (niwa-connector--instance-phase instance)))
+     (t (when-let* ((ready-at (process-get process 'niwa-configured-at))
+                    ((> (- (float-time) ready-at) 60)))
+          (setf (niwa-connector--instance-failures instance) 0))
+        (niwa-connector--restart instance)))))
+
+(defun niwa-connector--spawn (instance)
+  "Start INSTANCE's command and require a configuration reply within 30 seconds."
+  (let* ((package (niwa-connector--instance-package instance))
+         (default-directory (niwa-connector-package-root package))
+         (process-environment (cons (concat "NIWA_CONNECTOR_STATE_DIR="
+                                            (niwa-connector--instance-state-dir instance))
+                                    process-environment)))
+    (condition-case err
+        (let ((process (make-process
+                        :name (buffer-name (niwa-connector--instance-log instance))
+                        :command (niwa-connector-package-command package)
+                        :connection-type 'pipe :coding 'utf-8-unix :noquery t
+                        :stderr (niwa-connector--instance-log instance)
+                        :filter (lambda (p chunk) (niwa-connector--filter instance p chunk))
+                        :sentinel (lambda (p event) (niwa-connector--sentinel instance p event)))))
+          (setf (niwa-connector--instance-process instance) process
+                (niwa-connector--instance-phase instance) 'starting)
+          (niwa-connector--configure-timeout instance process))
+      (error
+       (niwa-connector--log instance "Could not start connector: %s" (error-message-string err))
+       (if (niwa-connector--instance-probe instance)
+           (niwa-connector--forget instance)
+         (niwa-connector--restart instance))))))
+
+(defun niwa-connector-start (workspace connection package values &optional probe)
+  "Start PACKAGE for CONNECTION in WORKSPACE with JSON object VALUES.
+Use only accepted provider settings and never credential values.  PROBE
+tests configuration without reading or posting events for the workspace."
+  (unless (and (niwa-connector--name-p connection) (hash-table-p values))
+    (error "Invalid connector name or values"))
+  (let* ((key (niwa-connector--key workspace connection))
+         (state-dir (file-name-concat (niwa-workspace-state-dir workspace)
+                                      "state" "connector-data" connection)))
+    (when (or (file-remote-p state-dir) (file-remote-p (niwa-connector-package-root package)))
+      (user-error "Connectors require a local workspace store and package"))
+    (if probe
+        (setq state-dir (make-temp-file "niwa-connector-probe-" t))
+      (when (gethash key niwa-connector--instances) (user-error "Connection %s already started" connection))
+      (niwa-workspace-writer-require workspace)
+      (make-directory state-dir t))
+    (let ((instance (make-niwa-connector--instance
+                     :workspace workspace :connection connection :package package :values values
+                     :state-dir state-dir :probe probe :failures 0 :pending (make-hash-table :test #'equal)
+                     :log (get-buffer-create (format "*niwa connector%s %s: %s*"
+                                                    (if probe " probe" "") (car key) connection)))))
+      (unless probe (puthash key instance niwa-connector--instances))
+      (niwa-connector--spawn instance)
+      instance)))
+
+(defun niwa-connector-stop (workspace connection &optional stopped)
+  "Stop CONNECTION in WORKSPACE, closing stdin first, then call STOPPED."
+  (if-let* ((instance (gethash (niwa-connector--key workspace connection) niwa-connector--instances)))
+      (progn
+        (when stopped (setf (niwa-connector--instance-stopped instance) stopped))
+        (unless (eq 'stopping (niwa-connector--instance-phase instance))
+          (setf (niwa-connector--instance-phase instance) 'stopping)
+          (when-let* ((timer (niwa-connector--instance-timer instance))) (cancel-timer timer))
+          (niwa-workspace-outbox-unregister-adapter workspace connection instance)
+          (if-let* ((process (niwa-connector--instance-process instance)) ((process-live-p process)))
+              (progn
+                (setf (niwa-connector--instance-timer instance) (run-at-time 2 nil #'delete-process process))
+                (ignore-errors (process-send-eof process)))
+            (setf (niwa-connector--instance-timer instance) nil)
+            (if process (niwa-connector--sentinel instance process "Stopped")
+              (niwa-connector--forget instance)))))
+    (when stopped (funcall stopped))))
+
+(provide 'niwa-connector)
+;;; niwa-connector.el ends here

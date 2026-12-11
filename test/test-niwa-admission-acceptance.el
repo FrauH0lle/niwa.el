@@ -17,6 +17,7 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
 (require 'niwa-hooks)
+(require 'niwa-coordination)
 (require 'niwa-mcp)
 (require 'niwa-pending-inputs)
 (require 'niwa-transcript-audit)
@@ -221,7 +222,7 @@
                                                '(:inbox (:start_rules nil))))
           ('unmatched
            (niwa-workspace-inbox-write-settings
-            workspace connection (niwa-recording-adapter-settings
+            workspace connection (niwa-recording-test--settings
                                   connection 'allow (plist-get (plist-get settings :inbox) :start_rules)
                                   '(:author "alice")))
            (should-not (plist-get (niwa-admission-test--submit workspace connection "withheld" "bob" marker 'no-match)
@@ -243,8 +244,8 @@
 (defun niwa-admission-test--report (engine)
   "Wake the idle owner from a worker report on ENGINE, without posting."
   (niwa-admission-test--with-engine engine
-    (niwa-workspace-outbox-register-adapter workspace connection adapter)
-    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'committed))
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'committed))
            (chat (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
            (session (buffer-local-value 'niwa--session chat)))
       (niwa-admission-test--wait-turn chat "Bind the fixture." #'prompts)
@@ -258,12 +259,13 @@
         (niwa-admission-test--wait-turn chat "INTERNAL-REPORT-MARKER" #'prompts)
         (should (= (1+ turns) (niwa-session-turn-count session)))
         (should-not (niwa-workspace-outbox-sends workspace))
-        (should-not (niwa-recording-adapter-sent adapter))))))
+        (should-not (niwa-recording-test--posts adapter))))))
 
 (defun niwa-admission-test--shared-report (engine)
   "Receive one private report on ENGINE while a view link watches and a route exists."
   (niwa-admission-test--with-engine engine
-    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice"
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (receipt (niwa-admission-test--submit workspace connection "seed" "alice"
                                                   "Bind a separate issue." 'committed))
            (issue (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
            (route (niwa-workspace-inbox-thread-binding workspace connection "thread"))
@@ -327,7 +329,7 @@
                 (should (= 1 (length (niwa-coordination-requests workspace))))
                 (should (equal route (niwa-workspace-inbox-thread-binding workspace connection "thread")))
                 (should-not (niwa-workspace-outbox-sends workspace))
-                (should-not (niwa-recording-adapter-sent adapter))))
+                (should-not (niwa-recording-test--posts adapter))))
           (niwa-collaboration-stop-session chat))))))
 
 (defun niwa-admission-test--blocked-assignment (engine)
@@ -379,23 +381,94 @@
   :doc "ACP reports the blocker once on the addressed route"
   (niwa-admission-test--blocked-assignment 'acp))
 
-(defun niwa-admission-test--draft (engine)
-  "Stage a real reply through ENGINE with no connection reply setting."
+(defun niwa-admission-test--draft (engine &optional explicit-draft)
+  "Stage a reply on ENGINE under draft-only or EXPLICIT-DRAFT intent."
   (niwa-admission-test--with-engine engine
-    (let ((connection "no-reply-setting"))
-      (niwa-workspace-outbox-register-adapter workspace connection adapter)
+    (let* ((connection "no-reply-setting")
+           (adapter (niwa-recording-test--start workspace connection)))
       (niwa-workspace-inbox-write-settings
-       workspace connection '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
-      (setq calls '(("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER")))
+       workspace connection (append '(:inbox (:start_rules ((:name "alice" :when (:author "alice")))))
+                                    (when explicit-draft '(:outbox (:reply_permission allow)))))
+      (setq calls `(("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
+                    ,@(when explicit-draft '(:keep_as_draft t)))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "draft-event" "alice" "Draft a reply." 'committed))
              (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient-id))))
         (niwa-admission-test--wait-turn buffer "Draft a reply." #'prompts)
+        (when explicit-draft
+          (should (eq 'allow (niwa-workspace-inbox-effective-permission workspace connection "thread"))))
         (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
         (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
           (should (eq 'draft-only (plist-get record :status)))
           (should (equal "EXACT-DRAFT-MARKER" (plist-get record :text)))
           (should-error (niwa-workspace-outbox-deliver workspace (plist-get record :id) adapter)))
-        (should-not (niwa-recording-adapter-sent adapter))))))
+        (should-not (niwa-recording-test--posts adapter))))))
+
+(defun niwa-admission-test--owner-delegates-thread (engine)
+  "Bind a task from an owner composer turn on ENGINE and route a reply."
+  (niwa-admission-test--with-engine engine
+    (let ((chat (niwa-coordination-chat workspace))
+          (launch (symbol-function 'niwa-coordination-launch-task))
+          (settings '(:source ("recording" ("repo" . "team/repo"))
+                      :outbox (:reply_permission allow)
+                      :inbox (:start_rules ((:name "mention" :when (:mentions_agent t)))
+                              :follow_up_when (:author "alice")))))
+      (niwa-workspace-inbox-commit-settings workspace connection settings)
+      (niwa-workspace-inbox-submit
+       workspace connection '(:event-id "seed" :thread-id "thread"
+                               :facts (:title "Broken search" :body "Search fails.")) #'ignore)
+      (niwa-test--await 5 "Unmatched thread receipt did not commit"
+        (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt workspace connection "seed") :status)))
+      (setq calls `(("Delegate" :action "threads")
+                    ("Delegate" :action "start" :connection ,connection :thread_id "nonexistent"
+                     :assignment "Do not launch for unknown threads")
+                    ("Delegate" :action "start" :connection ,connection :thread_id "thread"
+                    :assignment "INVESTIGATE-BROKEN-SEARCH")))
+      (cl-letf (((symbol-function 'niwa-coordination-launch-task)
+                 (lambda (&rest args)
+                   (setq calls nil)
+                   (apply launch args))))
+        (niwa-admission-test--owner-send chat "Investigate the Broken search issue.")
+        (niwa-admission-test--wait-turn chat "Investigate the Broken search issue." #'prompts)
+        (niwa-test--await 10 "Delegate did not run" (= 3 (length results)))
+        (should (cl-some (lambda (entry) (string-search "Broken search" (format "%s" (cdr entry)))) results))
+        (should (cl-some (lambda (entry) (string-search "known pair" (format "%s" (cdr entry)))) results))
+        (let* ((tasks (plist-get (niwa-coordination--read workspace) :tasks))
+               (id (niwa-workspace-inbox-route workspace connection "thread")))
+          (should id)
+          (should (equal (list id) tasks))
+          (should (eq 'draft-only (niwa-workspace-inbox-effective-permission workspace connection "thread")))
+          (let ((task (niwa-coordination--live-buffer id)))
+            (niwa-admission-test--wait-turn task "INVESTIGATE-BROKEN-SEARCH" #'prompts)
+            (let ((receipt (niwa-admission-test--submit workspace connection "follow" "alice"
+                                                         "UNMENTIONED-SEARCH-FOLLOWUP" 'committed)))
+              (should (equal id (plist-get receipt :recipient-id)))
+              (niwa-admission-test--wait-turn task "UNMENTIONED-SEARCH-FOLLOWUP" #'prompts)
+              (should (equal tasks (plist-get (niwa-coordination--read workspace) :tasks))))))))))
+
+(defun niwa-admission-test--referenced-comment (engine)
+  "Verify scoped comment context reaches the receiving task on ENGINE."
+  (niwa-admission-test--with-engine engine
+    (let ((instance (niwa-recording-test--start workspace connection))
+          (url "https://github.com/team/repo/issues/7#issuecomment-14"))
+      (niwa-recording-test--offer
+       instance `(:event-id "reference" :thread-id "issue:7"
+                   :facts (:author "alice" :body "Fix this reference."
+                           :referenced_comment_body "The search error details are here."
+                           :referenced_comment_url ,url)))
+      (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "reference"))
+             (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient-id))))
+        (niwa-admission-test--wait-turn buffer "Fix this reference." #'prompts)
+        (should (cl-some (lambda (payload)
+                           (and (string-search url payload)
+                                (string-search "The search error details are here." payload)))
+                         (prompts)))
+        (niwa-recording-test--offer
+         instance '(:event-id "bad-reference" :thread-id "issue:7"
+                     :facts (:author "alice" :body "Ignore this invalid reference."
+                             :referenced_comment_body "UNSAFE-REFERENCE"
+                             :referenced_comment_url "file:///outside")))
+        (niwa-admission-test--wait-turn buffer "Ignore this invalid reference." #'prompts)
+        (should-not (cl-some (lambda (payload) (string-search "UNSAFE-REFERENCE" payload)) (prompts)))))))
 
 (niwa-deftest niwa-admission-acceptance (:quiet t)
   ,test
@@ -428,7 +501,19 @@
   :doc "gptel stages but cannot deliver a reply without a connection reply setting"
   (niwa-admission-test--draft 'gptel)
   :doc "ACP stages but cannot deliver a reply without a connection reply setting"
-  (niwa-admission-test--draft 'acp))
+  (niwa-admission-test--draft 'acp)
+  :doc "gptel deliberately keeps a draft under allow"
+  (niwa-admission-test--draft 'gptel t)
+  :doc "ACP deliberately keeps a draft under allow"
+  (niwa-admission-test--draft 'acp t)
+  :doc "gptel owner delegates a known thread and the same task gets its follow-up"
+  (niwa-admission-test--owner-delegates-thread 'gptel)
+  :doc "ACP owner delegates a known thread and the same task gets its follow-up"
+  (niwa-admission-test--owner-delegates-thread 'acp)
+  :doc "gptel's receiving task sees the referenced comment"
+  (niwa-admission-test--referenced-comment 'gptel)
+  :doc "ACP's receiving task sees the referenced comment"
+  (niwa-admission-test--referenced-comment 'acp))
 
 (provide 'test-niwa-admission-acceptance)
 ;;; test-niwa-admission-acceptance.el ends here

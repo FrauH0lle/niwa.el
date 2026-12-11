@@ -1,0 +1,12 @@
+{
+  "user": {"login": "niwa-bot", "id": 80},
+  "repo": {"id": 400, "has_issues": true, "has_discussions": true, "permissions": {"pull": true}},
+  "issues": [
+    {"number": 19, "user": {"id": 11, "login": "alice"}, "state": "open", "created_at": "2026-12-10T12:00:02Z", "body": "Hey @niwa-bot!", "body_html": "<p>Hey <a class=\"user-mention\" href=\"/niwa-bot\">@niwa-bot</a>!</p>", "html_url": "https://github.com/acme/widget/issues/19"},
+    {"number": 20, "user": {"id": 22, "login": "bob"}, "state": "closed", "created_at": "2026-12-01T00:00:00Z", "closed_at": "2026-12-10T12:00:04Z", "pull_request": {"merged_at": "2026-12-10T12:00:04Z"}, "html_url": "https://github.com/acme/widget/pull/20"}
+  ],
+  "comments": [
+    {"id": 102, "issue_url": "https://api.github.com/repos/acme/widget/issues/19", "user": {"id": 22, "login": "bob"}, "created_at": "2026-12-10T12:00:03Z", "body": "@niwa-bot look here", "body_html": "<p><a class=\"user-mention\" href=\"/niwa-bot\">@niwa-bot</a> look here</p>"},
+    {"id": 103, "issue_url": "https://api.github.com/repos/acme/widget/issues/20", "user": {"id": 33, "login": "casey"}, "created_at": "2026-12-10T12:00:03Z", "body": "@niwa-bottra not a mention"}
+  ]
+}

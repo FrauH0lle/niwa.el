@@ -25,13 +25,10 @@
 
 (niwa-deftest niwa-tool-stage-reply/responsible-session-stages-and-delivers ()
   (niwa-inbox-test--with-workspace
-    (niwa-workspace-outbox-register-adapter workspace connection adapter)
-    (niwa-workspace-inbox-submit
-     workspace connection
+    (niwa-recording-test--offer
+     (niwa-recording-test--start workspace connection)
      '(:event-id "ev-reply" :thread-id "th-reply"
-       :facts (:author "alice" :body "Please check this"))
-     #'ignore)
-    (niwa-stage-reply-test--await-receipt workspace connection "ev-reply" 'committed)
+       :facts (:author "alice" :body "Please check this")))
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-reply"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id)))
            result)
@@ -43,7 +40,9 @@
       (should result)
       (let ((payload (plist-get result :result)))
         (should (string-match-p "\"staged\":true" payload))
-        (should (string-match-p "\"status\":\"sent\"" payload))))))
+        (let ((id (plist-get (json-parse-string payload :object-type 'plist) :send_id)))
+          (niwa-test--await 5 "StageReply did not settle on the connector"
+            (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status))))))))
 
 (niwa-deftest niwa-tool-stage-reply/other-session-is-refused ()
   (niwa-inbox-test--with-workspace
@@ -73,24 +72,22 @@
 
 (niwa-deftest niwa-tool-stage-reply/threadless-input-has-no-destination ()
   (niwa-inbox-test--with-workspace
-    (niwa-workspace-outbox-register-adapter workspace connection adapter)
-    (niwa-workspace-inbox-submit
-     workspace connection '(:event-id "ev-one-way" :facts (:author "alice" :body "One-way fixture"))
-     #'ignore)
-    (niwa-stage-reply-test--await-receipt workspace connection "ev-one-way" 'committed)
-    (niwa-test--await 5 "Threadless input did not reach the engine" payloads)
-    (should (string-search "One-way fixture" (car payloads)))
-    (should-not (string-search "StageReply" (car payloads)))
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-one-way"))
-           (buffer (cadr (niwa-workspace-inbox-session-status
-                          workspace (plist-get receipt :recipient-id)))))
-      (with-current-buffer buffer
-        (let ((refusal (should-error (niwa-tool-stage-reply--handle
-                                      #'ignore (list :event_ref "ev-one-way" :text "No target"))
-                                     :type 'user-error)))
-          (should (string-search "no reply destination" (error-message-string refusal))))))
-    (should-not (niwa-workspace-outbox-sends workspace))
-    (should-not (niwa-recording-adapter-sent adapter))))
+    (let ((adapter (niwa-recording-test--start workspace connection)))
+      (niwa-recording-test--offer
+       adapter '(:event-id "ev-one-way" :facts (:author "alice" :body "One-way fixture")))
+      (niwa-test--await 5 "Threadless input did not reach the engine" payloads)
+      (should (string-search "One-way fixture" (car payloads)))
+      (should-not (string-search "StageReply" (car payloads)))
+      (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-one-way"))
+             (buffer (cadr (niwa-workspace-inbox-session-status
+                            workspace (plist-get receipt :recipient-id)))))
+        (with-current-buffer buffer
+          (let ((refusal (should-error (niwa-tool-stage-reply--handle
+                                        #'ignore (list :event_ref "ev-one-way" :text "No target"))
+                                       :type 'user-error)))
+            (should (string-search "no reply destination" (error-message-string refusal))))))
+      (should-not (niwa-workspace-outbox-sends workspace))
+      (should-not (niwa-recording-test--posts adapter)))))
 
 ;;; Rebind authority: a retained-root reuse never lets a new rule answer an old event
 
@@ -102,7 +99,7 @@ not merely being \"the responsible session\" (identical either way, since
 the very same root was reused), decides this.  The new event's own ref
 still reaches the same recording receiver normally.")
   (niwa-inbox-test--with-workspace
-    (niwa-workspace-outbox-register-adapter workspace connection adapter)
+    (niwa-recording-test--start workspace connection)
     (niwa-workspace-inbox-submit
      workspace connection
      '(:event-id "ev-old" :thread-id "th-rebind" :facts (:author "alice" :body "First"))

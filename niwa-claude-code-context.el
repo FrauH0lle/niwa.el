@@ -574,8 +574,8 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
               (dolist (commit (plist-get pending :commits))
                 (funcall commit))
               (when (plist-get pending :context)
-                (niwa-agent-control-acknowledge-mail
-                 (plist-get pending :context) (plist-get pending :messages))))))))))
+                (niwa-tools-acknowledge-turn-mail
+                 (plist-get pending :context) owner (plist-get pending :messages))))))))))
 
 (provide 'niwa-claude-code-context)
 ;;; niwa-claude-code-context.el ends here

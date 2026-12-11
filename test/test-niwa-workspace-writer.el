@@ -10,7 +10,9 @@
 
 (require 'niwa-workspace-writer)
 (require 'niwa-workspace-outbox)
-(require 'niwa-recording-adapter)
+(require 'niwa-workspace-writer-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-workspace-writer-test-support"))
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -180,11 +182,13 @@
                                 workspace connection "ev-h" "Hi" "sess-h" "th-h")
                                :id))
            (calls 0)
-           (counting (niwa-recording-adapter-make
-                      workspace (lambda (&rest _) (cl-incf calls)))))
+           (counting (make-niwa-writer-test--gate :run (lambda (&rest _) (cl-incf calls)))))
       (niwa-writer-test--with-sleeper rival
         (apply #'niwa-writer-test--forge workspace 2
                (niwa-writer-test--identity-of rival))
+        (should-error (niwa-recording-test--start workspace connection)
+                      :type 'niwa-workspace-writer-held)
+        (should-not (gethash (niwa-connector--key workspace connection) niwa-connector--instances))
         (should (eq 'held (niwa-workspace-outbox-deliver workspace send-id counting)))
         (niwa-workspace-outbox-replay workspace counting)
         (should (= 0 calls))
@@ -205,7 +209,7 @@
       (let ((err (should-error (niwa-workspace-writer-require workspace)
                                :type 'niwa-workspace-writer-held)))
         (should (string-match-p "claim files" (cadr err))))
-      (should (eq 'held (niwa-workspace-outbox-deliver workspace send-id adapter)))
+      (should (eq 'held (niwa-workspace-outbox-deliver workspace send-id nil)))
       (delete-file (niwa-writer-test--dir workspace))
       ;; No /proc identity (not Linux): held, naming the requirement.
       (cl-letf (((symbol-function 'niwa-workspace-writer--identity) (lambda (_) nil)))
@@ -244,7 +248,7 @@
                   "-Q" "--batch"
                   "--eval" (format "(setq load-path '%S)" load-path)
                   "--eval" "(require 'niwa-workspace-outbox)"
-                  "--eval" "(require 'niwa-recording-adapter)"
+                  "--load" (symbol-file 'make-niwa-writer-test--gate 'defun)
                   "--eval" (format "(let ((workspace (niwa-workspace-get-or-create
                                                      'project \"test-id\" %S \"child\"))
                                           (root %S) (connection %S))
@@ -253,9 +257,8 @@
 
 (defun niwa-writer-test--attempt-adapter (workspace root)
   "Return a WORKSPACE adapter that logs each attempt under ROOT, then accepts."
-  (niwa-recording-adapter-make
-   workspace
-   (lambda (_adapter workspace record callback)
+  (make-niwa-writer-test--gate
+   :run (lambda (record callback)
      (write-region (concat (plist-get record :id) "\n") nil
                    (niwa-writer-test--receiver-log root) 'append 'silent)
      (niwa-workspace-outbox-write-ack workspace (plist-get record :id) record)
@@ -272,9 +275,8 @@
   '(niwa-workspace-outbox-deliver
     workspace (with-temp-buffer (insert-file-contents (file-name-concat root "send-id"))
                                 (buffer-string))
-    (niwa-recording-adapter-make
-     workspace
-     (lambda (_adapter workspace record callback)
+    (make-niwa-writer-test--gate
+     :run (lambda (record callback)
        ;; Past every ownership check: signal, then wait for permission.
        (write-region "" nil (file-name-concat root "at-effect") nil 'silent)
        (while (not (file-exists-p (file-name-concat root "go"))) (sleep-for 0.02))
@@ -348,9 +350,8 @@ Binds `root', `old' and `send-id'; SIGKILLs the child on exit."
   '(niwa-workspace-outbox-deliver
     workspace (with-temp-buffer (insert-file-contents (file-name-concat root "send-id"))
                                 (buffer-string))
-    (niwa-recording-adapter-make
-     workspace
-     (lambda (_adapter _workspace record _callback)
+    (make-niwa-writer-test--gate
+     :run (lambda (record _callback)
        (write-region (concat (plist-get record :id) "\n") nil
                      (file-name-concat root "receiver.log") 'append 'silent)
        (write-region "" nil (file-name-concat root "attempted") nil 'silent)

@@ -1,0 +1,21 @@
+{
+  "source_fields": ["host", "project"],
+  "fields": {
+    "host": {"type": "string", "default": "https://gitlab.com", "label": "GitLab origin", "help": "HTTPS origin without a path."},
+    "project": {"type": "string", "required": true, "label": "Project", "help": "Namespace/project path or numeric project ID."},
+    "mention": {"type": "string", "default": "", "label": "Agent mention", "help": "GitLab username without @; blank uses the authenticated username."},
+    "issues": {"type": "boolean", "default": true, "label": "Watch issues"},
+    "merge_requests": {"type": "boolean", "default": true, "label": "Watch merge requests"},
+    "poll_seconds": {"type": "integer", "minimum": 5, "default": 60, "label": "Poll interval (seconds)"},
+    "allow_users": {"type": "array", "items": "integer", "default": [], "label": "Allowed account IDs"},
+    "block_users": {"type": "array", "items": "integer", "default": [], "label": "Blocked account IDs", "help": "Block wins, including over verified member access."},
+    "allow_members": {"type": "boolean", "default": false, "label": "Admit verified project members"},
+    "token": {"type": "string", "secret": true, "label": "Token", "help": "GITLAB_TOKEN; use an isolated command if session shell access must not reach it."}
+  },
+  "inbox": {
+    "start_rules": [{"name": "Allowed mention", "when": {"mentions_agent": true, "author_allowed": true}}],
+    "follow_up_when": {"author_allowed": true},
+    "close_when": {"kind": "thread_closed"}
+  },
+  "outbox": {"reply_permission": "draft_only"}
+}

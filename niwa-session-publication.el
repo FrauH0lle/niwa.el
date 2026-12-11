@@ -97,7 +97,7 @@
   retain-failure checkpoint on-superseded
   ;; Raw frozen artifacts awaiting staging, the staged batch as first built,
   ;; and the optional selector run once digests are known.
-  artifacts original selector
+  artifacts original selector eligible
   (attempts 0) acknowledged-p success-p scheduled-p waiting-p)
 
 (defun niwa-session-publication-busy-p (session)
@@ -265,7 +265,7 @@ Cold materialization and remote targets stay synchronous."
        (buffer-live-p (niwa-session-root-buffer session))))
 
 (defun niwa-session-publication-submit
-    (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded)
+    (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded eligible)
   "Accept an acknowledged local SESSION publication.
 PREPARE runs with the mutation gate held, after asynchronous admission, and
 returns fresh artifacts as `niwa-session-publication-publish' takes them,
@@ -292,7 +292,8 @@ reserved or committed.  It is refused while earlier retained batches exist,
 which a no-op would otherwise consume.  Every staged batch belongs to the job
 until acknowledgement.  A superseded uncertain job is retired without an
 acknowledgement and calls SUPERSEDED, if non-nil, without arguments to release
-local waits.  Never-launched queued work receives a definitive failure."
+local waits.  Never-launched queued work receives a definitive failure.
+ELIGIBLE, if supplied, must permit the final synchronous local head commit."
   (if-let* ((err (niwa-session-publication--refusal session)))
       (funcall acknowledge nil err)
     (when (niwa-session-publication-stopping-p session)
@@ -304,7 +305,7 @@ local waits.  Never-launched queued work receives a definitive failure."
                          :epoch (niwa-session-checkpoint-state session)
                          :prepare prepare :acknowledge acknowledge :mail-ids mail-ids
                          :retain-failure retain-failure :selector select-staged
-                         :on-superseded superseded
+                         :on-superseded superseded :eligible eligible
                          :expected-lease (copy-sequence (niwa-session-lease session))
                          :expected-head (plist-get (niwa-session-publication session) :head)
                          :phase 'admission)))
@@ -817,20 +818,25 @@ stays the job's for cleanup either way."
                  (niwa-session-durability--final-commit t))
       (setf (niwa-session-publication--job-candidate job)
             (niwa-session-publication--capture-publication
-             session-dir (list :head head :sidecar "session.meta.eld" :artifacts overlaid))
-            (niwa-session-publication--job-phase job) 'head)
-      (setf (niwa-session-publication--job-waiting-p job) t)
-      (niwa-session-durability-commit-publication-head-async
-       session head
-       (lambda (success error)
-         (if (niwa-session-durability-deadline-lapsed-p error)
-             ;; The deadline lapsed while the generation was written, as in
-             ;; `niwa-session-publication--commit-marker-publication'.  The
-             ;; generation is complete; the `head' phase commits it once more
-             ;; from a fresh clock, without riders, and still fails closed on a
-             ;; foreign holder or a lapsed held window.
-             (niwa-session-publication--job-result job 'head t nil)
-           (niwa-session-publication--job-result job 'adopt success error)))))))
+             session-dir (list :head head :sidecar "session.meta.eld" :artifacts overlaid)))
+      (if-let* ((eligible (niwa-session-publication--job-eligible job)))
+          ;; Use the non-yielding local control program through adoption.
+          (let ((inhibit-quit t))
+            (if (not (funcall eligible))
+                (niwa-session-publication--job-failed job nil)
+              (setf (niwa-session-publication--job-phase job) 'head)
+              (niwa-session-durability-commit-publication-head session head)
+              (setf (niwa-session-publication--job-phase job) 'adopt)
+              (niwa-session-publication--advance-phase job)))
+        (setf (niwa-session-publication--job-phase job) 'head
+              (niwa-session-publication--job-waiting-p job) t)
+        (niwa-session-durability-commit-publication-head-async
+         session head
+         (lambda (success error)
+           (if (niwa-session-durability-deadline-lapsed-p error)
+               ;; The generation is complete; retry its head from a fresh clock.
+               (niwa-session-publication--job-result job 'head t nil)
+             (niwa-session-publication--job-result job 'adopt success error))))))))
 
 (defun niwa-session-publication--project-staged-sidecar (session marker checkpoint)
   "Refresh the staged sidecar MARKER of SESSION through its checkpoint owner.

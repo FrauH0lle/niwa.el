@@ -1,0 +1,22 @@
+{
+  "source_fields": ["repository"],
+  "fields": {
+    "repository": {"type": "string", "required": true, "label": "Repository", "help": "GitHub.com owner/repository."},
+    "mention": {"type": "string", "default": "", "label": "Agent mention", "help": "GitHub login without @; blank uses the authenticated login."},
+    "issues": {"type": "boolean", "default": true, "label": "Watch issues"},
+    "pull_requests": {"type": "boolean", "default": true, "label": "Watch pull requests"},
+    "discussions": {"type": "boolean", "default": false, "label": "Watch discussions"},
+    "poll_seconds": {"type": "integer", "minimum": 5, "default": 60, "label": "Poll interval (seconds)"},
+    "allow_users": {"type": "array", "items": "integer", "default": [], "label": "Allowed account IDs"},
+    "block_users": {"type": "array", "items": "integer", "default": [], "label": "Blocked account IDs", "help": "Block wins, including over verified collaborator access."},
+    "allow_collaborators": {"type": "boolean", "default": false, "label": "Admit verified collaborators"},
+    "token": {"type": "string", "secret": true, "label": "Token", "help": "GITHUB_TOKEN or gh auth token. Use an isolated command if session shell access must not reach it."}
+  },
+  "inbox": {
+    "start_rules": [{"name": "Allowed mention", "when": {"mentions_agent": true, "author_allowed": true}}],
+    "follow_up_when": {"author_allowed": true},
+    "close_when": {"kind": "thread_closed"},
+    "notify_owner_when": {"kind": "pr_merged"}
+  },
+  "outbox": {"reply_permission": "draft_only"}
+}

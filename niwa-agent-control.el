@@ -215,7 +215,7 @@
 (declare-function niwa-session-publication-busy-p "niwa-session-publication" (session))
 (declare-function niwa-session-publication-defer "niwa-session-publication" (session preparation &optional failure token))
 (declare-function niwa-session-publication-enqueue "niwa-session-publication" (session preparation &optional failure))
-(declare-function niwa-session-publication-submit "niwa-session-publication" (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded))
+(declare-function niwa-session-publication-submit "niwa-session-publication" (session prepare acknowledge &optional mail-ids retain-failure select-staged superseded eligible))
 (autoload 'niwa-session-publication-async-eligible-p "niwa-session-publication")
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
 (autoload 'niwa-session-publication-busy-p "niwa-session-publication")
@@ -563,7 +563,8 @@ blockers compose and stale releases cannot alter a later follow-up."
   "Return PATH's committed unread records in SESSION in FIFO order.
 Producer publication can yield to a receiving WAIT.  Tentative records stay
 serializable for that publication, but cannot enter a receiving transcript."
-  (cl-remove-if (lambda (message) (plist-get message :uncommitted))
+  (cl-remove-if (lambda (message) (or (plist-get message :uncommitted)
+                                      (plist-get message :pending-recheck)))
                 (reverse (niwa-agent-control--mailbox-queue session path))))
 
 (defun niwa-agent-control-context-mailbox (context)
@@ -826,6 +827,10 @@ the retained offers if the close proceeds instead."
     (when-let* ((entry (car (niwa-session-mail-notifications session))))
       (niwa-agent-control--queue-notification session (car entry) (cdr entry)))))
 
+(defvar niwa-agent-control-recheck-wake-function nil
+  "Function called with a root session and each waking mailbox record.
+It may clear stale wake flags but must not claim or consume the mail.")
+
 (defun niwa-agent-control--deliver-mail
     (session recipient record &optional wake-reason)
   "Notify RECIPIENT of committed RECORD in SESSION.
@@ -841,7 +846,11 @@ Recovery repairs neither mark records nor release waits."
                          (not (equal (plist-get record :sender) recipient))
                          (not (plist-get record :held))
                          (memq record (niwa-agent-control--mailbox-queue session recipient)))))
-               (when waking (plist-put record :wake t))
+               (when waking
+                 (plist-put record :wake t)
+                 (when (and (equal recipient "/root") niwa-agent-control-recheck-wake-function)
+                   (funcall niwa-agent-control-recheck-wake-function session record)
+                   (setq waking (plist-get record :wake))))
                (niwa-agent-control--wake session recipient (or wake-reason 'mailbox))
                (when (and waking
                           (memq record (niwa-agent-control--mailbox-queue session recipient)))
@@ -871,6 +880,9 @@ Recovery repairs neither mark records nor release waits."
   (or (niwa-session-checkpoint-pending-message-p session recipient id)
       (and (equal recipient "/root") (niwa-session-checkpoint-mail-receipt-p session id))))
 
+(defvar niwa-agent-control-mail-admission-revision 0
+  "Changes visible to a guarded mailbox publication.")
+
 (defun niwa-agent-control--commit-mail-batch (session token &optional failure)
   "Commit SESSION's pending background arrivals together under gate TOKEN.
 Until success every record is hidden and every producer retains its output.
@@ -883,7 +895,13 @@ FAILURE declines a queued batch locally without attempting a commit."
       (condition-case err
           (progn
             (dolist (entry batch)
-              (pcase-let ((`(,recipient ,records ,_wake ,_ack ,prepare) entry))
+              (pcase-let ((`(,recipient ,records ,_wake ,_ack ,prepare ,guarded) entry))
+                (when guarded
+                  (dolist (record records)
+                    (when-let* ((old (niwa-agent-control-pending-mail session (plist-get record :id))))
+                      (push (cons recipient old) added)
+                      (niwa-agent-control--set-mailbox-queue
+                       session recipient (delq old (niwa-agent-control--mailbox-queue session recipient))))))
                 (when prepare
                   (setf (nth 1 entry) (setq records (cl-remove-if-not prepare records))))
                 (let ((present (mapcar (lambda (record) (plist-get record :id))
@@ -894,6 +912,7 @@ FAILURE declines a queued batch locally without attempting a commit."
                                 (niwa-agent-control--mail-consumed-p
                                  session recipient (plist-get record :id)))
                       (plist-put record :uncommitted t)
+                      (when guarded (plist-put record :pending-recheck t))
                       (push (cons recipient record) added)
                       (push record accepted)
                       (push (plist-get record :id) present)
@@ -901,18 +920,40 @@ FAILURE declines a queued batch locally without attempting a commit."
                        session recipient
                        (cons record (niwa-agent-control--mailbox-queue session recipient)))))
                   (setf (nth 1 entry) (nreverse accepted)))))
-            (niwa-agent-control-commit-session session token))
+            (niwa-agent-control-commit-session session token)
+            ;; TRAMP can yield during publication; retract refused mail before
+            ;; clearing :uncommitted, acknowledging or offering a wake.
+            (while
+                (let ((revision niwa-agent-control-mail-admission-revision) retracted)
+                  (dolist (entry batch)
+                    (pcase-let ((`(,recipient ,records ,_wake ,_ack ,prepare ,guarded) entry))
+                      (when guarded
+                        (dolist (record records)
+                          (unless (funcall prepare record)
+                            (setf (nth 1 entry) (delq record (nth 1 entry)))
+                            (niwa-agent-control--set-mailbox-queue
+                             session recipient (delq record (niwa-agent-control--mailbox-queue session recipient)))
+                            (setq retracted t))))))
+                  (when retracted (niwa-agent-control-commit-session session token))
+                  (or retracted (/= revision niwa-agent-control-mail-admission-revision)))))
         ((error quit) (setq failure err))))
-    (dolist (entry added)
-      (if failure
-          (niwa-agent-control--set-mailbox-queue
-           session (car entry)
-           (delq (cdr entry) (niwa-agent-control--mailbox-queue session (car entry))))
-        (cl-remf (cdr entry) :uncommitted)))
+     (dolist (entry added)
+       (let* ((recipient (car entry)) (record (cdr entry))
+              (queue (niwa-agent-control--mailbox-queue session recipient)))
+         (cond
+          ((not failure)
+           (cl-remf record :uncommitted)
+           (cl-remf record :pending-recheck))
+          ((plist-get record :pending-recheck)
+           (cl-remf record :uncommitted)
+           (unless (cl-find (plist-get record :id) queue :test #'equal
+                            :key (lambda (item) (plist-get item :id)))
+             (niwa-agent-control--set-mailbox-queue session recipient (cons record queue))))
+          (t (niwa-agent-control--set-mailbox-queue session recipient (delq record queue))))))
     ;; One failed callback must not strand another producer's acknowledgement.
     ;; Notifications stay outside the preparation token through the normal FIFO.
     (dolist (entry batch)
-      (pcase-let ((`(,recipient ,records ,wake ,ack ,_prepare) entry))
+      (pcase-let ((`(,recipient ,records ,wake ,ack ,_prepare ,_guarded) entry))
         (condition-case err
             (funcall ack (not failure) failure)
           ((error quit)
@@ -923,12 +964,12 @@ FAILURE declines a queued batch locally without attempting a commit."
           (niwa-agent-control--deliver-mail
            session recipient (car (last records)) wake))))))
 
-(defun niwa-agent-control--batch-mail (session recipient records wake acknowledge &optional prepare)
+(defun niwa-agent-control--batch-mail (session recipient records wake acknowledge &optional prepare guarded)
   "Queue RECORDS for RECIPIENT in SESSION's next shared background commit.
-WAKE, ACKNOWLEDGE and PREPARE retain each producer's delivery contract."
+WAKE, ACKNOWLEDGE, PREPARE and GUARDED retain the producer's contract."
   (dolist (record records) (niwa-agent-control--identify-record record))
   (let ((first (null (niwa-session-mail-batch session))))
-    (push (list recipient records wake acknowledge prepare) (niwa-session-mail-batch session))
+    (push (list recipient records wake acknowledge prepare guarded) (niwa-session-mail-batch session))
     (when first
       (niwa-session-publication-enqueue
        session (apply-partially #'niwa-agent-control--commit-mail-batch session)
@@ -936,13 +977,14 @@ WAKE, ACKNOWLEDGE and PREPARE retain each producer's delivery contract."
   'pending)
 
 (defun niwa-agent-control--enqueue-records
-    (session recipient records &optional wake-reason acknowledge prepare)
+    (session recipient records &optional wake-reason acknowledge prepare guarded)
   "Durably queue RECORDS (FIFO) for RECIPIENT with one commit, then wake.
 All records are secured or none: a failed commit restores the queue.
 ACKNOWLEDGE, when supplied, receives (SUCCESS ERROR) after authoritative
 adoption or rollback.  Background arrivals may acknowledge asynchronously.
 PREPARE, if supplied, stages related changes under the same gate for each
-record; nil omits that record (for example, a wake-up that just expired)."
+record; nil omits that record (for example, a wake-up that just expired).
+GUARDED also runs PREPARE at publication; it must only check eligibility."
   (when (niwa-session-publication-stopping-p session)
     (user-error "Session publication is stopping"))
   ;; All producers enter here, including recovery RESULTs and batched monitor
@@ -954,7 +996,7 @@ record; nil omits that record (for example, a wake-up that just expired)."
          (niwa-session-save-path session)
          (buffer-live-p (niwa-session-root-buffer session))
          (not (niwa-session-publication-async-eligible-p session)))
-    (niwa-agent-control--batch-mail session recipient records wake-reason acknowledge prepare))
+    (niwa-agent-control--batch-mail session recipient records wake-reason acknowledge prepare guarded))
    ((and acknowledge
          (not niwa-agent-control--suppress-persistence)
          (niwa-session-publication-async-eligible-p session))
@@ -980,8 +1022,9 @@ record; nil omits that record (for example, a wake-up that just expired)."
           session recipient
           (append (reverse records)
                   (niwa-agent-control--mailbox-queue session recipient)))
-         (list (niwa-session-artifacts--sidecar-artifact
-                session (niwa-session-root-buffer session))))
+         (when (or records (not guarded))
+           (list (niwa-session-artifacts--sidecar-artifact
+                  session (niwa-session-root-buffer session)))))
        (lambda (success err)
          (if success
              (dolist (record records) (cl-remf record :uncommitted))
@@ -993,23 +1036,24 @@ record; nil omits that record (for example, a wake-up that just expired)."
          (when (and success records)
            (niwa-agent-control--deliver-mail
             session recipient (car (last records)) wake-reason)))
-       (mapcar (lambda (record) (plist-get record :id)) records))
+       (mapcar (lambda (record) (plist-get record :id)) records) nil nil nil
+       (when guarded (lambda () (cl-every prepare records))))
       'pending))
    (t
     (niwa-session-publication-barrier session)
-    (when prepare (setq records (cl-remove-if-not prepare records)))
-    (when (eq wake-reason 'session-mail)
-      (setq records (cl-remove-if
-                     (lambda (record)
-                       (niwa-agent-control-mail-committed-p session (plist-get record :id)))
-                     records)))
-    (dolist (record records)
-      (niwa-agent-control--identify-record record)
-      (plist-put record :uncommitted t))
-    (let ((previous
-           (niwa-agent-control--mailbox-queue session recipient))
-          (ids (mapcar (lambda (record) (plist-get record :id)) records))
-          failure)
+    (let* ((inhibit-quit (or guarded inhibit-quit))
+           (records (if prepare (cl-remove-if-not prepare records) records))
+           (records (if (eq wake-reason 'session-mail)
+                        (cl-remove-if
+                         (lambda (record)
+                           (niwa-agent-control-mail-committed-p session (plist-get record :id)))
+                         records)
+                      records))
+           (previous (niwa-agent-control--mailbox-queue session recipient))
+           failure)
+      (dolist (record records)
+        (niwa-agent-control--identify-record record)
+        (plist-put record :uncommitted t))
       (niwa-agent-control--set-mailbox-queue
        session recipient (append (reverse records) previous))
       (condition-case err
@@ -1018,8 +1062,7 @@ record; nil omits that record (for example, a wake-up that just expired)."
          (niwa-agent-control--set-mailbox-queue
           session recipient
           (cl-remove-if
-           (lambda (message)
-             (member (plist-get message :id) ids))
+           (lambda (message) (cl-find (plist-get message :id) records :key (lambda (r) (plist-get r :id)) :test #'equal))
            (niwa-agent-control--mailbox-queue session recipient)))
          (setq failure err)))
       (if failure
@@ -1194,14 +1237,16 @@ record commits together with the session changes staged by PREPARE (see
                :payload note :timestamp (current-time) :meta meta :wake t))
    nil acknowledge prepare))
 
-(defun niwa-agent-control-enqueue-session-mail (session record acknowledge &optional prepare)
+(defun niwa-agent-control-enqueue-session-mail
+    (session record acknowledge &optional prepare guarded)
   "Queue RECORD, a `MAIL', `REQUEST' or `REPORT', for SESSION's root.
 Allocate a stable `:id' if absent.  Committed mail wakes an idle root.
 ACKNOWLEDGE receives (SUCCESS ERROR) after commit or rollback.  With nil,
 commit synchronously and signal failure.
 PREPARE, if supplied, must approve RECORD under the publication gate.
-If it declines, or nothing commits and there is no prior receipt, call
-ACKNOWLEDGE with (nil skipped), not success."
+With GUARDED, recheck PREPARE at publication; nil means admission refused.
+Report refusal to ACKNOWLEDGE as (nil nil) for guarded mail.  For other
+prepared mail, report (nil skipped) on refusal or absent commit evidence."
   (let (skipped)
     (niwa-agent-control--enqueue-records
      session "/root" (list record) 'session-mail
@@ -1209,12 +1254,13 @@ ACKNOWLEDGE with (nil skipped), not success."
          (lambda (ok error)
            (if (or skipped (and ok (not (niwa-agent-control-mail-committed-p
                                          session (plist-get record :id)))))
-               (funcall acknowledge nil 'skipped)
+               (funcall acknowledge nil (if guarded error 'skipped))
              (funcall acknowledge ok error)))
        acknowledge)
      (and prepare
           (lambda (record)
-            (if (funcall prepare record) t (setq skipped t) nil))))))
+            (if (funcall prepare record) t (setq skipped t) nil)))
+     guarded)))
 
 (defun niwa-agent-control-release-held-mail (session)
   "Let SESSION's root read unread REPORT mail that nothing has woken it for.
@@ -1234,6 +1280,13 @@ Mark them waking and return non-nil when any was released."
   "Find committed, unread root mail ID in SESSION, or return nil."
   (cl-find id (niwa-agent-control--mailbox session "/root")
            :key (lambda (record) (plist-get record :id)) :test #'equal))
+
+(defun niwa-agent-control-pending-mail (session id)
+  "Find root mail ID needing admission recovery in SESSION."
+  (cl-find-if (lambda (record) (and (plist-get record :pending-recheck)
+                                    (not (plist-get record :uncommitted))
+                                    (equal id (plist-get record :id))))
+              (niwa-session-messages session)))
 
 (defun niwa-agent-control-mark-wake (session mail-id)
   "Mark MAIL-ID's unread root record in SESSION to wake, if not already.
@@ -1277,10 +1330,6 @@ this mail together with its transcript repairs, not as a separate write."
                               :meta '(:termination lost :outcome failure))))
             (niwa-agent-control--identify-record record)
             (push record (niwa-session-messages session))))))))
-
-(defvar niwa-agent-control-recheck-wake-function nil
-  "Function called with a root session and each waking mailbox record.
-It may clear stale wake flags but must not claim or consume the mail.")
 
 (defun niwa-agent-control-recheck-wakes (session)
   "Let the producer recheck waking root mail before SESSION starts a turn."

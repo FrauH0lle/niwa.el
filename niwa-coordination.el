@@ -37,11 +37,16 @@
 
 ;; `niwa-chat'
 (declare-function niwa--chat-buffer "niwa-chat"
-                  (session-name &optional create workspace working-directory))
+                  (session-name &optional create workspace working-directory
+                                draft note-conversation session-id))
 (declare-function niwa--display-chat-buffer "niwa-chat" (chat-buffer))
 (declare-function niwa-workspace-current "niwa-workspace" ())
 (declare-function niwa--ensure-chat-preset "niwa-chat" (buffer))
 (declare-function niwa--workspace-sessions "niwa-chat" (workspace))
+(declare-function niwa-workspace-inbox-check-owner-destination "niwa-workspace-inbox"
+                  (workspace connection thread-id))
+(declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
+                  (workspace connection thread-id task-id))
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
                   (session buffer &optional a b))
@@ -80,7 +85,7 @@
                   (session effort &optional buffer))
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
-                  (session record acknowledge &optional prepare))
+                  (session record acknowledge &optional prepare guarded))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control"
                   (session id))
 (declare-function niwa-agent-control-session-mail-record "niwa-agent-control"
@@ -379,6 +384,16 @@ mail that woke them says otherwise.  A roster is never consulted."
      ((not (member (niwa-session-session-id session) ids))
       "Delegate is only for the workspace chat and its tasks"))))
 
+(defun niwa-coordination-owner-chat-turn-p (session)
+  "Return non-nil for SESSION's local owner turn in the workspace chat."
+  (let ((buffer (niwa-session-root-buffer session)))
+    (and (buffer-live-p buffer)
+         (not (buffer-local-value 'niwa-view--pending-guest-attribution buffer))
+         (not (buffer-local-value 'niwa-view--turn-guest-attribution buffer))
+         (eq 'owner (niwa-coordination-turn-kind session))
+         (equal (niwa-session-session-id session)
+                (plist-get (niwa-coordination--read (niwa-session-workspace session)) :chat-id)))))
+
 (defun niwa-coordination-share-warning (target)
   "Return the forwarding warning for sharing TARGET, or nil.
 TARGET is a data buffer or a session.
@@ -476,11 +491,11 @@ model.  The owner's launch menu never listed that model, so an assignment
                 (equal generation (plist-get request :delivery-generation)))
          (eq (niwa-coordination--phase request) 'launching))))))
 
-(defun niwa-coordination--send (workspace request type sender target-id text done)
+(defun niwa-coordination--send (workspace request type sender target-id text done &optional eligible)
   "Commit REQUEST's TYPE mail TEXT from SENDER to TARGET-ID in WORKSPACE.
 DONE receives t on evidence of admission, nil on failure, or `skipped'
 when admission declined the attempt.  If TARGET-ID is unavailable,
-return nil without calling DONE."
+return nil without calling DONE.  Recheck ELIGIBLE at publication if supplied."
   (let* ((id (plist-get request :id))
          (generation (plist-get request :delivery-generation))
          (was-live (and (niwa-coordination--live-buffer target-id) t))
@@ -501,18 +516,24 @@ return nil without calling DONE."
                          :task-session (if (eq type 'REPORT) sender target-id)))
        (lambda (success error)
          (condition-case err
-             (funcall done (if (eq error 'skipped) 'skipped success))
+             (funcall done (if (or (eq error 'skipped)
+                                   (and eligible (not success) (not error)))
+                               'skipped success))
            (niwa-session-control-fs-reply-timeout
             (niwa-diagnostic-warning
              (niwa-diagnostic-scope workspace) 'niwa
              (format "Request %s: %s; reopen the requester to reconcile the receipt"
                      id (error-message-string err)) :warning))))
        ;; A queued retry can outlive the acknowledgement and its receipt.
-       (lambda (_) (niwa-coordination--mail-still-pending-p workspace id type generation)))
+       (lambda (_)
+         (and (niwa-coordination--mail-still-pending-p workspace id type generation)
+              (or (not eligible) (funcall eligible))))
+       (and eligible t))
       t)))
 
-(defun niwa-coordination--dispatch-assignment (workspace request)
-  "Enqueue REQUEST's saved assignment in WORKSPACE under its stable mail ID."
+(defun niwa-coordination--dispatch-assignment (workspace request &optional settled eligible)
+  "Enqueue REQUEST's saved assignment in WORKSPACE under its stable mail ID.
+Notify SETTLED of success and recheck ELIGIBLE at publication, when supplied."
   (let* ((id (plist-get request :id))
          (niwa-coordination--sending (cons id niwa-coordination--sending)))
     (niwa-coordination--send
@@ -521,14 +542,17 @@ return nil without calling DONE."
      (lambda (outcome)
        (unless (eq outcome 'skipped)
          (niwa-coordination--set-status workspace id (if outcome 'awaiting 'failed)
-                                        :from '(launching)))))))
+                                        :from '(launching)))
+       (when settled (funcall settled (eq outcome t))))
+     eligible)))
 
 (defun niwa-coordination--request (workspace session id task-id assignment launch
-                                            &optional origin)
+                                            &optional origin settled eligible)
   "Record request ID of WORKSPACE from SESSION to TASK-ID; commit its REQUEST mail.
 ASSIGNMENT is the mail body and LAUNCH the resolved launch kept for display.
 When LAUNCH is nil, check and reuse TASK-ID's launch within the write.
-The saved assignment allows replay until the mailbox acknowledges the commit."
+The saved assignment allows replay until the mailbox acknowledges the commit.
+Notify SETTLED of the outcome and recheck ELIGIBLE at publication if supplied."
   (let ((request
          (niwa-coordination--with-store
           workspace
@@ -545,7 +569,7 @@ The saved assignment allows replay until the mailbox acknowledges the commit."
                                            "\n\nWhen finished, send one report to the requester with "
                                            "the Delegate tool's report action.")
                        :origin (or origin (list :kind 'owner))))))))))
-    (unless (niwa-coordination--dispatch-assignment workspace request)
+    (unless (niwa-coordination--dispatch-assignment workspace request settled eligible)
       (niwa-coordination--set-status workspace id 'failed :from '(launching))
       (user-error "Request %s could not be delivered to task session %s" id task-id)))
   (niwa-coordination--get workspace id))
@@ -568,12 +592,29 @@ it owes no report."
       (user-error "Task %s still has an outstanding request" task-id))
     own))
 
-(defun niwa-coordination-launch-task (workspace name launch-request)
+(defun niwa-coordination-register-task (workspace task-id)
+  "Record a saved TASK-ID as an owner task in WORKSPACE."
+  (niwa-coordination--with-store
+   workspace
+   (lambda (store)
+     (let ((tasks (plist-get store :tasks)))
+       (unless (member task-id tasks)
+         (niwa-coordination--write workspace (plist-put store :tasks (cons task-id tasks))))))))
+
+(defun niwa-coordination-task-p (workspace task-id)
+  "Return non-nil if TASK-ID is a saved task registered in WORKSPACE."
+  (member task-id (plist-get (niwa-coordination--read workspace) :tasks)))
+
+(defun niwa-coordination-launch-task (workspace name launch-request &optional session-id)
   "Start a root session in WORKSPACE named NAME per LAUNCH-REQUEST.
 Save its resolved preset, provider and effort before dispatch.  Return the
-resolved launch paired with the task id."
-  (let* ((launch (niwa-launch-resolve launch-request))
-         (buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace)))
+resolved launch paired with the task id.  SESSION-ID is an optional
+identity already reserved by the caller."
+  (niwa-coordination--launch-resolved-task workspace name (niwa-launch-resolve launch-request) session-id))
+
+(defun niwa-coordination--launch-resolved-task (workspace name launch session-id)
+  "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH."
+  (let* ((buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace) nil nil session-id))
          (task-id (with-current-buffer buffer
                     (niwa-preset-apply (plist-get launch :preset) buffer)
                     (niwa-model-set-session-provider
@@ -585,36 +626,51 @@ resolved launch paired with the task id."
                     (niwa-session-artifacts-save niwa--session buffer nil t)
                     (niwa-session-session-id niwa--session))))
     ;; Every launched task is the owner's, before anything is sent to it.
-    (niwa-coordination--with-store
-     workspace
-     (lambda (store)
-       (niwa-coordination--write
-        workspace (plist-put store :tasks (cons task-id (plist-get store :tasks))))))
+    (niwa-coordination-register-task workspace task-id)
     (with-current-buffer buffer (setq niwa-coordination-room-kind 'task))
     (cons launch task-id)))
 
-(defun niwa-coordination-delegate (session assignment &optional launch-request task-id)
+(declare-function niwa-workspace-router-authorized-p "niwa-workspace-router" (session destination))
+(autoload 'niwa-workspace-router-authorized-p "niwa-workspace-router")
+(declare-function niwa-workspace-router-bound "niwa-workspace-router" (workspace connection thread))
+(autoload 'niwa-workspace-router-bound "niwa-workspace-router")
+(declare-function niwa-workspace-router-start "niwa-workspace-router"
+                  (session destination id assignment launch-request origin))
+(autoload 'niwa-workspace-router-start "niwa-workspace-router")
+
+(defun niwa-coordination-delegate (session assignment &optional launch-request task-id destination)
   "Send ASSIGNMENT on behalf of SESSION to an independent root.
 Without TASK-ID, start a new root with the launch LAUNCH-REQUEST allows
 \(`niwa-launch-resolve'); a rejection signals before anything is created or
 sent.  With TASK-ID, a task SESSION launched earlier, send a follow-up to that
 same session, which keeps its own preset and model.  The
-assignment reaches the root as mail in its own mailbox.  Return the stored
-request record."
+assignment reaches the root as mail in its own mailbox.  An owner launch
+may bind DESTINATION, a (CONNECTION . THREAD-ID) pair, before dispatch.
+Return the stored request record."
   (let* ((workspace (niwa-session-workspace session))
          (id (niwa-coordination--request-id))
          (origin (niwa-coordination--origin session)))
+    (when destination
+      (unless (and (consp destination) (not task-id)
+                   (or (niwa-coordination-owner-chat-turn-p session)
+                       (niwa-workspace-router-authorized-p session destination)))
+        (user-error "Only the owner chat or thread's Router can bind an Inbox thread"))
+      (require 'niwa-workspace-inbox)
+      (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination)))
     (if task-id
         (progn
           (when (cl-some #'identity (cl-loop for (_key value) on launch-request
                                              by #'cddr collect value))
             (user-error "A follow-up keeps the task's own setup"))
           (niwa-coordination--request workspace session id task-id assignment nil origin))
-      (let* ((result (niwa-coordination-launch-task
-                      workspace (format "Task %s" (substring id 2 8))
-                      launch-request)))
-        (niwa-coordination--request workspace session id (cdr result) assignment
-                                    (car result) origin)))))
+      (or (and destination (niwa-workspace-router-start session destination id assignment launch-request origin))
+          (let ((result (niwa-coordination-launch-task
+                         workspace (format "Task %s" (substring id 2 8)) launch-request)))
+            (when destination
+              (niwa-workspace-inbox-bind-owner-task
+               workspace (car destination) (cdr destination) (cdr result)))
+            (niwa-coordination--request workspace session id (cdr result) assignment
+                                        (car result) origin))))))
 
 (defun niwa-coordination--deliver (workspace id &optional retry)
   "Commit request ID's saved report in WORKSPACE to its requester's mailbox.
@@ -807,6 +863,8 @@ child may have ended while it was closed."
                          ('delivering sid)
                          ('launching (plist-get request :recipient-id)))))
           (cond
+           ;; Router recovery owns launching mail that needs live Inbox admission.
+           ((and (eq status 'launching) (plist-get (plist-get request :origin) :inbox-route)))
            ((niwa-coordination--settle-lost workspace request))
            ((eq status 'reported) (niwa-coordination--deliver workspace id))
            (holder
@@ -963,13 +1021,18 @@ Return its data buffer."
     (user-error "Session %s is unavailable" session-id)))
 
 ;;;###autoload
+(autoload 'niwa-connections-activate-workspace "niwa-connector-settings")
+
+;;;###autoload
 (defun niwa-coordination-workspace-chat (&optional workspace)
   "Open WORKSPACE's owner chat, creating it the first time.
 Interactively use the current workspace."
   (interactive)
-  (let ((buffer (niwa-coordination-chat (or workspace (niwa-workspace-current)))))
+  (let* ((workspace (or workspace (niwa-workspace-current)))
+         (buffer (niwa-coordination-chat workspace)))
     (with-current-buffer buffer (setq niwa-coordination-room-kind 'workspace))
     (niwa--display-chat-buffer buffer)
+    (niwa-connections-activate-workspace workspace)
     buffer))
 
 (defun niwa-coordination-show-status (workspace)
@@ -1022,6 +1085,9 @@ selected, so a refusal can point at the task without disturbing the caller."
        (niwa-session-workspace niwa--session)
      (niwa-workspace-current))))
 
+(declare-function niwa-workspace-inbox-restore-mail "niwa-workspace-inbox" (session))
+(autoload 'niwa-workspace-inbox-restore-mail "niwa-workspace-inbox")
+
 (defun niwa-coordination--on-session-start ()
   "Settle this session's uncertain requests when it starts, only if it has any.
 Workspaces that never delegated have no record, so an ordinary chat pays one
@@ -1033,6 +1099,9 @@ file-existence check."
           (niwa-coordination-navigation-kind
            (niwa-coordination-navigation (niwa-session-workspace niwa--session))
            (niwa-session-session-id niwa--session)))
+    (when (cl-some (lambda (item) (plist-get item :pending-recheck))
+                   (niwa-session-messages niwa--session))
+      (niwa-workspace-inbox-restore-mail niwa--session))
     (niwa-coordination-replay niwa--session)))
 
 (add-hook 'niwa-session-start-hook #'niwa-coordination--on-session-start)

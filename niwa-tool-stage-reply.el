@@ -48,7 +48,7 @@
 
 ;; `niwa-workspace-outbox'
 (declare-function niwa-workspace-outbox-stage "niwa-workspace-outbox"
-                  (workspace connection event-ref text session-id thread-id))
+                  (workspace connection event-ref text session-id thread-id &optional keep-draft))
 (declare-function niwa-workspace-outbox-adapter "niwa-workspace-outbox" (workspace connection))
 (declare-function niwa-workspace-outbox-deliver "niwa-workspace-outbox" (workspace send-id adapter))
 (declare-function niwa-workspace-outbox-find-send "niwa-workspace-outbox" (workspace send-id))
@@ -71,6 +71,10 @@
   (require 'niwa-workspace-outbox)
   (let* ((session (or (bound-and-true-p niwa--session)
                       (user-error "StageReply requires an active session")))
+         (keep-draft (pcase (plist-get args :keep_as_draft)
+                       ((or 'nil :false :json-false) nil)
+                       ('t t)
+                       (_ (user-error "StageReply: keep_as_draft must be a boolean"))))
          (workspace (niwa-session-workspace session))
          (session-id (niwa-session-session-id session))
          (event-ref (let ((v (plist-get args :event_ref)))
@@ -101,7 +105,7 @@
                     event-ref))
       ;; Stage the send: permission derived from durable settings at stage time.
       (let* ((record (niwa-workspace-outbox-stage
-                      workspace connection event-ref text session-id thread-id))
+                      workspace connection event-ref text session-id thread-id keep-draft))
              (send-id (plist-get record :id))
              (status (plist-get record :status))
              ;; Attempt immediate delivery for :staged records if this exact
@@ -125,11 +129,12 @@
   "Register the StageReply tool."
   (niwa-define-tool
    :name "StageReply"
-   :description "Stage an exact reply to a plugin inbox event.  Workspace checks posting authority before delivery.  A staged reply is not automatically sent until authority is confirmed."
+   :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft."
    :handler #'niwa-tool-stage-reply--handle
    :async-p t
    :args ((event_ref string :required "The source event-id this reply addresses.")
-          (text string :required "Exact reply text to stage."))
+          (text string :required "Exact reply text to stage.")
+          (keep_as_draft boolean :optional "Keep this reply private as a draft, even if posting is allowed."))
    ;; No group membership: an ordinary chat's baseline preset sweeps whole
    ;; groups like `util' into its ToolSearch catalog, which would advertise
    ;; this tool even where it can never succeed.  It is reachable only by

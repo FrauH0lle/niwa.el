@@ -3,13 +3,15 @@
 ;;; Commentary:
 ;; A replayable local source receives events while the host is down.  The
 ;; restarted host uses Inbox receipts to avoid a second task, turn or notice.
-;; Its reviewed reply goes only to the local recording adapter.  Separately,
+;; Its reviewed reply goes only to the local recording connector.  Separately,
 ;; a read-only TRAMP follower sees the owner's committed head without gaining
 ;; authority.  Neither the session lease nor Inbox receipts fence delivery.
 
 ;;; Code:
 
-(require 'niwa-recording-adapter)
+(require 'niwa-recording-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-recording-test-support"))
 (require 'niwa-tool-stage-reply)
 (require 'button)
 (require 'niwa-session-control-transfer)
@@ -19,6 +21,7 @@
 (require 'niwa-pending-inputs)
 (require 'tramp-sh)
 (require 'niwa-chat)
+(require 'niwa-workspace-inbox)
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
@@ -42,7 +45,7 @@
   "Allow Alice to start WORKSPACE's CONNECTION and Bob to follow up."
   (niwa-workspace-inbox-write-settings
    workspace connection
-   (niwa-recording-adapter-settings
+   (niwa-recording-test--settings
     connection 'reviewed '((:name "alice" :when (:author "alice") :reply_permission inherit))
     '(:author "bob"))))
 
@@ -51,25 +54,31 @@
   (dolist (file (directory-files source t "\\.eld\\'"))
     (let* ((event (niwa--read-data-file file))
            (id (plist-get event :event-id)))
-      (niwa-workspace-inbox-submit
-       workspace connection event
-       (lambda (_ok)
-         (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
-                                          workspace connection id) :status)))
-         (niwa-recording-adapter-acknowledge adapter id)
-         (niwa-workspace-outbox-notify-owner
-          workspace (concat connection ":" id) (concat "Recorded catch-up event " id)))))))
+      (niwa-recording-test--offer adapter event)
+      (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
+                                       workspace connection id) :status)))
+      (niwa-workspace-outbox-notify-owner
+       workspace (concat connection ":" id) (concat "Recorded catch-up event " id)))))
+
+(defun niwa-catchup-test--received (adapter)
+  "Return a sorted list of distinct event IDs acked by ADAPTER."
+  (sort (delete-dups (niwa-recording-test--received adapter)) #'string<))
 
 (defun niwa-catchup-test--turns (text)
   "Return how many recorded provider requests carry TEXT."
   (cl-count-if (lambda (p) (string-search text p))
                niwa-coordination-test--payloads))
 
+(defmacro niwa-catchup-test--with-workspace (&rest body)
+  "Run BODY in a hosted workspace with managed connector fixtures."
+  (declare (indent 0) (debug t))
+  `(niwa-coordination-test--with-workspace
+     (niwa-recording-test--with-processes ,@body)))
+
 (niwa-deftest niwa-hosted-catchup/replays-without-duplicating-a-busy-task (:quiet t)
-  (niwa-coordination-test--with-workspace
+  (niwa-catchup-test--with-workspace
     (let* ((source (file-name-concat root "source"))
            (connection "recording-01")
-           (niwa-workspace-outbox--adapter-registry (make-hash-table :test #'equal))
            (receipts (lambda () (plist-get (niwa-workspace-inbox--read workspace) :receipts))))
       (make-directory source)
       (niwa-catchup-test--settings workspace connection)
@@ -77,27 +86,26 @@
       (niwa-catchup-test--drop source "c2" "bob" "CATCHUP-TWO")
       (should-not (funcall receipts))
       (should-not niwa-coordination-test--payloads)
-      (let ((adapter (niwa-recording-connection-start workspace connection)))
+      (let ((adapter (niwa-recording-test--start workspace connection)))
         (niwa-catchup-test--poll workspace connection source adapter)
-        (niwa-test--await 5 "source never acknowledged both events"
-          (= 2 (length (niwa-recording-adapter-received adapter)))))
+        (should (equal '("c1" "c2") (niwa-catchup-test--received adapter)))
+        (niwa-recording-test--stop adapter))
       (niwa-test--await 5 "catch-up turn never ran"
         (= 1 (niwa-catchup-test--turns "CATCHUP-ONE")))
       (let* ((original (funcall receipts))
              (notices (niwa-workspace-outbox-notices workspace))
              (task (niwa-workspace-inbox-route workspace connection niwa-catchup-test--thread))
-             (adapter (niwa-recording-connection-start workspace connection)))
+             (adapter (niwa-recording-test--start workspace connection)))
         (should (= 2 (length original)))
         (should (= 2 (length notices)))
         (niwa-catchup-test--poll workspace connection source adapter)
-        (should (equal '("c1" "c2") (sort (copy-sequence (niwa-recording-adapter-received adapter))
-                                          #'string<)))
+        (should (equal '("c1" "c2") (niwa-catchup-test--received adapter)))
         (should (equal original (funcall receipts)))
         (should (equal notices (niwa-workspace-outbox-notices workspace)))
         (niwa-catchup-test--drop source "c3" "bob" "CATCHUP-THREE")
         (niwa-catchup-test--poll workspace connection source adapter)
         (niwa-test--await 5 "new event after replay never acknowledged"
-          (member "c3" (niwa-recording-adapter-received adapter)))
+          (member "c3" (niwa-recording-test--received adapter)))
         (should task)
         (should (= 3 (length (funcall receipts))))
         (dolist (receipt (funcall receipts))
@@ -125,7 +133,7 @@ meets the first one's state."
                 (lambda (&rest args)
                   (if first (progn (setq first nil) (getenv "NIWA_HOSTED_CATCHUP_STORE"))
                     (apply orig args)))))
-       (niwa-coordination-test--with-workspace ,@body))))
+       (niwa-catchup-test--with-workspace ,@body))))
 
 (defun niwa-catchup-test--event-ids (request)
   "Return the event ids ACP's hook selected into REQUEST."
@@ -157,15 +165,17 @@ Return the event ids it claims."
       (with-current-buffer "*niwa reply review*"
         (should (search-forward text nil t))
         (forward-button 1)
-        (should-not (niwa-recording-adapter-sent adapter))
+        (should-not (niwa-recording-test--posts adapter))
         (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
           (push-button (point))))
-      (let ((recorded (niwa-recording-adapter-sent adapter)))
+      (niwa-test--await 5 "The reviewed reply did not settle"
+        (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))
+      (let ((recorded (niwa-recording-test--posts adapter)))
         (should (= 1 (length recorded)))
         (should (equal text (plist-get (car recorded) :text)))
-        (should (equal task (plist-get (car recorded) :session-id)))
-        (should (equal "c2" (plist-get (car recorded) :event-ref)))
-        (should (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))))))
+        (should (equal id (plist-get (car recorded) :send_id)))
+        (should (equal task (plist-get draft :session-id)))
+        (should (equal "c2" (plist-get (car recorded) :in_reply_to)))))))
 
 (defun niwa-catchup-test--child (engine phase)
   "Body of one child Emacs.  ENGINE is `gptel' or `acp'; PHASE 1 or 2.
@@ -182,12 +192,12 @@ Skip unless the parent test provided a store."
                  (if (eq engine 'acp) #'ignore
                    (symbol-function 'niwa-pending-inputs-offer-root-event))))
         (when (= phase 1) (niwa-catchup-test--settings workspace connection))
-        (let ((adapter (niwa-recording-connection-start workspace connection)))
+        (let ((adapter (niwa-recording-test--start workspace connection)))
           (niwa-catchup-test--poll workspace connection source adapter)
           (if (= phase 1)
               (progn
                 (niwa-test--await 10 "c1 never acknowledged"
-                  (equal '("c1") (niwa-recording-adapter-received adapter)))
+                  (equal '("c1") (niwa-catchup-test--received adapter)))
                 (if (eq engine 'acp)
                     (should (equal '("c1")
                                    (niwa-catchup-test--claim workspace connection)))
@@ -197,9 +207,7 @@ Skip unless the parent test provided a store."
                  (file-name-concat out "ready")
                  (niwa-workspace-inbox-route workspace connection niwa-catchup-test--thread))
                 (while t (sleep-for 1)))
-            (niwa-test--await 10 "source never acknowledged replay and follow-up"
-              (equal '("c1" "c2") (sort (copy-sequence (niwa-recording-adapter-received adapter))
-                                        #'string<)))
+            (should (equal '("c1" "c2") (niwa-catchup-test--received adapter)))
             (when (eq engine 'gptel)
               (niwa-test--await 10 "follow-up turn never started"
                 (= 1 (niwa-catchup-test--turns "CATCHUP-TWO")))
@@ -227,6 +235,40 @@ Skip unless the parent test provided a store."
 
 (niwa-deftest niwa-hosted-restart-child/acp-phase-2 (:quiet t)
   (niwa-catchup-test--child 'acp 2))
+
+(defun niwa-catchup-test--admitting-child (phase)
+  "Exercise PHASE of the killed-before-binding connector host."
+  (unless (getenv "NIWA_HOSTED_CATCHUP_STORE") (ert-skip "child of the restart fixture"))
+  (let* ((source (getenv "NIWA_HOSTED_CATCHUP_SOURCE"))
+         (ready (file-name-concat (getenv "NIWA_HOSTED_CATCHUP_OUT") "ready"))
+         (niwa-test--write-roots (append (list source (file-name-directory ready)
+                                              (getenv "NIWA_HOSTED_CATCHUP_STORE")) niwa-test--write-roots))
+         (connection "recording-01"))
+    (niwa-catchup-test--in-store
+      (when (= phase 1) (niwa-catchup-test--settings workspace connection))
+      (let ((adapter (niwa-recording-test--start workspace connection)))
+        (if (= phase 1)
+            (cl-letf (((symbol-function 'niwa-workspace-inbox--bind)
+                       (lambda (&rest _)
+                         (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "c1"))
+                                (id (plist-get receipt :recipient-id)))
+                           (should (eq 'admitting (plist-get receipt :status)))
+                           (should (stringp id))
+                           (should (equal (list id) (plist-get (niwa-coordination--read workspace) :tasks)))
+                           (niwa--write-private-data-file ready id)
+                           (while t (sleep-for 1))))))
+              (niwa-catchup-test--poll workspace connection source adapter))
+          (let ((id (niwa--read-data-file ready)))
+            (niwa-catchup-test--poll workspace connection source adapter)
+            (should (equal (list id) (plist-get (niwa-coordination--read workspace) :tasks)))
+            (should (equal id (niwa-workspace-inbox-route workspace connection niwa-catchup-test--thread)))
+            (should (equal '("c1") (niwa-catchup-test--received adapter)))))))))
+
+(niwa-deftest niwa-hosted-restart-child/admitting-phase-1 (:quiet t)
+  (niwa-catchup-test--admitting-child 1))
+
+(niwa-deftest niwa-hosted-restart-child/admitting-phase-2 (:quiet t)
+  (niwa-catchup-test--admitting-child 2))
 
 (defun niwa-catchup-test--run-child (engine phase env &optional until-file)
   "Run child Emacs ENGINE/PHASE with ENV; with UNTIL-FILE, SIGKILL it once seen.
@@ -256,6 +298,23 @@ Return the exit status or signal name."
       (prog1 (process-status process)
         (unless until-file (ert-info ((buffer-string)) (should (= 0 (process-exit-status process)))))
         (when until-file (should (= 9 (process-exit-status process))))))))
+
+(niwa-deftest niwa-workspace-inbox-replay/recovers-task-id-after-host-kill (:quiet t)
+  (let* ((root (make-temp-file "niwa-restart-admitting-" t))
+         (store (file-name-concat root "store"))
+         (source (file-name-concat root "source"))
+         (env (list (concat "NIWA_HOSTED_CATCHUP_STORE=" store)
+                    (concat "NIWA_HOSTED_CATCHUP_SOURCE=" source)
+                    (concat "NIWA_HOSTED_CATCHUP_OUT=" root)))
+         (niwa-test--write-roots (cons root niwa-test--write-roots)))
+    (unwind-protect
+        (progn
+          (make-directory source)
+          (make-directory store)
+          (niwa-catchup-test--drop source "c1" "alice" "Retry this event")
+          (should (eq 'signal (niwa-catchup-test--run-child 'admitting 1 env (file-name-concat root "ready"))))
+          (should (eq 'exit (niwa-catchup-test--run-child 'admitting 2 env))))
+      (delete-directory root t))))
 
 (defun niwa-catchup-test--restart (engine)
   "Kill an ENGINE host after it took c1; restart it on its store with c2 delivered."

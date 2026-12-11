@@ -1,0 +1,8 @@
+{
+  "name": "github",
+  "version": "1.0.0",
+  "protocol": 1,
+  "command": ["python3", "-B", "connector/main.py"],
+  "settings": "settings.json",
+  "provides": ["inbox", "outbox"]
+}

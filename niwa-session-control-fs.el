@@ -1636,7 +1636,7 @@ LOCK-DIRECTORY is its optional target-side lock."
                               (not (and niwa-session-control-fs--local-helper
                                         (process-get niwa-session-control-fs--local-helper 'busy)))
                               (niwa-session-control-fs--pooled-helper))))
-             (pipe (and (not helper) (not arguments)
+             (pipe (and (not inhibit-quit) (not helper) (not arguments)
                         (niwa-session-control-fs--pipe-capable-p remote)
                         (generate-new-buffer " *niwa-control-fs-request*")))
              (input (unless (or helper arguments pipe)

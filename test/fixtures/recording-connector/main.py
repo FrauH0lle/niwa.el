@@ -1,0 +1,72 @@
+"""A stdlib-only connector with a file-backed fake receiver, for ERT."""
+
+import json
+from pathlib import Path
+import sys
+
+
+def emit(kind, **fields):
+    print(json.dumps({"type": kind, **fields}), flush=True)
+
+
+def record(path, message):
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(message) + "\n")
+
+
+def posts(path):
+    if path.exists():
+        return {post["send_id"]: post for post in map(json.loads, path.read_text().splitlines())}
+    return {}
+
+
+def main():
+    # Split the first frame across writes; stderr must not be interpreted as stdout.
+    print('{"type":', end="", flush=True)
+    print("recording connector stderr", file=sys.stderr, flush=True)
+    print('"ready"}', flush=True)
+    for line in sys.stdin:
+        message = json.loads(line)
+        kind = message["type"]
+        if kind == "configure":
+            root = Path(message["state_dir"])
+            receiver = root / "posts.jsonl"
+            if message.get("probe"):
+                emit("configured", ok=True, account="fresh probe", can_read=True, can_post=True)
+                return
+            retry = message["values"].get("retry")
+            attempted = root / "configured-once"
+            if retry and not attempted.exists():
+                attempted.touch()
+                emit("configured", ok=False, retryable=True, retry_in=1, error="Temporary refusal")
+                if retry == "exit":
+                    return
+            emit("configured", ok=True, account="recording", can_read=True, can_post=True)
+            for event in message["values"].get("events", []):
+                emit("event", **event)
+        record(root / "input.jsonl", message)
+        if kind == "fixture_event":
+            emit("event", **message["event"])
+        elif kind in ("send", "status"):
+            send_id = message["send_id"]
+            if send_id in posts(receiver):
+                emit("send_result", send_id=send_id, state="sent", remote_id=send_id)
+            elif kind == "status":
+                emit("send_result", send_id=send_id, state="unknown")
+            else:
+                thread = message["thread_id"]
+                if thread == "crash-before":
+                    return
+                if thread in ("gone", "refuse"):
+                    emit("send_result", send_id=send_id,
+                         state="gone" if thread == "gone" else "not_sent",
+                         error="Thread is locked" if thread == "refuse" else None)
+                    continue
+                record(receiver, message)
+                if thread == "crash-after":
+                    return
+                emit("send_result", send_id=send_id, state="sent", remote_id=send_id)
+
+
+if __name__ == "__main__":
+    main()
