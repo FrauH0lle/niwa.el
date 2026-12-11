@@ -355,7 +355,10 @@ resource capture. It never receives a live execution record.
 remote operation?  Durable target I/O started from a timer, a process
 filter, or redisplay must not nest inside an in-flight TRAMP command, so
 callers route deferrable work through `niwa-transport-run-when-idle`
-and it runs when the connection is quiet. Deferred work that owns an
+and it runs when the connection is quiet. A synchronous control program,
+locked or not, and every control-lock section count as busy too: their
+waits run timers, and work started there would nest inside the durable
+operation that issued them. Deferred work that owns an
 in-memory admission fence supplies cancellation cleanup so transport teardown
 cannot leave the session permanently busy. Lifecycle events that may fire
 repeatedly (turn completion, activation, buffer kill) arm one coalesced

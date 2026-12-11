@@ -176,7 +176,8 @@ Paced processes continue."
   (> niwa-transport--depth 0))
 
 (defvar niwa-transport--section nil
-  "Non-nil while this process holds or is taking control locks.")
+  "Non-nil while this process holds or is taking control locks.
+A synchronous control program counts too, locked or not.")
 
 (defun niwa-transport-call-in-section (thunk)
   "Call THUNK as a durable section holding control locks.

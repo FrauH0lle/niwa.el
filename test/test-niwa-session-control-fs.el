@@ -109,6 +109,31 @@
               (should (equal '(0 0) (nth 2 row)))))
         (delete-directory root t)))))
 
+(niwa-deftest niwa-session-control-fs-run-program/idle-work
+  (:doc "idle work offered during a lockless program runs once, after the program returns")
+  (let* ((root (make-temp-file "niwa-program-idle-" t))
+         (path (file-name-concat root "file"))
+         (niwa-transport--enabled-p t)
+         (run (symbol-function 'niwa-session-control-fs--run-program))
+         (calling t) delivered)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-session-control-fs--run-program)
+                   (lambda (&rest args)
+                     ;; A timer firing in the helper wait offers work this way.
+                     (niwa-transport-run-when-idle
+                      'program nil (lambda () (push calling delivered)))
+                     (apply run args))))
+          (niwa-session-control-fs-program-value
+           (car (niwa-session-control-fs-run-program
+                 (list (list :op 'create :path path :content "x")))))
+          (setq calling nil)
+          (should-not delivered)
+          (with-timeout (10 (ert-fail "Offered idle work never ran"))
+            (while (null delivered) (accept-process-output nil 0.05)))
+          (accept-process-output nil 0.2)
+          (should (equal '(nil) delivered)))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-session-control-fs-lock-session-run
   (:doc "large and non-ASCII frames survive a stopped program without leaking into the next call")
   (let* ((root (make-temp-file "niwa-control-frames-" t))

@@ -1577,11 +1577,16 @@ Each result carries
 signal contract of the single-operation wrappers per operation."
   ;; A synchronous program blocks the editor for its whole round trip,
   ;; so a long one is worth attributing to a pause.
-  (niwa-telemetry-measure
-   nil 'control-program niwa-session-control-fs--measure-min-ms
-   (lambda () (niwa-session-control-fs--run-program operations lock-directory))
-   :kind (plist-get (car operations) :op)
-   :operation-count (length operations)))
+  ;; Its waits run timers, and a lockless program is often a durable
+  ;; operation's read before it takes locks.  Idle work started there would
+  ;; nest inside that operation, so it queues as it does under the locks.
+  (niwa-transport-call-in-section
+   (lambda ()
+     (niwa-telemetry-measure
+      nil 'control-program niwa-session-control-fs--measure-min-ms
+      (lambda () (niwa-session-control-fs--run-program operations lock-directory))
+      :kind (plist-get (car operations) :op)
+      :operation-count (length operations)))))
 
 (defun niwa-session-control-fs--run-program (operations &optional lock-directory)
   "Run OPERATIONS as `niwa-session-control-fs-run-program' documents.
