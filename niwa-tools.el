@@ -811,19 +811,8 @@ Router mail stays unread until its decision is durable."
         (niwa-agent-control-acknowledge-mail context (cl-remove-if #'niwa-tools--router-mail-p messages)))
     (niwa-agent-control-acknowledge-mail context messages)))
 
-(defvar niwa-tools-mailbox-claim-function nil
-  "Function to durably gate a mailbox message's first dispatch, or nil.
-Called by `niwa-tools--mailbox-new-messages' as (FUNCTION CONTEXT MESSAGE)
-for each message neither CONTEXT's buffer already shows delivered.  A
-return of non-nil excludes MESSAGE from this round's dispatch entirely --
-the function is expected to have already resolved it on its own terms (for
-example, by durably recording the attempt and, on a repeat for a message it
-judges still unsettled, retiring the original and enqueueing a visibly
-marked replacement through the ordinary mailbox).  A nil return, including
-when this variable is nil, changes nothing: MESSAGE dispatches exactly as
-before.  Exactly one caller (currently `niwa-workspace-inbox.el') installs
-this, scoped to its own message ids; every other message, and every
-ordinary chat with no such plugin loaded, is unaffected.")
+(declare-function niwa-workspace-inbox--claim-dispatch "niwa-workspace-inbox" (context message))
+(autoload 'niwa-workspace-inbox--claim-dispatch "niwa-workspace-inbox")
 
 (defun niwa-tools--mailbox-claim (context message &optional owner)
   "Return non-nil when MESSAGE cannot dispatch for CONTEXT on turn OWNER."
@@ -888,9 +877,8 @@ function; the caller claims what it emits with
            ;; save.  A crash before the next save loses it, so a fresh
            ;; resume's reloaded buffer cannot tell "never dispatched" from
            ;; "dispatched, then interrupted before its own render was
-           ;; saved" -- both look identically absent here.  A claim
-           ;; function, when one plugin installs it, gets a chance to
-           ;; settle that ambiguity from its OWN durable state instead.
+           ;; saved" -- both look identically absent here.  The Inbox claim
+           ;; can settle that ambiguity from its own durable state instead.
            ((and (not unclaimed) (niwa-tools--mailbox-claim context message owner)))
            (t (push message fresh))))
         (when repeated

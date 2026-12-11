@@ -174,12 +174,13 @@ Return the event IDs claimed from CONNECTION's task mailbox."
         (niwa-claude-code-context-prepare request 'start)
         (niwa-catchup-test--event-ids request)))))
 
-(defun niwa-catchup-test--review-reply (workspace task adapter)
-  "Stage c2's reply from TASK in WORKSPACE and record it via ADAPTER only after review."
+(defun niwa-catchup-test--review-reply (workspace connection task adapter)
+  "Stage TASK's reply to CONNECTION's c2 in WORKSPACE.
+Record it via ADAPTER only after review."
   (let ((text "Confirmed after restart.\n\n  Build ✓\n")
         (session (niwa-workspace-inbox--resolve-session workspace task)))
     (with-current-buffer (niwa-session-root-buffer session)
-      (niwa-tool-stage-reply--handle #'ignore (list :event_ref "c2" :text text)))
+      (niwa-tool-stage-reply--handle #'ignore (list :connection connection :event_ref "c2" :text text)))
     (let* ((draft (car (niwa-workspace-outbox-sends workspace)))
            (id (plist-get draft :id)))
       (should (eq 'draft-only (plist-get draft :status)))
@@ -244,7 +245,7 @@ Skip unless the parent test provided a store."
                             (and buffer (buffer-local-value 'niwa-pending-inputs--wake-refusal buffer))))
                 (= 1 (niwa-catchup-test--turns "CATCHUP-TWO")))
               (niwa-catchup-test--review-reply
-               workspace (niwa--read-data-file (file-name-concat out "ready")) adapter))
+               workspace connection (niwa--read-data-file (file-name-concat out "ready")) adapter))
             (with-temp-file (file-name-concat out "result.eld")
               (let ((claimed (when (eq engine 'acp)
                                (niwa-test--await 10 "c2 was not published"

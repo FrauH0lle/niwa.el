@@ -6,13 +6,14 @@
 ;; event's thread may call it; workspace delivery derives permission from durable
 ;; settings at stage and delivery time, never from a model-supplied value.
 ;;
-;; The tool takes two required arguments:
+;; The tool takes three required arguments:
+;;   :connection -- the source connection named in the Inbox mail
 ;;   :event_ref  -- the source event-id the reply addresses
 ;;   :text       -- the exact reply text
 ;;
 ;; The handler refuses when:
 ;;   - called outside a session
-;;   - no inbox record exists for the event-ref in this workspace
+;;   - no Inbox record exists for the connection and event ID in this workspace
 ;;   - the current session is not the responsible session for that thread
 ;;   - a later release/rebind has superseded the event's own admission
 ;;     generation (an old or missing generation never borrows the thread's
@@ -49,7 +50,7 @@
 ;; `niwa-workspace-inbox'
 (declare-function niwa-workspace-inbox-restore-session-tools "niwa-workspace-inbox" (session))
 (declare-function niwa-workspace-inbox-find-receipt-for-recipient "niwa-workspace-inbox"
-                  (workspace event-id recipient-id))
+                  (workspace connection event-id recipient-id))
 (declare-function niwa-workspace-inbox-route "niwa-workspace-inbox" (workspace connection thread-id))
 (declare-function niwa-workspace-inbox-binding-epoch "niwa-workspace-inbox"
                   (workspace connection thread-id))
@@ -134,20 +135,20 @@ blocks enter the transcript only at the next model input boundary."
                        (_ (user-error "StageReply: keep_as_draft must be a boolean"))))
          (workspace (niwa-session-workspace session))
          (session-id (niwa-session-session-id session))
+         (connection (let ((v (plist-get args :connection)))
+                       (if (and (stringp v) (not (string-blank-p v))) v
+                         (user-error "StageReply: connection is required"))))
          (event-ref (let ((v (plist-get args :event_ref)))
                       (if (and (stringp v) (not (string-empty-p v))) v
                         (user-error "StageReply: event_ref is required"))))
          (text (let ((v (plist-get args :text)))
                  (if (and (stringp v) (string-match-p "\\S-" v)) v
                    (user-error "StageReply: text must not be empty"))))
-         ;; Look up the event scoped to this session: the same event-id
-         ;; string from a different connection must never be selected.
          (receipt (niwa-workspace-inbox-find-receipt-for-recipient
-                   workspace event-ref session-id)))
+                   workspace connection event-ref session-id)))
     (unless receipt
-      (user-error "StageReply: no inbox event %s in this workspace" event-ref))
-    (let* ((connection (plist-get receipt :connection))
-           (thread-id (or (plist-get receipt :thread-id)
+      (user-error "StageReply: no inbox event %s on connection %s for this session" event-ref connection))
+    (let* ((thread-id (or (plist-get receipt :thread-id)
                           (user-error "StageReply: event %s has no reply destination" event-ref)))
            (responsible-id (niwa-workspace-inbox-route workspace connection thread-id)))
       ;; Only the responsible session may stage a reply.
@@ -196,7 +197,8 @@ blocks enter the transcript only at the next model input boundary."
    :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft. Follow the owner's public reply guidance; if you have not been given its current state, nothing is staged and the call returns it."
    :handler #'niwa-tool-stage-reply--handle
    :async-p t
-   :args ((event_ref string :required "The source event-id this reply addresses.")
+   :args ((connection string :required "The connection shown with event_ref in Inbox mail.")
+          (event_ref string :required "The source event-id on that connection.")
           (text string :required "Exact reply text to stage.")
           (keep_as_draft boolean :optional "Keep this reply private as a draft, even if posting is allowed."))
    ;; No group membership: an ordinary chat's baseline preset sweeps whole

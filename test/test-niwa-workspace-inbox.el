@@ -29,12 +29,14 @@
 
 ;;; Fault proof: durable prefixes and changed facts at the real uptake seams.
 
-(defun niwa-inbox-test--uptake (session engine &optional live)
-  "Return model-visible mail text for SESSION through ENGINE, with LIVE buffer context."
+(defun niwa-inbox-test--uptake (session engine &optional live model-info)
+  "Return SESSION's mail text through ENGINE, with LIVE buffer context.
+MODEL-INFO represents the model selected for the turn, when supplied."
   (let* ((buffer (and live (niwa-session-root-buffer session)))
          (data (list :messages []))
-         (info (list :buffer buffer :data data
-                     :position (and buffer (with-current-buffer buffer (point-max-marker))))))
+         (info (append (list :buffer buffer :data data
+                             :position (and buffer (with-current-buffer buffer (point-max-marker))))
+                       model-info)))
     (if (eq engine 'acp)
         (let ((request (niwa-request--create :session session)))
           (setf (niwa-engine-info request) info)
@@ -47,7 +49,7 @@
                     ((symbol-function 'niwa-tools--insert-session-injected-prompt) #'always))
             (niwa-tools--handle-message-inject fsm)))
         (mapconcat (lambda (item) (plist-get item :content))
-                   (plist-get data :messages) "\n")))))
+                   (or (plist-get data :input) (plist-get data :messages)) "\n")))))
 
 (defun niwa-inbox-test--mail (session connection event-id epoch)
   "Return SESSION's copy of EVENT-ID for CONNECTION and EPOCH."
@@ -86,13 +88,14 @@
 (defun niwa-inbox-test--consume (session engine)
   "Return mail text SESSION's live ENGINE turn takes up and acknowledges.
 ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
-  (if (eq engine 'gptel)
-      (niwa-inbox-test--uptake session engine t)
-    (with-current-buffer (niwa-session-root-buffer session)
+  (with-current-buffer (niwa-session-root-buffer session)
+    (if (eq engine 'gptel)
+        (niwa-inbox-test--uptake session engine t (list :backend gptel-backend :model gptel-model))
       (let ((request (niwa-request--create :session session :id "consume-proof")))
         (setq-local niwa--current-request request)
         (setf (niwa-engine-info request)
-              (list :buffer (current-buffer) :data (list :messages []) :position (point-max-marker)))
+              (list :buffer (current-buffer) :data (list :messages []) :position (point-max-marker)
+                    :backend gptel-backend :niwa-acknowledged-model gptel-model))
         (niwa-claude-code-context-system request "Fixture system")
         (let ((body (niwa-claude-code-context-prepare request)))
           (when body
@@ -316,6 +319,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                   ((symbol-function 'niwa-workspace-inbox-semantic-request)
                    (lambda (_criterion facts callback) (push (cons (plist-get facts :body) callback) verdicts))))
           (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless
+                                 router-assignment-unknown router-assignment-released matcher-changed author-veto
                                  router-correction router-declined observer-veto
                                  router-observed router-observed-other router-observed-close
                                  router-observed-correction router-observed-promoted
@@ -325,12 +329,14 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
               (when (memq scenario '(semantic-before semantic-after budget router-correction router-declined))
                 (setf (plist-get inbox :semantic) "Match a regression"))
               (when (memq scenario '(router-bounded router-threadless router-correction router-declined
+                                     router-assignment-unknown router-assignment-released
                                      router-observed router-observed-other router-observed-close
                                      router-observed-correction router-observed-promoted
                                      router-observed-promoted-unpublished
                                      router-observed-lost-wake router-promoted-lost-wake))
                 (setf (plist-get inbox :on_new_thread) 'ask-router))
               (when (memq scenario '(router-correction observer-veto router-observed-other router-observed-promoted
+                                     router-assignment-unknown router-assignment-released matcher-changed author-veto
                                      router-promoted-lost-wake
                                      router-observed-promoted-unpublished))
                 (setq settings (plist-put settings :source '("recording"))))
@@ -342,6 +348,29 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                         (:name "second" :when (:author "bob")))))
               (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :inbox inbox))))
           (pcase scenario
+            ('empty-facts
+             (offer "seed" "SEED-TEXT")
+             (let ((target (session)))
+               (mail target "seed")
+               (should (string-search "SEED-TEXT" (uptake target)))
+               (niwa-test--await 5 "Seed was not acknowledged" (member "seed" acks))
+               (niwa-workspace-inbox-submit
+                workspace connection
+                (list :thread-id thread :event-id "empty"
+                      :facts (niwa-connector--facts (json-parse-string "{}")))
+                (lambda (ok) (when ok (push "empty" acks))))
+               (offer "next" "NEXT-TEXT")
+               (mail target "empty")
+               (should-not (niwa-workspace-inbox-prune-wakes target))
+               (should (niwa-agent-control-wake-pending-p target))
+               (let ((text (uptake target)))
+                 (should (string-search "event_ref: empty" text))
+                 (should-not (string-search "NEXT-TEXT" text)))
+               (niwa-test--await 5 "Empty event was not acknowledged" (member "empty" acks))
+               (mail target "next")
+               (should (string-search "NEXT-TEXT" (uptake target)))
+               (niwa-test--await 5 "Subsequent event was not acknowledged" (member "next" acks))
+               (should (equal '("next" "empty" "seed") acks))))
             ((or 'observer 'observer-correction)
              (offer "seed" "SEED-TEXT")
              (let* ((primary (session))
@@ -407,7 +436,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (niwa-test--await 5 "Corrected offer not acknowledged after observer publication" (member "next" acks))
                  (should (string-search "CORRECTED-BODY" (uptake observer))))
                (should-not (string-search "CORRECTED-BODY" (uptake primary)))))
-            ((or 'first-save-live 'first-save-cold)
+            ((or 'first-save-live 'first-save-cold 'first-save-released)
              (let ((save (symbol-function 'niwa-session-artifacts-save)) path buffer id)
                (cl-letf (((symbol-function 'niwa-session-artifacts-save)
                           (lambda (target buf &rest args)
@@ -419,6 +448,9 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                                   (throw 'first-save 'cut))
                               (apply save target buf args)))))
                  (should (eq 'cut (catch 'first-save (offer "a" "FIRST-SAVE"))))
+                 (when (eq scenario 'first-save-released)
+                   (niwa-workspace-inbox-release workspace connection thread)
+                   (should (eq 'cut (catch 'first-save (offer "a" "FIRST-SAVE")))))
                  (when (eq scenario 'first-save-live)
                    (catch 'first-save (offer "a" "FIRST-SAVE"))))
                (should (file-directory-p path))
@@ -515,6 +547,55 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
              (funcall (cdar verdicts) '(match . "Current match"))
              (mail (session) "a")
              (should (string-search "PRIOR-BODY-9" (uptake (session)))))
+            ((or 'matcher-changed 'author-veto)
+             (offer "a" "FROZEN-ADMISSION")
+             (let ((target (session)))
+               (mail target "a")
+               (let ((inbox (copy-tree (plist-get settings :inbox))))
+                 (setf (plist-get inbox :start_rules) '((:name "bob" :when (:author "bob"))))
+                 (niwa-workspace-inbox-commit-settings workspace connection
+                                                      (plist-put settings :inbox inbox)))
+               (when (eq scenario 'author-veto)
+                 (offer "a" "VETOED-ADMISSION" nil '(:author_allowed :false)))
+               (let ((text (uptake target)))
+                 (should (eq (eq scenario 'matcher-changed)
+                             (and (string-search "FROZEN-ADMISSION" text) t)))
+                 (should-not (string-search "VETOED-ADMISSION" text)))))
+            ((or 'router-assignment-unknown 'router-assignment-released)
+             (offer "a" "ROUTER-LEAD")
+             (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                   (destination (cons connection thread))
+                   (text "ROUTER-ASSIGNMENT-MARKER"))
+               (niwa-inbox-test--take-router chat engine 1)
+               (let* ((request (niwa-coordination-delegate chat text nil nil destination))
+                      (id (plist-get request :id))
+                      (target (session))
+                      (mail-id (concat "request:" id))
+                      (file (niwa-workspace-inbox--file workspace))
+                      (backup (concat file ".held")))
+                 (niwa-test--await 5 "Assignment was not committed"
+                   (and (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))
+                        (plist-get (niwa-agent-control-session-mail-record target mail-id) :wake)))
+                 (if (eq scenario 'router-assignment-released)
+                     (progn
+                       (niwa-workspace-inbox-release workspace connection thread)
+                       (should-not (string-search text (uptake target)))
+                       (let ((settled (niwa-coordination--get workspace id)))
+                         (should (eq 'aborted (plist-get settled :status)))
+                         (should (eq 'released (plist-get settled :inbox-reason)))))
+                   (rename-file file backup)
+                   (unwind-protect
+                       (progn
+                         (should-not (string-search text (uptake target)))
+                         (should (niwa-workspace-inbox-prune-wakes target))
+                         (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
+                         (should (plist-get (niwa-agent-control-session-mail-record target mail-id) :wake)))
+                     (rename-file backup file))
+                   (let* ((received (niwa-inbox-test--consume target engine))
+                          (start (string-search text received)))
+                     (should start)
+                     (should-not (string-search text received (+ start (length text)))))
+                   (should-not (string-search text (niwa-inbox-test--consume target engine)))))))
             ('router-correction
              (offer "a" "ORIGINAL-LEAD")
              (funcall (cdar verdicts) '(match . "A matched"))
@@ -534,6 +615,20 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                (offer "b" "EDITED-FOLLOWER")
                (should (= 2 (length verdicts)))
                (should-not acks)
+               (let ((save (symbol-function 'niwa-session-artifacts-save)) unsaved)
+                 (catch 'first-save
+                   (cl-letf (((symbol-function 'niwa-session-artifacts-save)
+                              (lambda (target buffer &rest args)
+                                (if (niwa-coordination-externally-triggered-p target)
+                                    (progn
+                                      (setq unsaved (niwa-session-session-id target))
+                                      (niwa-session-artifacts-allocate target buffer)
+                                      (throw 'first-save t))
+                                  (apply save target buffer args)))))
+                     (niwa-coordination-launch-task workspace "Unsaved Router task" nil nil t)))
+                 (should unsaved)
+                 (should-error (niwa-workspace-router-bind chat destination unsaved) :type 'user-error)
+                 (should-not (plist-get (record) :owner)))
                (should (niwa-workspace-router-bind chat destination id))
                (dolist (event '("a" "b"))
                  (should (eq 'router-routed (plist-get (receipt event) :outcome)))
@@ -632,7 +727,10 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
              (offer "a" "PROMOTED-LEAD")
              (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
                     (id (cdr (niwa-coordination-launch-task workspace "Promoted subscriber" nil)))
-                    (subscriber (niwa-workspace-inbox--resolve-session workspace id)))
+                    (subscriber (niwa-workspace-inbox--resolve-session workspace id))
+                    (other-id (cdr (niwa-coordination-launch-task workspace "Other subscriber" nil)))
+                    (other (niwa-workspace-inbox--resolve-session workspace other-id))
+                    other-mail)
                (niwa-inbox-test--take-router chat engine 1)
                (if (eq scenario 'router-observed-promoted)
                    (progn
@@ -648,8 +746,12 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                                 (if (and observer (eq target subscriber))
                                     (setq attempted t)
                                   (funcall publish scope record event target facts observer)))))
-                     (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+                     (should (niwa-workspace-router--decide
+                              workspace (record) (niwa-workspace-router--offered-lead workspace (record))
+                              nil nil (list id other-id)))
+                     (niwa-workspace-inbox-reconcile workspace connection thread)
                      (niwa-test--await 5 "Lead copy publication was not attempted" attempted)
+                     (setq other-mail (plist-get (mail other "a") :id))
                      (should-not (member "a" acks))
                      (niwa-workspace-inbox-bind-owner-task workspace connection thread id)))
                  (let ((status (symbol-function 'niwa-workspace-inbox-session-status)))
@@ -664,16 +766,26 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (should (eq 'REQUEST (plist-get (mail subscriber "a") :type)))
                  (should (equal id (plist-get (receipt "a") :recipient))))
                (should (equal id (niwa-workspace-inbox-route workspace connection thread)))
-               (should-not (niwa-workspace-inbox--observers (record)))
+               (should (equal (and other-mail (list other-id)) (niwa-workspace-inbox--observers (record))))
                (when (eq scenario 'router-observed-promoted)
                  ;; A committed observer copy stays the only copy; promotion adds no REQUEST.
                  (should-not (plist-get (receipt "a") :recipient))
                  (should-not (cl-some (lambda (msg) (and (eq 'REQUEST (plist-get msg :type))
                                                          (equal "a" (plist-get (plist-get msg :meta) :event-id))))
                                       (niwa-agent-control-context-mailbox subscriber))))
-               (should (string-search "PROMOTED-LEAD" (niwa-inbox-test--consume subscriber engine)))
+               (when other-mail
+                 (offer "a" "CORRECTED-WRITER")
+                 (niwa-test--await 5 "The writer did not receive the correction"
+                   (cl-some (lambda (msg) (string-search "CORRECTED-WRITER" (plist-get msg :payload)))
+                            (niwa-agent-control-context-mailbox subscriber))))
+               (should (string-search (if other-mail "CORRECTED-WRITER" "PROMOTED-LEAD")
+                                      (niwa-inbox-test--consume subscriber engine)))
                (when (eq scenario 'router-observed-promoted-unpublished)
-                 (niwa-test--await 5 "Writer claim was not acknowledged" (member "a" acks)))
+                 (niwa-test--await 5 "Writer claim was not acknowledged" (member "a" acks))
+                 (should (equal other-mail (plist-get (mail other "a") :id)))
+                 (let ((text (niwa-inbox-test--consume other engine)))
+                   (should-not (string-search "CORRECTED-WRITER" text))
+                   (should (string-search "PROMOTED-LEAD" text))))
                ;; The writer receives the lead once, even after replay.
                (niwa-workspace-inbox-replay workspace connection)
                (should-not (string-search "PROMOTED-LEAD" (niwa-inbox-test--consume subscriber engine)))))
@@ -755,14 +867,20 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
   'observer-after-claim 'gptel 'observer-after-claim 'acp
   'observer-interrupted 'acp
   'first-save-live 'gptel 'first-save-live 'acp
+  'first-save-released 'gptel 'first-save-released 'acp
   'first-save-cold 'gptel 'first-save-cold 'acp
   'fifo 'gptel 'fifo 'acp
+  'empty-facts 'gptel 'empty-facts 'acp
   'ack-release 'gptel 'ack-release 'acp
   'plain-after 'gptel 'plain-after 'acp
   'semantic-before 'gptel 'semantic-before 'acp
   'semantic-after 'gptel 'semantic-after 'acp
   'budget 'gptel 'budget 'acp
   'router-correction 'gptel 'router-correction 'acp
+  'router-assignment-unknown 'gptel 'router-assignment-unknown 'acp
+  'router-assignment-released 'gptel 'router-assignment-released 'acp
+  'matcher-changed 'gptel 'matcher-changed 'acp
+  'author-veto 'gptel 'author-veto 'acp
   'router-threadless 'gptel 'router-threadless 'acp
   'router-bounded 'gptel 'router-bounded 'acp
   'hand-back 'gptel 'hand-back 'acp
@@ -1732,6 +1850,23 @@ receipt or touches routing: only the connection's own settings are read.")
                     workspace connection '(:author "alice"))))))
 
 ;;; Persistence: a tight ambient print-length/print-level never truncates
+
+(niwa-deftest niwa-workspace-inbox--read/rejects-retired-store (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (let ((file (niwa-workspace-inbox--file workspace)) acked)
+      (make-directory (file-name-directory file) t)
+      (dolist (key '(:receipts :routing :merge-watches))
+        (let ((bytes (format "(%S ((retained record)))\n" key)))
+          (write-region bytes nil file nil 'silent)
+          (let ((err (should-error
+                      (niwa-workspace-inbox-submit
+                       workspace connection '(:event-id "new" :thread-id "thread" :facts (:author "alice"))
+                       (lambda (_) (setq acked t))))))
+            (should (string-search "offline" (error-message-string err))))
+          (should (equal bytes (with-temp-buffer (insert-file-contents file) (buffer-string))))
+          (should-not acked)
+          (let ((err (should-error (niwa-workspace-inbox--read workspace t))))
+            (should (string-search "offline" (error-message-string err)))))))))
 
 (niwa-deftest niwa-workspace-inbox--write/survives-ambient-print-truncation
   (:doc "Round-trip complete Inbox state and settings with tight print limits.")

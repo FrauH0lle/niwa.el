@@ -245,6 +245,9 @@
 ;; `niwa-workspace'
 (declare-function niwa-workspace "niwa-workspace" (&optional buffer))
 
+(declare-function niwa-pending-inputs--assert-event-wake-current
+                  "niwa-pending-inputs" (context))
+
 
 ;;
 ;;; Request lifecycle
@@ -450,6 +453,7 @@ does not consume pending mode.
 OPTIONS `:admitted' is called with the new request as soon as it owns the
 buffer, so a caller can still recognize its own admission when a later
 admission step signals.
+OPTIONS `:wake-context' carries a gptel wake reservation to final admission.
 
 A root request is the user's retry: blocking recovery issues refuse it, and
 it clears the previous attempt's informational issues and a failure pause no
@@ -538,6 +542,11 @@ recovery state alone."
       (setf (niwa-request-context request)
             (list :buffer (current-buffer) :niwa-request-id id
                   :workspace-capture capture :workspace-before before :niwa-request request)))
+    (when-let* ((wake-context (plist-get options :wake-context)))
+      (niwa-pending-inputs--assert-event-wake-current wake-context)
+      (when niwa-implementation-policy--admission-preparation
+        (niwa-implementation-policy-assert-preparation
+         niwa-implementation-policy--admission-preparation)))
     (setq niwa--current-request request)
     (when-let* ((admitted (plist-get options :admitted)))
       (funcall admitted request))

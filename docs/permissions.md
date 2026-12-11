@@ -8,8 +8,10 @@ files, credentials, and network access that admitted work needs.
 ## Admission and Outbox
 
 - **Admission** controls who can queue work. Room links and Inbox routing
-  decide whether input can enter a session. Niwa checks again before dispatch,
-  so a revoked link or no-longer-matching rule cannot start queued work.
+  decide whether input can enter a session. A link revocation can block
+  queued room input. To stop unclaimed Inbox work, veto the author, close
+  the source thread, or release its binding. Editing a start or follow-up
+  matcher does not revoke a decision already made within its epoch.
 - **Outbox** controls what gets posted. A draft is not a send, and approval
   applies only to the exact Outbox content reviewed. A tool result or internal
   report does not authorize an external post.

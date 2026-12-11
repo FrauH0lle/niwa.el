@@ -43,6 +43,7 @@
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-context-mailbox
                   "niwa-agent-control" (context))
+(declare-function niwa-agent-control-inbox-source "niwa-agent-control" (message))
 (declare-function niwa-agent-control-root-waiting-p
                   "niwa-agent-control" (session))
 (declare-function niwa-agent-control-wake-root-user
@@ -1474,6 +1475,54 @@ A refused wake records its gate once per change of reason."
 (defvar niwa-pending-inputs--admitting-event-wakes nil
   "Data buffers with a background wake admission on the stack.")
 
+(defvar-local niwa-pending-inputs--event-wake-reservation nil
+  "Identity of the event wake preparing a gptel request in this buffer.")
+
+(defun niwa-pending-inputs--prune-event-wakes (session &optional initially-held)
+  "Prune SESSION's wakes, excluding INITIALLY-HELD IDs from this turn.
+Return the eligible mailbox, held IDs and whether Inbox needs a retry."
+  (let* ((held-now (cl-loop for message in (niwa-agent-control-context-mailbox session)
+                            when (eq 'held (niwa-agent-control-discard-cancelled-wake session message))
+                            collect (plist-get message :id)))
+         ;; A tick repaired during preflight still needs its own settlement.
+         (held (cl-union held-now initially-held :test #'equal))
+         (inbox-retry (and (cl-some (lambda (message)
+                                     (and (plist-get message :wake) (niwa-agent-control-inbox-source message)))
+                                   (niwa-agent-control-context-mailbox session))
+                           (niwa-workspace-inbox-prune-wakes session held)))
+         (eligible (cl-remove-if (lambda (message) (member (plist-get message :id) held))
+                                 (niwa-agent-control-context-mailbox session))))
+    (list :retry inbox-retry :held-wake-ids held :eligible-mailbox eligible)))
+
+(define-error 'niwa-stale-event-wake "Background wake is no longer eligible")
+
+(defun niwa-pending-inputs--assert-event-wake-current (context)
+  "Refuse gptel's prepared wake CONTEXT if it can no longer start a turn."
+  (let* ((data-buffer (current-buffer))
+         (reservation (plist-get context :wake-reservation))
+         (session (car reservation)) (view-buffer (cadr reservation)))
+    (unless (and (eq reservation niwa-pending-inputs--event-wake-reservation)
+                 (eq session niwa--session)
+                 (eq view-buffer (niwa-pending-inputs--event-wake-view data-buffer)))
+      (signal 'niwa-stale-event-wake nil))
+    (let* ((preflight (niwa-pending-inputs--prune-event-wakes session (plist-get context :held-wake-ids)))
+           (retry (plist-get preflight :retry))
+           (held (plist-get preflight :held-wake-ids))
+           (eligible (plist-get preflight :eligible-mailbox)))
+      (unless (and (eq reservation niwa-pending-inputs--event-wake-reservation)
+                   (eq session niwa--session))
+        (signal 'niwa-stale-event-wake nil))
+      (when (or retry held) (niwa-pending-inputs--retry-event-wake data-buffer))
+      (unless (cl-every (lambda (run) (memq run eligible)) (plist-get context :wake-runs))
+        ;; The realized model and settlement context may belong to a lost run.
+        (niwa-pending-inputs-offer-idle-work data-buffer)
+        (signal 'niwa-stale-event-wake nil))
+      (unless (and (not retry)
+                   (cl-some (lambda (message) (plist-get message :wake)) eligible)
+                   (eq view-buffer (niwa-pending-inputs--event-wake-view data-buffer)))
+        (signal 'niwa-stale-event-wake nil))
+      (setf (plist-get context :held-wake-ids) held))))
+
 (defun niwa-pending-inputs--wake-for-event (data-buffer)
   "Start one background-event turn in DATA-BUFFER when no hold remains.
 The holds are those of the follow-up drain, plus queued follow-ups, which
@@ -1484,24 +1533,20 @@ runs in the current session."
               (niwa-pending-inputs--admitting-event-wakes
                (cons data-buffer niwa-pending-inputs--admitting-event-wakes))
               (view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
+              ((not (buffer-local-value 'niwa-pending-inputs--event-wake-reservation data-buffer)))
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     (let* ((held (cl-loop for message in (niwa-agent-control-context-mailbox session)
-                           when (eq 'held (niwa-agent-control-discard-cancelled-wake session message))
-                           collect (plist-get message :id)))
-            (inbox-retry (and (cl-some (lambda (message)
-                                        (and (plist-get message :wake) (niwa-agent-control-inbox-source message)))
-                                      (niwa-agent-control-context-mailbox session))
-                              (niwa-workspace-inbox-prune-wakes session held)))
-            (eligible (cl-remove-if (lambda (message) (member (plist-get message :id) held))
-                                    (niwa-agent-control-context-mailbox session))))
+     (let* ((preflight (niwa-pending-inputs--prune-event-wakes session))
+            (retry (plist-get preflight :retry))
+            (held (plist-get preflight :held-wake-ids))
+            (eligible (plist-get preflight :eligible-mailbox)))
        ;; Authority and wake checks can yield. A draft, turn or cleared wake wins.
        (when (and (eq view-buffer
                       (niwa-pending-inputs--event-wake-view data-buffer))
                   (eq session (buffer-local-value 'niwa--session data-buffer)))
-         (when (or held inbox-retry) (niwa-pending-inputs--retry-event-wake data-buffer))
-         (when (and (not inbox-retry) (cl-some (lambda (message) (plist-get message :wake)) eligible))
+         (when (or retry held) (niwa-pending-inputs--retry-event-wake data-buffer))
+         (when (and (not retry) (cl-some (lambda (message) (plist-get message :wake)) eligible))
            (with-current-buffer data-buffer
              (when-let* ((context (niwa-schedule-wake-request-context eligible)))
                (setq-local niwa-skills--pending-request-context context))
@@ -1511,7 +1556,8 @@ runs in the current session."
                                 (niwa-coordination-event-attribution session))))
              (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type))) eligible))
                     (trigger (list :turn-trigger (if records 'scheduled-wake 'background-event)
-                                   :wake-runs records :held-wake-ids held)))
+                                   :wake-runs records :held-wake-ids held
+                                   :wake-reservation (list session view-buffer))))
                (unwind-protect
                    (condition-case err
                        (niwa--submit-generated-turn

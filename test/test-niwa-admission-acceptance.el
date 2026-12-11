@@ -1255,7 +1255,7 @@ response, after that context is delivered, stages."
   (niwa-admission-test--with-engine engine
     (let* ((connection "no-reply-setting")
            (adapter (niwa-recording-test--start workspace connection))
-           (stage `("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
+           (stage `("StageReply" :connection ,connection :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
                     ,@(when explicit-draft '(:keep_as_draft t)))))
       (niwa-workspace-inbox-write-settings
        workspace connection (append '(:inbox (:start_rules ((:name "alice" :when (:author "alice")))))
@@ -1441,7 +1441,7 @@ response, after that context is delivered, stages."
           (niwa-admission-test--hold primary t)
           ;; Even an existing tool grant for another thread cannot authorize this reply.
           (with-current-buffer observer (niwa-preset-add-session-tool "StageReply"))
-          (setq calls `(("StageReply" :event_ref "continuation" :text "Do not post")
+          (setq calls `(("StageReply" :connection ,connection :event_ref "continuation" :text "Do not post")
                         ("Eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
@@ -1466,8 +1466,8 @@ response, after that context is delivered, stages."
           (niwa-test--await 5 "Primary continuation was not published"
             (niwa-agent-control-session-mail-record
              primary-session (niwa-admission-test--mail-id workspace connection "continuation")))
-          (setq calls '((("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
-                        (("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
+          (setq calls `((("StageReply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
+                        (("StageReply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
                 results nil acp-probe-buffer primary
                 gptel-probe (continuation-probe primary)
                 gptel-probe-fsm nil)
@@ -1745,7 +1745,7 @@ Each stop injects the current guidance state exactly once as a reminder."
     (let* ((connection "guided")
            (adapter (niwa-recording-test--start workspace connection))
            (rules '(:start_rules ((:name "alice" :when (:author "alice")))))
-           (stage '("StageReply" :event_ref "guided-event" :text "GUIDED-REPLY"))
+           (stage `("StageReply" :connection ,connection :event_ref "guided-event" :text "GUIDED-REPLY"))
            (later (if (eq mode 'kept) (list stage) (list (list stage) (list stage))))
            (cleared "No public reply guidance is set for guided; any earlier guidance no longer applies.")
            (launch (symbol-function 'niwa-claude-code-launch)))
@@ -1860,9 +1860,9 @@ both before it saw the stop.  Its next response, after the stop, stages."
           (adapter (niwa-recording-test--start workspace connection)))
       (niwa-workspace-inbox-write-settings
        workspace connection '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
-      (setq calls '((("StageReply" :event_ref "batch-event" :text "SAME-BATCH-ONE")
-                     ("StageReply" :event_ref "batch-event" :text "SAME-BATCH-TWO"))
-                    (("StageReply" :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
+      (setq calls `((("StageReply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-ONE")
+                     ("StageReply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-TWO"))
+                    (("StageReply" :connection ,connection :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "batch-event" "alice" "Reply in batches." 'claimed))
              (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient))))
         (niwa-admission-test--wait-turn buffer "Reply in batches." #'prompts)

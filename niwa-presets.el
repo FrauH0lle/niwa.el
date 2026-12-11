@@ -72,6 +72,9 @@
   "niwa-implementation-policy")
 (defvar niwa-implementation-policy--admission-preparation)
 
+;; `niwa-pending-inputs'
+(defvar niwa-pending-inputs--event-wake-reservation)
+
 ;; `niwa-note-conversation'
 (declare-function niwa-note-conversation-setup "niwa-note-conversation" ())
 (autoload 'niwa-note-conversation-setup "niwa-note-conversation")
@@ -749,13 +752,17 @@ owners derive it from their FSM. CANCELLED-P overrides either with aborted."
         (niwa-preset--final-patch-handler
          fsm #'niwa-preset--settle-terminal)))))
 
-(defun niwa-preset--reject-preparation (fsm)
-  "Visibly settle stale, unadmitted FSM without touching a newer request."
+(defun niwa-preset--reject-preparation (fsm &optional wake-revoked)
+  "Settle stale, unadmitted FSM without touching a newer request.
+With WAKE-REVOKED, leave unclaimed runs for a later eligible wake."
   (let* ((info (gptel-fsm-info fsm))
          (buffer (plist-get info :buffer))
-         (reason "Implementation context changed during preparation; submit again"))
+         (reason (if wake-revoked "Background wake is no longer eligible"
+                   "Implementation context changed during preparation; submit again")))
+    (when wake-revoked (plist-put (plist-get info :context) :wake-runs nil))
     (plist-put info :status "Request not sent")
-    (plist-put info :error (list :type "stale_implementation_preparation" :message reason))
+    (plist-put info :error (list :type (if wake-revoked "stale_event_wake" "stale_implementation_preparation")
+                                :message reason))
     (plist-put info :niwa-preparation-rejected t)
     (setf (gptel-fsm-info fsm) info)
     (niwa-diagnostic-message (niwa-diagnostic-scope buffer) "Request not sent: %s" reason)
@@ -782,6 +789,8 @@ even after a nested terminal transition, so this gate owns the whole group."
         (mapc (lambda (handler) (funcall handler fsm)) handlers))
     (niwa-stale-implementation-preparation
      (niwa-preset--reject-preparation fsm))
+    (niwa-stale-event-wake
+     (niwa-preset--reject-preparation fsm t))
     (error
      ;; Request readiness can detect a replacement admitted while it yielded
      ;; and signal before reaching policy capture.  Settle that stale machine,
@@ -846,12 +855,16 @@ alist with niwa-specific handlers added:
                               (when-let* ((preparation
                                            (plist-get info :niwa-implementation-preparation)))
                                 (niwa-implementation-policy-assert-preparation preparation))
-                              (let ((adopt
+                              (let* ((context (plist-get info :context))
+                                     (wake-context (and (listp context) (plist-get context :wake-reservation) context))
+                                     (adopt
                                      (lambda (request)
                                        (setf (niwa-request-fsm request) fsm)
                                        (plist-put info :niwa-request-id
                                                   (niwa-request-id request))
                                        (plist-put info :niwa-request request))))
+                                (when (and wake-context niwa--current-request)
+                                  (signal 'niwa-stale-event-wake nil))
                                 (unless niwa--current-request
                                   (let ((niwa-implementation-policy--admission-preparation
                                          (plist-get info :niwa-implementation-preparation)))
@@ -859,7 +872,7 @@ alist with niwa-specific handlers added:
                                     ;; step's error must not read as stale.
                                     (niwa-request-begin
                                      niwa--session
-                                     (list :admitted adopt))))
+                                     (list :admitted adopt :wake-context wake-context))))
                                 (when (and niwa--current-request
                                            (fboundp 'niwa-request-id))
                                   (funcall adopt niwa--current-request)))
@@ -906,7 +919,16 @@ alist with niwa-specific handlers added:
     (let ((wait-handlers (cdr wait-entry)))
       (setcdr wait-entry
               (list (lambda (fsm)
-                      (niwa-preset--guard-preparation fsm wait-handlers))))))
+                      (let* ((info (gptel-fsm-info fsm))
+                             (context (plist-get info :context))
+                             (reservation (and (listp context) (plist-get context :wake-reservation)))
+                             (buffer (plist-get info :buffer)))
+                        (unwind-protect
+                            (niwa-preset--guard-preparation fsm wait-handlers)
+                          (when (and reservation (buffer-live-p buffer))
+                            (with-current-buffer buffer
+                              (when (eq reservation niwa-pending-inputs--event-wake-reservation)
+                                (setq niwa-pending-inputs--event-wake-reservation nil)))))))))))
   handlers)
 
 

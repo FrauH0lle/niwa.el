@@ -136,7 +136,12 @@ A later close can therefore revoke an unread copy without waiting for the
 worker. The claim step retires stale copies, including those left in a TRAMP
 mailbox; the text can remain on disk until then. A confirmed task that later
 disappears ends its epoch. An unreadable sessions directory is not evidence
-of deletion. Upgrading to this format resets the previous Inbox store.
+of deletion. Niwa refuses a retired Inbox store without modifying it. To
+reset offline, stop all Niwa instances serving the workspace, move
+`.niwa/state/inbox.eld` aside as a backup, write `(:threads nil)` to a new
+`inbox.eld` at that path, then restart. This starts an
+empty Inbox: old receipts and bindings do not carry over, and connectors
+may not replay events Niwa already acknowledged.
 
 Subscribers need a matching live offer before the responsible session claims
 the event. Afterward, they can read their committed copy without a live offer.
@@ -231,8 +236,9 @@ acknowledging a pending copy.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval
   of the exact text and thread. **Allow** is a standing grant to send staged
   replies to their bound thread. A tool result or internal report does not
-  authorize a post. The forge controls who can see that thread. A task may
-  use StageReply's `keep_as_draft` to keep its text private even under **Allow**.
+  authorize a post. StageReply takes the connection and event ID shown in
+  Inbox mail. The forge controls who can see that thread. A task may use
+  StageReply's `keep_as_draft` to keep its text private even under **Allow**.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
   instead of the reply text, without starting a model turn. In the browser,
   only an owner can open the exact send from that receipt; its text stays out

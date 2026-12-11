@@ -21,9 +21,12 @@
 
 (require 'niwa-presets)
 (require 'niwa-schedule)
+(require 'niwa-session-artifacts)
 (require 'niwa-transcript-audit)
 (require 'niwa-view-composer)
+(require 'niwa-watchdog)
 (require 'niwa-workspace-inbox)
+(require 'niwa-workspace-schedule)
 
 (niwa-deftest niwa-pending-inputs--wake-for-event/admission (:quiet t)
   (dolist (implementation '(nil t))
@@ -117,37 +120,61 @@
                       ;; Exercise the other initiators once per engine, not once
                       ;; per Plan and implementation configuration.  End with a fresh user turn.
                       (unless (or implementation sticky-plan)
-                        (ert-info ("Inbox admission revoked behind an owner draft")
-                          (let* ((connection "wake-inbox")
-                                 (event '(:event-id "stale" :thread-id "thread"
-                                          :facts (:author "alice" :body "Stale input")))
-                                 (mail-id (niwa-workspace-inbox--mail-id connection "stale" 1))
-                                 acked)
-                            (setq admitted nil)
-                            (niwa-workspace-inbox-write-settings
-                             workspace connection
-                             '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
-                            (niwa-workspace-inbox--bind
-                             workspace connection "thread" (niwa-session-session-id session) "alice")
-                            (with-current-buffer view
-                              (niwa-view-test--insert-composer-draft "Owner draft"))
-                            (niwa-workspace-inbox-submit workspace connection event
-                                                        (lambda (ok) (setq acked ok)))
-                            (niwa-test--await 5 "Inbox wake was not held behind the draft"
-                              (and (niwa-agent-control-session-mail-record session mail-id)
-                                   (eq niwa-pending-inputs--wake-refusal 'composer-draft)))
-                            (should-not acked)
-                            (should (niwa-agent-control-wake-pending-p session))
-                            (niwa-workspace-inbox-release workspace connection "thread")
-                            (let ((before (buffer-string)))
-                              (niwa-view-composer-replace "" view)
-                              (niwa-test--await 5 "Inbox wake was not rechecked"
-                                (not (niwa-agent-control-wake-pending-p session)))
-                              (should (equal before (buffer-string))))
-                            (should-not admitted)
-                            (should-not (niwa-turn-busy-p buffer))
-                            (should-not (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt
-                                                                 workspace connection "stale") :phase)))))
+                        (dolist (loss '(release disconnect unsubscribe))
+                          (ert-info ((format "Inbox wake held behind a draft: %s" loss))
+				    (let* ((connection (format "wake-inbox-%s" loss))
+					   (event '(:event-id "stale" :thread-id "thread"
+							      :facts (:author "alice" :body "Stale input")))
+					   (mail-id (niwa-workspace-inbox--mail-id connection "stale" 1))
+					   (id (niwa-session-session-id session))
+					   (writer (and (eq loss 'unsubscribe)
+							(niwa--chat-buffer "Inbox writer" t workspace)))
+					   (connected t) acked)
+				      (unwind-protect
+					  (progn
+					    (setq admitted nil)
+					    (niwa-workspace-inbox-write-settings
+					     workspace connection
+					     '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+					    (niwa-workspace-inbox--bind
+					     workspace connection "thread"
+					     (if writer
+						 (with-current-buffer writer
+						   (should (niwa-session-artifacts-save niwa--session writer nil t))
+						   (niwa-session-session-id niwa--session))
+					       id)
+					     "alice")
+					    (when writer
+                                              (niwa-workspace-inbox-set-observer workspace connection "thread" id t)
+                                              (when-let* ((writer-view (buffer-local-value 'niwa--view-buffer writer))
+                                                          ((buffer-live-p writer-view)))
+                                                (with-current-buffer writer-view
+                                                  (niwa-view-test--insert-composer-draft "Writer draft"))))
+					    (with-current-buffer view
+					      (niwa-view-test--insert-composer-draft "Owner draft"))
+					    (niwa-workspace-inbox-submit workspace connection event
+									 (lambda (ok) (setq acked ok))
+									 (lambda () connected))
+					    (niwa-test--await 5 "Inbox wake was not held behind the draft"
+							      (and (niwa-agent-control-session-mail-record session mail-id)
+								   (eq niwa-pending-inputs--wake-refusal 'composer-draft)))
+					    (should-not acked)
+					    (should (niwa-agent-control-wake-pending-p session))
+					    (pcase loss
+					      ('release (niwa-workspace-inbox-release workspace connection "thread"))
+					      ('disconnect (setq connected nil))
+					      ('unsubscribe (niwa-workspace-inbox-set-observer workspace connection "thread" id nil)))
+					    (let ((before (buffer-string)))
+					      (niwa-view-composer-replace "" view)
+					      (niwa-test--await 5 "Inbox wake was not rechecked"
+								(not (niwa-agent-control-wake-pending-p session)))
+					      (should (zerop (length admitted)))
+					      (should (string= before (buffer-string))))
+					    (should-not admitted)
+					    (should-not (niwa-turn-busy-p buffer))
+					    (should-not (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt
+										 workspace connection "stale") :phase))))
+					(when writer (kill-buffer writer))))))
                         (dolist (source '(workspace-schedule goal monitor bash wake mixed user))
                           (ert-info ((format "Completion after %S" source))
                             (setq admitted nil controls nil)
@@ -401,6 +428,107 @@
   'write-error
   :doc "the preset rejects a scheduled turn after asynchronous preparation without running user hooks"
   'async-preflight)
+
+(niwa-deftest niwa-pending-inputs--wake-for-event/suspended (:quiet t)
+  (niwa-engine-test--with-session :file-workspace t
+    (niwa-request-end)
+    (let ((gptel--known-backends nil) (gptel--known-presets nil) (niwa-preset--registry nil)
+          (view (generate-new-buffer " *suspended-wake-view*"))
+          (connection "wake-inbox") (connected t) job
+          (payloads nil) (continuations nil))
+      (unwind-protect
+          (cl-letf* ((receive (lambda (fsm) (push fsm payloads)))
+                     ((symbol-function 'gptel--url-get-response) receive)
+                     ((symbol-function 'gptel-curl-get-response) receive)
+                     ((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore))
+            (gptel-make-openai "Wake" :key "k" :models '(wake))
+            (niwa-model-set-session-provider session (niwa-model-resolve-provider "Wake:wake") buffer)
+            (setq-local gptel-use-curl nil gptel-stream nil gptel-tools nil
+                        gptel-system-prompt "Suspended wake fixture"
+                        gptel-send--handlers (niwa-preset--build-handlers
+                                              (copy-tree (default-value 'gptel-send--handlers)))
+                        gptel-prompt-transform-functions
+                        (list #'niwa-skills--transform-apply-request-model-policy
+                              (lambda (continue _fsm) (push continue continuations))))
+            (niwa-chat-install-request-hooks)
+            (niwa-view--setup view buffer)
+            (should (niwa-session-artifacts-save session buffer nil t))
+            (pcase ,loss
+              ('job
+               (niwa-define-preset wake-fixture :description "Suspended wake fixture")
+               (setq job (niwa-workspace-schedule-create
+                          workspace (plist-put (niwa-workspace-schedule-propose
+                                                (list :name "Pending tick" :when "every 15m"
+                                                      :mode 'bound :preset 'wake-fixture
+                                                      :session-id (niwa-session-session-id session) :prompt "Check CI"
+                                                      :policy '(:model-provider "Wake:wake" :reasoning-effort nil)))
+                                               :watchdog-scope 'unattended)))
+               (cl-letf (((symbol-function 'niwa-watchdog-check-state) (lambda (&rest _) 'needed)))
+                 (niwa-workspace-schedule--fire workspace (plist-get job :id) (plist-get job :due))))
+              (_ (niwa-workspace-inbox-write-settings workspace connection '(:inbox nil))
+                 (niwa-workspace-inbox--bind workspace connection "thread" (niwa-session-session-id session))
+                 (niwa-workspace-inbox-submit
+                  workspace connection '(:event-id "event" :thread-id "thread" :facts (:body "Source text"))
+                  #'ignore (lambda () connected))))
+            (niwa-test--await 5 "Wake did not commit" (niwa-agent-control-wake-pending-p session))
+            (niwa-pending-inputs--wake-for-event buffer)
+            (should (= 1 (length continuations)))
+            (should-not niwa--current-request)
+            (pcase ,loss
+              ('draft (niwa-view-composer-replace "Owner draft" view))
+              ('disconnect (setq connected nil))
+              ('job (niwa-workspace-schedule-delete workspace (plist-get job :id)) (setq job nil))
+              ('abort (niwa-abort buffer))
+              ('reoffer (niwa-pending-inputs--wake-for-event buffer)))
+            ;; Resume the exact prepared wake, not a new turn.
+            (funcall (car (last continuations)))
+            (should (= (if (eq ,loss 'reoffer) 1 0) (length payloads)))
+            (should (= 1 (length continuations)))
+            (if (eq ,loss 'reoffer)
+                (gptel--fsm-transition (car payloads) 'DONE)
+              (should-not niwa--current-request)
+              (when (eq ,loss 'draft)
+                (should (niwa-agent-control-wake-pending-p session))
+                (niwa-view-composer-replace "" view)
+                (niwa-pending-inputs--wake-for-event buffer)
+                (should (= 2 (length continuations)))
+                (funcall (car continuations))
+                (should (= 1 (length payloads)))
+                (gptel--fsm-transition (car payloads) 'DONE)))
+            (when payloads
+              (niwa-test--await 5 "Wake did not settle" (not (niwa-turn-busy-p buffer)))))
+        (when job (niwa-workspace-schedule-delete workspace (plist-get job :id)))
+        (kill-buffer view))))
+  (engine loss)
+  'gptel 'draft 'gptel 'disconnect 'gptel 'job 'gptel 'reoffer 'gptel 'abort)
+
+(niwa-deftest niwa-pending-inputs--wake-for-event/repaired-at-wait
+  (:doc "A watchdog tick repaired before WAIT cannot join the independent turn.")
+  (with-temp-buffer
+    (let* ((view (current-buffer))
+           (tick '(:id "old" :type WAKE_UP :wake t :meta (:watchdog-scope unattended :workspace-schedule "old")))
+           (later '(:id "new" :type WAKE_UP :wake t :meta (:watchdog-scope unattended :workspace-schedule "new")))
+           (mail '(:id "mail" :type MAIL :wake t))
+           (session (niwa-session--create :messages (list mail tick)))
+           (reservation (list session view))
+           (unknown "old") retried)
+      (setq-local niwa--session session niwa-pending-inputs--event-wake-reservation reservation)
+      (cl-letf (((symbol-function 'niwa-workspace-schedule-wake-state)
+                 (lambda (_ id) (when (equal id unknown) 'unknown)))
+                ((symbol-function 'niwa-pending-inputs--event-wake-view) (lambda (_) view))
+                ((symbol-function 'niwa-pending-inputs--retry-event-wake) (lambda (_) (setq retried t))))
+        (let* ((preflight (niwa-pending-inputs--prune-event-wakes session))
+               (context (list :wake-reservation reservation :held-wake-ids (plist-get preflight :held-wake-ids)))
+               (owner (gptel-make-fsm :info (list :context context))))
+          (should (equal (list mail) (plist-get preflight :eligible-mailbox)))
+          (should-not (plist-get preflight :retry))
+          (setq unknown "new")
+          (niwa-session--set-messages session (list later mail tick))
+          (niwa-pending-inputs--assert-event-wake-current context)
+          (should retried)
+          (should (member "new" (plist-get context :held-wake-ids)))
+          (should (niwa-tools--mailbox-claim session tick owner))
+          (should-not (niwa-tools--mailbox-claim session mail owner)))))))
 
 (provide 'test-niwa-pending-inputs-admission)
 ;;; test-niwa-pending-inputs-admission.el ends here

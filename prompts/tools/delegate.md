@@ -32,9 +32,10 @@ its one report, or report on work another session assigned to you.
 - `status`: see the state of requests you made or received.
 - `subscribe` / `unsubscribe`: start or stop receiving read-only context in
   this session for an exact `connection` and `thread_id` with a responsible
-  task. This assigns no work and grants no `StageReply` authority. To share
-  a private finding, use `SendMessage` with the context mail's responsible
-  `session:` address (through `Eval` if `SendMessage` is a specialist).
+  task. This assigns no work and grants no `StageReply` authority. When Inbox
+  event mail names a responsible `session:` address, use it with `SendMessage`
+  to share a private finding (through `Eval` if `SendMessage` is a specialist).
+  A sent-reply notice does not supply that address.
   Ordinary workspace sessions can use these two actions without being
   delegated tasks.
 

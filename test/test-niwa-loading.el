@@ -77,6 +77,55 @@ A child that outlives two minutes is killed and fails the test."
         (delete-directory compiled t)
         (delete-directory state t)))))
 
+(ert-deftest niwa-loading/cold-inbox-mail ()
+  "Restored source mail needs Inbox authority, even on cold engine entry."
+  (let (failures)
+    (dolist (engine '(gptel acp))
+      (pcase-let ((`(,status ,output)
+                   (niwa-loading--emacs
+                    `(progn
+                       (setq load-path ',load-path)
+                       (require 'cl-lib)
+                       (require 'niwa-claude-code-context)
+                       (require 'niwa-tools)
+                       (when (featurep 'niwa-workspace-inbox)
+			 (error "Inbox was preloaded"))
+                       (let* ((workspace (niwa-workspace--create :type 'project :root (getenv "HOME")))
+                              (session (niwa-session--create :workspace workspace))
+                              (source '(:id "inbox-copy" :type REQUEST :sender "/inbox/forge"
+					    :recipient "/root" :payload "SOURCE-MARKER"
+					    :meta (:connection "forge" :event-id "event" :epoch 1)))
+                              (ordinary '(:id "ordinary" :type REPORT :sender "/task"
+                                              :recipient "/root" :payload "ORDINARY-MARKER"))
+                              (data (list :messages []))
+                              (info (list :data data))
+                              body)
+			 (niwa-session--set-messages session (list ordinary source))
+			 (setq body
+                               (if (eq ',engine 'acp)
+                                   (let ((request (niwa-request--create :session session)))
+                                     (setf (niwa-engine-info request) info)
+                                     (niwa-claude-code-context-prepare request t))
+				 (cl-letf (((symbol-function 'niwa-tools--context-for)
+                                            (lambda (_) session))
+                                           ((symbol-function 'niwa-tools--insert-session-injected-prompt)
+                                            #'always))
+                                   (niwa-tools--handle-message-inject (gptel-make-fsm :info info))
+                                   (mapconcat (lambda (item) (plist-get item :content))
+                                              (plist-get data :messages) "\n"))))
+			 (unless (and (string-search "ORDINARY-MARKER" body)
+                                      (not (string-search "SOURCE-MARKER" body))
+                                      (memq source (niwa-session-messages session)))
+                           (error "Cold %s failed: ordinary=%s source=%s held=%s" ',engine
+                                  (and (string-search "ORDINARY-MARKER" body) t)
+                                  (and (string-search "SOURCE-MARKER" body) t)
+                                  (and (memq source (niwa-session-messages session)) t))))))))
+	(unless (= 0 status)
+          (push (or (seq-find (lambda (line) (string-search "Cold " line)) (split-string output "\n"))
+                    (car (split-string output "\n" t)))
+		failures))))
+    (should-not failures)))
+
 (ert-deftest niwa-loading/deferred-tables ()
   "Deferred table cases initialize their view without earlier composer cases."
   (pcase-let ((`(,status ,output)

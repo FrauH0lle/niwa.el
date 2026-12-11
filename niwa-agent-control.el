@@ -576,6 +576,15 @@ serializable for that publication, but cannot enter a receiving transcript."
                        session context))))
       (and path (niwa-agent-control--mailbox session path)))))
 
+(defun niwa-agent-control-inbox-source (message)
+  "Return the Inbox authority kind for MESSAGE, or nil for ordinary mail."
+  (let ((meta (plist-get message :meta)) (sender (plist-get message :sender)))
+    (cond
+     ((or (plist-get meta :router) (and (stringp sender) (string-prefix-p "/router/" sender))) 'router)
+     ((and (eq 'REQUEST (plist-get message :type)) (plist-get (plist-get meta :origin) :inbox-route)) 'assignment)
+     ((and (equal "/outbox" sender) (eq 'MAIL (plist-get message :type))) 'outbox)
+     ((and (stringp sender) (string-prefix-p "/inbox/" sender)) 'inbox))))
+
 (defun niwa-agent-control-clear-context-mailbox (context)
   "Explicitly discard retained unread records for CONTEXT.
 An empty mailbox persists nothing.  This does not acknowledge consumption or
