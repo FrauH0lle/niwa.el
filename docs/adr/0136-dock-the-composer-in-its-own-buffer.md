@@ -38,15 +38,18 @@ where the two would meet; labelled request summaries remain visible.
 
 `niwa-view-pair.el` owns lookup and layout. `window-combination-limit` gives
 the two windows their own parent. The dock is dedicated to its buffer, preserves
-its height, and survives `delete-other-windows` in the transcript. The paired
-transcript is weakly dedicated: automatic popup display skips it, but explicit
-`C-x b` can still replace its buffer. Its `visible` parameter lets workspace
-commands that filter out dedicated windows count the pair once. Window
-parameters route split and delete
+its height, and survives `delete-other-windows` in the transcript. The
+transcript window is not dedicated, so commands that filter out dedicated
+windows count the pair once. Window parameters route split and delete
 through the pair's parent, or quit the pair when it fills the frame and the
 parent cannot be deleted, and route `delete-other-windows`
 in the dock through the transcript. The dock's
 `C-x b` switches the transcript's buffer instead of replacing the draft.
+Advice on `window-swap-states`, which `windmove` and Evil swaps call, swaps a
+composer's transcript instead of the composer; repair then docks the composer
+below the moved transcript and returns focus to the member the user was in.
+Opening a session displays it in the selected view, or else the least recently
+used view, before the user's `gptel-display-buffer-action`.
 Native split and switch-back can install and fit the dock before the first
 paint. See [window commands](../view.md#docked-composer) for the user contract.
 
@@ -139,3 +142,16 @@ normal behavior; the measured cost does not justify replacing it or making
 Doom's mode line the default. These timings do not measure scanout or provider
 transport. The [development guide](../development.md#docked-composer-benchmark)
 explains how to repeat the comparison or compare two docked revisions.
+
+## Decision history
+
+- **Weakly dedicated transcripts (replaced).** The transcript was dedicated
+  with `niwa-view-pair` so automatic popups would skip it, and its `visible`
+  parameter kept it counted by workspace commands. With every window on a frame
+  in a pair dedicated, `display-buffer` had nothing left to split or reuse:
+  opening a second session split an unrelated editing window top/bottom
+  (`split-window-sensibly` ignores its height threshold when every other window
+  is dedicated), `switch-to-buffer` from a dock opened a new frame, and
+  swap commands that refuse dedicated windows could not move the pair. Ordinary
+  transcripts restore the native placement; repair already handled a popup
+  reusing the transcript, and the swap advice keeps the pair together.

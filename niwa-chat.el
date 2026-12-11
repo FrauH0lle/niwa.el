@@ -52,7 +52,6 @@
 (declare-function gptel-markdown-cycle-block "ext:gptel" nil)
 (declare-function gptel-mode "ext:gptel" (&optional arg))
 (declare-function gptel-send "ext:gptel" nil)
-(defvar gptel-display-buffer-action)
 (defvar gptel-mode)
 (defvar gptel-pre-tool-call-functions)
 (defvar gptel-reasoning-effort)
@@ -824,7 +823,7 @@ Completion labels include identity, because display names need not be unique."
   (when-let* ((window (display-buffer
                        (or (buffer-local-value 'niwa--view-buffer chat-buffer)
                            chat-buffer)
-                       gptel-display-buffer-action)))
+                       (niwa-view-pair-display-action))))
     (when-let* ((composer (niwa-view-composer-display window))
                 ((eq window (selected-window))))
       (select-window composer))

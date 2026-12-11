@@ -26,7 +26,6 @@
 ;; `gptel'
 (declare-function gptel--update-status
                   "ext:gptel" (status &optional face))
-(defvar gptel-display-buffer-action)
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-interrupt
@@ -159,6 +158,10 @@
 (declare-function niwa-view-history-add
                   "niwa-view-history" (text))
 (autoload 'niwa-view-history-add "niwa-view-history")
+
+;; `niwa-view-pair'
+(declare-function niwa-view-pair-display-action "niwa-view-pair" ())
+(autoload 'niwa-view-pair-display-action "niwa-view-pair")
 
 ;; `niwa-view-stream'
 (declare-function niwa-view-stream-ensure-progress
@@ -336,7 +339,7 @@
     (when (buffer-live-p buffer)
       (display-buffer (or (buffer-local-value 'niwa--view-buffer buffer)
                           buffer)
-                      gptel-display-buffer-action))
+                      (niwa-view-pair-display-action)))
     buffer))
 
 (defun niwa-review--git-output (cwd &rest args)

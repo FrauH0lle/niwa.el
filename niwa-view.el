@@ -41,9 +41,6 @@
 ;; `browse-url'
 (declare-function browse-url "browse-url" (url &optional new-window))
 
-;; `gptel'
-(defvar gptel-display-buffer-action)
-
 ;; `gptel-request'
 (declare-function gptel--model-name "ext:gptel-request" (model))
 
@@ -2465,7 +2462,7 @@ tweaks via `customize-face' apply uniformly."
                              1))))
           (niwa-view-go-to-segment segment)))
       (niwa-view-goto-conversation-variant fork-point-id))
-    (display-buffer target-view gptel-display-buffer-action)
+    (display-buffer target-view (niwa-view-pair-display-action))
     target-data))
 
 (defun niwa-view-switch-conversation-variant-at-point ()

@@ -984,6 +984,14 @@ releasing this draft."
         (niwa-view-composer-initialize))
       (niwa-view-pair-watch niwa-view--composer-buffer))))
 
+(defun niwa-view-composer-rename-view (name)
+  "Rename the current view to NAME, keeping its composer named after it."
+  (rename-buffer name t)
+  (when (buffer-live-p niwa-view--composer-buffer)
+    (let ((composer-name (format "%s composer" (buffer-name))))
+      (with-current-buffer niwa-view--composer-buffer
+        (rename-buffer composer-name t)))))
+
 (defun niwa-view-composer-buffer (&optional view)
   "Return the buffer holding VIEW's draft, or nil if it has no composer.
 VIEW defaults to the current buffer.  This does not display the composer."

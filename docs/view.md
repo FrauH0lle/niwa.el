@@ -77,6 +77,7 @@ authoritative transcript.
 | `C-x k` in the composer | Asks to close the chat exactly as `C-x k` in the transcript does. A veto leaves the view, the composer and the draft untouched. |
 | `C-x 2` / `C-x 3` | Splits outside the pair; the new transcript gets its own dock. |
 | `C-x b` | Changes the transcript's buffer; the draft stays with its view. |
+| `windmove-swap-states-*`, or another command built on `window-swap-states` | Moves the whole pair; focus stays in the member you were in. From the composer, swapping toward its own transcript moves the pair past it; with no window beyond, the swap is refused. |
 | `C-x o` | Cycles through windows normally, including the composer. |
 | `C-c C-SPC` | Moves focus between the transcript and its composer. |
 | `C-M-v` / `C-M-S-v` in the composer | Pages the paired transcript forward or backward without leaving the draft. |
@@ -101,11 +102,12 @@ terminal) offers `↓ Back to bottom` only while the paired transcript is off
 its end. The composer displays its normal Emacs mode line below the draft;
 the paired transcript has no mode line of its own.
 
-Paired transcript windows are weakly dedicated: automatic popups skip them,
-but explicit `C-x b` can still replace the transcript buffer. Workspace commands
-that check the `visible` window parameter count the transcript, not the dock.
-When no ordinary window is available and a split does not fit, Emacs may open
-a new frame. A native split or a switch back can install its dock before redisplay. Deferred
+The transcript is an ordinary window: display rules and popups may reuse it,
+and repair then removes its dock until the view returns. Only the dock is
+dedicated, so commands that skip dedicated windows count the pair once.
+Opening a session shows it in the selected view, or else in the least
+recently used view on the frame, before falling back to
+`gptel-display-buffer-action`. A native split or a switch back can install its dock before redisplay. Deferred
 repair removes orphan docks and restores missing ones without selecting them.
 A transcript remains usable when its window is too short to fit a dock or
 when a display rule puts it in a native side window. See

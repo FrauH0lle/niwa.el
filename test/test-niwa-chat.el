@@ -134,7 +134,7 @@
                 (ert-fail "Inspection must not start a session"))))
           (niwa)
           (should
-           (equal (list inspection gptel-display-buffer-action) displayed)))
+           (equal (list inspection (niwa-view-pair-display-action)) displayed)))
       (when (buffer-live-p inspection)
         (kill-buffer inspection))
       (when (file-directory-p root)

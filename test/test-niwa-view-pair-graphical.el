@@ -16,6 +16,7 @@
 (require 'niwa-view)
 (require 'niwa-view-pair)
 (require 'which-key)
+(require 'windmove)
 
 (defun niwa-view-pair-graphical--windows (buffer)
   "Return windows displaying BUFFER on the selected frame."
@@ -154,11 +155,9 @@
       (set-window-buffer other (get-buffer-create "*scratch*"))
       (insert "> keep this draft")
       (select-window other)
-      ;; Workspace commands filter out dedicated windows unless marked visible.
+      ;; Workspace commands filter out dedicated windows; only the dock is.
       (should (equal (list other transcript)
-                     (seq-filter (lambda (window)
-                                   (or (window-parameter window 'visible)
-                                       (not (window-dedicated-p window))))
+                     (seq-filter (lambda (window) (not (window-dedicated-p window)))
                                  (window-list nil 'nomini))))
       (niwa-view-composer-graphical--keys "C-x 0" 'delete-window)
       (should-not (window-live-p other))
@@ -425,7 +424,8 @@
         (kill-buffer replacement)))))
 
 (ert-deftest niwa-view-pair-graphical/help-with-two-small-pairs ()
-  "Stock Help display leaves both pairs intact when no leaf can split."
+  "Stock Help reuses the other transcript, not a new frame, when no leaf can split."
+  :tags '(niwa-docked-composer)
   (niwa-view-composer-graphical--with-chat
     (let ((frame (selected-frame))
           (frames (frame-list))
@@ -442,13 +442,96 @@
             (niwa-test--with-captured-messages nil
               (niwa-view-composer-graphical--keys "C-h k C-c RET" 'describe-key))
             (let ((popup (get-buffer-window "*Help*" t)))
-              (should (window-live-p popup))
-              (should-not (niwa-view-transcript-window popup)))
-            (with-selected-frame frame
+              (should (eq frame (window-frame popup)))
+              (should (equal frames (frame-list)))
+              (should-not (niwa-view-transcript-window popup))
               (should (eq dock (selected-window)))
+              (niwa-view-pair-graphical--pairs view-buf 1)
+              (with-selected-window popup (quit-window))
               (niwa-view-pair-graphical--pairs view-buf 2))
             (should (equal "Keep this draft" (niwa-view-composer-graphical--draft view-buf))))
         (mapc #'delete-frame (seq-difference (frame-list) frames))))))
+
+(ert-deftest niwa-view-pair-graphical/swap-moves-pair ()
+  "A native swap from either member moves the pair and keeps that member focused."
+  :tags '(niwa-docked-composer)
+  (pcase-dolist (`(,from ,command ,side) '((transcript windmove-swap-states-left left)
+                                          (composer windmove-swap-states-left left)
+                                          (transcript windmove-swap-states-up above)
+                                          (composer windmove-swap-states-up above)))
+    (ert-info ((format "%s from %s" command from))
+      (niwa-view-composer-graphical--with-chat
+        (let* ((composer (selected-window))
+               (transcript (niwa-view-transcript-window composer))
+               (scratch (get-buffer-create "*scratch*"))
+               (other (split-window (frame-root-window) nil side)))
+          (set-window-buffer other scratch)
+          (niwa-view-composer-graphical--type "Keep this draft")
+          (select-window (if (eq from 'composer) composer transcript))
+          (command-execute command)
+          (niwa-view-composer-graphical--settle)
+          (niwa-view-pair-graphical--pairs view-buf 1)
+          (should (eq view-buf (window-buffer other)))
+          (should (eq scratch (window-buffer transcript)))
+          (should (eq (selected-window)
+                      (if (eq from 'composer) (niwa-view-composer-window other) other)))
+          (should (= 3 (length (window-list nil 'nomini))))
+          (should (equal "Keep this draft" (niwa-view-composer-graphical--draft view-buf))))))))
+
+(ert-deftest niwa-view-pair-graphical/display-action-reuses-view ()
+  "The chat display action replaces a shown view and never opens a frame."
+  :tags '(niwa-docked-composer)
+  (niwa-view-composer-graphical--with-chat
+    (let* ((composer (selected-window))
+           (transcript (niwa-view-transcript-window composer))
+           (frames (frame-list))
+           (other (split-window (frame-root-window) nil 'left))
+           (scratch (get-buffer-create "*scratch*"))
+           (shown (generate-new-buffer "*shown*")))
+      (unwind-protect
+          (progn
+            ;; Only views take this action; the mode body needs a session.
+            (with-current-buffer shown (setq major-mode 'niwa-view-mode))
+            (set-window-buffer other scratch)
+            (dolist (from (list composer other))
+              (ert-info ((format "from %s" (buffer-name (window-buffer from))))
+                (select-window from)
+                (should (eq transcript (display-buffer shown (niwa-view-pair-display-action))))
+                (niwa-view-composer-graphical--settle)
+                (should (eq scratch (window-buffer other)))
+                (should (eq shown (window-buffer transcript)))
+                (switch-to-prev-buffer transcript)
+                (niwa-view-pair-graphical--pairs view-buf 1)))
+            ;; An already visible buffer is left to the later actions.
+            (select-window (niwa-view-composer-window transcript))
+            (should (eq other (display-buffer scratch (niwa-view-pair-display-action))))
+            (should (equal frames (frame-list)))
+            (should (eq view-buf (window-buffer transcript)))
+            ;; So are other buffers, and the selected view under
+            ;; `inhibit-same-window'.
+            (let ((plain (get-buffer-create "*niwa-pair-plain*")))
+              (unwind-protect
+                  (should-not (niwa-view-pair-display-in-view plain nil))
+                (kill-buffer plain)))
+            (select-window transcript)
+            (should-not (niwa-view-pair-display-in-view
+                         shown '((inhibit-same-window . t))))
+            (should (eq view-buf (window-buffer transcript))))
+        (kill-buffer shown)))))
+
+(ert-deftest niwa-view-pair-graphical/swap-without-neighbour-refuses ()
+  "Swapping a lone pair's members refuses instead of doing nothing."
+  :tags '(niwa-docked-composer)
+  (niwa-view-composer-graphical--with-chat
+    (let* ((composer (selected-window))
+           (transcript (niwa-view-transcript-window composer)))
+      (dolist (window (list transcript composer))
+        (select-window window)
+        (should-error (window-swap-states transcript composer) :type 'user-error)
+        (niwa-view-composer-graphical--settle)
+        (should (eq view-buf (window-buffer transcript)))
+        (should (eq composer (niwa-view-composer-window transcript)))
+        (niwa-view-pair-graphical--pairs view-buf 1)))))
 
 (ert-deftest niwa-view-pair-graphical/resize ()
   "Growing another window shrinks the transcript, not the composer."

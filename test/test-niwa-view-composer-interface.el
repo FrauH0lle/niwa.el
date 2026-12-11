@@ -13,6 +13,7 @@
           "helpers"))
 (require 'niwa-view)
 (require 'niwa-view-composer)
+(require 'niwa-view-control-transfer)
 
 (ert-deftest niwa-view-composer-buffer/owned-lifetime ()
   "Each editable view owns a distinct composer for its lifetime."
@@ -65,6 +66,17 @@
           (should (eq (window-buffer composer-window)
                       (niwa-view-composer-buffer view-buf))))
         (should (eq origin (selected-window)))))))
+
+(niwa-deftest niwa-view-composer-rename-view ()
+  ,test
+  (test)
+  :doc "A session rename renames the view and keeps its composer named after it"
+  (niwa-view-test--with-buffers
+    (let ((composer (niwa-view-composer-buffer view-buf)))
+      (niwa-view-control-transfer--session-event view-buf 'rename "*niwa:Renamed@ws*")
+      (should (equal "*niwa:Renamed@ws:view*" (buffer-name view-buf)))
+      (should (eq composer (niwa-view-composer-buffer view-buf)))
+      (should (equal "*niwa:Renamed@ws:view* composer" (buffer-name composer))))))
 
 (niwa-deftest niwa-view-composer-in-draft-p ()
   ,test

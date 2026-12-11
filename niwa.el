@@ -248,6 +248,7 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view--refresh-animation-on-face "niwa-view-stream")
 (autoload 'niwa-view--resume-attended-views "niwa-view")
 (autoload 'niwa-view--transform-model-input "niwa-view-composer")
+(autoload 'niwa-view-pair-display-action "niwa-view-pair")
 
 (autoload 'niwa-view-stream-handle-execution-event "niwa-view-stream")
 (autoload 'niwa-worktree-install-slash-command "niwa-worktree")
@@ -256,9 +257,6 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; `cl-seq'
 (declare-function cl-remove-duplicates "cl-seq" (cl-seq &rest cl-keys))
 (declare-function cl-remove-if-not "cl-seq" (cl-pred cl-list &rest cl-keys))
-
-;; `gptel'
-(defvar gptel-display-buffer-action)
 
 ;; `gptel-request'
 (defvar gptel-prompt-transform-functions)
@@ -362,6 +360,9 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; `niwa-view'
 (declare-function niwa-view--resume-attended-views "niwa-view" (&rest _))
 
+;; `niwa-view-pair'
+(declare-function niwa-view-pair-display-action "niwa-view-pair" ())
+
 ;; `niwa-view-stream'
 (declare-function niwa-view--refresh-animation-on-face
                   "niwa-view-stream" (face frame &rest attributes))
@@ -452,7 +453,7 @@ With prefix ARG (\\[universal-argument]):
 					      (niwa-session-persistence-choose-entry workspace))))
 				      (cond
 				       ((and (consp entry) (eq (plist-get entry :action) 'inspect))
-					(display-buffer (plist-get entry :buffer) gptel-display-buffer-action))
+					(display-buffer (plist-get entry :buffer) (niwa-view-pair-display-action)))
 				       ((bufferp entry)
 					(niwa--display-chat-buffer entry))
 				       ((eq entry 'new)

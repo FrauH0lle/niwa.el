@@ -58,6 +58,9 @@
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
 (autoload 'niwa-diagnostic-warning "niwa-utilities")
 
+;; `niwa-view-composer'
+(declare-function niwa-view-composer-rename-view "niwa-view-composer" (name))
+(autoload 'niwa-view-composer-rename-view "niwa-view-composer")
 
 ;;
 ;;; Transaction state
@@ -471,11 +474,10 @@ the existing lease/publication gates for every child write."
       (rename-buffer new-data-name t))
     (when (buffer-live-p view-buffer)
       (with-current-buffer view-buffer
-        (rename-buffer
+        (niwa-view-composer-rename-view
          (if (string-match "\\*$" new-data-name)
              (replace-match ":view*" t t new-data-name)
-           (concat new-data-name ":view"))
-         t)))))
+           (concat new-data-name ":view")))))))
 
 (provide 'niwa-session-save-as)
 

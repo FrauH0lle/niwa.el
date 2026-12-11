@@ -43,6 +43,10 @@
 (defvar niwa-session--read-only-mode)
 (defvar niwa-session--save-failed)
 
+;; `niwa-view-composer'
+(declare-function niwa-view-composer-rename-view "niwa-view-composer" (name))
+(autoload 'niwa-view-composer-rename-view "niwa-view-composer")
+
 ;; `niwa-view-execution'
 (declare-function niwa-view-execution-reset "niwa-view-execution" ())
 
@@ -224,7 +228,7 @@ transfer in flight wants a cadence the idle session does not."
                  (if (string-match "\\*$" new-data-name)
                      (replace-match ":view*" t t new-data-name)
                    (concat new-data-name ":view"))))
-           (rename-buffer new-view-name t)))))))
+           (niwa-view-composer-rename-view new-view-name)))))))
 
 (defun niwa-view--control-transfer-data-buffer ()
   "Return the live data buffer for the current view, or nil."

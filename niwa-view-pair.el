@@ -4,6 +4,8 @@
 
 ;; Owns the window combination and its command rules.  Redisplay only
 ;; queues affected frames; the timer reads the current tree before editing it.
+;; The transcript is an ordinary window, so display actions and window commands
+;; may reuse or move it; repair docks its composer wherever it lands.
 
 ;;; Code:
 
@@ -21,6 +23,8 @@
 ;; `niwa-view-viewport'
 (declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
 
+(defvar gptel-display-buffer-action)
+
 (defvar niwa-view-pair--frames nil
   "Frames queued for deferred repair.")
 
@@ -35,8 +39,6 @@
 
 (defconst niwa-view-pair--transcript-rules
   '((mode-line-format . none)
-    ;; Workspace commands count `visible' windows even when dedicated.
-    (visible . t)
     (split-window . niwa-view-pair--split)
     (delete-window . niwa-view-pair--delete)))
 
@@ -157,8 +159,6 @@ Use overlays so source anchors and unpaired windows keep the original text."
         (when (eq (window-parameter window (car entry))
                   (alist-get (car entry) rules))
           (set-window-parameter window (car entry) (cdr entry)))))
-    (when (eq (window-dedicated-p window) 'niwa-view-pair)
-      (set-window-dedicated-p window nil))
     (when (and (eq role 'composer)
                (buffer-local-value 'niwa-composer--view (window-buffer window)))
       (window-preserve-size window nil nil)
@@ -176,9 +176,6 @@ Use overlays so source anchors and unpaired windows keep the original text."
   (unless (eq (window-parameter transcript 'niwa-view-pair--role) 'transcript)
     (niwa-view-pair--install-rules transcript niwa-view-pair--transcript-rules)
     (set-window-parameter transcript 'niwa-view-pair--role 'transcript))
-  ;; Weak dedication excludes popup reuse but still lets C-x b switch buffers.
-  (unless (window-dedicated-p transcript)
-    (set-window-dedicated-p transcript 'niwa-view-pair))
   (unless (eq (window-parameter dock 'niwa-view-pair--role) 'composer)
     (niwa-view-pair--install-rules dock niwa-view-pair--composer-rules)
     (set-window-parameter dock 'niwa-view-pair--role 'composer)
@@ -186,6 +183,84 @@ Use overlays so source anchors and unpaired windows keep the original text."
     (window-preserve-size dock nil t))
   (with-current-buffer (window-buffer transcript)
     (niwa-view-pair-refresh-turn-rule)))
+
+(defun niwa-view-pair--whole (window)
+  "Return the transcript of WINDOW's pair, or WINDOW outside a pair."
+  (or (and (niwa-view-composer-window window)
+           (niwa-view-transcript-window window))
+      window))
+
+(defun niwa-view-pair--swap-states (swap &optional window-1 window-2 size)
+  "Call SWAP, the native `window-swap-states', with whole pairs.
+WINDOW-1, WINDOW-2 and SIZE are its arguments.  A composer stands for its
+transcript.  Swapping one pair's own members, as a directional swap from
+either member does, swaps the pair with the window beyond the member moved
+toward.  Repair then docks each composer below its moved transcript and
+returns focus to the member the user was in.  A pair with no window beyond
+it signals a user error rather than doing nothing."
+  (let* ((window-1 (window-normalize-window window-1 t))
+         (window-2 (or window-2 (next-window window-1 'nomini 'visible)))
+         (selected (selected-window))
+         (role (and (niwa-view-composer-window selected)
+                    (window-parameter selected 'niwa-view-pair--role)))
+         (from (niwa-view-pair--whole selected))
+         (target-1 (niwa-view-pair--whole window-1))
+         (target-2 (niwa-view-pair--whole window-2)))
+    (when (and (eq target-1 target-2) (not (eq window-1 window-2)))
+      (setq target-2 (when-let* ((beyond (window-in-direction
+                                          (if (eq window-2 target-1) 'above 'below)
+                                          window-2)))
+                       (niwa-view-pair--whole beyond))))
+    (cond
+     ((not (or (niwa-view-composer-window window-1)
+               (niwa-view-composer-window window-2)))
+      (funcall swap window-1 window-2 size))
+     ((and target-2 (not (eq target-1 target-2)))
+      (funcall swap target-1 target-2 size)
+      (when-let* (((not noninteractive))
+                  (to (cond ((eq from target-1) target-2)
+                            ((eq from target-2) target-1)))
+                  ((eq (window-frame to) (selected-frame))))
+        (set-frame-parameter (window-frame to) 'niwa-view-pair--focus
+                             (list to role target-1 target-2)))
+      (niwa-view-pair--schedule (window-frame target-1))
+      (niwa-view-pair--schedule (window-frame target-2)))
+     (t (niwa-diagnostic-user-error
+         (niwa-diagnostic-scope (window-buffer target-1))
+         "No window beyond this pair to swap with")))))
+
+(defun niwa-view-pair--display-target (&optional inhibit-same-window)
+  "Return the view window a newly displayed view replaces, or nil.
+Prefer the selected window's view, then the least recently used one.
+With INHIBIT-SAME-WINDOW, never return the selected window."
+  (cl-flet ((view (window)
+              (when-let* (((not (window-parameter window 'window-side)))
+                          (transcript (niwa-view-transcript-window window)))
+                (unless (and inhibit-same-window
+                             (eq transcript (selected-window)))
+                  transcript))))
+    (or (view (selected-window))
+        (car (sort (delq nil (mapcar #'view (window-list nil 'nomini)))
+                   (lambda (a b) (< (window-use-time a) (window-use-time b))))))))
+
+(defun niwa-view-pair-display-in-view (buffer alist)
+  "Display view BUFFER in a view window on the selected frame.
+A `display-buffer' action function with ALIST.  Return nil when BUFFER is
+not a view, is already visible, or no view is shown, so later actions decide."
+  (when (and (provided-mode-derived-p
+              (buffer-local-value 'major-mode buffer) 'niwa-view-mode)
+             (not (get-buffer-window buffer 'visible)))
+    (when-let* ((window (niwa-view-pair--display-target
+                         (alist-get 'inhibit-same-window alist))))
+      (display-buffer-use-some-window
+       buffer (cons (cons 'some-window (lambda (&rest _) window)) alist)))))
+
+(defun niwa-view-pair-display-action ()
+  "Return `gptel-display-buffer-action' trying view windows first."
+  (let ((functions (car gptel-display-buffer-action)))
+    (cons (cons #'niwa-view-pair-display-in-view
+                (if (functionp functions) (list functions) functions))
+          (cdr gptel-display-buffer-action))))
 
 (defun niwa-view-pair--split (window size side &optional pixelwise)
   "Split WINDOW's pair using `split-window' SIZE, SIDE, and PIXELWISE."
@@ -360,7 +435,19 @@ whose rules need reinstalling), :add transcripts, and :remove docks."
       (dolist (transcript add)
         (unless (niwa-view-composer-display transcript)
           (setq small t)))
-      (niwa-view-pair--set-state frame (cond (small 'small) ((or keep add) 'paired))))))
+      (niwa-view-pair--set-state frame (cond (small 'small) ((or keep add) 'paired)))
+      (when-let* ((focus (frame-parameter frame 'niwa-view-pair--focus)))
+        (set-frame-parameter frame 'niwa-view-pair--focus nil)
+        (pcase-let* ((`(,to ,role . ,targets) focus)
+                     (window (if (eq role 'composer)
+                                 (niwa-view-composer-window to)
+                               to)))
+          ;; Only finish the swap's own focus move: a later command may
+          ;; have selected another window or frame since.
+          (when (and (window-live-p window)
+                     (eq frame (selected-frame))
+                     (memq (niwa-view-pair--whole (selected-window)) targets))
+            (select-window window)))))))
 
 (defun niwa-view-pair--set-state (frame state)
   "Record STATE on FRAME only if changed."
@@ -391,7 +478,6 @@ whose rules need reinstalling), :add transcripts, and :remove docks."
       (not (and (eq role 'composer) (niwa-view-transcript-window window))))
      ((niwa-view-pair--draft window)
       (not (and (eq role 'transcript)
-                (window-dedicated-p window)
                 (niwa-view-composer-window window))))
      (role))))
 
@@ -429,13 +515,12 @@ whose rules need reinstalling), :add transcripts, and :remove docks."
     (niwa-view-composer-display (selected-window))))
 
 (defun niwa-view-pair--window-deletable-p (window _frame)
-  "Keep native teardown from deleting a weak or undeletable pair WINDOW.
+  "Keep native teardown from deleting an undeletable pair WINDOW.
 Window teardown consults this hook but `delete-window' does not, so explicit
 deletion refuses in `niwa-view-pair--delete' and teardown falls back to a
 buffer switch."
-  (and (not (eq (window-dedicated-p window) 'niwa-view-pair))
-       (or (not (niwa-view-pair--paired-p window))
-           (niwa-view-pair--parent window))))
+  (or (not (niwa-view-pair--paired-p window))
+      (niwa-view-pair--parent window)))
 
 (defun niwa-view-pair--unpair-sole (dock)
   "Unpair the pair of DOCK, which fills its frame, so native quit can finish.
@@ -482,7 +567,8 @@ target is unknown and native quit proceeds alone."
     (add-hook 'quit-window-hook #'niwa-view-pair--quit-dock nil t)
     (add-hook 'kill-buffer-hook #'niwa-view-pair--kill-draft nil t))
   (add-hook 'window-buffer-change-functions #'niwa-view-pair--frame-change)
-  (add-hook 'window-configuration-change-hook #'niwa-view-pair--configuration-change))
+  (add-hook 'window-configuration-change-hook #'niwa-view-pair--configuration-change)
+  (advice-add 'window-swap-states :around #'niwa-view-pair--swap-states))
 
 (provide 'niwa-view-pair)
 ;;; niwa-view-pair.el ends here
