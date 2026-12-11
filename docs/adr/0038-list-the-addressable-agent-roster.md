@@ -13,13 +13,6 @@ already encoded by the path, transcript or final-response content, and
 last-turn outcomes already delivered through the mailbox. Listing reflects
 addressable identities rather than runtime residency.
 
-## Decision history
-
-**December 2026: add a liveness signal.** Turns in a twenty-agent tree stopped
-silently while the roster still read `running`, so stalls surfaced only after
-40–90 minutes. `quiet_seconds` makes a stall visible in minutes without exposing
-transcript content.
-
 With `scope: "workspace"`, the addressable identities are root sessions,
 not retained agents. The roster exposes only stable addresses, titles, and
 host-local state (`idle`, `busy`, or `closed`). Session addresses route mail
@@ -35,3 +28,10 @@ incarnation changed, a manual resume must reconcile it first. An incomplete
 read reports only a count of unreadable entries, without their identities.
 Mail from roots never grants transcript access or execution under the other
 session's identity.
+
+## Decision history
+
+**December 2026: add a liveness signal.** Turns in a twenty-agent tree stopped
+silently while the roster still read `running`, so stalls surfaced only after
+40–90 minutes. `quiet_seconds` makes a stall visible in minutes without exposing
+transcript content.

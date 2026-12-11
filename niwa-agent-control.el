@@ -2225,17 +2225,31 @@ Once its spawn parent has consumed a non-root agent's RESULT and nothing
 will wake it again, that agent has finished: its active descendants are
 interrupted and its idle ones stop waiting for a slot.  Their RESULTs are
 committed `:held', unread but not waking, so no finished ancestor restarts.
-The root is exempt; it never sends a RESULT."
+The root is exempt; it never sends a RESULT.
+
+The deferred cleanup is bound to the consumed RESULT: it runs only while
+that turn's settled result is still the sender's latest, no newer RESULT
+from it is unread, and no mail is waking it or awaiting its wake mark."
   (dolist (message consumed)
     (when-let* (((eq (plist-get message :type) 'RESULT))
                 (sender (plist-get message :sender))
-                ((not (equal sender "/root"))))
+                ((not (equal sender "/root")))
+                (sent (cdr (assoc sender (niwa-session-agent-registry session))))
+                ((eq (niwa-agent-record-activity sent) 'idle))
+                ;; Settlement stores a fresh payload object per turn.
+                (settled (niwa-agent-record-settled-result sent)))
       (niwa-agent-control-notify
-       session (list 'end-descendants sender)
+       session (list 'end-descendants sender (plist-get message :id))
        (lambda ()
          (when-let* ((finished (cdr (assoc sender (niwa-session-agent-registry session))))
+                     ((eq finished sent))
                      ((eq (niwa-agent-record-activity finished) 'idle))
-                     ((not (niwa-agent-control--waking-records finished))))
+                     ((eq (niwa-agent-record-settled-result finished) settled))
+                     ((not (cl-find sender (niwa-agent-control--mailbox-queue
+                                            session (niwa-agent-record-parent-path finished))
+                                    :key (lambda (unread) (plist-get unread :sender))
+                                    :test #'equal)))
+                     ((not (niwa-agent-control--wake-pending-p finished))))
            (pcase-dolist (`(,path . ,record) (niwa-session-agent-registry session))
              (when (string-prefix-p (concat sender "/") path)
                (niwa-agent-control-clear-agent-wakes session path)
@@ -2243,6 +2257,19 @@ The root is exempt; it never sends a RESULT."
                  (setf (niwa-agent-record-ended-by record) sender)
                  (niwa-agent-control--interrupt-record
                   record (format "ended because %s finished" sender)))))))))))
+
+(defun niwa-agent-control--wake-pending-p (record)
+  "Return non-nil when RECORD's unread mail wakes it or soon will.
+Delivery marks waking mail from a deferred callback, so committed mail it has
+not reached yet counts too.  Held mail and mail whose wake was cleared do not."
+  (let ((path (niwa-agent-record-path record)))
+    (cl-some (lambda (message)
+               (if (plist-member message :wake)
+                   (plist-get message :wake)
+                 (and (memq (plist-get message :type) '(MAIL REPORT REQUEST RESULT))
+                      (not (equal (plist-get message :sender) path))
+                      (not (plist-get message :held)))))
+             (niwa-agent-record-mailbox record))))
 
 
 ;;;; Waking idle agents

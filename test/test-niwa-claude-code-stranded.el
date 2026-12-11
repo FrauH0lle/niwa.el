@@ -90,6 +90,18 @@
               (should (< (plist-get (niwa-stranded-test--row session "/root/reader")
                                     :quiet_seconds)
                          5)))
+            (niwa-stranded-test--later 1200
+              (should (>= (plist-get (niwa-stranded-test--row session "/root/reader")
+                                     :quiet_seconds)
+                          600))
+              ;; Streamed model output alone is progress; ACP runs this hook per chunk.
+              (with-current-buffer (niwa-agent-record-conversation-buffer
+                                    (cdr (assoc "/root/reader"
+                                                (niwa-session-agent-registry session))))
+                (run-hooks 'gptel-post-stream-hook))
+              (should (< (plist-get (niwa-stranded-test--row session "/root/reader")
+                                    :quiet_seconds)
+                         5)))
             (funcall read (car held) (cdr held))
             (niwa-test--await 8 "The delegated turn did not settle"
               (not (or (niwa-turn-busy-p buffer) (niwa-agent-control-active-turn-p session))))

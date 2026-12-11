@@ -15,6 +15,7 @@
 (require 'niwa-agents)
 (require 'niwa-compact-evidence)
 (require 'niwa-compact-target)
+(require 'niwa-context-summary)
 (require 'niwa-pending-inputs)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-persistence)
@@ -3724,6 +3725,87 @@
                    (niwa-agent-control-model-metadata session "/root/helper")))
     (should-not (niwa-agent-control-model-metadata session "/root"))
     (should-not (niwa-agent-control-model-metadata session "/root/missing"))))
+
+(defmacro niwa-agent-control-test--with-finished-lead (&rest body)
+  "Run BODY with an idle `lead' whose starting `helper' may be ended.
+Binds SESSION, LEAD, HELPER and RESULT-A, lead's unread RESULT to the
+root.  A seeded no-op notification makes later offers queue in FIFO
+order until BODY calls `niwa-agent-control--flush-notifications'."
+  (declare (indent 0))
+  `(let* ((session (niwa-agent-control-test--session))
+          (buffer (generate-new-buffer " *finished-lead*"))
+          (lead (niwa-agent-record--create
+                 :id "lead" :path "/root/lead" :parent-path "/root"
+                 :activity 'idle :settled-result (copy-sequence "same")
+                 :settled-outcome 'completed))
+          (helper (niwa-agent-record--create
+                   :id "helper" :path "/root/lead/helper"
+                   :parent-path "/root/lead" :activity 'starting))
+          (result-a (list :id "result-a" :type 'RESULT :sender "/root/lead"
+                          :recipient "/root" :payload "same")))
+     (unwind-protect
+         (cl-letf (((symbol-function 'niwa-agent-control--schedule-agent-wakes) #'ignore))
+           (niwa-session-set-root-buffer session buffer)
+           (setf (niwa-session-agent-registry session)
+                 (list (cons "/root/lead" lead) (cons "/root/lead/helper" helper))
+                 (niwa-session-messages session) (list result-a))
+           (niwa-agent-control--queue-notification session 'seed #'ignore)
+           ,@body)
+       (niwa-agent-control--cancel-notifications session)
+       (kill-buffer buffer))))
+
+(niwa-deftest niwa-agent-control--end-finished-descendants ()
+  ,test
+  (test)
+  :doc "a consumed RESULT ends the finished agent's descendants"
+  (niwa-agent-control-test--with-finished-lead
+    (niwa-agent-control-acknowledge-mail session (list result-a))
+    (niwa-agent-control--flush-notifications session)
+    (should (niwa-agent-record-interrupt-requested helper))
+    (should (equal "/root/lead" (niwa-agent-record-ended-by helper))))
+
+  :doc "a stale RESULT spares a newer turn's descendants, identical payload included"
+  (niwa-agent-control-test--with-finished-lead
+    (niwa-agent-control-acknowledge-mail session (list result-a))
+    ;; A follow-up turn settles with the same text before the cleanup runs.
+    (setf (niwa-agent-record-settled-result lead) nil
+          (niwa-agent-record-activity lead) 'running)
+    (setf (niwa-agent-record-settled-result lead) (copy-sequence "same")
+          (niwa-agent-record-activity lead) 'idle)
+    (let ((result-b (list :id "result-b" :type 'RESULT :sender "/root/lead"
+                          :recipient "/root" :payload "same")))
+      (setf (niwa-session-messages session) (list result-b))
+      (niwa-agent-control--flush-notifications session)
+      (should-not (niwa-agent-record-interrupt-requested helper))
+      ;; Consuming the newer RESULT ends them.
+      (niwa-agent-control--queue-notification session 'seed #'ignore)
+      (niwa-agent-control-acknowledge-mail session (list result-b))
+      (niwa-agent-control--flush-notifications session)
+      (should (niwa-agent-record-interrupt-requested helper))))
+
+  :doc "mail awaiting its wake mark spares the descendants in either FIFO order"
+  (dolist (cleanup-first '(t nil))
+    (niwa-agent-control-test--with-finished-lead
+      (let ((mail (niwa-agent-control-test--mail "/root/peer" "/root/lead" "more")))
+        (setf (niwa-agent-record-mailbox lead) (list mail))
+        (if cleanup-first
+            (progn (niwa-agent-control-acknowledge-mail session (list result-a))
+                   (niwa-agent-control--deliver-mail session "/root/lead" mail))
+          (niwa-agent-control--deliver-mail session "/root/lead" mail)
+          (niwa-agent-control-acknowledge-mail session (list result-a)))
+        (niwa-agent-control--flush-notifications session)
+        (should (plist-get mail :wake))
+        (should-not (niwa-agent-record-interrupt-requested helper)))))
+
+  :doc "held mail and mail whose wake was cleared do not count as pending"
+  (dolist (props '((:held t) (:wake nil)))
+    (niwa-agent-control-test--with-finished-lead
+      (setf (niwa-agent-record-mailbox lead)
+            (list (apply #'niwa-agent-control-test--mail
+                         "/root/peer" "/root/lead" "quiet" props)))
+      (niwa-agent-control-acknowledge-mail session (list result-a))
+      (niwa-agent-control--flush-notifications session)
+      (should (niwa-agent-record-interrupt-requested helper)))))
 
 (provide 'test-niwa-agent-control)
 
