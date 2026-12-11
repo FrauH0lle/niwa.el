@@ -131,12 +131,15 @@ backend image-message support. Full PDF delivery requires native document
 support as well. A transcript media envelope is metadata, not proof that the
 image or document reached the model; unsupported delivery omits base64 content.
 
+For large PDFs, search extracted text if the tools are available on the
+execution target: `pdftotext -layout docs/design.pdf - | grep -in -C 3 'latency'`.
+
 PDF `pages` renders selected pages with `pdftoppm` from poppler-utils, then
 uses the image-delivery path. Supported selections include `"3"`, `"1-5"`, and
 `"3-"`, with at most 20 pages per request. When the model takes images but not
 PDF documents, a Read without `pages` renders pages `"1-"` instead. A result
 that stops before the last page says which `pages` value continues. Use `pages`
-for selected pages:
+for figures or scans:
 
 ```text
 Read(file_path="docs/design.pdf", pages="2-4")

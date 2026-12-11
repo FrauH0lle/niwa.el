@@ -240,7 +240,7 @@ whole PATH from inside gptel's curl sentinel."
            (char_offset integer :optional
                         "Zero-based character offset within the selected text line (default 0). A positive value selects one line; limit must be 1 or omitted. Returns at most 2000 characters with continuation guidance. Do not provide for images or PDFs.")
            (pages string :optional
-                  "PDF-only page selector. Use for specific or large PDFs. Supports forms like \"3\", \"1-5\", and \"3-\". Each request is capped at 20 pages.")
+                  "PDF pages as images (\"3\", \"1-5\", or \"3-\"; max 20 pages). For large PDFs, search extracted text when possible. Use pages for figures or scans.")
            (max_width integer :optional
                       "Image/PDF-page-image maximum width in pixels. Requires ImageMagick.")
            (max_height integer :optional

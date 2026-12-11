@@ -530,17 +530,25 @@ PAGE-COUNT is PATH's page count, or nil when unknown."
   "Return model-visible guidance for a large PDF at PATH.
 PAGE-COUNT is PATH's page count, or nil when unknown."
   (let* ((shown (niwa-tool-fs-read--visible-path path))
+         (extract (and (not niwa-tool-fs-read--resource-address)
+                       (ignore-errors
+                         (let ((default-directory (file-name-directory
+                                                   (expand-file-name path))))
+                           (niwa-tool-fs-executable-find "pdftotext" path)))))
          (size (niwa-tool-fs-read--file-size path))
          (details (delq nil
                         (list (and size
                                    (file-size-human-readable size))
                               (and page-count
                                    (format "%d pages" page-count))))))
-    (format "PDF `%s` is large%s. Prefer bounded `Read(file_path=\"%s\", pages=\"START-END\")` requests for relevant pages instead of rereading or reattaching the whole document. Each PDF page request is capped at %d pages; use page selectors like \"1-5\" or \"6-\" when you need the next chunk."
+    (format "PDF `%s` is large%s. %s `Read(file_path=\"%s\", pages=\"START-END\")` (max %d pages)."
             shown
             (if details
                 (format " (%s)" (string-join details ", "))
               "")
+            (if extract
+                "Search text extracted with `pdftotext -layout`. For figures or scans, use"
+              "Read only relevant pages with")
             shown
             niwa-tool-fs-read--max-pages)))
 

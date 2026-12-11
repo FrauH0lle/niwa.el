@@ -9,6 +9,7 @@
 (require 'gptel-request)
 (require 'niwa-structs)
 (require 'niwa-tool-fs-read)
+(require 'niwa-utilities)
 (require 'niwa-pin)
 (require 'niwa-agents)
 (require 'niwa-execution)
@@ -321,6 +322,25 @@ An error result is signalled, as a Read that failed before waiting does."
         (let ((niwa-tool-fs-read--large-attachment-reminder-bytes 1024))
           (should-not (niwa-tool-fs-read-large-pdf-p tmp 3)))
       (delete-file tmp))))
+
+(niwa-deftest niwa-tool-fs-read-format-large-pdf-reminder ()
+  ,test
+  (test)
+  :doc "suggests text search only with pdftotext and always offers pages"
+  (let ((dir (make-temp-file "niwa-pdf-tools-" t)))
+    (unwind-protect
+        (let ((tool (file-name-concat dir "pdftotext")))
+          (write-region "#!/bin/sh\n" nil tool nil 'silent)
+          (set-file-modes tool #o700)
+          (dolist (available '(t nil))
+            (let* ((exec-path (and available (list dir)))
+                   (niwa--executable-cache (make-hash-table :test #'equal))
+                   (body (niwa-tool-fs-read-format-large-pdf-reminder
+                          "paper.pdf" 42)))
+              (should (eq available (and (string-match-p "pdftotext" body) t)))
+              (should (string-match-p "pages=\"START-END\"" body))
+              (should-not (string-match-p "Prefer bounded" body)))))
+      (delete-directory dir t))))
 
 (niwa-deftest niwa-tool-fs-read--normalize-read-args ()
   ,test
@@ -1135,6 +1155,7 @@ An error result is signalled, as a Read that failed before waiting does."
                 (make-temp-file "niwa-read-remote-pdf-" t)))
          (local (file-name-concat root "document.pdf"))
          (remote (format "/niwamock:pdf-once:%s" local))
+         (niwa--executable-cache (make-hash-table :test #'equal))
          (copy-file-function (symbol-function 'copy-file))
          (copies 0))
     (unwind-protect
@@ -1147,8 +1168,12 @@ An error result is signalled, as a Read that failed before waiting does."
                        (lambda (_mime &optional _model) t))
 
                       ((symbol-function 'executable-find)
-                       (lambda (name &optional _remote)
-                         (and (equal name "pdfinfo") name)))
+                       (lambda (name &optional target)
+                         (and (or (equal name "pdfinfo")
+                                  (and (equal name "pdftotext") target
+                                       (equal (file-remote-p default-directory)
+                                              (file-remote-p remote))))
+                              name)))
                       ((symbol-function 'niwa-execution-start-helper)
                        (test-niwa-tool-fs-read--as-start-helper
                         (lambda (&rest _) '(:exit-code 0 :output "Pages: 42\n"))))
@@ -1166,6 +1191,7 @@ An error result is signalled, as a Read that failed before waiting does."
                         (niwa-tool-fs-read--file (list :file_path remote) k)))))
                 (should (string-match-p "42 pages"
                                         (plist-get result :result)))
+                (should (string-match-p "pdftotext" (plist-get result :result)))
                 (should (= 1 copies))))))
       (delete-directory root t)))
   :doc "adds bounded-page reminder when direct PDF attachment is too large"
