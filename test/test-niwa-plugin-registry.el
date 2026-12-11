@@ -617,6 +617,7 @@
            (niwa-user-dir user-dir)
            (niwa-plugin-install-directory
             (file-name-concat user-dir ".agents" "plugins"))
+           (niwa-plugins--tracked-cache nil)
            (niwa-plugins-test--read-eval-ran nil))
    :after-each (progn
                  (delete-directory user-dir t)
@@ -824,7 +825,21 @@
     ;; Query, then stage the unchanged file, then read.
     (should (eq 'untracked (niwa-plugins--tracking workspace-root project)))
     (should (eq 0 (call-process "git" nil nil nil "add" ".niwa/plugins.eld")))
-    (should (equal '(("demo" :enabled t)) (niwa-plugins--read-state workspace)))
+    (let ((process (symbol-function 'process-file)) (queries 0))
+      (cl-letf (((symbol-function 'process-file)
+                 (lambda (program &rest args)
+                   (when (and (equal program "git") (member "ls-files" args))
+                     (cl-incf queries))
+                   (apply process program args))))
+        (dotimes (_ 2)
+          (should (equal '(("demo" :enabled t)) (niwa-plugins--read-state workspace))))
+        (should (= queries 1))
+        (setf (nth 2 niwa-plugins--tracked-cache) (time-subtract (current-time) 3))
+        (niwa-plugins--read-state workspace)
+        (should (= queries 2))))
+    (should (eq 0 (call-process "git" nil nil nil "rm" "--cached" ".niwa/plugins.eld")))
+    (should-error (niwa-plugins--write-state nil workspace) :type 'user-error)
+    (should-error (niwa-plugins--read-state workspace) :type 'user-error)
     (should (file-exists-p project)))
   :doc "a tracked top-level file lists plugins; hook consent stays local"
   (let* ((project (niwa-plugins--project-state-file workspace))

@@ -646,17 +646,29 @@ an absent `.git' entry above ROOT before treating it as outside Git."
         'untracked)
        (t 'unknown)))))
 
-(defun niwa-plugins--project-activation (workspace)
+(defvar niwa-plugins--tracked-cache nil
+  "Last confirmed tracked activation as (FILE MTIME TIME).")
+
+(defun niwa-plugins--project-activation (workspace &optional fresh)
   "Return WORKSPACE's shared activation file, refusing legacy state.
-When Git cannot answer, treat the file as tracked."
+When Git cannot answer, treat the file as tracked.  FRESH bypasses
+the two-second read cache before a write."
   (let ((project (niwa-plugins--project-state-file workspace))
         (root (niwa-workspace-root workspace)))
     (when (file-exists-p project)
-      (when (eq 'untracked (niwa-plugins--tracking root project))
-        (niwa-diagnostic-user-error
-         root
-         "Legacy plugin state left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
-         project))
+      (let ((mtime (file-attribute-modification-time (file-attributes project)))
+            (cached niwa-plugins--tracked-cache))
+        (unless (and (not fresh) (equal project (car cached))
+                     (equal mtime (nth 1 cached))
+                     (< (float-time (time-since (nth 2 cached))) 2))
+          (setq niwa-plugins--tracked-cache nil)
+          (pcase (niwa-plugins--tracking root project)
+            ('tracked (setq niwa-plugins--tracked-cache (list project mtime (current-time))))
+            ('untracked
+             (niwa-diagnostic-user-error
+              root
+              "Legacy plugin state left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
+              project)))))
       project)))
 
 (defun niwa-plugins--read-state (&optional workspace)
@@ -792,7 +804,7 @@ concurrent activation or consent change survives.  A tracked top-level
 file supplies activation; hook consent stays in the user store."
   (let ((local (or (niwa-plugins-state-file workspace)
                    (error "No workspace for plugin state")))
-        (project (niwa-plugins--project-activation workspace)))
+        (project (niwa-plugins--project-activation workspace t)))
     ;; A local program pins parents and locks `.niwa/', so both must exist.
     ;; Remote writes create nothing before publication.
     (unless (file-remote-p local)

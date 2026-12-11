@@ -679,7 +679,33 @@ independent of the converter: plain text substitution, no shared helpers."
           (should (equal text (niwa-migration-test--text local)))
           (should (equal '(("demo" :enabled t))
                          (niwa-plugins--read-state (niwa-workspace--create :root root))))
+          (let ((base (niwa-migration-test--put state "state/plugins-legacy.eld" text))
+                (other (niwa-migration-test--put state "state/plugins-legacy.eld.copy" text)))
+            (should (zerop (process-file "git" nil nil nil "add" "-f" base)))
+            (should (eq 'current (plist-get (niwa-migrate-workspace root) :status)))
+            (should (equal text (niwa-migration-test--text base)))
+            (should (zerop (process-file "git" nil nil nil "rm" "--cached" base)))
+            (should (eq 'migrated (plist-get (niwa-migrate-workspace root) :status)))
+            (should-not (file-exists-p base))
+            (make-symbolic-link other base)
+            (should (eq 'current (plist-get (niwa-migrate-workspace root) :status)))
+            (should (file-symlink-p base))
+            (should (equal text (niwa-migration-test--text other)))
+            (should (equal text (niwa-migration-test--text local))))
           (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t)))
+
+  :doc "a broken Git pointer leaves activation in place and explains why once"
+  (let* ((root (make-temp-file "niwa-migration-plugins-" t))
+         (project (niwa-migration-test--put root ".niwa/plugins.eld" "nil"))
+         (command-line-args-left (list "--" root)))
+    (unwind-protect
+        (progn
+          (niwa-migration-test--put root ".git" "gitdir: /nonexistent/worktrees/gone\n")
+          (with-temp-buffer
+            (let ((standard-output (current-buffer))) (niwa-migrate-session-main))
+            (should (= 1 (how-many "plugins.eld.*Git" (point-min) (point-max)))))
+          (should (equal "nil" (niwa-migration-test--text project))))
       (delete-directory root t)))
 
   :doc "plugin conflicts and malformed inputs block unrelated moves"

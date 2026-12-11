@@ -2814,8 +2814,10 @@ moves `.niwa/instructions.eld` (or `.niwa/instructions.el`) to
 multiple instruction stores: keep copies and reconcile them before retrying.
 It also moves untracked `.niwa/plugins.eld` (or `.niwa/plugins.el`) to
 `.niwa/state/plugins.eld` unchanged, refusing malformed or competing files.
-Tracked `.niwa/plugins.eld` remains shared activation. If Git cannot confirm
-tracking, the file stays in place. Rename a tracked `.niwa/plugins.el` to
+Tracked `.niwa/plugins.eld` remains shared activation. If Git cannot determine
+tracking, the command explains why it left the file in place. When local
+activation exists, it removes the obsolete untracked merge baseline
+`.niwa/state/plugins-legacy.eld`, never a symlink. Rename a tracked `.niwa/plugins.el` to
 `.niwa/plugins.eld` in Git before migrating. Workspace files never grant
 [plugin hook consent](skills.md).
 

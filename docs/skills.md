@@ -147,7 +147,9 @@ plugins are enabled from it and writes activation changes back to it.
 Niwa refuses to read or update activation when the top-level file is
 untracked. Close Niwa and run the [migration script](sessions.md#explicit-session-migration)
 on the project root. If Git cannot answer, Niwa treats the file as tracked
-and the migration leaves it in place.
+and the migration leaves it in place. Reads reuse a confirmed tracked result
+for up to two seconds while the file's modification time stays unchanged.
+Writes and migration always check Git directly.
 
 Every plugin-state write replaces the file through a rename, so an
 interrupted write leaves the previous activations and hook consent intact

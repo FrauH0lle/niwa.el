@@ -703,7 +703,8 @@ an interrupted run repeat.  Reads and parses every record before any write."
       (cons (car old) target))))
 
 (defun niwa-migrate-workspace--v0.9.0-plugin-move (state)
-  "Plan moving untracked activation under workspace directory STATE."
+  "Plan moving untracked activation under workspace directory STATE.
+Return a move, `unknown' when Git cannot classify plugins.eld, or nil."
   (let* ((root (file-name-directory (expand-file-name state)))
          (old (file-name-concat state "plugins.el"))
          (project (file-name-concat state "plugins.eld"))
@@ -713,8 +714,8 @@ an interrupted run repeat.  Reads and parses every record before any write."
     (when (or (file-exists-p source) (file-symlink-p source))
       (when (and (equal source old) (or (file-exists-p project) (file-symlink-p project)))
         (error "Both %s and %s exist; resolve them before migrating" old project))
-      (cond
-       ((eq 'untracked (niwa-plugins--tracking root (expand-file-name source)))
+      (pcase (niwa-plugins--tracking root (expand-file-name source))
+       ('untracked
         (when (or (file-exists-p target) (file-symlink-p target))
           (error "Multiple plugin states under %s; keep copies and reconcile them before migrating" state))
         (unless (and (file-regular-p source) (not (file-symlink-p source))
@@ -723,8 +724,21 @@ an interrupted run repeat.  Reads and parses every record before any write."
           (error "Not a regular plugin state move: %s to %s" source target))
         (niwa-plugins--parse-strict (niwa-migrate--read-text source) source)
         (cons source target))
-       ((equal source old)
-        (error "Cannot prove %s untracked; check Git and rename shared activation to %s in Git" old project))))))
+       ((guard (equal source old))
+        (error "Cannot prove %s untracked; check Git and rename shared activation to %s in Git" old project))
+       ('unknown 'unknown)))))
+
+(defun niwa-migrate-workspace--v0.9.0-drop-plugin-base (state)
+  "Remove the obsolete untracked adoption baseline under STATE after activation exists."
+  (let* ((parent (file-name-concat state "state"))
+         (base (file-name-concat parent "plugins-legacy.eld"))
+         (local (file-name-concat parent "plugins.eld")))
+    (when (and (file-regular-p base) (not (file-symlink-p parent))
+               (not (file-symlink-p base)) (file-regular-p local)
+               (not (file-symlink-p local))
+               (eq 'untracked (niwa-plugins--tracking (file-name-directory state) base)))
+      (delete-file base)
+      t)))
 
 (defun niwa-migrate-workspace--v0.8.0-overlap-index (path id last)
   "Return the newest overlap candidate before LAST for schedule ID at PATH."
@@ -801,7 +815,7 @@ of a file exist, or when a record is unreadable."
                              (niwa-migrate-workspace--expiry-writes journal)))
              ;; Check the index after the other scans, just before moving.
              (plugin (niwa-migrate-workspace--v0.9.0-plugin-move state)))
-         (when plugin
+         (when (consp plugin)
            (make-directory (file-name-directory (cdr plugin)) t)
            (rename-file (car plugin) (cdr plugin)))
          (dolist (write (append writes (plist-get schedules :writes)))
@@ -810,13 +824,16 @@ of a file exist, or when a record is unreadable."
            (make-directory (file-name-directory (cdr instruction)) t)
            (push instruction moves))
          (niwa-migrate--apply-moves moves)
-         (when plugin (push plugin moves))
-         (let ((records (cl-count-if (lambda (write) (string-match-p "/expiry/[^/]+\\.json\\'" (car write)))
+         (when (consp plugin) (push plugin moves))
+         (let ((removed (niwa-migrate-workspace--v0.9.0-drop-plugin-base state))
+               (records (cl-count-if (lambda (write) (string-match-p "/expiry/[^/]+\\.json\\'" (car write)))
                                      writes)))
-           (if (or moves writes (plist-get schedules :writes))
-               (list :status 'migrated :files (length moves) :expiry records
-                     :overlap (plist-get schedules :overlap) :policies (plist-get schedules :policies))
-             (list :status 'current))))))))
+           (append (if (or removed moves writes (plist-get schedules :writes))
+                       (list :status 'migrated :files (length moves) :expiry records
+                             :overlap (plist-get schedules :overlap) :policies (plist-get schedules :policies))
+                     (list :status 'current))
+                   (when removed '(:plugin-base-removed t))
+                   (when (eq plugin 'unknown) '(:plugin-tracking-unknown t)))))))))
 
 (defun niwa-migrate-user ()
   "Rename the user-level persisted state to `.eld'.
@@ -848,7 +865,7 @@ Return the session rows of `niwa-migrate-sessions', followed by a
   (let ((state (file-name-concat directory ".niwa")))
     (when (file-directory-p state)
       (when (file-symlink-p state) (error "Project state directory is a symbolic link"))
-      ;; Invalid workspace inputs must not leave sessions half-upgraded.
+      ;; Validate plugin and schedule changes before migrating any sessions.
       (niwa-migrate-workspace--v0.9.0-plugin-move state)
       (niwa-migrate-workspace--schedule-writes state))
     (let ((report (niwa-migrate-sessions directory)))
@@ -900,7 +917,11 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                                             (format ", %d schedule policies migrated" (plist-get result :policies))
                                           ""))))
                              ('failed (format " (%s)" (plist-get result :reason)))
-                             (_ ""))))))
+                             (_ ""))))
+            (when (plist-get result :plugin-tracking-unknown)
+              (princ "Left .niwa/plugins.eld in place: Git could not determine whether it is tracked.\n"))
+            (when (plist-get result :plugin-base-removed)
+              (princ "Removed obsolete .niwa/state/plugins-legacy.eld.\n"))))
         (princ (format "%d items checked; %d failed; target %s.\n"
                        (length report) failed niwa-session-codec-format-version))
         (when (> failed 0)
