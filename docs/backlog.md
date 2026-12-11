@@ -77,6 +77,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   worker 4, failed twice in a row). It passes when its file runs alone, so a
   test that runs earlier in the same worker probably leaves state behind. Find
   the leaking test and make the case independent of order.
+- **Runtime adoption of legacy plugin state.** Niwa still moves an untracked
+  legacy `.niwa/plugins.eld` into `.niwa/state/` on first read
+  (`niwa-plugin-registry.el`). That is runtime compatibility code, against the
+  offline-migration rule. Move the conversion into the project-root command
+  of `scripts/migrate-sessions.el` and refuse the old path at runtime, as the
+  instruction store does. Found in the 2026-12-11 pre-merge review.
 
 ## Harness guidance and work-mode tool sets
 
