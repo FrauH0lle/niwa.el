@@ -380,6 +380,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
             ;; Claim only what this batch emits: mail left for a later round
             ;; must stay unclaimed, and an excluded claim takes no capacity.
             (cl-loop for message in messages
+                     for payload = (plist-get message :payload)
                      for block = (concat (niwa-tools--message-delivery-block message) "\n")
                      for was-overflow = overflow
                      while (or prompt-p overflow
@@ -389,10 +390,16 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                (unless selected (setq overflow t)))
                      if (niwa-tools--mailbox-claim context message)
                      do (setq overflow was-overflow)
-                     else do (setq body (concat body block)
-                                   transcript (concat transcript
-                                                      (niwa-tools--message-transcript-block
-                                                       message block)))
+                     ;; A claim can refresh the payload (Inbox adds current
+                     ;; reply guidance), so emit what it left, as gptel does.
+                     else do (unless (eq payload (plist-get message :payload))
+                               (setq block (concat (niwa-tools--message-delivery-block message) "\n"))
+                               (unless (or prompt-p overflow (niwa-claude-code-context-hook-fits-p (concat body block)))
+                                 (setq overflow t)))
+                     (setq body (concat body block)
+                           transcript (concat transcript
+                                              (niwa-tools--message-transcript-block
+                                               message block)))
                      (push message selected))
             (when (or entries steering selected (plist-get reminders :commits))
               (setf (niwa-engine-info owner)

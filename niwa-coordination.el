@@ -291,6 +291,9 @@ nobody had it open is only read from here on."
       (niwa-pending-inputs-offer-root-event session buffer))
     buffer))
 
+(declare-function niwa-workspace-outbox-reconcile-chat "niwa-workspace-outbox" (workspace))
+(autoload 'niwa-workspace-outbox-reconcile-chat "niwa-workspace-outbox")
+
 (defun niwa-coordination-chat (workspace)
   "Return the data buffer of WORKSPACE's owner chat, creating it once.
 The chat is an ordinary saved root; a stored id that cannot be resumed is an
@@ -304,10 +307,13 @@ error, never a reason to create another chat under the same address."
              (lambda (_lock)
                (or (plist-get (niwa-coordination--read workspace) :chat-id)
                    (niwa-coordination--create-chat workspace))))))
-    (if (bufferp chat) chat
-      (niwa-coordination-release-held
-       (or (niwa-coordination--session-buffer workspace chat)
-           (user-error "Workspace chat session %s is unavailable" chat))))))
+    (let ((buffer (if (bufferp chat) chat
+                    (niwa-coordination-release-held
+                     (or (niwa-coordination--session-buffer workspace chat)
+                         (user-error "Workspace chat session %s is unavailable" chat))))))
+      ;; A receipt left pending by an interrupted creation retries on any resolve.
+      (niwa-workspace-outbox-reconcile-chat workspace)
+      buffer)))
 
 (defun niwa-coordination--create-chat (workspace)
   "Create and register WORKSPACE's chat under the creation lock."

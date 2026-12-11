@@ -97,7 +97,8 @@ fields such as a record's wake mark are not part of the canonical form."
                        (and (equal recipient "/root")
                             (stringp sender)
                             (or (string-match-p "\\`session:[[:alnum:]_-]+\\'" sender)
-                                ;; Inbox verifies the recipient and event receipt at dispatch.
+                                ;; Inbox verifies thread-scoped copies at dispatch.
+                                (equal sender "/outbox")
                                 (string-prefix-p "/inbox/" sender)))))
             ;; The sender is another root's session id, not a retained path.
             ((or 'REPORT 'REQUEST) (and (equal recipient "/root") (stringp sender)))

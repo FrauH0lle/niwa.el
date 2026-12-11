@@ -744,7 +744,8 @@ META is a plist of structural facts; nil values are omitted."
      (:omitted-output-bytes . "omitted_output_bytes")
      (:schedule-id . "schedule_id") (:scheduled-at . "scheduled_at")
      (:fired-at . "fired_at") (:overdue-by . "overdue_by")
-     (:request-id . "request_id") (:task-session . "task_session"))
+     (:request-id . "request_id") (:task-session . "task_session")
+     (:outbox-id . "outbox_id"))
    ""))
 
 (defun niwa-tools--message-delivery-block (msg)

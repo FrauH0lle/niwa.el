@@ -15,6 +15,7 @@
 (require 'niwa-coordination)
 (require 'niwa-utilities)
 (require 'niwa-workspace-writer)
+(autoload 'niwa-tool-stage-reply-add-guidance "niwa-tool-stage-reply")
 
 ;; `niwa-pending-inputs'
 (declare-function niwa-pending-inputs-offer-root-event "niwa-pending-inputs"
@@ -34,6 +35,8 @@
 (autoload 'niwa-workspace-router-reconcile-assignment "niwa-workspace-router")
 (declare-function niwa-workspace-router-reconcile-hand-back "niwa-workspace-router" (workspace thread))
 (autoload 'niwa-workspace-router-reconcile-hand-back "niwa-workspace-router")
+(declare-function niwa-workspace-outbox-stage-routing-reply "niwa-workspace-outbox" (workspace thread))
+(autoload 'niwa-workspace-outbox-stage-routing-reply "niwa-workspace-outbox")
 (declare-function niwa-workspace-router-recheck-wake "niwa-workspace-router" (session message))
 (autoload 'niwa-workspace-router-recheck-wake "niwa-workspace-router")
 (declare-function niwa-workspace-router-skip-mail-p "niwa-workspace-router" (session message))
@@ -83,17 +86,19 @@
   "Return non-nil if WORKSPACE has a saved Inbox store."
   (and (niwa-workspace-p workspace) (file-exists-p (niwa-workspace-inbox--file workspace))))
 
-(defun niwa-workspace-inbox--read (workspace)
-  "Return WORKSPACE's thread store, treating the retired format as empty."
-  (let ((file (niwa-workspace-inbox--file workspace)))
-    (when (file-exists-p file)
+(defun niwa-workspace-inbox--read (workspace &optional require-store)
+  "Return WORKSPACE's thread store, treating the retired format as empty.
+With REQUIRE-STORE, even `file-missing' is a read failure: TRAMP also
+reports it when a store exists but its directory is inaccessible."
+  (condition-case err
       (with-temp-buffer
-        (insert-file-contents file)
+        (insert-file-contents (niwa-workspace-inbox--file workspace))
         (let ((store (read (current-buffer))))
           (cond ((plist-member store :threads) store)
                 ((or (plist-member store :receipts) (plist-member store :routing)
                      (plist-member store :merge-watches) (null store)) nil)
-                (t (error "Unrecognized Inbox store"))))))))
+                (t (error "Unrecognized Inbox store")))))
+    (file-missing (when require-store (signal (car err) (cdr err))))))
 
 (defun niwa-workspace-inbox--write (workspace store)
   "Replace WORKSPACE's Inbox STORE atomically under its writer claim."
@@ -237,7 +242,7 @@ Return nil for an unknown or out-of-scope target."
                    (niwa-workspace-inbox--thread-in store connection thread-id)))
          (owner (plist-get thread :owner))
          (responsible (plist-get owner :session))
-         (subscribers (plist-get owner :observers))
+         (subscribers (niwa-workspace-inbox--observers thread))
          (key (plist-get thread :thread-id))
          (id (niwa-session-session-id session)))
     (when (and thread (stringp id)
@@ -296,10 +301,42 @@ Return nil for an unknown or out-of-scope target."
                                (lambda (current) (plist-put current :merge-watch t))))))
 
 (defun niwa-workspace-inbox-thread-binding (workspace connection thread-id)
-  "Return the active owner and its epoch for CONNECTION and THREAD-ID in WORKSPACE."
+  "Return the active binding for CONNECTION and THREAD-ID in WORKSPACE.
+Include the owner, epoch, subscriptions and observer IDs."
   (when-let* ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id))
               (owner (plist-get thread :owner)))
-    (append owner (list :epoch (plist-get thread :epoch)))))
+    (append owner (list :epoch (plist-get thread :epoch) :observers (niwa-workspace-inbox--observers thread)))))
+
+(defun niwa-workspace-inbox--observed-p (thread)
+  "Return non-nil if unbound THREAD is settled as observed by the Router."
+  (and (not (plist-get thread :owner)) (eq 'observed (plist-get (plist-get thread :router) :state))))
+
+(defun niwa-workspace-inbox--subscriptions (thread)
+  "Return THREAD's alist of subscriber IDs to subscription revisions."
+  (plist-get (or (plist-get thread :owner)
+                 (and (niwa-workspace-inbox--observed-p thread) (plist-get thread :router)))
+             :subscriptions))
+
+(defun niwa-workspace-inbox--observers (thread)
+  "Return THREAD's subscriber IDs."
+  (mapcar #'car (niwa-workspace-inbox--subscriptions thread)))
+
+(defun niwa-workspace-inbox--observer-current-p (thread id epoch subscription)
+  "Return non-nil while ID holds SUBSCRIPTION on THREAD in authority EPOCH.
+Any release advances the epoch and any resubscribe the revision, so a copy
+sent under an earlier binding or subscription never matches."
+  (and thread (equal epoch (plist-get thread :epoch))
+       subscription
+       (equal subscription (cdr (assoc id (niwa-workspace-inbox--subscriptions thread))))))
+
+(defun niwa-workspace-inbox--event-subscription (event id)
+  "Return the subscription revision under which EVENT was stamped for ID."
+  (cdr (assoc id (plist-get event :subscriptions))))
+
+(defun niwa-workspace-inbox--chat-target (workspace)
+  "Return the execution target of WORKSPACE's owner chat, when reachable."
+  (when-let* ((chat (ignore-errors (plist-get (niwa-coordination--read workspace) :chat-id))))
+    (niwa-workspace-inbox-observer-target workspace chat)))
 
 (defun niwa-workspace-inbox-route (workspace connection thread-id)
   "Return the responsible session for CONNECTION and THREAD-ID in WORKSPACE."
@@ -318,9 +355,18 @@ Use RULE-NAME for reply grants unless OWNER-BOUND is non-nil."
                  (lambda (current)
                    (unless (or (plist-get current :owner)
                                (eq 'offered (plist-get (plist-get current :router) :state)))
-                     (plist-put current :owner
-                                (list :session session-id :rule rule-name :created t :last-activity (float-time)
-                                      :kind (if owner-bound 'owner 'start))))))))
+                     (let* ((old (niwa-workspace-inbox--subscriptions current))
+                            (subscriptions (cl-remove session-id old :key #'car :test #'equal))
+                            ;; Only copies sent under the subscription held now stay owed to the writer.
+                            (promoted (cdr (assoc session-id old))))
+                       ;; A task taking a Router-observed thread keeps its subscribers.
+                       (when (niwa-workspace-inbox--observed-p current)
+                         (setq current (plist-put current :router nil)))
+                       (plist-put current :owner
+                                  (append (list :session session-id :rule rule-name :created t
+                                                :last-activity (float-time) :kind (if owner-bound 'owner 'start))
+                                          (and subscriptions (list :subscriptions subscriptions))
+                                          (and promoted (list :promoted-subscription promoted))))))))))
     (plist-get saved :epoch)))
 
 (defun niwa-workspace-inbox-check-owner-destination (workspace connection thread-id)
@@ -396,43 +442,62 @@ revisions) resolve a permission through."
 
 (defun niwa-workspace-inbox--change-observer (workspace connection thread-id id subscribe &optional epoch)
   "Add or remove ID on THREAD-ID of CONNECTION in WORKSPACE.
-SUBSCRIBE means add.  With EPOCH, require that current authority."
+SUBSCRIBE means add.  With EPOCH, require that current authority.  Removing
+the last subscriber of a Router-observed thread ends that settlement.
+Return the responsible session ID, t for an observed thread, or nil."
   (let* ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id))
          (owner (plist-get thread :owner))
-         (old (plist-get owner :observers))
-         (new (if subscribe (cl-adjoin id old :test #'equal) (remove id old))))
-    (when (and owner (or (not epoch) (equal epoch (plist-get thread :epoch)))
-               (or (equal old new)
-                   (niwa-workspace-inbox--tx
-                    workspace connection thread-id (plist-get thread :rev)
-                    (lambda (current)
-                      (plist-put current :owner (plist-put (plist-get current :owner) :observers new))))))
-      (plist-get owner :session))))
+         (slot (if owner :owner :router))
+         (rev (plist-get thread :rev))
+         (old (niwa-workspace-inbox--subscriptions thread))
+         (rest (cl-remove id old :key #'car :test #'equal)))
+    (when (and (or owner (niwa-workspace-inbox--observed-p thread))
+               (or (not epoch) (equal epoch (plist-get thread :epoch)))
+               ;; Repeating Subscribe keeps the revision its unread copies carry.
+               (let ((new (cond ((not subscribe) rest)
+                                ((assoc id old) old)
+                                (t (cons (cons id (1+ rev)) rest)))))
+                 (or (equal old new)
+                     (niwa-workspace-inbox--tx
+                      workspace connection thread-id rev
+                      (lambda (current)
+                        (if (and (not owner) (null new))
+                            (niwa-workspace-inbox--end-thread current)
+                          (plist-put current slot (plist-put (plist-get current slot) :subscriptions new))))))))
+      (or (plist-get owner :session) t))))
+
+(defun niwa-workspace-inbox--prepare-observer (workspace id target)
+  "Require ID to be a writable root session of WORKSPACE on TARGET, saved."
+  (if-let* ((buffer (and target (cadr (niwa-workspace-inbox-session-status workspace id target))))
+            (session (buffer-local-value 'niwa--session buffer)))
+      (unless (niwa-session-save-path session)
+        (niwa-session-durability-disclose session t)
+        (unless (niwa-session-artifacts-save session buffer nil t)
+          (user-error "Subscriber session could not be saved")))
+    (user-error "Choose a writable root session in this workspace and execution target")))
 
 (defun niwa-workspace-inbox-set-observer (workspace connection thread-id id subscribe)
   "Set ID's SUBSCRIBE status on CONNECTION and THREAD-ID in WORKSPACE.
-Return the responsible session ID without changing the route generation."
+Return the responsible session ID, or nil on a Router-observed thread,
+without changing the route generation."
   (niwa-workspace-writer-require workspace)
   (unless (and (stringp connection) (stringp thread-id) (stringp id)
                (string-match-p "\\`[[:alnum:]_-]+\\'" id))
     (user-error "Choose a connection, thread ID and root session"))
-  (let* ((route (niwa-workspace-inbox-thread-binding workspace connection thread-id))
-         (responsible (plist-get route :session)))
-    (unless responsible (user-error "Choose a thread with an active responsible task"))
+  (let* ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id))
+         (responsible (plist-get (plist-get thread :owner) :session)))
+    (unless (or responsible (niwa-workspace-inbox--observed-p thread))
+      (user-error "Choose a thread with an active responsible task"))
     (when subscribe
       (when (equal id responsible)
         (user-error "This session already receives the thread as its responsible task"))
-      (if-let* ((target (niwa-workspace-inbox-observer-target workspace responsible))
-                (buffer (cadr (niwa-workspace-inbox-session-status workspace id target)))
-                (session (buffer-local-value 'niwa--session buffer)))
-          (unless (niwa-session-save-path session)
-            (niwa-session-durability-disclose session t)
-            (unless (niwa-session-artifacts-save session buffer nil t)
-              (user-error "Subscriber session could not be saved")))
-        (user-error "Choose a writable root session in this workspace and execution target")))
-    (or (niwa-workspace-inbox--change-observer workspace connection thread-id id subscribe
-                                              (plist-get route :epoch))
-        (user-error "The thread binding changed; choose it again"))))
+      (niwa-workspace-inbox--prepare-observer
+       workspace id (if responsible (niwa-workspace-inbox-observer-target workspace responsible)
+                      (niwa-workspace-inbox--chat-target workspace))))
+    (unless (niwa-workspace-inbox--change-observer workspace connection thread-id id subscribe
+                                                  (plist-get thread :epoch))
+      (user-error "The thread binding changed; choose it again"))
+    responsible))
 
 (defun niwa-workspace-inbox-effective-permission (workspace connection thread-id)
   "Return CONNECTION + THREAD-ID's current effective reply permission.
@@ -960,10 +1025,11 @@ apart use `niwa-workspace-inbox-session-status' directly."
   "Restore SESSION's StageReply grant when saved routing confirms its role."
   (let* ((workspace (niwa-session-workspace session))
          (id (niwa-session-session-id session))
-         (responsible
+         (bound
           (condition-case err
-              (cl-some (lambda (thread) (and (stringp (plist-get thread :thread-id))
-                                            (equal id (plist-get (plist-get thread :owner) :session))))
+              (cl-some (lambda (thread)
+                         (and (stringp (plist-get thread :thread-id))
+                              (equal id (plist-get (plist-get thread :owner) :session))))
                        (plist-get (niwa-workspace-inbox--read workspace) :threads))
             (error
              (niwa-diagnostic-warning
@@ -971,7 +1037,7 @@ apart use `niwa-workspace-inbox-session-status' directly."
               (format "Inbox routing is unreadable; cannot restore StageReply: %s"
                       (error-message-string err)) :warning)
              nil))))
-    (when responsible
+    (when bound
       (niwa-workspace-inbox--grant-stage-reply id))))
 
 ;;; Admission and delivery
@@ -1033,6 +1099,24 @@ apart use `niwa-workspace-inbox-session-status' directly."
      (format "Connection %s: event %s was interrupted before its reply completed; not redispatched automatically"
              (plist-get thread :connection) (plist-get event :event-id)) :warning)))
 
+(defun niwa-workspace-inbox--outbox-copy-current-p (session message)
+  "Return non-nil while SESSION has the subscription for Outbox MESSAGE."
+  (let ((meta (plist-get message :meta)))
+    (niwa-workspace-inbox--observer-current-p
+     (niwa-workspace-inbox--thread-in (niwa-workspace-inbox--read (niwa-session-workspace session) t)
+                                     (plist-get meta :connection) (plist-get meta :thread-id))
+     (niwa-session-session-id session) (plist-get meta :epoch) (plist-get meta :subscription))))
+
+(defun niwa-workspace-inbox--outbox-copy-state (session message)
+  "Check whether SESSION's Outbox MESSAGE is current.
+Return `unknown' on a read failure."
+  (condition-case nil (niwa-workspace-inbox--outbox-copy-current-p session message)
+    (error 'unknown)))
+
+(defun niwa-workspace-inbox--outbox-copy-p (message)
+  "Return non-nil if MESSAGE is an Outbox observer copy, not a chat receipt."
+  (and (equal "/outbox" (plist-get message :sender)) (eq 'MAIL (plist-get message :type))))
+
 (defun niwa-workspace-inbox--claim-dispatch (context message)
   "Return non-nil if MESSAGE may not enter CONTEXT's turn.
 Ordinary mail is not owned by Inbox.  A primary claim is durable before the
@@ -1044,18 +1128,26 @@ engine sees the payload.  Observer copies retain delivery at least once."
        ((and (eq 'REQUEST (plist-get message :type)) (plist-get (plist-get meta :origin) :inbox-route))
         (unless (niwa-workspace-router-assignment-current-p context message)
           (niwa-workspace-inbox--retire context message)))
+       ((niwa-workspace-inbox--outbox-copy-p message)
+        ;; An unreadable store holds the copy; only a confirmed lapse retires it.
+        (pcase (niwa-workspace-inbox--outbox-copy-state context message)
+          ('unknown t)
+          ('nil (niwa-workspace-inbox--retire context message))))
        ((and (stringp sender) (string-prefix-p "/inbox/" sender))
-        (condition-case nil
-            (niwa-workspace-inbox--claim context message)
-          (niwa-workspace-writer-held (plist-put message :wake nil) t)))))))
+        (let ((store (condition-case nil (niwa-workspace-inbox--read (niwa-session-workspace context) t)
+                       (error 'unknown))))
+          (or (eq store 'unknown)
+              (condition-case nil
+                  (niwa-workspace-inbox--claim context message store)
+                (niwa-workspace-writer-held t)))))))))
 
-(defun niwa-workspace-inbox--claim (session message)
-  "Check and, for primary mail, commit MESSAGE's claim for SESSION."
+(defun niwa-workspace-inbox--claim (session message store)
+  "Check MESSAGE against STORE and commit any primary claim for SESSION."
   (let* ((workspace (niwa-session-workspace session))
          (meta (plist-get message :meta))
          (connection (plist-get meta :connection))
          (id (plist-get meta :event-id))
-         (thread (niwa-workspace-inbox--event-thread (niwa-workspace-inbox--read workspace) connection id))
+         (thread (niwa-workspace-inbox--event-thread store connection id))
          (event (niwa-workspace-inbox--event-in thread id))
          (epoch (plist-get thread :epoch))
          (owner (plist-get thread :owner))
@@ -1067,15 +1159,21 @@ engine sees the payload.  Observer copies retain delivery at least once."
          (facts (nth 2 offer)))
     (niwa-workspace-writer-require workspace)
     (cond
-     ((not (and event owner (equal epoch (plist-get meta :epoch))
+     ((not (and event (equal epoch (plist-get meta :epoch))
                 (equal epoch (plist-get event :epoch))
                 (equal (plist-get message :sender) (concat "/inbox/" connection))
                 (equal (plist-get message :recipient) "/root")
                 (equal (plist-get message :id) (niwa-workspace-inbox--event-mail-id thread event))
-                (equal (plist-get owner :session) (plist-get event :recipient))
+                ;; Observer copies follow subscription, not who owns the thread now.
                 (if observer (and (member recipient (plist-get event :observers))
-                                  (member recipient (plist-get owner :observers)))
-                  (and (eq 'REQUEST (plist-get message :type)) (equal recipient (plist-get event :recipient))))))
+                                  (or (and (equal (plist-get meta :subscription)
+                                                  (niwa-workspace-inbox--event-subscription event recipient))
+                                           (niwa-workspace-inbox--observer-current-p
+                                            thread recipient epoch (plist-get meta :subscription)))
+                                      (niwa-workspace-inbox--promoted-copy-p thread event recipient
+                                                                            (plist-get meta :subscription))))
+                  (and (eq 'REQUEST (plist-get message :type)) (equal recipient (plist-get event :recipient))
+                       (equal recipient (plist-get owner :session))))))
       (niwa-workspace-inbox--retire session message))
      ((and (eq phase 'claimed) (not observer))
       (niwa-workspace-inbox--interrupt workspace thread event)
@@ -1091,6 +1189,8 @@ engine sees the payload.  Observer copies retain delivery at least once."
              (niwa-workspace-inbox--change-event workspace thread
                                                 (plist-put (copy-sequence event) :phase 'claimed))))
       (unless observer
+        (when (stringp (plist-get thread :thread-id))
+          (niwa-tool-stage-reply-add-guidance message connection settings))
         (run-at-time 0 nil #'niwa-workspace-inbox-reconcile workspace connection (plist-get thread :thread-id)))
       nil)
      ((or (eq phase 'deliver) (and observer (eq phase 'claimed) (not (plist-get settings :removed))))
@@ -1101,9 +1201,12 @@ engine sees the payload.  Observer copies retain delivery at least once."
      (t (niwa-workspace-inbox--retire session message)))))
 
 (defun niwa-workspace-inbox-prune-wakes (session)
-  "Clear SESSION's stale Inbox wake hints without claiming mail."
-  (let ((workspace (niwa-session-workspace session)))
-    (dolist (message (niwa-agent-control-context-mailbox session))
+  "Clear SESSION's stale Inbox wake hints without claiming mail.
+Return non-nil if the only remaining wakes need a store or writer claim retry."
+  (let ((workspace (niwa-session-workspace session))
+        (mailbox (niwa-agent-control-context-mailbox session))
+        unknown)
+    (dolist (message mailbox)
       (when (plist-get message :wake)
         (let* ((meta (plist-get message :meta)) (sender (plist-get message :sender))
                (connection (plist-get meta :connection)) (id (plist-get meta :event-id)))
@@ -1111,16 +1214,26 @@ engine sees the payload.  Observer copies retain delivery at least once."
            ((plist-get meta :router) (niwa-workspace-router-recheck-wake session message))
            ((and (eq 'REQUEST (plist-get message :type)) (plist-get (plist-get meta :origin) :inbox-route))
             (unless (niwa-workspace-router-assignment-current-p session message) (plist-put message :wake nil)))
+           ((niwa-workspace-inbox--outbox-copy-p message)
+            (pcase (niwa-workspace-inbox--outbox-copy-state session message)
+              ('unknown (push message unknown))
+              ('nil (plist-put message :wake nil))))
            ((and (stringp sender) (string-prefix-p "/inbox/" sender))
-            (unless (condition-case nil
-                        (let* ((thread (niwa-workspace-inbox--event-thread (niwa-workspace-inbox--read workspace) connection id))
-                               (event (niwa-workspace-inbox--event-in thread id)))
-                          (and (memq (plist-get event :phase) '(deliver claimed))
-                               (equal (plist-get thread :epoch) (plist-get meta :epoch))
-                               (equal (plist-get message :id) (niwa-workspace-inbox--event-mail-id thread event))
-                               (not (niwa-workspace-inbox--earlier-pending-p thread event))))
-                      (error nil))
-              (plist-put message :wake nil)))))))))
+            (pcase (condition-case nil
+                       (let* ((thread (niwa-workspace-inbox--event-thread (niwa-workspace-inbox--read workspace t) connection id))
+                              (event (niwa-workspace-inbox--event-in thread id)))
+                         (and (memq (plist-get event :phase) '(deliver claimed))
+                              (equal (plist-get thread :epoch) (plist-get meta :epoch))
+                              (equal (plist-get message :id) (niwa-workspace-inbox--event-mail-id thread event))
+                              (not (niwa-workspace-inbox--earlier-pending-p thread event))
+                              ;; A readable event still cannot enter a turn without its writer claim.
+                              (niwa-workspace-writer-require workspace)))
+                     (error 'unknown))
+              ('unknown (push message unknown))
+              ('nil (plist-put message :wake nil))))))))
+    (and unknown (not (cl-some (lambda (message)
+                                 (and (plist-get message :wake) (not (memq message unknown))))
+                               mailbox)))))
 
 (setq niwa-tools-mailbox-claim-function #'niwa-workspace-inbox--claim-dispatch)
 
@@ -1164,11 +1277,16 @@ THREAD supplies its key; OBSERVER means read-only context."
      session
      (list :type (if observer 'MAIL 'REQUEST) :id (niwa-workspace-inbox--event-mail-id thread event)
            :sender (concat "/inbox/" connection) :recipient "/root" :held t :timestamp (current-time)
-           :meta (list :connection connection :event-id id :epoch (plist-get event :epoch))
+           :meta (append (list :connection connection :event-id id :epoch (plist-get event :epoch))
+                         (when observer
+                           (list :subscription (niwa-workspace-inbox--event-subscription
+                                                event (niwa-session-session-id session)))))
            :payload (concat (when observer
-                              (format (concat "Read-only Inbox context for %s / %s (not an assignment).\n"
-                                              "Responsible session: session:%s. Send private findings there with SendMessage; do not StageReply for this event.\n\n")
-                                      connection key (plist-get event :recipient)))
+                              (concat (format "Read-only Inbox context for %s / %s (not an assignment).\n" connection key)
+                                      (if-let* ((responsible (plist-get event :recipient)))
+                                          (format "Responsible session: session:%s. Send private findings there with SendMessage; do not StageReply for this event.\n\n"
+                                                  responsible)
+                                        "No task is responsible for this thread; do not StageReply for this event.\n\n")))
                             (niwa-workspace-inbox--render-payload id facts observer)))
      (lambda (ok _error)
        (when ok (niwa-workspace-inbox-reconcile workspace connection key))))))
@@ -1182,13 +1300,21 @@ THREAD supplies its key; OBSERVER means read-only context."
   "Publish or wake EVENT's current observer copies on THREAD in WORKSPACE.
 Use SESSION's execution target and publish any missing copies from OFFER.
 Return non-nil when all still-subscribed observers have their copies."
-  (let ((target (and session (niwa-session-execution-target session)))
+  (let ((target (cond (session (niwa-session-execution-target session))
+                      ((niwa-workspace-inbox--observed-p thread) (niwa-workspace-inbox--chat-target workspace))))
         (mail-id (niwa-workspace-inbox--event-mail-id thread event))
         (wake (not (niwa-workspace-inbox--earlier-pending-p thread event)))
-        (owner (plist-get thread :owner)) (ready t))
+        (ready t))
     (when (equal (plist-get thread :epoch) (plist-get event :epoch))
+      (when-let* ((writer (and session (niwa-session-session-id session)))
+                  ((and wake (eq 'claimed (plist-get event :phase))
+                        (niwa-workspace-inbox--promoted-copy-p
+                         thread event writer (niwa-workspace-inbox--event-subscription event writer)))))
+        (niwa-workspace-inbox--wake session mail-id))
       (dolist (id (plist-get event :observers))
-        (when (member id (plist-get owner :observers))
+        ;; Only the subscription the event was stamped under gets or wakes its copy.
+        (when (niwa-workspace-inbox--observer-current-p
+               thread id (plist-get event :epoch) (niwa-workspace-inbox--event-subscription event id))
           (let ((seen (member id (plist-get event :seen-observers))))
             (pcase (and target (niwa-workspace-inbox-session-status workspace id target))
               (`(,(or :live :resumed) ,buffer)
@@ -1247,7 +1373,7 @@ SETTINGS' optional `:inbox' `:follow_up_when' is a matcher like a start rule's
 (defun niwa-workspace-inbox--decide (thread event settings facts)
   "Evaluate undecided EVENT from THREAD, SETTINGS and live FACTS.
 Return `no-match', `follow-up', a start rule, or a semantic proof request."
-  (let* ((candidate (if (plist-get thread :owner)
+  (let* ((candidate (if (or (plist-get thread :owner) (niwa-workspace-inbox--observed-p thread))
                         (and (niwa-workspace-inbox--follow-up-p settings facts) 'follow-up)
                       (niwa-workspace-inbox--start-candidate settings facts)))
          (criterion (plist-get (plist-get settings :inbox) :semantic))
@@ -1450,7 +1576,8 @@ First confirm the observed OFFER and SETTINGS still hold."
                (setf (plist-get event :phase) 'deliver
                      (plist-get event :role) (if owner 'follow-up 'start)
                      (plist-get event :recipient) session-id
-                     (plist-get event :observers) (plist-get owner :observers)
+                     (plist-get event :observers) (niwa-workspace-inbox--observers current)
+                     (plist-get event :subscriptions) (niwa-workspace-inbox--subscriptions current)
                      (plist-get current :owner)
                      (plist-put (or (plist-get current :owner)
                                     (list :session session-id :rule (plist-get decision :name) :kind 'start
@@ -1458,6 +1585,28 @@ First confirm the observed OFFER and SETTINGS still hold."
                                 :last-activity now))
                (niwa-workspace-inbox--update-event current event)))))
         t))))
+
+(defun niwa-workspace-inbox--observed-event (event subscriptions &optional seen)
+  "Return EVENT committed as read-only context for SUBSCRIPTIONS, with no primary.
+SUBSCRIPTIONS maps each observer to its current revision.
+SEEN lists observers that already hold its content."
+  (let ((event (copy-sequence event)))
+    (setf (plist-get event :phase) 'claimed (plist-get event :recipient) nil
+          (plist-get event :observers) (mapcar #'car subscriptions)
+          (plist-get event :subscriptions) subscriptions (plist-get event :seen-observers) seen)
+    event))
+
+(defun niwa-workspace-inbox--observe (workspace thread event offer settings)
+  "Commit EVENT on Router-observed THREAD in WORKSPACE as subscriber context.
+First confirm the observed OFFER and SETTINGS still hold."
+  (let ((connection (plist-get thread :connection)) (facts (nth 2 offer)))
+    (and (equal settings (niwa-workspace-inbox-connection-settings workspace connection))
+         (eq offer (niwa-workspace-inbox--live-offer workspace connection (plist-get event :event-id)))
+         (niwa-workspace-inbox--change-event
+          workspace thread
+          (niwa-workspace-inbox--observed-event
+           (niwa-workspace-inbox--stamp-mail event (niwa-workspace-inbox--facts-proof thread facts) facts)
+           (niwa-workspace-inbox--subscriptions thread))))))
 
 (defun niwa-workspace-inbox--create-task (workspace thread)
   "Retry THREAD's reserved creation in WORKSPACE; return non-nil on a saved head."
@@ -1489,6 +1638,42 @@ Return `next' only when later events may proceed, or `again' after launch."
      ((and (memq status '(:deleted :unsaved)) (not (plist-get owner :created)))
       (when (niwa-workspace-inbox--create-task workspace thread) 'again)))))
 
+(defun niwa-workspace-inbox--promoted-copy-p (thread event id subscription)
+  "Return non-nil if ID was promoted to THREAD's writer holding SUBSCRIPTION.
+EVENT must have been stamped under that same subscription."
+  (let ((owner (plist-get thread :owner)))
+    (and subscription (equal id (plist-get owner :session))
+         (member id (plist-get event :observers))
+         (equal subscription (plist-get owner :promoted-subscription))
+         (equal subscription (niwa-workspace-inbox--event-subscription event id)))))
+
+(defun niwa-workspace-inbox--promoted-writer (thread event session offer)
+  "Return THREAD's writer when EVENT's copy may still be owed to it.
+SESSION is the live writer, if any.  OFFER must still be live, so the
+source cannot have been acknowledged without the writer."
+  (let ((writer (plist-get (plist-get thread :owner) :session)))
+    (and offer writer (eq 'claimed (plist-get event :phase))
+         (null (plist-get event :recipient))
+         (equal (plist-get thread :epoch) (plist-get event :epoch))
+         (niwa-workspace-inbox--promoted-copy-p
+          thread event writer (niwa-workspace-inbox--event-subscription event writer))
+         (not (member writer (plist-get event :seen-observers)))
+         ;; A committed copy stays the only copy; the claim exception admits it.
+         (not (and session (niwa-agent-control-mail-committed-p
+                            session (niwa-workspace-inbox--event-mail-id thread event))))
+         writer)))
+
+(defun niwa-workspace-inbox--writer-event (event writer)
+  "Return EVENT as ordinary writer work for WRITER under a new mail identity.
+The new revision retires any late observer copy of the old one."
+  (let ((next (copy-sequence event)))
+    (setf (plist-get next :phase) 'deliver (plist-get next :recipient) writer
+          (plist-get next :role) 'follow-up
+          (plist-get next :observers) (remove writer (plist-get event :observers))
+          (plist-get next :subscriptions) (cl-remove writer (plist-get event :subscriptions) :key #'car :test #'equal)
+          (plist-get next :mail-revision) (1+ (or (plist-get event :mail-revision) 1)))
+    next))
+
 (defun niwa-workspace-inbox--admit (workspace thread event status settings offer)
   "Decide undecided EVENT on THREAD in WORKSPACE from SETTINGS and OFFER.
 STATUS is the observed owner session status."
@@ -1506,6 +1691,9 @@ STATUS is the observed owner session status."
      ((eq (car-safe decision) 'semantic)
       (niwa-workspace-inbox--classify workspace thread event (cdr decision) settings offer)
       (unless (niwa-workspace-inbox--thread-current-p workspace thread) 'again))
+     ;; Observed threads never start a task on their own.
+     ((niwa-workspace-inbox--observed-p thread)
+      (and (niwa-workspace-inbox--observe workspace thread event offer settings) 'again))
      (route
       (niwa-workspace-inbox--tx
        workspace connection key (plist-get thread :rev)
@@ -1525,7 +1713,8 @@ Return `next' to continue, `again' for a fresh snapshot, or nil to wait."
          (id (plist-get event :event-id)) (phase (plist-get event :phase))
          (offer (niwa-workspace-inbox--live-offer workspace connection id)) (facts (nth 2 offer))
          (settings (niwa-workspace-inbox-connection-settings workspace connection))
-         (router (eq 'router (plist-get event :role))))
+         (router (eq 'router (plist-get event :role)))
+         (promoted (niwa-workspace-inbox--promoted-writer thread event session offer)))
     (cond
      ((when-let* (((eq phase 'dropped)) (router)
                   ((memq (plist-get event :outcome) '(router-routed router-declined)))
@@ -1536,6 +1725,11 @@ Return `next' to continue, `again' for a fresh snapshot, or nil to wait."
       (if (or (niwa-workspace-inbox--ack workspace thread event offer)
               (and offer (not (niwa-workspace-inbox--thread-current-p workspace thread))))
           'again 'next))
+     (promoted
+      ;; Until the mailbox can be checked, neither replace the copy nor ack.
+      (when session
+        (niwa-workspace-inbox--change-event workspace thread (niwa-workspace-inbox--writer-event event promoted))
+        'again))
      ((eq phase 'claimed)
       (let* ((veto (and offer (niwa-workspace-inbox--veto settings facts)))
              ;; A veto stops new publication, not uptake of already-committed copies.
@@ -1573,7 +1767,8 @@ Return `next' to continue, `again' for a fresh snapshot, or nil to wait."
          (status (and id (niwa-workspace-inbox-session-status workspace id nil (not (plist-get owner :created)))))
          (session (and (memq (car status) '(:live :resumed))
                        (buffer-local-value 'niwa--session (cadr status))))
-         (assignment (plist-get (plist-get thread :router) :assignment)))
+         (router (plist-get thread :router))
+         (assignment (plist-get router :assignment)))
     (cond
      ((not thread) nil)
      ((and id (not (niwa-workspace-inbox--thread-current-p workspace thread))) t)
@@ -1588,6 +1783,12 @@ Return `next' to continue, `again' for a fresh snapshot, or nil to wait."
       t)
      ((and assignment owner (not (plist-get owner :created)) (memq (car status) '(:deleted :unsaved)))
       (niwa-workspace-inbox--create-task workspace thread))
+     ((and session (plist-get owner :created) (plist-get router :reply-template)
+           (niwa-workspace-outbox-stage-routing-reply workspace thread))
+      (niwa-workspace-inbox--tx
+       workspace connection key (plist-get thread :rev)
+       (lambda (current) (cl-remf (plist-get current :router) :reply-template) current))
+      t)
      (t
       (when (and assignment (plist-get owner :created) session)
         (when (stringp key) (niwa-workspace-inbox--grant-stage-reply id))
@@ -1655,6 +1856,7 @@ facts only while the offer's optional ACTIVE predicate remains true."
     (let ((source (plist-get thread :connection)))
       (when (and (or (not connection) (equal connection source))
                  (or (plist-get (plist-get thread :router) :assignment)
+                     (plist-get (plist-get thread :router) :reply-template)
                      (plist-get thread :hand-backs)
                      (cl-some (lambda (event) (not (eq 'dropped (plist-get event :phase))))
                               (plist-get thread :events))))
@@ -1665,7 +1867,7 @@ facts only while the offer's optional ACTIVE predicate remains true."
   (let ((workspace (niwa-session-workspace session)) (id (niwa-session-session-id session)))
     (dolist (thread (plist-get (niwa-workspace-inbox--read workspace) :threads))
       (let ((owner (plist-get thread :owner)))
-        (when (or (equal id (plist-get owner :session)) (member id (plist-get owner :observers)))
+        (when (or (equal id (plist-get owner :session)) (member id (niwa-workspace-inbox--observers thread)))
           (dolist (event (plist-get thread :events))
             (when (and (eq 'claimed (plist-get event :phase)) (equal id (plist-get event :recipient)))
               (when-let* ((message (niwa-agent-control-session-mail-record

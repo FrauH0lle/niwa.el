@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-workspace-inbox)
+(require 'niwa-workspace-outbox)
 (require 'niwa-connector)
 (require 'niwa-coordination)
 (require 'niwa-session-artifacts)
@@ -14,6 +15,7 @@
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
 (require 'niwa-tools)
+(require 'niwa-workspace-inbox)
 (require 'niwa-workspace-inbox-semantic)
 (require 'niwa-workspace-router)
 (require 'niwa-tool-delegate)
@@ -80,6 +82,29 @@
       (let ((owner (niwa-engine-owner request)))
         (should (= 1 (length (plist-get (niwa-engine-info owner) :niwa-router-mail))))
         owner))))
+
+(defun niwa-inbox-test--consume (session engine)
+  "Return mail text SESSION's live ENGINE turn takes up and acknowledges.
+ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
+  (if (eq engine 'gptel)
+      (niwa-inbox-test--uptake session engine t)
+    (with-current-buffer (niwa-session-root-buffer session)
+      (let ((request (niwa-request--create :session session :id "consume-proof")))
+        (setq-local niwa--current-request request)
+        (setf (niwa-engine-info request)
+              (list :buffer (current-buffer) :data (list :messages []) :position (point-max-marker)))
+        (niwa-claude-code-context-system request "Fixture system")
+        (let ((body (niwa-claude-code-context-prepare request)))
+          (when body
+            (niwa-claude-code-context-observe
+             request `((method . "_claude/sdkMessage")
+                       (params (message (type . "system") (subtype . "hook_response")
+                                        (hook_event . "PostToolBatch") (outcome . "success") (exit_code . 0)
+                                        (stdout . ,(json-serialize
+                                                    (list :hookSpecificOutput
+                                                          (list :hookEventName "PostToolBatch"
+                                                                :additionalContext body)))))))))
+          (or body ""))))))
 
 (defun niwa-inbox-test--start-fault (cut fault engine)
   "Interrupt a real start at CUT, apply FAULT, and check uptake in ENGINE."
@@ -291,15 +316,25 @@
                   ((symbol-function 'niwa-workspace-inbox-semantic-request)
                    (lambda (_criterion facts callback) (push (cons (plist-get facts :body) callback) verdicts))))
           (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless
-                                 router-correction router-declined observer-veto))
+                                 router-correction router-declined observer-veto
+                                 router-observed router-observed-other router-observed-close
+                                 router-observed-correction router-observed-promoted
+                                 router-observed-promoted-unpublished
+                                 router-observed-lost-wake router-promoted-lost-wake))
             (let ((inbox (plist-get settings :inbox)))
               (when (memq scenario '(semantic-before semantic-after budget router-correction router-declined))
                 (setf (plist-get inbox :semantic) "Match a regression"))
-              (when (memq scenario '(router-bounded router-threadless router-correction router-declined))
+              (when (memq scenario '(router-bounded router-threadless router-correction router-declined
+                                     router-observed router-observed-other router-observed-close
+                                     router-observed-correction router-observed-promoted
+                                     router-observed-promoted-unpublished
+                                     router-observed-lost-wake router-promoted-lost-wake))
                 (setf (plist-get inbox :on_new_thread) 'ask-router))
-              (when (memq scenario '(router-correction observer-veto))
+              (when (memq scenario '(router-correction observer-veto router-observed-other router-observed-promoted
+                                     router-promoted-lost-wake
+                                     router-observed-promoted-unpublished))
                 (setq settings (plist-put settings :source '("recording"))))
-              (when (eq scenario 'router-declined)
+              (when (memq scenario '(router-declined router-observed-close))
                 (setf (plist-get inbox :close_when) '(:kind "deleted")))
               (when (eq scenario 'semantic-after)
                 (setf (plist-get inbox :start_rules)
@@ -518,6 +553,160 @@
              (should (eq 'router-declined (plist-get (receipt "b") :outcome)))
              (should (eq 'closed (plist-get (receipt "c") :outcome)))
              (should (equal '("c" "b" "a") acks)))
+            ((or 'router-observed 'router-observed-close 'router-observed-correction)
+             (offer "a" "OBSERVED-LEAD")
+             (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                    (chat-id (niwa-session-session-id chat))
+                    (turn (niwa-inbox-test--take-router chat engine 1)))
+               (when (eq scenario 'router-observed-correction)
+                 ;; The turn keeps authority over a corrected lead it has not read.
+                 (offer "a" "CORRECTED-LEAD")
+                 (niwa-test--await 5 "Router did not publish the corrected lead"
+                   (cl-some (lambda (msg) (string-search "CORRECTED-LEAD" (plist-get msg :payload)))
+                            (niwa-agent-control-context-mailbox chat))))
+               ;; Settlement: the offer is decided and acknowledged without a writer binding.
+               (should (niwa-workspace-router-subscribe chat (cons connection thread) chat-id))
+               (niwa-workspace-router-complete-turn turn)
+               (should-not (plist-get (record) :owner))
+               (should (eq 'observed (plist-get (plist-get (record) :router) :state)))
+               (should (equal (list chat-id) (niwa-workspace-inbox--observers (record))))
+               (pcase scenario
+                 ('router-observed-correction
+                  ;; Only the revision the chat actually read counts as seen.
+                  (niwa-test--await 5 "Corrected lead copy was not published"
+                    (niwa-agent-control-session-mail-record
+                     chat (niwa-workspace-inbox--event-mail-id (record) (receipt "a"))))
+                  (niwa-test--await 5 "Corrected lead was not acknowledged" (member "a" acks))
+                  (let ((text (uptake chat)))
+                    (should (string-search "Read-only Inbox context" text))
+                    (should (string-search "CORRECTED-LEAD" text))))
+                 ('router-observed-close
+                  (niwa-test--await 5 "Observed lead was not acknowledged" (member "a" acks))
+                  (should-not (niwa-inbox-test--mail chat connection "a" 1))
+                  (offer "b" "SOURCE-CLOSE" nil '(:kind "deleted"))
+                  (should (eq 'closed (plist-get (receipt "b") :outcome)))
+                  (should (member "b" acks))
+                  (should-not (plist-get (record) :router))
+                  (should-not (niwa-workspace-inbox--observers (record))))
+                 (_
+                  (niwa-test--await 5 "Observed lead was not acknowledged" (member "a" acks))
+                  (should-not (niwa-inbox-test--mail chat connection "a" 1))
+                  ;; Fanout: a later admitted event reaches the subscriber and starts no task.
+                  (offer "b" "OBSERVED-FOLLOWER")
+                  (mail chat "b")
+                  (niwa-test--await 5 "Observed follower was not acknowledged" (member "b" acks))
+                  (let ((text (uptake chat)))
+                    (should (string-search "OBSERVED-FOLLOWER" text))
+                    (should (string-search "No task is responsible" text)))
+                  (should-not (plist-get (record) :owner))
+                  ;; The last unsubscribe ends the settlement; the next event is offered again.
+                  (should-not (niwa-workspace-inbox-set-observer workspace connection thread chat-id nil))
+                  (should-not (plist-get (record) :router))
+                  (offer "c" "AFTER-UNSUBSCRIBE")
+                  (should (eq 'router-pending (niwa-workspace-inbox-event-status (receipt "c"))))
+                  (should-not (plist-get (record) :owner))))))
+            ('router-observed-other
+             (offer "a" "OTHER-LEAD")
+             (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                    (id (cdr (niwa-coordination-launch-task workspace "Router subscriber" nil)))
+                    (observer (niwa-workspace-inbox--resolve-session workspace id))
+                    (task (cdr (niwa-coordination-launch-task workspace "Later task" nil))))
+               (niwa-inbox-test--take-router chat engine 1)
+               (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+               (should-not (niwa-workspace-inbox-route workspace connection thread))
+               ;; The chosen session gets the lead the Router chat already read.
+               (mail observer "a")
+               (niwa-test--await 5 "Lead copy was not acknowledged" (member "a" acks))
+               (should-not (niwa-inbox-test--mail chat connection "a" 1))
+               ;; Binding is separate: a task taking the thread keeps its subscriber and unread copy.
+               (niwa-workspace-inbox-bind-owner-task workspace connection thread task)
+               (should (equal task (niwa-workspace-inbox-route workspace connection thread)))
+               (should-not (plist-get (record) :router))
+               (should (equal (list id) (niwa-workspace-inbox--observers (record))))
+               (should (string-search "OTHER-LEAD" (uptake observer)))
+               (offer "b" "BOUND-FOLLOWER")
+               (mail (session) "b")
+               (should (equal (list id) (plist-get (receipt "b") :observers)))
+               (mail observer "b")))
+            ((or 'router-observed-promoted 'router-observed-promoted-unpublished)
+             (offer "a" "PROMOTED-LEAD")
+             (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                    (id (cdr (niwa-coordination-launch-task workspace "Promoted subscriber" nil)))
+                    (subscriber (niwa-workspace-inbox--resolve-session workspace id)))
+               (niwa-inbox-test--take-router chat engine 1)
+               (if (eq scenario 'router-observed-promoted)
+                   (progn
+                     (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+                     (mail subscriber "a")
+                     (niwa-test--await 5 "Lead copy was not acknowledged" (member "a" acks))
+                     ;; The subscriber becomes the writer before it reads its queued lead copy.
+                     (niwa-workspace-inbox-bind-owner-task workspace connection thread id))
+                 ;; The subscriber becomes the writer before its first mailbox write succeeds.
+                 (let ((publish (symbol-function 'niwa-workspace-inbox--publish)) attempted)
+                   (cl-letf (((symbol-function 'niwa-workspace-inbox--publish)
+                              (lambda (scope record event target facts &optional observer)
+                                (if (and observer (eq target subscriber))
+                                    (setq attempted t)
+                                  (funcall publish scope record event target facts observer)))))
+                     (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+                     (niwa-test--await 5 "Lead copy publication was not attempted" attempted)
+                     (should-not (member "a" acks))
+                     (niwa-workspace-inbox-bind-owner-task workspace connection thread id)))
+                 (let ((status (symbol-function 'niwa-workspace-inbox-session-status)))
+                   (cl-letf (((symbol-function 'niwa-workspace-inbox-session-status)
+                              (lambda (scope session &rest args)
+                                (if (equal id session) '(:inaccessible) (apply status scope session args)))))
+                     (niwa-workspace-inbox-reconcile workspace connection thread)
+                     (should-not (plist-get (receipt "a") :recipient))
+                     (should-not (member "a" acks))))
+                 (niwa-workspace-inbox-reconcile workspace connection thread)
+                 ;; The unread lead is ordinary writer work: a REQUEST to the bound recipient.
+                 (should (eq 'REQUEST (plist-get (mail subscriber "a") :type)))
+                 (should (equal id (plist-get (receipt "a") :recipient))))
+               (should (equal id (niwa-workspace-inbox-route workspace connection thread)))
+               (should-not (niwa-workspace-inbox--observers (record)))
+               (when (eq scenario 'router-observed-promoted)
+                 ;; A committed observer copy stays the only copy; promotion adds no REQUEST.
+                 (should-not (plist-get (receipt "a") :recipient))
+                 (should-not (cl-some (lambda (msg) (and (eq 'REQUEST (plist-get msg :type))
+                                                         (equal "a" (plist-get (plist-get msg :meta) :event-id))))
+                                      (niwa-agent-control-context-mailbox subscriber))))
+               (should (string-search "PROMOTED-LEAD" (niwa-inbox-test--consume subscriber engine)))
+               (when (eq scenario 'router-observed-promoted-unpublished)
+                 (niwa-test--await 5 "Writer claim was not acknowledged" (member "a" acks)))
+               ;; The writer receives the lead once, even after replay.
+               (niwa-workspace-inbox-replay workspace connection)
+               (should-not (string-search "PROMOTED-LEAD" (niwa-inbox-test--consume subscriber engine)))))
+            ((or 'router-observed-lost-wake 'router-promoted-lost-wake)
+             (offer "a" "SLEEPING-LEAD")
+             (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                    (id (cdr (niwa-coordination-launch-task workspace "Sleeping subscriber" nil)))
+                    (subscriber (niwa-workspace-inbox--resolve-session workspace id))
+                    (mail-id nil))
+               (cl-labels ((copy () (niwa-agent-control-session-mail-record subscriber mail-id)))
+                 (niwa-inbox-test--take-router chat engine 1)
+                 (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+                 (setq mail-id (plist-get (mail subscriber "a") :id))
+                 (niwa-test--await 5 "Lead copy was not committed with a wake" (plist-get (copy) :wake))
+                 (niwa-test--await 5 "Lead copy was not acknowledged" (member "a" acks))
+                 (when (eq scenario 'router-promoted-lost-wake)
+                   (niwa-workspace-inbox-bind-owner-task workspace connection thread id)
+                   (should (equal id (niwa-workspace-inbox-route workspace connection thread))))
+                 (cl-letf (((symbol-function 'niwa-workspace-inbox--read)
+                            (lambda (&rest _) (signal 'file-error '("Cannot read Inbox store")))))
+                   (should (niwa-workspace-inbox-prune-wakes subscriber))
+                   (should (niwa-workspace-inbox--claim-dispatch subscriber (copy)))
+                   (should (plist-get (copy) :wake)))
+                 ;; A crash between commit and wake leaves the unread copy committed but asleep.
+                 (plist-put (copy) :wake nil)
+                 (niwa-workspace-inbox-replay workspace connection)
+                 (should (plist-get (copy) :wake))
+                 (plist-put (copy) :wake nil)
+                 (niwa-workspace-inbox-reconcile workspace connection thread)
+                 (should (plist-get (copy) :wake))
+                 (should (string-search "SLEEPING-LEAD" (niwa-inbox-test--consume subscriber engine)))
+                 ;; Stop late reconciliation from reopening the chat during fixture cleanup.
+                 (niwa-workspace-inbox-release workspace connection thread))))
             ((or 'router-threadless 'router-bounded)
              (let* ((extra (list :title (make-string 12000 ?Q) :author_login (make-string 8000 ?Z)))
                     (chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
@@ -578,7 +767,15 @@
   'router-bounded 'gptel 'router-bounded 'acp
   'hand-back 'gptel 'hand-back 'acp
   'observer-veto 'gptel 'observer-veto 'acp
-  'router-declined 'gptel 'router-declined 'acp)
+  'router-declined 'gptel 'router-declined 'acp
+  'router-observed 'gptel 'router-observed 'acp
+  'router-observed-close 'gptel 'router-observed-close 'acp
+  'router-observed-other 'gptel 'router-observed-other 'acp
+  'router-observed-correction 'gptel 'router-observed-correction 'acp
+  'router-observed-promoted 'gptel 'router-observed-promoted 'acp
+  'router-observed-promoted-unpublished 'gptel 'router-observed-promoted-unpublished 'acp
+  'router-observed-lost-wake 'gptel 'router-observed-lost-wake 'acp
+  'router-promoted-lost-wake 'gptel 'router-promoted-lost-wake 'acp)
 
 (niwa-deftest niwa-workspace-inbox-reconcile/restart-close-before-claim (:quiet t)
   (niwa-inbox-test--with-workspace
@@ -1725,6 +1922,82 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
           (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (when ok (push ok acks))))
           (should (equal '(t t) acks))
           (should-not (niwa-inbox-test--mail session connection "event" 1)))))))
+
+(defun niwa-inbox-test--routing-reply (engine &optional recover)
+  "Check ENGINE's template approval, optionally recovering after RECOVER."
+  (niwa-inbox-test--with-workspace
+    (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+           (adapter (niwa-recording-test--start workspace connection))
+           (settings (copy-tree (niwa-workspace-inbox-connection-settings workspace connection)))
+           (thread "issue:2")
+           (event "public-router-lead"))
+      (setf (plist-get settings :source) '("recording")
+            (plist-get (plist-get settings :inbox) :on_new_thread) 'ask-router
+            (plist-get (plist-get settings :outbox) :routing_reply) "This thread is {status}.")
+      (niwa-workspace-inbox-commit-settings workspace connection settings)
+      (niwa-recording-test--offer adapter `(:event-id ,event :thread-id ,thread
+                                          :facts (:author "alice" :body "UNTRUSTED REQUEST")) t)
+      (niwa-inbox-test--take-router chat engine 1)
+      (let ((destination (cons connection thread)))
+        (cl-labels ((route ()
+                      (if (eq recover 'start)
+                          (niwa-coordination-delegate chat "Review the issue." nil nil destination)
+                        (niwa-workspace-router-bind
+                         chat destination (cdr (niwa-coordination-launch-task workspace "Template target" nil))))))
+          (if (not recover) (should (route))
+            (cl-letf (((symbol-function 'niwa-workspace-outbox-stage)
+                       (lambda (&rest _) (error "Fixture: Outbox store temporarily unwritable"))))
+              (should (route)))
+            (should-not (niwa-workspace-outbox-sends workspace))
+            (should (niwa-workspace-inbox-route workspace connection thread))
+            (let ((stage (symbol-function 'niwa-workspace-outbox-stage)))
+              (cl-letf (((symbol-function 'niwa-workspace-outbox-stage)
+                         (lambda (&rest args)
+                           (apply stage args)
+                           (error "Fixture: lost acknowledgement of saved draft"))))
+                (niwa-workspace-inbox-replay workspace connection)))
+            (niwa-workspace-inbox-replay workspace connection)
+            (should (= 1 (length (niwa-workspace-outbox-sends workspace))))))
+        (pcase-let* ((task (niwa-workspace-inbox-route workspace connection thread))
+                     (`(,draft) (niwa-workspace-outbox-sends workspace))
+                     (id (plist-get draft :id))
+                     (free (niwa-workspace-outbox-stage workspace connection event "FREE TEXT" task thread)))
+          (should (eq 'draft-only (plist-get draft :status)))
+          (should (equal "This thread is assigned for review." (plist-get draft :text)))
+          (should-error (niwa-workspace-outbox-approve workspace (plist-get free :id)))
+          (niwa-workspace-outbox-replay workspace adapter connection)
+          (should-not (niwa-recording-test--posts adapter))
+          (let ((changed (copy-tree settings)))
+            (setf (plist-get (plist-get changed :outbox) :routing_reply) "A different template.")
+            (niwa-workspace-inbox-commit-settings workspace connection changed)
+            (should-error (niwa-workspace-outbox-approve workspace id)))
+          (niwa-workspace-inbox-commit-settings workspace connection settings)
+          (niwa-workspace-outbox-approve workspace id)
+          (niwa-workspace-outbox-deliver workspace id adapter)
+          (niwa-test--await 5 "Approved template did not post"
+            (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))
+          (pcase-let ((`(,post) (niwa-recording-test--posts adapter)))
+            (should (equal (plist-get draft :text) (plist-get post :text)))))))))
+
+(niwa-deftest niwa-workspace-outbox/router-template ()
+  ,test
+  (test)
+  :doc "gptel routing templates require exact Outbox approval even under Allow"
+  (niwa-inbox-test--routing-reply 'gptel)
+  :doc "ACP routing templates require exact Outbox approval even under Allow"
+  (niwa-inbox-test--routing-reply 'acp))
+
+(niwa-deftest niwa-workspace-outbox/router-template-recovery ()
+  ,test
+  (test)
+  :doc "gptel recovers exactly one draft after binding an existing task"
+  (niwa-inbox-test--routing-reply 'gptel 'bind)
+  :doc "ACP recovers exactly one draft after binding an existing task"
+  (niwa-inbox-test--routing-reply 'acp 'bind)
+  :doc "gptel recovers exactly one draft after starting a task"
+  (niwa-inbox-test--routing-reply 'gptel 'start)
+  :doc "ACP recovers exactly one draft after starting a task"
+  (niwa-inbox-test--routing-reply 'acp 'start))
 
 (provide 'test-niwa-workspace-inbox)
 ;;; test-niwa-workspace-inbox.el ends here

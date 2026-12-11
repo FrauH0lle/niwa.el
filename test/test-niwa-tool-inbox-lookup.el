@@ -62,7 +62,9 @@
                           (niwa-workspace-inbox--tx
                            workspace "route" "issue:2" (plist-get thread :rev)
                            (lambda (record)
-                             (plist-put record :owner (plist-put (plist-get record :owner) :observers ids))))))
+                             (plist-put record :owner
+                                        (plist-put (plist-get record :owner) :subscriptions
+                                                   (mapcar (lambda (id) (cons id (1+ (plist-get record :rev)))) ids)))))))
                       (respond (id body)
                         (niwa-connector--dispatch instance pipe
                                                   (json-serialize (list :type "fetch_result" :event_id id

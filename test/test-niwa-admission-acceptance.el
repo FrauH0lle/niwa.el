@@ -14,6 +14,7 @@
                            "niwa-workspace-inbox-test-support"))
 (require 'niwa-acp-turn)
 (require 'niwa-agent-control)
+(require 'niwa-claude-code)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-transport)
@@ -25,6 +26,8 @@
 (require 'niwa-pending-inputs)
 (require 'niwa-transcript-audit)
 (require 'niwa-session-artifacts)
+(require 'niwa-workspace-inbox)
+(require 'niwa-workspace-outbox)
 
 (defconst niwa-admission-test--task "Inspect the acceptance fixture."
   "Identical task text submitted through all three input routes.")
@@ -39,15 +42,27 @@
                when (equal "session/prompt" (alist-get 'method frame))
                collect (json-serialize (alist-get 'params frame))))))
 
+(defun niwa-admission-test--batches (calls)
+  "Return CALLS as one batch of (NAME . ARGS) calls per model response.
+CALLS is either one such batch or a list of batches."
+  (if (and calls (consp (caar calls))) calls (and calls (list calls))))
+
+(defun niwa-admission-test--call-id (batch index)
+  "Return the tool call id for INDEX in model response BATCH."
+  (if (zerop batch) (format "probe-%s" index) (format "probe-%s-%s" batch index)))
+
 (defun niwa-admission-test--acp-script (calls)
-  "Return the local peer script for the supplied tool CALLS."
-  (let ((batch (cl-loop for (name . args) in calls for i from 1
-                        collect `((name . ,name) (id . ,(format "probe-%s" i))
-                                  (args . ,(cl-loop for (key value) on args by #'cddr
-                                                    collect (cons (intern (substring (symbol-name key) 1))
-                                                                  value)))))))
+  "Return the local peer script for the supplied tool CALLS.
+See `niwa-admission-test--batches'; each batch is a later model response."
+  (let ((batches (cl-loop for batch in (niwa-admission-test--batches calls) for n from 0
+                          collect (vconcat
+                                   (cl-loop for (name . args) in batch for i from 1
+                                            collect `((name . ,name) (id . ,(niwa-admission-test--call-id n i))
+                                                      (args . ,(cl-loop for (key value) on args by #'cddr
+                                                                        collect (cons (intern (substring (symbol-name key) 1))
+                                                                                      value)))))))))
     `(:meta ((responseText . "Fixture done")
-             ,@(when batch `((toolBatches . ,(vector (vconcat batch)))))))))
+             ,@(when batches `((toolBatches . ,(vconcat batches))))))))
 
 (defmacro niwa-admission-test--with-engine (engine &rest body)
   "Run BODY in a real workspace with a fake provider for ENGINE."
@@ -64,21 +79,25 @@
             calls rosters results gptel-probe gptel-probe-fsm acp-probe-buffer)
        (cl-labels ((prompts () (if acp-p (niwa-admission-test--trace-prompts trace) payloads))
                    (gptel-transport (fsm)
-                     (let ((info (gptel-fsm-info fsm)))
-                       (if (and calls (not (plist-get info :acceptance-probed))
-                                (or (not gptel-probe)
+                     ;; One batch of CALLS per model response of the same request FSM.
+                     (let* ((info (gptel-fsm-info fsm))
+                            (batches (niwa-admission-test--batches calls))
+                            (n (or (plist-get info :acceptance-probed) 0)))
+                       (if (and (< n (length batches))
+                                (or (not gptel-probe) (eq fsm gptel-probe-fsm)
                                     (and (not gptel-probe-fsm) (funcall gptel-probe info))))
-                           (let ((probe-calls calls))
+                           (let ((probe-calls (nth n batches)))
                              (when gptel-probe (setq gptel-probe-fsm fsm))
                              (niwa-coordination-test--transport fsm)
                              (push (mapcar #'gptel-tool-name (plist-get info :tools)) rosters)
-                             (setf (gptel-fsm-info fsm) (plist-put info :acceptance-probed t))
+                             (setf (gptel-fsm-info fsm) (plist-put info :acceptance-probed (1+ n)))
                              (run-at-time
                               0 nil
                               (lambda ()
                                 (plist-put info :tool-use
                                            (cl-loop for (name . args) in probe-calls for i from 1
-                                                    collect (list :name name :args args :id (format "probe-%s" i))))
+                                                    collect (list :name name :args args
+                                                                  :id (niwa-admission-test--call-id n i))))
                                 (gptel--fsm-transition fsm 'TOOL))))
                          (let ((niwa-coordination-test--answers '("Fixture done")))
                            (niwa-coordination-test--transport fsm))))))
@@ -548,22 +567,569 @@ Use THREAD if supplied, else the fixture's default thread."
   :doc "ACP reports the blocker once on the addressed route"
   (niwa-admission-test--blocked-assignment 'acp))
 
+(defun niwa-admission-test--outbox-receipt (engine &optional wait-for-chat)
+  "Check ENGINE's receipt link, creating the chat late if WAIT-FOR-CHAT."
+  (niwa-admission-test--with-engine engine
+    (let ((chat (unless wait-for-chat (niwa-coordination-chat workspace)))
+          (adapter (niwa-recording-test--start workspace connection)))
+      (niwa-workspace-inbox-write-settings
+       workspace connection (niwa-recording-test--settings
+                             connection 'reviewed '((:name "alice" :when (:author "alice")))))
+      (let* ((receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+             (writer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
+             (private "EXACT-PUBLIC-TEXT")
+             (id (plist-get (niwa-workspace-outbox-stage
+                             workspace connection "reply-event" private (plist-get receipt :recipient) "thread") :id))
+             (mail-id (concat "outbox-receipt:" id)))
+        (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
+        (should-not (niwa-recording-test--posts adapter))
+        (niwa-workspace-outbox-approve workspace id)
+        (niwa-workspace-outbox-deliver workspace id adapter)
+        (when wait-for-chat
+          (niwa-test--await 5 "Receipt was not recorded for the sent reply"
+            (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
+          (niwa-workspace-outbox-replay workspace adapter connection)
+          (should-not (plist-get (niwa-coordination--read workspace) :chat-id))
+          (setq chat (niwa-coordination-chat workspace)))
+        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (niwa-workspace-outbox-replay workspace adapter connection)
+        (with-current-buffer chat
+          (should (= 1 (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                                 :key (lambda (span) (plist-get (plist-get span :record) :id)) :test #'equal))))
+        (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
+          (goto-char (point-min))
+          (should (search-forward "Public reply sent · Outbox" nil t))
+          (should-not (string-search private (buffer-string)))
+          (let (opened)
+            (cl-letf (((symbol-function 'niwa-workspace-outbox-review)
+                       (lambda (ws send-id) (setq opened (list ws send-id)))))
+              (button-activate (button-at (1- (point)))))
+            (should (equal opened (list workspace id)))))))))
+
+(niwa-deftest niwa-workspace-outbox/chat-receipt ()
+  ,test
+  (test)
+  :doc "gptel renders a receipt with no copy of the sent text"
+  (niwa-admission-test--outbox-receipt 'gptel)
+  :doc "ACP renders a receipt with no copy of the sent text"
+  (niwa-admission-test--outbox-receipt 'acp)
+  :doc "gptel records the receipt without starting a new workspace chat"
+  (niwa-admission-test--outbox-receipt 'gptel t)
+  :doc "ACP records the receipt without starting a new workspace chat"
+  (niwa-admission-test--outbox-receipt 'acp t))
+
+(defun niwa-admission-test--outbox-observer (engine)
+  "Check ENGINE's subscribed session receives the sent reply as context."
+  (niwa-admission-test--with-engine engine
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (chat (niwa-coordination-chat workspace))
+           (observer-id (cdr (niwa-coordination-launch-task workspace "Reply observer" nil)))
+           (observer (niwa-coordination--live-buffer observer-id))
+           (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+           (writer-id (plist-get receipt :recipient))
+           (writer (niwa-coordination--live-buffer writer-id)))
+      (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
+      (dolist (buffer (list observer chat))
+        (niwa-workspace-inbox-set-observer workspace connection "thread"
+                                          (niwa-session-session-id (buffer-local-value 'niwa--session buffer)) t))
+      (let* ((text "POSTED-OBSERVER-CONTEXT")
+             (id (plist-get (niwa-workspace-outbox-stage workspace connection "reply-event" text writer-id "thread") :id))
+             (mail-id (concat "outbox-context:" id)))
+        (niwa-workspace-outbox-deliver workspace id adapter)
+        (niwa-admission-test--wait-turn observer text #'prompts)
+        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (niwa-workspace-outbox-replay workspace adapter connection)
+        (should (= 1 (length (niwa-recording-test--posts adapter))))
+        (with-current-buffer observer
+          (should (= 1 (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                                 :key (lambda (span) (plist-get (plist-get span :record) :id)) :test #'equal))))
+        (dolist (buffer (list writer chat))
+          (with-current-buffer buffer (should-not (string-search text (buffer-string)))))))))
+
+(niwa-deftest niwa-workspace-outbox/observer-context ()
+  ,test
+  (test)
+  :doc "gptel delivers read-only context to the observer once"
+  (niwa-admission-test--outbox-observer 'gptel)
+  :doc "ACP delivers read-only context to the observer once"
+  (niwa-admission-test--outbox-observer 'acp))
+
+(defun niwa-admission-test--outbox-copied-p (buffer mail-id)
+  "Return non-nil when BUFFER's session committed MAIL-ID."
+  (niwa-agent-control-mail-committed-p (buffer-local-value 'niwa--session buffer) mail-id))
+
+(defun niwa-admission-test--outbox-fanout-failure (engine)
+  "Check a failing observer mailbox on ENGINE leaves the healthy one delivered."
+  (niwa-admission-test--with-engine engine
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (broken-id (cdr (niwa-coordination-launch-task workspace "Broken observer" nil)))
+           (healthy-id (cdr (niwa-coordination-launch-task workspace "Healthy observer" nil)))
+           (broken (niwa-coordination--live-buffer broken-id))
+           (healthy (niwa-coordination--live-buffer healthy-id))
+           (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+           (writer-id (plist-get receipt :recipient))
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+           (fail t))
+      (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
+      (dolist (observer (list broken-id healthy-id))
+        (niwa-workspace-inbox-set-observer workspace connection "thread" observer t))
+      (let* ((text "FANOUT-OBSERVER-CONTEXT")
+             (id (plist-get (niwa-workspace-outbox-stage workspace connection "reply-event" text writer-id "thread") :id))
+             (mail-id (concat "outbox-context:" id)))
+        (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                   (lambda (session record &rest args)
+                     (when (and fail (equal broken-id (niwa-session-session-id session)))
+                       (error "Injected mailbox commit failure"))
+                     (apply enqueue session record args))))
+          (niwa-workspace-outbox-deliver workspace id adapter)
+          (niwa-test--await 10 "Healthy observer got no copy"
+            (niwa-admission-test--outbox-copied-p healthy mail-id))
+          (should-not (niwa-admission-test--outbox-copied-p broken mail-id))
+          (should (equal (list broken-id)
+                         (mapcar #'car (plist-get (niwa-workspace-outbox-find-send workspace id) :pending-observers))))
+          (setq fail nil)
+          (niwa-workspace-outbox-replay workspace adapter connection))
+        (niwa-test--await 10 "Replay did not deliver the failed copy"
+          (niwa-admission-test--outbox-copied-p broken mail-id))
+        (should-not (plist-get (niwa-workspace-outbox-find-send workspace id) :pending-observers))
+        (should (= 1 (length (niwa-recording-test--posts adapter))))))))
+
+(niwa-deftest niwa-workspace-outbox/observer-fanout-failure ()
+  ,test
+  (test)
+  :doc "gptel keeps delivering to healthy observers past a failing mailbox"
+  (niwa-admission-test--outbox-fanout-failure 'gptel)
+  :doc "ACP keeps delivering to healthy observers past a failing mailbox"
+  (niwa-admission-test--outbox-fanout-failure 'acp))
+
+(defun niwa-admission-test--outbox-receipt-reopen (engine)
+  "Check ENGINE retries a pending receipt when the existing chat resolves again."
+  (niwa-admission-test--with-engine engine
+    (let ((adapter (niwa-recording-test--start workspace connection)))
+      (niwa-workspace-inbox-write-settings
+       workspace connection (niwa-recording-test--settings
+                             connection 'reviewed '((:name "alice" :when (:author "alice")))))
+      (let* ((receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+             (writer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
+             (id (plist-get (niwa-workspace-outbox-stage
+                             workspace connection "reply-event" "REOPEN-PUBLIC-TEXT"
+                             (plist-get receipt :recipient) "thread")
+                            :id))
+             (mail-id (concat "outbox-receipt:" id))
+             chat)
+        (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
+        (niwa-workspace-outbox-approve workspace id)
+        (niwa-workspace-outbox-deliver workspace id adapter)
+        (niwa-test--await 5 "Receipt was not recorded for the sent reply"
+          (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
+        ;; Interrupt reconciliation after the new chat id is saved.
+        (cl-letf (((symbol-function 'niwa-workspace-outbox-reconcile-chat)
+                   (lambda (_) (error "Injected interruption"))))
+          (ignore-errors (niwa-coordination-chat workspace)))
+        (should (plist-get (niwa-coordination--read workspace) :chat-id))
+        (should (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
+        (setq chat (niwa-coordination-chat workspace))
+        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (should (eq t (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
+        (niwa-coordination-chat workspace)
+        (with-current-buffer chat
+          (should (= 1 (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                                 :key (lambda (span) (plist-get (plist-get span :record) :id))
+                                 :test #'equal))))))))
+
+(niwa-deftest niwa-workspace-outbox/chat-receipt-reopen ()
+  ,test
+  (test)
+  :doc "gptel publishes a pending receipt when the existing chat resolves again"
+  (niwa-admission-test--outbox-receipt-reopen 'gptel)
+  :doc "ACP publishes a pending receipt when the existing chat resolves again"
+  (niwa-admission-test--outbox-receipt-reopen 'acp))
+
+(defun niwa-admission-test--outbox-observer-fence (engine change &optional resume)
+  "Check an unread sent-reply copy on ENGINE after CHANGE; nil keeps it.
+With RESUME, read it from the saved mailbox instead of the live queue.
+After `resubscribe', a copy sent under the new subscription still arrives."
+  (niwa-admission-test--with-engine engine
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (observer-id (cdr (niwa-coordination-launch-task workspace "Reply observer" nil)))
+           (observer (niwa-coordination--live-buffer observer-id))
+           (session (buffer-local-value 'niwa--session observer))
+           (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+           (writer-id (plist-get receipt :recipient))
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail)))
+      (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
+      (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id t)
+      (cl-flet ((deliver-held (text)
+                  (let* ((id (plist-get (niwa-workspace-outbox-stage
+                                         workspace connection "reply-event" text writer-id "thread")
+                                        :id))
+                         (mail-id (concat "outbox-context:" id)))
+                    ;; Commit the copy without a wake, so it is still unread at CHANGE; the
+                    ;; connector settles asynchronously, so await the commit inside the wrapper.
+                    (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                               (lambda (target record &rest args)
+                                 (apply enqueue target
+                                        (if (equal mail-id (plist-get record :id)) (plist-put record :held t) record)
+                                        args))))
+                      (niwa-workspace-outbox-deliver workspace id adapter)
+                      (niwa-test--await 10 "Observer copy was not committed"
+                        (niwa-agent-control-mail-committed-p session mail-id)))
+                    (should (niwa-agent-control-session-mail-record session mail-id))
+                    mail-id))
+                (prompted-p (text) (and (cl-some (lambda (p) (string-search text p)) (prompts)) t)))
+        (let* ((text "FENCED-OBSERVER-CONTEXT")
+               (mail-id (deliver-held text))
+               (fresh "FRESH-OBSERVER-CONTEXT")
+               fresh-id)
+          (pcase change
+            ('unsubscribe (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id nil))
+            ;; Subscribing again without a gap keeps the subscription the copy was sent under.
+            ('repeat (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id t))
+            ('resubscribe
+             (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id nil)
+             (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id t)
+             (setq fresh-id (deliver-held fresh)))
+            ('release (niwa-workspace-inbox-release workspace connection "thread")))
+          (when resume
+            (kill-buffer observer)
+            (setq observer (niwa-coordination--session-buffer workspace observer-id)
+                  session (buffer-local-value 'niwa--session observer))
+            (should (niwa-agent-control-session-mail-record session mail-id)))
+          (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
+          (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts)
+          (should (eq (and (memq change '(nil repeat)) t) (prompted-p text)))
+          (when fresh-id
+            (should (prompted-p fresh))
+            (should-not (niwa-agent-control-session-mail-record session fresh-id)))
+          (should-not (niwa-agent-control-session-mail-record session mail-id)))))))
+
+(niwa-deftest niwa-workspace-outbox/observer-copy-fence ()
+  ,test
+  (test)
+  :doc "gptel still delivers an unread copy to a current observer"
+  (niwa-admission-test--outbox-observer-fence 'gptel nil)
+  :doc "ACP still delivers an unread copy to a current observer"
+  (niwa-admission-test--outbox-observer-fence 'acp nil)
+  :doc "gptel drops an unread copy after unsubscribe"
+  (niwa-admission-test--outbox-observer-fence 'gptel 'unsubscribe)
+  :doc "ACP drops an unread copy after unsubscribe"
+  (niwa-admission-test--outbox-observer-fence 'acp 'unsubscribe)
+  :doc "gptel drops an unread copy after the thread is released"
+  (niwa-admission-test--outbox-observer-fence 'gptel 'release)
+  :doc "ACP drops an unread copy after the thread is released"
+  (niwa-admission-test--outbox-observer-fence 'acp 'release)
+  :doc "gptel delivers a saved copy to a resumed current observer"
+  (niwa-admission-test--outbox-observer-fence 'gptel nil t)
+  :doc "ACP delivers a saved copy to a resumed current observer"
+  (niwa-admission-test--outbox-observer-fence 'acp nil t)
+  :doc "gptel rejects a saved copy if the observer has unsubscribed"
+  (niwa-admission-test--outbox-observer-fence 'gptel 'unsubscribe t)
+  :doc "ACP rejects a saved copy if the observer has unsubscribed"
+  (niwa-admission-test--outbox-observer-fence 'acp 'unsubscribe t)
+  :doc "gptel rejects the old copy after resubscribe but delivers a new one"
+  (niwa-admission-test--outbox-observer-fence 'gptel 'resubscribe)
+  :doc "ACP rejects the old copy after resubscribe but delivers a new one"
+  (niwa-admission-test--outbox-observer-fence 'acp 'resubscribe)
+  :doc "gptel keeps an unread copy when Subscribe repeats without a gap"
+  (niwa-admission-test--outbox-observer-fence 'gptel 'repeat)
+  :doc "ACP keeps an unread copy when Subscribe repeats without a gap"
+  (niwa-admission-test--outbox-observer-fence 'acp 'repeat))
+
+(defun niwa-admission-test--outbox-observer-read-failure (engine site &optional persistent)
+  "Check ENGINE's idle observer still wakes after Inbox reads fail at SITE.
+SITE is `prune' (wake check) or `claim' (dispatch check).  The copy keeps its
+wake and arrives by itself once reads succeed.  With PERSISTENT, reads keep
+failing through an automatic retry, which must start no turn, before access recovers.
+`directory' simulates the outage by removing actual traversal permissions."
+  (when (and (eq persistent 'directory) (zerop (user-uid)))
+    (ert-skip "Root can traverse the denied Inbox directory"))
+  (niwa-admission-test--with-engine engine
+    (let* ((adapter (niwa-recording-test--start workspace connection))
+           (observer-id (cdr (niwa-coordination-launch-task workspace "Reply observer" nil)))
+           (observer (niwa-coordination--live-buffer observer-id))
+           (session (buffer-local-value 'niwa--session observer))
+           (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+           (writer-id (plist-get receipt :recipient))
+           (current-p (symbol-function 'niwa-workspace-inbox--outbox-copy-current-p))
+           (caller (if (eq site 'prune) 'niwa-workspace-inbox-prune-wakes 'niwa-workspace-inbox--claim-dispatch))
+           (original (symbol-function caller))
+           inside (failures 0) (fail t))
+      (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
+      (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id t)
+      (let* ((text "RECOVERED-OBSERVER-CONTEXT")
+             (id (plist-get (niwa-workspace-outbox-stage workspace connection "reply-event" text writer-id "thread") :id))
+             (mail-id (concat "outbox-context:" id))
+             (before (progn (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+                            (list (length (prompts)) (niwa-session-turn-count session)))))
+        ;; Only the copy check called from SITE fails: once, or until FAIL clears.
+        (cl-letf (((symbol-function caller)
+                   (lambda (&rest args)
+                     (setq inside t)
+                     (unwind-protect (apply original args) (setq inside nil))))
+                  ((symbol-function 'niwa-workspace-inbox--outbox-copy-current-p)
+                   (lambda (&rest args)
+                     (if (not (and inside fail (or persistent (zerop failures))))
+                         (apply current-p args)
+                       (cl-incf failures)
+                       (if (eq persistent 'directory)
+                           (let* ((file (niwa-workspace-inbox--file workspace))
+                                  (directory (file-name-directory file))
+                                  (mode (file-modes directory)))
+                             (unwind-protect
+                                 (progn
+                                   (set-file-modes directory #o600)
+                                   (should-not (file-exists-p file))
+                                   (apply current-p args))
+                               (set-file-modes directory mode)))
+                         (cl-letf (((symbol-function 'niwa-workspace-inbox--read)
+                                    (lambda (&rest _) (error "Injected Inbox read failure"))))
+                           (apply current-p args)))))))
+          (niwa-workspace-outbox-deliver workspace id adapter)
+          (niwa-test--await 10 "The copy check never read the Inbox" (> failures 0))
+          (should (niwa-agent-control-mail-committed-p session mail-id))
+          ;; The failed check leaves the wake, unless a retry already delivered the copy.
+          (let ((record (niwa-agent-control-session-mail-record session mail-id)))
+            (should (or (null record) (plist-get record :wake))))
+          (when persistent
+            (niwa-test--await 10 "No automatic retry reached the failing check" (> failures 1))
+            (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+            ;; From delivery on, an unknown subscription neither spends a turn nor retires the copy.
+            (should (equal before (list (length (prompts)) (niwa-session-turn-count session))))
+            (should (plist-get (niwa-agent-control-session-mail-record session mail-id) :wake))
+            (setq fail nil))
+          ;; Access recovers; the retained wake delivers to the idle observer, with no manual turn.
+          (niwa-admission-test--wait-turn observer text #'prompts))
+        (should-not (niwa-agent-control-session-mail-record session mail-id))))))
+
+(niwa-deftest niwa-workspace-outbox/observer-copy-read-failure ()
+  ,test
+  (test)
+  :doc "gptel wakes the idle observer after one failed wake-check read"
+  (niwa-admission-test--outbox-observer-read-failure 'gptel 'prune)
+  :doc "ACP wakes the idle observer after one failed wake-check read"
+  (niwa-admission-test--outbox-observer-read-failure 'acp 'prune)
+  :doc "gptel wakes the idle observer after one failed dispatch-check read"
+  (niwa-admission-test--outbox-observer-read-failure 'gptel 'claim)
+  :doc "ACP wakes the idle observer after one failed dispatch-check read"
+  (niwa-admission-test--outbox-observer-read-failure 'acp 'claim)
+  :doc "gptel spends no turn while wake-check reads keep failing, then recovers"
+  (niwa-admission-test--outbox-observer-read-failure 'gptel 'prune t)
+  :doc "ACP spends no turn while wake-check reads keep failing, then recovers"
+  (niwa-admission-test--outbox-observer-read-failure 'acp 'prune t)
+  :doc "gptel keeps the wake when the Inbox directory is not traversable"
+  (niwa-admission-test--outbox-observer-read-failure 'gptel 'prune 'directory)
+  :doc "ACP keeps the wake when the Inbox directory is not traversable"
+  (niwa-admission-test--outbox-observer-read-failure 'acp 'prune 'directory))
+
+(defun niwa-admission-test--outbox-tramp-unreadable (engine &optional lapse)
+  "Check ENGINE keeps an unread copy while its TRAMP-read Inbox store is unreadable.
+Store reads use the local-shell TRAMP fixture.  With LAPSE, the store stays
+readable and a confirmed unsubscribe retires the copy instead."
+  (when (and (not lapse) (zerop (user-uid)))
+    (ert-skip "Root can traverse the denied Inbox directory"))
+  (niwa-admission-test--with-engine engine
+    (niwa-test--with-local-shell-tramp '("localhost")
+      (let* ((adapter (niwa-recording-test--start workspace connection))
+             (observer-id (cdr (niwa-coordination-launch-task workspace "Reply observer" nil)))
+             (observer (niwa-coordination--live-buffer observer-id))
+             (session (buffer-local-value 'niwa--session observer))
+             (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
+             (writer-id (plist-get receipt :recipient))
+             (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+             (local (niwa-workspace-inbox--file workspace))
+             (state (file-name-directory local))
+             (remote (concat "/niwamock:localhost:" local))
+             (remote-file-name-inhibit-cache t)
+             (text "TRAMP-OBSERVER-CONTEXT")
+             mail-id record)
+        (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
+        (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id t)
+        (let ((id (plist-get (niwa-workspace-outbox-stage workspace connection "reply-event" text writer-id "thread") :id)))
+          (setq mail-id (concat "outbox-context:" id))
+          ;; Commit the copy unread without offering a turn; the connector settles asynchronously.
+          (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                     (lambda (target record &rest args)
+                       (apply enqueue target
+                              (if (equal mail-id (plist-get record :id)) (plist-put record :held t) record)
+                              args))))
+            (niwa-workspace-outbox-deliver workspace id adapter)
+            (niwa-test--await 10 "Observer copy was not committed"
+              (niwa-agent-control-mail-committed-p session mail-id))))
+        (setq record (niwa-agent-control-session-mail-record session mail-id))
+        (should record)
+        (should (file-exists-p local))
+        (plist-put record :wake t)
+        (when lapse (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id nil))
+        ;; From here every Inbox store read goes through the local-shell TRAMP method.
+        (cl-letf (((symbol-function 'niwa-workspace-inbox--file) (lambda (_) remote)))
+          (if lapse
+              (should (niwa-workspace-inbox--claim-dispatch session record))
+            (let ((mode (file-modes state)))
+              (set-file-modes state #o600)
+              (unwind-protect
+                  (progn
+                    (should (eq 'file-missing
+                                (car (should-error (with-temp-buffer (insert-file-contents remote))))))
+                    (niwa-workspace-inbox-prune-wakes session)
+                    (should (niwa-workspace-inbox--claim-dispatch session record))
+                    (should (eq record (niwa-agent-control-session-mail-record session mail-id)))
+                    (should (plist-get record :wake)))
+                (set-file-modes state mode))))
+          (should (eq (and lapse t) (null (niwa-agent-control-session-mail-record session mail-id))))
+          (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
+          (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts))
+        (should-not (niwa-agent-control-session-mail-record session mail-id))
+        (with-current-buffer observer
+          (should (= (if lapse 0 1)
+                     (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                               :key (lambda (span) (plist-get (plist-get span :record) :id))
+                               :test #'equal))))
+        (should (eq (and (not lapse) t) (and (cl-some (lambda (p) (string-search text p)) (prompts)) t)))))))
+
+(niwa-deftest niwa-workspace-outbox/observer-copy-tramp-unreadable ()
+  ,test
+  (test)
+  :doc "gptel keeps the copy and its wake while the TRAMP Inbox store is unreadable"
+  (niwa-admission-test--outbox-tramp-unreadable 'gptel)
+  :doc "ACP keeps the copy and its wake while the TRAMP Inbox store is unreadable"
+  (niwa-admission-test--outbox-tramp-unreadable 'acp)
+  :doc "gptel retires the copy after a confirmed lapse read through TRAMP"
+  (niwa-admission-test--outbox-tramp-unreadable 'gptel t)
+  :doc "ACP retires the copy after a confirmed lapse read through TRAMP"
+  (niwa-admission-test--outbox-tramp-unreadable 'acp t))
+
+(defun niwa-admission-test--observer-writer-unavailable (engine)
+  "Check ENGINE's idle observer spends no turn while the writer claim is unavailable.
+The Inbox store stays readable; only the claim directory denies access.  The
+unread copy keeps its wake and is taken up by itself once access returns."
+  (when (zerop (user-uid))
+    (ert-skip "Root can traverse the denied claim directory"))
+  (niwa-admission-test--with-engine engine
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Primary seed." 'claimed))
+           (primary (niwa-coordination--live-buffer (plist-get receipt :recipient)))
+           (id (cdr (niwa-coordination-launch-task workspace "Idle observer" nil)))
+           (observer (niwa-coordination--live-buffer id))
+           (session (buffer-local-value 'niwa--session observer))
+           (claims (niwa-workspace-writer--dir workspace))
+           (text "WRITER-HELD-CONTEXT")
+           mail-id)
+      (niwa-admission-test--wait-turn primary "Primary seed." #'prompts)
+      (niwa-admission-test--hold observer t)
+      (niwa-workspace-inbox-set-observer workspace connection "thread" id t)
+      (niwa-workspace-inbox-submit
+       workspace connection `(:event-id "held-lead" :thread-id "thread" :facts (:author "alice" :body ,text)) #'ignore)
+      ;; The primary takes its own copy first, so only the observer's copy is pending.
+      (niwa-admission-test--wait-turn primary text #'prompts)
+      (niwa-test--await 10 "Observer copy did not get a wake"
+        (when-let* ((mail (niwa-admission-test--mail-id workspace connection "held-lead")))
+          (setq mail-id mail)
+          (plist-get (niwa-agent-control-session-mail-record session mail-id) :wake)))
+      (should (file-directory-p claims))
+      (should (file-readable-p (niwa-workspace-inbox--file workspace)))
+      (let ((turns (niwa-session-turn-count session)) (mode (file-modes claims)))
+        (set-file-modes claims #o000)
+        (unwind-protect
+            (progn
+              (should-error (niwa-workspace-writer-require workspace) :type 'niwa-workspace-writer-held)
+              ;; Releasing the draft offers the wake; then retry once more as a finished turn would.
+              (niwa-admission-test--hold observer nil)
+              (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+              (niwa-pending-inputs--run-event-wake observer)
+              (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+              (should (= turns (niwa-session-turn-count session)))
+              (should (plist-get (niwa-agent-control-session-mail-record session mail-id) :wake))
+              (should (zerop (niwa-admission-test--mail-count observer connection "held-lead"))))
+          (set-file-modes claims mode)))
+      ;; Access returns: the retained wake delivers with no owner turn.
+      (niwa-test--await 15 "Observer did not take up its copy after access returned"
+        (= 1 (niwa-admission-test--mail-count observer connection "held-lead")))
+      (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+      (should-not (niwa-agent-control-session-mail-record session mail-id))
+      (should (= 1 (niwa-admission-test--mail-count observer connection "held-lead"))))))
+
+(niwa-deftest niwa-workspace-inbox/observer-wake-writer-unavailable ()
+  ,test
+  (test)
+  :doc "gptel defers an idle observer's turn until the writer claim is available"
+  (niwa-admission-test--observer-writer-unavailable 'gptel)
+  :doc "ACP defers an idle observer's turn until the writer claim is available"
+  (niwa-admission-test--observer-writer-unavailable 'acp))
+
+(defun niwa-admission-test--inbox-lead-resubscribe (engine &optional keep)
+  "Check ENGINE fences an unread Inbox lead after unsubscribe and resubscribe.
+The bound primary keeps the thread's settlement throughout.  With KEEP, the
+observer stays subscribed and still reads the lead."
+  (niwa-admission-test--with-engine engine
+    (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Primary seed." 'claimed))
+           (primary (niwa-coordination--live-buffer (plist-get receipt :recipient)))
+           (id (cdr (niwa-coordination-launch-task workspace "Resubscribed observer" nil)))
+           (observer (niwa-coordination--live-buffer id))
+           (session (buffer-local-value 'niwa--session observer))
+           (text "OLD-LEAD-CONTEXT")
+           mail-id)
+      (niwa-admission-test--wait-turn primary "Primary seed." #'prompts)
+      (niwa-admission-test--hold observer t)
+      (niwa-workspace-inbox-set-observer workspace connection "thread" id t)
+      (niwa-workspace-inbox-submit
+       workspace connection `(:event-id "old-lead" :thread-id "thread" :facts (:author "alice" :body ,text)) #'ignore)
+      (niwa-test--await 5 "Observer lead was not published"
+        (when-let* ((mail (niwa-admission-test--mail-id workspace connection "old-lead")))
+          (setq mail-id mail)
+          (niwa-agent-control-session-mail-record session mail-id)))
+      (unless keep
+        (niwa-workspace-inbox-set-observer workspace connection "thread" id nil)
+        (niwa-workspace-inbox-set-observer workspace connection "thread" id t))
+      (should (equal (list id) (plist-get (niwa-workspace-inbox-thread-binding workspace connection "thread") :observers)))
+      (niwa-admission-test--hold observer nil)
+      (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
+      (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
+      (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts)
+      ;; The bound primary reads the same lead, so only the observer's own transcript counts.
+      (should (= (if keep 1 0) (niwa-admission-test--mail-count observer connection "old-lead")))
+      (should-not (niwa-agent-control-session-mail-record session mail-id)))))
+
+(niwa-deftest niwa-workspace-inbox/observer-lead-resubscribe-fence ()
+  ,test
+  (test)
+  :doc "gptel still delivers an unread lead to an uninterrupted subscriber"
+  (niwa-admission-test--inbox-lead-resubscribe 'gptel t)
+  :doc "ACP still delivers an unread lead to an uninterrupted subscriber"
+  (niwa-admission-test--inbox-lead-resubscribe 'acp t)
+  :doc "gptel drops the old lead after unsubscribe and resubscribe"
+  (niwa-admission-test--inbox-lead-resubscribe 'gptel)
+  :doc "ACP drops the old lead after unsubscribe and resubscribe"
+  (niwa-admission-test--inbox-lead-resubscribe 'acp))
+
+(defun niwa-admission-test--retried-stage (results outcome &optional stop)
+  "Check RESULTS hold a guidance stop, then a StageReply OUTCOME.
+The first StageReply stops because the session lacks the current guidance
+state; it says STOP, by default that no guidance is set.  Only the next model
+response, after that context is delivered, stages."
+  (let ((outcomes (cl-loop for (name . result) in (reverse results)
+                           when (equal name "StageReply") collect (format "%s" result))))
+    (should (= 2 (length outcomes)))
+    (should (string-search "Nothing was staged" (nth 0 outcomes)))
+    (should (string-search (or stop "No public reply guidance") (nth 0 outcomes)))
+    (should (string-search outcome (nth 1 outcomes)))))
+
 (defun niwa-admission-test--draft (engine &optional explicit-draft)
   "Stage a reply on ENGINE under draft-only or EXPLICIT-DRAFT intent."
   (niwa-admission-test--with-engine engine
     (let* ((connection "no-reply-setting")
-           (adapter (niwa-recording-test--start workspace connection)))
+           (adapter (niwa-recording-test--start workspace connection))
+           (stage `("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
+                    ,@(when explicit-draft '(:keep_as_draft t)))))
       (niwa-workspace-inbox-write-settings
        workspace connection (append '(:inbox (:start_rules ((:name "alice" :when (:author "alice")))))
                                     (when explicit-draft '(:outbox (:reply_permission allow)))))
-      (setq calls `(("StageReply" :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
-                    ,@(when explicit-draft '(:keep_as_draft t)))))
+      ;; Two model responses: the retry follows the delivered guidance state.
+      (setq calls (list (list stage) (list stage)))
       (let* ((receipt (niwa-admission-test--submit workspace connection "draft-event" "alice" "Draft a reply." 'claimed))
              (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient))))
         (niwa-admission-test--wait-turn buffer "Draft a reply." #'prompts)
         (when explicit-draft
           (should (eq 'allow (niwa-workspace-inbox-effective-permission workspace connection "thread"))))
-        (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
+        (niwa-admission-test--retried-stage results "draft-only")
         (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
           (should (eq 'draft-only (plist-get record :status)))
           (should (equal "EXACT-DRAFT-MARKER" (plist-get record :text)))
@@ -762,16 +1328,17 @@ Use THREAD if supplied, else the fixture's default thread."
           (niwa-test--await 5 "Primary continuation was not published"
             (niwa-agent-control-session-mail-record
              primary-session (niwa-admission-test--mail-id workspace connection "continuation")))
-          (setq calls '(("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
+          (setq calls '((("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
+                        (("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
                 results nil acp-probe-buffer primary
                 gptel-probe (continuation-probe primary)
                 gptel-probe-fsm nil)
           (niwa-admission-test--hold primary nil)
           (niwa-admission-test--wait-turn primary "PRIVATE-FINDING" #'prompts)
           (niwa-test--await 5 "Primary continuation turn did not return StageReply"
-            (assoc "StageReply" results))
+            (= 2 (cl-count "StageReply" results :key #'car :test #'equal)))
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "continuation") :phase)))
-          (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
+          (niwa-admission-test--retried-stage results "draft-only")
           (setq calls nil gptel-probe nil gptel-probe-fsm nil acp-probe-buffer nil)
           ;; Replay after primary and observer consumption, but before OTHER reads.
           (niwa-workspace-inbox-replay workspace connection)
@@ -1010,6 +1577,179 @@ Use THREAD if supplied, else the fixture's default thread."
   (niwa-admission-test--replay-attempted-observer 'gptel)
   :doc "ACP replays observer mail attempted before engine uptake"
   (niwa-admission-test--replay-attempted-observer 'acp))
+
+;; Public reply guidance.  The first StageReply of a session that lacks the
+;; current guidance state stops; only a later model response, after that
+;; state is delivered as context, can stage.
+
+(defun niwa-admission-test--guidance-reminders (buffer connection)
+  "Return the reply-guidance bodies BUFFER's transcript records as injected.
+Only trusted injected-reminder records for CONNECTION's guidance key count."
+  (with-current-buffer buffer
+    (cl-loop for span in (niwa-transcript-audit-buffer-spans 'injected-reminders)
+             append (cl-loop for item in (plist-get (plist-get span :record) :items)
+                             when (equal (cons 'reply-guidance connection) (plist-get item :type))
+                             collect (plist-get item :body)))))
+
+(defun niwa-admission-test--reply-guidance (engine &optional mode)
+  "Check ENGINE's responsible session acts on current reply guidance.
+Without MODE, guidance rides the first Inbox mail and the first StageReply
+stages.  MODE `withdraw': the owner clears delivered guidance; in the next
+Inbox turn the first StageReply stops to say none applies, and the next model
+response stages.  MODE `changed': the owner changes delivered guidance; in an owner turn the
+first StageReply stops and the next model response stages.  MODE `restart':
+the session is saved and resumed while the owner clears the guidance; its
+first StageReply stops to say none applies, and the next response stages.
+MODE `kept': the session is saved and resumed with guidance unchanged; its
+transcript already proves delivery, so the first StageReply stages.
+Each stop injects the current guidance state exactly once as a reminder."
+  (niwa-admission-test--with-engine engine
+    (let* ((connection "guided")
+           (adapter (niwa-recording-test--start workspace connection))
+           (rules '(:start_rules ((:name "alice" :when (:author "alice")))))
+           (stage '("StageReply" :event_ref "guided-event" :text "GUIDED-REPLY"))
+           (later (if (eq mode 'kept) (list stage) (list (list stage) (list stage))))
+           (cleared "No public reply guidance is set for guided; any earlier guidance no longer applies.")
+           (launch (symbol-function 'niwa-claude-code-launch)))
+      (niwa-workspace-inbox-write-settings
+       workspace connection `(:inbox ,rules
+                              :outbox (:reply_permission draft-only :reply_guidance "EXACT-GUIDANCE-MARKER")))
+      (setq calls (unless mode (list stage)))
+      ;; A live ACP session scripts its next prompt at launch; a resumed one
+      ;; relaunches with the then-current `calls'.  gptel reads them per request.
+      (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                 (if (memq mode '(withdraw changed))
+                     (niwa-engine-test--claude-launch
+                      (lambda (&rest _)
+                        `(:meta ((responseText . "Fixture done")
+                                 (continuationPrompts
+                                  . ,(vector (plist-get (niwa-admission-test--acp-script later) :meta)))))))
+                   launch)))
+        (let* ((receipt (niwa-admission-test--submit
+                         workspace connection (if (eq mode 'withdraw) "guided-first" "guided-event")
+                         "alice" "Answer politely." 'claimed))
+               (id (plist-get receipt :recipient))
+               (buffer (niwa-coordination--live-buffer id)))
+          (niwa-admission-test--wait-turn buffer "Answer politely." #'prompts)
+          ;; Bind the match so a failure does not print every prompt.
+          (let ((guided (cl-some (lambda (prompt) (string-search "EXACT-GUIDANCE-MARKER" prompt)) (prompts))))
+            (should guided))
+          (when mode
+            (should-not (niwa-workspace-outbox-sends workspace))
+            (setq calls later results nil))
+          (pcase mode
+            ('withdraw
+             (niwa-workspace-inbox-commit-settings
+              workspace connection `(:inbox ,rules :outbox (:reply_permission draft-only)))
+             (niwa-admission-test--submit workspace connection "guided-event" "alice" "Answer again." 'claimed)
+             (niwa-admission-test--wait-turn buffer "Answer again." #'prompts)
+             (niwa-admission-test--retried-stage results "draft-only")
+             (should (equal (list cleared) (niwa-admission-test--guidance-reminders buffer connection))))
+            ('changed
+             (niwa-workspace-inbox-commit-settings
+              workspace connection `(:inbox ,rules
+                                     :outbox (:reply_permission draft-only :reply_guidance "CHANGED-GUIDANCE-MARKER")))
+             (niwa-admission-test--owner-send buffer "Reply now.")
+             (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
+             (niwa-admission-test--retried-stage results "draft-only" "Nothing was staged")
+             (should (equal (list (concat "Public reply guidance from the owner for guided; "
+                                          "follow it in every StageReply text:\nCHANGED-GUIDANCE-MARKER"))
+                            (niwa-admission-test--guidance-reminders buffer connection)))
+             ;; gptel's next request carries the delivered context; ACP's rides a hook.
+             (unless acp-p
+               (let ((delivered (cl-some (lambda (prompt) (string-search "CHANGED-GUIDANCE-MARKER" prompt))
+                                         (prompts))))
+                 (should delivered))))
+            ('restart
+             (let (kill-buffer-query-functions) (kill-buffer buffer))
+             (niwa-workspace-inbox-commit-settings
+              workspace connection `(:inbox ,rules :outbox (:reply_permission draft-only)))
+             ;; Resume through production persistence, keeping the saved transcript.
+             (setq buffer (niwa-session-root-buffer (niwa-workspace-inbox--resolve-session workspace id)))
+             (should (buffer-live-p buffer))
+             (niwa-admission-test--owner-send buffer "Reply now.")
+             (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
+             (niwa-admission-test--retried-stage results "draft-only")
+             (should (equal (list cleared) (niwa-admission-test--guidance-reminders buffer connection))))
+            ('kept
+             (let (kill-buffer-query-functions) (kill-buffer buffer))
+             ;; The retained transcript's delivery evidence survives the resume.
+             (setq buffer (niwa-session-root-buffer (niwa-workspace-inbox--resolve-session workspace id)))
+             (should (buffer-live-p buffer))
+             (niwa-admission-test--owner-send buffer "Reply now.")
+             (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
+             (should (= 1 (cl-count "StageReply" results :key #'car :test #'equal)))
+             (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
+             (should-not (niwa-admission-test--guidance-reminders buffer connection)))
+            (_
+             ;; The first call staged; the guidance stop did not fire.
+             (should (string-search "draft-only" (cdr (assoc "StageReply" results))))))
+          (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
+            (should (equal "GUIDED-REPLY" (plist-get record :text))))
+          (should-not (niwa-recording-test--posts adapter)))))))
+
+(niwa-deftest niwa-admission-test/reply-guidance-before-staging (:quiet t)
+  ,test
+  (test)
+  :doc "gptel receives accepted reply guidance before its first StageReply"
+  (niwa-admission-test--reply-guidance 'gptel)
+  :doc "ACP receives accepted reply guidance before its first StageReply"
+  (niwa-admission-test--reply-guidance 'acp)
+  :doc "gptel stages withdrawn guidance only in the response after the stop"
+  (niwa-admission-test--reply-guidance 'gptel 'withdraw)
+  :doc "ACP stages withdrawn guidance only in the response after the stop"
+  (niwa-admission-test--reply-guidance 'acp 'withdraw)
+  :doc "gptel stages after a restart only in the response after the guidance stop"
+  (niwa-admission-test--reply-guidance 'gptel 'restart)
+  :doc "ACP stages after a restart only in the response after the guidance stop"
+  (niwa-admission-test--reply-guidance 'acp 'restart)
+  :doc "gptel stages at once after a restart with unchanged delivered guidance"
+  (niwa-admission-test--reply-guidance 'gptel 'kept)
+  :doc "ACP stages at once after a restart with unchanged delivered guidance"
+  (niwa-admission-test--reply-guidance 'acp 'kept)
+  :doc "gptel stages changed guidance only in the response after the stop"
+  (niwa-admission-test--reply-guidance 'gptel 'changed)
+  :doc "ACP stages changed guidance only in the response after the stop"
+  (niwa-admission-test--reply-guidance 'acp 'changed))
+
+(defun niwa-admission-test--guidance-batches (engine)
+  "Check ENGINE stages only in a model response after a guidance stop.
+The session has no recorded guidance state.  Its first response emits two
+StageReply calls in one batch; neither may stage, because the model emitted
+both before it saw the stop.  Its next response, after the stop, stages."
+  (niwa-admission-test--with-engine engine
+    (let ((connection "batched")
+          (adapter (niwa-recording-test--start workspace connection)))
+      (niwa-workspace-inbox-write-settings
+       workspace connection '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+      (setq calls '((("StageReply" :event_ref "batch-event" :text "SAME-BATCH-ONE")
+                     ("StageReply" :event_ref "batch-event" :text "SAME-BATCH-TWO"))
+                    (("StageReply" :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
+      (let* ((receipt (niwa-admission-test--submit workspace connection "batch-event" "alice" "Reply in batches." 'claimed))
+             (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient))))
+        (niwa-admission-test--wait-turn buffer "Reply in batches." #'prompts)
+        (niwa-test--await 10 "The second model response did not return StageReply"
+          (= 3 (cl-count "StageReply" results :key #'car :test #'equal)))
+        ;; RESULTS is newest first; the first batch finishes before the second starts.
+        (let ((outcomes (cl-loop for (name . result) in (reverse results)
+                                 when (equal name "StageReply") collect (format "%s" result))))
+          (should (string-search "Nothing was staged" (nth 0 outcomes)))
+          (should (string-search "Nothing was staged" (nth 1 outcomes)))
+          (should (string-search "draft-only" (nth 2 outcomes))))
+        (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
+          (should (equal "AFTER-GUIDANCE" (plist-get record :text))))
+        ;; Both stops queue one trusted reminder, delivered before the second response.
+        (should (equal '("No public reply guidance is set for batched; any earlier guidance no longer applies.")
+                       (niwa-admission-test--guidance-reminders buffer connection)))
+        (should-not (niwa-recording-test--posts adapter))))))
+
+(niwa-deftest niwa-admission-test/guidance-stop-holds-same-batch (:quiet t)
+  ,test
+  (test)
+  :doc "gptel cannot stage in the batch that hit the guidance stop, only after it"
+  (niwa-admission-test--guidance-batches 'gptel)
+  :doc "ACP cannot stage in the batch that hit the guidance stop, only after it"
+  (niwa-admission-test--guidance-batches 'acp))
 
 (provide 'test-niwa-admission-acceptance)
 ;;; test-niwa-admission-acceptance.el ends here

@@ -275,9 +275,17 @@
                  (should-not machine)
                  (should-not settled))
                 ('preflight
-                 (cl-letf (((symbol-function 'niwa-auth-assert-ready)
-                            (lambda (_) (error "Token expired"))))
-                   (should-error (niwa-pending-inputs--wake-for-event buffer))))
+                 (let ((settle (symbol-function 'niwa-schedule-settle-wake)) reoffered)
+                   (cl-letf (((symbol-function 'niwa-auth-assert-ready)
+                              (lambda (_) (error "Token expired")))
+                             ((symbol-function 'niwa-schedule-settle-wake)
+                              (lambda (&rest args)
+                                (unless reoffered
+                                  (setq reoffered t)
+                                  ;; Run the queued callback before failed preflight retires the wake.
+                                  (niwa-pending-inputs--offer-idle-work-now buffer))
+                                (apply settle args))))
+                     (should-error (niwa-pending-inputs--wake-for-event buffer)))))
                 ('start-error
                  (let ((unread (niwa-agent-control-context-mailbox session)))
                    (should-error (niwa-pending-inputs--wake-for-event buffer)
@@ -324,6 +332,8 @@
                          (should-not (plist-get (car (niwa-schedule-pending session)) :runs)))
                 (should (equal '(failure) (mapcar #'car notices)))
                 (should (string-search (plist-get wake :id) (cadar notices))))
+              (when (eq ,engine 'preflight)
+                (should (= 1 (length (plist-get (car (niwa-session-schedules session)) :runs)))))
               (when (eq ,engine 'start-error)
                 (let ((runs (plist-get (car (niwa-session-schedules session)) :runs)))
                   (should (equal '(failed) (mapcar (lambda (run) (plist-get run :outcome)) runs))))
@@ -385,7 +395,7 @@
   'acp
   :doc "a failed Curl launch accounts the wake once and replays its mail only as history"
   'start-error
-  :doc "a preflight failure records the one-shot and retires no unrelated mail"
+  :doc "a reoffered wake records a failed preflight once and retires no unrelated mail"
   'preflight
   :doc "refused sidecar write leaves the run unchanged and ordinary terminal hooks settle"
   'write-error

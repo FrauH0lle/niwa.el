@@ -43,12 +43,13 @@
          :facts (list :author author :body text))))
 
 (defun niwa-catchup-test--settings (workspace connection)
-  "Allow Alice to start WORKSPACE's CONNECTION and Bob to follow up."
-  (niwa-workspace-inbox-write-settings
-   workspace connection
-   (niwa-recording-test--settings
-    connection 'reviewed '((:name "alice" :when (:author "alice") :reply_permission inherit))
-    '(:author "bob"))))
+  "Allow Alice to start WORKSPACE's CONNECTION and Bob to follow up.
+Configured reply guidance rides the task's first Inbox mail."
+  (let ((settings (niwa-recording-test--settings
+                   connection 'reviewed '((:name "alice" :when (:author "alice") :reply_permission inherit))
+                   '(:author "bob"))))
+    (setf (plist-get settings :outbox) '(:reply_permission reviewed :reply_guidance "Reply as the catch-up fixture."))
+    (niwa-workspace-inbox-write-settings workspace connection settings)))
 
 (defun niwa-catchup-test--poll (workspace connection source adapter)
   "Replay every event in SOURCE into CONNECTION in WORKSPACE via ADAPTER."

@@ -24,12 +24,20 @@
 ;; one connection's pending StageReply call can never reach a different
 ;; connection's adapter.  When no adapter is registered for that connection,
 ;; only staging (no delivery) occurs.
+;;
+;; The owner's public reply guidance comes from the connection's accepted
+;; Outbox settings.  Inbox mail and restored sessions carry it before any tool
+;; use.  Only guidance delivered before a model response authorizes staging
+;; from that response; all calls in the same batch share that boundary.
 
 ;;; Code:
 
+(eval-when-compile (require 'cl-lib))
 (require 'subr-x)
+(require 'niwa-reminders)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
+(require 'niwa-transcript-audit)
 (require 'niwa-workspace)
 
 ;; `niwa-hooks'
@@ -45,6 +53,8 @@
 (declare-function niwa-workspace-inbox-route "niwa-workspace-inbox" (workspace connection thread-id))
 (declare-function niwa-workspace-inbox-binding-epoch "niwa-workspace-inbox"
                   (workspace connection thread-id))
+(declare-function niwa-workspace-inbox-connection-settings "niwa-workspace-inbox"
+                  (workspace connection))
 
 ;; `niwa-workspace-outbox'
 (declare-function niwa-workspace-outbox-stage "niwa-workspace-outbox"
@@ -63,6 +73,53 @@
     (niwa-workspace-inbox-restore-session-tools niwa--session)))
 
 (add-hook 'niwa-session-start-hook #'niwa-tool-stage-reply--on-session-start)
+
+;;; Public reply guidance
+
+(defun niwa-tool-stage-reply--guidance-body (connection text)
+  "Render approved guidance TEXT for CONNECTION, including its absence."
+  (if text
+      (format "Public reply guidance from the owner for %s; follow it in every StageReply text:\n%s"
+              connection text)
+    (format "No public reply guidance is set for %s; any earlier guidance no longer applies."
+            connection)))
+
+(defun niwa-tool-stage-reply-add-guidance (message connection settings)
+  "Attach CONNECTION's approved guidance in SETTINGS to Inbox MESSAGE."
+  (when-let* ((text (plist-get (plist-get settings :outbox) :reply_guidance))
+              (body (niwa-tool-stage-reply--guidance-body connection text)))
+    (setf (plist-get message :payload) (concat body "\n\n" (plist-get message :payload)))
+    ;; The caller keeps the same mailbox record through delivery and uptake.
+    (let ((audit (list :type 'reply-guidance :connection connection :version (secure-hash 'sha256 body))))
+      (if (plist-member message :hook-audits)
+          (push audit (plist-get message :hook-audits))
+        (nconc message (list :hook-audits (list audit)))))))
+
+(defun niwa-tool-stage-reply--guidance-seen (connection key)
+  "Return the latest delivered guidance version for CONNECTION and KEY.
+Inbox stamps its mail receipt when the engine takes the mail; queued reminder
+blocks enter the transcript only at the next model input boundary."
+  (save-match-data
+    (cl-loop for span in (nreverse (niwa-transcript-audit-buffer-spans))
+             for record = (plist-get span :record)
+             thereis
+             (pcase (plist-get record :type)
+               ('reply-guidance
+                (when (equal connection (plist-get record :connection))
+                  (plist-get record :version)))
+               ('injected-reminders
+                (cl-loop for entry in (reverse (plist-get record :items))
+                         when (equal key (plist-get entry :type))
+                         return (secure-hash 'sha256 (plist-get entry :body))))))))
+
+(defun niwa-tool-stage-reply--check-guidance (workspace connection)
+  "Return updated guidance for CONNECTION in WORKSPACE if not yet delivered."
+  (let* ((settings (niwa-workspace-inbox-connection-settings workspace connection))
+         (body (niwa-tool-stage-reply--guidance-body connection (plist-get (plist-get settings :outbox) :reply_guidance)))
+         (key (cons 'reply-guidance connection)))
+    (unless (equal (niwa-tool-stage-reply--guidance-seen connection key) (secure-hash 'sha256 body))
+      (niwa-reminders-queue-turn-event (current-buffer) key body)
+      body)))
 
 ;;; Tool handler
 
@@ -103,33 +160,40 @@
                           (niwa-workspace-inbox-binding-epoch workspace connection thread-id)))
         (user-error "StageReply: event %s's admission has been superseded by a later binding"
                     event-ref))
-      ;; Stage the send: permission derived from durable settings at stage time.
-      (let* ((record (niwa-workspace-outbox-stage
-                      workspace connection event-ref text session-id thread-id keep-draft))
-             (send-id (plist-get record :id))
-             (status (plist-get record :status))
-             ;; Attempt immediate delivery for :staged records if this exact
-             ;; connection has a registered adapter -- never another
-             ;; connection's, even within the same workspace.
-             (adapter (niwa-workspace-outbox-adapter workspace connection)))
-        (when (and (eq status 'staged) adapter)
-          (niwa-workspace-outbox-deliver workspace send-id adapter))
-        ;; Return the final status after any delivery attempt.
-        (let ((final-record (niwa-workspace-outbox-find-send workspace send-id)))
+      (if-let* ((guidance (niwa-tool-stage-reply--check-guidance workspace connection)))
           (funcall callback
                    (list :result
                          (json-serialize
-                          (list :staged t
-                                :status (symbol-name (plist-get final-record :status))
-                                :send_id send-id)
-                          :null-object nil))))))
+                          (list :staged :false :status "guidance_changed"
+                                :message (concat "Nothing was staged. Wait for the next model response before calling StageReply again. Revise the text if needed under the current guidance:\n\n"
+                                                 guidance)))))
+        ;; Stage the send: permission derived from durable settings at stage time.
+        (let* ((record (niwa-workspace-outbox-stage
+                        workspace connection event-ref text session-id thread-id keep-draft))
+               (send-id (plist-get record :id))
+               (status (plist-get record :status))
+               ;; Attempt immediate delivery for :staged records if this exact
+               ;; connection has a registered adapter -- never another
+               ;; connection's, even within the same workspace.
+               (adapter (niwa-workspace-outbox-adapter workspace connection)))
+          (when (and (eq status 'staged) adapter)
+            (niwa-workspace-outbox-deliver workspace send-id adapter))
+          ;; Return the final status after any delivery attempt.
+          (let ((final-record (niwa-workspace-outbox-find-send workspace send-id)))
+            (funcall callback
+                     (list :result
+                           (json-serialize
+                            (list :staged t
+                                  :status (symbol-name (plist-get final-record :status))
+                                  :send_id send-id)
+                            :null-object nil)))))))
     nil))
 
 (defun niwa-tool-stage-reply--register ()
   "Register the StageReply tool."
   (niwa-define-tool
    :name "StageReply"
-   :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft."
+   :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft. Follow the owner's public reply guidance; if you have not been given its current state, nothing is staged and the call returns it."
    :handler #'niwa-tool-stage-reply--handle
    :async-p t
    :args ((event_ref string :required "The source event-id this reply addresses.")

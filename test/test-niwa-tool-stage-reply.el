@@ -23,13 +23,100 @@
     (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection event-id)
                             :phase))))
 
+(defun niwa-stage-reply-test--set-guidance (workspace connection guidance)
+  "Accept GUIDANCE as CONNECTION's public reply guidance in WORKSPACE."
+  (let ((settings (copy-tree (niwa-workspace-inbox-connection-settings workspace connection))))
+    (setf (plist-get settings :outbox) (append (list :reply_permission 'allow)
+                                               (when guidance (list :reply_guidance guidance))))
+    (niwa-workspace-inbox-commit-settings workspace connection settings)))
+
+(defun niwa-stage-reply-test--call (event-ref text)
+  "Call StageReply for EVENT-REF with TEXT and return the parsed result."
+  (let (result)
+    (niwa-tool-stage-reply--handle (lambda (r) (setq result r)) (list :event_ref event-ref :text text))
+    (json-parse-string (plist-get result :result) :object-type 'plist)))
+
+;; Staging after a guidance stop needs a later model response, after the
+;; guidance state is delivered as context; the engine acceptance tests cover
+;; that (`niwa-admission-test--reply-guidance').  These direct calls check
+;; only the stop and the first-mail guidance it relies on.
+
+(defmacro niwa-stage-reply-test--with-delivered-guidance (event thread &rest body)
+  "Deliver EVENT on THREAD with configured guidance, then run BODY in its task.
+The guidance rides the task's first Inbox mail in a realized request."
+  (declare (indent 2))
+  `(progn
+     (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-OLD: always sign as the bot.")
+     (niwa-workspace-inbox-submit
+      workspace connection (list :event-id ,event :thread-id ,thread :facts '(:author "alice" :body "Hello"))
+      #'ignore)
+     (niwa-stage-reply-test--await-claim workspace connection ,event)
+     (niwa-test--await 5 "Guidance never reached the engine"
+       (cl-some (lambda (payload) (string-search "GUIDANCE-OLD" payload)) payloads))
+     (with-current-buffer (cadr (niwa-workspace-inbox-session-status
+                                 workspace (niwa-workspace-inbox-route workspace connection ,thread)))
+       ,@body)))
+
+(niwa-deftest niwa-tool-stage-reply/cleared-guidance-stops-staging-once
+  (:doc "Review blocker #3: after the owner clears accepted guidance, a
+session that was given it must learn the old guidance no longer applies.  Its
+next StageReply stages nothing and says so, without repeating the old text.")
+  (niwa-inbox-test--with-workspace
+    (niwa-stage-reply-test--with-delivered-guidance "ev-cleared" "th-cleared"
+      (should (eq t (plist-get (niwa-stage-reply-test--call "ev-cleared" "First.") :staged)))
+      (niwa-stage-reply-test--set-guidance workspace connection nil)
+      (let ((net (niwa-stage-reply-test--call "ev-cleared" "Second.")))
+        (should (eq :false (plist-get net :staged)))
+        (should (string-search "no longer applies" (plist-get net :message)))
+        (should-not (string-search "GUIDANCE-OLD" (plist-get net :message))))
+      (should (= 1 (length (niwa-workspace-outbox-sends workspace)))))))
+
+(niwa-deftest niwa-tool-stage-reply/guidance-precedes-staging
+  (:doc "Configured guidance rides the first Inbox mail, so the responsible
+session's first StageReply stages.  After the owner changes the guidance, the
+next call stages nothing.")
+  (niwa-inbox-test--with-workspace
+    (niwa-stage-reply-test--with-delivered-guidance "ev-guide" "th-guide"
+      (should (eq t (plist-get (niwa-stage-reply-test--call "ev-guide" "First.") :staged)))
+      (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-TWO: never promise dates.")
+      (let ((net (niwa-stage-reply-test--call "ev-guide" "Second.")))
+        (should (eq :false (plist-get net :staged)))
+        (should (string-search "Nothing was staged" (plist-get net :message))))
+      (should (= 1 (length (niwa-workspace-outbox-sends workspace)))))))
+
+(niwa-deftest niwa-tool-stage-reply/no-guidance-changes-nothing
+  (:doc "Without guidance, mail announces nothing, and the first StageReply
+stops to say no guidance applies.")
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-submit
+     workspace connection '(:event-id "ev-plain" :thread-id "th-plain" :facts (:author "alice" :body "Plain"))
+     #'ignore)
+    (niwa-stage-reply-test--await-claim workspace connection "ev-plain")
+    (niwa-test--await 5 "Event never reached the engine"
+      (cl-some (lambda (payload) (string-search "Plain" payload)) payloads))
+    ;; Absence is never announced in mail.  Bind the match so a failure does
+    ;; not print every payload.
+    (let ((guided (cl-some (lambda (payload) (or (string-search "No public reply guidance" payload)
+                                                 (string-search "Public reply guidance from the owner" payload)))
+                           payloads)))
+      (should-not guided))
+    (with-current-buffer (cadr (niwa-workspace-inbox-session-status
+                                workspace (niwa-workspace-inbox-route workspace connection "th-plain")))
+      (let ((net (niwa-stage-reply-test--call "ev-plain" "Hi.")))
+        (should (eq :false (plist-get net :staged)))
+        (should (string-search "No public reply guidance" (plist-get net :message))))
+      (should-not (niwa-workspace-outbox-sends workspace)))))
+
 (niwa-deftest niwa-tool-stage-reply/responsible-session-stages-and-delivers ()
   (niwa-inbox-test--with-workspace
+    (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-DELIVERY: be brief.")
     (niwa-recording-test--offer
      (niwa-recording-test--start workspace connection)
      '(:event-id "ev-reply" :thread-id "th-reply"
        :facts (:author "alice" :body "Please check this")))
     (niwa-stage-reply-test--await-claim workspace connection "ev-reply")
+    (niwa-test--await 5 "Guidance never reached the engine"
+      (cl-some (lambda (payload) (string-search "GUIDANCE-DELIVERY" payload)) payloads))
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-reply"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id)))
            result)
@@ -105,6 +192,8 @@ the very same root was reused), decides this.  The new event's own ref
 still reaches the same recording receiver normally.")
   (niwa-inbox-test--with-workspace
     (niwa-recording-test--start workspace connection)
+    ;; Configured guidance rides the root's first Inbox mail.
+    (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-REBIND: be brief.")
     (let ((niwa-coordination-test--answers '("First finished.")))
       (niwa-workspace-inbox-submit
        workspace connection

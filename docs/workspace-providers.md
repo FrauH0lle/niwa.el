@@ -163,6 +163,15 @@ workspace chat even if the client stops before sending it. The next qualifying
 event follows `on_new_thread` again. Neither routing nor handing back a thread
 authorizes a forge reply.
 
+To prepare a routing announcement, set an optional `routing_reply` string in
+the connection's **Outbox** JSON. After the Router starts or binds a task,
+Niwa fills `{status}` with `assigned for review` and drafts the result. It
+does not copy the assignment or any forge text. Even under **Allow**, only
+the owner's Outbox approval of the exact draft can post it. Removing or
+changing the accepted template invalidates a different draft. Inbox recovery
+retries a missing draft from the committed decision without making a second
+draft. The Router cannot supply public reply text.
+
 ### Look up an Inbox event or thread
 
 Use the **InboxLookup** specialist with the connection name and an event or
@@ -187,8 +196,16 @@ send a private finding with `SendMessage` to the responsible `session:` address
 in the mail, but cannot use `StageReply` for that event. Delegate's
 `unsubscribe` action stops delivery to the calling session. Releasing the
 binding ends its subscriptions; a later binding starts with none.
-An attempted delivery does not consume unread context. Replay reoffers it
-unless the receiving session saved the receipt. Observer context, like
+The Router can also settle an offer with Delegate `subscribe`. It subscribes
+the Router chat, or the session named in `task_session`, without binding a
+task. Later events that pass the follow-up filter reach subscribers as
+read-only context. The last unsubscribe or a source close ends the
+settlement. Binding a task to the observed thread keeps its subscribers.
+If the new writer was a subscriber, it keeps its committed lead copy. If no
+copy was committed, the Inbox delivers the lead as a writer request.
+An attempted delivery does not consume unread context. Reconciliation and
+replay restore a missing wake for a current unread copy, including the
+lead kept by a promoted subscriber. Observer context, like
 session mail, is [delivered at least once](adr/0097-store-durable-sessions-with-their-execution-target.md):
 after a crash, an observer may see an event twice if the engine received it
 before the receipt was saved. If the saved-session catalog cannot be read,
@@ -202,11 +219,32 @@ acknowledging a pending copy.
   recipient, binding epoch, latest offer, and any veto. It retires stale
   copies rather than retargeting them. This does not cancel a running turn
   or hold unrelated owner reports.
+  If the workspace writer claim is unavailable, the Inbox keeps the copy
+  and retries its wake without starting a turn for it.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval
   of the exact text and thread. **Allow** is a standing grant to send staged
   replies to their bound thread. A tool result or internal report does not
   authorize a post. The forge controls who can see that thread. A task may
   use StageReply's `keep_as_draft` to keep its text private even under **Allow**.
+- After a confirmed send, workspace chat shows a one-line **Outbox** link
+  instead of the reply text. If the chat does not exist yet, the receipt waits
+  for its first open. Other thread observers receive the sent text as read-only
+  context because connector self-echo filtering hides it from the Inbox.
+  Resubscribing after an unsubscribe does not restore unread Inbox or Outbox
+  copies from the earlier subscription. Repeating Subscribe while already
+  subscribed leaves it unchanged. If the Inbox store cannot be read, unread
+  Inbox and Outbox copies and their wakes stay queued for retry.
+- **Public reply guidance** (`outbox.reply_guidance`, up to 4000 characters)
+  is owner text for every session that stages replies on the connection, such
+  as tone, signature, or topics to avoid. It reaches the responsible session
+  with its Inbox mail. If the transcript shows that the model has not yet
+  received the current guidance, StageReply stages nothing and supplies the
+  current text or a withdrawal notice as context for the next model response.
+  Calls from the same model response all remain blocked. The owner's own edit
+  in the Emacs form or browser settings applies directly. A chat
+  proposes a change by editing the connection file. It stays pending until the
+  owner accepts it and never rides along with a narrowing.
+  Guidance never changes the reply ceiling.
 - An uncertain send is never retried automatically. The connector checks
   the same thread for its hidden send marker; if delivery is still unknown,
   inspect the original thread and Outbox before starting a new send. Use

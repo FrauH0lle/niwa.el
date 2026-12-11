@@ -396,10 +396,10 @@
                      choices, resettable = true) {
         const caption = el('label', 'sheet-label', label);
         form.append(caption);
-        if (secret || (!choices && !['string', 'integer', 'boolean', 'array'].includes(type))) {
+        if (secret || (!choices && !['string', 'text', 'integer', 'boolean', 'array'].includes(type))) {
           form.append(el('p', 'sheet-note', secret ? 'Read only by the connector. Never stored in Niwa.' : 'Edit in Emacs.'));
         } else {
-          const input = el(choices ? 'select' : 'input', type === 'boolean' ? '' : 'sheet-input');
+          const input = el(choices ? 'select' : type === 'text' ? 'textarea' : 'input', type === 'boolean' ? '' : 'sheet-input');
           const id = `connection-field-${form.children.length}`;
           input.id = id;
           caption.htmlFor = id;
@@ -476,8 +476,13 @@
         for (const [key, label, type, minimum] of [['semantic', 'Semantic criterion', 'string'], ['inactivity_seconds', 'Inactivity (seconds)', 'integer', 1]]) {
           field({key, label, type, minimum, default: row.inbox?.[key]}, values.inbox || {}, section('inbox', key));
         }
+        // Absent means the host default; untouched, the select writes no override.
+        field({key: 'on_new_thread', label: 'New threads', default: row.inbox?.on_new_thread || 'start_task'},
+              values.inbox || {}, section('inbox', 'on_new_thread'), [['start_task', 'Start task'], ['ask_router', 'Ask router']]);
         field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
               values.outbox || {}, section('outbox', 'reply_permission'), permissions);
+        field({key: 'reply_guidance', label: 'Public reply guidance', type: 'text', default: row.outbox?.reply_guidance},
+              values.outbox || {}, section('outbox', 'reply_guidance'));
         changed();
         actions.append(test, save);
       }

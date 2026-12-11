@@ -1454,50 +1454,71 @@ A refused wake records its gate once per change of reason."
 
 (declare-function niwa-workspace-inbox-prune-wakes "niwa-workspace-inbox" (session))
 
+(defvar-local niwa-pending-inputs--event-wake-retry nil
+  "Timer retrying an event wake blocked by Inbox state or writer authority.")
+
+(defun niwa-pending-inputs--retry-event-wake (data-buffer)
+  "Re-offer DATA-BUFFER's event wake after an Inbox check could not complete."
+  (with-current-buffer data-buffer
+    (unless niwa-pending-inputs--event-wake-retry
+      (setq niwa-pending-inputs--event-wake-retry
+            (run-at-time 1 nil (lambda ()
+                                (when (buffer-live-p data-buffer)
+                                  (with-current-buffer data-buffer
+                                    (setq niwa-pending-inputs--event-wake-retry nil))
+                                  (niwa-pending-inputs-offer-idle-work data-buffer))))))))
+
+(defvar niwa-pending-inputs--admitting-event-wakes nil
+  "Data buffers with a background wake admission on the stack.")
+
 (defun niwa-pending-inputs--wake-for-event (data-buffer)
   "Start one background-event turn in DATA-BUFFER when no hold remains.
 The holds are those of the follow-up drain, plus queued follow-ups, which
 go first, and pending user decisions.  The turn is a new request, so it
 runs in the current session."
-  (when-let* ((view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
+  (when-let* (((not (memq data-buffer niwa-pending-inputs--admitting-event-wakes)))
+              ;; Preflight failure settles through a barrier that can run another offer.
+              (niwa-pending-inputs--admitting-event-wakes
+               (cons data-buffer niwa-pending-inputs--admitting-event-wakes))
+              (view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     (when (fboundp 'niwa-workspace-inbox-prune-wakes)
-       (niwa-workspace-inbox-prune-wakes session))
      (dolist (message (niwa-agent-control-context-mailbox session))
        (niwa-agent-control-discard-cancelled-wake session message))
-     ;; Authority and wake checks can yield during target I/O.  A user draft,
-     ;; another turn, or a cleared wake must win over this stale offer.
-     (when (and (eq view-buffer
-                    (niwa-pending-inputs--event-wake-view data-buffer))
-                (eq session (buffer-local-value 'niwa--session data-buffer)))
-       (with-current-buffer data-buffer
-         (when-let* ((context (niwa-schedule-wake-request-context session)))
-           (setq-local niwa-skills--pending-request-context context))
-         (setq niwa-view--pending-guest-attribution
-               (append (list :type 'background-event)
-                       (and (fboundp 'niwa-coordination-event-attribution)
-                            (niwa-coordination-event-attribution session))))
-         (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type)))
-                                           (niwa-agent-control-context-mailbox session)))
-                (trigger (if records (list :turn-trigger 'scheduled-wake :wake-runs records)
-                           'background-event)))
-           (unwind-protect
-             (condition-case err
-                 (niwa--submit-generated-turn
-                  niwa-pending-inputs--event-trigger
-                  niwa-pending-inputs--event-trigger nil nil trigger)
-               ;; Admission drains the override; a start that failed must
-               ;; not leave it for a later turn.
-               (error (setq-local niwa-skills--pending-request-context nil)
-                      (when (and records (plist-get trigger :wake-runs))
-                        (niwa-schedule-settle-wake session data-buffer trigger 'error
-                                                      (error-message-string err)))
-                      (signal (car err) (cdr err))))
-           ;; Consumed where the prompt is inserted; a start that
-           ;; failed before that must not label a later prompt.
-           (setq niwa-view--pending-guest-attribution nil))))))))
+     (let ((retry (and (fboundp 'niwa-workspace-inbox-prune-wakes)
+                       (niwa-workspace-inbox-prune-wakes session))))
+       ;; Authority and wake checks can yield. A draft, turn or cleared wake wins.
+       (when (and (eq view-buffer
+                      (niwa-pending-inputs--event-wake-view data-buffer))
+                  (eq session (buffer-local-value 'niwa--session data-buffer)))
+         (if retry (niwa-pending-inputs--retry-event-wake data-buffer)
+           (with-current-buffer data-buffer
+             (when-let* ((context (niwa-schedule-wake-request-context session)))
+               (setq-local niwa-skills--pending-request-context context))
+             (setq niwa-view--pending-guest-attribution
+                   (append (list :type 'background-event)
+                           (and (fboundp 'niwa-coordination-event-attribution)
+                                (niwa-coordination-event-attribution session))))
+             (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type)))
+                                               (niwa-agent-control-context-mailbox session)))
+                    (trigger (if records (list :turn-trigger 'scheduled-wake :wake-runs records)
+                               'background-event)))
+               (unwind-protect
+                   (condition-case err
+                       (niwa--submit-generated-turn
+                        niwa-pending-inputs--event-trigger
+                        niwa-pending-inputs--event-trigger nil nil trigger)
+                     ;; Admission drains the override; a start that failed must
+                     ;; not leave it for a later turn.
+                     (error (setq-local niwa-skills--pending-request-context nil)
+                            (when (and records (plist-get trigger :wake-runs))
+                              (niwa-schedule-settle-wake session data-buffer trigger 'error
+                                                         (error-message-string err)))
+                            (signal (car err) (cdr err))))
+                 ;; Consumed where the prompt is inserted; a start that
+                 ;; failed before that must not label a later prompt.
+                 (setq niwa-view--pending-guest-attribution nil))))))))))
 
 (defun niwa-pending-inputs--run-event-wake (data-buffer)
   "Start a background-event turn for DATA-BUFFER once the transport is idle.

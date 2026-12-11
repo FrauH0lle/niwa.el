@@ -129,7 +129,10 @@
   "Resolve effective PACKAGE settings from DESCRIPTION and OVERRIDES."
   (let* ((provider (niwa-connections--provider-values
                     (niwa-connections--object (gethash "fields" description)) overrides))
-         (outbox (niwa-connections--section "outbox" description overrides '("reply_permission")))
+         (outbox (niwa-connections--section "outbox" description overrides
+                                            '("reply_permission" "reply_guidance" "routing_reply")))
+         (guidance (gethash "reply_guidance" outbox))
+         (routing-reply (gethash "routing_reply" outbox))
          (inbox (niwa-connections--section
                  "inbox" description overrides
                  '("start_rules" "follow_up_when" "close_when" "notify_owner_when"
@@ -149,6 +152,10 @@
       (error "Inbox semantic criterion must be a non-blank string of up to 2000 characters"))
     (unless (member routing '("start_task" "ask_router"))
       (error "Invalid Inbox on_new_thread: use start_task or ask_router"))
+    (unless (or (null guidance) (and (stringp guidance) (<= (length guidance) 4000)))
+      (error "Outbox reply guidance must be a string of up to 4000 characters"))
+    (unless (or (null routing-reply) (and (stringp routing-reply) (<= (length routing-reply) 2000)))
+      (error "Outbox routing reply must be a string of up to 2000 characters"))
     (unless (and (vectorp source-fields)
                  (cl-every (lambda (key) (and (stringp key) (gethash key provider))) source-fields))
       (error "Invalid connector source fields"))
@@ -156,7 +163,11 @@
                         (mapcar (lambda (key) (cons key (gethash key provider)))
                                 (sort (append source-fields nil) #'string<)))
           :provider-values (json-serialize provider)
-          :outbox (list :reply_permission (niwa-connections--permission (gethash "reply_permission" outbox)))
+          :outbox (append (list :reply_permission (niwa-connections--permission (gethash "reply_permission" outbox)))
+                          (unless (or (null guidance) (string-blank-p guidance))
+                            (list :reply_guidance guidance))
+                          (unless (or (null routing-reply) (string-blank-p routing-reply))
+                            (list :routing_reply routing-reply)))
           :inbox
           (append
            (unless (and (eq rules niwa-connections--absent) (stringp criterion))
@@ -212,7 +223,27 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
   (and (equal (plist-get old :source) (plist-get effective :source))
        (equal (plist-get old :provider-values) (plist-get effective :provider-values))
        (equal (plist-get old :inbox) (plist-get effective :inbox))
+       ;; Guidance changes need the owner, so they never ride on a narrowing.
+       (equal (plist-get (plist-get old :outbox) :reply_guidance)
+              (plist-get (plist-get effective :outbox) :reply_guidance))
+       (equal (plist-get (plist-get old :outbox) :routing_reply)
+              (plist-get (plist-get effective :outbox) :routing_reply))
        (niwa-workspace-inbox--settings-narrowing-p old effective)))
+
+(defun niwa-connections--without-guidance (settings)
+  "Return a copy of SETTINGS without its public reply guidance."
+  (let ((rules (json-parse-string (plist-get settings :rule-values)))
+        (copy (copy-sequence settings)))
+    (remhash "reply_guidance" (gethash "outbox" rules))
+    (plist-put copy :outbox (cl-loop for (key value) on (plist-get settings :outbox) by #'cddr
+                                     unless (eq key :reply_guidance) append (list key value)))
+    (plist-put copy :rule-values (json-serialize rules))))
+
+(defun niwa-connections--guidance-only-p (old effective)
+  "Return non-nil if EFFECTIVE changes nothing in OLD but reply guidance.
+An owner's own edit of such a change needs no separate acceptance."
+  (and (plist-get old :rule-values)
+       (equal (niwa-connections--without-guidance old) (niwa-connections--without-guidance effective))))
 
 (defun niwa-connections--instance (workspace connection)
   "Return the running instance for CONNECTION in WORKSPACE, if any."
@@ -314,6 +345,7 @@ REV, if provided, must still match at the file replacement."
     (niwa-connections--check-source old effective)
     (if review (funcall review old effective)
       (when (and (niwa-connections--review-p old effective)
+                 (not (niwa-connections--guidance-only-p old effective))
                  (not (yes-or-no-p (concat (niwa-connections--disclosure effective) "\n\nSave this connection? "))))
         (user-error "Connection settings were not accepted")))
     (niwa-workspace-writer-require workspace)
@@ -380,6 +412,8 @@ Call DONE with the configured message, or display its summary in Emacs."
           (widget-insert (format "%s\n" (or (and field (gethash "label" field)) (capitalize key))))
           (when (equal key "inbox")
             (widget-insert "Optional: a \"semantic\" string or \"on_new_thread\": \"ask_router\".\n"))
+          (when (equal key "outbox")
+            (widget-insert "Optional: \"reply_guidance\", public reply guidance for sessions that stage replies.\n"))
           (when-let* ((help (and field (gethash "help" field)))) (widget-insert help "\n"))
           (if (and field (eq t (gethash "secret" field)))
               (widget-insert "Read only by the connector. Never stored in Niwa.\n\n")
@@ -563,7 +597,8 @@ Call DONE with the configured message, or display its summary in Emacs."
               (let ((digest (niwa-connections--accept-digest workspace name rev config old proposed))
                     (accept (plist-get frame :accept)))
                 (unless (or (equal digest accept)
-                            (and (null accept) (not (niwa-connections--review-p old proposed))))
+                            (and (null accept) (or (not (niwa-connections--review-p old proposed))
+                                                   (niwa-connections--guidance-only-p old proposed))))
                   (throw 'connection-result
                          (list :ok :json-false :accept
                                (list :digest digest :disclosure (niwa-connections--disclosure proposed)

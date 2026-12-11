@@ -260,6 +260,78 @@
             (should (equal [1] (gethash "authors" (niwa-connector--instance-values new))))
             (should (= 2 (length (niwa-workspace-outbox-notices workspace))))))))))
 
+(niwa-deftest niwa-connections--save/reply-guidance-owner-direct-chat-pending (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (niwa-connector-install niwa-recording-test--root)
+      (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+             (description (json-parse-string
+                           (concat "{\"source_fields\":[\"repo\"],\"fields\":{\"repo\":{\"type\":\"string\",\"default\":\"one\"}},"
+                                   "\"outbox\":{\"reply_permission\":\"reviewed\"}}")))
+             (config (json-parse-string "{\"connector\":\"recording\",\"enabled\":false,\"values\":{}}"))
+             (values (gethash "values" config))
+             (outbox (lambda (json) (puthash "outbox" (json-parse-string json) values)))
+             (effective (lambda () (niwa-connections--effective package description values)))
+             (active (lambda (key) (plist-get (plist-get (niwa-workspace-inbox-connection-settings workspace "repo")
+                                                         :outbox)
+                                              key)))
+             (chat-edit (lambda (json)
+                          (funcall outbox json)
+                          (niwa-connections--write workspace "repo" config)
+                          (niwa-connections--sync workspace "repo"))))
+        (niwa--write-file-atomically (niwa-connector-package-settings package) (json-serialize description))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (niwa-connections--save workspace "repo" config (funcall effective)))
+        ;; The owner's own guidance edit applies without an acceptance prompt.
+        (funcall outbox "{\"reply_guidance\":\"Sign as the team bot.\"}")
+        (cl-letf (((symbol-function 'yes-or-no-p)
+                   (lambda (_) (ert-fail "A guidance-only owner edit asked for acceptance"))))
+          (niwa-connections--save workspace "repo" config (funcall effective)))
+        (should (equal "Sign as the team bot." (funcall active :reply_guidance)))
+        ;; A chat's file edit is only a proposal, shown as pending.
+        (funcall chat-edit "{\"reply_guidance\":\"Promise a fix date.\"}")
+        (should (equal "Sign as the team bot." (funcall active :reply_guidance)))
+        (should (cl-find "Outbox · Reply Guidance"
+                         (plist-get (aref (niwa-connections--browser-rows workspace) 0) :pending)
+                         :key (lambda (change) (plist-get change :label)) :test #'equal))
+        ;; A narrowing never carries a proposed guidance change with it.
+        (funcall chat-edit "{\"reply_permission\":\"draft_only\",\"reply_guidance\":\"Promise a fix date.\"}")
+        (should (eq 'reviewed (funcall active :reply_permission)))
+        (should (equal "Sign as the team bot." (funcall active :reply_guidance)))
+        ;; Control: the same narrowing alone still applies at once.
+        (funcall chat-edit "{\"reply_permission\":\"draft_only\",\"reply_guidance\":\"Sign as the team bot.\"}")
+        (should (eq 'draft-only (funcall active :reply_permission)))
+        ;; Guidance edited together with a widening still needs acceptance.
+        (funcall outbox "{\"reply_permission\":\"allow\",\"reply_guidance\":\"Be brief.\"}")
+        (let (asked)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (setq asked t) nil)))
+            (should-error (niwa-connections--save workspace "repo" config (funcall effective)) :type 'user-error))
+          (should asked))
+        (should (equal "Sign as the team bot." (funcall active :reply_guidance)))
+        ;; The browser owner's guidance-only save needs no acceptance digest.
+        (should (equal '(:ok t)
+                       (niwa-connections--apply-frame
+                        workspace
+                        (list :name "repo" :action "save" :rev (car (niwa-connections--snapshot workspace "repo"))
+                              :values (json-parse-string
+                                       "{\"outbox\":{\"reply_permission\":\"draft_only\",\"reply_guidance\":\"Browser text.\"}}"))
+                        #'ignore)))
+        (should (equal "Browser text." (funcall active :reply_guidance)))
+        (should (eq 'draft-only (funcall active :reply_permission)))))))
+
+(niwa-deftest niwa-connections--effective/routing-reply-template ()
+  (let* ((package (niwa-connector-read-package niwa-recording-test--root))
+         (description (niwa-connections--read (niwa-connector-package-settings package)))
+         (old (json-parse-string "{\"outbox\":{\"reply_permission\":\"allow\"}}"))
+         (draft (json-parse-string
+                 "{\"outbox\":{\"reply_permission\":\"reviewed\",\"routing_reply\":\"Now {status}.\"}}"))
+         (effective (niwa-connections--effective package description draft)))
+    (should (equal "Now {status}." (plist-get (plist-get effective :outbox) :routing_reply)))
+    (should-not (niwa-connections--narrowing-p
+                 (niwa-connections--effective package description old) effective))
+    (puthash "routing_reply" t (gethash "outbox" draft))
+    (should-error (niwa-connections--effective package description draft))))
+
 (niwa-deftest niwa-connector-read-package/settings-containment (:quiet t)
   (niwa-coordination-test--with-workspace
     (let ((package-root (file-name-concat root "recording"))

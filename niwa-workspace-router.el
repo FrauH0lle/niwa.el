@@ -151,30 +151,47 @@
            (equal (niwa-session-session-id session)
                   (plist-get (niwa-coordination--read (niwa-session-workspace session)) :chat-id))))))
 
-(defun niwa-workspace-router--decide (workspace thread lead &optional task assignment)
+(defun niwa-workspace-router--decide (workspace thread lead &optional task assignment observers seen)
   "Commit THREAD's Router decision for LEAD in WORKSPACE.
-With TASK, bind it and optionally reserve ASSIGNMENT; otherwise decline."
+With TASK, bind it and optionally reserve ASSIGNMENT.  With OBSERVERS,
+subscribe them without binding a task; SEEN already read LEAD's current
+revision.  Otherwise decline."
   (when (equal lead (niwa-workspace-router--offered-lead workspace thread))
-    (let ((outcome (if task 'router-routed 'router-declined))
-          (epoch (plist-get thread :epoch))
-          (now (float-time)))
+    (let* ((outcome (if task 'router-routed 'router-declined))
+           (epoch (plist-get thread :epoch))
+           (subscriptions (mapcar (lambda (id) (cons id (1+ (plist-get thread :rev)))) observers))
+           (now (float-time))
+           (template (and task (stringp (plist-get thread :thread-id))
+                          (plist-get (plist-get (niwa-workspace-inbox-connection-settings
+                                                workspace (plist-get thread :connection)) :outbox)
+                                     :routing_reply))))
       (niwa-workspace-inbox--tx
        workspace (plist-get thread :connection) (plist-get thread :thread-id) (plist-get thread :rev)
        (lambda (fresh)
          (when (niwa-workspace-router--offered-p fresh)
            (setf (plist-get fresh :events)
                  (mapcar (lambda (event)
-                           (if (and (eq 'held (plist-get event :phase))
-                                    (eq 'router (plist-get event :role))
-                                    (equal epoch (plist-get event :epoch)))
-                               (plist-put (plist-put event :phase 'dropped) :outcome outcome)
-                             event))
+                           (cond
+                            ((not (and (eq 'held (plist-get event :phase))
+                                       (eq 'router (plist-get event :role))
+                                       (equal epoch (plist-get event :epoch))))
+                             event)
+                            (observers
+                             (niwa-workspace-inbox--observed-event
+                              event subscriptions
+                              (and (equal (plist-get event :event-id) (plist-get lead :event-id)) seen)))
+                            (t (plist-put (plist-put event :phase 'dropped) :outcome outcome))))
                          (plist-get fresh :events)))
            (when task
              (setf (plist-get fresh :owner)
                    (list :session task :rule nil :kind 'router :lead (plist-get lead :event-id)
                          :created (not assignment) :last-activity now)))
-           (setf (plist-get fresh :router) (list :state (if task 'routed 'declined) :assignment assignment))
+           (setf (plist-get fresh :router)
+                 (if observers
+                     (list :state 'observed :subscriptions subscriptions)
+                   (append (list :state (if task 'routed 'declined) :assignment assignment)
+                           (when (and (stringp template) (not (string-blank-p template)))
+                             (list :reply-template template)))))
            fresh))))))
 
 (defun niwa-workspace-router-complete-turn (fsm)
@@ -240,6 +257,23 @@ Return nil when there is no Router offer for the tool to decide."
         (user-error "The Router can only bind a saved, available task"))
       (unless (niwa-workspace-router--decide workspace (car offer) (cadr offer) task)
         (user-error "This Router offer changed; no task was bound"))
+      (niwa-workspace-inbox-reconcile workspace (car destination) (cdr destination))
+      t)))
+
+(defun niwa-workspace-router-subscribe (session destination id)
+  "Settle SESSION's current Router offer for DESTINATION by subscribing ID.
+Bind no task.  Return nil when there is no Router offer for the tool to decide."
+  (when-let* ((offer (niwa-workspace-router--tool-offer session destination)))
+    (let ((workspace (niwa-session-workspace session)))
+      (niwa-workspace-inbox--prepare-observer workspace id (niwa-session-execution-target session))
+      (unless (niwa-workspace-router--decide
+               workspace (car offer) (cadr offer) nil nil (list id)
+               ;; Authority spans revisions, but only the exact copy taken up counts as read.
+               (and (equal id (niwa-session-session-id session))
+                    (member (niwa-workspace-router--mail-id (car offer) (cadr offer))
+                            (niwa-workspace-router--active-mail session))
+                    (list id)))
+        (user-error "This Router offer changed; no session was subscribed"))
       (niwa-workspace-inbox-reconcile workspace (car destination) (cdr destination))
       t)))
 

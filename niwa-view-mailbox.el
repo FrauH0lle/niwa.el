@@ -38,6 +38,12 @@
                   (agent-path &optional report))
 (defvar niwa-view--agent-path)
 
+(defvar niwa--data-buffer)
+(defvar niwa--session)
+(declare-function niwa-session-workspace "niwa-structs" (session))
+(declare-function niwa-workspace-outbox-review "niwa-workspace-outbox" (workspace send-id))
+(autoload 'niwa-workspace-outbox-review "niwa-workspace-outbox" nil t)
+
 ;; `niwa-view-disclosure'
 (declare-function niwa-view-disclosure-collapse-mailbox-body
                   "niwa-view-disclosure" (start end))
@@ -194,6 +200,17 @@ forwarded completion has no local breadcrumb and keeps its notice."
                '("EXECUTION" "MONITOR_TERMINAL"))
        (equal sender (or niwa-view--agent-path "/root"))))
 
+(defun niwa-view--insert-outbox-receipt (id)
+  "Insert a one-line receipt with a button to review Outbox send ID."
+  (let ((start (point)))
+    (insert "Public reply sent · ")
+    (when-let* ((buffer (and (boundp 'niwa--data-buffer) niwa--data-buffer))
+                (session (buffer-local-value 'niwa--session buffer))
+                (workspace (niwa-session-workspace session)))
+      (insert-text-button "Outbox" 'follow-link t
+                          'action (lambda (_) (niwa-workspace-outbox-review workspace id))))
+    (niwa-view--apply-rendering-indent start (point))))
+
 (defun niwa-view--decorate-mailbox-block
     (open-regex close-tag start end &optional kind)
   "Replace OPEN-REGEX/CLOSE-TAG regions from START to END with mailbox cards.
@@ -232,6 +249,8 @@ both kinds to the same disclosure controls."
                      (delivery (niwa-view-mailbox-delivery
                                 open-tag
                                 (or kind 'agent-message) sender))
+                     (outbox-id (and (equal sender "/outbox")
+                                     (niwa-view--mail-attribute open-tag "outbox_id")))
                      (own (eq delivery 'suppressed))
                      (notice
                       (when (eq delivery 'notice)
@@ -247,15 +266,16 @@ both kinds to the same disclosure controls."
                                    sender (equal "REPORT"
                                                  (niwa-view--mail-attribute open-tag "type"))))
                      (inhibit-read-only t))
-                (if own
+                (if (or own outbox-id)
                     (let ((close (save-excursion
                                    (goto-char open-end)
                                    (niwa-transcript--mailbox-find-close
                                     open-regex close-tag
                                     (marker-position end-marker)))))
                       (goto-char (if close (cdr close) open-end))
-                      (when (eq (char-after) ?\n) (forward-char 1))
-                      (delete-region open-start (point)))
+                      (when (and own (eq (char-after) ?\n)) (forward-char 1))
+                      (delete-region open-start (point))
+                      (when outbox-id (niwa-view--insert-outbox-receipt outbox-id)))
                 (delete-region open-start open-end)
                 (goto-char open-start)
                 (let ((card-start (point))

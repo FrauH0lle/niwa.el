@@ -51,10 +51,19 @@
 
 (eval-when-compile (require 'cl-lib))
 (require 'subr-x)
+(require 'niwa-structs)
 (require 'niwa-workspace)
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-writer)
 (require 'niwa-utilities)
+
+(declare-function niwa-coordination--read "niwa-coordination" (workspace))
+(declare-function niwa-coordination--live-buffer "niwa-coordination" (session-id))
+(declare-function niwa-coordination--session-buffer "niwa-coordination" (workspace id))
+(declare-function niwa-agent-control-mail-committed-p "niwa-agent-control" (session id))
+(declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
+                  (session record acknowledge &optional prepare))
+(defvar niwa--session)
 
 ;;; Adapter registry (workspace + connection scoped)
 
@@ -189,7 +198,8 @@ Nil both when there is no gone evidence at all and when reading it fails."
 
 ;;; Stage
 
-(defun niwa-workspace-outbox-stage (workspace connection event-ref text session-id thread-id &optional keep-draft)
+(defun niwa-workspace-outbox-stage (workspace connection event-ref text session-id thread-id
+                                            &optional keep-draft routing-reply)
   "Stage TEXT for CONNECTION in WORKSPACE and return the record.
 SESSION-ID is replying to EVENT-REF on THREAD-ID.
 Persists before any delivery attempt.  Captures the current binding
@@ -199,20 +209,68 @@ ceiling AND its original start rule's current override both allow it, and
 KEEP-DRAFT is nil; otherwise `draft-only' (fail closed without settings, or
 without that rule in current settings).  Records the rule's name for
 provenance; delivery re-derives the permission from current settings by
-that name, never from this record."
+that name, never from this record.  ROUTING-REPLY is a stable draft ID used
+only for Router templates, which always require exact approval."
   (niwa-workspace-writer-require workspace)
-  (let* ((send-id (format "send:%s:%s" event-ref (format-time-string "%s%N")))
+  (let* ((send-id (or routing-reply (format "send:%s:%s" event-ref (format-time-string "%s%N"))))
          (thread-epoch (niwa-workspace-inbox-binding-epoch workspace connection thread-id))
          (rule (niwa-workspace-inbox-thread-rule workspace connection thread-id))
          (perm (niwa-workspace-inbox-effective-permission workspace connection thread-id))
          (record (list :id send-id :connection connection :event-ref event-ref
                       :thread-id thread-id :session-id session-id :thread-epoch thread-epoch
-                      :rule rule :text text :status (if (and (not keep-draft) (eq perm 'allow)) 'staged 'draft-only)
-                      :epoch (niwa-workspace-inbox-grant-epoch workspace connection)))
-         (store (or (niwa-workspace-outbox--read workspace) '(:sends nil))))
-    (niwa-workspace-outbox--write
-     workspace (plist-put (copy-sequence store) :sends (cons record (plist-get store :sends))))
-    record))
+                      :rule rule :text text
+                      :status (if (and (not (or keep-draft routing-reply)) (eq perm 'allow)) 'staged 'draft-only)
+                       :epoch (niwa-workspace-inbox-grant-epoch workspace connection)))
+         (store (or (niwa-workspace-outbox--read workspace) '(:sends nil)))
+         (sends (plist-get store :sends)))
+    (or (and routing-reply (cl-find send-id sends :key (lambda (send) (plist-get send :id)) :test #'equal))
+        (progn
+          (when routing-reply (setq record (plist-put record :routing-reply t)))
+          (niwa-workspace-outbox--write workspace (plist-put (copy-sequence store) :sends (cons record sends)))
+          record))))
+
+(defun niwa-workspace-outbox--routing-reply-text (template)
+  "Fill the accepted routing TEMPLATE with code-owned values only."
+  (when (and (stringp template) (not (string-blank-p template)))
+    (string-replace "{status}" "assigned for review" template)))
+
+(defun niwa-workspace-outbox-stage-routing-reply (workspace thread)
+  "Ensure WORKSPACE's committed routing draft for THREAD exists, never send it."
+  (condition-case err
+      (let* ((owner (plist-get thread :owner))
+             (connection (plist-get thread :connection))
+             (thread-id (plist-get thread :thread-id))
+             (lead (plist-get owner :lead))
+             (session (plist-get owner :session))
+             (text (niwa-workspace-outbox--routing-reply-text
+                    (plist-get (plist-get thread :router) :reply-template)))
+             (id (concat "send:route:"
+                         (secure-hash 'sha256 (json-serialize (vector connection thread-id
+                                                                      (plist-get thread :epoch) lead session))))))
+        (when text
+          (niwa-workspace-outbox-stage workspace connection lead text session thread-id nil id)))
+    (error
+     (niwa-diagnostic-warning
+      (niwa-diagnostic-scope workspace) 'niwa
+      (format "Outbox routing draft is pending: %s" (error-message-string err)) :warning)
+     nil)))
+
+(defun niwa-workspace-outbox--permission (workspace send)
+  "Return current permission for SEND in WORKSPACE.
+The connection ceiling can authorize review of a Router template, not free text."
+  (let ((connection (plist-get send :connection)) (thread-id (plist-get send :thread-id)))
+    (if (not (plist-get send :routing-reply))
+        (niwa-workspace-inbox-effective-permission workspace connection thread-id)
+      (let* ((binding (niwa-workspace-inbox-thread-binding workspace connection thread-id))
+             (outbox (plist-get (niwa-workspace-inbox-connection-settings workspace connection) :outbox)))
+        (if (and (eq 'router (plist-get binding :kind)) (plist-get binding :created)
+                 (equal (plist-get binding :epoch) (plist-get send :thread-epoch))
+                 (equal (plist-get binding :session) (plist-get send :session-id))
+                 (equal (plist-get binding :lead) (plist-get send :event-ref))
+                 (equal (niwa-workspace-outbox--routing-reply-text (plist-get outbox :routing_reply))
+                        (plist-get send :text)))
+            (plist-get outbox :reply_permission)
+          'draft-only)))))
 
 (defun niwa-workspace-outbox-revoke (workspace send-id)
   "Revoke send SEND-ID in WORKSPACE; only a not-yet-in-flight send may be."
@@ -261,6 +319,97 @@ session and is copied to no chat."
       (dolist (n notices) (princ (format "%s\n" (plist-get n :text))))
       (unless notices (princ "No notices.\n")))))
 
+(defun niwa-workspace-outbox--receipt (workspace send)
+  "Publish SEND's one-line receipt to WORKSPACE chat, once."
+  (when (eq 'pending (plist-get send :chat-receipt))
+    (condition-case err
+        (when-let* ((chat-id (plist-get (niwa-coordination--read workspace) :chat-id)))
+          (let ((was-live (niwa-coordination--live-buffer chat-id)))
+            (when-let* ((buffer (niwa-coordination--session-buffer workspace chat-id))
+                        (chat (buffer-local-value 'niwa--session buffer))
+                        (id (plist-get send :id))
+                        (mail-id (concat "outbox-receipt:" id)))
+              (unless (niwa-agent-control-mail-committed-p chat mail-id)
+                (niwa-agent-control-enqueue-session-mail
+                 chat (list :type 'REPORT :id mail-id :sender "/outbox" :recipient "/root"
+                            :timestamp (current-time) :meta (list :outbox-id id)
+                            :held (not was-live) :payload "Public reply sent.") nil))
+              (niwa-workspace-outbox--update
+               workspace id (lambda (record) (plist-put record :chat-receipt t))))))
+      (error
+       (niwa-diagnostic-warning
+        (niwa-diagnostic-scope workspace) 'niwa
+        (format "Outbox chat receipt is pending: %s" (error-message-string err)) :warning)))))
+
+(defun niwa-workspace-outbox-reconcile-chat (workspace)
+  "Publish receipts still pending for WORKSPACE's new or existing chat."
+  (condition-case err
+      (dolist (send (reverse (plist-get (niwa-workspace-outbox--read workspace) :sends)))
+        (when (eq 'pending (plist-get send :chat-receipt))
+          (niwa-workspace-writer-require workspace)
+          (niwa-workspace-outbox--receipt workspace send)))
+    (error
+     (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa
+                              (format "Outbox receipts are pending: %s" (error-message-string err)) :warning))))
+
+(defun niwa-workspace-outbox--observer-copy (workspace send subscription target)
+  "Publish SEND for SUBSCRIPTION in WORKSPACE on TARGET, or leave it pending."
+  (pcase (and target (niwa-workspace-inbox-session-status workspace (car subscription) target))
+    ('(:deleted) t)
+    (`(,(or :live :resumed) ,buffer)
+     (let* ((session (buffer-local-value 'niwa--session buffer))
+            (id (concat "outbox-context:" (plist-get send :id))))
+       (unless (niwa-agent-control-mail-committed-p session id)
+         (niwa-agent-control-enqueue-session-mail
+          session (list :type 'MAIL :id id :sender "/outbox" :recipient "/root"
+                        :timestamp (current-time)
+                        :meta (list :connection (plist-get send :connection)
+                                    :thread-id (plist-get send :thread-id)
+                                    :epoch (plist-get send :thread-epoch)
+                                    :subscription (cdr subscription))
+                        :payload (format "Sent public reply on %s / %s (read-only context):\n\n%s"
+                                         (plist-get send :connection) (plist-get send :thread-id)
+                                         (plist-get send :text))) nil))
+       t))))
+
+(defun niwa-workspace-outbox--notify-observers (workspace send)
+  "Deliver SEND's pending copies to still-subscribed sessions in WORKSPACE."
+  (when-let* ((pending (plist-get send :pending-observers)))
+    (condition-case err
+        (let* ((binding (niwa-workspace-inbox-thread-binding
+                         workspace (plist-get send :connection) (plist-get send :thread-id)))
+               (eligible (and (equal (plist-get binding :epoch) (plist-get send :thread-epoch))
+                              (plist-get binding :subscriptions)))
+               (_ (require 'niwa-coordination))
+               (chat (plist-get (niwa-coordination--read workspace) :chat-id))
+               (writer (and eligible (niwa-workspace-inbox--resolve-session workspace (plist-get send :session-id))))
+               (target (and writer (niwa-session-execution-target writer)))
+               (left (cl-remove-if (lambda (subscription)
+                                     (or (not (member subscription eligible)) (equal (car subscription) chat)
+                                         ;; One broken mailbox keeps only its own copy pending.
+                                         (condition-case err
+                                             (niwa-workspace-outbox--observer-copy workspace send subscription target)
+                                           (error
+                                            (niwa-diagnostic-warning
+                                             (niwa-diagnostic-scope workspace) 'niwa
+                                             (format "Outbox context for %s is pending: %s"
+                                                     (car subscription) (error-message-string err))
+                                             :warning)
+                                            nil))))
+                                   pending)))
+          (unless (equal left pending)
+            (niwa-workspace-outbox--update
+             workspace (plist-get send :id) (lambda (record) (plist-put record :pending-observers left)))))
+      (error
+       (niwa-diagnostic-warning
+        (niwa-diagnostic-scope workspace) 'niwa
+        (format "Outbox observer context is pending: %s" (error-message-string err)) :warning)))))
+
+(defun niwa-workspace-outbox--announce (workspace send)
+  "Publish notifications of a confirmed SEND in WORKSPACE, without resending."
+  (niwa-workspace-outbox--receipt workspace send)
+  (niwa-workspace-outbox--notify-observers workspace send))
+
 ;;; Review: one exact approval under the `reviewed' policy
 
 (defun niwa-workspace-outbox-approve (workspace send-id)
@@ -274,8 +423,7 @@ permission is `reviewed' or `allow', and a sender is registered for it."
     (unless (eq 'draft-only (plist-get record :status))
       (error "Only a draft can be approved; send %s is %S" send-id (plist-get record :status)))
     (unless (niwa-workspace-inbox-permits-p
-             (niwa-workspace-inbox-effective-permission
-              workspace connection (plist-get record :thread-id))
+             (niwa-workspace-outbox--permission workspace record)
              'reviewed)
       (error "Current policy for %s does not allow reviewed replies" connection))
     (unless (niwa-workspace-outbox-adapter workspace connection)
@@ -389,7 +537,7 @@ before its callback runs, or gone-evidence before calling back with `gone'."
       (error "Cannot deliver send %s: status %S" send-id (plist-get record :status)))
     (let* ((connection (plist-get record :connection))
            (thread-id (plist-get record :thread-id))
-           (perm (niwa-workspace-inbox-effective-permission workspace connection thread-id))
+           (perm (niwa-workspace-outbox--permission workspace record))
            (current-binding (niwa-workspace-inbox-thread-binding workspace connection thread-id)))
       (cond
        ((niwa-workspace-outbox-gone-p workspace connection thread-id)
@@ -407,8 +555,10 @@ before its callback runs, or gone-evidence before calling back with `gone'."
          workspace send-id (lambda (s) (plist-put s :status 'revoked))))
        ((not (niwa-workspace-adapter-available-p adapter)) 'held)
        (t
-        (niwa-workspace-outbox--update workspace send-id
-                                       (lambda (s) (plist-put s :status 'sending)))
+        (niwa-workspace-outbox--update
+         workspace send-id
+         (lambda (s) (plist-put (plist-put s :status 'sending)
+                                :pending-observers (plist-get current-binding :subscriptions))))
         (condition-case err
             (niwa-workspace-adapter-send
              adapter record
@@ -456,16 +606,13 @@ pending work."
                    (or (niwa-workspace-outbox--ack-exists-p workspace id)
                        (equal id (niwa-workspace-outbox--gone-send-id
                                   workspace send-connection thread-id)))))
-          (niwa-workspace-outbox--update
+          (niwa-workspace-outbox--settle
            workspace id
-           (lambda (s) (plist-put
-                       s :status
-                       (cond
-                        ((niwa-workspace-outbox--ack-exists-p workspace id) 'sent)
-                        ((equal id (niwa-workspace-outbox--gone-send-id
-                                   workspace send-connection thread-id))
-                         'gone)
-                        (t 'unknown))))))
+           (cond
+            ((niwa-workspace-outbox--ack-exists-p workspace id) 'sent)
+            ((equal id (niwa-workspace-outbox--gone-send-id workspace send-connection thread-id)) 'gone)
+            (t 'unknown)) nil))
+         ((eq status 'sent) (niwa-workspace-outbox--announce workspace send))
          ((memq status '(staged approved))
           ;; One failing send must not stop the others being recovered.
           (condition-case err
@@ -481,8 +628,12 @@ pending work."
   (niwa-workspace-outbox--update
    workspace send-id
    (lambda (send)
+     (when (and (eq status 'sent) (not (eq 'sent (plist-get send :status))))
+       (setq send (plist-put send :chat-receipt 'pending)))
      (setf (plist-get send :status) status)
      (if (and (eq 'refused status) reason) (plist-put send :reason reason) send)))
+  (when (eq status 'sent)
+    (niwa-workspace-outbox--announce workspace (niwa-workspace-outbox-find-send workspace send-id)))
   (when (and (eq 'refused status) reason)
     (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa
                              (format "Send %s was refused: %s" send-id reason) :warning)))

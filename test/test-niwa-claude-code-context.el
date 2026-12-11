@@ -7,6 +7,7 @@
 
 (require 'niwa-pending-inputs)
 (require 'niwa-claude-code-context)
+(require 'niwa-mentions)
 (require 'niwa-tools)
 
 (require 'niwa-engine-test-support
@@ -421,6 +422,20 @@
                                           :route)))
       (should-error (niwa-claude-code-context-check request)))
     (should (= 1 (length (niwa-agent-control-context-mailbox session)))))
+
+  :doc "a claimed message that grows past the hook limit takes the continuation route"
+  (niwa-engine-test--with-session
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-context-system request "sys")
+    (niwa-agent-control-send-message session "/root" "ORIGINAL")
+    (let* ((expanded (make-string 15000 ?r))
+           (niwa-tools-mailbox-claim-function
+            (lambda (_ message) (plist-put message :payload expanded) nil))
+           (body (niwa-claude-code-context-prepare request))
+           (pending (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+      (should (eq 'continuation (plist-get pending :route)))
+      (should (string-search expanded body))
+      (should-not (string-search "ORIGINAL" body))))
 
   :doc "a hook receipt records typed observations and mail without the wire marker"
   (niwa-engine-test--with-session

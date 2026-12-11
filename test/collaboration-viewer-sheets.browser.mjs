@@ -179,7 +179,7 @@ test('owner edits and confirms pending connection settings at phone size', async
     const result = values => reply({t: frame.t, reqId: frame.reqId, ...values});
     if (frame.t === 'connections-refresh') reply({t: 'connections', rows: [row]});
     if (frame.action === 'test') result({ok: true, test: {ok: true, account: '@doc-bot', canRead: null, canPost: false}});
-    if (frame.action === 'save' && !frame.accept) {
+    if (frame.action === 'save' && !frame.accept && !frame.values?.outbox?.reply_guidance) {
       result({accept: {digest: 'checked', disclosure: 'Matching messages start work without asking you.', changes}});
     } else if (frame.action === 'save') {
       result({ok: true});
@@ -230,6 +230,52 @@ test('owner edits and confirms pending connection settings at phone size', async
     await sheet.getByRole('button', {name: 'Accept and save'}).click();
     assert.deepEqual((await action).values, {inbox: {semantic: criterion}});
     await sheet.waitFor({state: 'hidden'});
+    await page.getByRole('button', {name: /docs.*Stopped/}).click();
+    const guidance = 'Use the team voice.\nDo not promise a release date.';
+    await sheet.getByRole('textbox', {name: 'Public reply guidance'}).fill(guidance);
+    action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Save', exact: true}).click();
+    assert.deepEqual((await action).values, {outbox: {reply_guidance: guidance}});
+    await sheet.waitFor({state: 'hidden'});
+  } finally {
+    answers[lobbyRoom.id] = original;
+    await browser.close();
+  }
+});
+
+test('Inbox settings render semantic and default new threads to Start task without an override', async () => {
+  const browser = await chromium.launch();
+  const original = answers[lobbyRoom.id];
+  const row = {name: 'docs', status: 'Stopped', rev: 'r1', fields: [], inbox: {semantic: 'Package criterion'},
+    values: {inbox: {semantic: 'Owner criterion', future_key: 1}}};
+  answers[lobbyRoom.id] = (frame, reply) => {
+    original(frame, reply);
+    if (frame.t === 'connections-refresh') reply({t: 'connections', rows: [row]});
+    if (frame.action === 'test') reply({t: frame.t, reqId: frame.reqId, ok: true, test: {ok: true, canRead: true, canPost: true}});
+  };
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    await page.getByRole('tab', {name: 'Connections'}).click();
+    await page.getByRole('button', {name: /docs.*Stopped/}).click();
+    const sheet = page.getByRole('dialog', {name: 'docs'});
+    const criterion = sheet.getByRole('textbox', {name: 'Semantic criterion'});
+    const routing = sheet.getByRole('combobox', {name: 'New threads'});
+    const tested = async () => {
+      const action = sent(page, 'connection-action');
+      await sheet.getByRole('button', {name: 'Test connection'}).click();
+      return (await action).values;
+    };
+    assert.equal(await criterion.inputValue(), 'Owner criterion');
+    assert.equal(await routing.inputValue(), 'start_task');
+    assert.equal(await sheet.getByRole('button', {name: 'Save', exact: true}).isDisabled(), true);
+    assert.deepEqual(await tested(), {inbox: {semantic: 'Owner criterion', future_key: 1}});
+    // Only the semantic override is explicit, so its reset is the one visible.
+    await sheet.getByRole('button', {name: 'Reset to default'}).click();
+    assert.equal(await criterion.inputValue(), '');
+    assert.equal(await criterion.getAttribute('placeholder'), 'Package criterion');
+    await routing.selectOption('ask_router');
+    assert.deepEqual(await tested(), {inbox: {future_key: 1, on_new_thread: 'ask_router'}});
   } finally {
     answers[lobbyRoom.id] = original;
     await browser.close();

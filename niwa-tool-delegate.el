@@ -25,6 +25,7 @@
                   (workspace connection thread-id task-id))
 (declare-function niwa-workspace-router-authorized-p "niwa-workspace-router" (session destination))
 (declare-function niwa-workspace-router-bind "niwa-workspace-router" (session destination task))
+(declare-function niwa-workspace-router-subscribe "niwa-workspace-router" (session destination id))
 (declare-function niwa-workspace-router-hand-back "niwa-workspace-router"
                   (session connection thread reason callback))
 (declare-function niwa-workspace-inbox-set-observer "niwa-workspace-inbox"
@@ -108,14 +109,23 @@
                          (niwa-tool-delegate--inbox-workspace session))))))
 
 (defun niwa-tool-delegate--observe (session args subscribe)
-  "Set SESSION's own subscription from ARGS according to SUBSCRIBE."
+  "Set a subscription from ARGS according to SUBSCRIBE.
+On SESSION's current Router offer, subscribe `task_session' (default
+SESSION) without binding a task; otherwise change SESSION's own."
   (when (niwa-session-audit-session session)
     (user-error "Only root sessions can subscribe to Inbox threads"))
-  (require 'niwa-workspace-inbox)
-  (let ((responsible (niwa-workspace-inbox-set-observer
-                      (niwa-session-workspace session) (plist-get args :connection)
-                      (plist-get args :thread_id) (niwa-session-session-id session) subscribe)))
-    (list :subscribed (if subscribe t :false) :responsible_session (concat "session:" responsible))))
+  (require 'niwa-workspace-router)
+  (let* ((connection (plist-get args :connection)) (thread (plist-get args :thread_id))
+         (self (niwa-session-session-id session))
+         (id (or (niwa-tool-delegate--arg args :task_session) self))
+         (responsible
+          (unless (and subscribe (stringp connection) (stringp thread)
+                       (niwa-workspace-router-subscribe session (cons connection thread) id))
+            (unless (equal id self)
+              (user-error "Delegate subscribe chooses another session only for a current Router offer"))
+            (niwa-workspace-inbox-set-observer (niwa-session-workspace session) connection thread self subscribe))))
+    (list :subscribed (if subscribe t :false)
+          :responsible_session (and responsible (concat "session:" responsible)))))
 
 (defun niwa-tool-delegate--handle (callback args)
   "Handle coordination or Inbox subscription ARGS; answer CALLBACK."
@@ -189,7 +199,7 @@
                  "For start: BACKEND:MODEL, only when the owner's launch menu allows it.")
           (effort string :optional "For start: reasoning effort.")
           (task_session string :optional
-                        "For start: task to follow up with. For bind: existing workspace task to attach.")
+                        "For start: task to follow up with. For bind: existing workspace task to attach. For subscribe on a Router offer: session to subscribe instead of this chat.")
           (connection string :optional "For start, bind, hand_back, subscribe or unsubscribe: Inbox connection.")
           (thread_id string :optional "For start, bind, hand_back, subscribe or unsubscribe: known thread ID on that connection.")
           (event_ref string :optional "For start: event reference from a Router offer with no thread_id.")
