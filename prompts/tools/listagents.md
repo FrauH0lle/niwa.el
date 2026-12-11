@@ -19,7 +19,11 @@ List addressable agents retained by the current root session.
   or completeness of the agent's work.
 - With `scope="workspace"`, each row in `sessions` has an `address`, a `title`,
   and a `state` (`idle`, `busy`, or `closed` on this host). Only workspace roots are returned,
-  not their retained agents. Pass an address unchanged to SendMessage.
+  not their retained agents. Pass an address unchanged to SendMessage or, for a
+  live background turn, InterruptAgent with a reason. Where known, `age_seconds`
+  is time since the last checkpoint, `last_outcome` is the latest settled result,
+  `last_origin` identifies the turn initiator, and `last_user_at` is Unix time
+  of the last settled user turn. Missing metadata is unknown, not inactivity.
   Omit `path_prefix` in this scope. A `warning` means the roster is incomplete;
   do not infer that a missing session does not exist.
 

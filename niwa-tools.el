@@ -824,9 +824,10 @@ this, scoped to its own message ids; every other message, and every
 ordinary chat with no such plugin loaded, is unaffected.")
 
 (defun niwa-tools--mailbox-claim (context message)
-  "Return non-nil when the claim function excludes MESSAGE from CONTEXT's dispatch."
-  (and niwa-tools-mailbox-claim-function
-       (funcall niwa-tools-mailbox-claim-function context message)))
+  "Return non-nil when MESSAGE is cancelled or excluded from CONTEXT's dispatch."
+  (or (niwa-agent-control-discard-cancelled-wake context message)
+      (and niwa-tools-mailbox-claim-function
+           (funcall niwa-tools-mailbox-claim-function context message))))
 
 (defun niwa-tools--mailbox-new-messages (context buffer &optional unclaimed)
   "Return CONTEXT's FIFO mail not already represented in BUFFER.

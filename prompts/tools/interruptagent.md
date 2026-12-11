@@ -1,4 +1,4 @@
-Interrupt a retained agent's current turn while keeping its conversation.
+Interrupt a retained agent's turn or, from the watchdog, a watched workspace session's turn.
 
 ### When to use `InterruptAgent`
 
@@ -13,7 +13,7 @@ Interrupt a retained agent's current turn while keeping its conversation.
 
 ### How to use `InterruptAgent`
 
-- Use a canonical target path or a relative descendant path. `/root`, the caller
+- For a retained agent, use a canonical or relative descendant path. `/root`, the caller
   itself, malformed/unknown paths, and opaque internal IDs are rejected.
 - An idle target has no turn to abort; any pending mail wake is cancelled.
   Later messages or child results can start it again. An active target keeps its path,
@@ -23,6 +23,12 @@ Interrupt a retained agent's current turn while keeping its conversation.
   does not undo completed edits or stop retained descendants.
 - Interrupting a turn stops its owned executions, including yielded Bash, as any
   ended turn does; the agent stays retained.
+- From the watchdog root, use a different local `session:ID` within the job's
+  current scope and give a nonblank `reason`. It is stored as mail before stopping the turn;
+  this mail does not start a replacement turn. Closed or leased-away sessions,
+  user turns, recent user activity and repeated interrupts are refused.
+  Stopping a Delegate task aborts its request; tell the workspace chat so it
+  can reassign or drop the work rather than asking the stopped task to report.
 
 ### Examples of good usage
 
@@ -35,6 +41,6 @@ InterruptAgent(target="/root/spec_review") after the reviewed design is withdraw
 <example>
 InterruptAgent(target="/root")
 <reasoning>
-The root session cannot be interrupted through this tool; the call is rejected.
+The caller cannot interrupt itself; a different live workspace root needs its session address.
 </reasoning>
 </example>

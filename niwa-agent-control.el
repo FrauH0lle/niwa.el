@@ -613,6 +613,18 @@ since capture remain unread."
           (niwa-session-checkpoint-consume session path removed)
           (niwa-agent-control--set-mailbox-queue session path remaining))))))
 
+(autoload 'niwa-workspace-schedule-get "niwa-workspace-schedule")
+
+(defun niwa-agent-control-discard-cancelled-wake (context message)
+  "Consume MESSAGE and return non-nil if CONTEXT's watchdog job was deleted."
+  (let ((meta (plist-get message :meta)))
+    (when (and (niwa-session-p context) (eq (plist-get message :type) 'WAKE_UP)
+               (plist-get meta :watchdog-scope)
+               (not (niwa-workspace-schedule-get (niwa-session-workspace context)
+                                                (plist-get meta :workspace-schedule))))
+      (niwa-agent-control-acknowledge-mail context (list message))
+      t)))
+
 (defun niwa-agent-control--waiter (session path)
   "Return PATH's active waiter in SESSION, or nil."
   (if (equal path "/root")

@@ -272,7 +272,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     tasks task-status-notes last-task-write-turn touched-files
     plan-mode
     preset-name model-provider external-conversations
-    last-outcome recovery-issues
+    last-outcome last-turn-trigger last-user-turn-at recovery-issues
     reasoning-effort turn-count reminders last-observed-date
     agent-types-snapshot pending-reminders
     tool-catalog
@@ -378,6 +378,8 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            :external-conversations (when native-candidate
                                      (niwa-session-external-conversations native-candidate))
            :last-outcome nil
+           :last-turn-trigger nil
+           :last-user-turn-at nil
            :recovery-issues nil
            :reasoning-effort (niwa-session-reasoning-effort session)
            :turn-count turn

@@ -13,12 +13,16 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code)
+(require 'niwa-chat)
 (require 'niwa-execution-target)
 (require 'niwa-plan-mode)
+(require 'niwa-schedules-list)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-durability)
 (require 'niwa-tool-ui)
+(require 'niwa-watchdog)
 (require 'niwa-workspace-identity)
+(require 'niwa-workspace-schedule-runs)
 
 (defun niwa-session-mail-test--root (workspace name &optional provider)
   "Open a root for WORKSPACE called NAME and optionally select PROVIDER."
@@ -42,8 +46,9 @@
                        :object-type 'plist :array-type 'list)))
 
 (defun niwa-session-mail-test--rows (buffer)
-  "Return the workspace roster rows visible to BUFFER."
-  (plist-get (niwa-session-mail-test--roster buffer '(:scope "workspace")) :sessions))
+  "Return the workspace roster identity and activity fields visible to BUFFER."
+  (mapcar (lambda (row) (cl-subseq row 0 6))
+          (plist-get (niwa-session-mail-test--roster buffer '(:scope "workspace")) :sessions)))
 
 (defun niwa-session-mail-test--send (buffer address text)
   "Send TEXT from BUFFER to ADDRESS through the registered handler."
@@ -440,6 +445,206 @@
                                    (niwa-session-mail-test--send sender (concat "session:" id) "Mail")
                                    :type 'user-error))))))
       (should-not (niwa-session-control-transfer-root-buffer-for-id id)))))
+
+(defun niwa-session-mail-test--bound-job (workspace buffer prompt &optional scope)
+  "Schedule PROMPT in BUFFER's saved session in WORKSPACE with watchdog SCOPE."
+  (niwa-workspace-schedule-create
+   workspace (append (niwa-workspace-schedule-propose
+                     (list :name "Bound fixture" :when "every 15m" :mode 'bound
+                           :session-id (niwa-session-mail-test--id buffer) :prompt prompt
+                           :policy '(:model-provider "co-test:co-main" :reasoning-effort nil)))
+                    (and scope (list :watchdog-scope scope)))))
+
+(defmacro niwa-session-mail-test--with-bound-jobs (&rest body)
+  "Run BODY in a fixture that unregisters its jobs before workspace teardown."
+  (declare (indent 0) (debug t))
+  `(niwa-coordination-test--with-workspace
+     (unwind-protect (progn ,@body)
+       (dolist (job (niwa-workspace-schedule-list workspace))
+         (niwa-workspace-schedule-delete workspace (plist-get job :id))))))
+
+(niwa-deftest niwa-tool-ui--mail-after-unsuccessful-turn (:quiet t)
+  (niwa-session-mail-test--with-bound-jobs
+    (let* ((trace (file-name-concat root "trace.jsonl"))
+           (process-environment (copy-sequence process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (gptel--request-alist nil)
+           (prompt (if ,abort "wait" "fail"))
+           (text "RECOVERY-MAIL-c943"))
+      (setenv "NIWA_ACP_TEST_TRACE" trace)
+      (setenv "NIWA_ACP_TEST_HISTORY" root)
+      (with-temp-file (file-name-concat root "fixture-session.json") (insert "[]"))
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _) '(:meta ((responseText . "Read recovery mail.")))))))
+        (when ,acp
+          (niwa-claude-code-register)
+          (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+        (let* ((sender (niwa-session-mail-test--root workspace "Sender"))
+               (recipient (niwa-session-mail-test--root workspace "Worker"
+                                                         (and ,acp "Claude Code:sonnet")))
+               (session (buffer-local-value 'niwa--session recipient))
+               (address (concat "session:" (niwa-session-session-id session)))
+               settled)
+          (with-current-buffer recipient
+            (add-hook 'niwa-turn-settled-functions
+                      (lambda (outcome) (setq settled (cons outcome niwa-turn-settlement-reason))) nil t)
+            (niwa--submit-generated-turn prompt nil nil nil 'background-event))
+          (niwa-test--await 10 "First turn did not reach provider"
+            (if ,acp (niwa-session-mail-test--acp-prompts trace)
+              (and payloads (string-search prompt (car payloads)))))
+          (when ,acp
+            (should (string-prefix-p (concat prompt "\n")
+                                     (string-trim-left (car (niwa-session-mail-test--acp-prompts trace))))))
+          (unless ,acp
+            (let* ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request recipient)))
+                   (info (gptel-fsm-info fsm)))
+              (if ,abort
+                  (push (cons 'fake-transport (cons fsm #'ignore)) gptel--request-alist)
+                (setf (gptel-fsm-info fsm) (plist-put info :error '(:message "Fixture outage")))
+                (gptel--fsm-transition fsm 'ERRS))))
+          (when ,abort
+            (let* ((view (buffer-local-value 'niwa--view-buffer recipient))
+                   (interrupt (niwa-tool-handler (niwa-tool-get "InterruptAgent")))
+                   (args (list :target address :reason "Stop the stalled background turn.")))
+              (niwa-session-mail-test--bound-job workspace sender "Watchdog" 'unattended)
+              (with-current-buffer sender (should-error (funcall interrupt args) :type 'user-error))
+              (should-not (niwa-session-messages session))
+              (niwa-session-mail-test--bound-job workspace recipient "Worker task")
+              (niwa-view-composer-replace "Protect this draft." view)
+              (with-current-buffer sender (should-error (funcall interrupt args) :type 'user-error))
+              (should-not (niwa-session-messages session))
+              (niwa-view-composer-replace "" view)
+              (with-current-buffer sender (should (plist-get (funcall interrupt args) :result)))))
+          (niwa-test--await 10 "First turn did not settle"
+            (and settled (not (niwa-turn-busy-p recipient))))
+          (should (eq (if ,abort 'aborted 'error) (niwa-session-last-outcome session)))
+          (unless ,abort
+            (should (string-search (if ,acp "Fixture prompt failed" "Fixture outage") (cdr settled))))
+          (if ,abort
+              (let ((reason (car (niwa-session-messages session))))
+                (should (equal "Stop the stalled background turn." (plist-get reason :payload)))
+                (should-not (plist-get reason :wake))
+                (should (member (plist-get reason :id)
+                                (niwa-session-persistence-published-unread-mail-ids
+                                 workspace (niwa-session-session-id session)))))
+            (should-not (niwa-session-messages session)))
+          (let ((row (cl-find address (plist-get (niwa-session-mail-test--roster sender '(:scope "workspace")) :sessions)
+                              :test #'equal :key (lambda (entry) (plist-get entry :address)))))
+            (should (natnump (plist-get row :age_seconds)))
+            (should (equal "background-event" (plist-get row :last_origin)))
+            (should (equal (if ,abort "aborted" "error") (plist-get row :last_outcome))))
+          (setq settled nil)
+          (setq niwa-coordination-test--answers '("Read recovery mail."))
+          (should (equal (format "Queued for %s." address)
+                         (niwa-session-mail-test--send sender address text)))
+          (niwa-test--await 10 "Recovery mail did not start and settle another turn"
+            (and settled (not (niwa-turn-busy-p recipient))))
+          (unless (eq 'success (car settled))
+            (ert-fail (format "%S\n%s" settled niwa-test--captured)))
+          (let ((actual (if ,acp (niwa-session-mail-test--acp-prompts trace)
+                          (niwa-session-mail-test--gptel-payloads payloads))))
+            (should (= 2 (length actual)))
+            (should (equal (concat "session:" (niwa-session-mail-test--id sender))
+                           (niwa-session-mail-test--delivery actual text))))
+          (niwa-session-mail-test--consumed recipient text)))))
+  (acp abort)
+  nil nil
+  nil t
+  t nil
+  t t)
+
+(niwa-deftest niwa-watchdog/disable-delivery (:quiet t)
+  (niwa-session-mail-test--with-bound-jobs
+    (let* ((trace (file-name-concat root "trace.jsonl"))
+           (gate (file-name-concat root "release-first-prompt"))
+           (process-environment (copy-sequence process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (gptel--request-alist nil)
+           (text "CANCELLED-WATCHDOG-276d"))
+      (setenv "NIWA_ACP_TEST_TRACE" trace)
+      (setenv "NIWA_ACP_TEST_FIRST_PROMPT_GATE" gate)
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch (lambda (&rest _) '(:meta ((responseText . "Done.")))))))
+        (when ,acp (niwa-claude-code-register))
+        (let* ((watchdog (niwa-session-mail-test--root workspace "Watchdog" (and ,acp "Claude Code:sonnet")))
+               (session (buffer-local-value 'niwa--session watchdog))
+               (job (niwa-session-mail-test--bound-job workspace watchdog text 'unattended))
+               (id (plist-get job :id))
+               (other (niwa-session-mail-test--root workspace "Worker"))
+               (other-job (niwa-session-mail-test--bound-job workspace other "Held work"))
+               (view (buffer-local-value 'niwa--view-buffer watchdog)))
+          (niwa-workspace-schedule-set-paused workspace (plist-get other-job :id) t)
+          (when (eq ,scenario 'draft) (niwa-view-composer-replace "Owner draft" view))
+          (when (eq ,scenario 'queued)
+            (niwa-session-mail-test--prompt watchdog "Owner turn")
+            (niwa-test--await 10 "Owner turn never reached the provider"
+              (if ,acp (file-exists-p (concat gate ".ready")) payloads)))
+          (niwa-workspace-schedule--fire workspace id (plist-get job :due))
+          (if (eq ,scenario 'running)
+              (niwa-test--await 10 "Tick never reached the provider"
+                (if ,acp (file-exists-p (concat gate ".ready")) payloads))
+            (niwa-test--await 10 "Tick never queued as unread mail"
+              (cl-find text (niwa-session-messages session) :test #'equal
+                       :key (lambda (record) (plist-get record :payload)))))
+          (let ((request (buffer-local-value 'niwa--current-request watchdog)))
+            (should (eq (not (null request)) (not (eq ,scenario 'draft))))
+            (when (and (eq ,scenario 'running) (not ,acp))
+              (push (cons 'fake-transport (cons (niwa-request-fsm request) #'ignore)) gptel--request-alist))
+            (pcase ,delete
+              ('toggle (with-current-buffer watchdog (niwa-watchdog)))
+              ('standing-jobs
+               (save-window-excursion
+                 (niwa-schedules-list-open (niwa-cockpit-workspace-context workspace other))
+                 (niwa-cockpit-goto-id id)
+                 (should (equal id (tabulated-list-get-id)))
+                 (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                   (call-interactively (key-binding (kbd "d"))))))
+              ('schedule
+               (with-current-buffer other
+                 (let (result)
+                   (funcall (niwa-tool-handler (niwa-tool-get "Schedule"))
+                            (lambda (value) (setq result value)) (list :action "cancel" :id id))
+                   (should (string-search id (plist-get result :result)))))))
+            (should-not (niwa-workspace-schedule-get workspace id))
+            (when (eq ,scenario 'queued)
+              (should (eq request (buffer-local-value 'niwa--current-request watchdog)))))
+          (write-region "" nil gate nil 'silent)
+          (setq niwa-coordination-test--answers '("Owner response." "Unexpected stale wake."))
+          (when (eq ,scenario 'draft) (with-current-buffer view (niwa-view-send)))
+          (when (and (eq ,scenario 'queued) (not ,acp))
+            (let* ((request (buffer-local-value 'niwa--current-request watchdog))
+                   (fsm (niwa-request-fsm request)))
+              (dotimes (_ 5)
+                (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
+                  (gptel--fsm-transition fsm)))))
+          (if (eq ,scenario 'running)
+              (niwa-test--await 10 "Disabling did not abort the tick"
+                (and (not (niwa-turn-busy-p watchdog)) (eq 'aborted (niwa-session-last-outcome session))))
+            (niwa-test--await 10 "Owner turn did not finish and release the wake"
+              (and (not (niwa-turn-busy-p watchdog)) (not (niwa-session-messages session))))
+            (let ((prompts (if ,acp (niwa-session-mail-test--acp-prompts trace) payloads)))
+              (should (= 1 (length prompts)))
+              (should-not (string-search text (car prompts)))))))))
+  (acp scenario delete)
+  nil 'queued 'toggle
+  nil 'running 'toggle
+  nil 'draft 'toggle
+  t 'queued 'toggle
+  t 'running 'toggle
+  t 'draft 'toggle
+  nil 'running 'standing-jobs
+  t 'running 'standing-jobs
+  nil 'queued 'standing-jobs
+  t 'queued 'standing-jobs
+  nil 'running 'schedule
+  t 'running 'schedule
+  nil 'queued 'schedule
+  t 'queued 'schedule)
 
 (provide 'test-niwa-tool-ui-session-mail)
 ;;; test-niwa-tool-ui-session-mail.el ends here

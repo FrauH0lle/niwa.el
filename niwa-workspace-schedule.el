@@ -101,6 +101,7 @@
 (autoload 'niwa-workspace-schedule-reconcile-run "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule--account "niwa-workspace-schedule-runs")
 (autoload 'niwa-workspace-schedule-run-blocks-p "niwa-workspace-schedule-runs")
+(autoload 'niwa-watchdog-stop-tick "niwa-watchdog")
 
 (defvar niwa-workspace-schedule-fired-functions '(niwa-workspace-schedule-run-fired)
   "Abnormal hook run once a firing has recorded its run.
@@ -243,14 +244,15 @@ OWNER requires proof of the session lease or returns `lease-lost'."
   "Return non-nil when schedule ENTRY counts against the workspace's capacity."
   (memq (plist-get entry :status) '(active paused)))
 
-(defun niwa-workspace-schedule-admit (workspace &optional id)
+(defun niwa-workspace-schedule-admit (workspace &optional id watchdog)
   "Return store operations admitting one more schedule slot in WORKSPACE.
 Signal `user-error' when WORKSPACE already holds
 `niwa-workspace-schedule-max' active or paused schedules.  The operations
 prove the count under the store lock: they fail as `mismatch' once another
 writer added a schedule or changed one holding no slot, so a commit that
 starts with them cannot exceed the limit.  ID names a schedule being
-created, whose directory the same commit writes and so cannot prove."
+created, whose directory the same commit writes and so cannot prove.
+With WATCHDOG, also reject an existing watchdog job."
   (let* ((store (niwa-workspace-schedule--path workspace))
          (names (niwa-session-control-fs-list-directory store ""))
          (proof (list (niwa-session-control-fs-listing-proof store names)))
@@ -264,6 +266,8 @@ created, whose directory the same commit writes and so cannot prove."
         (let* ((file (file-name-concat directory "schedule.eld"))
                (entries (niwa-session-control-fs-list-directory directory ""))
                (stored (and (member file entries) (niwa-workspace-schedule--read file))))
+          (when (and watchdog (plist-get (car stored) :watchdog-scope))
+            (user-error "This workspace already has a watchdog job"))
           (cond
            ;; A creation may have made its directory but not yet its record;
            ;; a record that vanished after the listing fails this proof.
@@ -452,19 +456,23 @@ FUNCTION receives the current record and returns the new one, as for
    #'niwa-workspace-schedule-run-p function))
 
 (defun niwa-workspace-schedule-delete (workspace id)
-  "Delete WORKSPACE's schedule ID with its run records."
+  "Delete WORKSPACE's schedule ID and its run records.
+Stop its active local tick if the job is a watchdog."
   (let* ((directory (niwa-workspace-schedule--path workspace (niwa-workspace-schedule--id id)))
-         (file (file-name-concat directory "schedule.eld")))
-    (cl-loop repeat 5
-             for (job . bytes) = (niwa-workspace-schedule--read file)
-             unless (niwa-workspace-schedule-entry-p job)
-             do (user-error "No workspace schedule with id %s" id)
-             unless (niwa-workspace-schedule--commit
-                     workspace (list (list :op 'verify :path file :content bytes)
-                                     (list :op 'delete-directory :path directory)) :old job)
-             return t
-             finally (error "Schedule record %s keeps changing; try again" file)))
-  (niwa-workspace-schedule--refresh workspace))
+         (file (file-name-concat directory "schedule.eld"))
+         (deleted
+          (cl-loop repeat 5
+                   for (job . bytes) = (niwa-workspace-schedule--read file)
+                   unless (niwa-workspace-schedule-entry-p job)
+                   do (user-error "No workspace schedule with id %s" id)
+                   unless (niwa-workspace-schedule--commit
+                           workspace (list (list :op 'verify :path file :content bytes)
+                                           (list :op 'delete-directory :path directory)) :old job)
+                   return job
+                   finally (error "Schedule record %s keeps changing; try again" file))))
+    (unwind-protect (niwa-workspace-schedule--refresh workspace)
+      (when (plist-get deleted :watchdog-scope)
+        (niwa-watchdog-stop-tick workspace deleted)))))
 
 
 ;;
@@ -577,7 +585,8 @@ active or paused schedules."
      repeat 5
      for status = (niwa-workspace-schedule--commit
                    workspace
-                   (append (niwa-workspace-schedule-admit workspace (plist-get entry :id))
+                   (append (niwa-workspace-schedule-admit workspace (plist-get entry :id)
+                                                          (plist-get entry :watchdog-scope))
                            (list (list :op 'create
                                        :path (niwa-workspace-schedule--path
                                               workspace (plist-get entry :id) "schedule.eld")
@@ -824,6 +833,8 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
             (niwa-turn-busy-p (cdr open)))
       (niwa-workspace-schedule-run-blocks-p workspace run due))))
 
+(autoload 'niwa-watchdog-needed-p "niwa-watchdog")
+
 (defun niwa-workspace-schedule--fire (workspace id now)
   "Fire WORKSPACE's schedule ID, due by clock seconds NOW, at most once.
 Return the recorded run, or nil when there was nothing to fire or another
@@ -839,8 +850,10 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
         (let* ((due (plist-get schedule :due))
                (expires (plist-get schedule :expires-at))
                (late (and expires (> now expires)))
+               (quiet (and (not late) (plist-get schedule :watchdog-scope)
+                           (not (niwa-watchdog-needed-p workspace schedule))))
                (bound (eq 'bound (plist-get schedule :mode)))
-               (target (and bound (not late) (plist-get schedule :session-id)
+               (target (and bound (not (or late quiet)) (plist-get schedule :session-id)
                             (niwa-workspace-schedule--bound-target workspace (plist-get schedule :session-id))))
                (previous (unless (and bound (plist-get schedule :session-id))
                            (niwa-workspace-schedule--previous-run workspace schedule)))
@@ -855,6 +868,7 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
                                    :last-scheduled-at due))
                (run (list :schedule-id id :scheduled-at due :fired-at now
                           :status (cond (late 'expired)
+                                        (quiet 'skipped)
                                         ((niwa-workspace-schedule--previous-busy-p workspace previous due)
                                          'skipped)
                                         (t 'claimed)))))
@@ -1036,6 +1050,7 @@ Return unread IDs, `deleted' on confirmed absence, or `retry' if unavailable."
             (niwa-agent-control-enqueue-wake-up
              session (plist-get job :prompt)
              (list :workspace-schedule id
+                   :watchdog-scope (plist-get job :watchdog-scope)
                    :scheduled-at (niwa-schedule-format-time (plist-get run :scheduled-at))
                    :fired-at (niwa-schedule-format-time (plist-get run :fired-at)))
              (lambda (success failure)

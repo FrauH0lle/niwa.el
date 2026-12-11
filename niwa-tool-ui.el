@@ -42,12 +42,17 @@
 
 ;; `niwa-session-catalog'
 (declare-function niwa-session-persistence-mail-catalog "niwa-session-catalog" (workspace))
+(declare-function niwa-session-persistence-parse-iso-time "niwa-session-catalog" (str))
 (autoload 'niwa-session-persistence-mail-catalog "niwa-session-catalog")
+(autoload 'niwa-session-persistence-parse-iso-time "niwa-session-catalog")
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-disclose "niwa-session-durability"
                   (session &optional no-prompt))
 (autoload 'niwa-session-durability-disclose "niwa-session-durability")
+
+;; `niwa-watchdog'
+(autoload 'niwa-watchdog-interrupt-session "niwa-watchdog")
 
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-mail-incarnation-p "niwa-session-persistence" (target saved))
@@ -155,6 +160,12 @@
                      (eq workspace (niwa-session-workspace session)))
            collect session))
 
+(defun niwa-tool-ui-root-trigger (session)
+  "Return SESSION's current root trigger, or its last settled trigger."
+  (if-let* ((request (buffer-local-value 'niwa--current-request (niwa-session-root-buffer session))))
+      (niwa-turn-trigger (niwa-engine-info (niwa-engine-owner request)))
+    (niwa-session-last-turn-trigger session)))
+
 (defun niwa-tool-ui-workspace-roster (workspace target)
   "Return WORKSPACE's root roster for TARGET and any incomplete-read warning."
   (let* ((roots (make-hash-table :test #'equal))
@@ -163,15 +174,21 @@
                         (niwa-session-persistence-mail-catalog workspace))
                     (file-error '(:unreadable-store t))))
          rows)
-    (cl-labels ((add (id title state)
+    (cl-labels ((add (id title state stamp outcome trigger user-at)
                   (unless (gethash id roots)
                     (puthash id t roots)
-                    (push (list :address (concat "session:" id)
-                                :title title :state state)
+                    (push (append (list :address (concat "session:" id) :title title :state state)
+                                  (when-let* ((time (niwa-session-persistence-parse-iso-time stamp)))
+                                    (list :age_seconds (max 0 (floor (- (float-time) (float-time time))))))
+                                  (when (symbolp outcome) (and outcome (list :last_outcome (symbol-name outcome))))
+                                  (when (symbolp trigger) (and trigger (list :last_origin (symbol-name trigger))))
+                                  (when (numberp user-at) (list :last_user_at user-at)))
                           rows))))
       (dolist (session (niwa-tool-ui--workspace-roots workspace))
         (add (niwa-session-session-id session) (niwa-session-name session)
-             (if (eq (niwa-session-agent-root-activity session) 'idle) "idle" "busy")))
+             (if (eq (niwa-session-agent-root-activity session) 'idle) "idle" "busy")
+             (niwa-session-updated-at session) (niwa-session-last-outcome session)
+             (niwa-tool-ui-root-trigger session) (niwa-session-last-user-turn-at session)))
       (dolist (entry (plist-get catalog :sessions))
         (let* ((summary (plist-get entry :summary))
                (id (plist-get summary :session-id))
@@ -181,7 +198,9 @@
                       target (plist-get summary :target-incarnation))
                      (niwa-session-persistence-workspace-matches-p
                       workspace (plist-get summary :workspace)))
-            (add id (plist-get summary :session-name) "closed")))))
+            (add id (plist-get summary :session-name) "closed"
+                 (plist-get summary :updated-at) (plist-get summary :last-outcome)
+                 (plist-get summary :last-turn-trigger) (plist-get summary :last-user-turn-at))))))
     (let ((unreadable (or (plist-get catalog :unreadable) 0)))
       (append
        (list :sessions (vconcat (sort rows :key (lambda (row) (plist-get row :address))
@@ -208,10 +227,12 @@
              (_ (user-error "ListAgents scope must be workspace or omitted")))))))
 
 (defun niwa-tool-ui--interrupt-agent (args)
-  "Interrupt the retained agent turn described by ARGS."
+  "Interrupt the retained agent or workspace root turn described by ARGS."
   (let* ((result
-          (niwa-agent-control-interrupt
-           niwa--session (plist-get args :target)))
+          (let ((target (plist-get args :target)))
+            (if (and (stringp target) (string-prefix-p "session:" target))
+                (niwa-watchdog-interrupt-session niwa--session target (plist-get args :reason))
+              (niwa-agent-control-interrupt niwa--session target))))
          (path (plist-get result :path)))
     (list :result
           (json-serialize
@@ -525,11 +546,11 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :renderer '((success . niwa-tool-ui--render-list-agents)))
   (niwa-define-tool
     :name "InterruptAgent"
-    :description "Interrupt one retained agent's current turn."
+    :description "Interrupt a retained agent or an unattended workspace session."
     :prompt-file "prompts/tools/interruptagent.md"
     :handler #'niwa-tool-ui--interrupt-agent
-    :args ((target string :required
-                   "Canonical path or relative descendant path."))
+    :args ((target string :required "Agent path or workspace session:ID address.")
+           (reason string :optional "Required for session targets; committed as mail before interrupting."))
     :groups (agents)
     :read-only-p t
     :renderer '((success . niwa-tool-ui--render-interrupt-agent)))

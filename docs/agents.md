@@ -208,7 +208,9 @@ workspace, including reachable saved roots not open on this host. Each row
 in `sessions` has an `address` (`session:<id>`), a `title`, and a `state`
 (`idle`, `busy`, or `closed`). Retained children and other workspaces are excluded, even when
 workspaces share a sessions directory. If stored entries could not be read,
-the result includes an incomplete-roster warning without naming them.
+the result includes an incomplete-roster warning without naming them. Rows
+include `age_seconds` since the last checkpoint, `last_outcome`, `last_origin`
+and `last_user_at` (Unix seconds), where available.
 
 From a root, pass a different root's `address` to `SendMessage` to commit
 mail to its mailbox. The recipient can reply to the sender's root address from the
@@ -222,6 +224,14 @@ crash, a message can be delivered again if its receipt was not yet checkpointed.
 No transcript access or tool authority crosses the session boundary.
 Plan sessions can send and receive mail without changing
 either session's permissions. Session targets do not accept `working_directory`.
+
+The watchdog root can `InterruptAgent` a different `session:ID` only while it
+is within the job's current scope, has a live background turn and is writable
+here. A nonblank `reason` is
+committed as mail before the stop and does not wake a replacement turn. User
+turns, recent user activity, drafts, pending decisions and repeated interrupts
+from the same caller within `niwa-watchdog-window` are refused. Interrupting a
+Delegate task aborts its request; the workspace chat owns any reassignment.
 
 `SendMessage` continues an idle retained conversation or delivers mail to a
 running invocation at its next safe request boundary; later terminal results

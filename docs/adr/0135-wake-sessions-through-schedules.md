@@ -82,6 +82,10 @@ starts a fresh session for each run.
   a recurring schedule and announces the pause in the same notice; success or
   an explicit resume resets the count. This keeps a broken job from spending
   indefinitely without sending two alerts for one failure.
+  The opt-in [workspace watchdog](../tools.md#workspace-watchdog) uses a
+  per-job exemption: a provider outage must not pause the job charged with
+  detecting outages. The first failure in a streak notifies; success resets
+  the streak. An idle watchdog firing is recorded as skipped without a turn.
 - **Sessions that are not open.** An Emacs-wide index under `niwa-user-dir`
   names every saved session holding a pending wake-up, one file per session.
   It is a cache: once Emacs is idle after startup, `niwa-schedule-restore` reads each indexed

@@ -238,12 +238,13 @@ for line in sys.stdin:
                 prompt = params["prompt"][0]["text"]
                 history.append(prompt)
                 history_path.write_text(json.dumps(history))
-                if prompt == "wait":
+                command = prompt.partition("\n\n<!-- niwa-delivery:")[0].strip()
+                if command == "wait":
                     pending = request_id
                     continue
-                if prompt == "crash":
+                if command == "crash":
                     os._exit(7)
-                if prompt == "fail":
+                if command == "fail":
                     print(json.dumps({"jsonrpc": "2.0", "id": request_id,
                                       "error": {"code": -32603, "message": "Fixture prompt failed"}}), flush=True)
                     continue

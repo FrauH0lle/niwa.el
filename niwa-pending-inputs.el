@@ -1465,6 +1465,8 @@ runs in the current session."
      (niwa-session-artifacts-assert-new-mutation-authority session)
      (when (fboundp 'niwa-workspace-inbox-prune-wakes)
        (niwa-workspace-inbox-prune-wakes session))
+     (dolist (message (niwa-agent-control-context-mailbox session))
+       (niwa-agent-control-discard-cancelled-wake session message))
      ;; Authority and wake checks can yield during target I/O.  A user draft,
      ;; another turn, or a cleared wake must win over this stale offer.
      (when (and (eq view-buffer

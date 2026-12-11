@@ -659,10 +659,19 @@ settlement.")
 (defvar niwa-turn-settlement-reason nil
   "Provider's reason for the current terminal outcome, while its hooks run.")
 
+(defun niwa-turn-trigger (info)
+  "Return the root turn initiator recorded in engine INFO."
+  (let ((context (plist-get info :context)))
+    (or (and (listp context) (plist-get context :turn-trigger)) 'user)))
+
 (defun niwa--turn-publish-outcome (info outcome reason)
   "Publish OUTCOME and REASON for INFO's turn in the current root buffer."
   (when (bound-and-true-p niwa--session)
-    (setf (niwa-session-last-outcome niwa--session) outcome)
+    (let ((trigger (niwa-turn-trigger info)))
+      (setf (niwa-session-last-outcome niwa--session) outcome
+            (niwa-session-last-turn-trigger niwa--session) trigger)
+      (when (eq trigger 'user)
+        (setf (niwa-session-last-user-turn-at niwa--session) (float-time))))
     (let ((context (plist-get info :context)))
       (when (and (listp context) (plist-get context :wake-runs))
         (condition-case err

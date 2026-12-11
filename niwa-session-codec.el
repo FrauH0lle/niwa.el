@@ -446,6 +446,9 @@ The resulting plist is round-trippable via
    :target-incarnation     target-incarnation
    :created-at             (niwa-session-created-at session)
    :updated-at             (niwa-session-updated-at session)
+   :last-outcome           (niwa-session-last-outcome session)
+   :last-turn-trigger      (niwa-session-last-turn-trigger session)
+   :last-user-turn-at      (niwa-session-last-user-turn-at session)
    :current-segment        (or (niwa-session-current-segment session) 1)
    :total-turn-count       (or (niwa-session-turn-count session) 0)
    :last-task-write-turn   (niwa-session-last-task-write-turn session)
@@ -855,6 +858,9 @@ owners is dropped."
                      :session-id       (plist-get plist :session-id)
                      :created-at       (plist-get plist :created-at)
                      :updated-at       (plist-get plist :updated-at)
+                     :last-outcome     (plist-get plist :last-outcome)
+                     :last-turn-trigger (plist-get plist :last-turn-trigger)
+                     :last-user-turn-at (plist-get plist :last-user-turn-at)
                      :current-segment  (plist-get plist :current-segment)
                      :forked-from-session-id
                      (plist-get plist :forked-from-session-id)

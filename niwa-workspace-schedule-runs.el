@@ -59,12 +59,15 @@ Allow replacing PREVIOUS-OUTCOME and require OWNER's lease when supplied."
                                    (> at (or (plist-get job :last-counted-at) 0))))
                       (count (or (plist-get job :failures) 0))
                       (reason (or error-text (plist-get record :error) "request failed"))
+                      (keep-running (plist-get job :keep-running-on-failure))
+                      (notice (and failed (or (not keep-running) (and counts (= count 0)))))
                       (pause (and counts failed (= (1+ count) niwa-schedule-max-failures)
+                                  (not keep-running)
                                   (eq 'active (plist-get job :status))
                                   (not (eq 'once (plist-get (plist-get job :timing) :kind))))))
                  (setf (plist-get record :outcome) outcome
                        (plist-get record :settled-at) (niwa-schedule-now)
-                       (plist-get record :notified) (or failed (plist-get record :notified)))
+                       (plist-get record :notified) (or notice (plist-get record :notified)))
                  (when (or previous-outcome (eq 'mailed (plist-get record :status)))
                    (setf (plist-get record :status) 'settled))
                  (when failed (setf (plist-get record :error) reason))
@@ -88,7 +91,7 @@ Allow replacing PREVIOUS-OUTCOME and require OWNER's lease when supplied."
                           :old old :new job :owner owner)
                    ('lease-lost (cl-return nil))
                    ('nil
-                   (when failed
+                   (when notice
                      (niwa-notify (or session workspace) 'failure
                                      (format "Schedule %s failed: %s%s" (plist-get job :name) reason
                                              (if pause

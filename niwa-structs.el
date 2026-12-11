@@ -156,6 +156,8 @@ workspace."
   model-provider    ; exact "BACKEND:MODEL" session selector or nil
   external-conversations ; scope -> native ownership, installed history and turn state
   last-outcome      ; most recent terminal turn outcome for notifications
+  last-turn-trigger ; initiator of the last settled root turn
+  last-user-turn-at ; float seconds, including across restores
   recovery-issues   ; durable, credential-free operational issues
   reasoning-effort  ; explicit session effort symbol or nil for default
   turn-count        ; integer: for reminder throttling

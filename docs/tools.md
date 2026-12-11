@@ -1713,6 +1713,30 @@ The third consecutive failure pauses an active recurring job and says so in
 that same notice. A successful run resets the count; skipped runs do not
 change it. Resuming clears the count and the pause reason.
 
+### Workspace watchdog
+
+`M-x niwa-watchdog` enables one bound **Watchdog** job for this workspace. It
+is off by default. Choose its model at enable time; if available, an alternate
+provider from the launch menu is recommended, not required. Set
+`niwa-watchdog-recommend-other-provider` to nil to default to the fast tier instead.
+Run the command again, delete the job in Standing jobs, or use `Schedule(cancel)`
+to discard queued ticks and stop its active local tick. Owner-started turns and
+the saved session are left intact.
+
+The job appears in Standing jobs. It skips a quiet workspace rather than
+starting a model turn. By default it checks unattended Delegate, workspace
+schedule and Inbox tasks, plus infrastructure errors in the workspace chat.
+Set `niwa-watchdog-scope` to `workspace` before enabling to watch other roots
+too; user turns are still protected. `niwa-watchdog-interval` defaults to
+`every 15m` and `niwa-watchdog-window` to 1800 seconds.
+
+For stalled work it can nudge by mail, interrupt with a recorded reason,
+then notify you and leave it alone until its state changes. The watchdog does
+not reassign work: an interrupted Delegate task goes back to the workspace
+chat for that decision. Work awaiting user input or recovery is not woken
+past the normal holds. The watchdog job itself keeps trying through provider
+failures and issues one failure notice until a run succeeds.
+
 ## Delegate
 
 `Delegate` hands work from the owner's stable workspace chat to an independent

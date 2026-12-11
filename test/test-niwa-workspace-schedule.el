@@ -25,6 +25,7 @@
 (require 'niwa-structs)
 (require 'niwa-tool-notify)
 (require 'niwa-turn)
+(require 'niwa-watchdog)
 (require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
 (require 'niwa-transport)
@@ -722,6 +723,45 @@ sessions, as an Emacs restart would."
                   (plist-get (cdar notices) :session)))
       (should (string-match-p "paused" (plist-get (cdar notices) :text)))
       (should (string-match-p "Login expired" (plist-get (cdar notices) :text))))))
+
+(niwa-deftest niwa-watchdog/toggle-and-idle (:quiet t)
+  (niwa-workspace-schedule-test--with-workspace
+    (let ((default-directory (niwa-workspace-root workspace))
+          (niwa-launch-menu '((niwa-implement "ws-test:ws-model")))
+          (niwa-watchdog-scope 'unattended) (niwa-watchdog-interval "every 15m"))
+      (should-not (niwa-workspace-schedule-list workspace))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "ws-test:ws-model")))
+        (niwa-watchdog))
+      (let* ((job (car (niwa-workspace-schedule-list workspace)))
+             (id (plist-get job :id)))
+        (should (eq 'bound (plist-get job :mode)))
+        (should (eq 'unattended (plist-get job :watchdog-scope)))
+        (should (plist-get job :keep-running-on-failure))
+        (should-error (niwa-workspace-schedule-create workspace job) :type 'user-error)
+        (setq now (plist-get job :due))
+        (niwa-schedule-run-due)
+        (should-not submitted)
+        (should-not (plist-get (niwa-workspace-schedule-get workspace id) :session-id))
+        (should (eq 'skipped (plist-get (car (niwa-workspace-schedule-runs workspace id)) :outcome)))
+        (niwa-watchdog)
+        (should-not (niwa-workspace-schedule-list workspace))))))
+
+(niwa-deftest niwa-watchdog/one-notice-per-outage (:quiet t)
+  (niwa-workspace-schedule-test--with-workspace
+    (let* ((schedule (niwa-workspace-schedule-test--create workspace :when "every 20m"))
+           (id (plist-get schedule :id)) notices
+           (niwa-notify-function (lambda (kind _payload) (push kind notices))))
+      (niwa-workspace-schedule-update workspace id
+                                      (lambda (entry) (plist-put entry :keep-running-on-failure t)))
+      (dolist (outcome '(error error error success error error))
+        (setq now (plist-get (niwa-workspace-schedule-get workspace id) :due))
+        (niwa-schedule-run-due)
+        (niwa-workspace-schedule-runs-test--settle submitted outcome "Provider outage")
+        (should (eq 'active (plist-get (niwa-workspace-schedule-get workspace id) :status))))
+      (should (equal '(t nil nil nil t nil)
+                     (mapcar (lambda (run) (plist-get run :notified))
+                             (niwa-workspace-schedule-runs workspace id))))
+      (should (equal '(failure failure) notices)))))
 
 (niwa-deftest niwa-workspace-schedule-runs-pre-admission-failure (:quiet t)
   ,test
