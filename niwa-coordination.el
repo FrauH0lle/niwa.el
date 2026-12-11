@@ -87,6 +87,7 @@
 (declare-function niwa-model-set-session-effort "niwa-models"
                   (session effort &optional buffer))
 ;; `niwa-agent-control'
+(declare-function niwa-agent-control-acknowledge-mail "niwa-agent-control" (context messages))
 (declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
                   (session record acknowledge &optional prepare))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control"
@@ -214,7 +215,7 @@ For a new ID, FUNCTION receives nil and its result is appended."
 (defun niwa-coordination--set-status (workspace id status &rest keys)
   "Set request ID's STATUS in WORKSPACE; return nil if not changed.
 KEYS may give permitted `:from' phases, an expected `:delivery-generation',
-fields to `:drop', or a failed `:destination' for a saved report."
+fields to `:drop', an `:assignment-refusal' report, or a failed `:destination'."
   (niwa-coordination--update
    workspace id
    (lambda (r)
@@ -235,6 +236,8 @@ fields to `:drop', or a failed `:destination' for a saved report."
            (if-let* ((destination (plist-get keys :destination)))
                (setq r (plist-put r :report-destination destination))
              (cl-remf r :report-destination))
+           (when-let* ((report (plist-get keys :assignment-refusal)))
+             (setq r (plist-put (plist-put r :report report) :assignment-refused t)))
            (if (eq status 'unknown)
                (setq r (plist-put r :unknown-from phase))
              (cl-remf r :unknown-from))
@@ -553,32 +556,92 @@ Notify SETTLED of success, when supplied."
                                             &optional origin settled)
   "Record request ID of WORKSPACE from SESSION to TASK-ID; commit its REQUEST mail.
 ASSIGNMENT is the mail body and LAUNCH the resolved launch kept for display.
-When LAUNCH is nil, check and reuse TASK-ID's launch within the write.
+When LAUNCH is nil, keep TASK-ID's approved model and prior launch context.
 The saved assignment allows replay until the mailbox acknowledges the commit.
 Notify SETTLED of the outcome if supplied."
-  (let ((request
-         (niwa-coordination--with-store
-          workspace
-          (lambda (store)
-            (let ((launch (or launch
-                              (plist-get (niwa-coordination--follow-up-target
-                                          session task-id (plist-get store :requests)) :launch))))
-              (niwa-coordination--update-in-store
-               workspace store id
-               (lambda (_)
-                 (list :id id :requester-id (niwa-session-session-id session)
-                       :recipient-id task-id :launch launch :status 'launching
-                       :assignment (concat assignment
-                                           "\n\nWhen finished, send one report to the requester with "
-                                           "the Delegate tool's report action.")
-                       :origin (or origin (list :kind 'owner))))))))))
+  (let* ((request
+          (niwa-coordination--with-store
+           workspace
+           (lambda (store)
+             (let* ((prior (unless launch (niwa-coordination--follow-up-target
+                                           session task-id (plist-get store :requests))))
+                    (launch (or launch
+                                (let ((initial (plist-get prior :launch)))
+                                  (plist-put (copy-sequence initial) :provider
+                                             (or (plist-get prior :approved-provider)
+                                                 (plist-get initial :provider)))))))
+               (niwa-coordination--update-in-store
+                workspace store id
+                (lambda (_)
+                  (list :id id :requester-id (niwa-session-session-id session)
+                        :recipient-id task-id :launch launch :status 'launching
+                        :assignment (concat assignment
+                                            "\n\nWhen finished, send one report to the requester with "
+                                            "the Delegate tool's report action.")
+                        :origin (or origin (list :kind 'owner))))))))))
     (unless (niwa-coordination--dispatch-assignment workspace request settled)
       (niwa-coordination--set-status workspace id 'failed :from '(launching))
       (user-error "Request %s could not be delivered to task session %s" id task-id)))
   (niwa-coordination--get workspace id))
 
+(defun niwa-coordination--hold-for-model (session request message invalid-model)
+  "Keep REQUEST's unread MESSAGE in SESSION after an INVALID-MODEL value.
+Notify the owner once, and leave an unwaking note for a live requester."
+  (plist-put message :wake nil)
+  (let ((meta (plist-get message :meta)))
+    (unless (plist-get meta :model-hold-noticed)
+      (plist-put message :meta (plist-put meta :model-hold-noticed t))
+      (let* ((id (plist-get request :id))
+             (workspace (niwa-session-workspace session))
+             (text (format (concat "Assignment %s is held: the request model is invalid (%s). "
+                                   "The assignment waits for a valid turn in task %s.")
+                           id invalid-model (niwa-session-session-id session))))
+        (niwa-diagnostic-message (niwa-diagnostic-scope session) "%s" text)
+        (when-let* ((buffer (niwa-coordination--live-buffer (plist-get request :requester-id)))
+                    (requester (buffer-local-value 'niwa--session buffer))
+                    ((equal (niwa-workspace-root workspace)
+                            (niwa-workspace-root (niwa-session-workspace requester)))))
+          (niwa-agent-control-enqueue-session-mail
+           requester (list :type 'MAIL :id (concat "assignment-hold:" id)
+                           :sender (concat "session:" (niwa-session-session-id session))
+                           :recipient "/root" :payload text :held t :timestamp (current-time))
+           (lambda (_ok _error) nil))))))
+  t)
+
+(defun niwa-coordination-skip-assignment-p (session message provider &optional invalid-model)
+  "Exclude SESSION's assignment MESSAGE unless PROVIDER matches its request.
+PROVIDER is the turn's actual backend:model selection, not the session default.
+Record a refusal for the requester before retiring the unread assignment.
+With INVALID-MODEL, hold the assignment and describe the invalid value."
+  (when-let* (((eq (plist-get message :type) 'REQUEST))
+              (id (plist-get (plist-get message :meta) :request-id))
+              ((equal (plist-get message :id) (concat "request:" id))))
+    (let* ((workspace (niwa-session-workspace session))
+           (request (niwa-coordination--get workspace id))
+           (intended (plist-get (plist-get request :launch) :provider)))
+      (cond
+       ;; A refusal must survive a crash between report commit and mail retirement.
+       ((or (plist-get request :assignment-refused)
+            (not (and (equal (niwa-session-session-id session) (plist-get request :recipient-id))
+                      (equal (plist-get message :sender) (plist-get request :requester-id)))))
+        (niwa-agent-control-acknowledge-mail session (list message))
+        t)
+       (invalid-model (niwa-coordination--hold-for-model session request message invalid-model))
+       ((and intended (equal intended provider)) nil)
+       (t
+        (when (niwa-coordination--set-status
+               workspace id 'reported :from '(launching awaiting)
+               :assignment-refusal
+               (format (concat "Assignment not sent: expected %s, but the turn selected %s. "
+                               "Explicitly select the model to approve in the task and delegate again, "
+                               "or start a task with another approved model.")
+                       (or intended "no recorded model") (or provider "no confirmed model")))
+          (niwa-coordination--deliver workspace id))
+        (niwa-agent-control-acknowledge-mail session (list message))
+        t)))))
+
 (defun niwa-coordination--follow-up-target (session task-id requests)
-  "Return SESSION's earlier request to TASK-ID from locked REQUESTS.
+  "Return SESSION's initial request to TASK-ID from locked REQUESTS.
 A task is addressable only by the session that launched it, and only while
 it owes no report."
   (let* ((sid (niwa-session-session-id session))
@@ -594,6 +657,25 @@ it owes no report."
                       requests)
       (user-error "Task %s still has an outstanding request" task-id))
     own))
+
+(defun niwa-coordination-approve-assignment-model (session provider)
+  "Record the owner's explicit PROVIDER selection for SESSION's future mail.
+PROVIDER is an exact backend:model label.  Keep it on the initial request,
+separate from the per-request dispatch snapshot and ordinary chat recovery."
+  (when-let* ((workspace (niwa-session-workspace session))
+              (task-id (niwa-session-session-id session))
+              ((file-exists-p (niwa-coordination--initialization-marker workspace))))
+    (niwa-session-artifacts-assert-new-mutation-authority session)
+    (niwa-coordination--with-store
+     workspace
+     (lambda (store)
+       (when-let* ((initial (cl-find task-id (plist-get store :requests) :test #'equal
+                                     :key (lambda (row) (plist-get row :recipient-id))))
+                   (id (plist-get initial :id))
+                   ((not (equal provider (plist-get initial :approved-provider)))))
+         (niwa-coordination--update-in-store
+          workspace store id
+          (lambda (row) (plist-put (copy-sequence row) :approved-provider provider))))))))
 
 (defun niwa-coordination-register-task (workspace task-id &optional externally-triggered)
   "Record TASK-ID in WORKSPACE, retaining any EXTERNALLY-TRIGGERED origin."

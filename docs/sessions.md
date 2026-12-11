@@ -745,8 +745,13 @@ ACP `session/request_permission` requests are cancelled, and the adapter uses
 Niwa's MCP tools for execution. Unsupported effort falls back to Claude's
 native `default`, with a visible notice and a reset of the still-matching
 session selection.
-Missing models, an adapter selecting a different model, or failure to apply
-the selected effort fail visibly before the prompt.
+An unavailable saved model can recover to a configured fallback for ordinary
+chat. Delegated assignments use the task's launch model until the owner
+explicitly selects a task model. Recovery and effort edits do not approve a
+fallback for later assignments. If the receiving turn uses a different model
+than the assignment requested, the requester gets a private report explaining
+how to retry. An adapter that does not acknowledge the selected model or effort
+fails before the prompt.
 Model capabilities belong to the Claude backend and do not overwrite gptel API
 model metadata. A compatible model change resumes the same native history with
 the newly selected model.

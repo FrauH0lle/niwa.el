@@ -218,10 +218,21 @@ TRIGGER names the initiator of an automatic root turn."
     (niwa-acp-turn-start
      request
      (lambda (mcp hook-command)
-       (niwa-claude-code-launch
-        (with-current-buffer buffer
-          (niwa-claude-code-context-system request system-prompt selected (plist-get history :id)))
-        mcp model effort (plist-get history :id) hook-command))
+       (let* ((launch (niwa-claude-code-launch
+                       (with-current-buffer buffer
+                         (niwa-claude-code-context-system request system-prompt selected (plist-get history :id)))
+                       mcp model effort (plist-get history :id) hook-command))
+              (prepare (plist-get launch :prepare-session)))
+         (if (not prepare) launch
+           (plist-put launch :prepare-session
+                      (lambda (connection metadata ready)
+                        (funcall prepare connection metadata
+                                 (lambda (acknowledged)
+                                   (setf (niwa-engine-info request)
+                                         (plist-put (niwa-engine-info request) :niwa-acknowledged-model
+                                                    (alist-get 'currentValue
+                                                               (niwa-claude-code--option acknowledged "model"))))
+                                   (funcall ready acknowledged))))))))
      (lambda ()
        (let* ((user-input (vconcat (when excerpt (vector `((type . "text") (text . ,excerpt))))
                                    (or prepared-input (niwa-claude-code-context-input request prompt))))

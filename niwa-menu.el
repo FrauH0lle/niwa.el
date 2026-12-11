@@ -59,6 +59,11 @@
 (autoload 'niwa-collaboration-stop-session "niwa-collaboration")
 (autoload 'niwa-collaboration-view "niwa-collaboration" nil t)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-approve-assignment-model
+                  "niwa-coordination" (session provider))
+(autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
+
 ;; `niwa-collaboration-lobby'
 (declare-function niwa-collaboration-lobby "niwa-collaboration-lobby" ())
 (declare-function niwa-collaboration-lobby-live-p
@@ -1190,7 +1195,9 @@ The resolved policy table lives in the preset info panel."
       (plist-put scope :model-provider label)
       (plist-put scope :reasoning-effort effort)
       (plist-put scope :inherited nil)
-      (funcall (plist-get scope :update) label effort))))
+      (funcall (plist-get scope :update) label effort)
+      (when-let* ((on-select (plist-get scope :on-select)))
+        (funcall on-select label)))))
 
 (defun niwa-menu--model-selection-efforts (&optional scope)
   "Return the selectable efforts for SCOPE's model.
@@ -1228,14 +1235,16 @@ place instead of prompting."
     (plist-put scope :inherited t)))
 
 (cl-defun niwa-menu-open-model-selection
-    (&key title provider effort update reset inherited)
-  "Open shared model selection for caller-owned state."
+    (&key title provider effort update reset inherited on-select)
+  "Open shared model selection for caller-owned state.
+Call ON-SELECT with the label only after an explicit model choice."
   (niwa-menu--setup
    'niwa-menu--model-selection
    (list :title title
                 :model-provider provider
                 :reasoning-effort effort
                 :update update
+                :on-select on-select
                 :reset reset
                 :inherited inherited)))
 
@@ -1437,6 +1446,8 @@ nothing to restore."
      :effort (with-current-buffer buffer
                (and (boundp 'gptel-reasoning-effort)
                     gptel-reasoning-effort))
+     :on-select (lambda (provider)
+                  (niwa-coordination-approve-assignment-model session provider))
      :update
      (lambda (provider effort)
        (niwa-model-set-session-provider

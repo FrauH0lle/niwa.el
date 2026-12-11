@@ -388,7 +388,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                ;; A whole message beyond the hook limit takes
                                ;; the continuation prompt, never a preview.
                                (unless selected (setq overflow t)))
-                     if (niwa-tools--mailbox-claim context message)
+                     if (niwa-tools--mailbox-claim context message owner)
                      do (setq overflow was-overflow)
                      ;; A claim can refresh the payload (Inbox adds current
                      ;; reply guidance), so emit what it left, as gptel does.

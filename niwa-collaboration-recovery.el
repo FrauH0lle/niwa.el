@@ -24,6 +24,11 @@
 (declare-function niwa-claude-code-history-unresumable-p "niwa-claude-code-history" (record))
 (autoload 'niwa-claude-code-history-unresumable-p "niwa-claude-code-history")
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-approve-assignment-model
+                  "niwa-coordination" (session provider))
+(autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
+
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--guest-text "niwa-collaboration" (value))
 (declare-function niwa-collaboration--publish-queue "niwa-collaboration" (room))
@@ -176,6 +181,7 @@ A nil BACKEND refreshes every owner."
             session (or (cdr (assoc value (niwa-model-candidates)))
                         (user-error "Model is unavailable"))
             buffer)
+           (niwa-coordination-approve-assignment-model session value)
            ;; The previous provider's login no longer gates this session.
            (niwa-recovery-clear session "authentication"))
           ("effort"

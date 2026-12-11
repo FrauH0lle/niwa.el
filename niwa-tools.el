@@ -31,6 +31,7 @@
 (require 'niwa-tool-introspect)
 (require 'niwa-tool-patch-registration)
 (require 'niwa-tool-schedule)
+(require 'niwa-coordination)
 (require 'niwa-tool-delegate)
 (require 'niwa-goal)
 (require 'niwa-prompt-submission)
@@ -852,19 +853,20 @@ ordinary chat with no such plugin loaded, is unaffected.")
                       ((or (symbolp model) (numberp model)) (format "%S" model))
                       (t (format "a %s" (type-of model))))))))))
 
-(defun niwa-tools--mailbox-new-messages (context buffer &optional unclaimed)
+(defun niwa-tools--mailbox-new-messages (context buffer &optional unclaimed owner)
   "Return CONTEXT's FIFO mail not already represented in BUFFER.
 Restored durable mail can overlap a receiving transcript that committed before
 its mailbox projection.  Consume that overlap by identity, not payload text.
-With UNCLAIMED, skip the claim function; the caller claims what it emits with
+Pass OWNER when claiming mail for a turn.  With UNCLAIMED, skip the claim
+function; the caller claims what it emits with
 `niwa-tools--mailbox-claim'."
   (let ((messages (niwa-agent-control-context-mailbox context)))
     (if (not (and messages (buffer-live-p buffer)))
         (if unclaimed messages
-          (cl-remove-if (lambda (message) (niwa-tools--mailbox-claim context message)) messages))
+          (cl-remove-if (lambda (message) (niwa-tools--mailbox-claim context message owner)) messages))
       (let* ((delivered (make-hash-table :test #'equal))
-             (owner (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer)))
-             (router-mail (and owner (plist-get (niwa-engine-info owner) :niwa-router-mail)))
+             (current (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer)))
+             (router-mail (and current (plist-get (niwa-engine-info current) :niwa-router-mail)))
              repeated fresh)
         (with-current-buffer buffer
           (dolist (span (niwa-transcript-audit-buffer-spans 'mailbox-receipt))
@@ -876,7 +878,7 @@ With UNCLAIMED, skip the claim function; the caller claims what it emits with
             ;; Transcript delivery is not a decision, and a failed turn can
             ;; leave a delivery span behind. Only skip it within its own turn.
             (unless (or (member (plist-get message :id) router-mail)
-                        (and (not unclaimed) (niwa-tools--mailbox-claim context message)))
+                        (and (not unclaimed) (niwa-tools--mailbox-claim context message owner)))
               (push message fresh)))
            ((gethash (plist-get message :id) delivered) (push message repeated))
            ;; A buffer's own rendered receipt span is the only "already
@@ -889,7 +891,7 @@ With UNCLAIMED, skip the claim function; the caller claims what it emits with
            ;; saved" -- both look identically absent here.  A claim
            ;; function, when one plugin installs it, gets a chance to
            ;; settle that ambiguity from its OWN durable state instead.
-           ((and (not unclaimed) (niwa-tools--mailbox-claim context message)))
+           ((and (not unclaimed) (niwa-tools--mailbox-claim context message owner)))
            (t (push message fresh))))
         (when repeated
           (niwa-agent-control-acknowledge-mail context repeated))
@@ -1113,7 +1115,7 @@ model-visible communication in conversation history."
     (let* ((agent-p (niwa-agent-invocation-p ctx))
            (info (gptel-fsm-info fsm))
            (messages (niwa-tools--mailbox-new-messages
-                      ctx (plist-get info :buffer)))
+                      ctx (plist-get info :buffer) nil fsm))
            (data (plist-get info :data)))
       (when (and messages data)
         (when agent-p
