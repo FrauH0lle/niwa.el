@@ -121,12 +121,15 @@ record persists its ID in the sidecar: an interrupted sender can retry after
 rotation or reopen, long after temporary publication proofs have been released.
 Final mailbox preparation checks the current request under the coordination
 store lock, then releases the lock before mailbox mutation and wake. A queued
-retry thus cannot outlive both acknowledgement and pruning. Saves and
-compaction prune receipts with positive acknowledgement from settled records
-using a snapshot read before freezing transcript bytes. Rewind derives its
-receipts from trusted audit spans in the retained prefix, including archived
-segments. Acknowledgement is tied to the mail ID, not the current transcript,
-so deliberately forked history prunes inherited acknowledged IDs too.
+retry cannot redeliver after acknowledgement and pruning. A rejected
+preparation acknowledges `skipped`, not committed delivery. Report settlement
+compares both the current phase and its delivery generation: replay after a
+rollback starts a new generation, which callbacks from the old one cannot
+settle. Saves and compaction prune receipts with positive acknowledgement
+from settled records using a snapshot read before freezing transcript bytes.
+Rewind derives receipts from trusted audit spans in the retained prefix,
+including archived segments. Acknowledgement is tied to the mail ID, not the
+current transcript, so forked history prunes inherited acknowledged IDs too.
 The sidecar holds at most 64 such receipts. Exceeding that limit refuses the
 checkpoint, leaving its pending consumption in the ledger rather than forgetting
 an unresolved identity; a session warns once when it first crosses the limit.

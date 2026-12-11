@@ -205,26 +205,32 @@ For a new ID, FUNCTION receives nil and its result is appended."
 
 (defun niwa-coordination--set-status (workspace id status &rest keys)
   "Set request ID's STATUS in WORKSPACE; return nil if not changed.
-KEYS may give permitted `:from' phases, fields to `:drop', or a failed
-`:destination' for a saved report."
+KEYS may give permitted `:from' phases, an expected `:delivery-generation',
+fields to `:drop', or a failed `:destination' for a saved report."
   (niwa-coordination--update
    workspace id
    (lambda (r)
-     (if (or (not r)
-             (and (plist-get keys :from)
-                  (not (memq (niwa-coordination--phase r) (plist-get keys :from)))))
-         r
-       (let ((r (copy-sequence r)))
-         (dolist (key (plist-get keys :drop)) (cl-remf r key))
-         (when (eq status 'awaiting)
-           (setq r (plist-put r :assignment-acknowledged t)))
-         (if-let* ((destination (plist-get keys :destination)))
-             (setq r (plist-put r :report-destination destination))
-           (cl-remf r :report-destination))
-         (if (eq status 'unknown)
-             (setq r (plist-put r :unknown-from (niwa-coordination--phase r)))
-           (cl-remf r :unknown-from))
-         (plist-put r :status status))))))
+     (let ((phase (niwa-coordination--phase r))
+           (generation (plist-get r :delivery-generation)))
+       (if (or (not r)
+               (and (plist-get keys :from) (not (memq phase (plist-get keys :from))))
+               (and (plist-member keys :delivery-generation)
+                    (not (equal generation (plist-get keys :delivery-generation)))))
+           r
+         (let ((r (copy-sequence r)))
+           (dolist (key (plist-get keys :drop)) (cl-remf r key))
+           (when (eq status 'awaiting)
+             (setq r (plist-put r :assignment-acknowledged t)))
+           ;; A retry can share this delivery, but a new delivery after rollback cannot.
+           (when (and (eq phase 'reported) (eq status 'delivering))
+             (setq r (plist-put r :delivery-generation (1+ (or generation 0)))))
+           (if-let* ((destination (plist-get keys :destination)))
+               (setq r (plist-put r :report-destination destination))
+             (cl-remf r :report-destination))
+           (if (eq status 'unknown)
+               (setq r (plist-put r :unknown-from phase))
+             (cl-remf r :unknown-from))
+           (plist-put r :status status)))))))
 
 (defun niwa-coordination--phase (request)
   "Return REQUEST's phase, including where an `unknown' originated."
@@ -458,21 +464,26 @@ model.  The owner's launch menu never listed that model, so an assignment
                      :key (lambda (issue) (plist-get issue :id))
                      :test #'equal))))
 
-(defun niwa-coordination--mail-still-pending-p (workspace id type)
-  "Check under WORKSPACE's lock whether request ID still needs TYPE mail."
+(defun niwa-coordination--mail-still-pending-p (workspace id type generation)
+  "Check under WORKSPACE's lock whether ID still needs TYPE in GENERATION."
   (niwa-coordination--with-store
    workspace
    (lambda (store)
      (let ((request (cl-find id (plist-get store :requests)
                              :key (lambda (row) (plist-get row :id)) :test #'equal)))
-       (eq (niwa-coordination--phase request)
-           (if (eq type 'REPORT) 'delivering 'launching))))))
+       (if (eq type 'REPORT)
+           (and (eq (niwa-coordination--phase request) 'delivering)
+                (equal generation (plist-get request :delivery-generation)))
+         (eq (niwa-coordination--phase request) 'launching))))))
 
-(defun niwa-coordination--send (workspace id type sender target-id text done)
-  "Commit TYPE mail TEXT from SENDER to session TARGET-ID's mailbox for request ID.
-DONE receives non-nil on a committed receipt, nil on a failed commit.  Return
-nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
-  (let* ((was-live (and (niwa-coordination--live-buffer target-id) t))
+(defun niwa-coordination--send (workspace request type sender target-id text done)
+  "Commit REQUEST's TYPE mail TEXT from SENDER to TARGET-ID in WORKSPACE.
+DONE receives t on evidence of admission, nil on failure, or `skipped'
+when admission declined the attempt.  If TARGET-ID is unavailable,
+return nil without calling DONE."
+  (let* ((id (plist-get request :id))
+         (generation (plist-get request :delivery-generation))
+         (was-live (and (niwa-coordination--live-buffer target-id) t))
          (buffer (let ((niwa-coordination--sending
                         (cons id niwa-coordination--sending)))
                    (niwa-coordination--session-buffer workspace target-id))))
@@ -486,18 +497,18 @@ nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
              ;; the owner opens the chat; it never starts an unattended turn.
              :held (and (eq type 'REPORT) (not was-live))
              :meta (list :request-id id
-                         :origin (plist-get (niwa-coordination--get workspace id) :origin)
+                         :origin (plist-get request :origin)
                          :task-session (if (eq type 'REPORT) sender target-id)))
-       (lambda (success _error)
+       (lambda (success error)
          (condition-case err
-             (funcall done success)
+             (funcall done (if (eq error 'skipped) 'skipped success))
            (niwa-session-control-fs-reply-timeout
             (niwa-diagnostic-warning
              (niwa-diagnostic-scope workspace) 'niwa
              (format "Request %s: %s; reopen the requester to reconcile the receipt"
                      id (error-message-string err)) :warning))))
        ;; A queued retry can outlive the acknowledgement and its receipt.
-       (lambda (_) (niwa-coordination--mail-still-pending-p workspace id type)))
+       (lambda (_) (niwa-coordination--mail-still-pending-p workspace id type generation)))
       t)))
 
 (defun niwa-coordination--dispatch-assignment (workspace request)
@@ -505,11 +516,12 @@ nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
   (let* ((id (plist-get request :id))
          (niwa-coordination--sending (cons id niwa-coordination--sending)))
     (niwa-coordination--send
-     workspace id 'REQUEST (plist-get request :requester-id)
+     workspace request 'REQUEST (plist-get request :requester-id)
      (plist-get request :recipient-id) (plist-get request :assignment)
-     (lambda (success)
-       (niwa-coordination--set-status workspace id (if success 'awaiting 'failed)
-                                      :from '(launching))))))
+     (lambda (outcome)
+       (unless (eq outcome 'skipped)
+         (niwa-coordination--set-status workspace id (if outcome 'awaiting 'failed)
+                                        :from '(launching)))))))
 
 (defun niwa-coordination--request (workspace session id task-id assignment launch
                                             &optional origin)
@@ -611,49 +623,43 @@ checked for an existing receipt.  An unavailable requester leaves the report
 saved."
   (when-let* ((request (niwa-coordination--set-status workspace id 'delivering
                                                      :from (if retry '(delivering) '(reported)))))
-    ;; A refusal or error signalled before the commit leaves the report exactly
-    ;; as the task wrote it, still `reported'; only a lost acknowledgement after
-    ;; a possible commit stays `delivering' for replay to classify.
-    (unless (condition-case err
-                (niwa-coordination--send
-                 workspace id 'REPORT (plist-get request :recipient-id)
-                 (plist-get request :requester-id) (plist-get request :report)
-                 (lambda (success)
-                   ;; The published mailbox retains unread mail against deletion.
-                   (if success
-                       (niwa-coordination--set-status workspace id 'delivered
-                                                      :from '(delivering)
-                                                      :drop '(:report))
-                     (niwa-coordination--set-status workspace id 'reported
-                                                    :from '(delivering))
-                     (niwa-coordination--surface-unsent workspace id
-                                                        "the commit failed"))))
-              (error (niwa-coordination--set-status workspace id 'reported
-                                                    :from '(delivering))
-                     (niwa-coordination--surface-unsent
-                      workspace id (error-message-string err))
-                     t))
-      (let* ((target (plist-get request :requester-id))
-             (live (niwa-coordination--live-buffer target))
-             (session (and live (buffer-local-value 'niwa--session live)))
-             (destination (cond ((and session
-                                     (not (equal (niwa-workspace-root workspace)
-                                                 (niwa-workspace-root
-                                                  (niwa-session-workspace session)))))
-                                'revoked)
-                                (live 'inaccessible)
-                                ((niwa-coordination--session-absent-p workspace target) 'gone)
-                                (t 'inaccessible)))
-             (terminal (memq destination '(gone revoked))))
-        (niwa-coordination--set-status
-         workspace id (if terminal 'undeliverable 'reported)
-         :from '(delivering) :destination destination)
-        (niwa-coordination--surface-unsent
-         workspace id (pcase destination
-                        ('gone "the requester was deleted")
-                        ('revoked "the requester is outside this workspace")
-                        (_ "the requester's store is inaccessible"))
-         terminal)))))
+    (cl-labels ((settle (status &rest keys)
+                  (apply #'niwa-coordination--set-status workspace id status
+                         :from '(delivering)
+                         :delivery-generation (plist-get request :delivery-generation) keys)))
+      ;; A definite failure keeps the body; uncertainty stays `delivering'.
+      (unless (condition-case err
+                  (niwa-coordination--send
+                   workspace request 'REPORT (plist-get request :recipient-id)
+                   (plist-get request :requester-id) (plist-get request :report)
+                   (lambda (outcome)
+                     (pcase outcome
+                       ('skipped nil)
+                       ('t (settle 'delivered :drop '(:report)))
+                       ('nil (when (settle 'reported)
+                               (niwa-coordination--surface-unsent workspace id "the commit failed"))))))
+                (error (when (settle 'reported)
+                         (niwa-coordination--surface-unsent workspace id (error-message-string err)))
+                       t))
+        (let* ((target (plist-get request :requester-id))
+               (live (niwa-coordination--live-buffer target))
+               (session (and live (buffer-local-value 'niwa--session live)))
+               (destination (cond ((and session
+                                       (not (equal (niwa-workspace-root workspace)
+                                                   (niwa-workspace-root
+                                                    (niwa-session-workspace session)))))
+                                  'revoked)
+                                  (live 'inaccessible)
+                                  ((niwa-coordination--session-absent-p workspace target) 'gone)
+                                  (t 'inaccessible)))
+               (terminal (memq destination '(gone revoked))))
+          (when (settle (if terminal 'undeliverable 'reported) :destination destination)
+            (niwa-coordination--surface-unsent
+             workspace id (pcase destination
+                            ('gone "the requester was deleted")
+                            ('revoked "the requester is outside this workspace")
+                            (_ "the requester's store is inaccessible"))
+             terminal)))))))
 
 (defun niwa-coordination--surface-unsent (workspace id reason &optional terminal)
   "Tell the owner of WORKSPACE that request ID's report is unsent: REASON.
@@ -812,6 +818,7 @@ child may have ended while it was closed."
                (seen
                 (niwa-coordination--set-status workspace id (if launching 'awaiting 'delivered)
                                                :from (list status)
+                                               :delivery-generation (plist-get request :delivery-generation)
                                                :drop (and (not launching) '(:report))))
                ((and buffer launching (plist-get request :assignment))
                 (when-let* ((current (niwa-coordination--get workspace id))
@@ -820,7 +827,9 @@ child may have ended while it was closed."
                     (niwa-coordination--set-status workspace id 'unknown :from '(launching)))))
                ((and buffer (not launching) (plist-get request :report))
                 (niwa-coordination--deliver workspace id t))
-               (t (niwa-coordination--set-status workspace id 'unknown :from (list status))))))))))
+               (t (niwa-coordination--set-status workspace id 'unknown :from (list status)
+                                                 :delivery-generation
+                                                 (plist-get request :delivery-generation))))))))))
     (niwa-coordination--recheck-idle-task workspace sid)))
 
 (defun niwa-coordination-abort-task (session)

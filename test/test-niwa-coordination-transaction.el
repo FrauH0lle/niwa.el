@@ -94,6 +94,26 @@
   :doc "a writer with a dead lock helper cannot erase a later report"
   (niwa-coordination-test--concurrent-report t))
 
+(niwa-deftest niwa-coordination--update/stale-delivery-cannot-settle-new-phase ()
+  (let ((workspace (niwa-workspace--create :root default-directory))
+        (id "report"))
+    (niwa-coordination--update
+     workspace id (lambda (_) (list :id id :status 'reported :report "Saved report.")))
+    (let* ((first (niwa-coordination--set-status workspace id 'delivering :from '(reported)))
+           (generation (plist-get first :delivery-generation)))
+      (should (niwa-coordination--set-status workspace id 'reported
+                                             :from '(delivering) :delivery-generation generation))
+      (let ((second (niwa-coordination--set-status workspace id 'delivering :from '(reported))))
+        (dolist (status '(reported delivered))
+          (should-not (niwa-coordination--set-status workspace id status :from '(delivering)
+                                                     :delivery-generation generation :drop '(:report))))
+        (should (equal second (niwa-coordination--get workspace id)))
+        (let ((settled (niwa-coordination--set-status
+                        workspace id 'delivered :from '(delivering) :drop '(:report)
+                        :delivery-generation (plist-get second :delivery-generation))))
+          (should (eq 'delivered (plist-get settled :status)))
+          (should-not (plist-member settled :report)))))))
+
 (niwa-deftest niwa-coordination--update/retry-first-write ()
   (let* ((workspace (niwa-workspace--create :root default-directory))
          (directory (directory-file-name (file-name-directory (niwa-coordination--file workspace))))

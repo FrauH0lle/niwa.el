@@ -1176,9 +1176,22 @@ record commits together with the session changes staged by PREPARE (see
   "Queue RECORD, a `REQUEST' or `REPORT' from another root, for SESSION's root.
 RECORD's `:id' is its stable key and wakes an idle root.  ACKNOWLEDGE receives
 \(SUCCESS ERROR) after the commit or its rollback.  PREPARE, if supplied,
-must approve RECORD at admission under the session publication gate."
-  (niwa-agent-control--enqueue-records session "/root" (list record) 'session-mail
-                                       acknowledge prepare))
+must approve RECORD at admission under the session publication gate.  If it
+declines, or nothing commits and there is no prior receipt, call ACKNOWLEDGE
+with (nil skipped), not success."
+  (let (skipped)
+    (niwa-agent-control--enqueue-records
+     session "/root" (list record) 'session-mail
+     (if (and acknowledge prepare)
+         (lambda (ok error)
+           (if (or skipped (and ok (not (niwa-agent-control-mail-committed-p
+                                         session (plist-get record :id)))))
+               (funcall acknowledge nil 'skipped)
+             (funcall acknowledge ok error)))
+       acknowledge)
+     (and prepare
+          (lambda (record)
+            (if (funcall prepare record) t (setq skipped t) nil))))))
 
 (defun niwa-agent-control-release-held-mail (session)
   "Let SESSION's root read unread REPORT mail that nothing has woken it for.

@@ -260,11 +260,11 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
                               success)
                             failure)))
                 ((symbol-function 'niwa-coordination--send)
-                 (lambda (ws id type sender recipient text done)
+                 (lambda (ws request type sender recipient text done)
                    (when (and early-replay (eq type 'REQUEST))
                      (niwa-coordination-replay session)
-                     (setq early-record (niwa-coordination--get ws id)))
-                   (funcall send ws id type sender recipient text
+                     (setq early-record (niwa-coordination--get ws (plist-get request :id))))
+                   (funcall send ws request type sender recipient text
                             (lambda (success)
                               (should success)
                               (if (eq type 'REQUEST) (setq launch-ack done)
@@ -538,6 +538,97 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
   (niwa-coordination-acp-test--retry-after-prune 'gptel)
   :doc "ACP"
   (niwa-coordination-acp-test--retry-after-prune 'acp))
+
+(defun niwa-coordination-acp-test--replay-after-rollback (engine)
+  "Keep a skipped retry from dropping ENGINE's report on a fresh replay."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (owner (buffer-local-value 'niwa--session chat))
+           (native (eq engine 'acp))
+           (trace (file-name-concat root "rollback.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+           (submit (symbol-function 'niwa-session-publication-submit))
+           (report "Report retained after rollback.")
+           (submitted 0) first stale overlapped stale-result)
+      (cl-labels ((received ()
+                    (cl-count-if
+                     (lambda (payload) (string-search report payload))
+                     (if native
+                         (niwa-coordination-acp-test--sent
+                          (niwa-coordination-acp-test--trace trace) "session/prompt")
+                       payloads))))
+        (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (&rest _) '(:meta ((responseText . "Owner response.")))))))
+          (when native
+            (niwa-claude-code-register)
+            (niwa-model-set-session-provider
+             owner (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+          (let* ((request (niwa-coordination-test--delegate owner "Do the work."))
+                 (id (plist-get request :id))
+                 (mail-id (concat "report:" id))
+                 (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+            (niwa-test--await 5 "Task did not read assignment"
+              (niwa-coordination--assignment-consumed-p task id))
+            (setq niwa-coordination-test--answers '("Owner response."))
+            (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                       (lambda (to record done &optional prepare)
+                         (funcall enqueue to record
+                                  (if (and (= 1 submitted) (equal mail-id (plist-get record :id)))
+                                      (lambda (ok error)
+                                        (setq stale-result (list ok error))
+                                        (funcall done ok error))
+                                    done)
+                                  prepare)))
+                      ((symbol-function 'niwa-session-publication-submit)
+                       (lambda (session prepare acknowledge &optional ids &rest args)
+                         (if (not (and (eq owner session) (member mail-id ids)))
+                             (apply submit session prepare acknowledge ids args)
+                           (pcase (cl-incf submitted)
+                             (1 (setq first
+                                      (lambda ()
+                                        (apply submit session (lambda () (error "Fixture rollback"))
+                                               acknowledge ids args))))
+                             (2 (setq stale
+                                      (lambda ()
+                                        (apply submit session
+                                               (lambda ()
+                                                 (prog1 (funcall prepare)
+                                                   (niwa-coordination-replay owner)
+                                                   (setq overlapped t)))
+                                               acknowledge ids args))))
+                             (3 (apply submit session prepare acknowledge ids args))
+                             (_ (ert-fail "Unexpected report attempt")))
+                           :pending))))
+              (niwa-coordination-report (buffer-local-value 'niwa--session task) report)
+              (niwa-coordination-replay owner)
+              (should (= 2 submitted))
+              (funcall first)
+              (niwa-test--await 8 "Failed commit did not restore report"
+                (eq 'reported (plist-get (niwa-coordination--get workspace id) :status)))
+              (should (equal report (plist-get (niwa-coordination--get workspace id) :report)))
+              (funcall stale)
+              (niwa-test--await 8 "Fresh replay did not interleave" overlapped)
+              (should (= 3 submitted))
+              (niwa-session-publication-barrier owner)
+              (niwa-test--await 8 "Report did not reach the engine"
+                (and (= 1 (received)) (not (niwa-turn-busy-p chat))))
+              (should (equal '(nil skipped) stale-result))
+              (let ((settled (niwa-coordination--get workspace id)))
+                (should (eq 'delivered (plist-get settled :status)))
+                (should-not (plist-get settled :report))))))))))
+
+(niwa-deftest niwa-coordination-replay/skipped-retry-after-rollback (:quiet t)
+  ,test
+  (test)
+  :doc "gptel"
+  (niwa-coordination-acp-test--replay-after-rollback 'gptel)
+  :doc "ACP"
+  (niwa-coordination-acp-test--replay-after-rollback 'acp))
 
 (defun niwa-coordination-acp-test--queue-acknowledged-reports (session first end)
   "Queue fixture reports FIRST through END (exclusive) for SESSION in one commit."
