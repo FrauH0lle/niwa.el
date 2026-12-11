@@ -364,7 +364,8 @@ Signal for an ID that is not a canonical schedule id."
 
 (defun niwa-workspace-schedule-cleanup-runs (workspace cutoff)
   "Remove recognized runs settled before CUTOFF from WORKSPACE's history."
-  (dolist (job (niwa-workspace-schedule-list workspace))
+  (dolist (job (seq-remove #'niwa-workspace-schedule--needs-overlap-index-p
+                           (niwa-workspace-schedule-list workspace)))
     (let* ((id (plist-get job :id))
            (file (niwa-workspace-schedule--path workspace id "schedule.eld"))
            (paths (niwa-session-control-fs-list-directory
@@ -387,7 +388,7 @@ Signal for an ID that is not a canonical schedule id."
                        (when (and at (equal id (plist-get run :schedule-id))
                                   (equal p (niwa-workspace-schedule--run-path workspace id at))
                                   (equal bytes (niwa-workspace-schedule--bytes run))
-                                  ;; Before the index is seeded, any open session might still be busy.
+                                  ;; On the first firing, the run can land before the job update.
                                   (or (plist-member job :last-claimed-at)
                                       (not (niwa-workspace-schedule--overlap-candidate-p run)))
                                   (memq (plist-get run :status) niwa-workspace-schedule-run-statuses)
@@ -402,15 +403,14 @@ Signal for an ID that is not a canonical schedule id."
                workspace (cons (list :op 'verify :path file :content (niwa-workspace-schedule--bytes job))
                                (nconc proofs deletes))))))))))
 
-(defun niwa-workspace-schedule--update-file (workspace path valid-p function
-                                                          &optional slot-p refreshing)
+(defun niwa-workspace-schedule--update-file (workspace path valid-p function &optional slot-p)
   "Replace store file PATH of WORKSPACE with FUNCTION's result.
 FUNCTION receives a copy of the current value and returns the new one; an
 `equal' result writes nothing.  VALID-P must accept the result.  A value
 changed meanwhile by another writer is read again and FUNCTION called again.
 When SLOT-P says a value counts against capacity and the new one does but
 the current one does not, the change is admitted within capacity.  Return
-the committed value.  REFRESHING means the caller is already arming the timer."
+the committed value."
   (cl-loop
    repeat 5
    do (pcase-let* ((`(,value . ,bytes)
@@ -429,7 +429,7 @@ the committed value.  REFRESHING means the caller is already arming the timer."
                     (append (niwa-workspace-schedule-admit workspace) operations)
                   operations)
                 :old (and slot-p value) :new (and slot-p new)))
-          (unless refreshing (niwa-workspace-schedule--refresh workspace))
+          (niwa-workspace-schedule--refresh workspace)
           (cl-return new))))
    finally (error "Schedule record %s keeps changing; try again" path)))
 
@@ -625,23 +625,9 @@ active or paused schedules."
       (make-directory (file-name-directory file) t)
       (with-temp-file file (prin1 root (current-buffer))))))
 
-(defun niwa-workspace-schedule--seed-overlap (workspace job)
-  "Index the prior overlap candidate of legacy JOB before arming WORKSPACE."
-  (let ((id (plist-get job :id)))
-    (when (and (plist-get job :last-scheduled-at) (not (plist-member job :last-claimed-at)))
-      (niwa-workspace-schedule--update-file
-       workspace (niwa-workspace-schedule--path workspace id "schedule.eld")
-       #'niwa-workspace-schedule-entry-p
-       (lambda (current)
-         (unless (plist-member current :last-claimed-at)
-           (setf (plist-get current :last-claimed-at)
-                 (cl-loop for run in (reverse (niwa-workspace-schedule-runs workspace id))
-                          for at = (plist-get run :scheduled-at)
-                          when (and (< at (plist-get current :last-scheduled-at))
-                                    (niwa-workspace-schedule--overlap-candidate-p run))
-                          return at)))
-         current)
-       nil t))))
+(defun niwa-workspace-schedule--needs-overlap-index-p (job)
+  "Return non-nil if JOB has fired but has no overlap index."
+  (and (plist-get job :last-scheduled-at) (not (plist-member job :last-claimed-at))))
 
 (defvar niwa-workspace-schedule--restore-retries nil
   "Earliest mailbox restore retry by workspace root.")
@@ -652,12 +638,16 @@ Return its due time, or nil when nothing is active.  Only startup restore
 removes index entries: two Emacs instances sharing `niwa-user-dir' could
 otherwise drop each other's entry."
   (let* ((root (niwa-workspace-schedule--root workspace))
-         (active (seq-filter (lambda (schedule) (eq 'active (plist-get schedule :status)))
-                             (niwa-workspace-schedule-list workspace)))
+         (active (cl-loop for job in (niwa-workspace-schedule-list workspace)
+                          for id = (plist-get job :id)
+                          if (niwa-workspace-schedule--needs-overlap-index-p job)
+                          do (niwa--warn-once
+                              root (list 'schedule-overlap-index id)
+                              "Schedule %s left untouched: missing overlap index. Close Niwa and run scripts/migrate-sessions.el on the project" id)
+                          else when (eq 'active (plist-get job :status)) collect job))
          (due (and active (cl-loop for job in active minimize (plist-get job :due))))
          (retry (alist-get root niwa-workspace-schedule--restore-retries nil nil #'equal)))
     (when retry (setq due (if due (min due retry) retry)))
-    (dolist (job active) (niwa-workspace-schedule--seed-overlap workspace job))
     (setq niwa-schedule--workspaces
           (cl-remove root niwa-schedule--workspaces :key #'car :test #'equal))
     (when due
@@ -691,6 +681,8 @@ otherwise drop each other's entry."
 
 (cl-defun niwa-workspace-schedule--restore-job (workspace job)
   "Restore JOB in WORKSPACE, returning `retry', `pending' or nil."
+  (when (niwa-workspace-schedule--needs-overlap-index-p job)
+    (cl-return-from niwa-workspace-schedule--restore-job 'pending))
   (let* ((id (plist-get job :id))
          (bound (eq 'bound (plist-get job :mode)))
          (_ (when (and bound (eq 'paused (plist-get job :status)))
@@ -810,8 +802,6 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
 
 (defun niwa-workspace-schedule--previous-run (workspace schedule)
   "Return the last overlap candidate of SCHEDULE in WORKSPACE."
-  (when (and (plist-get schedule :last-scheduled-at) (not (plist-member schedule :last-claimed-at)))
-    (error "Missing overlap index; refresh before firing"))
   (cl-loop for key in '(:last-scheduled-at :last-claimed-at)
            for at = (plist-get schedule key)
            for run = (and at (car (niwa-workspace-schedule--read
@@ -844,6 +834,7 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
    do (pcase-let* ((path (niwa-workspace-schedule--path workspace id "schedule.eld"))
                    (`(,schedule . ,bytes) (niwa-workspace-schedule--read path)))
         (unless (and (niwa-workspace-schedule-entry-p schedule)
+                     (not (niwa-workspace-schedule--needs-overlap-index-p schedule))
                      (eq 'active (plist-get schedule :status))
                      (<= (plist-get schedule :due) now))
           (cl-return nil))

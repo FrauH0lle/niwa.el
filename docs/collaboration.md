@@ -1783,8 +1783,7 @@ Conversation Forks only. Owner acceptance of a Worktree plan is the typed,
 host-validated exception, not a general browser Worktree Fork command.
 
 Each option in a `ui-request` frame carries its response `id` and `label`,
-and optionally a `role`. `allow` marks the narrowest acceptance (approve,
-accept or apply), `allow-wider` a broader-scope acceptance, and `deny`
+and optionally a `role`. `allow` marks acceptance (approve, accept or apply), and `deny`
 a refusal (deny or reject). Any other option has no `role`. The host derives
 the role from the option's settle outcome, or takes it from the descriptor's
 `:option-roles` when the outcome is a function. Guests choose prominent answers

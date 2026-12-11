@@ -36,27 +36,15 @@ observed:
 A write is retried once; if the store changed again, this client keeps the
 store's record and refuses its own changes.
 
-**The store lives in `state/`, which confinement keeps read-only.** A note's
-settings carry a permission mode, so the store sits with niwa's other
-authority-bearing local state rather than at the top of `.niwa/`, which stays
-writable for tracked project configuration. Older versions kept it at
-`.niwa/instructions.eld`. Every read also reads that legacy file and adopts
-it under the store lock:
-
-- Nothing proves who last wrote the legacy file: before this layout the top
-  of `.niwa/` was writable to confined children too. Every adoption therefore
-  first makes its permission modes safe. A note the store already holds keeps
-  the store's mode; any other keeps only a mode no higher than the default
-  `niwa-permission-mode`. A warning names how many modes were not imported,
-  once.
-- The first adoption takes the legacy record whole otherwise.
-- A legacy file that reappears comes from an older client sharing the
-  workspace. Its changes since the legacy record last adopted, which
-  `state/instructions-legacy.eld` keeps, merge through the rules above.
-- One program writes the store, then that saved base, then removes the
-  legacy file. A crash after any step repeats the adoption on the next read,
-  whose changes are already in the store, so nothing is lost or refused.
-- A legacy file that cannot be decoded is left in place with a warning.
+**The store lives in `state/`, separate from tracked project configuration.**
+Niwa refuses to open the store when `.niwa/instructions.el` or
+`.niwa/instructions.eld` exists, even when the current path also exists.
+Observation must not merge notes or remove
+the older file. Use the [offline migration command](../sessions.md#explicit-session-migration)
+to move a lone old store; if both exist, keep copies and reconcile them first.
+Previously, runtime adoption merged an older client's writes against a saved
+base, then removed the old path. That mixed-client compatibility is retired so
+observation no longer migrates user data.
 
 Installing a merged or observed record reconciles notes by UUID, restoring
 presentations in visited buffers and retaining unvisited records without
@@ -127,8 +115,8 @@ absent store, or an unreadable one being repaired, has nothing to lose.
 **No old-data migration.** Resume ignores old per-session instruction snapshots.
 Their presence does not block creation of a fresh current store. Old snapshots
 are neither imported nor deleted; format-1 workspace stores are unsupported,
-not converted or backed up by the loader. The standalone session migration
-script has no instruction-store conversion step. Current-format explicit
+not converted or backed up by the loader. The standalone migration script
+moves the workspace file without converting its format. Current-format explicit
 imports retain their ordinary validation and replacement confirmation.
 
 **Rewind.** Rewind records an intent in the store before its first

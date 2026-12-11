@@ -15,6 +15,7 @@
 (require 'niwa)
 (require 'niwa-persistence)
 (require 'niwa-session-control-fs)
+(require 'niwa-utilities)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -603,72 +604,71 @@ Return the new workspace struct."
 
 ;;; Flushing and store creation
 
-(defun test-niwa-instruction-store--adopt (workspace crash)
-  "Read WORKSPACE's store, adopting a legacy file.
-With CRASH, the adoption program stops after CRASH operations, as a
-process killed there would; the read that follows completes it."
-  (when crash
-    (let ((run (symbol-function 'niwa-session-control-fs-run-program)))
-      (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
-                 (lambda (operations &rest args)
-                   (if (not (cl-find 'delete-file operations
-                                     :key (lambda (op) (plist-get op :op))))
-                       (apply run operations args)
-                     (apply run (seq-take operations crash) args)
-                     (error "Killed")))))
-        (should-error (niwa-instruction-store--read workspace)))))
-  (niwa-instruction-store--read workspace))
-
 (niwa-deftest niwa-instruction-store/legacy (:quiet t)
   ,test
   (test)
-  :doc "a legacy store moves into state/, and an older client's rewrite merges in"
-  ;; Killed after the record, then after the base: either way the next
-  ;; read completes the adoption without losing the legacy changes.
-  (dolist (crash '(nil 4 5))
-   (ert-info ((format "crash after %S operations" crash))
-   (test-niwa-instruction-store--with-workspace (workspace source)
-    (let* ((uuid (lambda (note) (overlay-get note 'niwa-uuid)))
-           (one (funcall uuid (test-niwa-instruction-store--note source "one")))
-           (two (funcall uuid (test-niwa-instruction-store--note source "two" 2)))
-           (three (funcall uuid (test-niwa-instruction-store--note source "three")))
-           (path (niwa-instruction-store-path workspace))
-           (legacy (niwa-instruction-store--legacy-path workspace))
-           ;; A refused change would leave its request text here.
-           (kill-ring nil)
-           record)
-      (niwa-instruction-store-sync workspace)
-      (setq record (test-niwa-instruction-store--record workspace))
-      (rename-file path legacy)
-      (should-not (niwa-instruction-store--current-hash workspace))
-      (should (eq 'ok (plist-get (test-niwa-instruction-store--adopt workspace crash)
-                                 :status)))
-      (should-not (file-exists-p legacy))
-      (should (niwa-instruction-store--current-hash workspace))
-      ;; An older client edits TWO and deletes THREE.
-      (let ((old (copy-tree record)))
-        (test-niwa-instruction-store--edit-record old two 'niwa-note-text "edited")
-        (dolist (entry (plist-get old :files))
-          (setcdr entry (plist-put (cdr entry) :instructions
-                                   (cl-remove three (plist-get (cdr entry) :instructions)
-                                              :test #'equal
-                                              :key (lambda (instruction)
-                                                     (plist-get (plist-get instruction :properties)
-                                                                'niwa-uuid))))))
-        (write-region (niwa-instruction-store--print old) nil legacy nil 'silent))
-      ;; A current-looking store must not hide the reappeared file.
-      (should-not (niwa-instruction-store--current-hash workspace))
-      (test-niwa-instruction-store--adopt workspace crash)
-      (should (equal "edited" (test-niwa-instruction-store--stored-text workspace two)))
-      (should-not (file-exists-p legacy))
-      (should (equal "one" (test-niwa-instruction-store--stored-text workspace one)))
-      (should-not (test-niwa-instruction-store--stored-text workspace three))
-      (should-not kill-ring)
-      ;; Control: an unreadable legacy file is left in place.
-      (write-region "(garbage" nil legacy nil 'silent)
-      (should (eq 'ok (plist-get (niwa-instruction-store--read workspace) :status)))
-      (should (file-exists-p legacy))))))
-  :doc "a legacy store moves into state/ over a TRAMP path"
+  :doc "a legacy store blocks observation and replacement without touching either file"
+  (dolist (name '("instructions.el" "instructions.eld"))
+    (ert-info (name)
+      (test-niwa-instruction-store--with-workspace (workspace source)
+        (test-niwa-instruction-store--note source "Keep this note")
+        (niwa-instruction-store-sync workspace)
+        (let* ((path (niwa-instruction-store-path workspace))
+               (legacy (file-name-concat (niwa-workspace-state-dir workspace) name))
+               (bytes (niwa-session-control-fs-read-file path 'no-conversion)))
+          (rename-file path legacy)
+          (should (string-search "scripts/migrate-sessions.el"
+                                 (error-message-string
+                                  (should-error (niwa-instruction-store-observe workspace) :type 'user-error))))
+          (should-error (niwa-instruction-store-sync workspace) :type 'user-error)
+          (should-error (niwa-instruction-store-replacing workspace (lambda () (ert-fail "Import ran")))
+                        :type 'user-error)
+          (should-not (file-exists-p path))
+          (let ((current-bytes (concat bytes "\n")))
+            (write-region current-bytes nil path nil 'silent)
+            (should-error (niwa-instruction-store--read workspace) :type 'user-error)
+            (should-error (niwa-instruction-store-sync workspace) :type 'user-error)
+            (should (eq t (niwa-instruction-store-note-session-ids workspace)))
+            (should (equal current-bytes (niwa-session-control-fs-read-file path 'no-conversion)))
+            (should (equal bytes (niwa-session-control-fs-read-file legacy 'no-conversion))))))))
+
+  :doc "first session open warns about either obsolete path without adopting it"
+  (dolist (name '("instructions.el" "instructions.eld"))
+    (ert-info (name)
+      (test-niwa-instruction-store--with-workspace (workspace source)
+        (let* ((niwa-sessions-directory (file-name-concat (file-name-directory file) "sessions"))
+               (session (niwa-session-create "legacy-open" workspace))
+               (path (niwa-instruction-store-path workspace))
+               (legacy (file-name-concat (niwa-workspace-state-dir workspace) name))
+               directory restored bytes warnings)
+          (unwind-protect
+              (progn
+                (test-niwa-instruction-store--note source "Keep the legacy note")
+                (with-temp-buffer
+                  (org-mode)
+                  (insert "Hello\n")
+                  (niwa-session-artifacts-save session (current-buffer) nil t))
+                (setq directory (niwa-session-save-path session)
+                      bytes (niwa-session-control-fs-read-file path 'no-conversion))
+                (niwa-session-persistence-lock-release directory session)
+                (rename-file path legacy)
+                (test-niwa-instruction-store--restart workspace)
+                (cl-letf (((symbol-function 'niwa-diagnostic-warning)
+                           (lambda (_scope _type message &rest _) (push message warnings))))
+                  (setq restored (niwa-session-persistence-restore directory nil nil workspace)))
+                (should (buffer-live-p restored))
+                (should (seq-some (lambda (warning)
+                                    (and (string-search "Could not restore workspace instructions" warning)
+                                         (string-search "scripts/migrate-sessions.el" warning)))
+                                  warnings))
+                (should-not (test-niwa-instruction-store--texts workspace))
+                (should-not (file-exists-p path))
+                (should (equal bytes (niwa-session-control-fs-read-file legacy 'no-conversion))))
+            (test-niwa-session-persistence--release-and-kill
+             restored (and (buffer-live-p restored) (buffer-local-value 'niwa--session restored)))
+            (when directory (niwa-session-persistence-lock-release directory session)))))))
+
+  :doc "the old store is likewise refused and left intact over TRAMP"
   (niwa-test--with-local-shell-tramp '("instruction-legacy")
     (let* ((local (file-name-as-directory (make-temp-file "niwa-remote-legacy-" t)))
            (root (format "/niwamock:instruction-legacy:%s" local))
@@ -681,16 +681,15 @@ process killed there would; the read that follows completes it."
           (progn
             (niwa-workspace-identity-ensure root)
             (write-region (niwa-instruction-store--print record) nil legacy nil 'silent)
-            (should-not (niwa-instruction-store--current-hash workspace))
-            (should (equal record (plist-get (niwa-instruction-store--read workspace) :data)))
-            (should-not (file-exists-p legacy))
-            (should (file-exists-p (file-name-concat local ".niwa" "state" "instructions.eld")))
-            (should (niwa-instruction-store--current-hash workspace)))
+            (should-error (niwa-instruction-store--read workspace) :type 'user-error)
+            (should (equal (niwa-instruction-store--print record)
+                           (niwa-session-control-fs-read-file legacy 'no-conversion)))
+            (should-not (file-exists-p (file-name-concat local ".niwa" "state" "instructions.eld"))))
         (delete-directory local t)
         (niwa-workspace-clear-registry)))))
 
 (niwa-deftest niwa-instruction-store-applied-backups
-  (:quiet t :doc "session save prunes unused file history when the workspace has no notes store")
+  (:quiet t :doc "session save prunes unused file history only with no instruction store to consult")
   (test-niwa-instruction-store--with-workspace (workspace source)
     (let* ((niwa-sessions-directory (file-name-concat (file-name-directory file) "sessions"))
            (session (niwa-session-create "without-notes" workspace)))
@@ -699,9 +698,9 @@ process killed there would; the read that follows completes it."
             (org-mode)
             (insert "Hello\n")
             (niwa-session-artifacts-save session (current-buffer) nil t)
-            (delete-file (niwa-instruction-store-path workspace))
-            (niwa--clear-instruction-state workspace)
-            (let* ((logical (file-name-concat "file-history" (secure-hash 'sha256 "stale")))
+            (let* ((path (niwa-instruction-store-path workspace))
+                   (bytes (niwa-session-control-fs-read-file path 'no-conversion))
+                   (logical (file-name-concat "file-history" (secure-hash 'sha256 "stale")))
                    (stale (file-name-concat (niwa-session-save-path session) logical)))
               (niwa-session-publication-publish
                session
@@ -711,7 +710,17 @@ process killed there would; the read that follows completes it."
                            :content (niwa-session-artifacts-read-artifact session "session.meta.eld" t)
                            :commit-marker t)))
               (should (equal "stale" (niwa-session-artifacts-read-artifact session logical t)))
-              (should-not (file-exists-p (niwa-instruction-store-path workspace)))
+              (delete-file path)
+              (niwa--clear-instruction-state workspace)
+              (dolist (name '("instructions.el" "instructions.eld"))
+                (ert-info (name)
+                  (let ((legacy (file-name-concat (niwa-workspace-state-dir workspace) name)))
+                    (write-region bytes nil legacy nil 'silent)
+                    (niwa-session-artifacts-save session (current-buffer) nil t)
+                    (should (equal "stale" (niwa-session-artifacts-read-artifact session logical t)))
+                    (should-not (file-exists-p path))
+                    (should (equal bytes (niwa-session-control-fs-read-file legacy 'no-conversion)))
+                    (delete-file legacy))))
               (niwa-session-artifacts-save session (current-buffer) nil t)
               (should-not (assoc logical (plist-get (niwa-session-publication session) :artifacts)))))
         (niwa-session-persistence-lock-release (niwa-session-save-path session) session)))))

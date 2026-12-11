@@ -592,15 +592,13 @@ card is the owner link's alone, whichever producer raised it."
   "Return the guest-facing role of an option settling with OUTCOME.
 
 ROLE, the producer's explicit `:option-roles' entry, wins; a function
-OUTCOME has no other source.  A settle symbol maps to \"allow\" for the
-narrowest acceptance, \"allow-wider\" for a broader-scope one and
-\"deny\" for a refusal.  Anything else has no role, and the guest then
+OUTCOME has no other source.  `approve' maps to \"allow\" and `deny'
+maps to \"deny\".  Anything else has no role, and the guest then
 shows the option among the rest rather than guessing by position."
   (or role
       (pcase outcome
-        ((or 'allow-once 'approve) "allow")
-        ((or 'allow-session 'allow-always) "allow-wider")
-        ((or 'deny-once 'deny-session 'deny) "deny"))))
+        ('approve "allow")
+        ('deny "deny"))))
 
 (defun niwa-collaboration--chat-room-for-session (session)
   "Return the live workspace-chat room of SESSION's workspace, or nil."

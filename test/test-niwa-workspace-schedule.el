@@ -254,10 +254,8 @@ sessions, as an Emacs restart would."
                                (niwa-workspace-schedule-runs workspace id))))
         (should-not (plist-get (cadr (niwa-workspace-schedule-runs workspace id))
                                :session-id))
-        ;; A paused legacy schedule can be resumed without a startup restore.
+        ;; A current paused schedule can be resumed without a startup restore.
         (niwa-workspace-schedule-set-paused workspace id t)
-        (niwa-workspace-schedule-update workspace id
-                                        (lambda (job) (cl-remf job :last-claimed-at) job))
         (delete-file (niwa-workspace-schedule--index-file
                       (niwa-workspace-schedule--root workspace)))
         (niwa-workspace-schedule-set-paused workspace id nil)
@@ -274,6 +272,34 @@ sessions, as an Emacs restart would."
         (setq now (+ now 1200))
         (niwa-schedule-run-due)
         (should (= 2 (length submitted))))))
+
+  :doc "restore, firing and expiry leave an unindexed schedule and its runs untouched"
+  (niwa-workspace-schedule-test--with-workspace
+    (let* ((job (niwa-workspace-schedule-test--create workspace :when "every 20m"))
+           (id (plist-get job :id))
+           (root (niwa-workspace-schedule--root workspace))
+           (path (niwa-workspace-schedule--path workspace id "schedule.eld"))
+           (at (- (plist-get job :due) 1200))
+           (run-path (niwa-workspace-schedule--run-path workspace id at))
+           (run (niwa-workspace-schedule--bytes
+                 (list :schedule-id id :scheduled-at at :fired-at at
+                       :status 'skipped :outcome 'skipped :settled-at at)))
+           (legacy (niwa-workspace-schedule--bytes (plist-put job :last-scheduled-at (+ at 1))))
+           (niwa--warn-once-table (make-hash-table :test #'equal))
+           warnings)
+      (write-region legacy nil path nil 'silent)
+      (write-region run nil run-path nil 'silent)
+      (setq now (plist-get job :due))
+      (niwa-test--with-captured-diagnostics warnings
+        (should (niwa-workspace-schedule--restore-workspace workspace))
+        (niwa-workspace-schedule-run-due root now)
+        (niwa-workspace-schedule-cleanup-runs workspace now))
+      (should (string-search "missing overlap index" warnings))
+      (should-not submitted)
+      (should (equal legacy (cdr (niwa-workspace-schedule--read path))))
+      (should (equal run (cdr (niwa-workspace-schedule--read run-path))))
+      (should (= 1 (length (niwa-workspace-schedule-runs workspace id))))
+      (should (file-exists-p (niwa-workspace-schedule--index-file root)))))
 
   :doc "two same-named schedules due together each start their own run session"
   (niwa-workspace-schedule-test--with-workspace

@@ -548,7 +548,7 @@ independent sessions continue.  Unsafe ownership aborts before any writes."
 ;;; Workspace and user state
 
 (defconst niwa-migrate-workspace--v0.6.0-families
-  '("\\`\\(?:permissions\\|input-history\\|instructions\\|plugins\\|skills-state\\)\\.el\\'"
+  '("\\`\\(?:permissions\\|input-history\\|plugins\\|skills-state\\)\\.el\\'"
     "\\`artifacts/\\.state/[^/]+/\\(?:meta\\|versions/index\\)\\.el\\'"
     "\\`schedules/[^/]+/\\(?:schedule\\|runs/[0-9]+\\)\\.el\\'"
     "\\`leases/\\(?:artifacts/[^/]+\\|instructions\\)/\\(?:[0-9]\\{20\\}\\|\\(?:fences/fence\\|requests/\\(?:request\\|decision\\)\\)-[0-9]\\{20\\}\\)\\.el\\'"
@@ -653,9 +653,66 @@ an interrupted run repeat.  Reads and parses every record before any write."
               (push (cons path new) writes))))))
     (nreverse writes)))
 
+(defun niwa-migrate-workspace--v0.8.0-instruction-move (state)
+  "Plan the instruction store move under workspace directory STATE."
+  (let* ((old (seq-filter (lambda (path) (or (file-symlink-p path) (file-exists-p path)))
+                          (mapcar (lambda (name) (file-name-concat state name))
+                                  '("instructions.el" "instructions.eld"))))
+         (parent (file-name-concat state "state"))
+         (target (file-name-concat parent "instructions.eld")))
+    (when old
+      (when (or (cdr old) (file-exists-p target) (file-symlink-p target))
+        (error "Multiple instruction stores under %s; keep copies and reconcile them before migrating" state))
+      (unless (and (file-regular-p (car old)) (file-readable-p (car old))
+                   (not (file-symlink-p (car old))) (not (file-symlink-p parent))
+                   (or (not (file-exists-p parent)) (file-directory-p parent)))
+        (error "Not a regular instruction store move: %s to %s" (car old) target))
+      (cons (car old) target))))
+
+(defun niwa-migrate-workspace--v0.8.0-overlap-writes (state)
+  "Plan schedule overlap index writes under workspace directory STATE."
+  (let ((schedules (file-name-concat state "schedules")) writes)
+    (when (file-symlink-p schedules) (error "Symbolic link: %s" schedules))
+    (when (file-directory-p schedules)
+      (dolist (directory (directory-files schedules t "\\`s-[0-9a-f]\\{6\\}\\'"))
+        (when (file-symlink-p directory) (error "Symbolic link: %s" directory))
+        (dolist (path (and (file-directory-p directory)
+                           (directory-files directory t "\\`schedule\\.eld?\\'")))
+          (unless (and (file-regular-p path) (not (file-symlink-p path)))
+            (error "Not a regular schedule file: %s" path))
+          (let* ((job (niwa-migrate-session--read path))
+                 (last (plist-get job :last-scheduled-at))
+                 (id (file-name-nondirectory directory)))
+            (when (and last (not (plist-member job :last-claimed-at)))
+              (unless (and (integerp last) (equal (plist-get job :id) id))
+                (error "Invalid schedule overlap index source: %s" path))
+              (let ((runs (file-name-concat directory "runs")) previous seen-last)
+                (when (file-symlink-p runs) (error "Symbolic link: %s" runs))
+                (dolist (file (directory-files runs t "\\`[0-9]+\\.eld?\\'"))
+                  (unless (and (file-regular-p file) (not (file-symlink-p file)))
+                    (error "Not a regular schedule run file: %s" file))
+                  (let* ((at (string-to-number (file-name-nondirectory file)))
+                         (run (niwa-migrate-session--read file)))
+                    (unless (and (eql at (plist-get run :scheduled-at))
+                                 (equal id (plist-get run :schedule-id))
+                                 (plist-get run :status)
+                                 (symbolp (plist-get run :status))
+                                 (or (null (plist-get run :session-id))
+                                     (stringp (plist-get run :session-id))))
+                      (error "Invalid schedule run: %s" file))
+                    (when (= at last) (setq seen-last t))
+                    (when (and (< at last)
+                               (or (plist-get run :session-id) (eq 'claimed (plist-get run :status))))
+                      (setq previous (max at (or previous at))))))
+                (unless seen-last (error "Missing last scheduled run for %s" path))
+                (let ((print-length nil) (print-level nil) (print-circle t))
+                  (push (cons path (prin1-to-string (plist-put job :last-claimed-at previous)))
+                        writes))))))))
+    (nreverse writes)))
+
 (defun niwa-migrate-workspace (root)
-  "Rename the persisted workspace state of project ROOT to `.eld'.
-Return (:status migrated :files N :expiry M) or (:status current).  Refuse
+  "Migrate the persisted workspace state of project ROOT.
+Return (:status migrated :files N :expiry M :overlap K) or (:status current).  Refuse
 before writing anything while a session is live, when both spellings of a file
 exist, or when a record is unreadable."
   (let* ((state (file-name-concat (directory-file-name (expand-file-name root)) ".niwa"))
@@ -669,18 +726,23 @@ exist, or when a record is unreadable."
     (niwa-migrate--with-lock
      (file-name-concat state ".migration-lock")
      (lambda ()
-       (let ((moves (niwa-migrate--moves
+       (let ((instruction (niwa-migrate-workspace--v0.8.0-instruction-move state))
+             (moves (niwa-migrate--moves
                      (niwa-migrate--files state '("sessions" "worktrees" "shared" "memory"))
                      state niwa-migrate-workspace--v0.6.0-families))
+             (overlap (niwa-migrate-workspace--v0.8.0-overlap-writes state))
              (writes (append (niwa-migrate-workspace--capture-writes journal)
                              (niwa-migrate-workspace--expiry-writes journal))))
-         (dolist (write writes)
+         (dolist (write (append writes overlap))
            (niwa-migrate--replace (car write) (cdr write)))
+         (when instruction
+           (make-directory (file-name-directory (cdr instruction)) t)
+           (push instruction moves))
          (niwa-migrate--apply-moves moves)
          (let ((records (cl-count-if (lambda (write) (string-match-p "/expiry/[^/]+\\.json\\'" (car write)))
                                      writes)))
-           (if (or moves writes)
-               (list :status 'migrated :files (length moves) :expiry records)
+           (if (or moves writes overlap)
+               (list :status 'migrated :files (length moves) :expiry records :overlap (length overlap))
              (list :status 'current))))))))
 
 (defun niwa-migrate-user ()
@@ -746,10 +808,14 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                              ('migrated
                               (if (plist-get result :backup)
                                   (format " (backup: %s)" (plist-get result :backup))
-                                (format " (%d files renamed%s)" (plist-get result :files)
+                                (format " (%d files renamed%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"
                                                     (plist-get result :expiry))
+                                          "")
+                                        (if (plist-get result :overlap)
+                                            (format ", %d schedule overlap indexes written"
+                                                    (plist-get result :overlap))
                                           ""))))
                              ('failed (format " (%s)" (plist-get result :reason)))
                              (_ ""))))))

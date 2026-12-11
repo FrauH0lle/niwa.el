@@ -410,22 +410,23 @@
                    `(:body "Choose"
                      :options ((deny . "Deny")
                                (allow-session . "Allow for this session")
+                               (allow-always . "Always allow")
                                (,accept . "Accept")
                                (approve . "Approve")
                                (other . "Other"))
-                     :option-roles (nil nil "allow")))
+                     :option-roles (nil nil nil "allow")))
       (let ((options (append (plist-get (niwa-collaboration--ui-request-frame
                                          7 overlay)
                                         :options)
                              nil)))
-        (should (equal '(0 1 2 3 4)
+        (should (equal '(0 1 2 3 4 5)
                        (mapcar (lambda (option) (cdr (assoc "id" option)))
                                options)))
-        (should (equal '("deny" "allow-wider" "allow" "allow" nil)
+        (should (equal '("deny" nil nil "allow" "allow" nil)
                        (mapcar (lambda (option) (cdr (assoc "role" option)))
                                options)))
         ;; No role means no field, so older viewers see the frame unchanged.
-        (should-not (assoc "role" (nth 4 options)))))))
+        (should-not (assoc "role" (nth 1 options)))))))
 
 (provide 'test-niwa-collaboration-guest-remote)
 ;;; test-niwa-collaboration-guest-remote.el ends here

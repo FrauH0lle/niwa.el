@@ -848,6 +848,34 @@
       (should-not (niwa-coordination-outstanding-requests
                    workspace (niwa-session-session-id session))))))
 
+(niwa-deftest niwa-coordination-replay/unclassifiable-requests (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (sid (niwa-session-session-id session))
+           (assignment (list :id "r-unknown-assignment" :status 'unknown
+                             :requester-id sid :recipient-id sid :assignment "Do work"))
+           (report (list :id "r-unknown-report" :status 'unknown
+                         :requester-id sid :recipient-id sid :report "Work done"))
+           attempts)
+      (niwa-coordination--with-store
+       workspace (lambda (store) (niwa-coordination--write
+                                  workspace (plist-put store :requests (list assignment report)))))
+      (cl-letf (((symbol-function 'niwa-coordination--dispatch-assignment)
+                 (lambda (_ request) (push (plist-get request :id) attempts)))
+                ((symbol-function 'niwa-coordination--deliver)
+                 (lambda (_ id &rest _) (push id attempts))))
+        (niwa-coordination-replay session)
+        (should-not attempts)
+        (should (equal (list assignment report) (niwa-coordination-requests workspace)))
+        ;; The same saved inputs can be retried once their phase is known.
+        (niwa-coordination--update workspace (plist-get assignment :id)
+                                   (lambda (r) (plist-put (copy-sequence r) :unknown-from 'launching)))
+        (niwa-coordination--update workspace (plist-get report :id)
+                                   (lambda (r) (plist-put (copy-sequence r) :unknown-from 'delivering)))
+        (niwa-coordination-replay session)
+        (should (equal (list (plist-get report :id) (plist-get assignment :id)) attempts))))))
+
 (defun niwa-coordination-test--unreachable-task-store (missing)
   "Keep a task when its sessions store is MISSING or its ancestor denies access."
   (niwa-coordination-test--with-workspace

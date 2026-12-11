@@ -241,12 +241,11 @@ fields to `:drop', or a failed `:destination' for a saved report."
            (plist-put r :status status)))))))
 
 (defun niwa-coordination--phase (request)
-  "Return REQUEST's phase, including where an `unknown' originated."
+  "Return REQUEST's phase, keeping `unknown' without a known origin."
   (let ((status (plist-get request :status)))
     (if (eq status 'unknown)
-        (or (plist-get request :unknown-from)
-            ;; Older unknown delivery records still contain the report body.
-            (if (plist-get request :report) 'delivering 'launching))
+        (let ((phase (plist-get request :unknown-from)))
+          (if (memq phase '(launching delivering)) phase 'unknown))
       status)))
 
 (defun niwa-coordination--live-buffer (session-id)

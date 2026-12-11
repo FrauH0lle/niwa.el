@@ -718,14 +718,25 @@ changing what was authored, so these never decide a conflict.")
   "Return WORKSPACE's instruction store file."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "instructions.eld"))
 
-(defun niwa-instruction-store--legacy-path (workspace)
-  "Return WORKSPACE's store file before `state/', which older clients write."
-  (file-name-concat (niwa-workspace-state-dir workspace) "instructions.eld"))
+(defun niwa-instruction-store--legacy-paths (workspace)
+  "Return WORKSPACE's unsupported instruction store locations."
+  (let ((state (niwa-workspace-state-dir workspace)))
+    (mapcar (lambda (name) (file-name-concat state name))
+            '("instructions.el" "instructions.eld"))))
 
-(defun niwa-instruction-store--legacy-base-path (workspace)
-  "Return the legacy record WORKSPACE last adopted, the next adoption's base."
-  (file-name-concat (niwa-workspace-state-dir workspace)
-                    "state" "instructions-legacy.eld"))
+(defun niwa-instruction-store--legacy-probes (workspace)
+  "Return operations checking WORKSPACE's unsupported store paths."
+  (mapcar (lambda (path) (list :op 'path-exists-p :path path :optional t))
+          (niwa-instruction-store--legacy-paths workspace)))
+
+(defun niwa-instruction-store--refuse-legacy (workspace results)
+  "Refuse WORKSPACE's old layout unless RESULTS prove both old paths absent."
+  (dolist (path (niwa-instruction-store--legacy-paths workspace))
+    (unless (eq (plist-get (pop results) :status) 'absent)
+      (niwa-diagnostic-user-error
+       (niwa-workspace-root workspace)
+       "Legacy instruction store left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
+       path))))
 
 (defun niwa-instruction-store--applicable-p (workspace)
   "Return non-nil when WORKSPACE keeps its instructions in a store.
@@ -819,89 +830,20 @@ or `corrupt'."
       (append (list :hash (secure-hash 'sha256 bytes))
               (niwa-instruction-store--decode bytes workspace)))))
 
-(defun niwa-instruction-store--read (workspace &optional no-adopt)
+(defun niwa-instruction-store--read (workspace)
   "Observe WORKSPACE's store.
 Return (:status STATUS :hash HASH :data DATA :reason TEXT).  STATUS is
 `absent', `ok', `unsupported' or `corrupt'; HASH is the SHA-256 of the
-bytes read, the precondition a later write names.  The same program reads
-a legacy store an older client wrote; unless NO-ADOPT, it is adopted first."
+bytes read, the precondition a later write names.  Refuse an old store path."
   (if (not (file-directory-p (niwa-workspace-state-dir workspace)))
       (list :status 'absent)
-    (let* ((results (niwa-session-control-fs-run-program
-                     (mapcar (lambda (path)
-                               (list :op 'read :path path
-                                     :coding 'no-conversion :optional t))
-                             (list (niwa-instruction-store-path workspace)
-                                   (niwa-instruction-store--legacy-path workspace)
-                                   (niwa-instruction-store--legacy-base-path
-                                    workspace)))))
-           (observation (niwa-instruction-store--decoded (car results) workspace)))
-      (if (and (not no-adopt)
-               (not (eq (plist-get (nth 1 results) :status) 'absent))
-               (niwa-instruction-store--adopt-legacy
-                workspace observation (nth 1 results) (nth 2 results)))
-          (niwa-instruction-store--read workspace t)
-        observation))))
-
-(defun niwa-instruction-store--adopt-legacy (workspace current legacy base)
-  "Move WORKSPACE's LEGACY store into CURRENT; return non-nil once adopted.
-CURRENT is the store observation; LEGACY and BASE are program reads of the
-legacy file and of the legacy record last adopted.  The first adoption takes
-LEGACY whole;
-a legacy file that reappears comes from an older client, and its changes
-since BASE merge through the store's conflict handling.  A concurrent
-change leaves the legacy file for the next read."
-  (let ((old (niwa-instruction-store--decoded legacy workspace))
-        (base (niwa-instruction-store--decoded base workspace))
-        (path (niwa-instruction-store-path workspace))
-        (legacy-path (niwa-instruction-store--legacy-path workspace)))
-    (if (not (eq (plist-get old :status) 'ok))
-        (progn
-          (niwa-instruction-store--warn
-           workspace 'legacy
-           (format "Older instruction store %s was left in place: %s"
-                   legacy-path (plist-get old :reason)))
-          nil)
-      (unless (memq (plist-get current :status) '(ok absent))
-        (niwa-instruction-store--unreadable workspace current))
-      (let* ((first (and (eq (plist-get current :status) 'absent)
-                         (not (eq (plist-get base :status) 'ok))))
-             (theirs (or (plist-get current :data)
-                         (list :format niwa-instruction-store-format-version
-                               :ids nil :files nil :rewinds nil)))
-             (merge (unless first
-                      (niwa-instruction-store--merge
-                       (plist-get base :data) (plist-get old :data) theirs)))
-             (results
-              (niwa-session-control-fs-run-program
-               (list (list :op 'make-directory
-                           :path (directory-file-name (file-name-directory path))
-                           :optional t)
-                     (if (plist-get current :hash)
-                         (list :op 'verify-hash :path path
-                               :content (plist-get current :hash))
-                       (list :op 'absent :path path))
-                     (list :op 'verify-hash :path legacy-path
-                           :content (plist-get old :hash))
-                     ;; Record, then base, then removal: after a crash at
-                     ;; any point the next read merges the same legacy
-                     ;; changes again, and they are already in the record.
-                     (list :op 'write :path path
-                           :content (niwa-instruction-store--print
-                                     (if first (plist-get old :data) (plist-get merge :data)))
-                           :coding 'no-conversion)
-                     (list :op 'write
-                           :path (niwa-instruction-store--legacy-base-path workspace)
-                           :content (niwa-session-control-fs-program-value legacy)
-                           :coding 'no-conversion)
-                     (list :op 'delete-file :path legacy-path))
-               (niwa-instruction-store--lock-directory workspace))))
-        (unless (cl-some (lambda (result)
-                           (memq (plist-get result :status) '(mismatch absent conflict)))
-                         (seq-take (cdr results) 2))
-          (mapc #'niwa-session-control-fs-program-value (nthcdr 3 results))
-          (niwa-instruction-store--report-refused workspace (plist-get merge :refused))
-          t)))))
+    (pcase-let ((`(,current . ,legacy)
+                 (niwa-session-control-fs-run-program
+                  (cons (list :op 'read :path (niwa-instruction-store-path workspace)
+                              :coding 'no-conversion :optional t)
+                        (niwa-instruction-store--legacy-probes workspace)))))
+      (niwa-instruction-store--refuse-legacy workspace legacy)
+      (niwa-instruction-store--decoded current workspace))))
 
 (defun niwa-instruction-store-note-session-ids (workspace)
   "Return WORKSPACE's retained note session IDs, or t when uncertain.
@@ -914,6 +856,8 @@ as well, without installing it."
                              niwa--instruction-states))
              (observed (plist-get state :store-observation)))
         (if (or (file-remote-p (niwa-workspace-root workspace))
+                (seq-some #'niwa-session-control-fs-path-exists-p
+                          (niwa-instruction-store--legacy-paths workspace))
                 (null (plist-get observed :data)))
             t
           (let* ((limit (* 16 1024 1024))
@@ -1467,12 +1411,17 @@ than overwrite.  Installing RECORD would replace held-back edits in memory."
       (niwa-instruction-store--observe workspace nil record))))
 
 (defun niwa-instruction-store-applied-backups (session)
-  "Return SESSION's note backup names, or t for an unloaded existing store."
+  "Return SESSION's note backup names, or t for an unobserved store."
   (let* ((workspace (niwa-session-workspace session))
          (state (niwa--instruction-state (niwa--instruction-workspace-key workspace)))
          names)
-    (if (and workspace (null (plist-get (plist-get state :store-observation) :data))
-             (file-exists-p (niwa-instruction-store-path workspace)))
+    (if (and workspace
+             (or (condition-case nil
+                     (seq-some #'niwa-session-control-fs-path-exists-p
+                               (niwa-instruction-store--legacy-paths workspace))
+                   (error t))
+                 (and (null (plist-get (plist-get state :store-observation) :data))
+                      (file-exists-p (niwa-instruction-store-path workspace)))))
         t
       (cl-labels ((retain (props)
                     (dolist (pair (plist-get props 'niwa-note-applied-changes))
@@ -1557,19 +1506,15 @@ An unreadable store signals without clearing or writing."
   "Non-nil while a workspace's activation observes its store.")
 
 (defun niwa-instruction-store--current-hash (workspace)
-  "Return the hash of WORKSPACE's store bytes, or nil when it is absent.
-The bytes are hashed on the execution target and never transferred.  A
-legacy store from an older client also returns nil, so it is read and
-adopted rather than reported current."
-  (pcase-let ((`(,legacy ,hash)
+  "Return the hash of WORKSPACE's store bytes, or nil for an absent store.
+The bytes are hashed on the execution target and never transferred."
+  (pcase-let ((`(,hash . ,legacy)
                (niwa-session-control-fs-run-program
-                (list (list :op 'path-exists-p
-                            :path (niwa-instruction-store--legacy-path workspace)
+                (cons (list :op 'file-hash :path (niwa-instruction-store-path workspace)
                             :optional t)
-                      (list :op 'file-hash :path (niwa-instruction-store-path workspace)
-                            :optional t)))))
-    (and (eq (plist-get legacy :status) 'absent)
-         (eq (plist-get hash :status) 'ok)
+                      (niwa-instruction-store--legacy-probes workspace)))))
+    (niwa-instruction-store--refuse-legacy workspace legacy)
+    (and (eq (plist-get hash :status) 'ok)
          (plist-get (niwa-session-control-fs-program-value hash) :sha256))))
 
 (defun niwa-instruction-store--memory-empty-p (workspace)
@@ -1783,8 +1728,9 @@ untouched until an explicit workspace operation observes it normally."
         (condition-case err
             (let ((process
                    (niwa-session-control-fs-run-program-async
-                    (list (list :op 'read :path (niwa-instruction-store-path workspace)
-                                :coding 'no-conversion :optional t))
+                    (cons (list :op 'read :path (niwa-instruction-store-path workspace)
+                                :coding 'no-conversion :optional t)
+                          (niwa-instruction-store--legacy-probes workspace))
                     (lambda (results failure)
                       (when timer (cancel-timer timer))
                       (condition-case err
@@ -1793,18 +1739,15 @@ untouched until an explicit workspace operation observes it normally."
                            ;; An explicit operation may have changed notes while
                            ;; the read was in flight.  Its newer state wins.
                            ((not (fresh-p)))
-                           ((eq (plist-get (car results) :status) 'absent)
-                            (niwa-notes-remember-remote-root root nil))
                            (t
-                            (let* ((bytes (niwa-session-control-fs-program-value (car results)))
-                                   (decoded (niwa-instruction-store--decode bytes workspace)))
-                              (if (eq (plist-get decoded :status) 'ok)
-                                  (progn
-                                    (niwa-instruction-store--install
-                                     workspace (plist-get decoded :data) t)
-                                    (niwa-instruction-store--observe
-                                     workspace (secure-hash 'sha256 bytes) (plist-get decoded :data)))
-                                (failed (plist-get decoded :reason))))))
+                            (niwa-instruction-store--refuse-legacy workspace (cdr results))
+                            (let ((decoded (niwa-instruction-store--decoded (car results) workspace)))
+                              (pcase (plist-get decoded :status)
+                                ('absent (niwa-notes-remember-remote-root root nil))
+                                ('ok (niwa-instruction-store--install workspace (plist-get decoded :data) t)
+                                     (niwa-instruction-store--observe
+                                      workspace (plist-get decoded :hash) (plist-get decoded :data)))
+                                (_ (failed (plist-get decoded :reason)))))))
                         (error (failed (error-message-string err)))))
                     root nil t)))
               (when (process-live-p process)

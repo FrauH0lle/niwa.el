@@ -585,11 +585,45 @@ independent of the converter: plain text substitution, no shared helpers."
             (should (eq 'migrated (plist-get row :status)))
             (should (= (length niwa-migration-test--workspace-families) (plist-get row :files))))
           (dolist (name niwa-migration-test--workspace-families)
-            (let ((new (replace-regexp-in-string "\\.el\\(\\.1\\)?\\'" ".eld\\1" name)))
+            (let ((new (if (equal name "instructions.el") "state/instructions.eld"
+                         (replace-regexp-in-string "\\.el\\(\\.1\\)?\\'" ".eld\\1" name))))
               (should (equal name (niwa-migration-test--text (file-name-concat state new))))
               (should-not (file-exists-p (file-name-concat state name)))))
           (dolist (name niwa-migration-test--workspace-kept)
             (should (equal name (niwa-migration-test--text (file-name-concat state name)))))
+          (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t)))
+
+  :doc "moves instruction bytes and rebuilds the prior overlap index without changing runs"
+  (let* ((root (make-temp-file "niwa-migration-workspace-" t))
+         (state (file-name-concat root ".niwa"))
+         (job-bytes "(:id \"s-abcdef\" :last-scheduled-at 20 :name \"Retain\")")
+         (note-bytes "(:format 2 :files nil :rewinds nil)")
+         (legacy (niwa-migration-test--put state "instructions.eld" note-bytes))
+         (job (niwa-migration-test--put state "schedules/s-abcdef/schedule.eld" job-bytes))
+         (current (file-name-concat state "state" "instructions.eld"))
+         runs)
+    (unwind-protect
+        (progn
+          (dolist (run '((10 claimed) (20 skipped) (30 claimed)))
+            (let ((bytes (format "(:schedule-id \"s-abcdef\" :scheduled-at %s :status %s)"
+                                 (car run) (cadr run))))
+              (push (cons (niwa-migration-test--put
+                           state (format "schedules/s-abcdef/runs/%s.eld" (car run)) bytes)
+                          bytes) runs)))
+          (niwa-migration-test--put state "state/instructions.eld" "different current store")
+          (should-error (niwa-migrate-workspace root))
+          (should (equal note-bytes (niwa-migration-test--text legacy)))
+          (should (equal "different current store" (niwa-migration-test--text current)))
+          (should (equal job-bytes (niwa-migration-test--text job)))
+          (rename-file current (concat current ".copy"))
+          (should (= 1 (plist-get (niwa-migrate-workspace root) :overlap)))
+          (should-not (file-exists-p legacy))
+          (should (equal note-bytes (niwa-migration-test--text current)))
+          (should (equal (plist-put (read job-bytes) :last-claimed-at 10)
+                         (read (niwa-migration-test--text job))))
+          (dolist (run runs)
+            (should (equal (cdr run) (niwa-migration-test--text (car run)))))
           (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
       (delete-directory root t)))
 

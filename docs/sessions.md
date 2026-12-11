@@ -2782,7 +2782,7 @@ a stale fixed sidecar in it is converted, or dropped when it cannot be.
 
 A project root also renames its workspace state under `.niwa`, after
 checking that every session is closed: the
-`input-history`, `instructions`, `plugins` and `skills-state` files, any old
+`input-history`, `plugins` and `skills-state` files, any old
 `permissions.el` file, artifact `meta` and version `index` files, schedules
 and their runs,
 the artifact and instruction lease records under `leases/`,
@@ -2797,6 +2797,16 @@ when both spellings of a file exist or a record is unreadable,
 checking both before it writes anything, and does nothing for files already
 renamed, so repeating a run is safe. Only the files it
 names change: hooks, shared notes, artifact content and plugin Lisp keep `.el`.
+
+With all Niwa processes for the project stopped, the same project command
+moves `.niwa/instructions.eld` (or `.niwa/instructions.el`) to
+`.niwa/state/instructions.eld` without changing its bytes. It refuses to merge
+multiple instruction stores: keep copies and reconcile them before retrying.
+For schedules that have fired but lack `:last-claimed-at`, it adds the overlap
+index from the latest earlier claimed run or run with a session. It preserves
+run files and refuses missing or unreadable history rather than guessing.
+Until migrated, Niwa refuses the old instruction path and leaves unindexed
+schedules unarmed.
 
 Validation uses a private staging copy and checks metadata and publication
 checksums. A v0.6.0 session is copied and renamed first, so the validation reads
