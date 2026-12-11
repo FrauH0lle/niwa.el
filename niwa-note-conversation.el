@@ -465,11 +465,13 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
                         (niwa-note-draft-discard-unlaunched draft)
                         (signal (car err) (cdr err))))))
              (session (buffer-local-value 'niwa--session data))
-             (initial (or (not id)
-                          (and (zerop (or (niwa-session-turn-count session) 0))
-                               (cl-some (lambda (item)
-                                          (eq 'unsent (overlay-get item 'niwa-note-state)))
-                                        notes))))
+             (retired (memq (niwa-session-note-conversation session) '(discarding discarded)))
+             (initial (and (not retired)
+                           (or (not id)
+                               (and (zerop (or (niwa-session-turn-count session) 0))
+                                    (cl-some (lambda (item)
+                                               (eq 'unsent (overlay-get item 'niwa-note-state)))
+                                             notes)))))
              (tree (and initial (niwa-note-conversation--batch-tree notes)))
              (members (if initial
                           (cl-loop for entry in tree unless (plist-get entry :excluded)
@@ -478,17 +480,19 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
              save-started)
         (condition-case err
             (progn
-              (let ((directory (niwa-note-draft-session-root session)))
-                (dolist (item members)
-                  (let* ((source (buffer-local-value 'buffer-file-name (overlay-buffer item)))
-                         (name (file-relative-name source (niwa-workspace-root workspace)))
-                         (path (expand-file-name name directory)))
-                    (niwa-note-draft-assert-path directory path)
-                    (unless (file-regular-p path)
-                      (user-error "Noted file is not in the draft: %s" name)))
-                  (when (eq 'buddy (overlay-get item 'niwa-note-author))
-                    (niwa-note-keep item (and on-effect
-                                              (lambda () (funcall on-effect 'keep-from-buddy (list item))))))))
+              (unless retired
+                (let ((directory (niwa-note-draft-session-root session)))
+                  (dolist (item members)
+                    (let* ((source (buffer-local-value 'buffer-file-name (overlay-buffer item)))
+                           (name (file-relative-name source (niwa-workspace-root workspace)))
+                           (path (expand-file-name name directory)))
+                      (niwa-note-draft-assert-path directory path)
+                      (unless (file-regular-p path)
+                        (user-error "Noted file is not in the draft: %s" name))))))
+              (dolist (item members)
+                (when (eq 'buddy (overlay-get item 'niwa-note-author))
+                  (niwa-note-keep item (and on-effect
+                                            (lambda () (funcall on-effect 'keep-from-buddy (list item)))))))
               (with-current-buffer data
                 (unless id
                   (let ((settings (overlay-get note 'niwa-note-settings)))
@@ -511,9 +515,10 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
            (signal (car err) (cdr err))))
         (when on-effect
           (funcall on-effect (if initial 'dispatched 'reopened) members))
-        (when (or initial (cl-some (lambda (item)
-                                     (not (eq 'sent (overlay-get item 'niwa-note-state))))
-                                   notes))
+        (when (and (not retired)
+                   (or initial (cl-some (lambda (item)
+                                          (not (eq 'sent (overlay-get item 'niwa-note-state))))
+                                        notes)))
           (niwa-note-mark-sent members (niwa-session-session-id session)
                                (when on-effect
                                  (lambda (item) (funcall on-effect 'marked (list item)))))

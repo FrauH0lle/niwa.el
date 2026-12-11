@@ -371,6 +371,9 @@
 (autoload 'niwa-worktree-fork-preflight "niwa-worktree")
 (autoload 'niwa-worktree-fork-reservation "niwa-worktree")
 
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+(autoload 'niwa-note-draft-session-root "niwa-note-draft")
+
 ;;
 ;;; Input prompt
 
@@ -2124,6 +2127,9 @@ instead of the composer, preserving its draft."
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No data buffer associated with this view"))
   (unless (buffer-live-p niwa--data-buffer)
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Data buffer has been killed"))
+  (when-let* ((session (buffer-local-value 'niwa--session niwa--data-buffer))
+              ((memq (niwa-session-note-conversation session) '(discarding discarded))))
+    (niwa-note-draft-session-root session))
   (when niwa-view--prompt-hook-pending
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "A prompt hook is still running -- wait or abort first"))
   (when niwa-view--pending-skill-submission

@@ -990,8 +990,15 @@ branch-name grammar before any mutating Git command runs."
                   directory))
     directory))
 
+(defun niwa-worktree--assert-fork-source (session)
+  "Refuse using SESSION's private draft path as a Worktree Fork source."
+  (when (or (niwa-session-draft session)
+            (memq (niwa-session-note-conversation session) '(discarding discarded)))
+    (user-error "This Note or Plan draft cannot be used for Worktree Fork")))
+
 (defun niwa-worktree-fork-preflight (session)
   "Return immutable Git context for a Worktree Fork of SESSION."
+  (niwa-worktree--assert-fork-source session)
   (let* ((source-directory
           (file-name-as-directory
            (expand-file-name
@@ -1056,6 +1063,7 @@ Use PREFLIGHT when it already describes SESSION's immutable Git state.
 BRANCH, when non-nil, is the exact branch to reserve, at the deterministic
 directory `niwa-worktree-session-directory' would give it; a taken branch
 or directory signals instead of choosing another."
+  (when preflight (niwa-worktree--assert-fork-source session))
   (let* ((preflight (or preflight
                         (niwa-worktree-fork-preflight session)))
          (source-directory (plist-get preflight :source-directory))
@@ -1136,6 +1144,7 @@ or directory signals instead of choosing another."
 
 (defun niwa-worktree-fork-validate-reservation (session reservation)
   "Validate that SESSION can still create its exact RESERVATION."
+  (niwa-worktree--assert-fork-source session)
   (let ((source-directory (plist-get reservation :source-directory))
         (workspace-root (plist-get reservation :workspace-root))
         (directory (plist-get reservation :directory))

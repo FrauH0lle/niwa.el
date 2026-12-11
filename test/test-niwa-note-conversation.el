@@ -1538,7 +1538,35 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (while (and (not (eobp)) (not (equal uuid (tabulated-list-get-id)))) (forward-line 1))
         (should (equal uuid (tabulated-list-get-id)))
         (should (eq view (call-interactively (key-binding "s")))))
-      (should (= 1 (length sent))))))
+      (should (= 1 (length sent)))))
+  :doc "reopens discarding and discarded transcripts without sending another request"
+  (niwa-note-conversation-test--with-source
+    (let* ((note (niwa-note-create "Keep this conversation"))
+           (uuid (overlay-get note 'niwa-uuid))
+           (view (niwa-note-send note :no-display t))
+           (data (buffer-local-value 'niwa--data-buffer view))
+           (list-buffer (niwa-notes-list workspace)))
+      (niwa-note-conversation-test--answer (car sent) "Retained answer")
+      (dolist (state '(discarding discarded))
+        (with-current-buffer data
+          (setf (niwa-session-note-conversation niwa--session) state)
+          (niwa-session-artifacts-save niwa--session data nil t))
+        (niwa-chat-discard-buffers data t)
+        (with-current-buffer list-buffer
+          (niwa-notes-list-refresh)
+          (goto-char (point-min))
+          (while (and (not (eobp)) (not (equal uuid (tabulated-list-get-id)))) (forward-line 1))
+          (should (equal uuid (tabulated-list-get-id)))
+          (setq view (call-interactively (key-binding "s"))))
+        (setq data (buffer-local-value 'niwa--data-buffer view))
+        (with-current-buffer data
+          (should (string-search "Retained answer" (buffer-string)))
+          (should-not (niwa-session-draft niwa--session)))
+        (with-current-buffer (niwa-view-composer-buffer view)
+          (niwa-view-composer-insert "No new turn")
+          (should-error (call-interactively (key-binding (kbd "C-c C-c"))) :type 'user-error)
+          (should-error (compile "true") :type 'user-error))
+        (should (= 1 (length sent)))))))
 
 (niwa-deftest niwa-note-send-batch
   (:quiet t)

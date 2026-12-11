@@ -190,8 +190,9 @@ DISCARDING permits a partially removed draft, but never a replacement."
 (defun niwa-note-draft-session-root (session)
   "Return SESSION's validated draft directory; return nil for ordinary Chat."
   (when session
-    (when (eq 'discarding (niwa-session-note-conversation session))
-      (user-error "Finish discarding this Note draft before continuing"))
+    (pcase (niwa-session-note-conversation session)
+      ('discarding (user-error "Finish discarding this Note draft before continuing"))
+      ('discarded (user-error "This Note draft was discarded; send a new Note to work in a draft")))
     (if-let* ((binding (niwa-session-draft session)))
         (niwa-note-draft-directory binding
                                    (niwa-workspace-root (niwa-session-workspace session)) t)
