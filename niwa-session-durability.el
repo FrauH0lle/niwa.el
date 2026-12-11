@@ -1148,19 +1148,22 @@ every comparison, and an infinity never expires."
            (niwa-session-publication-valid-head-p
             (plist-get lease :publication-head)))))
 
-(defun niwa-session-durability-publication-head (session-dir &optional names)
+(defun niwa-session-durability-publication-head (session-dir &optional names strict)
   "Return SESSION-DIR's validated relative publication head, or nil.
 
 NAMES, when non-nil, is a listing of SESSION-DIR's lease directory already
 observed by the caller, and replaces the list round trip exactly as it does
 for `niwa-session-durability-lease-head'.  Only a caller that took the
 observation for this read may supply it.
+With STRICT, signal on unreadable lease evidence rather than accepting an
+older generation or mistaking unreadability for an unpublished directory.
 
 This read-only operation bypasses remote file caches and does not acquire or
 otherwise mutate the session lease."
   (let* ((remote-file-name-inhibit-cache t)
          (directory (niwa-session-durability--lease-path session-dir))
-         (lease (niwa-session-durability-lease-head directory names)))
+         (lease (if strict (niwa-session-durability--strict-lease-head directory names)
+                  (niwa-session-durability-lease-head directory names))))
     (cond
      ((null lease) nil)
      ((niwa-session-durability-valid-lease-p lease)

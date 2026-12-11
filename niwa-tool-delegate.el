@@ -64,18 +64,26 @@
 
 (defun niwa-tool-delegate--destination (session args)
   "Validate the explicit Inbox destination in ARGS for SESSION."
-  (let ((connection (plist-get args :connection)) (thread (plist-get args :thread_id)))
-    (when (or connection thread)
+  (let ((connection (plist-get args :connection)) (thread (plist-get args :thread_id))
+        (ref (plist-get args :event_ref)))
+    (when (or connection thread ref)
       (require 'niwa-workspace-router)
-      (unless (and (stringp connection) (stringp thread))
-        (user-error "Delegate needs both connection and thread_id"))
-      (unless (or (niwa-coordination-owner-chat-turn-p session)
-                  (niwa-workspace-router-authorized-p session (cons connection thread)))
-        (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
-      (unless (niwa-workspace-inbox-known-thread-p
-               (niwa-session-workspace session) connection thread)
-        (user-error "Delegate needs a known pair of connection and thread_id; list threads first"))
-      (cons connection thread))))
+      (if ref
+          (let ((destination (cons connection (cons 'event ref))))
+            (unless (and (equal (plist-get args :action) "start") (not thread)
+                         (stringp connection) (stringp ref)
+                         (niwa-workspace-router-authorized-p session destination))
+              (user-error "Delegate event_ref needs a current one-off Router offer and no thread_id"))
+            destination)
+        (unless (and (stringp connection) (stringp thread))
+          (user-error "Delegate needs both connection and thread_id"))
+        (unless (or (niwa-coordination-owner-chat-turn-p session)
+                    (niwa-workspace-router-authorized-p session (cons connection thread)))
+          (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
+        (unless (niwa-workspace-inbox-known-thread-p
+                 (niwa-session-workspace session) connection thread)
+          (user-error "Delegate needs a known pair of connection and thread_id; list threads first"))
+        (cons connection thread)))))
 
 (defun niwa-tool-delegate--bind (session args)
   "Bind a known Inbox thread from ARGS to an existing task for SESSION."
@@ -184,6 +192,7 @@
                         "For start: task to follow up with. For bind: existing workspace task to attach.")
           (connection string :optional "For start, bind, hand_back, subscribe or unsubscribe: Inbox connection.")
           (thread_id string :optional "For start, bind, hand_back, subscribe or unsubscribe: known thread ID on that connection.")
+          (event_ref string :optional "For start: event reference from a Router offer with no thread_id.")
           (text string :optional
                 "For report: outcome and evidence. For hand_back: a short reason."))
    :groups (util)))

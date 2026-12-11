@@ -51,6 +51,7 @@
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
                   (session buffer &optional a b))
 (declare-function niwa-session-artifacts-sessions-dir "niwa-session-artifacts" (workspace))
+(defvar niwa-session-artifacts--reserved-id)
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-allocate-session-id "niwa-session-persistence" (sessions-dir))
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
@@ -649,7 +650,8 @@ before setting up the session's prompt."
     (workspace name launch session-id &optional externally-triggered)
   "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH.
 Register EXTERNALLY-TRIGGERED origin before creating its buffer."
-  (let* ((session-id
+  (let* ((niwa-session-artifacts--reserved-id (and externally-triggered session-id))
+         (session-id
           (if (and externally-triggered (not session-id))
               (progn
                 (require 'niwa-session-persistence)
@@ -699,7 +701,10 @@ Return the stored request record."
                        (niwa-workspace-router-authorized-p session destination)))
         (user-error "Only the owner chat or thread's Router can bind an Inbox thread"))
       (require 'niwa-workspace-inbox)
-      (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination)))
+      (if (stringp (cdr destination))
+          (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination))
+        (unless (niwa-workspace-router-authorized-p session destination)
+          (user-error "This one-off Router offer is not current in this turn"))))
     (if task-id
         (progn
           (when (cl-some #'identity (cl-loop for (_key value) on launch-request
@@ -707,9 +712,11 @@ Return the stored request record."
             (user-error "A follow-up keeps the task's own setup"))
           (niwa-coordination--request workspace session id task-id assignment nil origin))
       (or (and destination (niwa-workspace-router-start session destination id assignment launch-request origin))
-          (let ((result (niwa-coordination-launch-task
-                         workspace (format "Task %s" (substring id 2 8)) launch-request nil
-                         (niwa-coordination-externally-triggered-p session))))
+          (let* ((_ (when (consp (cdr destination))
+                      (user-error "This one-off Router offer is no longer current")))
+                 (result (niwa-coordination-launch-task
+                          workspace (format "Task %s" (substring id 2 8)) launch-request nil
+                          (niwa-coordination-externally-triggered-p session))))
             (when destination
               (niwa-workspace-inbox-bind-owner-task
                workspace (car destination) (cdr destination) (cdr result)))

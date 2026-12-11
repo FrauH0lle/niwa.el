@@ -61,7 +61,7 @@
             (niwa-collaboration--rooms (make-hash-table :test #'eq))
             (mcp-start (symbol-function 'niwa-mcp-start))
             (gptel-result (symbol-function 'gptel--process-tool-call))
-            calls rosters results gptel-probe gptel-probe-fsm)
+            calls rosters results gptel-probe gptel-probe-fsm acp-probe-buffer)
        (cl-labels ((prompts () (if acp-p (niwa-admission-test--trace-prompts trace) payloads))
                    (gptel-transport (fsm)
                      (let ((info (gptel-fsm-info fsm)))
@@ -98,15 +98,17 @@
                       (when calls
                         (push (mapcar (lambda (schema) (plist-get schema :name))
                                       (append (funcall schemas) nil)) rosters))
-                      (apply mcp-start schemas
-                             (lambda (name arguments meta done)
-                               (funcall dispatch name arguments meta
-                                        (lambda (result &optional error)
-                                          (push (cons name (if (or error (eq t (plist-get result :isError)))
-                                                               (list 'error (or error result))
-                                                             (plist-get (aref (plist-get result :content) 0) :text)))
-                                                results)
-                                          (funcall done result error)))) args)))
+                      (let ((buffer (current-buffer)))
+                        (apply mcp-start schemas
+                               (lambda (name arguments meta done)
+                                 (funcall dispatch name arguments meta
+                                          (lambda (result &optional error)
+                                            (when (or (not acp-probe-buffer) (eq buffer acp-probe-buffer))
+                                              (push (cons name (if (or error (eq t (plist-get result :isError)))
+                                                                   (list 'error (or error result))
+                                                                 (plist-get (aref (plist-get result :content) 0) :text)))
+                                                    results))
+                                            (funcall done result error)))) args))))
                    ((symbol-function 'niwa-collaboration--transport-send) #'ignore))
            (when acp-p
              (setq gptel-backend (niwa-claude-code-register)
@@ -724,13 +726,18 @@ Use THREAD if supplied, else the fixture's default thread."
                                        (list "Read-only Inbox context" "not an assignment" address url "REFERENCE-DETAILS")))
                            (prompts)))
           (should (= 1 (niwa-admission-test--mail-count observer connection "reference")))
+          ;; An observer may read the live lead, but not a later unclaimed event ahead of it.
+          (niwa-admission-test--hold primary nil)
+          (niwa-admission-test--wait-turn primary "ISSUE-REFERENCE" #'prompts)
+          (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "reference") :phase)))
+          (niwa-admission-test--hold primary t)
           ;; Even an existing tool grant for another thread cannot authorize this reply.
           (with-current-buffer observer (niwa-preset-add-session-tool "StageReply"))
           (setq calls `(("StageReply" :event_ref "continuation" :text "Do not post")
                         ("Eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
-                results nil
+                results nil acp-probe-buffer observer
                 gptel-probe (continuation-probe observer))
           (offer "continuation" "ISSUE-CONTINUATION")
           (niwa-admission-test--wait-turn observer "ISSUE-CONTINUATION" #'prompts)
@@ -752,7 +759,7 @@ Use THREAD if supplied, else the fixture's default thread."
             (niwa-agent-control-session-mail-record
              primary-session (niwa-admission-test--mail-id workspace connection "continuation")))
           (setq calls '(("StageReply" :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
-                results nil
+                results nil acp-probe-buffer primary
                 gptel-probe (continuation-probe primary)
                 gptel-probe-fsm nil)
           (niwa-admission-test--hold primary nil)
@@ -761,7 +768,7 @@ Use THREAD if supplied, else the fixture's default thread."
             (assoc "StageReply" results))
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "continuation") :phase)))
           (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
-          (setq calls nil gptel-probe nil gptel-probe-fsm nil)
+          (setq calls nil gptel-probe nil gptel-probe-fsm nil acp-probe-buffer nil)
           ;; Replay after primary and observer consumption, but before OTHER reads.
           (niwa-workspace-inbox-replay workspace connection)
           (niwa-recording-test--offer

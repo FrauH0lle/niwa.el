@@ -107,14 +107,14 @@ reconnect it waits for fresh offers because author admission may have changed.
 Niwa saves one record per connection and thread. It contains the owner,
 the routing decision, and the events in arrival order, without their bodies.
 Binding a task keeps the thread's epoch. Close, release, or loss of the owner
-ends that epoch. Mail IDs include the epoch, so a saved copy from an earlier
-owner cannot stand in for new mail.
+ends that epoch. Mail IDs include the epoch and fact revision, so a saved
+copy from an earlier owner or a corrected offer cannot stand in for new mail.
 
 | State | What happens next |
 |---|---|
 | Held | Reconcile against a live offer and current rules. Wait if the earlier event needs a semantic verdict or a current offer. |
-| Deliver | Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID. Once the copy is saved, later events can proceed in mailbox order without waiting for a claim. |
-| Claimed | Only now does the engine see the mail. Claim checks the full mail ID, recipient, epoch, and current admission. A later close or release never cancels a claimed turn. |
+| Deliver | Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID until it has a saved head. Later events can be published, but neither session engine can take them up ahead of an earlier unclaimed event on that thread. |
+| Claimed | The responsible session's engine sees only the copy that matches the live offer, recipient, epoch, and current admission. A later close or release never cancels a claimed turn. |
 | Dropped | Acknowledge the durable outcome. A repeat offer does not restart work. |
 
 The connector is acknowledged after a claim or drop, not after publication.
@@ -123,6 +123,12 @@ worker. The claim step retires stale copies, including those left in a TRAMP
 mailbox; the text can remain on disk until then. A confirmed task that later
 disappears ends its epoch. An unreadable sessions directory is not evidence
 of deletion. Upgrading to this format resets the previous Inbox store.
+
+A correction before claim replaces the cached copy and, when needed, runs
+the semantic filter again. Its call budget applies to the event, not to
+each revision. Subscribers also need a matching live offer before the
+responsible session claims it. Afterward, they can read their committed copy
+of the accepted revision even after the connector has acknowledged it.
 
 ### Route new threads through workspace chat
 
@@ -133,14 +139,17 @@ thread gets one routing mail; later admitted events on it share that decision.
 If the lead event loses admission, another eligible event on that thread can
 take its place. Router mail stays pending without waking a Plan or capped chat.
 The chat can start or bind a task with **Delegate**, or leave the thread
-unassigned. If a turn with Router authority completes without a decision,
-Niwa records **Router declined**. It acknowledges the events only after
+unassigned. For an event with no thread ID, the chat can start a one-off
+task using the connection and `event_ref`, or decline it. If a turn with
+Router authority completes without a decision, Niwa records **Router declined**.
+It acknowledges the events only after
 recording a decision, and only records a start as routed once the assignment
 is durable. Workspace chat can show forge text to anyone you share it with.
 
 A responsible task can use **Delegate hand_back** to release its binding with
-a reason. Workspace chat gets the reason, and the next qualifying event
-follows `on_new_thread` again. Neither routing nor handing back a thread
+a reason. Inbox saves the reason with the release and delivers it to
+workspace chat even if the client stops before sending it. The next qualifying
+event follows `on_new_thread` again. Neither routing nor handing back a thread
 authorizes a forge reply.
 
 ### Look up an Inbox event or thread

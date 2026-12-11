@@ -154,7 +154,8 @@
 (declare-function niwa-session-persistence-authoritative-buffer "niwa-session-persistence" (buffer))
 (declare-function niwa-session-persistence-first-user-message "niwa-session-persistence" (buffer))
 (declare-function niwa-session-persistence-flush-diagnostic-logs "niwa-session-persistence" (session))
-(declare-function niwa-session-persistence-lock-acquire "niwa-session-persistence" (session-dir buffer-name &optional session))
+(declare-function niwa-session-persistence-lock-acquire "niwa-session-persistence" (session-dir buffer-name &optional session no-prompt))
+(declare-function niwa-session-persistence-lock-release "niwa-session-persistence" (session-dir &optional session token))
 (declare-function niwa-session-persistence-notify-session-event "niwa-session-persistence" (session event &rest args))
 (declare-function niwa-session-persistence-root-buffer-for-session "niwa-session-persistence" (session &optional buffer))
 (declare-function niwa-session-persistence-root-data-buffer-p "niwa-session-persistence" (buffer))
@@ -898,6 +899,11 @@ SETTLED and FORCE.  Call ACKNOWLEDGE with (SUCCESS ERROR) after the attempt."
               (cdr pending))))
     t))
 
+(defvar niwa-session-artifacts--reserved-id nil
+  "Identity allowed to resume an interrupted, unpublished first allocation.")
+
+(autoload 'niwa-session-control-fs-directory-p "niwa-session-control-fs")
+
 (defun niwa-session-artifacts-allocate (session buffer)
   "Allocate a new durable directory for SESSION and return its path.
 Claim the lease for BUFFER without attaching it to a segment or publishing
@@ -916,12 +922,21 @@ a sidecar."
               (session-id (or (niwa-session-session-id session)
                               (error "Session has no identity")))
               (path (file-name-as-directory (file-name-concat sessions-dir session-id)))
+              (restart (and (equal session-id niwa-session-artifacts--reserved-id)
+                            (niwa-session-control-fs-directory-p path)))
               (now (format-time-string "%FT%H-%M-%S")))
          (make-directory sessions-dir t)
-         (make-directory path)
+         (if restart
+             (progn
+               (unless (niwa-session-persistence-lock-acquire path (buffer-name buffer) session t)
+                 (user-error "Reserved session %s is held by another writer" session-id))
+               (when (plist-get (niwa-session-lease session) :publication-head)
+                 (niwa-session-persistence-lock-release path session)
+                 (user-error "Reserved session %s already has a saved head" session-id)))
+           (make-directory path))
          (make-directory (file-name-concat path "agents") t)
          (make-directory (file-name-concat path "file-history") t)
-         (niwa-session-persistence-lock-acquire path (buffer-name buffer) session)
+         (unless restart (niwa-session-persistence-lock-acquire path (buffer-name buffer) session))
          (setf (niwa-session-session-id session) session-id
                (niwa-session-save-path session) path
                (niwa-session-created-at session) now
