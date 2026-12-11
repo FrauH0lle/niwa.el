@@ -546,6 +546,7 @@ An unreadable store reserves every row without asserting its kind."
                (if failure (list :ok :json-false :message failure) (list :ok t)))))))
 
 (declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace))
+(declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
 (declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
 
 (defun niwa-collaboration-lobby--connection-frame (lobby peer frame)
@@ -559,7 +560,8 @@ An unreadable store reserves every row without asserting its kind."
            (req (plist-get frame :reqId))
            (list-rows (lambda ()
                         (niwa-collaboration--send-guarded
-                         lobby peer (list :t "connections" :rows (niwa-connections--browser-rows workspace))))))
+                         lobby peer (list :t "connections" :rows (niwa-connections--browser-rows workspace)
+                                          :connectors (niwa-connections--browser-connectors))))))
       (if (equal (plist-get frame :t) "connections-refresh") (funcall list-rows)
         (when (niwa-collaboration--request-id-p req)
           (niwa-connections--browser-action

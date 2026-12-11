@@ -863,7 +863,17 @@ just before replacing the file. This protects concurrent edits only from writers
 that honor Emacs file locks; an external writer that ignores the lock can still
 race the replacement. Changes that need acceptance require a second confirmation;
 existing permissions remain in force until then.
-Adding connections and editing matchers still happen in Emacs.
+**+ Add connection** creates a new connection from a connector the host admin
+has already installed. The form is built from that package's settings
+description. The browser never installs packages or receives credentials. The
+name must be new: an existing, removed or concurrently created name is refused,
+and a create never replaces a file. Creating always asks for acceptance, and
+saving enables the connection. A connector updated on the host refuses the
+draft and reloads the form with what you typed. Before a browser test or save
+can hand the connector its credential, the host checks each destination
+setting against its approved list (see
+[credential destinations](workspace-providers.md#credential-destinations)).
+Editing matchers still happens in Emacs.
 
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due

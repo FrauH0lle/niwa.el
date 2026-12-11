@@ -12,6 +12,8 @@ access for the enabled surfaces. **Test connection** reads metadata and
 never posts. Posting capability is advisory; it does not prove a particular
 token or thread allows comments. Do not send a token to another GitLab
 origin: run connectors for different hosts with separate credentials.
+Owners adding a connection from the browser lobby can choose only origins
+listed in `niwa-connections-browser-destinations` (default: `https://gitlab.com`).
 
 **Credential isolation:** with the default command, admitted shell work on
 the same host can read `GITLAB_TOKEN`. To keep it out of reach, install a copy

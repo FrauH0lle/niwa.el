@@ -245,6 +245,119 @@ test('owner edits and confirms pending connection settings at phone size', async
   }
 });
 
+test('an owner adds a connection from an installed connector, phone and desktop', async () => {
+  const browser = await chromium.launch();
+  const original = answers[lobbyRoom.id];
+  const gitlab = schema => ({name: 'gitlab', version: '1.0.0', schema, outbox: {reply_permission: 'draft_only'}, fields: [
+    {key: 'host', type: 'string', label: 'GitLab origin', default: 'https://gitlab.com', choices: ['https://gitlab.example.org']},
+    // Defined only by the package description; the viewer has no list of its own.
+    {key: 'poll_seconds', type: 'integer', label: 'Poll interval', minimum: 5, default: 60},
+    {key: 'project', type: 'string', label: 'Project', required: true},
+    {key: 'token', label: 'Token', secret: true}]});
+  const github = {name: 'github', version: '1.0.0', schema: 'g1', fields: [
+    {key: 'repository', type: 'string', label: 'Repository', required: true}]};
+  let host;
+  answers[lobbyRoom.id] = (frame, reply) => {
+    original(frame, reply);
+    const list = () => reply({t: 'connections', rows: host.rows, connectors: host.connectors});
+    if (frame.t === 'connections-refresh') list();
+    if (frame.t !== 'connection-action') return;
+    reply({t: frame.t, reqId: frame.reqId, ...host.replies.shift()(frame)});
+    list();
+  };
+  try {
+    for (const viewport of [PHONE, WIDE]) {
+      host = {rows: [], connectors: [], replies: []};
+      const page = await open(browser, viewport);
+      await page.goto(lobbyRoom.link);
+      await page.getByRole('tab', {name: 'Connections'}).click();
+      const pane = page.locator('#lobby-connections');
+      await pane.getByText('The host admin must install a connector first.', {exact: false}).waitFor();
+      await page.getByRole('button', {name: '+ Add connection'}).click();
+      const sheet = page.getByRole('dialog', {name: 'Add connection'});
+      await sheet.getByText('No connectors are installed. Ask the host admin to install one.').waitFor();
+      assert.equal(await sheet.getByRole('button', {name: 'Save', exact: true}).count(), 0);
+      await sheet.getByRole('button', {name: 'Close', exact: true}).click();
+
+      host.connectors = [github, gitlab('s1')];
+      await page.push[lobbyRoom.id]({t: 'connections', rows: [], connectors: host.connectors});
+      await pane.getByText('No connections yet.').waitFor();
+      await page.getByRole('button', {name: '+ Add connection'}).click();
+      await sheet.getByRole('textbox', {name: 'Repository'}).waitFor();
+      await sheet.getByRole('textbox', {name: 'Connection name'}).fill('work');
+      await sheet.getByRole('combobox', {name: 'Connector'}).selectOption('gitlab');
+      const origin = sheet.getByRole('combobox', {name: 'GitLab origin'});
+      // gitlab.com is the package default, but this host approves only its work origin.
+      assert.equal(await origin.inputValue(), '');
+      assert.equal(await sheet.getByRole('textbox', {name: 'Connection name'}).inputValue(), 'work');
+      await sheet.getByRole('textbox', {name: 'Project'}).fill('group/subgroup/project');
+      await sheet.getByText('Read only by the connector. Never stored in Niwa.').waitFor();
+      await sheet.getByText('Saving enables the connection.', {exact: false}).waitFor();
+      if (viewport === PHONE) {
+        assert.equal((await rect(sheet)).bottom, PHONE.height);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      const test = sheet.getByRole('button', {name: 'Test connection'});
+      await test.click();
+      assert.equal(await origin.evaluate(node => node.validity.valid), false, 'an origin must be chosen');
+      await origin.selectOption('https://gitlab.example.org');
+      host.replies.push(() => ({ok: false, code: 'connection-destination',
+        message: 'GitLab origin is not a host-approved destination for the connector\'s credential (connection-destination).'}));
+      let action = sent(page, 'connection-action');
+      await test.click();
+      const probe = await action;
+      assert.deepEqual({...probe, reqId: 0, ownerToken: 0}, {t: 'connection-action', reqId: 0, ownerToken: 0, action: 'test',
+        name: 'work', connector: 'gitlab', schema: 's1', values: {host: 'https://gitlab.example.org', project: 'group/subgroup/project'}});
+      await sheet.getByRole('status').getByText(/host-approved destination/).waitFor();
+
+      // A connector updated on the host refuses the stale draft and reloads it, keeping what was typed.
+      host.replies.push(() => { host.connectors = [github, gitlab('s2')];
+        return {ok: false, stale: true, message: 'The connector changed on the host. Review the form and try again.'}; });
+      action = sent(page, 'connection-action');
+      await sheet.getByRole('button', {name: 'Save', exact: true}).click();
+      assert.equal((await action).action, 'create');
+      await sheet.getByRole('status').getByText('The connector changed on the host. Review the form.').waitFor();
+      assert.equal(await sheet.getByRole('textbox', {name: 'Project'}).inputValue(), 'group/subgroup/project');
+      assert.equal(await origin.inputValue(), 'https://gitlab.example.org');
+
+      // Creation always asks; Cancel leaves the draft unsaved.
+      const offer = () => ({ok: false, accept: {digest: 'd2', disclosure: 'Matching messages start work without asking you.',
+        changes: [{label: 'Project', from: 'Not set', to: 'group/subgroup/project'}]}});
+      host.replies.push(offer);
+      action = sent(page, 'connection-action');
+      await sheet.getByRole('button', {name: 'Save', exact: true}).click();
+      const offered = await action;
+      assert.equal(offered.schema, 's2');
+      assert.equal(offered.rev, undefined);
+      await sheet.getByText(/Project: Not set → group\/subgroup\/project/).waitFor();
+      await sheet.getByRole('button', {name: 'Cancel'}).click();
+      host.replies.push(offer, frame => {
+        host.rows = [{name: frame.name, connector: 'gitlab', version: '1.0.0', status: 'Connecting', rev: 'r1', values: frame.values, fields: []}];
+        return {ok: true};
+      });
+      action = sent(page, 'connection-action');
+      await sheet.getByRole('button', {name: 'Save', exact: true}).click();
+      assert.equal((await action).accept, undefined);
+      action = sent(page, 'connection-action');
+      await sheet.getByRole('button', {name: 'Accept and save'}).click();
+      assert.equal((await action).accept, 'd2');
+      await sheet.waitFor({state: 'hidden'});
+      await page.getByRole('button', {name: /work · gitlab · 1\.0\.0.*Connecting/}).waitFor();
+      await page.getByRole('button', {name: '+ Add connection'}).waitFor();
+      await page.context().close();
+    }
+    // A full link without the owner token has no Connections tab and no Add.
+    const full = await open(browser, WIDE);
+    await full.goto(lobbyRoom.link.split('.')[0] + '.' + base64url(lobbyRoom.secret.slice(0, 48)));
+    await full.locator('#lobby-list > li').first().waitFor();
+    assert.equal(await full.getByRole('tab', {name: /Connections/}).count(), 0);
+    assert.equal(await full.locator('#connection-add').count(), 0);
+  } finally {
+    answers[lobbyRoom.id] = original;
+    await browser.close();
+  }
+});
+
 test('a shared receipt opens the exact Outbox send only for an owner', async () => {
   const browser = await chromium.launch();
   const original = answers[sessionRoom.id];

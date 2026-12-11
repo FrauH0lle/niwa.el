@@ -62,6 +62,8 @@
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
     let connectionsTab, connectionsPane, connectionList, sheet, editing, request;
+    // Installed connectors the host offers for a new connection.
+    let connectors = [];
 
     // The header already names the project, and the tabs, when shown,
     // stand in for this heading on screen; it labels the section for
@@ -308,14 +310,19 @@
       connectionsPane.setAttribute('aria-labelledby', connectionsTab.id);
       connectionsPane.hidden = true;
       connectionList = el('ul', 'lobby-list');
-      connectionsPane.append(connectionList);
+      const add = el('button', 'btn quiet', '+ Add connection');
+      add.type = 'button';
+      add.id = 'connection-add';
+      add.addEventListener('click', () => openAdd());
+      connectionsPane.append(add, connectionList);
       section.append(connectionsPane);
     }
 
     const changeText = changes => (changes || []).map(({label, from, to}) => `${label}: ${from} → ${to}`);
-    const connectionTitle = row => [row.name, row.connector, row.version].filter(Boolean).join(' · ');
-    function connections(rows) {
+    const connectionTitle = row => row.create ? 'Add connection' : [row.name, row.connector, row.version].filter(Boolean).join(' · ');
+    function connections(rows, installed) {
       if (!connectionList || !state.owner || !Array.isArray(rows)) return;
+      connectors = Array.isArray(installed) ? installed : [];
       connectionsTab.textContent = rows.some(row => row.pending || row.error) ? 'Connections •' : 'Connections';
       showRows(connectionList, rows.map(row => ({...row, id: row.name})), row => {
         const item = el('li', 'lobby-row');
@@ -327,14 +334,32 @@
         item.append(open);
         return item;
       });
-      if (!rows.length) connectionList.append(el('li', 'lobby-empty', 'No connections. Add one in Emacs.'));
-      if (sheet?.open && editing) {
+      if (!rows.length) {
+        connectionList.append(el('li', 'lobby-empty', connectors.length ? 'No connections yet.'
+          : 'No connections. The host admin must install a connector first.'));
+      }
+      if (sheet?.open && editing?.row.create) {
+        // Keep the draft when the host's connector description changed under it.
+        const latest = connectors.find(c => c.name === editing.row.connector);
+        if (editing.row.connector && !request && latest?.schema !== editing.row.schema) {
+          openAdd(latest?.name, editing.draft(), 'The connector changed on the host. Review the form.');
+        }
+      } else if (sheet?.open && editing) {
         const latest = rows.find(row => row.name === editing.row.name);
         if (!latest) sheet.close();
         else if (typeof latest.rev === 'string' && latest.rev !== editing.row.rev) {
           openConnection(latest, 'Changed in Emacs. Reloaded.');
         }
       }
+    }
+
+    // A new connection is a draft row built from the installed connector's description.
+    function openAdd(name, draft = {name: '', values: {}}, message) {
+      const connector = connectors.find(c => c.name === name) || connectors[0];
+      openConnection(connector
+        ? {...connector, create: true, connector: connector.name, name: draft.name, values: draft.values,
+           status: 'Saving enables the connection. It watches from now under these rules.'}
+        : {create: true, status: 'No connectors are installed. Ask the host admin to install one.'}, message);
     }
 
     function openConnection(row, message) {
@@ -365,10 +390,41 @@
       const values = Object.assign(Object.create(null), row.values);
       const fresh = {row, status};
       editing = fresh;
+      let nameInput;
+      if (row.create && row.connector) {
+        const pick = el('select', 'sheet-input');
+        pick.id = 'connection-connector';
+        for (const c of connectors) {
+          const option = el('option', '', [c.name, c.version].filter(Boolean).join(' '));
+          option.value = c.name;
+          pick.append(option);
+        }
+        pick.value = row.connector;
+        pick.addEventListener('change', () => openAdd(pick.value, {name: nameInput.value, values: {}}));
+        const pickLabel = el('label', 'sheet-label', 'Connector');
+        pickLabel.htmlFor = pick.id;
+        nameInput = el('input', 'sheet-input');
+        nameInput.id = 'connection-name';
+        nameInput.required = true;
+        nameInput.pattern = '[A-Za-z0-9][A-Za-z0-9_.\\-]*';
+        nameInput.setAttribute('autocapitalize', 'off');
+        nameInput.setAttribute('autocorrect', 'off');
+        nameInput.spellcheck = false;
+        nameInput.value = row.name || '';
+        nameInput.addEventListener('input', () => dismiss?.());
+        const nameLabel = el('label', 'sheet-label', 'Connection name');
+        nameLabel.htmlFor = nameInput.id;
+        form.append(pickLabel, pick, nameLabel, nameInput,
+                    el('span', 'sheet-hint', 'A new name for this workspace. Letters, digits, ".", "_" or "-".'));
+        fresh.draft = () => ({name: nameInput.value, values: {...values}});
+      }
       let dismiss, pending;
       async function act(trigger, action, extra = {}) {
         if (request || dismiss || !sheet.open) return;
-        const frame = {t: 'connection-action', reqId: ++requestSequence, action, name: row.name, rev: row.rev, ...extra};
+        const target = row.create
+          ? {action: action === 'save' ? 'create' : action, name: nameInput.value, connector: row.connector, schema: row.schema}
+          : {action, name: row.name, rev: row.rev};
+        const frame = {t: 'connection-action', reqId: ++requestSequence, ...target, ...extra};
         const label = trigger.textContent;
         request = {frame, trigger, label, editing: fresh, confirm: offer => {
           if (action === 'save' && extra.values !== row.values && JSON.stringify(extra.values) !== JSON.stringify(values)) {
@@ -388,7 +444,7 @@
       const save = button('Save', () => { if (form.reportValidity()) act(save, 'save', draft()); }, 'btn');
       const changed = () => {
         dismiss?.();
-        save.disabled = JSON.stringify(values) === JSON.stringify(row.values);
+        save.disabled = !row.create && JSON.stringify(values) === JSON.stringify(row.values);
         if (pending) pending.disabled = !save.disabled;
       };
       function field({key, label = key, help, type, items, required, minimum, default: fallback, secret},
@@ -404,6 +460,12 @@
           input.id = id;
           caption.htmlFor = id;
           if (choices) {
+            // A default the host does not offer must not look selected.
+            if (fallback == null || !choices.some(([value]) => value === fallback)) {
+              input.append(el('option', '', 'Choose…'));
+              input.firstChild.value = '';
+              input.required = true;
+            }
             for (const [value, name] of choices) {
               const option = el('option', '', name);
               option.value = value;
@@ -427,6 +489,7 @@
             reset.hidden = !explicit;
             if (type === 'boolean') input.checked = (explicit ? source[key] : fallback) === true;
             else input.value = explicit ? (Array.isArray(source[key]) ? source[key].join(', ') : source[key]) : choices ? fallback : '';
+            if (choices && input.selectedIndex < 0) input.value = '';
           };
           paint(Object.hasOwn(source, key));
           input.addEventListener('input', () => {
@@ -456,7 +519,7 @@
         form.append(pending);
       }
       if (row.fields) {
-        row.fields.forEach(spec => field(spec));
+        row.fields.forEach(spec => field(spec, values, undefined, spec.choices?.map(value => [value, value])));
         const permissions = [['draft_only', 'Draft only'], ['reviewed', 'Reviewed'], ['allow', 'Allow']];
         const section = (name, key) => (value, reset) => {
           const next = {...values[name]};

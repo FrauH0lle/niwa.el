@@ -18,9 +18,23 @@
 
 (define-error 'niwa-connections-stale "Connection changed in Emacs")
 (define-error 'niwa-connections-busy "Connection is busy in Emacs. Try again after the edit finishes")
+(define-error 'niwa-connections-name-used
+  "Connection name already used; choose a fresh name for a new source" 'user-error)
+(define-error 'niwa-connections-destination "Destination is not host-approved")
 (autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
 (defvar niwa-connections--accept-key nil
   "Host-local key for browser acceptance digests.")
+
+(defcustom niwa-connections-browser-destinations nil
+  "Credential destinations a browser owner may choose, by connector name.
+Each entry is (CONNECTOR VALUE...).  A connector setting whose description
+marks it \"destination\" (such as the GitLab origin) receives the
+connector's credential.  Browser tests and saves may set it only to a listed
+VALUE, to the connection's already accepted value, or, when CONNECTOR has no
+entry, to the description's default.  Settings made in Emacs are not limited."
+  :type '(alist :key-type (string :tag "Connector")
+                :value-type (repeat (string :tag "Value")))
+  :group 'niwa)
 
 (defun niwa-connections--directory (workspace)
   "Return the directory of connection settings in WORKSPACE."
@@ -213,10 +227,14 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
     (unless (and (niwa-connector--name-p name) (memq enabled '(t :false))
                  (hash-table-p overrides))
       (error "Invalid connection file for %s" connection))
-    (let* ((package (niwa-connector-read-package (niwa-connector--installed-root name)))
-           (description (niwa-connections--read (niwa-connector-package-settings package))))
+    (pcase-let ((`(,package ,description) (niwa-connections--installed name)))
       (unless (equal name (niwa-connector-package-name package)) (error "Connector name changed"))
       (list config package description (niwa-connections--effective package description overrides)))))
+
+(defun niwa-connections--installed (name)
+  "Return (PACKAGE DESCRIPTION) for installed connector NAME."
+  (let ((package (niwa-connector-read-package (niwa-connector--installed-root name))))
+    (list package (niwa-connections--read (niwa-connector-package-settings package)))))
 
 (defun niwa-connections--narrowing-p (old effective)
   "Return non-nil only when EFFECTIVE provably narrows OLD without changing inputs."
@@ -312,7 +330,8 @@ REV may be `absent' when creating a new connection."
              file data 'utf-8-unix #o600
              (lambda (path)
                (unless (equal rev (condition-case nil (niwa-connections--file-rev path) (file-missing 'absent)))
-                 (signal 'niwa-connections-stale nil))))
+                 ;; Creation never replaces a file that appeared meanwhile.
+                 (signal (if (eq rev 'absent) 'niwa-connections-name-used 'niwa-connections-stale) nil))))
           (unlock-file file))))))
 
 (defun niwa-connections--reference (file name)
@@ -365,7 +384,34 @@ REV, if provided, must still match at the file replacement."
   "Keep OLD connection identity when applying EFFECTIVE settings."
   (when (and old (or (plist-get old :removed)
                      (not (equal (plist-get old :source) (plist-get effective :source)))))
-    (user-error "Connection name already used; choose a fresh name for a new source")))
+    (signal 'niwa-connections-name-used nil)))
+
+(defun niwa-connections--require-absent (workspace connection)
+  "Refuse to create CONNECTION if its file exists in WORKSPACE."
+  (when (file-exists-p (niwa-connections--file workspace connection))
+    (signal 'niwa-connections-name-used nil)))
+
+(defun niwa-connections--destinations (package key field old)
+  "Return the host-approved values of PACKAGE's destination FIELD named KEY.
+The value in OLD, the connection's accepted settings, stays approved."
+  (delete-dups
+   (delq nil (append (or (cdr (assoc (niwa-connector-package-name package)
+                                     niwa-connections-browser-destinations))
+                         (list (gethash "default" field)))
+                     (when-let* ((values (plist-get old :provider-values)))
+                       (list (gethash key (json-parse-string values))))))))
+
+(defun niwa-connections--check-destinations (package description effective old)
+  "Refuse EFFECTIVE unless each destination setting of PACKAGE is host-approved.
+DESCRIPTION marks destinations; OLD is the accepted settings.  An origin the
+browser supplies does not show that the connector's credential belongs there."
+  (let ((fields (niwa-connections--object (gethash "fields" description)))
+        (values (json-parse-string (plist-get effective :provider-values))))
+    (dolist (key (niwa-connections--keys fields))
+      (let ((field (gethash key fields)))
+        (when (and (eq t (gethash "destination" field))
+                   (not (member (gethash key values) (niwa-connections--destinations package key field old))))
+          (signal 'niwa-connections-destination (list (or (gethash "label" field) key))))))))
 
 (defun niwa-connections--current-configuration (instance)
   "Return INSTANCE's live configuration reply or terminal rejection."
@@ -466,8 +512,7 @@ Call DONE with the configured message, or display its summary in Emacs."
   (let* ((name (niwa-connector--read-installed-name "Connector: "))
          (connection (read-string "New connection name: "))
          (config (niwa-connections--object)))
-    (when (file-exists-p (niwa-connections--file workspace connection))
-      (user-error "Connection %s already exists" connection))
+    (niwa-connections--require-absent workspace connection)
     (puthash "connector" name config)
     (puthash "enabled" t config)
     (puthash "values" (niwa-connections--object) config)
@@ -530,6 +575,42 @@ Call DONE with the configured message, or display its summary in Emacs."
       (diff before after nil))
     (vconcat (nreverse changes))))
 
+(defun niwa-connections--browser-fields (package description old)
+  "Project DESCRIPTION's fields of PACKAGE for an owner viewer.
+Secret fields keep only their label and help.  Destination fields list
+their host-approved choices given OLD, the accepted settings."
+  (let ((fields (niwa-connections--object (gethash "fields" description))))
+    (vconcat
+     (cl-loop for key in (niwa-connections--keys fields)
+              for field = (gethash key fields)
+              for secret = (eq t (gethash "secret" field))
+              collect (append
+                       (list :key key)
+                       (cl-loop for attr in (if secret '("label" "help" "secret")
+                                              '("label" "help" "type" "items" "required" "minimum" "default"))
+                                for value = (gethash attr field)
+                                when value append (list (intern (concat ":" attr)) value))
+                       (when (and (not secret) (eq t (gethash "destination" field)))
+                         (list :choices (vconcat (niwa-connections--destinations package key field old)))))))))
+
+(defun niwa-connections--schema (package description)
+  "Identify PACKAGE's manifest and settings DESCRIPTION for stale-draft checks."
+  (secure-hash 'sha256 (concat (niwa-connector-package-manifest-hash package)
+                               (json-serialize (niwa-connections--sorted-json description)))))
+
+(defun niwa-connections--browser-connectors ()
+  "Project installed connectors an owner viewer may add a connection for."
+  (vconcat
+   (cl-loop for name in (niwa-connector--package-names)
+            for entry = (ignore-errors
+                          (pcase-let ((`(,package ,description) (niwa-connections--installed name)))
+                            (list :name name :version (niwa-connector-package-version package)
+                                  :schema (niwa-connections--schema package description)
+                                  :fields (niwa-connections--browser-fields package description nil)
+                                  :inbox (niwa-connections--object (gethash "inbox" description))
+                                  :outbox (niwa-connections--object (gethash "outbox" description)))))
+            when entry collect entry)))
+
 (defun niwa-connections--browser-rows (workspace)
   "Project WORKSPACE's validated connection settings for an owner viewer."
   (vconcat
@@ -539,7 +620,6 @@ Call DONE with the configured message, or display its summary in Emacs."
                              (`(,config ,package ,description ,effective)
                               (niwa-connections--config workspace name snapshot))
                              (old (niwa-workspace-inbox-connection-settings workspace name))
-                             (fields (niwa-connections--object (gethash "fields" description)))
                              (enabled (eq t (gethash "enabled" config t)))
                              (result (when-let* ((instance (niwa-connections--instance workspace name)))
                                        (niwa-connections--current-configuration instance))))
@@ -551,15 +631,7 @@ Call DONE with the configured message, or display its summary in Emacs."
                          :values (gethash "values" config)
                          :inbox (niwa-connections--object (gethash "inbox" description))
                          :outbox (niwa-connections--object (gethash "outbox" description))
-                         :fields (vconcat
-                                  (cl-loop for key in (niwa-connections--keys fields)
-                                           for field = (gethash key fields)
-                                           collect (cons :key (cons key
-                                            (cl-loop for attr in (if (eq t (gethash "secret" field))
-                                                                     '("label" "help" "secret")
-                                                                   '("label" "help" "type" "items" "required" "minimum" "default"))
-                                                     for value = (gethash attr field)
-                                                     when value append (list (intern (concat ":" attr)) value)))))))
+                         :fields (niwa-connections--browser-fields package description old))
                    (when (and enabled result (not (eq t (gethash "ok" result))))
                      (let ((failure (niwa-connector-configuration-result (niwa-connector-package-name package) result)))
                        (list :error (plist-get failure :error) :code (plist-get failure :code))))
@@ -578,6 +650,12 @@ Call DONE with the configured message, or display its summary in Emacs."
                   (list :ok :json-false :code "connection-busy" :message (error-message-string err)))
                  (niwa-connections-stale
                   (list :ok :json-false :stale t :message "Connection changed in Emacs."))
+                 (niwa-connections-name-used
+                  (list :ok :json-false :code "connection-name-used" :message (error-message-string err)))
+                 (niwa-connections-destination
+                  (list :ok :json-false :code "connection-destination"
+                        :message (format "%s is not a host-approved destination for the connector's credential (connection-destination). Ask the host admin to approve it."
+                                         (cadr err))))
                  (niwa-workspace-writer-held
                   (list :ok :json-false :code "connection-writer-held"
                         :message "Another host holds the workspace writer claim (connection-writer-held)."))
@@ -586,18 +664,45 @@ Call DONE with the configured message, or display its summary in Emacs."
     (funcall reply result)))
 
 (defun niwa-connections--apply-frame (workspace frame reply)
-  "Apply FRAME in WORKSPACE and return the result or defer REPLY for a probe."
-  (pcase-let* ((name (plist-get frame :name)) (action (plist-get frame :action))
-               (`(,rev . ,snapshot) (niwa-connections--snapshot workspace name)))
+  "Apply FRAME in WORKSPACE and return the result or defer REPLY for a probe.
+A FRAME naming a `:connector' is a new connection draft: it can only test or
+create, and never replaces an existing or retired connection."
+  (let ((name (plist-get frame :name)) (action (plist-get frame :action))
+        (connector (plist-get frame :connector)))
     (catch 'connection-result
-      (unless (or (equal action "test") (equal rev (plist-get frame :rev)))
-        (signal 'niwa-connections-stale nil))
-      (pcase-let* ((`(,config ,package ,description ,saved) (niwa-connections--config workspace name snapshot))
+      (when connector
+        (unless (member action '("test" "create")) (user-error "Unknown connection action"))
+        (unless (niwa-connector--name-p name)
+          (throw 'connection-result
+                 (list :ok :json-false :code "connection-invalid-name"
+                       :message "Start the name with a letter or digit; then use letters, digits, '.', '_' or '-'.")))
+        (niwa-connections--require-absent workspace name)
+        (when (niwa-workspace-inbox-connection-settings workspace name)
+          (signal 'niwa-connections-name-used nil))
+        (unless (and (member connector (niwa-connector--package-names))
+                     (equal (plist-get frame :schema)
+                            (apply #'niwa-connections--schema (niwa-connections--installed connector))))
+          (throw 'connection-result
+                 (list :ok :json-false :stale t
+                       :message "The connector changed on the host. Review the form and try again."))))
+      (pcase-let* ((`(,rev . ,snapshot) (if connector '(absent) (niwa-connections--snapshot workspace name)))
+                   (_ (unless (or connector (equal action "test") (equal rev (plist-get frame :rev)))
+                        (signal 'niwa-connections-stale nil)))
+                   (`(,config ,package ,description ,saved)
+                    (if connector
+                        (let ((config (niwa-connections--object)))
+                          (puthash "connector" connector config)
+                          (puthash "enabled" t config)
+                          (cons config (append (niwa-connections--installed connector) '(nil))))
+                      (niwa-connections--config workspace name snapshot)))
+                   (old (niwa-workspace-inbox-connection-settings workspace name))
                    (values (plist-get frame :values))
-                   (effective (if (plist-member frame :values)
+                   (effective (if (or connector (plist-member frame :values))
                                   (progn (unless (hash-table-p values) (user-error "Expected a values object"))
                                          (niwa-connections--effective package description values))
                                 saved)))
+        ;; Check before the probe or activation can hand the credential over.
+        (unless (equal action "keep") (niwa-connections--check-destinations package description effective old))
         (pcase action
           ("test"
            (niwa-connections--probe workspace name package effective
@@ -605,9 +710,9 @@ Call DONE with the configured message, or display its summary in Emacs."
                                       (funcall reply (list :ok t :test (niwa-connector-configuration-result
                                                                      (niwa-connector-package-name package) message)))))
            (throw 'connection-result nil))
-          ("keep" (niwa-connections--keep workspace name config package description
-                                          (niwa-workspace-inbox-connection-settings workspace name) rev))
-          ("save"
+          ("keep" (niwa-connections--keep workspace name config package description old rev))
+          ((or "save" "create")
+           (unless (eq (null connector) (equal action "save")) (user-error "Unknown connection action"))
            (when values (puthash "values" values config))
            (niwa-connections--save
             workspace name config effective

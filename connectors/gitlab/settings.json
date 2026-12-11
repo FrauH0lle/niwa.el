@@ -1,7 +1,7 @@
 {
   "source_fields": ["host", "project"],
   "fields": {
-    "host": {"type": "string", "default": "https://gitlab.com", "label": "GitLab origin", "help": "HTTPS origin without a path."},
+    "host": {"type": "string", "default": "https://gitlab.com", "destination": true, "label": "GitLab origin", "help": "HTTPS origin without a path."},
     "project": {"type": "string", "required": true, "label": "Project", "help": "Namespace/project path or numeric project ID."},
     "mention": {"type": "string", "default": "", "label": "Agent mention", "help": "GitLab username without @; blank uses the authenticated username."},
     "issues": {"type": "boolean", "default": true, "label": "Watch issues"},

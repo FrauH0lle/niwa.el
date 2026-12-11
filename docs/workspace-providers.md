@@ -22,6 +22,9 @@ forge <- connector <- Outbox send   <- approved reply
    review the rules, and save. **Test connection** checks credentials and
    repository or project metadata in a separate process. It does not read
    event feeds, post, or take the writer claim. Its posting check is advisory.
+   An owner link offers the same form under **Connections → + Add
+   connection** in the workspace lobby, so no SSH or Emacs session is needed
+   once the package and credentials are on the host.
 3. Give **Allowed users** as provider account IDs, not usernames. A blocked
    ID always wins. Automatic collaborator or member admission is optional;
    an inconclusive membership check does not admit work. By default an
@@ -56,6 +59,24 @@ connector under a separate account or container using a wrapped manifest
 command, with only the connector credential and per-connection state mounted
 there. The wrapper must preserve stdin and stdout. Keep secrets out of
 connection JSON and manifest command arguments.
+
+### Credential destinations
+
+A setting marked `"destination": true` in a package's settings description,
+such as the GitLab origin, decides where the connector sends its credential.
+An HTTPS origin typed in the browser does not show that the token belongs to
+that server. Browser tests and saves therefore accept a destination only from
+`niwa-connections-browser-destinations`, or the connection's already accepted
+value. Without an entry for the connector, only the description's default is
+accepted. Niwa checks this before starting the connector. To let owners add a
+self-hosted GitLab project from the browser, the host admin adds:
+
+```elisp
+(setq niwa-connections-browser-destinations
+      '(("gitlab" "https://gitlab.example.org")))
+```
+
+The browser then offers only the listed origins. The Emacs form is not limited.
 
 ### Migrating from the pinned GitHub issue adapter
 
@@ -273,8 +294,8 @@ A package has a `niwa-connector.json` with `name`, `version`, `protocol: 1`,
 `provides` (`inbox`, `outbox`, or both). Packages live under the Niwa user
 directory in `connectors/`, separate from harness plugins. The shipped
 settings descriptions are examples of typed fields, defaults, source-identity
-fields, secret metadata, and the Inbox/Outbox policy fields. The connector
-does not receive the Niwa rules or reply ceiling.
+fields, secret metadata, credential destinations, and the Inbox/Outbox policy
+fields. The connector does not receive the Niwa rules or reply ceiling.
 
 Run the command in the package directory. Exchange one JSON object per line
 on standard input/output; log diagnostics to stderr. Do not write credential
