@@ -10,17 +10,29 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- **Always-on niwa**: event sources and a gateway, a durable inbox, a
-  dispatcher for event-triggered standing assignments, mandates with ceilings,
-  and an unattended toggle. Goals and settled decisions are in
-  `.scratch/always-on/map.md`, a wayfinder map whose open tickets are in
-  `.scratch/always-on/issues/`. Design references:
+- **Always-on niwa: validate on a real deployment.** The workspace super
+  agent is integrated: GitHub and GitLab connectors feed the durable Inbox,
+  the Router assigns threads, and schedules, the watchdog and the Outbox
+  support unattended work and public replies with receipts; see
+  [Workspace provider connections](workspace-providers.md). Next, run one
+  report-only workflow on a real deployment, such as Dependabot PR triage.
+  The earlier prototype's pilot found model-only filtering unreliable: give
+  the session bounded inputs and base-aware CI results. Recheck the
+  providers' subscription terms before relying on unattended use. Unattended
+  sessions are the first candidates for lean guidance and tools; see
+  [Work-mode tool sets](#work-mode-tool-sets). Design references:
   [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
   and [Exploring super agent design](https://ghost.p2lab.com/exploring-super-agent-design/).
-  The workspace super agent is implemented on branch
-  `workspace-super-agent/integration` but not yet tested. Its autonomous
-  sessions are the first candidates for lean guidance and tools; see
-  [Work-mode tool sets](#work-mode-tool-sets).
+- **Reviewed PR/MR publishing and merging** (only for a concrete workflow):
+  connectors currently post replies but never publish branches, open or merge
+  PRs/MRs, or dispatch CI. If a workflow needs that, review the exact commit
+  and destination through the Outbox, and match an existing PR/MR by source
+  project and branch rather than opening a duplicate. Reporting, publishing,
+  merging and dispatching CI each need their own approval; none implies
+  another. Bind a merge approval to the forge, repository, PR/MR, head and
+  target, and reconcile an uncertain write instead of resending it. GitLab's
+  merge `sha` pins the source head but not the target, so test stale heads,
+  retargeting and replay.
 - **Stranded agents: detect, recover and prevent.** In one session tree
   with about 20 retained agents (2026-12-01), turns repeatedly stopped
   without anyone noticing: a fail-closed PreToolUse hook timed out under
