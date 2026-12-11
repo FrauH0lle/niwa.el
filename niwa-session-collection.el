@@ -255,7 +255,10 @@ Cache observations only; the editor still checks authority and pins at deletion.
                               (lambda (result) (niwa-session-collection--observed session job directory batch result)))))
                 (while (and (not (plist-get job :worker))
                             (plist-get job :remaining)
-                            (< count 8)
+                            ;; Summaries cached at publication cost nothing;
+                            ;; the deadline bounds the slice.  Eight a slice
+                            ;; took six minutes over 2,000 warm generations.
+                            (< count niwa-session-publication--collection-batch)
                             (or (zerop count) (< (float-time) deadline))
                             (not (input-pending-p)))
                   (let ((summary (niwa-session-publication-generation-summary

@@ -2239,7 +2239,9 @@ release requested while a job runs is performed when the job completes.
 
 Every committed publication, turn settlement, and lease-acquiring restore schedule publication collection
 without scanning history on the foreground path. The coalesced job reads at
-most eight generations per idle slice, yielding after 50 ms between reads.
+most 64 generations per idle slice, yielding after 50 ms between reads;
+summaries cached at publication cost almost nothing, and eight a slice took
+six minutes over 2,000 of them.
 Publication scheduling also covers a long first root turn: agent checkpoints
 must not accumulate until that root turn finally settles. Existing sessions
 use the same full scan on their next publication or lease-acquiring restore.
@@ -2278,13 +2280,17 @@ it, and steps run only while no publication is in flight. Only the lease owner
 publishes and each new generation carries its manifest, so nothing new is ever
 a deletion candidate. Each job ends with a `publication-collection` telemetry
 event.
-After a complete scan, retained manifests are validated one per step and
-mark their exact referenced files. All obsolete manifests are retired before
-any unreferenced payloads are removed, so interruption cannot leave discoverable
-heads whose bytes have been collected. Each deletion batch contains at most
-eight operations. Wholly unreferenced generation directories need no listing
-and share a batch. Up to eight partially retained generations share one
-listing program, avoiding a separate target process for each directory.
+After a complete scan, retained manifests are read up to 64 per program,
+validated, and mark their exact referenced files. All obsolete manifests are
+retired before any unreferenced payloads are removed, so interruption cannot
+leave discoverable heads whose bytes have been collected. Each deletion batch
+contains at most 64 operations. Wholly unreferenced generation directories need
+no listing and share a batch. Up to 64 partially retained generations share one
+listing program, avoiding a separate target process for each directory. A
+generation costs about three of these entries, and twenty agents published
+about three generations a second while steps ran about once a second; at one
+manifest and eight deletions per step, marking alone fell behind and nothing
+was deleted until the load stopped.
 Up to eight
 marking, enumeration, or synchronous deletion steps share the same 50 ms
 slice budget; an asynchronous deletion ends the slice immediately.

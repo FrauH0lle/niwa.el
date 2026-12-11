@@ -1672,10 +1672,19 @@ stats only new directories, not the whole history."
   (setf (plist-get plan :head)
         (plist-get (niwa-session-publication session) :head)))
 
+(defconst niwa-session-publication--collection-batch 64
+  "Most manifests, deletions or listings one collection step covers.
+Each generation costs a collection about three of them: marking or
+retiring its manifest, then removing its directory.  Twenty agents
+published about three generations a second while steps ran about once a
+second.  Marking one manifest and deleting eight entries per step fell
+behind, and nothing was deleted until the load stopped.")
+
 (defun niwa-session-publication-collect-step (session plan &optional callback)
   "Advance SESSION's collection PLAN by one bounded step.
-Read one retained manifest, enumerate up to eight generations, or delete
-up to eight files/directories.  Return non-nil while work remains.  A moved
+Read up to `niwa-session-publication--collection-batch' retained
+manifests in one program, enumerate as many generations, or delete as
+many files/directories.  Return non-nil while work remains.  A moved
 head adds its new manifests to the retained set before any further step.
 A plan survives a session that keeps publishing; errors propagate to the idle
 collection owner, which reports them and discards the plan.
@@ -1720,18 +1729,30 @@ failure signals here."
                       (plist-get plan :operations)))
     (cond
      ((plist-get plan :heads)
-      (let* ((head (car (plist-get plan :heads)))
-             (manifest (niwa-session-publication--read-publication-raw directory head)))
-        (unless manifest (error "Retained publication is unreadable: %s" head))
-        ;; Validation fixes every path below .publications, so qualification
-        ;; needs no repeated file-handler dispatch for thousands of entries.
-        (dolist (relative (cons head (mapcar (lambda (entry)
-                                              (plist-get (cdr entry) :published))
-                                            (plist-get manifest :artifacts))))
-          (let ((path (concat root relative)))
-            (puthash path t keep)
-            (puthash (file-name-directory path) t keep)))
-        (setf (plist-get plan :heads) (cdr (plist-get plan :heads))))
+      (let* ((heads (seq-take (plist-get plan :heads)
+                              niwa-session-publication--collection-batch))
+             (paths (mapcar (lambda (head)
+                              (unless (niwa-session-publication-valid-head-p head)
+                                (error "Invalid session publication head: %s" head))
+                              (niwa-session-control-fs-physical-path
+                               (niwa-session-publication--publication-path directory head)))
+                            heads)))
+        ;; One program reads the batch; marking one manifest per step fell
+        ;; behind a session publishing several generations a second.
+        (cl-mapc
+         (lambda (head path manifest)
+           (unless manifest (error "Retained publication is unreadable: %s" head))
+           (setq manifest (niwa-session-publication--validate-manifest manifest path))
+           ;; Validation fixes every path below .publications, so qualification
+           ;; needs no repeated file-handler dispatch for thousands of entries.
+           (dolist (relative (cons head (mapcar (lambda (entry)
+                                                 (plist-get (cdr entry) :published))
+                                               (plist-get manifest :artifacts))))
+             (let ((file (concat root relative)))
+               (puthash file t keep)
+               (puthash (file-name-directory file) t keep))))
+         heads paths (niwa-session-durability--read-records paths))
+        (setf (plist-get plan :heads) (nthcdr (length heads) (plist-get plan :heads))))
       t)
      ((not (plist-get plan :marked))
       ;; Artifact-only directories have no manifest and are absent from the
@@ -1746,7 +1767,8 @@ failure signals here."
             (plist-get plan :marked) t)
       t)
      ((plist-get plan :operations)
-      (let ((operations (seq-take (plist-get plan :operations) 8))
+      (let ((operations (seq-take (plist-get plan :operations)
+                                  niwa-session-publication--collection-batch))
             (expires (plist-get (niwa-session-lease session) :expires-at)))
         (unless (numberp expires)
           (error "Publication collection requires an owned lease"))
@@ -1807,7 +1829,7 @@ failure signals here."
                                            (gethash (file-name-as-directory directory)
                                                     keep))
                                          (plist-get plan :directories))
-                             8)))
+                             niwa-session-publication--collection-batch)))
               (setf (plist-get plan :operations)
                     (mapcar (lambda (directory)
                               (list :op 'delete-directory :path directory))
@@ -1821,7 +1843,8 @@ failure signals here."
                   (seq-take (seq-filter
                              (lambda (directory)
                                (gethash (file-name-as-directory directory) keep))
-                             (plist-get plan :directories)) 8))
+                             (plist-get plan :directories))
+                            niwa-session-publication--collection-batch))
                  (results (niwa-session-control-fs-run-program
                            (mapcar (lambda (directory)
                                      (list :op 'list-directory :path directory :optional t))

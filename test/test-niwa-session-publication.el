@@ -1427,6 +1427,8 @@ and its segment path."
                                      (niwa-session-artifacts-build-sidecar session (current-buffer)))
                            :commit-marker t))
              (program (symbol-function 'niwa-session-control-fs-run-program))
+             ;; Smaller than the eleven partially retained directories.
+             (niwa-session-publication--collection-batch 8)
              (largest 0))
          (dotimes (index 10)
            (niwa-session-publication-publish
@@ -1525,14 +1527,18 @@ and its segment path."
                           directory most-positive-fixnum))
               (unlisted (test-niwa-session-persistence--publish-generation
                          session directory segment "after the listing" 1))
+              (unlisted-2 (test-niwa-session-persistence--publish-generation
+                           session directory segment "also after the listing" 1))
               (current (test-niwa-session-persistence--publish-generation
                         session directory segment "current" 2))
               (plan (niwa-session-publication-collection-plan session summaries listed)))
          (should-not (member unlisted (plist-get plan :candidates)))
          (niwa-session-publication-collect-step session plan)
          (should (equal current (plist-get plan :head)))
-         ;; Following the head queued it, and this step marked it first.
+         ;; Following the head queued both, and this one step marked them.
          (should (gethash (concat (plist-get plan :root) unlisted) (plist-get plan :keep)))
+         (should (gethash (concat (plist-get plan :root) unlisted-2) (plist-get plan :keep)))
+         (should-not (plist-get plan :heads))
          ;; A further head stats only its own new directory.
          (let ((later (test-niwa-session-persistence--publish-generation
                        session directory segment "later" 2))
@@ -1547,7 +1553,7 @@ and its segment path."
            (should (gethash (concat (plist-get plan :root) later) (plist-get plan :keep)))
            (while (niwa-session-publication-collect-step session plan))
            (should (> (plist-get plan :deleted-files) 0))
-           (dolist (head (list unlisted current later))
+           (dolist (head (list unlisted unlisted-2 current later))
              (let ((publication (niwa-session-publication-read directory head)))
                (should publication)
                (dolist (artifact (plist-get publication :artifacts))
