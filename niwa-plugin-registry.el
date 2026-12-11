@@ -41,7 +41,10 @@
 (declare-function niwa-hooks-rules-script-hashes "niwa-hooks"
                   (rules root &optional plugin))
 (declare-function niwa-hooks-read-config-file
-                  "niwa-hooks" (file &optional content))
+                  "niwa-hooks" (file &optional content scope))
+(declare-function niwa-hooks--config-snapshot "niwa-hooks" (file))
+(autoload 'niwa-hooks--config-snapshot "niwa-hooks")
+(declare-function niwa-hooks--trust-delta "niwa-hooks" (entry previous eligible))
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-call-fenced
@@ -106,8 +109,7 @@ plugin.  The cockpit's \"Check for updates\" action ignores this setting."
   hooks-file
   hooks
   shadowed
-  enabled-p
-  hooks-enabled-p)
+  enabled-p)
 
 (cl-defstruct (niwa-plugin-error (:constructor niwa-plugin-error--create))
   "Plugin root whose manifest metadata could not be used."
@@ -252,9 +254,7 @@ does not contain a readable Codex plugin manifest."
                    :hooks-file (niwa-plugins--first-hook-file hooks)
                    :hooks hooks
                    :enabled-p (niwa-plugins--state-enabled-p
-                               name workspace root)
-                   :hooks-enabled-p (niwa-plugins--state-hooks-enabled-p
-                                     name workspace root hooks))
+                               name workspace root))
                 (niwa-plugin-error--create
                  :name name
                  :root root
@@ -405,7 +405,7 @@ Items include usable plugin manifests and visible metadata errors."
 ;;; Persistent state
 
 (defconst niwa-plugins--consent-keys
-  '(:hooks-enabled :hooks-fingerprint :hooks-scripts)
+  '(:hooks-enabled :hooks-fingerprint :hooks-scripts :hooks-disabled)
   "Plugin state keys that enable executable hooks or approve their scripts.
 No workspace file supplies them: a copy or restore of a workspace must
 not carry consent.  They live in the user's consent store, see
@@ -444,10 +444,23 @@ records the physical identities the user approved, not the ones links
 resolve to when the write lands.  An entry naming another source is
 keyed as usual.")
 
+(defvar niwa-plugins--explicit-hook-enable nil
+  "Non-nil only when writing consent from explicit plugin hook enable.")
+
 (defun niwa-plugins--consent-binding (plugin workspace)
   "Return PLUGIN's physical consent identity in WORKSPACE as (KEY . SOURCE)."
   (cons (niwa-plugins--workspace-key workspace)
         (niwa-plugins--consent-source (niwa-plugin-root plugin) workspace)))
+
+(defun niwa-plugins--hook-opted-out-p (plugin workspace)
+  "Return non-nil if PLUGIN's source has a hook opt-out in WORKSPACE."
+  (pcase-let ((`(,key . ,source) (niwa-plugins--consent-binding plugin workspace)))
+    (cl-some (lambda (record)
+               (and (plist-get record :hooks-disabled)
+                    (equal key (plist-get record :workspace))
+                    (equal (niwa-plugin-name plugin) (plist-get record :plugin))
+                    (niwa-plugins-same-root-p source (plist-get record :source))))
+             (niwa-plugins--read-consent))))
 
 (defun niwa-plugins--reviewed (plugin consent)
   "Return the `niwa-plugins--reviewed-binding' for PLUGIN's CONSENT snapshot."
@@ -500,11 +513,14 @@ given for; the registry also compares its fingerprint and scripts."
               (let* ((plist (niwa-plugins--keys (cdr entry)))
                      (record (cl-find-if
                               (lambda (record)
-                                (and (equal key (plist-get record :workspace))
-                                     (equal (car entry) (plist-get record :plugin))
-                                     (equal (niwa-plugins--consent-source
-                                             (plist-get plist :source-root) workspace)
-                                            (plist-get record :source))))
+                                (when (and (equal key (plist-get record :workspace))
+                                           (equal (car entry) (plist-get record :plugin)))
+                                  (let ((source (niwa-plugins--consent-source
+                                                 (plist-get plist :source-root) workspace))
+                                        (saved (plist-get record :source)))
+                                    (or (equal source saved)
+                                        (and (stringp source) (stringp saved)
+                                             (niwa-plugins-same-root-p source saved workspace))))))
                               records)))
                 (cons (car entry)
                       (append plist (niwa-plugins--keys record t)))))
@@ -535,29 +551,43 @@ changed, so another client's consent or revocation survives."
                            unless (equal after (funcall consent old name))
                            collect (cons name after))))
     (when changes
-      (make-directory niwa-user-dir t)
-      (niwa-session-control-fs-call-with-locks
-       (list (directory-file-name (expand-file-name niwa-user-dir)))
-       (lambda (_lock)
-         (let ((records (cl-remove-if
-                         (lambda (record)
-                           (let ((change (assoc (plist-get record :plugin) changes)))
-                             (and change
-                                  (equal (nth 1 change) (plist-get record :workspace)))))
-                         (let ((file (niwa-plugins--consent-file)))
-                           (and (file-exists-p file)
-                                (niwa-plugins--parse-strict
-                                 (with-temp-buffer (insert-file-contents file)
-                                                   (buffer-string))
-                                 file)))))
-               (print-length nil) (print-level nil))
-           (pcase-dolist (`(,name ,key ,source ,plist) changes)
-             ;; A revocation is kept too, so it reads back as written.
-             (when plist
-               (push (append (list :workspace key :plugin name :source source) plist)
-                     records)))
-           (niwa--write-file-atomically (niwa-plugins--consent-file)
-                                        (prin1-to-string records))))))))
+      (niwa-plugins--update-consent
+       (lambda (records)
+         (pcase-dolist (`(,name ,key ,source ,plist) changes)
+           (let* ((matches (lambda (record)
+                             (and (equal name (plist-get record :plugin))
+                                  (equal key (plist-get record :workspace)))))
+                  (same-source (lambda (record)
+                                 (niwa-plugins-same-root-p source (plist-get record :source))))
+                  (opt-out (lambda (record)
+                             (and (funcall matches record) (plist-get record :hooks-disabled)))))
+             (unless (and (not niwa-plugins--explicit-hook-enable)
+                          (cl-some (lambda (record)
+                                     (and (funcall opt-out record) (funcall same-source record)))
+                                   records))
+               (setq records (cl-remove-if
+                              (lambda (record)
+                                (and (funcall matches record)
+                                     (or (not (funcall opt-out record)) (funcall same-source record))))
+                              records))
+               (when plist
+                 (push (append (list :workspace key :plugin name :source source) plist) records)))))
+         records)))))
+
+(defun niwa-plugins--update-consent (update)
+  "Apply UPDATE to the user consent records under the store lock."
+  (make-directory niwa-user-dir t)
+  (niwa-session-control-fs-call-with-locks
+   (list (directory-file-name (expand-file-name niwa-user-dir)))
+   (lambda (_lock)
+     (let* ((file (niwa-plugins--consent-file))
+            (old (when (file-exists-p file)
+                   (niwa-plugins--parse-strict
+                    (with-temp-buffer (insert-file-contents file) (buffer-string)) file)))
+            (new (funcall update old))
+            (print-length nil) (print-level nil))
+       (unless (equal old new)
+         (niwa--write-file-atomically file (prin1-to-string new)))))))
 
 (defun niwa-plugins--parse-strict (text file)
   "Return the plugin state alist TEXT holds, read from FILE.
@@ -762,8 +792,7 @@ say, the file is left alone and read as tracked."
     (buffer-string)))
 
 (defun niwa-plugins--lock-directory (workspace)
-  "Return the lock serializing WORKSPACE's plugin state writers.
-The project permission store's writers hold the same `.niwa/' lock."
+  "Return the lock serializing WORKSPACE's plugin state writers."
   (niwa-session-control-fs-physical-path
    (directory-file-name (niwa-workspace-state-dir workspace))))
 
@@ -947,60 +976,23 @@ Relative identities are requalified through the live WORKSPACE root."
       (equal (file-name-as-directory (expand-file-name a base))
              (file-name-as-directory (expand-file-name b base))))))
 
-(defun niwa-plugins--hook-rules-from-file (file)
-  "Return normalized hook rules from FILE."
-  (when (and (file-readable-p file)
-             (or (fboundp 'niwa-hooks-read-config-file)
-                 (require 'niwa-hooks nil t)))
-    (niwa-hooks-read-config-file file)))
+(defun niwa-plugins--hook-snapshots (plugin)
+  "Return PLUGIN's readable hook snapshots keyed by plugin-relative path."
+  (cl-loop for entry in (niwa-plugin-hooks plugin)
+           for file = (plist-get entry :file)
+           for snapshot = (and file (file-regular-p file)
+                               (ignore-errors (niwa-hooks--config-snapshot file)))
+           when snapshot collect (cons (file-relative-name file (niwa-plugin-root plugin)) snapshot)))
 
-(defun niwa-plugins--hook-rules-from-hooks (hooks)
-  "Return normalized hook rules declared by HOOKS."
-  (let (rules)
-    (dolist (entry hooks rules)
-      (when-let* ((file (plist-get entry :file)))
-        (setq rules
-              (append rules
-                      (niwa-plugins--hook-rules-from-file file)))))))
+(defun niwa-plugins--hook-fingerprint (plugin)
+  "Return the current (PATH . HASH) pairs for PLUGIN's hook files."
+  (cl-loop for (key . snapshot) in (niwa-plugins--hook-snapshots plugin)
+           collect (cons key (plist-get snapshot :hash))))
 
-(defun niwa-plugins--hook-surface-from-hooks (hooks &optional workspace)
-  "Return the hook consent surface declared by HOOKS in WORKSPACE."
-  (let (items)
-    (dolist (entry hooks)
-      (when-let* ((file (plist-get entry :file)))
-        (let ((source (niwa-plugins-source-root file workspace)))
-          (push (list source) items)
-          (dolist (rule (niwa-plugins--hook-rules-from-file file))
-            (let ((event (symbol-name (car rule))))
-              (dolist (group (cdr-safe rule))
-                (let ((matcher (plist-get group :matcher)))
-                  (dolist (handler (plist-get group :hooks))
-                    (pcase (plist-get handler :type)
-                      ('command
-                       (push (list source event matcher 'command
-                                   (plist-get handler :command))
-                             items))
-                      ('elisp
-                       (push (list source event matcher 'elisp
-                                   (plist-get handler :function))
-                             items)))))))))))
-    (sort (delete-dups items)
-          (lambda (a b)
-            (string< (prin1-to-string a)
-                     (prin1-to-string b))))))
-
-(defun niwa-plugins--hook-fingerprint-from-hooks
-    (hooks &optional workspace)
-  "Return a consent fingerprint for normalized plugin HOOKS in WORKSPACE."
-  (when-let* ((surface (niwa-plugins--hook-surface-from-hooks
-                        hooks workspace)))
-    (secure-hash 'sha256 (prin1-to-string surface))))
-
-(defun niwa-plugins--hook-fingerprint (plugin &optional workspace)
-  "Return the current hook consent fingerprint for PLUGIN in WORKSPACE."
-  (niwa-plugins--hook-fingerprint-from-hooks
-   (niwa-plugin-hooks plugin)
-   workspace))
+(defun niwa-plugins--consented-file (path state field)
+  "Return PATH's saved entry in the per-file consent FIELD of STATE."
+  (let ((entries (plist-get state field)))
+    (and (listp entries) (cdr (assoc path entries)))))
 
 (defun niwa-plugins--state-enabled-p (name &optional workspace root)
   "Return non-nil when plugin NAME from ROOT is enabled in WORKSPACE."
@@ -1011,17 +1003,6 @@ Relative identities are requalified through the live WORKSPACE root."
           (plist-get state :source-root)
           workspace))))
 
-(defun niwa-plugins--state-hooks-enabled-p
-    (name &optional workspace root hooks)
-  "Return non-nil when plugin NAME from ROOT has hooks enabled in WORKSPACE."
-  (let* ((state (niwa-plugins--state-plist name workspace))
-         (fingerprint (niwa-plugins--hook-fingerprint-from-hooks
-                       hooks workspace)))
-    (and fingerprint
-         (plist-get state :hooks-enabled)
-         (niwa-plugins--state-enabled-p name workspace root)
-         (equal fingerprint (plist-get state :hooks-fingerprint)))))
-
 (defun niwa-plugins-enabled-p (plugin &optional workspace)
   "Return non-nil when PLUGIN is enabled in WORKSPACE."
   (niwa-plugins--state-enabled-p
@@ -1031,11 +1012,26 @@ Relative identities are requalified through the live WORKSPACE root."
 
 (defun niwa-plugins-hooks-enabled-p (plugin &optional workspace)
   "Return non-nil when hooks are enabled for PLUGIN in WORKSPACE."
-  (niwa-plugins--state-hooks-enabled-p
-   (niwa-plugin-name plugin)
-   workspace
-   (niwa-plugin-root plugin)
-   (niwa-plugin-hooks plugin)))
+  (and (niwa-plugins-enabled-p plugin workspace)
+       (let* ((state (niwa-plugins--state-plist (niwa-plugin-name plugin) workspace))
+              (current (niwa-plugins--hook-fingerprint plugin)))
+         (and current (plist-get state :hooks-enabled)
+              (cl-every (lambda (pair)
+                          (equal (cdr pair) (niwa-plugins--consented-file
+                                             (car pair) state :hooks-fingerprint)))
+                        current)))))
+
+(defun niwa-plugins-approved-hook-snapshots (plugin workspace)
+  "Return PLUGIN's verified hook snapshots and script consent for WORKSPACE."
+  (let ((state (niwa-plugins--state-plist (niwa-plugin-name plugin) workspace)))
+    (when (and (plist-get state :enabled) (plist-get state :hooks-enabled)
+               (niwa-plugins-same-root-p (niwa-plugin-root plugin)
+                                        (plist-get state :source-root) workspace))
+      (cl-loop for (key . snapshot) in (niwa-plugins--hook-snapshots plugin)
+               when (equal (plist-get snapshot :hash)
+                           (niwa-plugins--consented-file key state :hooks-fingerprint))
+               collect (plist-put snapshot :scripts
+                                  (niwa-plugins--consented-file key state :hooks-scripts))))))
 
 (defun niwa-plugins--write-state-entry (name plist &optional workspace)
   "Persist plugin NAME state PLIST for WORKSPACE, leaving other entries."
@@ -1121,30 +1117,25 @@ FUNCTION receives a copy of the entry read inside the write, or nil."
 
 (defun niwa-plugins--hook-rules (plugin)
   "Return normalized hook rules declared by PLUGIN."
-  (niwa-plugins--hook-rules-from-hooks
-   (niwa-plugin-hooks plugin)))
+  (cl-loop for (_ . snapshot) in (niwa-plugins--hook-snapshots plugin)
+           append (niwa-hooks-read-config-file (plist-get snapshot :path)
+                                               (plist-get snapshot :content))))
 
-(defun niwa-plugins--hook-script-hashes (plugin)
-  "Return the (FILE . DIGEST) scripts PLUGIN's hook commands name."
-  (when (require 'niwa-hooks nil t)
-    (niwa-hooks-rules-script-hashes
-     (niwa-plugins--hook-rules plugin) (niwa-plugin-root plugin) t)))
-
-(defun niwa-plugins-hook-rule-events (plugin)
-  "Return event names declared by PLUGIN hooks."
+(cl-defun niwa-plugins-hook-rule-events (plugin &optional (rules (niwa-plugins--hook-rules plugin)))
+  "Return event names declared by PLUGIN hooks, or by supplied RULES."
   (sort
    (delete-dups
     (delq nil
           (mapcar (lambda (rule)
                     (and (consp rule)
                          (symbol-name (car rule))))
-                  (niwa-plugins--hook-rules plugin))))
+                  rules)))
    #'string<))
 
-(defun niwa-plugins--hook-rule-handlers (plugin)
-  "Return concise handler descriptions declared by PLUGIN hooks."
+(cl-defun niwa-plugins--hook-rule-handlers (plugin &optional (rules (niwa-plugins--hook-rules plugin)))
+  "Return concise handler descriptions for PLUGIN or supplied RULES."
   (let (handlers)
-    (dolist (rule (niwa-plugins--hook-rules plugin))
+    (dolist (rule rules)
       (dolist (group (cdr-safe rule))
         (let ((scope (format "%s [%s]"
                              (car rule)
@@ -1161,10 +1152,11 @@ FUNCTION receives a copy of the entry read inside the write, or nil."
                      handlers)))))))
     (sort (delete-dups handlers) #'string<)))
 
-(defun niwa-plugins-hook-consent-summary (plugin &optional workspace)
-  "Return a concise hook consent summary for PLUGIN in WORKSPACE."
-  (let ((events (niwa-plugins-hook-rule-events plugin))
-        (handlers (niwa-plugins--hook-rule-handlers plugin))
+(cl-defun niwa-plugins-hook-consent-summary
+    (plugin &optional workspace (rules (niwa-plugins--hook-rules plugin)))
+  "Return a hook consent summary for PLUGIN in WORKSPACE, using RULES if supplied."
+  (let ((events (niwa-plugins-hook-rule-events plugin rules))
+        (handlers (niwa-plugins--hook-rule-handlers plugin rules))
         (skills (niwa-plugins-skill-count plugin)))
     (string-join
      (delq nil
@@ -1189,31 +1181,97 @@ FUNCTION receives a copy of the entry read inside the write, or nil."
 
 (defun niwa-plugins--ensure-hook-consent (plugin &optional workspace)
   "Return PLUGIN's approved hook snapshot in WORKSPACE, or nil if refused.
-Ask again when the handlers or the content of a script they name
-changed since the consent recorded in WORKSPACE.  The snapshot, a plist
+Ask again when a hook file or a named script changed since the consent
+recorded in WORKSPACE.  The snapshot, a plist
 of `:fingerprint', `:scripts' and the physical `:binding', is what was
 compared or shown, so a change after that stays unconsented."
-  (let* ((binding (niwa-plugins--consent-binding plugin workspace))
-         (fingerprint (niwa-plugins--hook-fingerprint plugin workspace))
-         (state (niwa-plugins--state-plist
-                 (niwa-plugin-name plugin) workspace))
-         (scripts (and fingerprint
-                       (niwa-plugins--hook-script-hashes plugin)))
-         (unconsented (and fingerprint
-                           (cl-set-difference
-                            scripts
-                            (plist-get state :hooks-scripts)
-                            :test #'equal))))
-    (and (or (not fingerprint)
-             (and (equal fingerprint (plist-get state :hooks-fingerprint))
-                  (not unconsented))
+  (let* ((review (niwa-plugins--hook-review plugin workspace))
+         (files (plist-get review :files))
+         (state (niwa-plugins--state-plist (niwa-plugin-name plugin) workspace))
+         (paths (cl-loop for (key . snapshot) in files
+                         append (mapcar #'car (plist-get (niwa-plugins--hook-delta key snapshot state
+                                                                                 (lambda (_) t)) :files))))
+         (rules (cl-loop for (_ . snapshot) in files append (plist-get snapshot :rules))))
+    (and (or (not paths)
              (yes-or-no-p
-              (concat (niwa-plugins-hook-consent-summary plugin workspace)
-                      (when unconsented
-                        (format "\nNew or changed scripts: %s"
-                                (mapconcat #'car unconsented ", ")))
-                      " ")))
-         (list :fingerprint fingerprint :scripts scripts :binding binding))))
+              (format "%s\nNew or changed files: %s\nApprove these changes? "
+                      (niwa-plugins-hook-consent-summary plugin workspace rules)
+                      (string-join paths ", "))))
+         (niwa-plugins--hook-consent (plist-get review :binding) files))))
+
+(defun niwa-plugins--hook-review (plugin workspace)
+  "Capture PLUGIN's executable hook consent snapshot in WORKSPACE."
+  (list :binding (niwa-plugins--consent-binding plugin workspace)
+        :files (cl-loop for (key . snapshot) in (niwa-plugins--hook-snapshots plugin)
+                        for rules = (niwa-hooks-read-config-file (plist-get snapshot :path)
+                                                                 (plist-get snapshot :content))
+                        collect (cons key (list :path (plist-get snapshot :path)
+                                                :hash (plist-get snapshot :hash) :rules rules
+                                                :scripts (niwa-hooks-rules-script-hashes
+                                                          rules (niwa-plugin-root plugin) t))))))
+
+(defun niwa-plugins--hook-consent (binding files)
+  "Return the portion of a review of FILES stored as consent for BINDING."
+  (list :binding binding
+        :fingerprint (cl-loop for (key . snapshot) in files collect (cons key (plist-get snapshot :hash)))
+        :scripts (cl-loop for (key . snapshot) in files collect (cons key (plist-get snapshot :scripts)))))
+
+(defun niwa-plugins--hook-delta (key snapshot state eligible)
+  "Compare KEY's SNAPSHOT to consent STATE, filtering changes with ELIGIBLE."
+  (niwa-hooks--trust-delta snapshot
+                           (list :hash (niwa-plugins--consented-file key state :hooks-fingerprint)
+                                 :scripts (niwa-plugins--consented-file key state :hooks-scripts))
+                           eligible))
+
+(defun niwa-plugins-project-hook-reviews (workspace all eligible)
+  "Return (PLUGIN CONSENT FILES) entries for WORKSPACE's enabled hooks.
+With ALL, include unchanged files and scripts.  Honor explicit hook opt-outs.
+Pass each (BINDING FILE) to ELIGIBLE before including it."
+  (cl-loop for plugin in (niwa-plugins-enabled workspace)
+           for state = (niwa-plugins-state-entry plugin workspace)
+           for previous = (plist-get state :hooks-fingerprint)
+           when (and (niwa-plugin-hooks plugin)
+                     (not (plist-get state :hooks-disabled))
+                     (or (not previous) (plist-get state :hooks-enabled)))
+           append (let* ((review (niwa-plugins--hook-review plugin workspace))
+                         (binding (plist-get review :binding)))
+                    (cl-loop for (key . snapshot) in (plist-get review :files)
+                             for delta = (niwa-plugins--hook-delta key snapshot (unless all state)
+                                                                 (lambda (file) (funcall eligible binding file)))
+                             when delta collect
+                             (list plugin (niwa-plugins--hook-consent
+                                           binding (list (cons key (plist-get delta :entry))))
+                                   (plist-get delta :files))))))
+
+(defun niwa-plugins-approve-project-hook-reviews (workspace reviews)
+  "Apply approved REVIEWS in WORKSPACE without a separate plugin question."
+  (pcase-dolist (`(,plugin ,review ,_) reviews)
+    (when (niwa-plugins-enabled-p plugin workspace)
+      (niwa-plugins--approve-reviewed-file plugin review))))
+
+(defun niwa-plugins--approve-reviewed-file (plugin review)
+  "Merge PLUGIN's single-file REVIEW without overriding a newer opt-out."
+  (pcase-let ((`(,key . ,source) (plist-get review :binding))
+              (name (niwa-plugin-name plugin)))
+    (niwa-plugins--update-consent
+     (lambda (records)
+       (let* ((old (cl-find-if (lambda (record)
+                                (and (equal key (plist-get record :workspace))
+                                     (equal name (plist-get record :plugin))
+                                     (niwa-plugins-same-root-p source (plist-get record :source))))
+                              records))
+              (new (list :workspace key :plugin name :source source :hooks-enabled t)))
+         (if (or (plist-get old :hooks-disabled)
+                 (and (plist-get old :hooks-fingerprint) (not (plist-get old :hooks-enabled))))
+             records
+           (pcase-dolist (`(,field . ,review-field) '((:hooks-fingerprint . :fingerprint)
+                                                     (:hooks-scripts . :scripts)))
+             (let* ((entry (car (plist-get review review-field)))
+                    (previous (plist-get old field)))
+               (setq new (plist-put new field
+                                    (cons entry (and (listp previous)
+                                                     (assoc-delete-all (car entry) (copy-sequence previous))))))))
+           (cons new (remq old records))))))))
 
 (defun niwa-plugins--ensure-source-switch-consent
     (plugin &optional workspace)
@@ -1239,68 +1297,71 @@ fingerprint and script hashes for its reviewed binding."
   (let ((fingerprint (plist-get consent :fingerprint))
         (niwa-plugins--reviewed-binding
          (niwa-plugins--reviewed plugin consent)))
-    (niwa-plugins--write-state-entry
+    (niwa-plugins--change-entry
      (niwa-plugin-name plugin)
-     (list :enabled t
-           :hooks-enabled (and fingerprint t)
-           :source-root (niwa-plugins-source-root
-                         (niwa-plugin-root plugin)
-                         workspace)
-           :hooks-fingerprint fingerprint
-           :hooks-scripts (and fingerprint (plist-get consent :scripts)))
-     workspace)))
+     workspace
+     (lambda (old)
+       (let ((source (niwa-plugins-source-root (niwa-plugin-root plugin) workspace)))
+         (if (and (plist-get old :hooks-disabled)
+                  (niwa-plugins-same-root-p source (plist-get old :source-root) workspace))
+             (plist-put old :enabled t)
+           (list :enabled t :source-root source
+                 :hooks-enabled (and fingerprint t)
+                 :hooks-fingerprint fingerprint
+                 :hooks-scripts (and fingerprint (plist-get consent :scripts)))))))))
 
 (defun niwa-plugins-enable (plugin-name &optional workspace)
   "Persist PLUGIN-NAME as enabled in WORKSPACE."
   (when-let* ((plugin (niwa-plugins-find plugin-name workspace))
               ((niwa-plugins--ensure-source-switch-consent plugin workspace))
-              (consent (niwa-plugins--ensure-hook-consent plugin workspace)))
+              (consent (if (niwa-plugins--hook-opted-out-p plugin workspace)
+                           (list :binding (niwa-plugins--consent-binding plugin workspace))
+                         (niwa-plugins--ensure-hook-consent plugin workspace))))
     (niwa-plugins--write-enabled-state plugin consent workspace)
     (niwa-plugins--binding-unchanged-p plugin consent workspace)))
 
 (defun niwa-plugins-disable (plugin-name &optional workspace)
   "Persist PLUGIN-NAME as disabled in WORKSPACE."
   (let ((plugin (niwa-plugins-find plugin-name workspace)))
-    (niwa-plugins--write-state-entry
+    (niwa-plugins--change-entry
      plugin-name
-     (list :enabled nil
-           :hooks-enabled nil
-           :source-root (and plugin
-                             (niwa-plugins-source-root
-                              (niwa-plugin-root plugin)
-                              workspace))
-           :hooks-fingerprint nil)
-     workspace)))
+     workspace
+     (lambda (old)
+       (list :enabled nil :hooks-enabled nil
+             :source-root (or (plist-get old :source-root)
+                              (and plugin (niwa-plugins-source-root
+                                           (niwa-plugin-root plugin) workspace)))
+             :hooks-disabled (plist-get old :hooks-disabled))))))
 
 (defun niwa-plugins-enable-hooks (plugin-name &optional workspace)
   "Persist hooks as enabled for PLUGIN-NAME in WORKSPACE.
 Return non-nil only when the consent landed on the plugin it was given for."
-  (when-let* ((plugin (niwa-plugins-find plugin-name workspace)))
-    (when-let* (((niwa-plugin-hooks plugin))
-                ((niwa-plugins-enabled-p plugin workspace))
-                (consent (niwa-plugins--ensure-hook-consent plugin workspace))
-                (root (niwa-plugin-root plugin)))
-      (let ((niwa-plugins--reviewed-binding
-             (niwa-plugins--reviewed plugin consent))
-            applied)
-        ;; Only while still enabled from this source: a disable or a source
-        ;; switch meanwhile wins, and the consent is not reported as given.
-        (niwa-plugins--change-entry
-         plugin-name workspace
-         (lambda (entry)
-           (setq applied (and (plist-get entry :enabled)
-                              (niwa-plugins-same-root-p
-                               root (plist-get entry :source-root) workspace)))
-           (if (not applied)
-               entry
-             (let ((fingerprint (plist-get consent :fingerprint)))
-               (thread-first entry
-                             (plist-put :hooks-enabled (and fingerprint t))
-                             (plist-put :hooks-fingerprint fingerprint)
-                             (plist-put :hooks-scripts
-                                        (and fingerprint (plist-get consent :scripts))))))))
-        (and applied
-             (niwa-plugins--binding-unchanged-p plugin consent workspace))))))
+  (when-let* ((plugin (niwa-plugins-find plugin-name workspace))
+              ((niwa-plugin-hooks plugin))
+              ((niwa-plugins-enabled-p plugin workspace))
+              (consent (niwa-plugins--ensure-hook-consent plugin workspace)))
+    (niwa-plugins--apply-hook-consent plugin consent workspace)))
+
+(defun niwa-plugins--apply-hook-consent (plugin consent workspace)
+  "Apply PLUGIN's reviewed CONSENT to its enabled binding in WORKSPACE."
+  (let ((name (niwa-plugin-name plugin))
+        (niwa-plugins--explicit-hook-enable t)
+        (niwa-plugins--reviewed-binding (niwa-plugins--reviewed plugin consent))
+        applied)
+    (cl-flet ((update (entry)
+                (setq applied (and (plist-get entry :enabled)
+                                   (niwa-plugins-same-root-p
+                                    (niwa-plugin-root plugin)
+                                    (plist-get entry :source-root) workspace)))
+                (if (not applied)
+                    entry
+                  (thread-first entry
+                                (plist-put :hooks-enabled t)
+                                (plist-put :hooks-disabled nil)
+                                (plist-put :hooks-fingerprint (plist-get consent :fingerprint))
+                                (plist-put :hooks-scripts (plist-get consent :scripts))))))
+      (niwa-plugins--change-entry name workspace #'update))
+    (and applied (niwa-plugins--binding-unchanged-p plugin consent workspace))))
 
 (defun niwa-plugins-disable-hooks (plugin-name &optional workspace)
   "Persist hooks as disabled for PLUGIN-NAME in WORKSPACE."
@@ -1315,7 +1376,9 @@ Return non-nil only when the consent landed on the plugin it was given for."
                 (not (niwa-plugins-same-root-p
                       root (plist-get entry :source-root) workspace)))
            entry
-         (plist-put entry :hooks-enabled nil))))))
+         (thread-first entry
+                       (plist-put :hooks-enabled nil)
+                       (plist-put :hooks-disabled t)))))))
 
 
 ;;
@@ -1350,15 +1413,17 @@ Return non-nil only when the consent landed on the plugin it was given for."
   "Return non-nil when PLUGIN hook consent is stale in WORKSPACE."
   (let* ((state (niwa-plugins--state-plist
                  (niwa-plugin-name plugin) workspace))
-         (fingerprint (niwa-plugins--hook-fingerprint plugin workspace)))
+         (fingerprint (niwa-plugins--hook-fingerprint plugin)))
     (and fingerprint
          (plist-get state :hooks-enabled)
          (niwa-plugins-same-root-p
           (niwa-plugin-root plugin)
           (plist-get state :source-root)
           workspace)
-         (not (equal fingerprint
-                     (plist-get state :hooks-fingerprint))))))
+         (cl-some (lambda (pair)
+                    (not (equal (cdr pair) (niwa-plugins--consented-file
+                                            (car pair) state :hooks-fingerprint))))
+                  fingerprint))))
 
 (defun niwa-plugins-hooks-status (plugin &optional workspace)
   "Return user-facing hook status for PLUGIN in WORKSPACE."

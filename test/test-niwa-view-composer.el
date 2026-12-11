@@ -54,6 +54,9 @@
 (require 'niwa-agent-control)
 (require 'niwa-agent-runtime)
 (require 'niwa-hooks)
+(require 'niwa-auth)
+(require 'niwa-claude-code-session)
+(require 'niwa-session-artifacts)
 (require 'niwa-view-disclosure)
 (require 'niwa-view-zone)
 (require 'niwa-view-history)
@@ -6735,4 +6738,50 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
       (should-not send-called))))
 
 (provide 'test-niwa-view-composer)
+(niwa-deftest niwa-view-send/project-trust-before-engine-dispatch
+  (:doc "runs the same trusted project hook before gptel or Claude Code dispatch")
+  (dolist (engine '(gptel claude-code))
+    (dolist (trusted '(nil t))
+      (niwa-view-test--with-buffers
+        (let* ((root (make-temp-file "niwa-submit-trust-" t))
+               (workspace (niwa-workspace-get-or-create 'project root root "submit-trust"))
+               (session (niwa-session-create "main" workspace))
+               (niwa-hooks--config-rules-cache (make-hash-table :test #'equal))
+               (niwa-hooks-require-project-trust t)
+               (gptel--known-backends nil)
+               (hook (file-name-concat root ".niwa/hooks.el"))
+               (marker (file-name-concat root "hook-ran"))
+               dispatched)
+          (unwind-protect
+              (progn
+                (make-directory (file-name-directory hook) t)
+                (with-temp-file hook
+                  (prin1 `((UserPromptSubmit ((:hooks ((:type command :command "touch hook-ran"))))))
+                         (current-buffer)))
+                (when trusted
+                  (niwa-test--with-captured-messages nil (niwa-hooks-trust-project workspace)))
+                (with-current-buffer data-buf
+                  (setq-local niwa--session session niwa--workspace workspace
+                              default-directory (file-name-as-directory root))
+                  (niwa-session-set-root-buffer session data-buf)
+                  (niwa-session-artifacts-ensure-files session data-buf)
+                  (when (eq engine 'claude-code)
+                    (niwa-claude-code-register)
+                    (setq-local gptel-backend (gptel-get-backend "Claude Code")
+                                gptel-model 'sonnet)))
+                (cl-letf (((symbol-function 'gptel-send)
+                           (lambda (&rest _) (setq dispatched 'gptel)))
+                          ((symbol-function 'niwa-claude-code-send)
+                           (lambda (&rest _) (setq dispatched 'claude-code)))
+                          ((symbol-function 'niwa-auth-assert-ready) #'ignore))
+                  (niwa-test--with-captured-diagnostics nil
+                    (with-current-buffer view-buf
+                      (niwa-view-composer-insert "Run the fixture" (niwa-view-composer-draft-start))
+                      (with-current-buffer (niwa-view-composer-buffer) (niwa-view-send)))
+                    (with-timeout (5 (ert-fail "Engine dispatch did not finish"))
+                      (while (not dispatched) (accept-process-output nil 0.02)))))
+                (should (eq engine dispatched))
+                (should (eq trusted (file-exists-p marker))))
+            (delete-directory root t)))))))
+
 ;;; test-niwa-view-composer.el ends here

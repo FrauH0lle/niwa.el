@@ -75,8 +75,8 @@ Configuration sources:
 - `~/.agents/hooks.el`, `~/.agents/hooks.json`,
   `~/.niwa/hooks.el`, and `~/.niwa/hooks.json`: user files,
   shareable across projects on one machine.
-- Activated plugin manifests may contribute hooks only after niwa has
-  shown a concise consent summary for the plugin's executable hooks.
+- Activated plugin manifests may contribute hooks only after the user
+  approves them in the workspace trust review or explicitly in `/plugin`.
   Niwa reads the Codex default `./hooks/hooks.json` when the manifest
   omits `hooks`, or the manifest `hooks` field when present. That field
   must be a single path.
@@ -558,30 +558,41 @@ terminal state.
 
 Shell hooks are arbitrary code in their resource environment.  Project-file
 commands run on the target and must not run unless the workspace hook config
-is trusted. By default:
+is trusted. Opening a workspace with `M-x niwa` or `M-x niwa-in-directory`
+asks one question if it has project hook configs, executable skill manifests,
+or enabled plugin hooks awaiting review. A plain project never prompts.
+Trust lets these hooks run and skills use tools; either way the agent runs
+with your permissions. Niwa has no sandbox.
+
+A refusal is remembered per file or script for the same content. The next
+open lists only new or changed files and scripts. Accepting a change does
+not approve other files or scripts you previously declined. Run
+`M-x niwa-hooks-trust-project` to review again after a refusal. Batch and
+unattended opens (Inbox, Router, schedules) never ask and use only already
+granted trust. `AGENTS.md` is not gated.
+
+By default:
 
 - user defcustom and user `.agents/hooks.*` / `.niwa/hooks.*` files are trusted.
 - project `.agents/hooks.*`, `.niwa/hooks.*`, and `SKILL.md` hook declarations
-  are ignored until the user trusts them for that workspace.
+  are ignored until the user trusts them for that workspace. Untrusted skills
+  still provide their text, but skip executable shell and Elisp injections.
 - trust state lives under user state. Each record holds a workspace id, a
-  project hook file's path and hash, and the hash of each project script
-  that file's commands name. A script hash counts only for the record that
-  admitted the handler's file, so another workspace's approval of the same
-  path does not extend to this one.
+  hook config or skill manifest's path and hash, and the hash of each project
+  script named by its hook commands or shell injections. A script hash counts
+  only for the record that admitted the command, so another workspace's
+  approval of the same path does not extend to this one.
 - changed project hook files, skill manifests, or named scripts require
-  re-trust. A command names a script with a whitespace-separated word,
+  re-trust. A command names a script with a literal shell word,
   optionally quoted, that contains `/`, lies inside the workspace root, and
   resolves to a regular file or to a script the record names: both
   `.niwa/hooks/block-rm.sh` and `python3 .niwa/hooks/policy.py check` name
-  their script. A word that is entirely one quoted string names only itself,
-  whatever punctuation it holds, as the shell passes it unchanged. Any other
-  word, such as a path inside embedded code
-  (`require('hooks/x.js')`), is also checked stripped of parentheses,
-  commas, and semicolons. An
-  absolute word names a file on the workspace's own
-  filesystem, also when the workspace is remote. niwa checks the physical
-  file the shell would run, and keeps checking a trusted path by the name the
-  command uses, so retargeting its symlink cannot drop it from the check. Before
+  their script. A relative word names a file from the workspace root, not the
+  directory where the shell runs. Niwa checks the physical file and passes
+  its absolute path to the shell, without changing the command's working
+  directory. An absolute word names a file on the workspace's own filesystem,
+  also when the workspace is remote. Niwa keeps checking a trusted path by
+  the name the command uses, so retargeting its symlink cannot drop it from the check. Before
   each launch it refuses a command, ignoring that handler with a warning
   while the rest of the chain runs, when a named script:
   - changed, or was created, since trust;
@@ -594,13 +605,18 @@ is trusted. By default:
   This holds while the hook configuration stays memoized. On a remote
   workspace the target computes each digest with `sha256sum`, so the script
   is not transferred; without `sha256sum` niwa reads the file instead.
+  Project skill shell injections follow the same rule, even when the session
+  runs in a subdirectory. Niwa checks and binds script paths in the authored
+  command before substituting skill arguments. An argument naming an input
+  file is not reviewed as a script. A shell injection whose script fails the
+  check stops skill preparation before running that command.
 - the script check detects changes present when the launch preflight runs.
   It does not guarantee that the shell executes the hashed bytes: a write
   between the check and `exec`, or by the script's own process, is not
   detected. Anyone who can write the workspace while hooks run can already
   change what they do.
 - interpreters and other files outside the workspace are not covered, nor are
-  paths built from variables, `cd` sequences, or files a script loads
+  dynamically constructed paths or files a script loads
   itself; keep such code in a named script or trust it separately.
 - a recorded script is the physical file its path resolves to, so the same
   approved script runs whichever symlinked spelling reaches it, while a link
@@ -610,20 +626,27 @@ is trusted. By default:
 - plugin hook consent covers scripts the same way, inside the plugin root
   rather than the workspace. A plugin-root variable (`$PLUGIN_ROOT`,
   `${CLAUDE_PLUGIN_ROOT}`, `$NIWA_PLUGIN_ROOT`) names that root, and a
-  relative word is read against it, so both
-  `sh "$NIWA_PLUGIN_ROOT/scripts/check.sh"` and a `node -e` command joining
-  `'hooks/x.js'` to the root name their script. Consent records each named
-  script's hash beside the hook fingerprint. A script that changed, appeared,
-  or fails the path checks above skips only its handler, with a warning that
-  names `/plugin hooks NAME on`; that command asks once more, listing the new
-  or changed scripts, and records the hashes it compared or showed. A script
-  changed after that stays unconsented.
-- resolution reads each project config once, checks that snapshot's hash, and
-  parses the same bytes; replacing the pathname after the check cannot
-  substitute executable rules.
-- trusting a project refreshes that workspace's trust entries to the current
-  hook files and skill manifests only, so removed sources are no longer
-  trusted.
+  relative word is bound against it without moving the shell out of the
+  event directory. Both `sh scripts/check.sh` and
+  `sh "$NIWA_PLUGIN_ROOT/scripts/check.sh"` run the reviewed script. Niwa
+  checks recognized plugin-root joins in embedded code (such as a `node -e`
+  command joining `'hooks/x.js'` to `process.env.CLAUDE_PLUGIN_ROOT`) without
+  rewriting the code. A detected embedded relative path that is not already
+  rooted is refused; use a literal shell argument instead. Consent records each named
+  script's hash alongside its hook file's content hash. A script that changed,
+  appeared, or fails the path checks above skips only its handler. The next interactive
+  workspace open includes new or changed scripts in its trust review;
+  `/plugin hooks NAME on` can also review a plugin separately. A script
+  changed after review stays unconsented.
+- resolution checks each project or plugin hook config's snapshot and parses
+  those same bytes. Replacing the pathname after the check cannot substitute
+  executable rules. Plugin approvals that used the old aggregate fingerprint
+  need a new review; explicit opt-outs still apply.
+- trusting a project refreshes its project-file records to the current hook
+  files and executable skill manifests. Plugin consent remains bound to the
+  reviewed workspace and plugin source. Neither the workspace question
+  nor ordinary plugin activation re-enables plugin hooks explicitly turned
+  off. Use `/plugin hooks NAME on` to reverse an opt-out.
 
 Hook denials are shown on the affected tool attempt.
 

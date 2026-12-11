@@ -32,6 +32,7 @@
 (declare-function niwa-skill-name "niwa-skills-core" (cl-x) t)
 (declare-function niwa-skill-source "niwa-skills-core" (cl-x) t)
 (declare-function niwa-skill-source-dir "niwa-skills-core" (cl-x) t)
+(declare-function niwa-skill-source-file "niwa-skills-core" (cl-x) t)
 (autoload 'niwa-skill-argument-names "niwa-skills-core")
 (autoload 'niwa-skill-effort "niwa-skills-core")
 (autoload 'niwa-skill-name "niwa-skills-core")
@@ -44,6 +45,10 @@
 (declare-function niwa-session-session-id "niwa-structs" (cl-x) t)
 (autoload 'niwa-session-execution-target "niwa-structs")
 (autoload 'niwa-session-session-id "niwa-structs")
+(declare-function niwa-session-working-directory "niwa-structs" (cl-x) t)
+(declare-function niwa-workspace-root "niwa-workspace" (cl-x) t)
+(declare-function niwa-hooks-prepare-command "niwa-hooks" (handler event-plist &optional directory protect-path))
+(autoload 'niwa-hooks-prepare-command "niwa-hooks")
 
 ;; `niwa-tool-registry'
 (declare-function copy-niwa-tool "niwa-tool-registry" (cl-x) t)
@@ -191,7 +196,8 @@ is removed and the placeholder is protected from substitution."
             (dollar (1- (point))))
         (goto-char dollar)
         (let ((end (niwa-skills-preparation--placeholder-end-at-point argument-names)))
-          (if end
+          (if (and end (not (niwa-skills-preparation--protected-substitution-range-p
+                             (buffer-string) slash end)))
               (progn
                 (delete-region slash (1+ slash))
                 (add-text-properties
@@ -287,7 +293,7 @@ When AUTHOR-ONLY-P is non-nil, skip matches that overlap non-author text."
   '("${CLAUDE_SKILL_DIR}" "${NIWA_SKILL_DIR}")
   "Variables naming a skill's directory in its text.")
 
-(defun niwa-skills-preparation-substitute (text arguments session skill)
+(defun niwa-skills-preparation-substitute (text arguments session skill &optional command-only)
   "Return TEXT with skill placeholders expanded.
 
 Algorithm follows ccs's `argumentSubstitution.ts' for unescaped
@@ -307,6 +313,9 @@ recognized placeholder keeps it literal.  Substitution order
 If ARGUMENTS is non-empty AND none of steps 1-4 substituted
 anything, append `\\nARGUMENTS: <raw>' so the body still receives
 the user's input.
+
+With COMMAND-ONLY, substitute in one shell payload, without appending
+fallback arguments or recording injection templates.
 
 Named-argument matching uses strict word-boundary semantics so
 `$foo' does not match `$foo[0]' or `$foobar'.  Numeric-only
@@ -328,7 +337,10 @@ shadow `$0'/`$1' shorthand."
          (full (or raw-args ""))
          (niwa-skills-preparation--substitution-made-p nil)
          (result (niwa-skills-preparation--protect-escaped-placeholders
-                  text argument-names)))
+                  (if (and (not command-only) skill (eq (niwa-skill-source skill) 'project))
+                      (niwa-skills-preparation--remember-shell-templates text arguments)
+                    text)
+                  argument-names)))
     ;; 1. Named arguments.
     (cl-loop for name in argument-names
              for i from 0
@@ -367,7 +379,7 @@ shadow `$0'/`$1' shorthand."
                (lambda () (cdr var)) t)))
       ;; 6. Append-fallback: only when args were supplied AND non-empty
       ;; AND nothing was substituted.
-      (when (and (not args-substituted)
+      (when (and (not command-only) (not args-substituted)
                  (stringp raw-args)
                  (not (string-empty-p raw-args)))
         (setq result
@@ -531,11 +543,10 @@ skill's hooks for this call only."
                                               marker
                                               (error-message-string err))))))))))
 
-(defun niwa-skills-preparation--injection-match (text)
-  "Return the next body-injection match in TEXT.
+(defun niwa-skills-preparation--injections (text)
+  "Return body-injection matches in TEXT, in source order.
 
-The return value is a plist with :start, :end, :command, and
-:marker, or nil when TEXT contains no injection marker."
+Each match is a plist with `:start', `:end', `:kind', and `:marker'."
   (let ((matches nil)
         (markdown-code-ranges (niwa-skills-syntax-markdown-code-ranges text)))
     (cl-labels
@@ -624,10 +635,63 @@ The return value is a plist with :start, :end, :command, and
                    'elisp :expression "(fenced elisp block)")
       (scan-inline "!`" 'shell :command)
       (scan-inline "!el`" 'elisp :expression)
-      (car (sort matches
-                 (lambda (a b)
-                   (< (plist-get a :start)
-                      (plist-get b :start))))))))
+      (sort matches (lambda (a b) (< (plist-get a :start) (plist-get b :start)))))))
+
+(defun niwa-skills-preparation--injection-match (text)
+  "Return the first body-injection match in TEXT."
+  (car (niwa-skills-preparation--injections text)))
+
+(defun niwa-skills-preparation--injection-opener (match)
+  "Return the position of MATCH's authored opener, excluding any newline."
+  (+ (plist-get match :start) (length (plist-get match :prefix))))
+
+(defun niwa-skills-preparation--remember-shell-templates (text arguments)
+  "Keep authored shell payloads and ARGUMENTS on their openers in TEXT."
+  (let ((text (copy-sequence text)))
+    (dolist (match (niwa-skills-preparation--injections text) text)
+      (when-let* ((command (plist-get match :command))
+                  (opener (niwa-skills-preparation--injection-opener match)))
+        (put-text-property opener (1+ opener) 'niwa-skills-shell-template
+                           (cons command arguments) text)))))
+
+(defun niwa-skills-preparation--script-template (command skill-dir)
+  "Expose only the static SKILL-DIR placeholders in authored COMMAND."
+  (if skill-dir
+      (let ((niwa-skills-preparation--substitution-made-p nil))
+        (niwa-skills-preparation--substitute-regexp
+         command (regexp-opt niwa-skills-preparation--skill-dir-variables)
+         (lambda () (file-local-name (directory-file-name skill-dir))) t))
+    command))
+
+(defun niwa-skills-preparation--bind-shell-template (command template skill session key)
+  "Bind SKILL's authored TEMPLATE, then substitute its arguments for SESSION.
+COMMAND is the ordinary substituted form; preserve its permission provenance.
+KEY is the trust record for the skill manifest.  Return a command or refusal."
+  (let* ((authored (niwa-skills-preparation--script-template
+                    (if template (car template) command)
+                    (file-name-directory (niwa-skill-source-file skill))))
+         (prepared (niwa-hooks-prepare-command
+                    (list :source 'project-file :trust-key key :command authored)
+                    (list :workspace-root (niwa-workspace-root (niwa-skill-workspace skill)))
+                    (niwa-conversation-working-directory session)
+                    (lambda (path)
+                      (propertize path niwa-skills-preparation--literal-placeholder-property t)))))
+    (if (consp prepared) prepared
+      (when template
+        (setq prepared (niwa-skills-preparation-substitute prepared (cdr template) session skill t)))
+      (if (niwa-skills-syntax--author-ranges-p command 0 (length command))
+          prepared
+        (niwa-skills-preparation--mark-non-author-text prepared)))))
+
+(defun niwa-skills-preparation--skip-injections (text match)
+  "Remove executable markers from TEXT, starting with MATCH."
+  (while match
+    (setq text (concat (substring text 0 (plist-get match :start))
+                       (plist-get match :prefix) "[injection skipped]"
+                       (plist-get match :suffix) (substring text (plist-get match :end)))
+          match (niwa-skills-preparation--injection-match text)))
+  (concat (substring-no-properties text)
+          "\n[Project skill injections require M-x niwa-hooks-trust-project.]"))
 
 (defun niwa-skills-preparation-expand-body
     (text callback &optional skill session live-p hooks)
@@ -657,23 +721,39 @@ these commands only."
             (marker (plist-get match :marker))
             (prefix (or (plist-get match :prefix) ""))
             (suffix (or (plist-get match :suffix) ""))
+            (command (plist-get match :command))
             (origin-buffer (current-buffer)))
-        (if-let* ((failure
+        (if-let* ((early-outcome
                    (cond
                     ((and live-p (not (funcall live-p)))
                      '(:status error :reason aborted
                                :message "The turn ended during skill preparation."))
+                    ((and skill (eq (niwa-skill-source skill) 'project)
+                          (not (niwa-skill-project-trusted-p skill)))
+                     `(:status ok :body ,(niwa-skills-preparation--skip-injections text match)))
                     ((eq kind 'shell)
-                     (when-let* ((message (niwa-skills-preparation--shell-resource-error
-                                           skill session)))
-                       `(:status error :reason resource-target :message ,message))))))
-            (funcall callback failure)
+                     (if-let* ((message (niwa-skills-preparation--shell-resource-error skill session)))
+                         `(:status error :reason resource-target :message ,message)
+                       (when-let* (((and skill (niwa-skill-workspace skill)))
+                                   (key (niwa-skill-project-trusted-p skill))
+                                   ((consp key)))
+                         (let* ((template (get-text-property
+                                           (niwa-skills-preparation--injection-opener match)
+                                           'niwa-skills-shell-template text))
+                                (prepared (niwa-skills-preparation--bind-shell-template
+                                           command template skill session key)))
+                           (if (consp prepared)
+                               `(:status error :reason untrusted-script
+                                         :message ,(format "Skill script %s %s; run M-x niwa-hooks-trust-project"
+                                                           (car prepared) (cdr prepared)))
+                             (setq command prepared)
+                             nil))))))))
+            (funcall callback early-outcome)
           (funcall
            (pcase kind
              ('shell #'niwa-skills-preparation--run-shell-command-async)
              ('elisp #'niwa-skills-preparation--run-elisp-expression-async))
-           (or (plist-get match :command)
-               (plist-get match :expression))
+           (or command (plist-get match :expression))
            marker
            (lambda (outcome)
              (if (not (buffer-live-p origin-buffer))

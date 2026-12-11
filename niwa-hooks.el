@@ -37,19 +37,18 @@
 (autoload 'niwa-execution-target-same-path-domain-p "niwa-execution-target")
 
 ;; `niwa-plugin-registry'
-(declare-function niwa-plugin-hooks "niwa-plugin-registry" (cl-x) t)
-(declare-function niwa-plugin-hooks-file
-                  "niwa-plugin-registry" (cl-x) t)
 (declare-function niwa-plugin-name "niwa-plugin-registry" (cl-x) t)
 (declare-function niwa-plugin-root "niwa-plugin-registry" (cl-x) t)
-(declare-function niwa-plugins-hooks-enabled-p "niwa-plugin-registry"
-                  (plugin &optional workspace))
+(declare-function niwa-plugins-approved-hook-snapshots "niwa-plugin-registry"
+                  (plugin workspace))
 (declare-function niwa-plugins-enabled "niwa-plugin-registry"
                   (&optional workspace))
 (declare-function niwa-plugins-plugin-data-dir "niwa-plugin-registry"
                   (plugin-name &optional workspace))
-(declare-function niwa-plugins-state-entry "niwa-plugin-registry"
-                  (plugin &optional workspace))
+(declare-function niwa-plugins-project-hook-reviews "niwa-plugin-registry"
+                  (workspace all eligible))
+(declare-function niwa-plugins-approve-project-hook-reviews "niwa-plugin-registry"
+                  (workspace reviews))
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-queue-turn-event
@@ -75,6 +74,11 @@
                   "niwa-skills-core" (skill-file &optional content workspace))
 (declare-function niwa-skills--normalize-hooks
                   "niwa-skills-core" (hooks &optional scope))
+(declare-function niwa-skills-preparation--injections
+                  "niwa-skills-preparation" (text))
+(autoload 'niwa-skills-preparation--injections "niwa-skills-preparation")
+(declare-function niwa-skills-preparation--script-template
+                  "niwa-skills-preparation" (command skill-dir))
 
 ;; `niwa-telemetry'
 (autoload 'niwa-telemetry-forwarded-audit-p "niwa-telemetry")
@@ -150,12 +154,10 @@ disable the cap."
   :group 'niwa)
 
 (defcustom niwa-hooks-require-project-trust t
-  "When non-nil, ignore project hook sources until explicitly trusted.
+  "When non-nil, require trust for project hooks and skill injections.
 
-User files under `niwa-user-dir' and `niwa-hook-rules' are always
-trusted.  Project hook configs, skill manifests and the allow authority of
-the project permission store are trusted by file hash via
-`niwa-hooks-trust-project'."
+Project hook configs and skill manifests are trusted by file hash via
+`niwa-hooks-trust-project'.  User hooks are always trusted."
   :type 'boolean
   :group 'niwa)
 
@@ -654,35 +656,6 @@ approving record: `:workspace-id', `:path', and `:hash'."
                      (equal (plist-get entry :hash) hash)))
               (niwa-hooks--read-trust-db)))
 
-(defun niwa-hooks-trust-file (workspace path hash &optional expected)
-  "Trust WORKSPACE's project file PATH with content HASH.
-Replaces PATH's earlier record; niwa calls this after writing a file whose
-previous content the user trusted.  With EXPECTED, that previous content's
-hash, record nothing unless PATH is still trusted with it, checked under
-the trust lock so a revocation made meanwhile stands."
-  (let ((workspace-id (niwa-hooks--workspace-id workspace)))
-    (niwa-hooks--update-trust-db
-     (lambda (db)
-       (if (and expected
-                (not (cl-find-if
-                      (lambda (old)
-                        (and (listp old)
-                             (keywordp (car-safe old))
-                             (equal (plist-get old :workspace-id) workspace-id)
-                             (equal (plist-get old :path) path)
-                             (equal (plist-get old :hash) expected)))
-                      db)))
-           db
-         (append (cl-remove-if
-                  (lambda (old)
-                    (and (listp old)
-                         (keywordp (car-safe old))
-                         (equal (plist-get old :workspace-id) workspace-id)
-                         (equal (plist-get old :path) path)))
-                  db)
-                 (list (list :workspace-id workspace-id :path path
-                             :hash hash))))))))
-
 (defun niwa-hooks-project-file-snapshot (workspace file)
   "Return FILE's one-read trust snapshot for WORKSPACE.
 The returned plist includes `:path', `:hash', `:content', and
@@ -732,83 +705,108 @@ An absolute WORD starts at the root of ROOT's filesystem, remote or not."
                          (when (file-symlink-p dir)
                            (setq seen-link t)))))))))
 
-(defun niwa-hooks--command-script-hashes (command root &optional trusted record)
-  "Return (FILE . DIGEST) for each script COMMAND names under ROOT.
-A word of COMMAND without surrounding quotes names a script when it
-contains a slash, lies lexically inside ROOT, and resolves to a regular
-file, or when its FILE is in TRUSTED, an alist of trusted (FILE . DIGEST)
-pairs.  Unless the word is entirely one quoted string, which the shell
-passes as written whatever it holds, the word also stripped of
-parentheses, commas, and semicolons, as in embedded code such as
-`require(\\='x/y.js\\')', is an extra candidate under the same rule; the
-literal word always stays one.
-FILE is the physical file a readable script resolves to inside ROOT, so
-the same script matches whichever spelling reaches it and a retargeted
-link names a different file; otherwise it is the absolute path the
-command names, in ROOT's filesystem.  Commands run from ROOT.  DIGEST is
-the SHA256 of the readable
-regular file FILE physically resolves to inside ROOT, otherwise a symbol:
-`ambiguous' for a `..' after a symlink, `outside' for a file outside
-ROOT, and `unavailable' for an unreadable, missing, or non-regular file.
-A symlinked word that resolves to no regular file stays checked as
-`unavailable', so retargeting it fails closed.  With RECORD, each script
-is also listed under its path relative to ROOT, the same under every
-spelling of ROOT.  That key only recognizes an approved reference that
-later went missing, which is then `unavailable'; a present script is
-checked by its physical file and digest alone."
-  ;; shortcut: words only, no shell parsing; `$VAR/x', `cd x && ./y' and
-  ;; files a script sources are not references.  Upgrade if hooks need them.
-  (let* ((root (file-name-as-directory (expand-file-name root)))
-         (physical-root (file-name-as-directory (file-truename root)))
-         scripts)
-    (when (stringp command)
-      (dolist (raw (split-string command) (nreverse scripts))
-        ;; A quoted literal keeps its punctuation in the shell.
-        (dolist (word (if (string-match-p
-                           "\\`\\(?:'[^']*'\\|\"[^\"]*\"\\)\\'" raw)
-                          (list (substring raw 1 -1))
-                        (delete-dups
-                         (list (string-trim raw "[\"']+" "[\"']+")
-                               (string-trim raw "[\"'(]+" "[\"'),;]+")))))
-          (let ((lexical (expand-file-name
-                          ;; An absolute word names a file on ROOT's filesystem.
-                          (if (string-prefix-p "/" word)
-                              (concat (file-remote-p root) word)
-                            word)
-                          root)))
-            (when (and (string-search "/" word)
-                       (string-prefix-p root lexical)
-                       (not (assoc lexical scripts)))
-              (if (niwa-hooks--dotdot-after-symlink-p word root)
-                  (push (cons lexical 'ambiguous) scripts)
-                (let* ((file (file-truename lexical))
-                       (regular (file-regular-p file))
-                       (inside (string-prefix-p physical-root file))
-                       (digest (and regular inside (niwa-hooks--file-sha256 file))))
-                  (when (or regular (assoc lexical trusted) (assoc file trusted)
-                            (assoc (file-relative-name lexical root) trusted)
-                            (file-symlink-p lexical))
-                    (when (and record digest)
-                      (push (cons (file-relative-name lexical root) digest) scripts))
-                    (push (cons (if digest file lexical)
-                                (cond
-                                 ((not inside) 'outside)
-                                 (digest)
-                                 (t 'unavailable)))
-                          scripts)))))))))))
+(defconst niwa-hooks--plugin-root-variable
+  "\\(?:CLAUDE_\\|NIWA_\\)?PLUGIN_ROOT"
+  "Environment variable names for the plugin root.")
+
+(defconst niwa-hooks--dynamic-path-syntax
+  (regexp-opt '("$" "`" "\\" "\"" "'" "*" "?" "[" "{" "~"))
+  "Shell syntax that is not literal in an unquoted path word.")
+
+(defun niwa-hooks--script-words (command plugin)
+  "Find (WORD START END) script candidates in COMMAND.
+An embedded reference has no span to rewrite.  A fourth element marks
+recognized PLUGIN root joins whose path is already independent of cwd."
+  ;; shortcut: literal shell words and recognized root joins, not a shell
+  ;; parser; upgrade if hooks need dynamic shell or language expressions.
+  (let ((token "\\(?:'[^']*'\\|\"\\(?:[^\"\\\\]\\|\\\\.\\)*\"\\|[^[:space:];&|<>()'\"]+\\)+")
+        (pos 0) words)
+    (while (string-match token command pos)
+      (let* ((start (match-beginning 0))
+             (end (match-end 0))
+             (raw (match-string 0 command))
+             (single (string-match-p "\\`'[^']*'\\'" raw))
+             (double (string-match-p "\\`\"[^\"]*\"\\'" raw))
+             (word (if (or single double) (substring raw 1 -1) raw)))
+        (when (string-search "/" word)
+          (push (list word start end (cond (single 'single) (double 'double) (t 'bare))) words))
+        (when (or single double)
+          (let ((inner 0)
+                (quoted (if double "'\\([^']*/[^']*\\)'" "\"\\([^\"]*/[^\"]*\\)\"")))
+            (while (string-match quoted word inner)
+              (let ((path (match-string 1 word)))
+                (setq inner (match-end 0))
+                (push (list path nil nil
+                            (and plugin
+                                 (string-match-p
+                                  (concat "\\.join(process\\.env\\." niwa-hooks--plugin-root-variable
+                                          "\\(?:\\.split(String\\.fromCharCode(92))\\.join('/')\\)?"
+                                          ",[ \t]*" (if double "'" "\"") (regexp-quote path)
+                                          (if double "')" "\")"))
+                                  word)))
+                      words)))))
+        (setq pos end)))
+    (nreverse words)))
+
+(defun niwa-hooks--script-references (command root trusted plugin &optional cwd)
+  "Return (PAIR ALIAS START END) references for COMMAND under ROOT.
+PAIR holds the physical path and digest, or the path and refusal reason.
+ALIAS recognizes a missing reference from TRUSTED on later runs.  For
+PLUGIN expand its root variables.  CWD is checked only to refuse a
+relative reference found there but missing from the owner's ROOT."
+  (when (stringp command)
+    (let* ((root (file-name-as-directory (expand-file-name root)))
+           (physical-root (file-name-as-directory (file-truename root)))
+           (plugin-prefix (concat "\\`\\$\\(?:{" niwa-hooks--plugin-root-variable "}\\|"
+                                  niwa-hooks--plugin-root-variable "\\)/")))
+      (cl-loop for (literal start end syntax) in (niwa-hooks--script-words command plugin)
+               for prefix = (and plugin start (not (eq syntax 'single))
+                                 (string-match plugin-prefix literal) (match-end 0))
+               for tail = (substring literal (or prefix 0))
+               for word = (if prefix (concat (file-local-name root) tail) literal)
+               for absolute = (string-prefix-p "/" word)
+               for lexical = (expand-file-name (if absolute (concat (file-remote-p root) word) word) root)
+               for alias = (file-relative-name lexical root)
+               when (and (string-prefix-p root lexical)
+                         (pcase syntax
+                           ('bare (not (string-match-p niwa-hooks--dynamic-path-syntax tail)))
+                           ('double (not (string-match-p "[$`\\\\]" tail)))
+                           (_ t)))
+               nconc (cond
+                      ((niwa-hooks--dotdot-after-symlink-p word root)
+                       (list (list (cons lexical 'ambiguous) alias start end)))
+                      (t
+                       (let* ((file (file-truename lexical))
+                              (regular (file-regular-p file))
+                              (inside (string-prefix-p physical-root file))
+                              (digest (and regular inside (niwa-hooks--file-sha256 file)))
+                              (fallback (and cwd (not absolute) (not regular)
+                                             (not (equal (file-name-as-directory cwd) root))
+                                             (file-regular-p (expand-file-name word cwd)))))
+                         (when (or regular (assoc lexical trusted) (assoc file trusted)
+                                   (assoc alias trusted) (file-symlink-p lexical) fallback)
+                           (list (list (cons (if digest file lexical)
+                                             (cond (fallback 'owner-root)
+                                                   ((not inside) 'outside)
+                                                   ((not digest) 'unavailable)
+                                                   ((and cwd (not (or start absolute syntax))) 'embedded)
+                                                   (t digest)))
+                                       alias start end))))))))))
+
+(defun niwa-hooks--command-script-hashes (command root &optional trusted record plugin)
+  "Return the (PATH . DIGEST) pairs for scripts COMMAND names under ROOT.
+TRUSTED recognizes previously approved paths that have gone missing.
+With RECORD, include relative aliases; PLUGIN enables plugin root variables."
+  (delete-dups (cl-loop for (pair alias) in (niwa-hooks--script-references command root trusted plugin)
+                        when (and record (stringp (cdr pair))) collect (cons alias (cdr pair))
+                        collect pair)))
 
 (defun niwa-hooks-plugin-script-hashes (command root &optional trusted record)
   "Return `niwa-hooks--command-script-hashes' for plugin COMMAND at ROOT.
 The plugin root variables in COMMAND name ROOT, and relative words are
 read against ROOT, where a plugin keeps its scripts.  TRUSTED and RECORD
 are as for `niwa-hooks--command-script-hashes'."
-  (niwa-hooks--command-script-hashes
-   (and (stringp command)
-        (replace-regexp-in-string
-         "\\${?\\(?:CLAUDE_\\|NIWA_\\)?PLUGIN_ROOT}?"
-         (directory-file-name (file-local-name (expand-file-name root)))
-         command t t))
-   root trusted record))
+  (niwa-hooks--command-script-hashes command root trusted record t))
 
 (defun niwa-hooks-rules-script-hashes (rules root &optional plugin)
   "Return the readable (FILE . DIGEST) scripts RULES' commands name.
@@ -826,30 +824,21 @@ This is what trust or consent records for the commands."
             (when (stringp (cdr script))
               (cl-pushnew script scripts :test #'equal))))))))
 
-(defun niwa-hooks--snapshot-script-hashes (workspace snapshot)
-  "Return script hashes for the commands in WORKSPACE's project SNAPSHOT."
-  (let* ((file (plist-get snapshot :path))
-         (content (plist-get snapshot :content))
-         (rules (if (equal (file-name-extension file) "md")
-                    (niwa-skills--normalize-hooks
-                     (plist-get (niwa-skills--parse-frontmatter
-                                 file content workspace)
-                                :hooks))
-                  (niwa-hooks-read-config-file
-                   file content (niwa-diagnostic-scope workspace)))))
-    (niwa-hooks-rules-script-hashes rules (niwa-workspace-root workspace))))
-
-(defun niwa-hooks--unapproved-script (handler event-plist)
-  "Return (FILE . REASON) when HANDLER's command may not run.
+(defun niwa-hooks-prepare-command (handler event-plist &optional directory protect-path)
+  "Return HANDLER's command with reviewed script words bound to absolute paths.
+On refusal return (FILE . REASON).
 Its scripts must match those its approval recorded: for a project
 handler, the trust record that admitted its config, named by its
 `:trust-key'; for a plugin handler, its plugin's hook consent, carried
 as `:consented-scripts'.  EVENT-PLIST supplies the workspace root a
-project command runs from.  A failed check is a refusal."
-  (let ((plugin (eq (plist-get handler :source) 'plugin)))
-    (when (or plugin
-              (and niwa-hooks-require-project-trust
-                   (eq (plist-get handler :source) 'project-file)))
+project command is reviewed from.  DIRECTORY is the unchanged launch cwd.
+PROTECT-PATH, when supplied, annotates each quoted path before insertion.
+A failed check is a refusal."
+  (let ((plugin (eq (plist-get handler :source) 'plugin))
+        (command (plist-get handler :command)))
+    (if (not (or plugin (and niwa-hooks-require-project-trust
+                             (eq (plist-get handler :source) 'project-file))))
+        command
       (condition-case err
           (let* ((key (plist-get handler :trust-key))
                  (trusted
@@ -861,30 +850,30 @@ project command runs from.  A failed check is a refusal."
                                 (plist-get key :path)
                                 (plist-get key :hash))
                                :scripts))))
-                 (script (cl-find-if-not
-                          (lambda (script) (member script trusted))
-                          (if plugin
-                              (niwa-hooks-plugin-script-hashes
-                               (plist-get handler :command)
-                               (plist-get handler :plugin-root)
-                               trusted)
-                            (niwa-hooks--command-script-hashes
-                             (plist-get handler :command)
-                             (or (plist-get event-plist :workspace-root)
-                                 (plist-get event-plist :cwd)
-                                 default-directory)
-                             trusted)))))
-            (when script
+                 (root (or (and plugin (plist-get handler :plugin-root))
+                           (plist-get event-plist :workspace-root)
+                           (plist-get event-plist :cwd) default-directory))
+                 (refs (niwa-hooks--script-references command root trusted plugin (or directory root)))
+                 (script (car (cl-find-if-not (lambda (ref) (member (car ref) trusted)) refs))))
+            (if script
               (cons (car script)
                     (pcase (cdr script)
                       ('ambiguous "`..' after a symlink")
                       ('outside (if plugin "outside the plugin"
                                   "outside the workspace"))
                       ('unavailable "not a readable file")
+                      ('owner-root "not under its owner's root")
+                      ('embedded "use a literal shell path or an explicit root join")
                       (_ (if plugin "changed since consent"
-                           "changed since trust"))))))
-        (error (cons (plist-get handler :command)
-                     (error-message-string err)))))))
+                           "changed since trust"))))
+              (dolist (ref (reverse refs) command)
+                (pcase-let ((`((,file . ,_) ,_ ,start ,end) ref))
+                  (when start
+                    (setq command (concat (substring command 0 start)
+                                          (funcall (or protect-path #'identity)
+                                                   (shell-quote-argument (file-local-name file) t))
+                                          (substring command end))))))))
+        (error (cons command (error-message-string err)))))))
 
 (defun niwa-hooks--project-config-candidates (workspace)
   "Return existing project hook files for WORKSPACE in load order."
@@ -964,54 +953,29 @@ the trust record whose script hashes bind project commands."
                  (when source-root (list :source-root source-root))
                  (when (consp trust-key) (list :trust-key trust-key)))))
 
-(defun niwa-hooks--annotate-plugin-rules (rules plugin &optional workspace)
+(defun niwa-hooks--annotate-plugin-rules (rules plugin workspace &optional scripts)
   "Return RULES with every handler annotated for PLUGIN execution.
-Plugin runtime data and the scripts PLUGIN's hook consent recorded are
-scoped to WORKSPACE when provided."
+WORKSPACE owns the runtime data; SCRIPTS were approved for this hook file."
   (niwa-hooks--annotate-handlers
    rules (list :source 'plugin
                :plugin-name (niwa-plugin-name plugin)
                :plugin-root (niwa-plugin-root plugin)
                :plugin-data (niwa-plugins-plugin-data-dir
                              (niwa-plugin-name plugin) workspace)
-               :consented-scripts (plist-get (niwa-plugins-state-entry
-                                              plugin workspace)
-                                             :hooks-scripts))))
-
-(defun niwa-hooks--plugin-manifest-rules (plugin &optional workspace)
-  "Return normalized manifest rules for PLUGIN in WORKSPACE."
-  (let ((entries (or (and (fboundp 'niwa-plugin-hooks)
-                          (niwa-plugin-hooks plugin))
-                     (and (niwa-plugin-hooks-file plugin)
-                          (list (list :file
-                                      (niwa-plugin-hooks-file
-                                       plugin))))))
-        rules)
-    (dolist (entry entries rules)
-      (setq rules
-            (append
-             rules
-             (cond
-              ((plist-get entry :file)
-               (let ((file (plist-get entry :file)))
-                 (niwa-hooks-annotate-rules-source
-                  (niwa-hooks-read-config-file file nil (niwa-diagnostic-scope workspace))
-                  'plugin file (niwa-plugin-root plugin))))))))))
+               :consented-scripts scripts)))
 
 (defun niwa-hooks--plugin-config-rules (&optional workspace)
   "Return normalized hook rules from plugins with enabled hooks in WORKSPACE."
   (when (require 'niwa-plugin-registry nil t)
-    (let (rules)
-      (dolist (plugin (niwa-plugins-enabled workspace) rules)
-        (when (niwa-plugins-hooks-enabled-p plugin workspace)
-          (when-let* ((manifest-rules (niwa-hooks--plugin-manifest-rules
-                                        plugin workspace)))
-            (setq rules
-                  (append rules
-                          (niwa-hooks--annotate-plugin-rules
-                           manifest-rules
-                           plugin
-                           workspace)))))))))
+    (cl-loop for plugin in (niwa-plugins-enabled workspace)
+             append (cl-loop for snapshot in (niwa-plugins-approved-hook-snapshots plugin workspace)
+                             for file = (plist-get snapshot :path)
+                             append (niwa-hooks--annotate-plugin-rules
+                                     (niwa-hooks-annotate-rules-source
+                                      (niwa-hooks-read-config-file file (plist-get snapshot :content)
+                                                                   (niwa-diagnostic-scope workspace))
+                                      'plugin file (niwa-plugin-root plugin))
+                                     plugin workspace (plist-get snapshot :scripts))))))
 
 (defvar niwa-hooks--config-rules-cache (make-hash-table :test #'equal)
   "Configured hook rules memoized per workspace root and user directory.
@@ -1030,9 +994,7 @@ Memoized in `niwa-hooks--config-rules-cache'; the returned list is a
 fresh copy, so a caller appending dynamic layers cannot corrupt the
 memo."
   ;; Trust is per workspace identity, which several may share a root with.
-  (let* ((key (list (and workspace (niwa-workspace-root workspace))
-                    (niwa-hooks--workspace-id workspace)
-                    niwa-user-dir))
+  (let* ((key (niwa-hooks--config-cache-key workspace))
          (cached (gethash key niwa-hooks--config-rules-cache 'missing)))
     (copy-tree
      (if (not (eq cached 'missing))
@@ -1060,6 +1022,11 @@ memo."
                              (niwa-workspace-root workspace))
                             (plist-get snapshot :trusted-p))))))
          (puthash key rules niwa-hooks--config-rules-cache))))))
+
+(defun niwa-hooks--config-cache-key (workspace)
+  "Return the hook config cache key for WORKSPACE."
+  (list (and workspace (niwa-workspace-root workspace))
+        (niwa-hooks--workspace-id workspace) niwa-user-dir))
 
 (defun niwa-hooks-invalidate-config ()
   "Forget every memoized hook configuration so the next event re-reads it."
@@ -1108,92 +1075,161 @@ memo."
                      rules (niwa-agent-invocation-hook-rules invocation))))
       rules)))
 
+(defun niwa-hooks--project-trust-entries (workspace skills all)
+  "Snapshot WORKSPACE's hook configs and executable SKILLS for review.
+With ALL, include plain skill manifests too."
+  (let ((hooks (niwa-hooks--project-config-candidates workspace)))
+    (cl-loop with root = (niwa-workspace-root workspace)
+             for file in (append hooks skills)
+             for snapshot = (and (file-regular-p file)
+                                 (ignore-errors (niwa-hooks--config-snapshot file)))
+             for skill = (and snapshot (member file skills)
+                              (niwa-skills--parse-frontmatter
+                               file (plist-get snapshot :content) workspace))
+             for injections = (when-let* ((body (plist-get skill :system)))
+                                (niwa-skills-preparation--injections body))
+             when (and snapshot
+                       (or all (member file hooks)
+                           (plist-get skill :hooks) injections))
+             collect (list :workspace-id (niwa-hooks--workspace-id workspace)
+                           :path (plist-get snapshot :path)
+                           :hash (plist-get snapshot :hash)
+                           :scripts
+                           (cl-delete-duplicates
+                            (append (niwa-hooks-rules-script-hashes
+                                     (if (member file skills)
+                                         (niwa-skills--normalize-hooks (plist-get skill :hooks))
+                                       (niwa-hooks-read-config-file
+                                        file (plist-get snapshot :content) (niwa-diagnostic-scope workspace)))
+                                     root)
+                                    (cl-loop for injection in injections
+                                             for command = (plist-get injection :command)
+                                             when command
+                                             append (cl-remove-if-not
+                                                     (lambda (pair) (stringp (cdr pair)))
+                                                     (niwa-hooks--command-script-hashes
+                                                      (niwa-skills-preparation--script-template
+                                                       command (file-name-directory file))
+                                                      root nil t))))
+                            :test #'equal)))))
+
+(defun niwa-hooks--trust-delta (entry previous eligible)
+  "Return ENTRY's review delta from PREVIOUS, subject to ELIGIBLE.
+ELIGIBLE receives a (PATH . HASH) pair for each candidate file."
+  (let* ((config (cons (plist-get entry :path) (plist-get entry :hash)))
+         (changed (not (equal (cdr config) (plist-get previous :hash))))
+         (scripts (plist-get entry :scripts))
+         (old (plist-get previous :scripts))
+         (new (cl-remove-if-not eligible (cl-set-difference scripts old :test #'equal)))
+         (files (append (when changed (list config)) new)))
+    (when (and files (or (not changed) (funcall eligible config)))
+      (list :files files
+            :entry (plist-put (copy-sequence entry) :scripts
+                              (append (cl-intersection scripts old :test #'equal) new))))))
+
+(defun niwa-hooks--trust-record-for-p (record id)
+  "Return non-nil if RECORD belongs to workspace ID."
+  (and (keywordp (car-safe record)) (equal (plist-get record :workspace-id) id)))
+
 ;;;###autoload
 (defun niwa-hooks-trust-project (&optional workspace confirm)
-  "Trust WORKSPACE's hook config files, skill manifests and permission store.
-
-Interactively, uses the current buffer's workspace, including one
-detected from an ordinary project file.  Trust is keyed by workspace id,
-path, and file hash, and records the hash of each project script the
-file's commands name (see `niwa-hooks--command-script-hashes').  A
-trusted `.niwa/permissions.eld' contributes its allow rules, grants and
-safe variables; its deny and ask rules apply without trust.
-
-With CONFIRM, as interactively, first list every file and script to be
-trusted by category and record nothing unless the user agrees."
+  "Trust WORKSPACE's hook configs, executable skills, and enabled plugin hooks.
+Interactively, use the current buffer's workspace and list all reviewed files.
+With CONFIRM equal to `on-open', ask only about changed or new files, and
+remember a refusal for the same content.  Other non-nil CONFIRM values ask
+explicitly even after a refusal.  Trust is keyed by workspace, path and hash."
   (interactive (list nil t))
-  (let* ((workspace (or workspace (niwa-workspace-current)))
-         (workspace-id (niwa-hooks--workspace-id workspace)))
-    (require 'niwa-skills-core)
-    (let (entries)
-      (dolist (file
-               (delete-dups
-                (append
-                 (niwa-hooks--project-config-candidates workspace)
-                 (niwa-skills-project-files
-                  (niwa-workspace-root workspace)))))
-        (let* ((snapshot (niwa-hooks--config-snapshot file))
-               (entry (list :workspace-id workspace-id
-                            :path (plist-get snapshot :path)
-                            :hash (plist-get snapshot :hash)
-                            :scripts (niwa-hooks--snapshot-script-hashes
-                                      workspace snapshot))))
-          (push entry entries)))
-      (setq entries (nreverse entries))
-      (if (and confirm
-               (not (niwa-hooks--confirm-trust entries)))
-          (message "niwa: project trust unchanged")
-        ;; The listing stays fixed; it replaces this workspace's records in
-        ;; whatever the database holds now, so other clients' changes made
-        ;; while the prompt was open survive.
-        (niwa-hooks--update-trust-db
-         (lambda (db)
-           (append (cl-remove-if
-                    (lambda (old)
-                      (and (listp old)
-                           (keywordp (car-safe old))
-                           (equal (plist-get old :workspace-id)
-                                  workspace-id)))
-                    db)
-                   entries)))
-        ;; Trust changes which project files resolve, so the memoized
-        ;; configuration and scanned skills are stale from here.
-        (clrhash niwa-hooks--config-rules-cache)
-        (niwa-skills-mark-files-dirty
-         (niwa-skills-project-files (niwa-workspace-root workspace)))
-        (message "niwa: trusted %d project file(s)" (length entries))))))
+  (niwa-hooks--review-project workspace confirm (called-interactively-p 'interactive)))
 
-(defun niwa-hooks--confirm-trust (entries)
-  "List trust ENTRIES by category and return non-nil if the user agrees."
-  (save-window-excursion
-    (with-current-buffer (get-buffer-create "*niwa trust*")
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert "Trusting lets these project files run "
-                "hooks and give skills tools.\nReview each before agreeing.\n")
-        (pcase-dolist (`(,heading . ,match)
-                       `(("Hooks and their scripts:"
-                          . ,(lambda (path)
-                               (not (equal (file-name-extension path) "md"))))
-                         ("Skills and their scripts:"
-                          . ,(lambda (path)
-                               (equal (file-name-extension path) "md")))))
-          (insert "\n" heading "\n")
-          (let ((any nil))
-            (dolist (entry entries)
-              (when (funcall match (plist-get entry :path))
-                (setq any t)
-                (insert "  " (niwa-hooks--display-name (plist-get entry :path))
-                        "\n")
-                (dolist (script (plist-get entry :scripts))
-                  (insert "    runs " (niwa-hooks--display-name (car script))
-                          "\n"))))
-            (unless any (insert "  (none)\n"))))
-        (goto-char (point-min))
-        (special-mode))
-      (pop-to-buffer (current-buffer))
-      (yes-or-no-p (format "Trust these %d project file(s)? "
-                           (length entries))))))
+(cl-defun niwa-hooks--review-project (workspace confirm user-invoked)
+  "Review WORKSPACE using CONFIRM; only prompt when USER-INVOKED."
+  (when (and confirm (or noninteractive (not user-invoked)))
+    (cl-return-from niwa-hooks--review-project nil))
+  (require 'niwa-skills-core)
+  (require 'niwa-plugin-registry)
+  (let* ((workspace (or workspace (niwa-workspace-current)))
+         (id (niwa-hooks--workspace-id workspace))
+         (opening (eq confirm 'on-open))
+         (skills (niwa-skills-project-files (niwa-workspace-root workspace)))
+         (entries (when (or (not opening) niwa-hooks-require-project-trust)
+                    (niwa-hooks--project-trust-entries workspace skills (not opening))))
+         (previous (cl-remove-if-not (lambda (r) (niwa-hooks--trust-record-for-p r id))
+                                     (niwa-hooks--read-trust-db)))
+         (decline (lambda (scope file) (list :workspace-id id :declined (cons scope file))))
+         (eligible (lambda (scope file)
+                     (not (and opening (member (funcall decline scope file) previous)))))
+         (changes (cl-loop for entry in entries
+                           for delta = (niwa-hooks--trust-delta
+                                        entry (and opening
+                                                   (cl-find (plist-get entry :path) previous
+                                                            :key (lambda (r) (plist-get r :path))
+                                                            :test #'equal))
+                                        (lambda (file) (funcall eligible nil file)))
+                           when delta collect delta))
+         (plugins (niwa-plugins-project-hook-reviews workspace (not opening) eligible))
+         (project-files (cl-loop for delta in changes append (plist-get delta :files)))
+         (paths (delete-dups
+                 (cl-remove-if-not
+                  #'file-name-absolute-p
+                  (append (mapcar #'car project-files)
+                          (cl-loop for review in plugins append (mapcar #'car (caddr review)))))))
+         (decisions (append (mapcar (lambda (f) (funcall decline nil f)) project-files)
+                            (cl-loop for (_ review files) in plugins
+                                     append (mapcar (lambda (f) (funcall decline (plist-get review :binding) f))
+                                                    files)))))
+    ;; Even declining must discard rules cached before a trusted file changed.
+    (remhash (niwa-hooks--config-cache-key workspace) niwa-hooks--config-rules-cache)
+    (when paths
+      (let ((yes (or (not confirm) (niwa-hooks--confirm-trust workspace paths user-invoked))))
+        (when (or yes opening)
+          (when yes
+            (niwa-plugins-approve-project-hook-reviews workspace plugins))
+          (let* ((approved (mapcar (lambda (d) (plist-get d :entry)) changes))
+                 (approved-paths (mapcar (lambda (r) (plist-get r :path)) approved)))
+            (niwa-hooks--update-trust-db
+             (lambda (db)
+               (if yes
+                   (append approved
+                           (cl-remove-if
+                            (lambda (old)
+                              (or (member old decisions)
+                                  (and (niwa-hooks--trust-record-for-p old id)
+                                       (or (member (plist-get old :path) approved-paths)
+                                           (and (not opening) (not (plist-member old :declined)))))))
+                            db))
+                 (cl-union decisions db :test #'equal)))))
+          (remhash (niwa-hooks--config-cache-key workspace) niwa-hooks--config-rules-cache)
+          (niwa-skills-mark-files-dirty skills))
+        (unless opening
+          (cond
+           ((not yes) (message "niwa: project trust unchanged"))
+           (plugins (message "niwa: project and plugin trust updated"))
+           (t (message "niwa: trusted %d project file(s)" (length entries)))))))))
+
+;;;###autoload
+(defun niwa-hooks-review-project-on-open (workspace)
+  "Offer to review WORKSPACE's executable project resources in the UI."
+  (when (and (not noninteractive) (called-interactively-p 'interactive))
+    (niwa-hooks--review-project workspace 'on-open t)))
+
+(defun niwa-hooks--confirm-trust (workspace paths &optional user-invoked)
+  "List PATHS for WORKSPACE and ask for approval only when USER-INVOKED."
+  (when (and (not noninteractive) user-invoked)
+    (save-window-excursion
+      (with-current-buffer (get-buffer-create "*niwa trust*")
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert "Trusting lets its hooks run and its skills use tools.\n"
+                  "Either way, the agent runs with your permissions: Niwa has no sandbox.\n\n"
+                  "Review these files and scripts before agreeing:\n")
+          (dolist (path paths)
+            (insert "  " (niwa-hooks--display-name path) "\n"))
+          (goto-char (point-min))
+          (special-mode))
+        (pop-to-buffer (current-buffer))
+        (yes-or-no-p (format "Trust %s? "
+                             (niwa-hooks--display-name
+                              (niwa-workspace-name workspace))))))))
 
 (defun niwa-hooks--display-name (name)
   "Return project-supplied NAME with control and bidi characters escaped.
@@ -2556,11 +2592,17 @@ stable public event payload."
               (niwa-hooks--run-elisp-handler
                event handler event-plist session)))
             ('command
-             (if-let* ((refusal (niwa-hooks--unapproved-script
-                                 handler event-plist)))
+             (let* ((plugin-root (plist-get handler :plugin-root))
+                    (cwd (and plugin-root
+                              (or (plist-get event-plist :cwd)
+                                  (and session (niwa-session-working-directory session)))))
+                    (prepared (niwa-hooks-prepare-command
+                               handler event-plist
+                               (and cwd (niwa-execution-target-same-path-domain-p plugin-root cwd) cwd))))
+               (if (consp prepared)
                  ;; Ignored like an untrusted config, also when the
                  ;; memoized rules predate the script change.
-                 (progn
+                 (let ((refusal prepared))
                    (if-let* ((plugin (and (eq (plist-get handler :source)
                                               'plugin)
                                           (plist-get handler :plugin-name))))
@@ -2579,14 +2621,15 @@ ignoring until M-x niwa-hooks-trust-project"
                    (advance nil))
                (condition-case err
                    (niwa-hooks--run-command-handler
-                    event handler event-plist session request #'advance)
+                    event (plist-put (copy-sequence handler) :command prepared)
+                    event-plist session request #'advance)
                  (niwa-execution-target-error
                   (let ((reason (error-message-string err)))
                     (niwa-hooks--log
                      session
                      (niwa-hooks--log-entry
                       event event-plist handler 'error :error reason))
-                    (advance (niwa-hooks--block-decision event reason)))))))
+                    (advance (niwa-hooks--block-decision event reason))))))))
             (_ (advance nil))))))))
 
 (defun niwa-hooks-run-tool-event

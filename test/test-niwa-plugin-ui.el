@@ -536,7 +536,8 @@
       (let ((state (niwa-plugins-test--state-plist workspace "demo")))
         (should (plist-get state :enabled))
         (should (plist-get state :hooks-enabled))
-        (should (stringp (plist-get state :hooks-fingerprint))))))
+        (should (equal (list (cons "hooks/hooks.json" (secure-hash 'sha256 "{}")))
+                       (plist-get state :hooks-fingerprint))))))
 
   :doc "normalizes both plan-compatible hook spellings"
   (let ((root (niwa-plugins-test--plugin-root user-dir "repo")))
@@ -636,7 +637,7 @@
                 root)
         (niwa-plugins-test--slash session "install owner/repo")))))
 
-  :doc "manual updates preserve existing hook consent without prompting"
+  :doc "manual updates preserve consent for unchanged hook files without prompting"
   (let* ((root (niwa-plugins-test--github-plugin-root user-dir "owner" "repo"))
          calls)
     (make-directory (file-name-concat root "hooks") t)
@@ -655,17 +656,14 @@
               (niwa-plugins-git-executor
                (lambda (directory args)
                  (push (list directory args) calls)
-                 (with-temp-file (file-name-concat
-                                  root "hooks" "hooks.json")
-                   (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
-                           "\"hooks\":[{\"type\":\"command\","
-                           "\"command\":\"echo demo\","
-                           "\"statusMessage\":\"updated\"}]}]}}"))
+                 (niwa-plugins-test--write-manifest
+                  root "{\"name\":\"demo\",\"version\":\"2\",\"hooks\":\"hooks/hooks.json\"}")
                  (list 0 ""))))
       (should (equal "Updated plugin demo."
                      (niwa-plugins-test--slash session "update demo")))
       (let ((plugin (niwa-plugins-find "demo" workspace)))
         (should (niwa-plugins-enabled-p plugin workspace))
+        (should (equal "2" (niwa-plugin-version plugin)))
         (should (equal "on"
                        (niwa-plugins-hooks-status plugin workspace))))))
 

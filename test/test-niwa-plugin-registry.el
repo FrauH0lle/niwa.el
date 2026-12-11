@@ -500,7 +500,7 @@
                               "demo" workspace))
                prompt))))
 
-  :doc "binds hook consent to matcher scope while ignoring group order"
+  :doc "binds hook consent to file contents, including group order"
   (let* ((root (niwa-plugins-test--plugin-root user-dir "repo"))
          (hooks-file (file-name-concat root "hooks" "hooks.json")))
     (make-directory (file-name-directory hooks-file) t)
@@ -525,7 +525,7 @@
         (let ((plugin (niwa-plugins-find "demo" workspace)))
           (should-not
            (equal exact-fingerprint
-                  (niwa-plugins--hook-fingerprint plugin workspace)))
+                  (niwa-plugins--hook-fingerprint plugin)))
           (should-not (niwa-plugins-hooks-enabled-p plugin workspace)))))
     (with-temp-file hooks-file
       (insert (concat
@@ -547,9 +547,9 @@
                  "{\"matcher\":\"Read\",\"hooks\":[{\"type\":\"command\","
                  "\"command\":\"echo read\"}]}]}}")))
       (let ((plugin (niwa-plugins-find "demo" workspace)))
-        (should (equal ordered-fingerprint
-                       (niwa-plugins--hook-fingerprint plugin workspace)))
-        (should (niwa-plugins-hooks-enabled-p plugin workspace)))))
+        (should-not (equal ordered-fingerprint
+                       (niwa-plugins--hook-fingerprint plugin)))
+        (should-not (niwa-plugins-hooks-enabled-p plugin workspace)))))
 
   :doc "keeps project activation across TRAMP aliases; hook consent is per alias"
   (let* ((root (file-name-as-directory
@@ -589,7 +589,7 @@
                        (plugin-b (car enabled-b)))
                   (should (equal ".niwa/plugins/repo/"
                                  (plist-get state :source-root)))
-                  (should (stringp fingerprint))
+                  (should (stringp (cdar fingerprint)))
                   (should (equal '("demo")
                                  (mapcar #'niwa-plugin-name enabled-b)))
                   ;; Consent is keyed by the workspace identity, TRAMP
@@ -600,7 +600,7 @@
                                plugin-b workspace-b))
                   (should (equal fingerprint
                                  (niwa-plugins--hook-fingerprint
-                                  plugin-b workspace-b)))))
+                                  plugin-b)))))
             (when (niwa-session-save-path session-a)
               (niwa-session-durability-lease-release
                (niwa-session-save-path session-a) session-a))))

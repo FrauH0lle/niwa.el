@@ -869,27 +869,20 @@ Body"))
                                        (buffer-string)))
                        answer)))
             (niwa-test--with-captured-messages nil
-              (niwa-hooks-trust-project workspace t))
-            (let ((sections
-                   (mapcar (lambda (heading)
-                             (string-search heading listing))
-                           '("Hooks and their scripts:"
-                             "Skills and their scripts:"))))
-              (should (cl-every #'integerp sections))
-              (should (< (nth 0 sections)
-                         (string-search (file-name-concat root ".niwa"
-                                                          "hooks.json")
-                                        listing)
-                         (string-search script listing)
-                         (nth 1 sections)
-                         (string-search skill listing))))
+              (let ((noninteractive nil))
+                (funcall-interactively #'niwa-hooks-trust-project workspace t)))
+            (should (< (string-search "Review these files and scripts" listing)
+                       (string-search (file-name-concat root ".niwa" "hooks.json") listing)
+                       (string-search script listing)
+                       (string-search skill listing)))
             (should-not (file-exists-p (niwa-hooks--trust-file)))
             (should-not (plist-get (niwa-hooks-project-file-snapshot
                                     workspace skill)
                                    :trusted-p))
             (setq answer t)
             (niwa-test--with-captured-messages nil
-              (niwa-hooks-trust-project workspace t))
+              (let ((noninteractive nil))
+                (funcall-interactively #'niwa-hooks-trust-project workspace t)))
             (should (plist-get (niwa-hooks-project-file-snapshot
                                 workspace skill)
                                :trusted-p))))
@@ -930,7 +923,8 @@ Body"))
                          (niwa-hooks--write-trust-db nil)
                          t)))
               (niwa-test--with-captured-messages nil
-                (niwa-hooks-trust-project workspace t)))
+                (let ((noninteractive nil))
+                (funcall-interactively #'niwa-hooks-trust-project workspace t))))
             (should (trusted-p workspace config))
             (should-not (trusted-p other other-config))))
       (when (get-buffer "*niwa trust*") (kill-buffer "*niwa trust*"))
@@ -1003,7 +997,7 @@ Body"))
          (niwa-hooks-require-project-trust t)
          ;; A directory name that would forge a category and a path.
          (skill (file-name-concat root ".niwa" "skills"
-                                  "x\nHooks and their scripts:\n  /fake‮"
+                                  "x\nReview these files and scripts before agreeing:\n  /fake‮"
                                   "SKILL.md"))
          listing)
     (require 'niwa-skills-core)
@@ -1017,12 +1011,13 @@ Body"))
                                        (buffer-string)))
                        t)))
             (niwa-test--with-captured-messages nil
-              (niwa-hooks-trust-project workspace t)))
-          (should (= 1 (cl-count "Hooks and their scripts:" (split-string listing "\n")
+              (let ((noninteractive nil))
+                (funcall-interactively #'niwa-hooks-trust-project workspace t))))
+          (should (= 1 (cl-count "Review these files and scripts before agreeing:" (split-string listing "\n")
                                  :test #'equal)))
           (should-not (string-match-p "\n  /fake" listing))
           (should-not (string-search "‮" listing))
-          (should (string-search "x\\u000AHooks and their scripts:\\u000A  /fake\\u202E"
+          (should (string-search "x\\u000AReview these files and scripts before agreeing:\\u000A  /fake\\u202E"
                                  listing))
           ;; The real path, not its display form, is what was trusted.
           (should (plist-get (niwa-hooks-project-file-snapshot workspace skill)
@@ -1408,7 +1403,7 @@ Return the words the hook scripts logged to ROOT's log file."
       (delete-directory user-dir t)
       (niwa-workspace-clear-registry))))
 
-(niwa-deftest niwa-hooks--unapproved-script
+(niwa-deftest niwa-hooks-prepare-command
   (:doc "binds project skill hook scripts to the hashes trusted with the manifest")
   (let* ((niwa-skills-include-bundled nil)
          (root (file-name-as-directory
@@ -1445,16 +1440,17 @@ Return the words the hook scripts logged to ROOT's log file."
             (niwa-hooks-trust-project workspace))
           (let ((handler (handler)))
             (should (eq 'project-file (plist-get handler :source)))
-            (should-not (niwa-hooks--unapproved-script
-                         handler event-plist))
+            (should (equal (concat "sh " (shell-quote-argument (file-truename script) t))
+                           (niwa-hooks-prepare-command handler event-plist)))
             (niwa-hooks-test--write-script root "s.sh" "2")
             (should (equal (cons script "changed since trust")
-                           (niwa-hooks--unapproved-script
+                           (niwa-hooks-prepare-command
                             handler event-plist)))
             ;; User-file provenance is outside project trust.
-            (should-not (niwa-hooks--unapproved-script
-                         (plist-put (copy-sequence handler) :source 'user-file)
-                         event-plist))))
+            (should (equal (plist-get handler :command)
+                           (niwa-hooks-prepare-command
+                            (plist-put (copy-sequence handler) :source 'user-file)
+                            event-plist)))))
       (clrhash niwa-hooks--config-rules-cache)
       (delete-directory root t)
       (delete-directory user-dir t)
@@ -1884,7 +1880,8 @@ Return the words the hook scripts logged to ROOT's log file."
                                  (niwa-hooks-effective-rules session workspace)))))
                 (enable ()
                   (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
-                    (niwa-plugins-enable "demo" workspace))
+                    (niwa-plugins-enable "demo" workspace)
+                    (niwa-plugins-enable-hooks "demo" workspace))
                   (should (equal '("echo v1") (plugin-commands)))))
       (unwind-protect
           (progn
@@ -1984,15 +1981,14 @@ Return the words the hook scripts logged to ROOT's log file."
                   (set-file-modes script #o755))
                 (forge ()
                   ;; A committer writes the changed script's real hashes.
-                  (let ((plugin (niwa-plugins-find "demo" workspace))
-                        (stored (niwa-plugins--state-plist "demo" workspace)))
+                  (let ((stored (niwa-plugins--state-plist "demo" workspace)))
                     (write-region
                      (niwa-plugins--state-text
                       (list (list "demo" :enabled t
                                   :source-root (plist-get stored :source-root)
                                   :hooks-enabled t
                                   :hooks-fingerprint (plist-get stored :hooks-fingerprint)
-                                  :hooks-scripts (niwa-plugins--hook-script-hashes plugin))))
+                                  :hooks-scripts '(("hooks/hooks.json" ("script.sh" . "fake digest"))))))
                      nil (niwa-plugins--project-state-file workspace) nil 'silent)
                     (niwa-hooks-invalidate-config)))
                 (git (&rest args)
@@ -2412,6 +2408,30 @@ Return the words the hook scripts logged to ROOT's log file."
         (delete-directory user-dir t)
         (niwa-workspace-clear-registry)))))
 
+(niwa-deftest niwa-hooks-run-event/plugin-reviewed-path
+  (:doc "plugin hooks run the approved script without changing the event cwd")
+  (let* ((root (make-temp-file "niwa-hooks-plugin-cwd" t))
+         (niwa-user-dir (make-temp-file "niwa-hooks-plugin-user" t))
+         (workspace (niwa-hooks-test--workspace root))
+         (session (niwa-session-create "main" workspace root))
+         (plugin (file-name-concat root ".niwa/plugins/demo")))
+    (unwind-protect
+        (progn
+          (dolist (base (list root plugin))
+            (make-directory (file-name-concat base "hooks") t)
+            (with-temp-file (file-name-concat base "hooks/run me.sh")
+              (insert (if (equal base root) "echo decoy >> log" "echo reviewed >> log"))))
+          (niwa-hooks-test--write-plugin-manifest plugin "{\"name\":\"demo\"}")
+          (with-temp-file (file-name-concat plugin "hooks/hooks.json")
+            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":["
+                    "{\"type\":\"command\",\"command\":\"sh 'hooks/run me.sh'\"}]}]}}"))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+            (should (niwa-plugins-enable "demo" workspace)))
+          (should (equal '("reviewed") (niwa-hooks-test--run-logged root session workspace)))
+          (should-not (file-exists-p (file-name-concat plugin "log"))))
+      (delete-directory root t)
+      (delete-directory niwa-user-dir t))))
+
 (niwa-deftest niwa-hooks-plugin-script-hashes
   (:doc "finds plugin scripts named through the root variable or a JS path")
   (let ((root (file-name-as-directory
@@ -2425,9 +2445,16 @@ Return the words the hook scripts logged to ROOT's log file."
                    '("node \"${CLAUDE_PLUGIN_ROOT}/hooks/x.js\""
                      ;; The shape of a real plugin's command.
                      "node -e \"require(require('path').join(process.env.CLAUDE_PLUGIN_ROOT.split(String.fromCharCode(92)).join('/'), 'hooks/x.js'))\""))
-            (should (equal (list (file-name-concat root "hooks" "x.js"))
-                           (mapcar #'car (niwa-hooks-plugin-script-hashes
-                                          command root))))))
+            (let* ((scripts (niwa-hooks-plugin-script-hashes command root))
+                   (handler (list :source 'plugin :plugin-root root :command command
+                                  :consented-scripts scripts)))
+              (should (equal (list (file-name-concat root "hooks" "x.js")) (mapcar #'car scripts)))
+              (should (equal (if (string-prefix-p "node -e" command)
+                                 command (concat "node " (shell-quote-argument (caar scripts) t)))
+                             (niwa-hooks-prepare-command handler nil)))
+              (should (equal (cons (caar scripts) "use a literal shell path or an explicit root join")
+                             (niwa-hooks-prepare-command
+                              (plist-put handler :command "node -e \"require('hooks/x.js')\"") nil))))))
       (delete-directory root t))))
 
 (niwa-deftest niwa-hooks-effective-rules/plugin-hook-manifest-shapes

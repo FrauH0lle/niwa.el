@@ -760,6 +760,7 @@ hooks:
                                                     (let ((skill (niwa-skill--create
                                                                   :name (symbol-name source)
                                                                   :source source
+                                                                  :project-trusted-p (eq source 'project)
                                                                   :source-dir remote-skill-dir
                                                                   :body (concat
                                                                          "dir=${NIWA_SKILL_DIR}|"
@@ -784,6 +785,7 @@ hooks:
                        (make-temp-file "niwa-skill-client" t)))
          (project-skills (file-name-concat target-root ".niwa" "skills"))
          (user-skills (file-name-concat client-root "skills"))
+         (niwa-user-dir client-root)
          (remote-root (format "/niwamock:%s:%s"
                               (system-name) target-root))
          (workspace (niwa-workspace--create
@@ -809,9 +811,12 @@ hooks:
                                                 (setq session
                                                       (niwa-session-create
                                                        "remote-discovery" workspace remote-root))
+                                                (niwa-test--with-captured-messages nil
+                                                  (niwa-hooks-trust-project workspace))
                                                 (let* ((skills (niwa-skills-scan
                                                                 remote-root
-                                                                (list ".niwa/skills" user-skills)))
+                                                                (list ".niwa/skills" user-skills)
+                                                                workspace))
                                                        (project (cl-find "project-shell" skills
                                                                          :key #'niwa-skill-name :test #'equal))
                                                        (user (cl-find "user-shell" skills

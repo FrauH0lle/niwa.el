@@ -195,6 +195,7 @@ skills."
   argument-names
   path-patterns
   hooks
+  project-trusted-p
   dependencies
   dependency-diagnostics
   (effective-model-invocable-p t)
@@ -1158,6 +1159,7 @@ or parsed."
             (when (and fresh (stringp body) (not (string-blank-p body)))
               (setf (niwa-skill-body copy) body
                     (niwa-skill-hooks copy) (niwa-skill-hooks fresh)
+                    (niwa-skill-project-trusted-p copy) (plist-get snapshot :trusted-p)
                     (niwa-skill-warnings copy) (niwa-skill-warnings fresh))
               copy))
         (error nil)))))

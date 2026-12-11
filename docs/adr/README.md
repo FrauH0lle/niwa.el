@@ -34,7 +34,7 @@ to the decision bearing that ID.
 | 0002 | Agent Resource Roots | [ADR 0002](0002-agents-resource-roots.md) |
 | 0003 | Plugin Activation Enables Implemented Components | [ADR 0003](0003-plugin-activation-enables-components.md) |
 | 0004 | Session cockpit owns view status | [ADR 0004](0004-session-cockpit-owns-view-status.md) |
-| 0005 | Pending Plugin Hook Consent Interrupts Interactive Startup | [ADR 0005](0005-pending-plugin-hook-consent.md) |
+| 0005 | Interactive Workspace Trust Includes Plugin Hook Consent | [ADR 0005](0005-pending-plugin-hook-consent.md) |
 | 0006 | Tabulated Cockpit Surfaces Share Table Plumbing | [ADR 0105 — history](0105-cockpit-surfaces-follow-three-archetypes.md#decision-history) |
 | 0007 | Worktree Has A Status Menu And List Surface | [ADR 0007](0007-worktree-has-status-menu-and-list-surface.md) |
 | 0008 | Skill Roster Is Prompt Context | [ADR 0008](0008-skill-roster-is-prompt-context.md) |

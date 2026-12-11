@@ -109,17 +109,21 @@ discovered from workspace `.niwa/plugins/`, workspace
 activation is workspace-scoped: plugins are inactive by default in each
 project until enabled, and the state is stored in that workspace's
 `.niwa/state/plugins.eld`. Activating a plugin enables all implemented plugin
-components for that workspace; plugins with executable hooks require a
-concise consent summary before those hooks are enabled. The summary shows
+components for that workspace. Explicit activation of a plugin with executable
+hooks asks for consent unless already granted. Interactive workspace open
+includes pending consent for enabled plugins in the workspace trust question.
+The explicit activation summary shows
 the plugin identity/source, exposed skills, each executable hook handler's
 event and matcher, and the workspace plugin data directory rather than dumping
 the full manifest.
+Ordinary activation preserves an explicit hook opt-out for that plugin
+source. Only `/plugin hooks NAME on` reverses it.
 
 Hook consent lives outside the workspace, in the user's store
 `plugin-consent.eld` under `niwa-user-dir`, beside project hook trust. Each
 approval names the workspace by its physical root, symlinks resolved, the
 plugin, its source (also resolved, even when written relative to the
-workspace) and the approved hook fingerprint and script hashes. A
+workspace) and the approved hook file and script content hashes. A
 copy or restore of a workspace therefore never carries consent, a revocation
 stays revoked whatever an old `.niwa/state/` holds, and a symlink retargeted
 to another checkout does not inherit the old one's consent. A remote
@@ -185,9 +189,9 @@ different source. `/plugin list` reports the conflict so the user can
 consciously enable the winning source.
 
 Activation survives updates when the plugin name and source root stay the
-same. Executable hook consent is tied to a fingerprint of the hook surface;
-when an update changes hook files, events, matchers, commands, or functions,
-skills remain enabled but hooks require consent again before running.
+same. Executable hook consent is tied to each hook file's content hash.
+When an update changes a hook file, skills remain enabled but hooks from
+that file require consent again before running.
 Consent also records the hash of each script the hook commands name (see
 [Trust and permissions](hooks.md#trust-and-permissions)). A script whose
 content changed skips only its own handler, with a warning naming
@@ -447,10 +451,9 @@ Plugin mutations refresh the current session's visible plugin skills and
 hook state immediately when possible; users should not need to start a new
 session after enabling, disabling, installing, updating, or removing a
 plugin. Cockpit mutations perform that refresh in the cockpit's owning chat
-buffer, never in the sessionless table buffer. Starting or resuming an
-interactive session reports enabled plugins
-whose hooks still need new consent; hooks remain withheld until consent is
-reviewed per plugin.
+buffer, never in the sessionless table buffer. Opening a workspace interactively
+includes enabled plugins whose hooks need consent in the single
+[workspace trust review](hooks.md#trust-and-permissions).
 
 Codex plugin manifest fields `apps` and `mcpServers` are not loaded
 today; niwa does not start plugin apps or bundled MCP servers yet.
@@ -823,6 +826,7 @@ from the agent's tool list, not request-scoped Bash rules.
 `bridge-tools` narrows the Niwa tools a command skill can call through live
 Eval. An omitted field leaves the roster unchanged; an empty list disables
 bridge calls. Stacked skills intersect their lists with the request roster.
+This field alone does not trigger a project trust review.
 The field neither adds tools nor restricts arbitrary Lisp. A retained agent
 uses its own tool roster. The native Skill tool delivers instructions directly.
 

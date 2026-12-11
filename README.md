@@ -1159,8 +1159,8 @@ Hook config can be written as Lisp data or JSON:
 - `niwa-hook-rules`: trusted user configuration.
 - `~/.niwa/hooks.el` and `~/.niwa/hooks.json`: trusted user files.
 - `<workspace>/.niwa/hooks.el` and
-  `<workspace>/.niwa/hooks.json`: project files. By default, these must be
-  trusted with `niwa-hooks-trust-project` before command hooks run.
+  `<workspace>/.niwa/hooks.json`: project files. By default, they run only
+  after workspace trust is granted.
 - Skill frontmatter `hooks`: active only while that skill is preparing or
   running.
 - Agent definition `:hooks`: active only for invocations of that registered
@@ -1294,7 +1294,7 @@ Useful commands:
 |-------------------------------|----------------------------------------------------------|
 | `niwa-hooks-list`          | Show effective hooks for the current session.            |
 | `niwa-hooks-run-dry`       | Preview which hooks match an event without running them. |
-| `niwa-hooks-trust-project` | Trust the project's hooks and skills by hash. |
+| `niwa-hooks-trust-project` | Review project hooks, executable skills, and enabled plugin hooks. |
 
 ### Examples
 
@@ -1519,9 +1519,12 @@ run it with `--user` to rename user-level data files.
 and does the same for an untracked legacy `.niwa/plugins.eld`; a Git-tracked
 `.niwa/plugins.eld` stays where it is and remains the activation source. The
 migration script above covers session data.
-Project hooks need explicit trust. Run `M-x niwa-hooks-trust-project` to see
-the project hook files, scripts, and skills it would trust. Plugins ask for hook
-consent again. Project trust is recorded under each machine's
+On interactive open, Niwa asks once about project hooks, executable skills,
+and enabled plugin hooks that need [workspace trust](docs/hooks.md#trust-and-permissions).
+If the files or named scripts change, it asks only about new or changed
+content. Declining a file does not prompt again for the same content. Run
+`M-x niwa-hooks-trust-project` to review after declining. Niwa does not sandbox
+the agent. Project trust is recorded under each machine's
 `niwa-user-dir`, so repeat the review on each client that opens the
 workspace rather than copying approval files between machines.
 

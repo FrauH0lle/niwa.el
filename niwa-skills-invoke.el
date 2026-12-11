@@ -97,7 +97,7 @@
                   (text callback &optional skill session live-p hooks))
 (declare-function niwa-skills-preparation-substitute
                   "niwa-skills-preparation"
-                  (text arguments session skill))
+                  (text arguments session skill &optional command-only))
 (autoload 'niwa-skills-preparation-expand-body
   "niwa-skills-preparation")
 (autoload 'niwa-skills-preparation-substitute
