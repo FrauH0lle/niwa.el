@@ -290,14 +290,17 @@
         (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
                   ((symbol-function 'niwa-workspace-inbox-semantic-request)
                    (lambda (_criterion facts callback) (push (cons (plist-get facts :body) callback) verdicts))))
-          (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless router-correction))
+          (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless
+                                 router-correction router-declined observer-veto))
             (let ((inbox (plist-get settings :inbox)))
-              (if (memq scenario '(router-bounded router-threadless))
-                  (setf (plist-get inbox :on_new_thread) 'ask-router)
+              (when (memq scenario '(semantic-before semantic-after budget router-correction router-declined))
                 (setf (plist-get inbox :semantic) "Match a regression"))
-              (when (eq scenario 'router-correction)
-                (setq settings (plist-put settings :source '("recording")))
+              (when (memq scenario '(router-bounded router-threadless router-correction router-declined))
                 (setf (plist-get inbox :on_new_thread) 'ask-router))
+              (when (memq scenario '(router-correction observer-veto))
+                (setq settings (plist-put settings :source '("recording"))))
+              (when (eq scenario 'router-declined)
+                (setf (plist-get inbox :close_when) '(:kind "deleted")))
               (when (eq scenario 'semantic-after)
                 (setf (plist-get inbox :start_rules)
                       '((:name "first" :when (:author "alice"))
@@ -314,6 +317,8 @@
                (niwa-workspace-inbox-set-observer workspace connection thread id t)
                (offer "next" "CACHED-OBSERVER")
                (mail observer "next")
+               (when (eq scenario 'observer-correction)
+                 (should (string-search "CACHED-OBSERVER" (uptake observer))))
                (setq source (list t))
                (when (eq scenario 'observer)
                  (should-not (string-search "CACHED-OBSERVER" (uptake observer))))
@@ -332,7 +337,7 @@
                    (should (string-search body text))
                    (when (eq scenario 'observer-correction)
                      (should-not (string-search "CACHED-OBSERVER" text)))))))
-            ((or 'observer-after-claim 'observer-interrupted)
+            ((or 'observer-after-claim 'observer-interrupted 'observer-veto)
              (offer "seed" "SEED-TEXT")
              (let* ((primary (session))
                     (id (cdr (niwa-coordination-launch-task workspace "Review observer" nil)))
@@ -352,13 +357,20 @@
                    (should (eq 'interrupted (plist-get (receipt "next") :outcome))))
                  (niwa-workspace-inbox-reconcile workspace connection thread)
                  (should-not (member "next" acks)))
-               (offer "next" "CORRECTED-BODY"
-                      (lambda ()
-                        (should (cl-some (lambda (msg)
-                                           (niwa-agent-control-mail-committed-p observer (plist-get msg :id)))
-                                         (niwa-agent-control-context-mailbox observer)))))
-               (niwa-test--await 5 "Corrected offer not acknowledged after observer publication" (member "next" acks))
-               (should (string-search "CORRECTED-BODY" (uptake observer)))
+               (if (eq scenario 'observer-veto)
+                   (progn
+                     (offer "next" "CORRECTED-BODY" nil '(:author_allowed :false))
+                     (niwa-test--await 5 "Vetoed reoffer was not acknowledged" (member "next" acks))
+                     (should-not (string-search "CORRECTED-BODY" (uptake observer)))
+                     (should-not (niwa-agent-control-mail-committed-p
+                                  observer (niwa-workspace-inbox--mail-id connection "next" 1))))
+                 (offer "next" "CORRECTED-BODY"
+                        (lambda ()
+                          (should (cl-some (lambda (msg)
+                                             (niwa-agent-control-mail-committed-p observer (plist-get msg :id)))
+                                           (niwa-agent-control-context-mailbox observer)))))
+                 (niwa-test--await 5 "Corrected offer not acknowledged after observer publication" (member "next" acks))
+                 (should (string-search "CORRECTED-BODY" (uptake observer))))
                (should-not (string-search "CORRECTED-BODY" (uptake primary)))))
             ((or 'first-save-live 'first-save-cold)
              (let ((save (symbol-function 'niwa-session-artifacts-save)) path buffer id)
@@ -495,6 +507,17 @@
                (should (eq 'router-routed (plist-get (receipt "b") :outcome)))
                (should (equal "Final title" (plist-get (receipt "b") :title)))
                (should (= 2 (length verdicts)))))
+            ('router-declined
+             (offer "a" "ROUTER-LEAD")
+             (funcall (cdar verdicts) '(match . "Lead matched"))
+             (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
+               (niwa-workspace-router-complete-turn (niwa-inbox-test--take-router chat engine 1)))
+             (offer "b" "ROUTER-FOLLOWER")
+             (offer "c" "SOURCE-CLOSE" nil '(:kind "deleted"))
+             (should (= 1 (length verdicts)))
+             (should (eq 'router-declined (plist-get (receipt "b") :outcome)))
+             (should (eq 'closed (plist-get (receipt "c") :outcome)))
+             (should (equal '("c" "b" "a") acks)))
             ((or 'router-threadless 'router-bounded)
              (let* ((extra (list :title (make-string 12000 ?Q) :author_login (make-string 8000 ?Z)))
                     (chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
@@ -553,7 +576,9 @@
   'router-correction 'gptel 'router-correction 'acp
   'router-threadless 'gptel 'router-threadless 'acp
   'router-bounded 'gptel 'router-bounded 'acp
-  'hand-back 'gptel 'hand-back 'acp)
+  'hand-back 'gptel 'hand-back 'acp
+  'observer-veto 'gptel 'observer-veto 'acp
+  'router-declined 'gptel 'router-declined 'acp)
 
 (niwa-deftest niwa-workspace-inbox-reconcile/restart-close-before-claim (:quiet t)
   (niwa-inbox-test--with-workspace

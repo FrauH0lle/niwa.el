@@ -136,6 +136,9 @@ the event. Afterward, they can read their committed copy without a live offer.
 Inbox waits to acknowledge the claim until still-subscribed sessions have
 their copies. If a subscriber missed publication, a corrected reoffer can
 supply the missing copy without replaying the responsible session's turn.
+A vetoed reoffer leaves committed copies alone and does not fill missing ones.
+Inbox remembers which subscribers saw that revision, so a replay cannot
+recreate a copy they already consumed.
 
 ### Route new threads through workspace chat
 
@@ -149,6 +152,7 @@ The chat can start or bind a task with **Delegate**, or leave the thread
 unassigned. For an event with no thread ID, the chat can start a one-off
 task using the connection and `event_ref`, or decline it. If a turn with
 Router authority completes without a decision, Niwa records **Router declined**.
+While that decline still applies, later events do not need a classifier verdict.
 It acknowledges the events only after
 recording a decision, and only records a start as routed once the assignment
 is durable. Workspace chat can show forge text to anyone you share it with.

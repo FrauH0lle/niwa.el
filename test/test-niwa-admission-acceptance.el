@@ -865,6 +865,8 @@ Use THREAD if supplied, else the fixture's default thread."
       (niwa-admission-test--hold observer nil)
       (niwa-admission-test--wait-turn observer "RECOVERED-CONTEXT" #'prompts)
       (niwa-workspace-inbox-submit workspace connection event #'ignore)
+      ;; Complete the reoffer's publication callback while the primary is still live.
+      (niwa-session-publication-barrier session)
       (should (= 1 (niwa-admission-test--mail-count observer connection "recover")))
       (should-not (niwa-agent-control-session-mail-record session mail-id)))))
 
@@ -902,6 +904,9 @@ Use THREAD if supplied, else the fixture's default thread."
       (niwa-admission-test--wait-turn observer "UNREAD-OBSERVER" #'prompts)
       (niwa-workspace-inbox-replay workspace connection)
       (niwa-workspace-inbox-submit workspace connection event #'ignore)
+      (niwa-session-publication-barrier (buffer-local-value 'niwa--session observer))
+      (should-not (niwa-agent-control-session-mail-record
+                   (buffer-local-value 'niwa--session observer) mail-id))
       (should (= 1 (niwa-admission-test--mail-count observer connection "attempted"))))))
 
 (niwa-deftest niwa-admission-test/missing-observer-catalog-holds-ack (:quiet t)
