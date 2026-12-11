@@ -1,14 +1,14 @@
 ---
-name: "Keep private request settlement within the original audience"
-description: "Test that excluded collaborators receive neither an owner-only card nor its settlement event."
+name: "Verify both sides of the request lifecycle audience"
+description: "Excluded recipients must see neither event; recipients shown a mirrored card must see it settle through every supported decision surface."
 type: feedback
-modified: 2026-12-06
+modified: 2026-12-10
 ---
 
-# Keep private request settlement within the original audience
+# Verify both sides of the request lifecycle audience
 
-When a Niwa UI request is owner-only, enforce that audience for settlement as well as creation. Hiding the card is insufficient: an end event such as `ui-request-end` can reveal the request ID and timing even when collaborators never saw the card.
+When changing Niwa UI-request routing, verify creation and settlement from the recipients’ actual surfaces. For an owner-only request, assert that excluded collaborators receive neither the card nor its settlement event. An end event alone can disclose the request ID and timing; absence from the rendered UI is not proof that no event reached the client.
 
-When changing request routing or testing audience isolation, observe what excluded collaborators actually receive and assert that neither event reaches them. A card missing from the rendered UI does not establish that its lifecycle was private.
+For intentionally mirrored requests, verify that authorized recipients see the card retire regardless of which supported surface decides it. Check live settlement and reconnect when those paths are relevant; an empty owner queue does not prove that a shared view or its restored snapshot retired the card. Do not solve stale mirrored cards by broadcasting settlement to recipients outside the request’s audience.
 
-**Source:** User statement in `2026-12-06T06-16-0125b96e2e61`, `segment-0001.chat.org`, completed turn 2. This was an acceptance requirement, not a reported passing test.
+**Sources:** The exclusion rule was a user acceptance requirement, not a reported passing test (December 6, 2026, session `2026-12-06T06-16-0125b96e2e61`, `segment-0001.chat.org`, turn 2). The mirrored-card rule is inferred from the December 9 observed owner-surface settlement failure (session `2026-12-09T16-03-45c123efa3ee`, turn 12); commit `1ae09b95` records the fix, not evidence of deployment.

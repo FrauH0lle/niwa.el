@@ -1,24 +1,16 @@
 ---
 name: "Delegation roles and model selection"
-description: "Keep design with the coordinator when appropriate; delegate implementation and choose models per task from what is configured."
+description: "Keep design ownership with the coordinator, choose models per task, and scope named model assignments to the work that prompted them."
 type: user
-modified: 2026-11-16
+modified: 2026-12-11
 ---
 
 # Delegation roles and model selection
 
-## Coordination and design role
+The user generally prefers the main assistant to coordinate and review, retain substantive design ownership, and delegate implementation when appropriate. This is not a requirement to delegate every task, nor does it rule out specialist input or an explicit request to delegate design. (October 26 and November 14, 2026 user statements; November 14 `segment-0001.chat.org`, turn 176.)
 
-The user prefers the main assistant to act as orchestrator, reviewer, and coordinator, delegating implementation to agents when appropriate. This role preference, stated on 2026-10-26, is not a requirement to delegate every task.
+**Niwa simplification work:** The user wants Codex to do substantive investigation and implementation, not just implement findings delegated to Claude Code. In the December 9 review discussion, they asked for Opus high as a second opinion and Fable for UX/UI and difficult design questions. Pi and Freehand were examples of less complex harnesses, not specifications to copy. (Session `2026-12-09T23-08-dc38be88abac`, `segment-0001.chat.org`, turns 2, 3, and 5.)
 
-**User statement, recorded 2026-11-14** (`segment-0001.chat.org`, turn 176): “Then you can handle do the design work and hand it to gpt 6.1 workers.”
+**Permissions simplification:** The December 10 user instruction was more specific: delegate implementation to gpt-6.2 sol high workers, use 6.2 astra for reviews, and ask Fable for tough issues and UI/UX work. Use that split when continuing that work, subject to current availability and any newer selection. Do not treat it as a permanent model assignment or an instruction to switch models on unrelated work. (Session `2026-12-10T13-58-0c75bccb9854`, `segment-0001.chat.org`, turn 2.)
 
-For comparable design-and-implementation work, keep substantive design ownership with the coordinator and hand implementation to suitable workers, rather than assuming design must also be delegated. This clarifies the preferred division of labor; it does not prohibit specialist design input or override an explicit request to delegate design.
-
-## Model selection
-
-On 2026-11-16 the user withdrew the standing preference (from 2026-11-07) to use Codex gpt-6.1-sol for delegated implementation, because the subscription behind it is not permanent. There is no fixed implementation model. Configured gptel backends can be used through an exact `BACKEND:MODEL` in Agent even when the tool's tier list shows only one backend; check what is configured rather than assuming a remembered model is available.
-
-On 2026-10-30, the user replaced an earlier fixed-model fallback with coordinator-selected models informed by the current preset and task needs, because the fallback caused one model to be chosen too consistently.
-
-Respect explicit selections in the current user request and applicable preset constraints; otherwise choose model and effort per delegated task. Coordinate and review delegated implementation when delegation is appropriate.
+**Model selection otherwise:** Respect explicit selections and applicable presets; choose model and effort per task from what is currently configured. On November 16 the user withdrew the standing Codex gpt-6.1-sol implementation preference because the subscription was not permanent. On October 30 the user replaced an earlier fixed fallback because it selected one model too consistently. If Agent's tier list is incomplete, check configured gptel backends and the supported exact `BACKEND:MODEL` selection rather than assuming a remembered model is available.

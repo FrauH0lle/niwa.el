@@ -2,7 +2,7 @@
 name: "Keep live inspection non-perturbing and diagnostics representative"
 description: "Bound probe overhead, keep instrumentation and raw function printing out of live Emacs, and preserve intermittent evidence."
 type: feedback
-modified: 2026-11-27
+modified: 2026-12-11
 ---
 
 # Keep live inspection non-perturbing and diagnostics representative
@@ -20,6 +20,8 @@ Further November 12 journal evidence records live-Emacs OOM kills with roughly 5
 **Never print or format function objects from the live Emacs, including raw profiler entries and entries nested inside other objects.** In the November 23 scroll-lag investigation, two probes that formatted profiler entries (`prin1-to-string`, then `(format "%s" entry)`) were followed within seconds by kernel OOM kills at about 60 GB. A probe returning only symbol names and type labels for other entries completed normally. Printing a compiled closure or advice object is the likely mechanism; the exact object was not isolated, and `print-circle` and `print-level` are not proven safeguards. These were failures during diagnosis, not evidence that ordinary scrolling caused either OOM.
 
 Collect and analyze profiles in a separate Emacs. If an authorized observational check of existing live state is sufficient, return only bounded names, types, counts, or booleans, not the underlying objects. Do not treat retrieval as observational if it clears or otherwise changes the profiler's log. The November 23 investigation observed that fetching the CPU profile cleared the internal log; that is a reason to check retrieval semantics, not permission to collect or dump a live profile.
+
+**Timer functions are function objects too.** On 2026-12-11 a "cleanup inventory" Eval ran `(format "%S" (timer--function tm))` over every timer in a live Emacs holding several large agent sessions. About 90 seconds later the kernel OOM killer killed Emacs on a 62 GB machine. Its self-recorded RSS had been flat at about 5.0 GB for the previous six hours. To identify a timer, return only `(symbolp fn)` names or `(type-of fn)`, never the printed object.
 
 ## Match observation duration to intermittency
 
