@@ -400,7 +400,7 @@
           (dolist (path (cdr paths)) (should (equal "intervening" (niwa-test--read-file path)))))
       (delete-directory root t)))
 
-  :doc "Rollback leaves a directory it did not create, and reports one replaced since"
+  :doc "Rollback leaves unowned directories and preserves a same-content file in a replacement"
   (dolist (case '(foreign replaced))
     (let* ((root (make-temp-file "change-directories-" t))
            (directory (file-name-concat root "new"))
@@ -419,11 +419,13 @@
               (make-directory directory)
               (copy-file (file-name-concat root "moved" "file") path))
             (if (eq case 'foreign)
-                (should-not (niwa-change-rollback receipt))
-              (should (equal (list directory)
+                (progn
+                  (should-not (niwa-change-rollback receipt))
+                  (should-not (file-exists-p path)))
+              (should (equal (list path directory)
                              (nth 2 (should-error (niwa-change-rollback receipt)
-                                                  :type 'niwa-change-partial-rollback)))))
-            (should-not (file-exists-p path))
+                                                  :type 'niwa-change-partial-rollback))))
+              (should (equal "x" (niwa-test--read-file path))))
             (should (file-directory-p directory)))
         (delete-directory root t))))
 

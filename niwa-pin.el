@@ -20,8 +20,10 @@
 (require 'niwa-utilities)
 
 (define-error 'niwa-pin-refused "Path cannot be opened safely")
-(define-error 'niwa-pin-untouched "Destination was not mutated" 'niwa-pin-refused)
-(define-error 'niwa-pin-stale "Destination changed before mutation" 'niwa-pin-untouched)
+(define-error 'niwa-pin-no-rollback "Destination is not owned by the write" 'niwa-pin-refused)
+(define-error 'niwa-pin-untouched "Destination was not mutated" 'niwa-pin-no-rollback)
+(define-error 'niwa-pin-stale "Destination changed during the transaction" 'niwa-pin-untouched)
+(define-error 'niwa-pin-replaced "Destination was replaced after publication" 'niwa-pin-no-rollback)
 
 ;; `tramp'
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
@@ -165,9 +167,13 @@ to read or write file contents; other requests also give up after
      ((not (plist-get reply :ok))
       ;; A failed write also names the parent directories it could not remove.
       (signal (cond ((plist-get reply :stale) 'niwa-pin-stale)
+                    ((plist-get reply :replaced) 'niwa-pin-replaced)
                     ((plist-get reply :untouched) 'niwa-pin-untouched)
                     (t 'niwa-pin-refused))
-              (cons (plist-get reply :error)
+              (cons (if-let* ((preserved (plist-get reply :preserved)))
+                        (format "%s; displaced file preserved at %s"
+                                (plist-get reply :error) (concat prefix preserved))
+                      (plist-get reply :error))
                     (when-let* ((left (plist-get reply :left)))
                       (list (mapcar (lambda (path) (concat prefix path)) left))))))
      (t reply))))
@@ -236,48 +242,56 @@ is set.  Return (PATH LENGTH)."
 Like `niwa--write-file-atomically': CODING and MODE apply to the new
 file.  The helper walks PATH's directory without following symlinks,
 creating missing components, creates a temporary file there with
-O_CREAT|O_EXCL|O_NOFOLLOW, writes and fchmods that descriptor, and renames
-it over PATH within the pinned directory.  Nothing is reopened by name, so
-neither a swapped directory nor a symlink planted at the temporary name can
-redirect the bytes; a symlink planted at PATH is replaced, not followed,
-unless KEEP-LINK refuses it at the rename.
-EXPECTED is a vector [SHA256 MODE] or the string absent.  It checks the
-destination just before the rename, not atomically with it.
+O_CREAT|O_EXCL|O_NOFOLLOW, and writes and fchmods that descriptor.  With no
+EXPECTED, it renames the new file over PATH.  A symlink at PATH is replaced,
+not followed, unless KEEP-LINK detects and refuses it before the rename.
+EXPECTED is [SHA256 MODE], [SHA256 MODE DEV INO] to check identity too,
+or the string absent.  For an existing file, the helper moves the entry
+aside before comparing it.  It publishes
+without overwriting a newer entry, and either restores the displaced entry
+or names the preserved copy in the conflict.  This is recoverable, not an
+atomic compare-and-replace or a guard against writes to an open descriptor.
 EXISTING-PARENT refuses to create any missing parent directory.
 
-Return the directories this write created, outermost first, as (DIRECTORY
-DEVICE INODE) observed through the helper's own descriptor."
+Return a plist with :identity [DEVICE INODE] of the published file and
+:created, the directories this write created in outermost-first order as
+lists of (DIRECTORY DEVICE INODE), from the helper's descriptors."
   (let* ((prefix (niwa-pin--prefix path))
-         (reply (niwa-pin--request
-                 prefix
-                 (append
-                  (list :op "write"
-                        :path (directory-file-name
-                               (niwa-collapse-leading-slashes (file-local-name path)))
-                        :mode (or mode (default-file-modes))
-                        :data (base64-encode-string (niwa-pin--encode content coding) t))
-                  (and keep-link '(:keep_link t))
-                  (and expected (list :expected expected))
-                  (and existing-parent '(:existing_parent t))))))
-    (niwa-pin--flush path)
-    (niwa-pin--flush (file-name-directory path) t)
-    (mapcar (lambda (entry)
-              (list (concat prefix (aref entry 0)) (aref entry 1) (aref entry 2)))
-            (plist-get reply :created))))
+         (reply (unwind-protect
+                    (niwa-pin--request
+                     prefix
+                     (append
+                      (list :op "write"
+                            :path (directory-file-name
+                                   (niwa-collapse-leading-slashes (file-local-name path)))
+                            :mode (or mode (default-file-modes))
+                            :data (base64-encode-string (niwa-pin--encode content coding) t))
+                      (and keep-link '(:keep_link t))
+                      (and expected (list :expected expected))
+                      (and existing-parent '(:existing_parent t))))
+                  (niwa-pin--flush path)
+                  (niwa-pin--flush (file-name-directory path) t))))
+    (list :identity (plist-get reply :identity)
+          :created (mapcar (lambda (entry)
+                             (list (concat prefix (aref entry 0)) (aref entry 1) (aref entry 2)))
+                           (plist-get reply :created)))))
 
 (defun niwa-pin-delete-file (path &optional keep-link expected)
   "Delete PATH within its pinned parent directory, never through a symlink.
 A symlink at PATH is removed itself, unless KEEP-LINK refuses it.
-EXPECTED checks the same before state as `niwa-pin-write-file-atomically'."
-  (niwa-pin--request
-   (niwa-pin--prefix path)
-   (append (list :op "unlink"
-                 :path (directory-file-name
-                        (niwa-collapse-leading-slashes (file-local-name path))))
-           (and keep-link '(:keep_link t))
-           (and expected (list :expected expected))))
-  (niwa-pin--flush path)
-  (niwa-pin--flush (file-name-directory path) t))
+With EXPECTED, compare the displaced entry as for
+`niwa-pin-write-file-atomically'.  Discard it only on a match, leaving
+any newer entry at PATH untouched."
+  (unwind-protect
+      (niwa-pin--request
+       (niwa-pin--prefix path)
+       (append (list :op "unlink"
+                     :path (directory-file-name
+                            (niwa-collapse-leading-slashes (file-local-name path))))
+               (and keep-link '(:keep_link t))
+               (and expected (list :expected expected))))
+    (niwa-pin--flush path)
+    (niwa-pin--flush (file-name-directory path) t)))
 
 (defun niwa-pin-remove-directory (directory device inode)
   "Remove empty DIRECTORY under its pinned parent if still DEVICE and INODE.

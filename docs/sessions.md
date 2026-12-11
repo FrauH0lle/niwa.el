@@ -88,9 +88,20 @@ before the ordinary patch transaction writes anything. Disjoint later edits
 survive; overlaps report current file/line ranges and leave all files unchanged.
 Uncaptured changes refuse rather than guessing. Apply and revert use visiting
 buffer text, preserving disjoint unsaved edits in the result written to source.
-The pinned writer rechecks the expected bytes and mode, or absence, just before
-rename or unlink. A mismatch leaves the competing save alone. This narrows the
-race but does not exclude other writers between the final check and syscall.
+The pinned writer moves an existing entry aside before comparing its bytes and
+mode. It publishes only into a vacant name using a hard link, or leaves the name
+vacant for a deletion. If the check fails, it restores the displaced entry only
+if the name is still vacant. A newer save at the original name stays there, and
+the conflict names any displaced file kept for recovery. Rollback checks the
+published file's device and inode as well as its bytes and mode, so an editor
+save that replaced it survives even when the saved content is identical.
+Compare the two before retrying. If the helper stops mid-operation, look for
+the original filename in a sibling `.niwa-displaced-*` directory. Do not
+overwrite a newer save when recovering it. On a filesystem without hard links,
+publication refuses rather than overwriting; recovery may require moving the
+preserved file manually.
+This is not atomic compare-and-replace and cannot exclude writes through a file
+descriptor opened before the entry was moved.
 If a visiting buffer has characters its file coding cannot write, both commands
 refuse and ask the user to save with a suitable coding first.
 Both commands first observe the workspace store and resolve the note's UUID

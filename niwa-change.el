@@ -349,12 +349,15 @@ Preserve `find-buffer-visiting' file identity and alias matching."
 
 (defun niwa-change--pinned-mutate (before after keep-links check-at-write &optional existing-parent)
   "Write AFTER over BEFORE through a pin, honoring KEEP-LINKS and CHECK-AT-WRITE.
-With EXISTING-PARENT, do not create missing parent directories."
+With EXISTING-PARENT, do not create missing parent directories.
+Check any publication identity in BEFORE alongside its bytes and mode.
+Return the write receipt, or nil after a successful deletion."
   (let ((path (plist-get after :path))
         (expected (when check-at-write
                     (if (plist-get before :exists)
-                        (vector (secure-hash 'sha256 (plist-get before :bytes))
-                                (plist-get before :mode))
+                        (vconcat (vector (secure-hash 'sha256 (plist-get before :bytes))
+                                         (plist-get before :mode))
+                                 (plist-get before :publication))
                       "absent"))))
     (if (plist-get after :exists)
         (niwa-pin-write-file-atomically path (plist-get after :bytes) 'no-conversion
@@ -364,9 +367,10 @@ With EXISTING-PARENT, do not create missing parent directories."
 
 (defun niwa-change-rollback (receipt &optional cause)
   "Roll back RECEIPT's committed files and visiting buffers.
-A file is restored only while it still holds the after-state the
-transaction wrote, and a buffer only while it holds the text the
-transaction gave it; an intervening edit is preserved.  The pinned writer
+A pinned file is restored only with proof of publication, and only while
+it still has the published identity, bytes and mode (or remains absent after
+a confirmed deletion).  A buffer is restored only while it holds the text
+the transaction gave it; an intervening edit is preserved.  The pinned writer
 restores a deleted file's bytes and mode only in an existing parent directory.
 A directory the transaction created is removed under its pinned parent only
 while empty and still the same directory; one whose identity cannot be
@@ -396,8 +400,9 @@ attempting every other path."
                   (unless (niwa-change-same-p after current)
                     (error "File changed after the transaction write: %s" path))
                   (if mutate (funcall mutate after snapshot)
-                    (niwa-change--pinned-mutate after snapshot (plist-get receipt :keep-links)
-                                                (plist-get receipt :check-at-write) t))))
+                    (unless (plist-get after :publication)
+                      (error "Cannot establish transaction write ownership: %s" path))
+                    (niwa-change--pinned-mutate after snapshot (plist-get receipt :keep-links) t t))))
             (error (push (cons path err) failures))))))
     (dolist (snapshot buffers)
       (when-let* ((buffer (plist-get snapshot :buffer)) ((buffer-live-p buffer)))
@@ -461,8 +466,8 @@ lists of before/after snapshots in one target program instead of
 individual forward mutations.  Buffer synchronization stays here.
 KEEP-LINKS makes the default pinned writer refuse to replace or remove a
 symlink at a written or deleted path, including during rollback.
-CHECK-AT-WRITE also checks the before image at the pinned mutation, including
-during rollback.  The check is not atomic with the mutation.
+CHECK-AT-WRITE also checks the before image at the forward pinned mutation.
+Pinned rollback always checks the published result, including identity.
 BEFORE-WRITE, when non-nil, is called with each path just before its
 write or delete and may signal to abort the transaction.
 
@@ -503,7 +508,6 @@ does and re-signal; an incomplete rollback signals
          (receipt (lambda ()
                     (list :snapshots snapshots :expected expected
                           :buffers buffer-snapshots :directories created-directories
-                          :check-at-write check-at-write
                           :currentp currentp :mutate mutate :keep-links keep-links))))
     (cl-loop for change in changes for snapshot in snapshots do
              (when (and (plist-member change :before)
@@ -524,6 +528,7 @@ does and re-signal; an incomplete rollback signals
            (let* ((path (plist-get change :path))
                   (write (eq (plist-get change :action) 'write))
                   (after (list :path path :exists write
+                               :publication nil
                                :bytes (when write
                                         (if (plist-member change :bytes) (plist-get change :bytes)
                                           (encode-coding-string (plist-get change :content) 'utf-8-unix)))
@@ -534,11 +539,11 @@ does and re-signal; an incomplete rollback signals
                (push after expected)
                (if mutate (funcall mutate snapshot after)
                  (condition-case refusal
-                     (setq created-directories
-                           (append created-directories
-                                   (niwa-change--pinned-mutate snapshot after keep-links check-at-write)))
-                   (niwa-pin-untouched
-                    ;; This path was not mutated, even if it now matches AFTER.
+                     (let ((result (niwa-change--pinned-mutate snapshot after keep-links check-at-write)))
+                       (plist-put after :publication (if write (plist-get result :identity) 'absent))
+                       (setq created-directories (append created-directories (plist-get result :created))))
+                   (niwa-pin-no-rollback
+                    ;; Never claim a foreign publication, even if it matches AFTER.
                     (pop expected)
                     (signal (car refusal) (cdr refusal))))))))
           (when batch

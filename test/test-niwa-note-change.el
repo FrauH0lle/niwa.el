@@ -692,6 +692,155 @@
   :doc "rollback does not undo a competing save that already matches the proposed result"
   nil "before\nnew\nafter\n")
 
+(niwa-deftest niwa-note-checkout-write/save-after-helper-check
+  (:quiet t)
+  (niwa-note-change-test--with-note
+    (let* ((target (file-name-concat root "target.txt"))
+           (staged (file-name-concat sandbox "competing-save.tmp"))
+           (launcher (file-name-concat sandbox "pin-race.py"))
+           (saved "competing save\n")
+           (before (pcase ,operation
+                     ('update (if ,revert "new\n" "old\n"))
+                     ('add (when ,revert "old\n"))
+                     ('delete (unless ,revert "old\n"))))
+           (niwa-pin--helpers nil)
+           history)
+      (unless (eq ,operation 'add) (write-region "old\n" nil target nil 'silent))
+      (niwa-note-change-test--propose
+       data-buf
+       (concat "*** Begin Patch\n"
+               (pcase ,operation
+                 ('update "*** Update File: target.txt\n@@\n-old\n+new\n")
+                 ('add "*** Add File: target.txt\n+old\n")
+                 ('delete "*** Delete File: target.txt\n"))
+               "*** End Patch"))
+      (when ,revert (niwa-note-apply-change note))
+      (setq history (copy-tree (niwa-session-file-snapshots session)))
+      (write-region saved nil staged nil 'silent)
+      ;; Run scripts/niwa-pin.py with a competing rename after its own comparison.
+      (with-temp-file launcher
+        (insert (format "
+import os
+import runpy
+script = runpy.run_path(%s)
+check = script['assert_expected']
+def interleave(directory, name, path, expected):
+    check(directory, name, path, expected)
+    if path == %s and os.path.exists(%s):
+        os.replace(%s, path)
+check.__globals__['assert_expected'] = interleave
+script['main']()
+" (json-serialize niwa-pin--script) (json-serialize target)
+                        (json-serialize staged) (json-serialize staged))))
+      (let ((niwa-pin--script launcher)
+            (baseline-helper (alist-get nil niwa-pin--helpers)))
+        (when (process-live-p baseline-helper) (delete-process baseline-helper))
+        (unwind-protect
+            (let* ((failure (condition-case err
+                                (progn (if ,revert (niwa-note-revert-change note 0 workspace)
+                                         (niwa-note-apply-change note))
+                                       nil)
+                              (error err)))
+                   (preserved (directory-files root t "\\`\\.niwa-displaced-")))
+              (should-not (file-exists-p staged))
+              (should (equal saved (and (file-exists-p target) (niwa-test--read-file target))))
+              (should (eq (car-safe failure) 'niwa-pin-stale))
+              (should (equal history (niwa-session-file-snapshots session)))
+              (if before
+                  (progn
+                    (should (= (length preserved) 1))
+                    (let ((copy (file-name-concat (car preserved) "target.txt")))
+                      (should (string-search copy (error-message-string failure)))
+                      (should (equal before (niwa-test--read-file copy)))))
+                (should-not preserved)))
+          (when-let* ((process (alist-get nil niwa-pin--helpers)))
+            (delete-process process))))))
+  (revert operation)
+  :doc "late save beats Apply replacement without losing either checkout version"
+  nil 'update
+  :doc "late save beats Revert replacement without losing either checkout version"
+  t 'update
+  :doc "late save beats Apply deletion without losing either checkout version"
+  nil 'delete
+  :doc "late save beats Revert deletion without losing either checkout version"
+  t 'add
+  :doc "late save beats an Apply creation after the absence check"
+  nil 'add)
+
+(niwa-deftest niwa-note-checkout-write/save-after-publication
+  (:quiet t)
+  (niwa-note-change-test--with-note
+    (let* ((other (file-name-concat root "earlier.txt"))
+           (staged (file-name-concat sandbox "competing-save.tmp"))
+           (earlier (file-name-concat sandbox "earlier-save.tmp"))
+           (launcher (file-name-concat sandbox "pin-publication-race.py"))
+           (source-save (if ,revert "before\nold\nafter\n" "before\nnew\nafter\n"))
+           (old (if ,revert "new\n" "old\n"))
+           (new (if ,revert "old\n" "new\n"))
+           history saved-id earlier-id)
+      (write-region "old\n" nil other nil 'silent)
+      (niwa-note-change-test--propose
+       data-buf (concat "*** Begin Patch\n"
+                        "*** Update File: earlier.txt\n@@\n-old\n+new\n"
+                        "*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))
+      (when ,revert (niwa-note-apply-change note))
+      (setq history (copy-tree (niwa-session-file-snapshots session)))
+      (write-region source-save nil staged nil 'silent)
+      (set-file-modes staged (file-modes file))
+      (setq saved-id (file-attribute-file-identifier (file-attributes staged)))
+      (when ,replace-earlier
+        (write-region new nil earlier nil 'silent)
+        (set-file-modes earlier (file-modes other))
+        (setq earlier-id (file-attribute-file-identifier (file-attributes earlier))))
+      ;; Run scripts/niwa-pin.py and replace its publication before its final stat.
+      (with-temp-file launcher
+        (insert (format "
+import os, runpy
+link = os.link
+def interleave(src, dst, **kwargs):
+    link(src, dst, **kwargs)
+    if dst == 'source.txt' and src.startswith('.niwa-write-') and os.path.exists(%s):
+        assert not os.path.samefile(%s, %s)
+        os.replace(%s, %s)
+        if os.path.exists(%s):
+            assert not os.path.samefile(%s, %s)
+            os.replace(%s, %s)
+os.link = interleave
+runpy.run_path(%s, run_name='__main__')
+" (json-serialize staged) (json-serialize staged) (json-serialize file)
+                        (json-serialize staged) (json-serialize file)
+                        (json-serialize earlier) (json-serialize earlier) (json-serialize other)
+                        (json-serialize earlier) (json-serialize other)
+                        (json-serialize niwa-pin--script))))
+      (let ((niwa-pin--script launcher)
+            (niwa-pin--helpers nil))
+        (unwind-protect
+            (let ((failure (should-error (if ,revert (niwa-note-revert-change note 0 workspace)
+                                           (niwa-note-apply-change note)))))
+              (should-not (file-exists-p staged))
+              ;; Check the earlier file first to distinguish the two rollback entries.
+              (when ,replace-earlier
+                (should-not (file-exists-p earlier))
+                (should (equal new (niwa-test--read-file other)))
+                (should (equal earlier-id (file-attribute-file-identifier (file-attributes other))))
+                (should (eq (car failure) 'niwa-change-partial-rollback))
+                (should (equal (nth 2 failure) (list other)))
+                (setq failure (nth 1 failure)))
+              (should (equal source-save (niwa-test--read-file file)))
+              (should (equal saved-id (file-attribute-file-identifier (file-attributes file))))
+              (unless ,replace-earlier (should (equal old (niwa-test--read-file other))))
+              (should (eq (car failure) 'niwa-pin-replaced))
+              (should (equal history (niwa-session-file-snapshots session))))
+          (when-let* ((process (alist-get nil niwa-pin--helpers)))
+            (delete-process process))))))
+  (revert replace-earlier)
+  :doc "Apply rollback never claims an identical editor save made after publication"
+  nil nil
+  :doc "Revert rollback never claims an identical editor save made after publication"
+  t nil
+  :doc "rollback refuses an identical editor save at an earlier verified path too"
+  nil t)
+
 (niwa-deftest niwa-note-checkout-write/moved-parent
   (:quiet t)
   (niwa-note-change-test--with-note

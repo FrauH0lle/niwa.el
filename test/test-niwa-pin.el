@@ -181,16 +181,23 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
             (should (equal '("link" "target")
                            (directory-files root nil directory-files-no-dot-files-regexp))))
         (delete-directory root t))))
-  :doc "a write reports only the directories it created, with their identity"
+  :doc "a write reports the published inode and only the directories it created"
   (let* ((root (file-truename (make-temp-file "niwa-pin-created-" t)))
          (outer (file-name-concat root "a"))
          (inner (file-name-concat outer "b")))
     (unwind-protect
-        (let ((created (niwa-pin-write-file-atomically (file-name-concat inner "f") "x")))
+        (let* ((file (file-name-concat inner "f"))
+               (result (niwa-pin-write-file-atomically file "x"))
+               (created (plist-get result :created))
+               (attrs (file-attributes file)))
+          (should (equal (vector (file-attribute-device-number attrs)
+                                 (file-attribute-inode-number attrs))
+                         (plist-get result :identity)))
           (should (equal (list outer inner) (mapcar #'car created)))
           (should (equal (file-attribute-inode-number (file-attributes inner))
                          (nth 2 (cadr created))))
-          (should-not (niwa-pin-write-file-atomically (file-name-concat inner "g") "y")))
+          (should-not (plist-get (niwa-pin-write-file-atomically (file-name-concat inner "g") "y")
+                                 :created)))
       (delete-directory root t)))
   :doc "an Add whose directory is swapped for a protected link writes nothing there"
   (test-niwa-pin--call-with-trees
