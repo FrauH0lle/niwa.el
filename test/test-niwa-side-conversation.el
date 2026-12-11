@@ -1943,7 +1943,39 @@
       (kill-buffer data-buf)
       (should-not (buffer-live-p side-view))
       (should-not (buffer-live-p side-data))
-      (should-not (niwa-session-save-path side-session)))))
+      (should-not (niwa-session-save-path side-session))))
+  :doc "never autosaves the modified side transcript"
+  (let* ((root (make-temp-file "niwa-btw-autosave-" t))
+         (workspace
+          (niwa-workspace--create
+           :type 'file :id "btw-autosave" :root root :name "btw-autosave"))
+         (session (niwa-session-create "main" workspace))
+         side-view side-data side-session)
+    (unwind-protect
+        (niwa-view-test--with-buffers
+          (with-current-buffer data-buf
+            (setq-local niwa--workspace workspace
+                        niwa--session session)
+            (insert "*** Parent prompt\n"
+                    (propertize "Parent answer\n" 'gptel 'response)))
+          (with-current-buffer view-buf
+            (setq-local niwa--session session)
+            (niwa-view-test--insert-composer-draft "/btw")
+            (cl-letf (((symbol-function 'pop-to-buffer)
+                       (lambda (buffer &rest _)
+                         (setq side-view buffer))))
+              (with-current-buffer (niwa-view-composer-buffer)
+                (niwa-view-send))))
+          (setq side-data (buffer-local-value 'niwa--data-buffer side-view)
+                side-session (buffer-local-value 'niwa--session side-data))
+          (with-current-buffer side-data
+            (goto-char (point-max))
+            (insert "*** Side prompt\n"
+                    (propertize "Side answer\n" 'gptel 'response)))
+          (niwa-session-persistence-autosave-buffer side-data)
+          (niwa-session-persistence-checkpoint-buffer side-data)
+          (should-not (niwa-session-save-path side-session)))
+      (delete-directory root t))))
 
 (niwa-deftest niwa-side-conversation/cold-order ()
   ,test

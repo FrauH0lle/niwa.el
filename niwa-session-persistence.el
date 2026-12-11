@@ -905,6 +905,8 @@ deferred save runs with its own."
                      (save-restriction (widen) (> (buffer-size) 0)))
                  (not (bound-and-true-p niwa-session--read-only-mode))
                  (not (bound-and-true-p niwa-session--inspection-buffer-p))
+                 ;; Transient /btw sessions audit into their parent; never persist them.
+                 (not (niwa-session-audit-session niwa--session))
                  (or niwa--agent-invocation
                      (eq buffer (niwa-session-root-buffer niwa--session)))
                  (not (niwa-session-artifacts-defer-first-save niwa--session buffer)))
@@ -981,6 +983,7 @@ Explicit saves and teardown keep using the synchronous writer and its barrier."
                  (niwa-session-workspace niwa--session)
                  (not (bound-and-true-p niwa-session--read-only-mode))
                  (not (bound-and-true-p niwa-session--inspection-buffer-p))
+                 (not (niwa-session-audit-session niwa--session))
                  (or niwa--agent-invocation
                      (eq buffer (niwa-session-root-buffer niwa--session)))
                  (not (niwa-session-publication-stopping-p niwa--session))
