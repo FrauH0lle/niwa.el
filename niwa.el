@@ -71,7 +71,7 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; and transient suffix commands load with the owner that binds them.
 (autoload 'niwa-abort "niwa-chat" nil t)
 (autoload 'niwa-connections "niwa-connector-settings" nil t)
-(autoload 'niwa-connections-watch-pr-merge "niwa-connector-settings" nil t)
+(autoload 'niwa-connections-watch-notice "niwa-connector-settings" nil t)
 (autoload 'niwa-connector-install "niwa-connector" nil t)
 (autoload 'niwa-connector-list "niwa-connector" nil t)
 (autoload 'niwa-connector-remove "niwa-connector" nil t)

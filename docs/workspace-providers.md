@@ -37,8 +37,9 @@ accepted values, and Niwa notifies the owner once per proposed change. Use
 them. Saving a potentially wider connection asks once for acceptance.
 Pause disables polling and posting and keeps the existing cursor and drafts.
 Resume catches up; opening the workspace chat also activates accepted and
-enabled connections. Pause before `M-x niwa-connector-update`; an update
-replaces the package snapshot and may run different code on resume. Remove
+enabled connections. Pause connections in all Emacsen sharing the install
+directory before `M-x niwa-connector-update`; an update replaces the package
+snapshot and may run different code on resume. Remove
 connections before removing their package. Removing a connection releases its
 routes, keeps its history and unsent drafts, and retires its name. Use a new
 name for a different source; Niwa never retargets old input or sends.
@@ -60,10 +61,10 @@ Remove `niwa-github-connections` from your init file and replace the old
 Use a fresh name. The new connection watches from now; old receipts, bindings
 and drafts do not migrate or authorize new sends. Inspect old drafts before
 staging a new reply. A bound PR produces an owner notice when it merges.
-To watch one PR without binding a task, run `M-x niwa-connections-watch-pr-merge`
-and choose the GitHub connection and PR number. This works for private PRs
-in the connected repository when pull request intake is enabled. It watches
-for a future merge; it does not look up past merges.
+To watch one PR without binding a task, run `M-x niwa-connections-watch-notice`
+and choose the GitHub connection and PR number. The connector package declares
+the available watch. It works for private PRs when accepted settings enable
+pull request intake. It watches for a future merge, not past merges.
 
 ## Read and reply authority
 
@@ -266,6 +267,14 @@ on standard input/output; log diagnostics to stderr. Do not write credential
 values to the wire or logs. Closing stdin stops a process. After a process
 exit, Niwa starts a new process with backoff and configures it again.
 
+An Inbox package can declare one optional `notice_watch` object in its
+manifest. All four fields are nonempty strings: `label` names the numbered
+thread in the prompt, `enabled_setting` names a provider setting that must be
+`true` in the accepted connection, `thread_prefix` is prepended to the decimal
+thread number, and `event_kind` matches the event's `facts.kind` exactly. Niwa
+records a thread-local, one-shot owner notice; the watch does not admit work or
+grant reply authority.
+
 | Direction | Message fields |
 |---|---|
 | Connector → Niwa | `ready` |
@@ -294,7 +303,10 @@ by its stable ID, including after ack. Echo both IDs in `fetch_result`; omit
 configured source. It does not change the cursor, pending events, or sends.
 
 With `probe: true`, report fresh preflight in `configured` and exit without
-polling or posting. A regular child may recover from `retryable: true` by
+polling or posting. For preflight, set `can_read` to `true` only for verified feed access,
+`false` for a known refusal, and `null` or omit it when feed access was not
+verified. A successful account or repository check alone is not a feed read.
+A regular child may recover from `retryable: true` by
 sending another `configured`. Set `retry_in` to the delay in seconds if
 waiting for a provider limit; Niwa allows that delay before the usual
 30-second configuration timeout (up to 24 hours of delay).

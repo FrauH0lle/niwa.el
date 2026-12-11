@@ -1,5 +1,6 @@
 """JSON Lines runtime and durable event/send state for a forge connector."""
 
+from collections import deque
 from email.utils import parsedate_to_datetime
 import fcntl
 import hashlib
@@ -221,7 +222,7 @@ class Connector:
             cursor = cursors.setdefault(name, state["cursor"])
             if cutoff < cursor or time.monotonic() < self.scan_failures.get(name, (0, 0))[1]:
                 continue
-            since = max(self.provider.first_timestamp(state["first"]), cursor - OVERLAP)
+            since = max(state["first"], cursor - OVERLAP)
             try:
                 for timestamp, event in scan(since):
                     event_id = event["event_id"]
@@ -300,16 +301,20 @@ class Connector:
                             for order, event, facts in ordered)
             return self.eligible(ranked, incomplete, now, require_mention_decision=True)
 
-        # Pick first deliveries in order, then rotate already delivered rows waiting for ack.
+        # Reserve a slice for the least recently offered replays without wasting empty slots.
         candidates = sorted(ready(), key=lambda row: (self.offered.get(row[1]["event_id"], 0), row[0]))
+        fresh, replay = deque(), deque()
+        for row in candidates:
+            (replay if row[1]["event_id"] in self.offered else fresh).append(row)
+        reserved = min(OFFER_LIMIT - 1, max(1, OFFER_LIMIT // 10))
         batch = []
         blocked = set()
-        for order, event, facts in candidates:
+        while len(batch) < OFFER_LIMIT and (fresh or replay):
+            lane = replay if replay and (not fresh or len(batch) < reserved) else fresh
+            order, event, facts = lane.popleft()
             event_id, thread = event["event_id"], event["thread_id"]
             if thread in blocked:
                 continue
-            if len(batch) == OFFER_LIMIT:
-                break
             decision = self.author_allowed(facts, authors)
             if decision is None or isinstance(decision, Exception):
                 if decision is not None:
@@ -370,25 +375,24 @@ class Connector:
                 replay = event["event_id"] in self.offered
                 queues.setdefault((event["thread_id"], replay), []).append((order, event, facts))
         pending = []
-        retries = []
+        reserved = []
 
         def enqueue(rows):
             for rank, (order, event, facts) in rows:
                 event_id = event["event_id"]
-                if event_id in self.failures and event_id in self.last_render:
-                    heappush(retries, (self.failures[event_id][1], rank, order, event, facts, rows))
-                else:
-                    heappush(pending, (self.last_render.get(event_id, 0), rank, order, event, facts, rows))
+                last = self.last_render.get(event_id, 0)
+                queue = reserved if event_id in self.offered or (last and event_id in self.failures) else pending
+                heappush(queue, (last, rank, order, event, facts, rows))
                 break
 
         for rows in queues.values():
             enqueue(iter(enumerate(rows)))
         blocked = set()
         attempts = 0
-        # Fresh work starts first, but can't consume the slots reserved for due retries.
-        fresh_limit = OFFER_LIMIT - max(1, OFFER_LIMIT // 10)
-        while (pending or retries) and attempts < OFFER_LIMIT:
-            queue = retries if retries and (not pending or attempts >= fresh_limit) else pending
+        # Fresh work cannot use the slots for due retries and replays needing a new decision.
+        fresh_limit = max(1, OFFER_LIMIT - max(1, OFFER_LIMIT // 10))
+        while (pending or reserved) and attempts < OFFER_LIMIT:
+            queue = reserved if reserved and (not pending or attempts >= fresh_limit) else pending
             _, _, _, event, facts, rows = heappop(queue)
             thread, event_id = event["thread_id"], event["event_id"]
             if thread in blocked:

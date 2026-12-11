@@ -128,8 +128,6 @@ class HTTP:
 
 
 class GitLab:
-    first_timestamp = staticmethod(float)
-
     def __init__(self, values, http=None, *, probe=False):
         host = origin(values.get("host", "https://gitlab.com"))
         project = values.get("project", "")

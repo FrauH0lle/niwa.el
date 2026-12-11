@@ -40,7 +40,9 @@ A new connection watches from now, not from repository history. Polls page
 through the current REST window with ETags and respect rate-limit backoff.
 The scan cursor advances only with a durable copy of any unacknowledged events;
 Niwa acknowledgements retire those copies. Later polls re-offer a bounded batch
-under current settings, including after reconnect. Polling assumes GitHub
+under current settings, including after reconnect. On first setup, Niwa keeps
+the fractional cutoff: an event GitHub dates to the start of the setup second
+is skipped if that second started before setup. Polling assumes GitHub
 exposes changes in its updated feeds within the two-minute overlap and that
 the local clock is synchronized; it is not a historical archive.
 An opening body reported as edited cannot start work. The REST feed does not

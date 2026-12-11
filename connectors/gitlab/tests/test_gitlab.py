@@ -1,5 +1,6 @@
 """Exercise GitLab REST requests against offline response snapshots."""
 
+from datetime import datetime, timezone
 from email.message import Message
 from io import BytesIO
 import json
@@ -294,6 +295,75 @@ class GitLabTest(unittest.TestCase):
         self.assertTrue(all(row["thread_id"].startswith("issue:") for row in rows))
         self.assertFalse(rows[0]["facts"]["mentions_agent"])
         self.assertTrue(next(row for row in rows if row["event_id"] == "issue:19:note:10")["facts"]["mentions_agent"])
+
+    def test_replay_progress_with_sustained_fresh_traffic(self):
+        self.api.issues = self.api.issues[:1]
+        self.api.issues[0]["created_at"] = "2026-12-09T12:00:00Z"
+        connector = self.connect(merge_requests=False)
+        notes = self.api.notes["19"] = []
+
+        def append_notes(numbers):
+            notes.extend(dict(id=i, author=FIXTURE["issues"][0]["author"],
+                              created_at="2026-12-10T12:00:03Z", body="text") for i in numbers)
+
+        def poll():
+            rows = []
+            connector.poll(rows.append)
+            return {row["event_id"] for row in rows}
+
+        append_notes([1])
+        self.now += 4
+        replay = "issue:19:note:1"
+        self.assertEqual(poll(), {replay})
+        for start in (200, 400, 600):
+            append_notes(range(start, start + 100))
+            self.now += 1
+            batch = poll()
+            self.assertEqual(len(batch), 100)
+            self.assertTrue(replay in batch, f"replay starved in round {start}")
+            self.assertIn(f"issue:19:note:{start}", batch)
+            for event_id in batch - {replay}:
+                connector.ack(event_id)
+
+    def test_expired_alias_replay_renders_under_sustained_fresh_traffic(self):
+        issue = dict(self.api.issues[0], created_at="2026-12-09T12:00:00Z")
+        self.api.issues = [issue]
+        replay = "issue:19:note:1"
+        old_body = "@alias original account"
+        old_link = mention_link("old-user", 80)
+        self.api.markdown.update({"@alias": old_link, old_body: old_link})
+        self.api.notes = {"19": [dict(id=1, author=issue["author"], body=old_body,
+                                      created_at="2026-12-10T12:00:03Z")]}
+        connector = self.connect(mention="alias", merge_requests=False)
+        self.now += 130
+
+        def poll():
+            rows = []
+            self.api.calls.clear()
+            connector.poll(rows.append)
+            renders = [payload["text"] for path, _, payload, _ in self.api.calls if path == "/markdown"]
+            return {row["event_id"]: row["facts"]["mentions_agent"] for row in rows}, renders
+
+        with patch("time.monotonic", return_value=100) as monotonic:
+            self.assertEqual(poll(), ({replay: True}, ["@alias", old_body]))
+            self.api.markdown["@alias"] = mention_link("new-user", 43)
+            replayed = []
+            for start in (200, 400, 600):
+                self.now += 301
+                monotonic.return_value += 301
+                created = datetime.fromtimestamp(self.now - 1, timezone.utc).isoformat()
+                for iid in range(start, start + 100):
+                    self.api.issues.append(dict(issue, iid=iid))
+                    self.api.notes[str(iid)] = [dict(id=iid, author=issue["author"],
+                                                     created_at=created, body=f"@alias fresh {iid}")]
+                batch, renders = poll()
+                self.assertEqual(len(renders), 100)
+                self.assertEqual(renders[0], "@alias")
+                self.assertTrue(batch.keys() - {replay}, "fresh offers must still progress")
+                replayed.append((old_body in renders, batch.get(replay)))
+                for event_id in batch.keys() - {replay}:
+                    connector.ack(event_id)
+            self.assertEqual(replayed, [(True, False)] * 3)
 
     def test_note_mentions_edits_authored_echo_and_same_second_order(self):
         owner = FIXTURE["user"]

@@ -188,7 +188,7 @@ class GitHubTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.api = Forge()
-        self.now = NOW + 0.5
+        self.now = NOW
 
     def connect(self, **values):
         options = dict(repository="acme/widget", allow_users=[11, 22], block_users=[22],
@@ -368,6 +368,7 @@ class GitHubTest(unittest.TestCase):
                     self.assertTrue(recovered["facts"]["author_allowed"])
 
     def test_graphql_rate_limit_does_not_block_rest_or_advance_discussion_cursor(self):
+        self.now += 0.5
         self.api.graph_rate_limit = True
         with patch("time.monotonic", return_value=100) as monotonic, patch("time.time", return_value=NOW):
             connector = self.connect(discussions=True)
@@ -407,7 +408,7 @@ class GitHubTest(unittest.TestCase):
 
     def test_order_and_overlap_at_whole_seconds(self):
         connector = self.connect()
-        # All are in the same whole second as configure, which happened at +0.5 s.
+        # All have the same timestamp as configure.
         self.api.comments = [self.comment(20, "follow-up"), self.comment(10, "follow-up"),
                              self.comment(30, "@niwa-bot")]
         self.api.issues = [dict(FIXTURE["issues"][0], created_at="2026-12-09T12:00:00Z")]
@@ -417,6 +418,15 @@ class GitHubTest(unittest.TestCase):
             connector.ack(event_id)
         self.api.comments.append(self.comment(40, "late arrival"))
         self.assertEqual(list(self.poll(connector)), ["comment:40"])
+
+    def test_first_poll_excludes_events_from_before_fractional_setup(self):
+        self.now += 0.5
+        connector = self.connect(pull_requests=False)
+        self.api.issues = [dict(FIXTURE["issues"][0], created_at="2026-12-09T12:00:00Z")]
+        self.api.comments = [dict(self.comment(31, "before setup"), created_at="2026-12-10T12:00:00Z"),
+                             dict(self.comment(32, "after setup"), created_at="2026-12-10T12:00:01Z")]
+        self.now += 3
+        self.assertEqual(list(self.poll(connector)), ["comment:32"])
 
     def test_unacked_replay_is_bounded_and_does_not_stall_cursor(self):
         connector = self.connect()
@@ -432,6 +442,21 @@ class GitHubTest(unittest.TestCase):
         self.assertNotIn("comment:1", second)
         self.assertIn("comment:2", second)
         self.assertEqual(connector.state.data["cursor"], self.now)
+
+    def test_replay_progress_with_sustained_fresh_traffic(self):
+        connector = self.connect()
+        self.api.issues = [dict(FIXTURE["issues"][0], created_at="2026-12-09T12:00:00Z")]
+        self.api.comments = [self.comment(1, "unacknowledged")]
+        self.assertEqual(list(self.poll(connector)), ["comment:1"])
+        for start in (200, 400, 600):
+            self.api.comments.extend(self.comment(i, "fresh") for i in range(start, start + 100))
+            self.now += 1
+            batch = self.poll(connector)
+            self.assertEqual(len(batch), 100)
+            self.assertTrue("comment:1" in batch, f"replay starved in round {start}")
+            self.assertIn(f"comment:{start}", batch)
+            for event_id in batch.keys() - {"comment:1"}:
+                connector.ack(event_id)
 
     def test_inline_review_comments(self):
         connector = self.connect()

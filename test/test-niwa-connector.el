@@ -57,6 +57,134 @@
         (niwa-connector-remove "recording"))
       (should-not (niwa-connector-list)))))
 
+(defun niwa-connector-test--other-emacs (form)
+  "Run FORM in a second Emacs sharing the install directory.
+Return its exit status; a connector refusal exits with 73."
+  (let ((child (make-process
+                :name "connector-contender" :noquery t
+                :command (list (expand-file-name invocation-name invocation-directory)
+                               "-Q" "--batch"
+                               "--eval" (format "(setq load-path '%S)" load-path)
+                               "--eval" "(require 'niwa-connector-settings)"
+                               "--eval" (prin1-to-string
+                                         `(let ((niwa-user-dir ,niwa-user-dir))
+                                            (condition-case nil ,form (user-error (kill-emacs 73)))))))))
+    (unwind-protect
+        (progn
+          (niwa-recording-test--wait (lambda () (not (process-live-p child))))
+          (process-exit-status child))
+      (when (process-live-p child) (delete-process child)))))
+
+(niwa-deftest niwa-connector-remove/serializes-first-registration (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((package (niwa-connector--installed-root "recording"))
+           (file (niwa-connections--file workspace "new"))
+           (reference (niwa-connections--reference file "recording"))
+           (register `(niwa-connections--write
+                       (niwa-workspace--create :type 'project :root ,(niwa-workspace-root workspace)
+                                               :id ,(niwa-workspace-id workspace))
+                       "new" (json-parse-string "{\"connector\":\"recording\",\"values\":{}}") 'absent))
+           (delete (symbol-function 'delete-directory))
+           during)
+      (niwa-connector-install niwa-recording-test--root)
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t))
+                ((symbol-function 'delete-directory)
+                 (lambda (path &rest args)
+                   (when (equal path package)
+                     (setq during (niwa-connector-test--other-emacs register)))
+                   (apply delete path args))))
+        (niwa-connector-remove "recording"))
+      (should (= during 73))
+      (should-not (file-exists-p package))
+      (should (= 73 (niwa-connector-test--other-emacs register)))
+      (should-not (file-exists-p reference))
+      (should-not (file-exists-p file))
+      (niwa-connector-install niwa-recording-test--root)
+      (should (= 0 (niwa-connector-test--other-emacs register)))
+      (should (file-exists-p reference))
+      (should (file-exists-p file))
+      (should-error (niwa-connector-remove "recording") :type 'user-error))))
+
+(niwa-deftest niwa-connector-update/detached-grandchild-does-not-hold-package-lock (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (let* ((source (file-name-concat root "package"))
+             (entry (file-name-concat source "main.py"))
+             (child (concat "from pathlib import Path\nimport os, time\n"
+                            "root = Path(os.environ['NIWA_CONNECTOR_STATE_DIR'])\n"
+                            "(root / 'detached-ready').write_text(str(os.getpid()))\n"
+                            "deadline = time.monotonic() + 20\n"
+                            "while not (root / 'detached-release').exists() and time.monotonic() < deadline:\n"
+                            "    time.sleep(0.02)\n"
+                            "(root / 'detached-done').touch()\n")))
+        (copy-directory niwa-recording-test--root source)
+        (with-temp-buffer
+          (insert "import subprocess, sys\n"
+                  "subprocess.Popen([sys.executable, '-c', " (json-serialize child) "],\n"
+                  "    start_new_session=True, close_fds=False, stdin=subprocess.DEVNULL,\n"
+                  "    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+          (insert-file-contents entry)
+          (write-region nil nil entry nil 'silent))
+        (niwa-connector-install source)
+        (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+               (instance (niwa-connector-start workspace "kept" package (make-hash-table)))
+               (state (niwa-connector--instance-state-dir instance))
+               (ready (file-name-concat state "detached-ready"))
+               (done (file-name-concat state "detached-done")))
+          (unwind-protect
+              (progn
+                (niwa-recording-test--wait (lambda () (file-exists-p ready)))
+                (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance)))
+                (niwa-connector-stop workspace "kept")
+                (niwa-recording-test--wait (lambda () (not (niwa-connections--instance workspace "kept"))))
+                (let ((pid (with-temp-buffer (insert-file-contents ready) (string-to-number (buffer-string)))))
+                  (should-not (file-exists-p done))
+                  (should (and (> pid 0) (process-attributes pid)))
+                  (should (equal "recording" (niwa-connector-update "recording")))
+                  (should-not (file-exists-p done))
+                  (should (process-attributes pid))))
+            (write-region "" nil (file-name-concat state "detached-release") nil 'silent)
+            (niwa-recording-test--wait (lambda () (file-exists-p done)))))))))
+
+(niwa-deftest niwa-connector-update/another-emacs-cannot-replace-live-package (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (let* ((source (file-name-concat (niwa-workspace-root workspace) "package"))
+             (root (niwa-connector--installed-root "recording"))
+             (command (list (expand-file-name invocation-name invocation-directory)
+                            "-Q" "--batch"
+                            "--eval" (format "(setq load-path '%S)" load-path)
+                            "--eval" "(require 'niwa-connector)"
+                            "--eval" (format "(let ((niwa-user-dir %S))
+                                              (condition-case nil (niwa-connector-update \"recording\")
+                                                (user-error (kill-emacs 73))))" niwa-user-dir))))
+        (cl-labels ((update-elsewhere ()
+                      (let ((child (make-process :name "update-connector" :noquery t
+                                                 :command command)))
+                        (unwind-protect
+                            (progn
+                              (niwa-recording-test--wait (lambda () (not (process-live-p child))))
+                              (process-exit-status child))
+                          (when (process-live-p child) (delete-process child))))))
+          (copy-directory niwa-recording-test--root source)
+          (let ((entry (file-name-concat source "main.py")))
+            (with-temp-buffer
+              (insert "import os\nos.closerange(3, 256)\n")
+              (insert-file-contents entry)
+              (write-region nil nil entry nil 'silent)))
+          (niwa-connector-install source)
+          (let* ((package (niwa-connector-read-package root))
+                 (instance (niwa-connector-start workspace "kept" package (make-hash-table))))
+            (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance)))
+            (write-region "updated" nil (file-name-concat source "new-file") nil 'silent)
+            (should (= 73 (update-elsewhere)))
+            (should-not (file-exists-p (file-name-concat root "new-file")))
+            (should (niwa-workspace-adapter-available-p instance))
+            (niwa-connector-stop workspace "kept")
+            (niwa-recording-test--wait (lambda () (zerop (hash-table-count niwa-connector--instances))))
+            (should (= 0 (update-elsewhere)))
+            (should (file-exists-p (file-name-concat root "new-file")))))))))
+
 (niwa-deftest niwa-connector-install/forge-packages-are-local-and-credential-free (:quiet t)
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes
@@ -220,6 +348,13 @@
     (should-not (string-search "private detail" wire))
     (should (string-search "read unknown" (niwa-connector-configuration-summary "recording" message)))))
 
+(niwa-deftest niwa-connector-configuration-result/missing-read-is-not-verified-or-denied (:quiet t)
+  (let ((message (json-parse-string "{\"ok\":true}")))
+    (dolist (case '((nil nil "read unknown") (t t "read ✓") (:false :json-false "read ✗")))
+      (when (car case) (puthash "can_read" (car case) message))
+      (should (eq (cadr case) (plist-get (niwa-connector-configuration-result "recording" message) :canRead)))
+      (should (string-search (caddr case) (niwa-connector-configuration-summary "recording" message))))))
+
 (niwa-deftest niwa-connections--sync/keeps-serving-unaccepted-widening (:quiet t)
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes
@@ -371,6 +506,24 @@
           (setf (niwa-connector-package-command package) command)
           (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance))))))))
 
+(niwa-deftest niwa-connections--status/dead-child-is-not-ready-during-backoff (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (niwa-connector-install niwa-recording-test--root)
+      (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+             (instance (niwa-connector-start workspace "repo" package (make-hash-table)))
+             (process (niwa-connector--instance-process instance)))
+        (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance)))
+        (niwa-connections--write workspace "repo" (json-parse-string "{\"connector\":\"recording\",\"values\":{}}"))
+        (should (string-search "read ✓" (niwa-connections--status workspace "repo")))
+        (should (string-search "read ✓" (plist-get (aref (niwa-connections--browser-rows workspace) 0) :status)))
+        (delete-process process)
+        (niwa-recording-test--wait (lambda () (eq 'backoff (niwa-connector--instance-phase instance))))
+        (cancel-timer (niwa-connector--instance-timer instance))
+        (should-not (process-live-p process))
+        (should (equal "Reconnecting" (niwa-connections--status workspace "repo")))
+        (should (equal "Reconnecting" (plist-get (aref (niwa-connections--browser-rows workspace) 0) :status)))))))
+
 (niwa-deftest niwa-workspace-inbox-submit/connector-notice (:quiet t)
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes
@@ -403,9 +556,15 @@
       (should-not acked)
       (should-not (plist-get (niwa-workspace-inbox--read workspace) :threads)))))
 
-(niwa-deftest niwa-workspace-inbox-watch-pr-merge/notifies-once-without-task (:quiet t)
+(niwa-deftest niwa-workspace-inbox--notice/uses-the-watched-event-kind (:quiet t)
+  (let ((thread '(:notice-watch "proposal_accepted")))
+    (should (eq 'notice-watch (niwa-workspace-inbox--notice thread nil '(:kind "proposal_accepted"))))
+    (should-not (niwa-workspace-inbox--notice thread nil '(:kind "pr_merged")))))
+
+(niwa-deftest niwa-connections-watch-notice/notifies-once-without-task (:quiet t)
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes
+      (niwa-connector-install (file-name-concat niwa-test--worktree-root "connectors/github/"))
       (let* ((connection "private")
              (instance (niwa-recording-test--start workspace connection))
              (merged '(:thread-id "pr:27" :facts (:kind "pr_merged" :body "Private PR merged"))))
@@ -415,9 +574,9 @@
                                  :inbox (:notify_owner_when (:kind "pr_merged"))))
         (niwa-connections--write workspace connection (json-parse-string "{\"connector\":\"github\"}"))
         (cl-letf (((symbol-function 'niwa-workspace-current) (lambda () workspace))
-                  ((symbol-function 'completing-read) (lambda (_ choices &rest _) (car choices)))
+                  ((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
                   ((symbol-function 'read-number) (lambda (&rest _) 27)))
-          (call-interactively #'niwa-connections-watch-pr-merge))
+          (call-interactively #'niwa-connections-watch-notice))
         (should-not (niwa-workspace-inbox-route workspace connection "pr:27"))
         (niwa-recording-test--offer instance (plist-put (copy-sequence merged) :event-id "merge27"))
         (niwa-recording-test--offer instance (plist-put (copy-sequence merged) :event-id "merge27"))

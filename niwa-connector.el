@@ -10,11 +10,12 @@
 (require 'cl-lib)
 (require 'json)
 (require 'subr-x)
+(require 'niwa-session-control-fs)
 (require 'niwa-workspace-outbox)
 
 (cl-defstruct niwa-connector-package
   "Validated connector package manifest."
-  name version root command settings provides)
+  name version root command settings provides notice-watch manifest-hash)
 
 (cl-defstruct niwa-connector--instance
   "Running or restarting connector for one workspace connection."
@@ -39,17 +40,24 @@
 (defun niwa-connector-read-package (root)
   "Read and validate the connector manifest at ROOT, without executing it."
   (let* ((root (file-name-as-directory (expand-file-name root)))
-         (manifest (with-temp-buffer
-                     (insert-file-contents (file-name-concat root "niwa-connector.json"))
-                     (json-parse-buffer :array-type 'list)))
+         (bytes (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally (file-name-concat root "niwa-connector.json"))
+                  (buffer-string)))
+         (manifest (json-parse-string (decode-coding-string bytes 'utf-8) :array-type 'list))
          (name (gethash "name" manifest)) (version (gethash "version" manifest))
          (command (gethash "command" manifest)) (provides (gethash "provides" manifest))
+         (watch (gethash "notice_watch" manifest))
          (settings (gethash "settings" manifest)))
     (unless (and (eql (gethash "protocol" manifest) 1)
                  (niwa-connector--name-p name) (niwa-connector--text-p version)
                  (consp command) (niwa-connector--text-p (car command))
                  (cl-every #'stringp command)
                  (consp provides) (cl-every (lambda (p) (member p '("inbox" "outbox"))) provides)
+                 (or (not watch)
+                     (and (member "inbox" provides) (hash-table-p watch)
+                          (cl-every (lambda (key) (niwa-connector--text-p (gethash key watch)))
+                                    '("label" "enabled_setting" "thread_prefix" "event_kind"))))
                  (niwa-connector--text-p settings) (not (file-name-absolute-p settings)))
       (error "Invalid connector manifest in %s" root))
     (setq settings (file-truename (expand-file-name settings root)))
@@ -58,13 +66,37 @@
                  (file-regular-p settings)
                  (file-readable-p settings))
       (error "Settings description must be a readable file inside %s" root))
-    (make-niwa-connector-package :name name :version version :root root
-                                 :command command :settings settings :provides provides)))
+    (make-niwa-connector-package :name name :version version :root root :command command
+                                 :settings settings :provides provides :notice-watch watch
+                                 :manifest-hash (secure-hash 'sha256 bytes))))
 
 (defun niwa-connector--installed-root (name)
   "Return the managed path for connector NAME."
   (unless (niwa-connector--name-p name) (user-error "Invalid connector name"))
   (file-name-concat (niwa-connector--directory) name))
+
+(defun niwa-connector--lock-directory (name &optional registration)
+  "Return the stable lock directory for connector NAME.
+REGISTRATION selects the lock for first reference creation and removal."
+  (unless (niwa-connector--name-p name) (user-error "Invalid connector name"))
+  (let ((directory (file-name-concat (niwa-connector--directory)
+                                     (if registration ".registration-locks" ".locks") name)))
+    (make-directory directory t)
+    directory))
+
+(defun niwa-connector--with-package-lock (name function &optional registration)
+  "Run FUNCTION while no process can start or replace package NAME.
+With REGISTRATION, instead serialize first reference creation and removal."
+  (let* ((directory (niwa-connector--lock-directory name registration))
+         (lock (condition-case err
+                   (niwa-session-control-fs-lock-session-open directory 1)
+                 (file-error
+                  (user-error "Cannot lock %s; %s: %s" name
+                              (if registration "retry after the package operation finishes"
+                                "pause its connections in all Emacsen")
+                              (error-message-string err))))))
+    (unwind-protect (funcall function)
+      (niwa-session-control-fs-lock-session-close lock))))
 
 (defun niwa-connector--package-names ()
   "List the names of installed connector directories."
@@ -118,7 +150,7 @@
                     (unwind-protect (rename-file package-root dest)
                       (unless (file-exists-p dest) (rename-file previous dest)))
                     (delete-directory previous t))
-                (rename-file package-root dest))
+                (niwa-connector--with-package-lock name (lambda () (rename-file package-root dest))))
               (niwa-diagnostic-message 'global "Installed connector %s %s (%s)" name
                                        (niwa-connector-package-version package)
                                        (or revision "local snapshot"))
@@ -152,11 +184,19 @@
     (niwa-connector--assert-stopped name)
     (let ((root (niwa-connector--installed-root name)))
       (unless (member name (niwa-connector--package-names)) (user-error "Unknown connector"))
-      (niwa-connector--publish
-       (with-temp-buffer
-         (insert-file-contents (file-name-concat root ".niwa-source"))
-         (buffer-string))
-       name))))
+      (niwa-connector--with-package-lock
+       name (lambda ()
+              (niwa-connector--publish
+               (with-temp-buffer
+                 (insert-file-contents (file-name-concat root ".niwa-source"))
+                 (buffer-string))
+               name))))))
+
+(defun niwa-connector--assert-unreferenced (name)
+  "Refuse to remove package NAME if it still has connections."
+  (let ((references (file-name-concat (niwa-connector--directory) ".connections" name)))
+    (when (and (file-directory-p references) (directory-files references nil "\\`[^.]"))
+      (user-error "Remove the connections using %s first" name))))
 
 ;;;###autoload
 (defun niwa-connector-remove (name)
@@ -165,11 +205,15 @@
   (niwa-with-diagnostic-errors 'global
     (niwa-connector--assert-stopped name)
     (unless (member name (niwa-connector--package-names)) (user-error "Unknown connector"))
-    (let ((references (file-name-concat (niwa-connector--directory) ".connections" name)))
-      (when (and (file-directory-p references) (directory-files references nil "\\`[^.]"))
-        (user-error "Remove the connections using %s first" name)))
+    (niwa-connector--assert-unreferenced name)
     (when (yes-or-no-p (format "Remove connector %s? " name))
-      (delete-directory (niwa-connector--installed-root name) t))))
+      (niwa-connector--with-package-lock
+       name (lambda ()
+              (niwa-connector--with-package-lock
+               name (lambda ()
+                      (niwa-connector--assert-unreferenced name)
+                      (delete-directory (niwa-connector--installed-root name) t))
+               'registration))))))
 
 ;;;###autoload
 (defun niwa-connector-list ()
@@ -352,7 +396,7 @@
   "Project CONNECTOR's configured MESSAGE, keeping raw errors in its log."
   (if (and message (eq t (gethash "ok" message)))
       (list :ok t :account (niwa-connector-redact (gethash "account" message))
-            :canRead (pcase (gethash "can_read" message) ('t t) (':null nil) (_ :json-false))
+            :canRead (pcase (gethash "can_read" message) ('t t) (:false :json-false) (_ nil))
             :canPost (if (eq t (gethash "can_post" message)) t :json-false))
     (let ((code (if message "connector-config-rejected" "connector-no-reply")))
       (list :ok :json-false :code code
@@ -514,19 +558,34 @@ Return a cancellation function."
 (defun niwa-connector--spawn (instance)
   "Start INSTANCE's command and require a configuration reply within 30 seconds."
   (let* ((package (niwa-connector--instance-package instance))
-         (default-directory (niwa-connector-package-root package))
+         (name (niwa-connector-package-name package))
+         (root (niwa-connector-package-root package))
+         (managed (equal root (file-name-as-directory (niwa-connector--installed-root name))))
+         (default-directory (if managed (niwa-connector--directory) root))
          (process-environment (cons (concat "NIWA_CONNECTOR_STATE_DIR="
                                             (niwa-connector--instance-state-dir instance))
                                     process-environment)))
     (condition-case err
-        (let ((process (make-process
+        (let* ((command (niwa-connector-package-command package))
+               ;; The supervisor holds the lock; descendants do not inherit it.
+               ;; Check the manifest under the lock before using the validated argv.
+               (command (if managed
+                            (append (list "flock" "-sno" (niwa-connector--lock-directory name) "sh" "-c"
+                                          (concat "cd \"$1\" && test \"$(sha256sum < niwa-connector.json)\" = \"$2  -\" "
+                                                  "|| { echo 'Connector package changed before launch' >&2; exit 1; }; "
+                                                  "shift 2; exec \"$@\"")
+                                          "niwa-connector" root (niwa-connector-package-manifest-hash package))
+                                    command)
+                          command))
+               (process (make-process
                         :name (buffer-name (niwa-connector--instance-log instance))
-                        :command (niwa-connector-package-command package)
+                        :command command
                         :connection-type 'pipe :coding 'utf-8-unix :noquery t
                         :stderr (niwa-connector--instance-log instance)
                         :filter (lambda (p chunk) (niwa-connector--filter instance p chunk))
                         :sentinel (lambda (p event) (niwa-connector--sentinel instance p event)))))
           (setf (niwa-connector--instance-process instance) process
+                (niwa-connector--instance-configuration instance) nil
                 (niwa-connector--instance-phase instance) 'starting)
           (niwa-connector--configure-timeout instance process))
       (error

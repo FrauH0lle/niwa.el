@@ -4,5 +4,11 @@
   "protocol": 1,
   "command": ["python3", "-B", "connector/main.py"],
   "settings": "settings.json",
-  "provides": ["inbox", "outbox"]
+  "provides": ["inbox", "outbox"],
+  "notice_watch": {
+    "label": "Pull request",
+    "enabled_setting": "pull_requests",
+    "thread_prefix": "pr:",
+    "event_kind": "pr_merged"
+  }
 }

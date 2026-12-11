@@ -293,12 +293,12 @@ Return nil for an unknown or out-of-scope target."
                                      (niwa-workspace-inbox-connection-settings workspace connection))))
       offer)))
 
-(defun niwa-workspace-inbox-watch-merge (workspace connection thread-id)
-  "Request one merge notice for THREAD-ID on CONNECTION in WORKSPACE."
+(defun niwa-workspace-inbox-watch-notice (workspace connection thread-id kind)
+  "Request one KIND notice for THREAD-ID on CONNECTION in WORKSPACE."
   (let ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id)))
-    (unless (plist-get thread :merge-watch)
+    (unless (equal (plist-get thread :notice-watch) kind)
       (niwa-workspace-inbox--tx workspace connection thread-id (plist-get thread :rev)
-                               (lambda (current) (plist-put current :merge-watch t))))))
+                               (lambda (current) (plist-put current :notice-watch kind))))))
 
 (defun niwa-workspace-inbox-thread-binding (workspace connection thread-id)
   "Return the active binding for CONNECTION and THREAD-ID in WORKSPACE.
@@ -1405,7 +1405,8 @@ Return `no-match', `follow-up', a start rule, or a semantic proof request."
 
 (defun niwa-workspace-inbox--notice (thread settings facts)
   "Return the notice kind selected by THREAD, SETTINGS and FACTS."
-  (cond ((and (plist-get thread :merge-watch) (equal (plist-get facts :kind) "pr_merged")) 'merge-watch)
+  (cond ((when-let* ((kind (plist-get thread :notice-watch)))
+           (equal (plist-get facts :kind) kind)) 'notice-watch)
         ((when-let* ((matcher (plist-get (plist-get settings :inbox) :notify_owner_when)))
            (niwa-workspace-inbox-eval-rule (list :when matcher) facts))
          (if (plist-get thread :owner) 'notice 'silent))))
@@ -1419,7 +1420,7 @@ A close also ends authority and drops all earlier unfinished events."
      (lambda (current)
        (let ((drop (niwa-workspace-inbox--drop event outcome)))
          (when notice (setq drop (plist-put drop :notice notice)))
-         (when (eq notice 'merge-watch) (setf (plist-get current :merge-watch) nil))
+         (when (eq notice 'notice-watch) (setf (plist-get current :notice-watch) nil))
          (when (eq outcome 'closed)
            (cl-loop for tail on (plist-get current :events)
                     for earlier = (car tail)
@@ -1438,11 +1439,11 @@ A close also ends authority and drops all earlier unfinished events."
 
 (defun niwa-workspace-inbox--notify (workspace thread event facts)
   "Emit THREAD's decided notice for EVENT in WORKSPACE from live FACTS."
-  (when (memq (plist-get event :notice) '(notice merge-watch))
+  (when (memq (plist-get event :notice) '(notice notice-watch))
     (let ((connection (plist-get thread :connection)) (key (plist-get thread :thread-id)))
       (niwa-workspace-outbox-notify-owner
-       workspace (if (eq (plist-get event :notice) 'merge-watch)
-                     (list 'merge-watch connection key)
+       workspace (if (eq (plist-get event :notice) 'notice-watch)
+                     (list 'notice-watch connection key (plist-get facts :kind))
                    (niwa-workspace-inbox--event-mail-id thread event))
        (format "Connection %s, thread %s: %s" connection key
                (truncate-string-to-width (format "%s" (plist-get facts :body)) 200))))))

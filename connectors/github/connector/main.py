@@ -149,9 +149,6 @@ class HTTP:
 
 
 class GitHub:
-    # GitHub reports whole seconds; keep the first second inclusive.
-    first_timestamp = staticmethod(int)
-
     def __init__(self, values, http=None, *, probe=False):
         repo = values.get("repository", "")
         if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):

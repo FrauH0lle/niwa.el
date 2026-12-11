@@ -324,7 +324,13 @@ REV may be `absent' when creating a new connection."
   "Register connection FILE with installed connector NAME."
   (let ((reference (niwa-connections--reference file name)))
     (unless (file-exists-p reference)
-      (niwa--write-file-atomically reference file 'utf-8-unix #o600))))
+      (niwa-connector--with-package-lock
+       name (lambda ()
+              (unless (member name (niwa-connector--package-names))
+                (user-error "Connector %s is no longer installed" name))
+              (unless (file-exists-p reference)
+                (niwa--write-file-atomically reference file 'utf-8-unix #o600)))
+       'registration))))
 
 (defun niwa-connections--review-p (old effective)
   "Return non-nil if EFFECTIVE needs acceptance against OLD."
@@ -361,13 +367,25 @@ REV, if provided, must still match at the file replacement."
                      (not (equal (plist-get old :source) (plist-get effective :source)))))
     (user-error "Connection name already used; choose a fresh name for a new source")))
 
+(defun niwa-connections--current-configuration (instance)
+  "Return INSTANCE's live configuration reply or terminal rejection."
+  (let ((phase (niwa-connector--instance-phase instance)))
+    (when (or (eq phase 'failed)
+              (and (memq phase '(configuring configured))
+                   (process-live-p (niwa-connector--instance-process instance))))
+      (niwa-connector--instance-configuration instance))))
+
 (defun niwa-connections--status (workspace connection)
   "Describe CONNECTION's runtime status in WORKSPACE without IO."
-  (if-let* ((instance (niwa-connections--instance workspace connection))
-            (reply (niwa-connector--instance-configuration instance)))
-      (niwa-connector-configuration-summary
-       (niwa-connector-package-name (niwa-connector--instance-package instance)) reply)
-    (if (niwa-connections--instance workspace connection) "Connecting" "Stopped")))
+  (if-let* ((instance (niwa-connections--instance workspace connection)))
+      (if-let* ((reply (niwa-connections--current-configuration instance)))
+          (niwa-connector-configuration-summary
+           (niwa-connector-package-name (niwa-connector--instance-package instance)) reply)
+        (pcase (niwa-connector--instance-phase instance)
+          ((or 'configured 'backoff) "Reconnecting")
+          ('stopping "Stopping")
+          (_ "Connecting")))
+    "Stopped"))
 
 (defun niwa-connections--probe (workspace connection package effective &optional done)
   "Test EFFECTIVE provider settings for CONNECTION in WORKSPACE using PACKAGE.
@@ -524,7 +542,7 @@ Call DONE with the configured message, or display its summary in Emacs."
                              (fields (niwa-connections--object (gethash "fields" description)))
                              (enabled (eq t (gethash "enabled" config t)))
                              (result (when-let* ((instance (niwa-connections--instance workspace name)))
-                                       (niwa-connector--instance-configuration instance))))
+                                       (niwa-connections--current-configuration instance))))
                   (niwa-connections--check-source old effective)
                   (append
                    (list :name name :rev rev :connector (niwa-connector-package-name package)
@@ -657,27 +675,35 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
       (niwa-workspace-inbox-set-observer workspace connection thread-id id t)
       (message "Subscribed session:%s to read-only context for %s" id thread-id))))
 
-(defun niwa-connections--github-pr-p (workspace connection)
-  "Return non-nil if CONNECTION has accepted GitHub PR intake in WORKSPACE."
-  (let ((settings (niwa-workspace-inbox-connection-settings workspace connection)))
-    (and (not (plist-get settings :removed))
-         (equal "github" (car (plist-get settings :source)))
-         (eq t (gethash "pull_requests" (json-parse-string (plist-get settings :provider-values)))))))
+(defun niwa-connections--notice-watch (workspace connection)
+  "Return CONNECTION's manifest watch if enabled by accepted settings in WORKSPACE."
+  (when-let* ((settings (niwa-workspace-inbox-connection-settings workspace connection))
+              ((not (plist-get settings :removed)))
+              (name (car (plist-get settings :source)))
+              (package (niwa-connector-read-package (niwa-connector--installed-root name)))
+              (watch (niwa-connector-package-notice-watch package))
+              (values (json-parse-string (plist-get settings :provider-values)))
+              ((eq t (gethash (gethash "enabled_setting" watch) values))))
+    watch))
 
 ;;;###autoload
-(defun niwa-connections-watch-pr-merge (workspace connection number)
-  "Watch GitHub PR NUMBER on WORKSPACE's CONNECTION for one merge notice."
+(defun niwa-connections-watch-notice (workspace connection number)
+  "Watch thread NUMBER on WORKSPACE's CONNECTION for one package-declared notice."
   (interactive
    (let* ((workspace (niwa-workspace-current))
-          (names (cl-remove-if-not (lambda (name) (niwa-connections--github-pr-p workspace name))
-                                   (niwa-connections--names workspace))))
-     (unless names (user-error "No connections with accepted GitHub pull request intake"))
-     (list workspace (completing-read "Watch merge on connection: " names nil t)
-           (read-number "Pull request number: "))))
-  (unless (and (natnump number) (> number 0) (niwa-connections--github-pr-p workspace connection))
-    (user-error "Choose a GitHub connection watching pull requests and a positive PR number"))
-  (niwa-workspace-inbox-watch-merge workspace connection (format "pr:%d" number))
-  (message "Watching %s PR #%d for a merge notice; no task bound" connection number))
+          (watches (cl-loop for name in (niwa-connections--names workspace)
+                            for watch = (ignore-errors (niwa-connections--notice-watch workspace name))
+                            when watch collect (cons name watch))))
+     (unless watches (user-error "No connection has an enabled notice watch"))
+     (let* ((connection (completing-read "Watch notice on connection: " watches nil t))
+            (label (gethash "label" (cdr (assoc connection watches)))))
+       (list workspace connection (read-number (concat label " number: "))))))
+  (unless (and (natnump number) (> number 0)) (user-error "Enter a positive thread number"))
+  (let ((watch (or (niwa-connections--notice-watch workspace connection)
+                   (user-error "Connection %s has no enabled notice watch" connection))))
+    (niwa-workspace-inbox-watch-notice workspace connection (format "%s%d" (gethash "thread_prefix" watch) number)
+                                      (gethash "event_kind" watch))
+    (message "Watching %s %s #%d for a notice; no task bound" connection (gethash "label" watch) number)))
 
 (defun niwa-connections--show-inbox (workspace connection)
   "Show recent thread receipts for CONNECTION in WORKSPACE."
