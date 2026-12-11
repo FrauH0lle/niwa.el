@@ -69,9 +69,10 @@
     (cl-incf niwa-history-search--cache-bytes (string-bytes text)))
   text)
 
-(iter-defun niwa-history-search--prepare (workspace components args directory)
+(iter-defun niwa-history-search--prepare (workspace components args directory &optional allowed-ids)
   "Yield preparation steps for WORKSPACE and selected COMPONENTS.
 ARGS carries ordinary search options. DIRECTORY receives disposable files.
+When ALLOWED-IDS is non-nil, consider only those session IDs.
 The final yielded value is (:ready SOURCES), using relative public names."
   (let* ((root (niwa-session-artifacts-sessions-dir workspace))
          (mode (niwa-session-authority-mode-for-workspace workspace))
@@ -83,11 +84,13 @@ The final yielded value is (:ready SOURCES), using relative public names."
          (skipped 0)
          entries sources)
     (iter-yield 'discovery)
+    (when (and allowed-ids selected-session (not (member selected-session allowed-ids)))
+      (error "Saved conversation is unavailable; Read history://saved to discover sources"))
     (when (file-directory-p root)
       (setq entries
-            (if selected-session
-                (list (file-name-concat root selected-session))
-              (directory-files root t "\\`[^.]" t))))
+            (cond (selected-session (list (file-name-concat root selected-session)))
+                  (allowed-ids (mapcar (lambda (id) (file-name-concat root id)) allowed-ids))
+                  (t (directory-files root t "\\`[^.]" t)))))
     (while entries
       (let ((batch (seq-take entries 32)) entries-valid)
         (setq entries (nthcdr (length batch) entries))
@@ -186,6 +189,7 @@ Return an idempotent canceller immediately. CALLBACK receives one ordinary
 handler result; owner teardown drops delivery and releases owned resources."
   (let* ((workspace (plist-get descriptor :history-workspace))
          (components (plist-get descriptor :history-components))
+         (allowed-ids (plist-get descriptor :history-allowed-ids))
          (operation (plist-get descriptor :operation))
          (address (plist-get descriptor :address))
          (request (bound-and-true-p niwa--current-request))
@@ -275,7 +279,7 @@ handler result; owner teardown drops delivery and releases owned resources."
                     (progn
                       (unless directory
                         (setq directory (make-temp-file "niwa-history-search-" t)
-                              iterator (niwa-history-search--prepare workspace components args directory)))
+                              iterator (niwa-history-search--prepare workspace components args directory allowed-ids)))
                       ;; Cheap yields can share a short event-loop turn.
                       ;; Expensive native operations still end that turn.
                       (let ((deadline (+ (float-time) 0.005)) ready-p)

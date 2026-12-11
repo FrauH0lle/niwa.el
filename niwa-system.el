@@ -36,6 +36,10 @@
 (defvar gptel-system-prompt)
 (defvar gptel-tools)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-externally-triggered-p "niwa-coordination" (session))
+(autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
+
 ;; `niwa-goal'
 (declare-function niwa-goal-active-context "niwa-goal" (session))
 
@@ -323,17 +327,23 @@ round trip per file to discover."
     (list :dir root
           :file file
           :label label
+          :global global
           :alias alias)))
 
-(defun niwa-system--memory-roots (workspace)
-  "Return configured memory root metadata for WORKSPACE."
-  (mapcar (lambda (dir) (niwa-system--memory-root workspace dir))
-          niwa-memory-dirs))
-
-(defun niwa-system--memory-files (workspace)
-  "Return configured memory index files for WORKSPACE."
-  (mapcar (lambda (root) (plist-get root :file))
-          (niwa-system--memory-roots workspace)))
+(defun niwa-system--memory-roots (workspace &optional session)
+  "Return WORKSPACE's configured roots visible to SESSION."
+  (let ((roots (mapcar (lambda (dir) (niwa-system--memory-root workspace dir))
+                       niwa-memory-dirs)))
+    (if (not (niwa-coordination-externally-triggered-p session))
+        roots
+      (when workspace
+        (let ((project (niwa-workspace-root workspace)))
+          (cl-remove-if-not
+           (lambda (root)
+             (and (not (plist-get root :global))
+                  (file-in-directory-p (plist-get root :dir) project)
+                  (file-in-directory-p (plist-get root :file) project)))
+           roots))))))
 
 (defun niwa-system--memory-updated-header (memory-file)
   "Return last-updated metadata for MEMORY-FILE."
@@ -361,38 +371,38 @@ round trip per file to discover."
              (niwa-system--read-memory-index file))
        "\n"))))
 
-(defun niwa-system--memory-roots-description (workspace)
-  "Return configured memory roots for WORKSPACE as prompt text."
+(defun niwa-system--memory-roots-description (roots)
+  "Return memory ROOTS as prompt text."
   (mapconcat
    (lambda (root)
      (format "- %s: %s"
              (plist-get root :label)
              (plist-get root :dir)))
-   (niwa-system--memory-roots workspace)
+   roots
    "\n"))
 
-(defun niwa-system--memory-content (workspace)
-  "Return merged WORKSPACE memory index content, or an empty notice."
-  (let ((sections (delq nil
-                        (mapcar #'niwa-system--memory-root-content
-                                (niwa-system--memory-roots workspace)))))
+(defun niwa-system--memory-content (roots)
+  "Return merged memory index content for ROOTS, or an empty notice."
+  (let ((sections (delq nil (mapcar #'niwa-system--memory-root-content roots))))
     (if sections
         (string-join sections "\n\n")
       "Your memory indexes are currently empty.")))
 
-(defun niwa-system--memory-context-prompt (workspace)
-  "Return configured memory roots and index contents for WORKSPACE."
-  (niwa-system-render-prompt-file
-   "prompts/system/memory-context.md"
-   `(("MEMORY_ROOTS" . ,(niwa-system--memory-roots-description workspace))
-     ("MEMORY_CONTENT" . ,(niwa-system--memory-content workspace)))))
+(defun niwa-system--memory-context-prompt (workspace &optional session)
+  "Return WORKSPACE memory roots and index contents visible to SESSION."
+  (let ((roots (niwa-system--memory-roots workspace session)))
+    (niwa-system-render-prompt-file
+     "prompts/system/memory-context.md"
+     `(("MEMORY_ROOTS" . ,(niwa-system--memory-roots-description roots))
+       ("MEMORY_CONTENT" . ,(niwa-system--memory-content roots))))))
 
 (defun niwa-system--memory-cache-key (context)
   "Return cache key for the memory prompt section in CONTEXT."
   (list
-   :files (mapcar #'niwa-system--file-cache-key
-                  (niwa-system--memory-files
-                   (niwa-system-context-workspace context)))
+   :files (mapcar (lambda (root) (niwa-system--file-cache-key (plist-get root :file)))
+                  (niwa-system--memory-roots
+                   (niwa-system-context-workspace context)
+                   (niwa-system-context-session context)))
    :template (niwa-system--file-cache-key
               (file-name-concat niwa-system--source-dir
                                 "prompts/system/memory-context.md"))))
@@ -614,10 +624,12 @@ present."
       (push (concat "- `memory://` - configured persistent-memory "
                     "roots. `memory://root` reads the ordered union; a topic "
                     "is `memory://ROOT-KEY/RELATIVE-PATH`, where ROOT-KEY is "
-                    "the readable key listings and search results disclose, "
-                    "such as `local-niwa` or `global-agents`. Use ApplyPatch for explicit "
-                    "root descendants with normal edit permissions; `memory://root` "
-                    "and root-only addresses are not writable.")
+                    "the readable key listings and search results disclose"
+                    (if (niwa-coordination-externally-triggered-p session)
+                        ". Only project-local memory is available, read-only."
+                      (concat ", such as `local-niwa` or `global-agents`. Use ApplyPatch for explicit "
+                              "root descendants with normal edit permissions; `memory://root` "
+                              "and root-only addresses are not writable.")))
             lines))
     (when (plist-get metadata :journal)
       (push (concat "- `memory://journal/` - published workspace digests; use Read, "
@@ -692,14 +704,21 @@ catalog rather than its root session's."
   :file "prompts/system/memory-policy.md")
 
 (niwa-define-prompt-component memory-save-policy
-  :file "prompts/system/memory-save-policy.md")
+  :cache 'keyed
+  :cache-key (lambda (context)
+               (and (niwa-coordination-externally-triggered-p (niwa-system-context-session context)) t))
+  :producer (lambda (context)
+              (if (niwa-coordination-externally-triggered-p (niwa-system-context-session context))
+                  "Project memory is read-only in this Inbox-triggered task."
+                (niwa-system-render-prompt-file "prompts/system/memory-save-policy.md"))))
 
 (niwa-define-prompt-component memory
   :cache 'keyed
   :cache-key #'niwa-system--memory-cache-key
   :producer (lambda (context)
               (niwa-system--memory-context-prompt
-               (niwa-system-context-workspace context))))
+               (niwa-system-context-workspace context)
+               (niwa-system-context-session context))))
 
 (niwa-define-prompt-component journal
   :producer (lambda (context)

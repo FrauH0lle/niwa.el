@@ -371,6 +371,8 @@ chooses a search or read when the task needs it. Addresses grant neither new
 permissions nor cross-session access.
 
 `history://saved` searches saved conversations across the current workspace.
+Inbox-triggered sessions can discover, read, and search only their own saved
+history and saved sessions that share the Inbox restriction.
 Read or Glob lists sources; adding a returned SESSION narrows discovery, and
 adding its SEGMENT selects a single saved source. Read of that source returns
 the filtered transcript, while Grep searches its projected text. Saved access
@@ -420,6 +422,21 @@ otherwise; the union query itself is never atomically bound.
 An empty union returns plain text for Read, Glob, and Grep, with zero search
 results. No configured roots and configured roots without stored files are
 reported separately. Resolver descriptors never become public result values.
+
+Tasks started by an Inbox event and sessions derived from them see only the
+owner-configured project memory in their prompts and `memory://` discovery and
+reads. Eligible roots are configured relative to the workspace and must stay
+inside it, including their indexes. The restriction persists when a task
+resumes, delegates, or forks; Save As and Rewind also preserve it. An Inbox
+follow-up does not change the origin of an owner-started task.
+ApplyPatch to `memory://`, memory review, and saves through the memory cockpit
+are refused from an Inbox-triggered task. Separate workspace consolidation can
+still extract reusable findings.
+
+This is a Niwa memory-surface restriction, not a filesystem sandbox. Bash and
+live Eval can still read files available to their execution environment. Use
+deployment isolation to keep personal or global data out of reach. Read-only
+project memory can still inform a task's external replies.
 
 Memory reads are fresh against the configured roots. ApplyPatch accepts only
 explicit `memory://ROOT-KEY/RELATIVE-PATH` file descendants; neither the union nor

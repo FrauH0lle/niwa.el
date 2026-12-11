@@ -1717,10 +1717,10 @@ FRESH means the recipient ID was just allocated and cannot exist yet."
     (pcase status
       ((or 'nil :deleted)
        (niwa-coordination-launch-task
-        workspace (format "Inbox %.20s/%s" connection (substring task-id -12)) nil task-id)
+        workspace (format "Inbox %.20s/%s" connection (substring task-id -12)) nil task-id t)
        (niwa-workspace-inbox--resume-held workspace receipt))
       ((or :live :resumed)
-       (niwa-coordination-register-task workspace task-id)
+       (niwa-coordination-register-task workspace task-id t)
        (let* ((current (niwa-workspace-inbox-find-receipt workspace connection id))
               (binding (niwa-workspace-inbox-thread-binding workspace connection thread))
               (settings (niwa-workspace-inbox-connection-settings workspace connection)))

@@ -336,8 +336,9 @@ FACTS came from CONNECTION; ADMISSION records the accepted gate."
           (niwa-workspace-router--settle workspace mail 'router-routed))
          ((or (not holder) (equal task holder))
           (when (eq status :deleted)
-            (niwa-coordination--launch-resolved-task workspace (format "Task %s" (substring id 2 8)) launch task))
-          (when buffer (niwa-coordination-register-task workspace task))
+            (niwa-coordination--launch-resolved-task
+             workspace (format "Task %s" (substring id 2 8)) launch task t))
+          (when buffer (niwa-coordination-register-task workspace task t))
           (when (niwa-workspace-router--current-p workspace receipt)
             (let* ((current (niwa-workspace-inbox-thread-binding workspace connection thread))
                    (chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))

@@ -827,7 +827,7 @@
   :doc "reports absent indexes without inventing a save task"
   (let* ((ws (niwa-workspace-get-or-create
               'project root-dir root-dir "sysproj"))
-         (content (niwa-system--memory-content ws)))
+         (content (niwa-system--memory-content (niwa-system--memory-roots ws))))
     (should (string-match-p "memory indexes are currently empty" content))
     (should-not (string-match-p "save" content)))
 
@@ -840,7 +840,7 @@
     (with-temp-file memory-file
       (dotimes (i 205)
         (insert (format "line-%03d\n" (1+ i)))))
-    (let ((content (niwa-system--memory-content ws)))
+    (let ((content (niwa-system--memory-content (niwa-system--memory-roots ws))))
       (should (string-match-p
                "<!-- Last updated: [0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\} -->"
                content))
@@ -868,7 +868,7 @@
                   (file-name-concat global-niwa "MEMORY.md"))
     (write-region "global agents fact" nil
                   (file-name-concat global-agents "MEMORY.md"))
-    (let* ((content (niwa-system--memory-content ws))
+    (let* ((content (niwa-system--memory-content (niwa-system--memory-roots ws)))
            (local-niwa-pos (string-match-p "local niwa fact" content))
            (local-agents-pos (string-match-p "local agents fact" content))
            (global-niwa-pos (string-match-p "global niwa fact" content))

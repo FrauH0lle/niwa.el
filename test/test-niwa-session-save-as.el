@@ -11,13 +11,41 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
+(require 'niwa-coordination)
+
+(niwa-deftest niwa-session-save-as/rewound-agent-registry (:quiet t)
+  (let* ((fixture (test-niwa-session-persistence--make-fork-ready))
+         (session (plist-get fixture :session))
+         (buffer (plist-get fixture :buffer))
+         (path "/root/eligible")
+         (live (plist-get fixture :source-agent-record))
+         (invocation (plist-get fixture :source-invocation)))
+    (unwind-protect
+        (progn
+          (should (eq session (niwa-agent-invocation-parent-session invocation)))
+          (should (eq invocation (niwa-agent-record-invocation live)))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "copy")))
+            (niwa-session-persistence--save-as session buffer))
+          (should (equal "copy" (niwa-session-name session)))
+          (should-not (equal (plist-get fixture :parent-id) (niwa-session-session-id session)))
+          (should (eq invocation (niwa-agent-record-invocation live)))
+          (let* ((text (decode-coding-string
+                        (niwa-session-artifacts-read-artifact session "session.meta.eld" t) 'utf-8-unix))
+                 (sidecar (car (read-from-string text)))
+                 (cold (plist-get (niwa-session-codec-deserialize
+                                   sidecar (niwa-session-workspace session)) :session))
+                 (record (cdr (assoc path (niwa-session-agent-registry cold)))))
+            (should (equal (niwa-agent-record-id live) (niwa-agent-record-id record)))
+            (should (equal (niwa-agent-record-mailbox live) (niwa-agent-record-mailbox record)))
+            (should-not (niwa-agent-record-invocation record))))
+      (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
 
 (niwa-deftest niwa-session-save-as-run ()
   ,test
   (test)
   :doc "cleans early exits and retains a child committed before throw or quit"
-  (dolist (scenario '(clone-error materialize-throw materialize-quit
+  (dolist (scenario '(clone-error materialize-throw materialize-quit publish-error
                      publish-throw publish-quit))
     (let* ((root (file-name-as-directory (make-temp-file "save-as-exit-" t)))
            (workspace (test-niwa-session-persistence--make-workspace root))
@@ -34,6 +62,8 @@
               (setq-local niwa--session session)
               (insert "Parent transcript\n")
               (niwa-session-artifacts-save session buffer))
+            (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+            (niwa-coordination-register-task workspace (niwa-session-session-id session) t)
             (let* ((parent-path (niwa-session-save-path session))
                    (parent-id (niwa-session-session-id session))
                    (parent-sidecar (niwa-session-artifacts-read-file-raw
@@ -57,6 +87,9 @@
                                    (_ (apply materialize args)))))
                               ((symbol-function 'niwa-session-publication-publish)
                                (lambda (&rest args)
+                                 (when (and (eq scenario 'publish-error) (eq child (car args)))
+                                   (should (niwa-coordination-externally-triggered-p child))
+                                   (error "Injected publication failure"))
                                  (prog1 (apply publish args)
                                    (pcase scenario
                                      ('publish-throw (throw 'save-as-escape 'escaped))
@@ -71,6 +104,7 @@
                 (should (equal outcome
                                (pcase scenario
                                  ('clone-error '(error "Injected clone failure"))
+                                 ('publish-error '(error "Injected publication failure"))
                                  ((or 'materialize-throw 'publish-throw) 'escaped)
                                  (_ 'quit))))
                 (should staging)
@@ -92,7 +126,10 @@
                   (should (equal parent-path (niwa-session-save-path session)))
                   (should (equal parent-id (niwa-session-session-id session))))
                 (should (niwa-session-durability-lease-owned-p session))
+                (should (niwa-coordination-externally-triggered-p session))
+                (should (equal (niwa-coordination-navigation workspace) (list nil parent-id)))
                 (when child
+                  (should (eq (and committed t) (niwa-coordination-externally-triggered-p child)))
                   (should-not (niwa-session-durability-lease-owned-p child))
                   (should-not (niwa-session-lease-renewal-timer child))))))
         (when (and child (niwa-session-lease child))

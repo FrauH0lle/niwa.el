@@ -12,24 +12,18 @@
 
 (eval-when-compile (require 'cl-lib))
 (require 'button)
+(require 'niwa-cockpit)
 (require 'niwa-journal-process)
 (require 'niwa-memory-list)
 (require 'niwa-workspace)
-
-;; `niwa-cockpit'
-(autoload 'niwa-cockpit-context-workspace "niwa-cockpit")
 
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
 (autoload 'niwa-diagnostic-user-error "niwa-utilities")
 
-(defvar-local niwa-journal-jobs--workspace nil
-  "Workspace inspected by the current journal jobs buffer.")
-
 (defun niwa-journal-jobs--workspace ()
   "Return the current journal or session workspace."
-  (or niwa-journal-jobs--workspace
-      (condition-case nil
+  (or (condition-case nil
           (niwa-cockpit-context-workspace)
         (user-error nil))
       (niwa-workspace)
@@ -170,10 +164,14 @@ explain retention for humans; they grant neither recall nor deletion authority."
   "Inspect pending journal work; RET inspects, r retries, and d discards.")
 
 ;;;###autoload
-(defun niwa-journal-jobs (&optional workspace)
-  "Inspect pending jobs and overdue retained journal evidence in WORKSPACE."
+(defun niwa-journal-jobs (&optional workspace context)
+  "Inspect pending jobs and overdue journal evidence in WORKSPACE.
+Keep the invoking cockpit CONTEXT for review actions and refreshes."
   (interactive)
-  (setq workspace (or workspace (niwa-journal-jobs--workspace)))
+  (setq context (or context (condition-case nil (niwa-cockpit-current-context) (user-error nil)))
+        workspace (or workspace (and context (niwa-cockpit-context-workspace context))
+                      (niwa-journal-jobs--workspace))
+        context (plist-put (copy-sequence context) :workspace workspace))
   (let* ((jobs (niwa-journal-jobs--records workspace))
          (retained (niwa-journal-jobs--retained workspace))
          (pending-text (with-temp-buffer
@@ -193,11 +191,11 @@ explain retention for humans; they grant neither recall nor deletion authority."
 			  (when retained
 			    (insert "Hidden from ordinary recall; retained until review and recovery dependencies resolve.\n")
 			    (insert-text-button "Review unprocessed evidence"
-						'action (lambda (_) (niwa-remember nil (list :workspace workspace)))
+						'action (lambda (_) (niwa-remember nil context))
 						'follow-link t)
 			    (insert "   ")
 			    (insert-text-button "Inspect proposals and recovery"
-						'action (lambda (_) (niwa-memory-list-open (list :workspace workspace)))
+						'action (lambda (_) (niwa-memory-list-open context))
 						'follow-link t)
 			    (insert "\n\n")
 			    (dolist (row retained)
@@ -228,7 +226,7 @@ explain retention for humans; they grant neither recall nor deletion authority."
                                         (list :id 'retained :title "Overdue retained evidence"
                                               :body retained-text))))))
     (with-current-buffer buffer
-      (setq-local niwa-journal-jobs--workspace workspace
+      (setq-local niwa-cockpit--context context
                   header-line-format "RET inspect · r retry · d discard · g refresh · TAB next heading/link · q close"))
     buffer))
 

@@ -12,7 +12,10 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'niwa-agent-control)
+(require 'niwa-coordination)
 (require 'niwa-execution)
+(require 'niwa-session-control-fs)
+(require 'niwa-session-persistence)
 
 
 (defun test-niwa-fork--publish (session buffer &rest entries)
@@ -31,25 +34,32 @@
   ,test
   (test)
   :doc "Save As copies per-agent cwd while forks discard retained identities"
-  (dolist (directory '(nil "/tmp/agent-copy/" "/ssh:example.invalid:/srv/agent/"))
-    (let* ((record (niwa-agent-record--create
-                    :id "cwd" :path "/root/cwd" :parent-path "/root"
-                    :working-directory directory))
-           (source (niwa-session--create
-                    :agent-registry (list (cons "/root/cwd" record))))
-           (saved (niwa-session-fork-clone-session source 'save-as))
-           (forked (niwa-session-fork-clone-session source 'fork))
-           (copied (cdr (assoc "/root/cwd" (niwa-session-agent-registry saved)))))
-      (should (niwa-agent-record-p copied))
-      (should-not (eq record copied))
-      (should (equal directory (niwa-agent-record-working-directory copied)))
-      (setf (niwa-agent-record-working-directory copied) "/tmp/changed-copy/")
-      (should (equal directory (niwa-agent-record-working-directory record)))
-      (should-not (niwa-session-agent-registry forked))))
+  (progn
+    (niwa-tools-register)
+    (dolist (directory '(nil "/tmp/agent-copy/" "/ssh:example.invalid:/srv/agent/"))
+      (let* ((record (niwa-agent-record--create
+                      :id "cwd" :path "/root/cwd" :parent-path "/root"
+                      :role "default" :activity 'idle
+                      :conversation-location "agents/cwd.chat.org"
+                      :configuration (test-niwa-session-persistence--agent-configuration)
+                      :working-directory directory))
+             (source (niwa-session--create
+                      :execution-target (niwa-execution-target-create (or directory "/tmp/"))
+                      :agent-registry (list (cons "/root/cwd" record))))
+             (saved (niwa-session-fork-clone-session source 'save-as))
+             (forked (niwa-session-fork-clone-session source 'fork))
+             (copied (cdr (assoc "/root/cwd" (niwa-session-agent-registry saved)))))
+        (should (niwa-agent-record-p copied))
+        (should-not (eq record copied))
+        (should (equal directory (niwa-agent-record-working-directory copied)))
+        (setf (niwa-agent-record-working-directory copied) "/tmp/changed-copy/")
+        (should (equal directory (niwa-agent-record-working-directory record)))
+        (should-not (niwa-session-agent-registry forked)))))
 
   :doc "covers every session slot and isolates both clone policies"
   (progn
     (should (niwa-session-fork--assert-clone-slot-completeness))
+    (niwa-tools-register)
     (let* ((workspace
           (niwa-workspace--create
            :type 'project :id "clone-project" :root "/tmp/clone-project/"
@@ -69,6 +79,12 @@
            :id "clone-goal" :objective "Clone" :status 'paused
            :reason "test" :tokens-used 1 :time-used-seconds 2
            :turns-run 3 :created-at "created" :updated-at "updated"))
+         (record
+          (niwa-agent-record--create
+           :id "worker" :path "/root/worker" :parent-path "/root"
+           :role "default" :activity 'idle
+           :conversation-location "agents/worker.chat.org"
+           :configuration (test-niwa-session-persistence--agent-configuration)))
          (source
           (niwa-session--create
            :name "source"
@@ -89,7 +105,7 @@
            :agent-types-snapshot '(("worker" . "Worker"))
            :tool-catalog '(((:tool "Read") . "Read"))
            :messages '((:type RESULT :payload "message"))
-           :agent-registry '(("/root/worker" :state (:nested source)))
+           :agent-registry (list (cons "/root/worker" record))
            :agent-reservations '((reserved))
            :agent-root-activity 'running
            :agent-root-waiter 'waiter
@@ -110,7 +126,7 @@
            :telemetry-pending '((telemetry-pending))
            :hook-context-pending '((:event UserPromptSubmit))
            :execution-state 'execution
-           :audit-session 'audit
+           :audit-session (niwa-session--create :workspace workspace)
            :pending-publication 'pending-publication
            :publication 'publication
            :publication-queue '(publication-queue)
@@ -1203,6 +1219,93 @@
           (kill-buffer child-buffer)))
       (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
 
+
+(niwa-deftest niwa-session-fork-create/external-origin (:quiet t)
+  (let ((fixture (test-niwa-session-persistence--make-fork-ready)) child)
+    (unwind-protect
+        (let* ((parent (plist-get fixture :session))
+               (workspace (niwa-session-workspace parent)))
+          (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+          (niwa-coordination-register-task workspace (niwa-session-session-id parent) t)
+          (should (niwa-coordination-externally-triggered-p parent))
+          (setq child (niwa-session-fork-create (plist-get fixture :buffer)
+                                               '(:fork-point-id "fixture-fork") 'conversation))
+          (let ((fork (buffer-local-value 'niwa--session child)))
+            (should (niwa-coordination-externally-triggered-p fork))
+            (should-not (niwa-coordination-task-p workspace (niwa-session-session-id fork)))
+            (should (niwa-coordination-externally-triggered-p
+                     (niwa-session--create :workspace workspace :audit-session fork)))))
+      (when (buffer-live-p child) (kill-buffer child))
+      (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
+
+(niwa-deftest niwa-session-fork-create/failed-restore-origin (:quiet t)
+  (let ((fixture (test-niwa-session-persistence--make-fork-ready)) child path)
+    (unwind-protect
+        (let* ((parent (plist-get fixture :session))
+               (workspace (niwa-session-workspace parent))
+               (origin (niwa-session-session-id parent)))
+          (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+          (niwa-coordination-register-task workspace origin t)
+          (cl-letf (((symbol-function 'niwa-session-persistence-restore)
+                     (lambda (directory _source session)
+                       (should (niwa-session-publication-read directory))
+                       (setq child session path directory)
+                       (error "Injected failure restoring published fork"))))
+            (let ((err (should-error
+                        (niwa-session-fork-create (plist-get fixture :buffer)
+                                                  '(:fork-point-id "fixture-fork") 'conversation))))
+              (should (equal (error-message-string err) "Injected failure restoring published fork"))))
+          (should child)
+          (should-not (file-exists-p path))
+          (should (equal (niwa-coordination-navigation workspace) (list nil origin)))
+          (should (equal (niwa-coordination-external-task-ids parent) (list origin))))
+      (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
+
+(niwa-deftest niwa-session-fork-create/uncertain-rename-keeps-origin (:quiet t)
+  (let ((moved ,moved))
+    (let ((fixture (test-niwa-session-persistence--make-fork-ready))
+          (rename (symbol-function 'rename-file))
+          (list-files (symbol-function 'niwa-session-control-fs-list-directory))
+          staging destination)
+      (unwind-protect
+          (let* ((parent (plist-get fixture :session))
+                 (workspace (niwa-session-workspace parent))
+                 (origin (niwa-session-session-id parent)))
+            (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+            (niwa-coordination-register-task workspace origin t)
+            (cl-letf (((symbol-function 'rename-file)
+                       (lambda (source target &rest args)
+                         (if (string-prefix-p ".niwa-fork-" (file-name-nondirectory source))
+                             (progn
+                               (setq staging source destination target)
+                               (when moved (apply rename source target args))
+                               (error "Fixture: rename acknowledgement lost"))
+                           (apply rename source target args))))
+                      ((symbol-function 'niwa-session-control-fs-list-directory)
+                       (lambda (directory regexp)
+                         (when (and (not moved) destination
+                                    (equal (file-name-as-directory directory)
+                                           (file-name-directory destination)))
+                           (signal 'file-error '("Fixture: sessions directory unreadable")))
+                         (funcall list-files directory regexp))))
+              (let ((err (should-error
+                          (niwa-session-fork-create (plist-get fixture :buffer)
+                                                    '(:fork-point-id "fixture-fork") 'conversation))))
+                (should (equal "Fixture: rename acknowledgement lost" (error-message-string err)))))
+            (should destination)
+            (should-not (file-exists-p staging))
+            (if moved
+                (should (niwa-session-publication-read destination))
+              (should-not (file-exists-p destination)))
+            (should (member (file-name-nondirectory destination)
+                            (niwa-coordination-external-task-ids parent)))
+            (should (equal (niwa-coordination-navigation workspace) (list nil origin))))
+        (test-niwa-session-persistence--cleanup-fork-fixture fixture))))
+  (moved)
+  :doc "Keep the marker when rename moved the child but reported failure"
+  t
+  :doc "Keep the marker if the sessions directory cannot confirm absence"
+  nil)
 
 (niwa-deftest niwa-session-fork-create/cleanup
   (:doc "cleans staging and preserves the source on errors and nonlocal exits")

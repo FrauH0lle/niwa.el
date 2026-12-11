@@ -14,9 +14,19 @@
   (require 'niwa-structs))
 
 ;; `niwa-agent-persistence'
+(declare-function niwa-agent-persistence-deserialize-registry "niwa-agent-persistence" (raw target))
+(declare-function niwa-agent-persistence-serialize-registry "niwa-agent-persistence" (session))
 (declare-function niwa-agent-persistence-transcript-path-p "niwa-agent-persistence" (path save-path))
+(autoload 'niwa-agent-persistence-deserialize-registry "niwa-agent-persistence")
+(autoload 'niwa-agent-persistence-serialize-registry "niwa-agent-persistence")
 (autoload 'niwa-agent-persistence-transcript-path-p
   "niwa-agent-persistence")
+
+;; `niwa-coordination'
+(declare-function niwa-coordination-externally-triggered-p "niwa-coordination" (session))
+(declare-function niwa-coordination-set-external-origin "niwa-coordination" (session external))
+(autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
+(autoload 'niwa-coordination-set-external-origin "niwa-coordination")
 
 ;; `niwa-engine'
 (declare-function niwa-engine-assert-local-history "niwa-engine" (session operation &optional backend root-only))
@@ -74,6 +84,10 @@
 (autoload 'niwa-session-codec-deserialize "niwa-session-codec")
 (autoload 'niwa-session-codec-read "niwa-session-codec")
 (autoload 'niwa-session-codec-write "niwa-session-codec")
+
+;; `niwa-session-control-fs'
+(declare-function niwa-session-control-fs-list-directory "niwa-session-control-fs" (directory regexp))
+(autoload 'niwa-session-control-fs-list-directory "niwa-session-control-fs")
 
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-call-with-reserved-lease "niwa-session-durability" (session function))
@@ -378,9 +392,11 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            (copy-tree (niwa-session-tool-catalog session) t)
            :messages (unless fork-p
                        (copy-tree (niwa-session-messages session) t))
-           :agent-registry (unless fork-p
-                             (copy-tree
-                              (niwa-session-agent-registry session) t))
+           ;; Live agent invocations point back to SESSION.
+           :agent-registry (when (and (not fork-p) (niwa-session-agent-registry session))
+                             (niwa-agent-persistence-deserialize-registry
+                              (niwa-agent-persistence-serialize-registry session)
+                              (niwa-session-execution-target session)))
            :agent-reservations nil
            :agent-root-activity 'idle
            :agent-root-waiter nil
@@ -672,7 +688,7 @@ caches never become fork authority."
   "Stage, publish, and restore CHILD as one session-artifact transaction."
   (let ((native (niwa-session-external-conversations child))
         (prior-native-commit (bound-and-true-p niwa-session-rewind--native-committed))
-        child-buffer published committed)
+        child-buffer published committed external)
     (unwind-protect
         (progn
           (unless (niwa-session-persistence-lock-acquire
@@ -683,6 +699,9 @@ caches never become fork authority."
            picked-segment picked-cum-turn additional-roots)
           ;; A fork starts a new publication history. Publish its complete
           ;; staged snapshot before the lease and control state move together.
+          (when (setq external (niwa-coordination-externally-triggered-p
+                               (buffer-local-value 'niwa--session buffer)))
+            (niwa-coordination-set-external-origin child t))
           (niwa-session-publication-publish
            child
            (niwa-session-rewind-rewind-publication-artifacts
@@ -747,7 +766,19 @@ caches never become fork authority."
                       (ignore-errors
                         (niwa-session-persistence-lock-release remaining child))
                     (ignore-errors
-                      (niwa-session-durability-forget-removed-session child)))))))
+                      (niwa-session-durability-forget-removed-session child))
+                    ;; Rename may have taken effect despite an error. A successful
+                    ;; parent listing must prove both paths are absent.
+                    (when (and external
+                               (condition-case nil
+                                   (let* ((destination (directory-file-name new-save-path))
+                                          (staging (directory-file-name staging-path))
+                                          (names (mapcar #'file-name-nondirectory (list destination staging))))
+                                     (null (niwa-session-control-fs-list-directory
+                                            (file-name-directory destination)
+                                            (concat "\\`" (regexp-opt names) "\\'"))))
+                                 (error nil)))
+                      (niwa-coordination-set-external-origin child nil)))))))
         (when (buffer-live-p staging-buffer)
           (with-current-buffer staging-buffer
             (set-buffer-modified-p nil)

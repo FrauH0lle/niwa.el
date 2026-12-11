@@ -12,6 +12,8 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-journal-test-support"))
 (require 'niwa-journal-jobs)
+(require 'niwa-memory-list)
+(require 'niwa-memory-pass)
 
 (niwa-deftest niwa-journal-jobs--workspace ()
   ,test
@@ -26,7 +28,7 @@
          (setq-local niwa--workspace workspace)
          (should (eq workspace (niwa-journal-jobs--workspace))))
        (with-temp-buffer
-         (setq-local niwa-journal-jobs--workspace workspace)
+         (setq-local niwa-cockpit--context (list :workspace workspace))
          (should (eq workspace (niwa-journal-jobs--workspace))))))))
 
 (niwa-deftest niwa-journal-jobs--records ()
@@ -188,6 +190,45 @@
                  (should-not (niwa-journal-jobs--retained workspace))))
            (dolist (name '("*niwa journal jobs*" "*niwa journal evidence*"))
              (when (get-buffer name) (kill-buffer name)))))))))
+
+(niwa-deftest niwa-journal-jobs/review-keeps-session (:quiet t)
+  (niwa-test-journal-capture--with-session
+   (lambda (session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Saved evidence")
+     (let* ((workspace (niwa-session-workspace session))
+            (root (niwa-workspace-root workspace))
+            (capture (car (niwa-journal-capture-seal session buffer 'session-end)))
+            (metadata (copy-tree (niwa-journal-process--metadata workspace capture)))
+            (niwa-journal-max-age-days 14)
+            (context (list :workspace workspace :session session))
+            (starts 0) proposals-context jobs)
+       (plist-put metadata :created "2001-01-01T00:00:00Z")
+       (niwa-journal-store-publish-digest
+        root metadata "## Done\n- Observed: Retained result.\n## Learned\n- none\n## Surprised\n- none\n## Unfinished\n- none")
+       (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+       (niwa-coordination-register-task workspace (niwa-session-session-id session) t)
+       (unwind-protect
+           (save-window-excursion
+             (with-temp-buffer
+               (niwa-memory-list-mode)
+               (setq-local niwa-cockpit--context context)
+               (setq jobs (niwa-memory-list-jobs)))
+             (cl-letf (((symbol-function 'niwa-memory-pass-start)
+                        (lambda (&rest _) (cl-incf starts)))
+                       ((symbol-function 'niwa-memory-list-open)
+                        (lambda (received) (setq proposals-context received))))
+               (with-current-buffer jobs
+                 (niwa-journal-jobs) ; Refresh must keep the original context too.
+                 (goto-char (point-min))
+                 (search-forward "Inspect proposals and recovery")
+                 (button-activate (button-at (1- (point))))
+                 (goto-char (point-min))
+                 (search-forward "Review unprocessed evidence")
+                 (let ((err (should-error (button-activate (button-at (1- (point)))) :type 'user-error)))
+                   (should (string-search "Memory is read-only" (error-message-string err)))))
+               (should (eq session (niwa-cockpit-context-session proposals-context)))
+               (should (= 0 starts))))
+         (when (buffer-live-p jobs) (kill-buffer jobs)))))))
 
 (provide 'test-niwa-journal-jobs)
 ;;; test-niwa-journal-jobs.el ends here

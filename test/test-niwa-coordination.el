@@ -1457,5 +1457,29 @@ Return the segment number it ends in."
                                 (niwa-coordination-test--run-tool
                                  task "Grep" (list :pattern marker :path root-dir))))))))
 
+(niwa-deftest niwa-coordination-register-task/overlapping-origin (:quiet t)
+  (niwa-coordination-test--with-workspace
+    ;; Expected to pass after fix/audit-core: the locked store must refuse the overlap.
+    (skip-unless (fboundp 'niwa-coordination--lock-directory))
+    (make-directory (file-name-directory (niwa-coordination--file workspace)) t)
+    (let ((write (symbol-function 'niwa-coordination--write))
+          (niwa-session-control-fs--lock-budget 0.4) attempted deferred)
+      (cl-letf (((symbol-function 'niwa-coordination--write)
+                 (lambda (ws store)
+                   (unless attempted
+                     (setq attempted t)
+                     (condition-case err
+                         (niwa-coordination-register-task workspace "ordinary-task")
+                       (file-error
+                        (should (string-search "Control lock wait expired" (error-message-string err)))
+                        (setq deferred t))))
+                   (funcall write ws store))))
+        (niwa-coordination-register-task workspace "external-task" t))
+      (when deferred (niwa-coordination-register-task workspace "ordinary-task"))
+      (should attempted)
+      (should (niwa-coordination-task-p workspace "ordinary-task"))
+      (should (niwa-coordination-externally-triggered-p
+               (niwa-session--create :workspace workspace :session-id "external-task"))))))
+
 (provide 'test-niwa-coordination)
 ;;; test-niwa-coordination.el ends here

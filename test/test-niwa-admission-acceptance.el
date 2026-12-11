@@ -20,6 +20,7 @@
 (require 'niwa-hooks)
 (require 'niwa-connector-settings)
 (require 'niwa-coordination)
+(require 'niwa-memory-list)
 (require 'niwa-mcp)
 (require 'niwa-pending-inputs)
 (require 'niwa-transcript-audit)
@@ -109,10 +110,11 @@
                    niwa-launch-menu '((niwa-implement "Claude Code:sonnet"))))
            ,@body)))))
 
-(defun niwa-admission-test--submit (workspace connection id author text status)
-  "Submit ID from AUTHOR with TEXT to WORKSPACE's CONNECTION; await STATUS."
+(defun niwa-admission-test--submit (workspace connection id author text status &optional thread)
+  "Submit ID from AUTHOR with TEXT to WORKSPACE's CONNECTION; await STATUS.
+Use THREAD if supplied, else the fixture's default thread."
   (niwa-workspace-inbox-submit
-   workspace connection `(:event-id ,id :thread-id "thread" :facts (:author ,author :body ,text)) #'ignore)
+   workspace connection `(:event-id ,id :thread-id ,(or thread "thread") :facts (:author ,author :body ,text)) #'ignore)
   (niwa-test--await 5 "Inbox receipt did not commit"
     (eq status (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :status)))
   (niwa-workspace-inbox-find-receipt workspace connection id))
@@ -198,6 +200,156 @@
               (insert-file-contents patch)
               (should (equal "PATCH-MARKER\n" (buffer-string))))
             (delete-file patch)))))))
+
+(defun niwa-admission-test--memory (engine)
+  "Check the memory surface of ordinary, Inbox, and delegated tasks on ENGINE."
+  (niwa-admission-test--with-engine engine
+    (let* ((project (file-name-concat (niwa-workspace-root workspace) ".niwa/memory"))
+           (personal (file-name-concat root "personal/.agents/memory"))
+           (linked (file-name-concat (niwa-workspace-root workspace) "linked-memory"))
+           (linked-index (file-name-concat (niwa-workspace-root workspace) "linked-index"))
+           (target (file-name-concat project "added.md"))
+           (niwa-memory-dirs (list ".niwa/memory/" personal "linked-memory/" "linked-index/"
+                                   (file-relative-name personal (niwa-workspace-root workspace))))
+           (ordinary (niwa-coordination-chat workspace))
+           external-session)
+      (dolist (entry `((,project "PROJECT-INDEX" "project.md" "PROJECT-TOPIC")
+                       (,personal "PERSONAL-INDEX" "personal.md" "PERSONAL-TOPIC")))
+        (pcase-let ((`(,dir ,index ,name ,text) entry))
+          (make-directory dir t)
+          (write-region index nil (file-name-concat dir "MEMORY.md") nil 'silent)
+          (write-region text nil (file-name-concat dir name) nil 'silent)))
+      (make-symbolic-link personal linked)
+      (make-directory linked-index)
+      (make-symbolic-link (file-name-concat personal "MEMORY.md")
+                          (file-name-concat linked-index "MEMORY.md"))
+      ;; Warm the prompt cache with ordinary scope before either restricted task.
+      (dolist (origin '(ordinary inbox delegate))
+        (ert-info ((format "%s on %s" origin engine))
+          (setq results nil
+                calls '(("Read" :file_path "memory://global-agents/personal.md")
+                        ("Read" :file_path "memory://local-niwa/project.md")
+                        ("Read" :file_path "memory://root")
+                        ("Glob" :pattern "*.md" :path "memory://root")
+                        ("ApplyPatch" :patch
+                         "*** Begin Patch\n*** Add File: memory://local-niwa/added.md\n+NEW-TOPIC\n*** End Patch")))
+          (let* ((marker (format "MEMORY-PROBE-%s" origin))
+                 (buffer
+                  (pcase origin
+                    ('ordinary (niwa-admission-test--owner-send ordinary marker) ordinary)
+                    ('inbox (niwa-coordination--live-buffer
+                             (plist-get (niwa-admission-test--submit
+                                         workspace connection "memory" "alice" marker 'committed)
+                                        :recipient-id)))
+                    ('delegate (niwa-coordination--live-buffer
+                                (plist-get (niwa-coordination-test--delegate external-session marker)
+                                           :recipient-id)))))
+                 (session (buffer-local-value 'niwa--session buffer)))
+            (niwa-admission-test--wait-turn buffer marker #'prompts)
+            (should (= (length calls) (length results)))
+            (let* ((first-prompt (cl-find-if (lambda (payload) (string-search marker payload))
+                                             (if acp-p (prompts) (reverse (prompts)))))
+                   (reads (mapconcat (lambda (pair) (format "%s" (cdr pair)))
+                                     (assoc-delete-all "ApplyPatch" (copy-sequence results)) "\n"))
+                   (patch-result (format "%s" (cdr (assoc "ApplyPatch" results)))))
+              (should (string-search "PROJECT-INDEX" first-prompt))
+              (should (string-search "PROJECT-TOPIC" reads))
+              (should (string-search "project.md" (cdr (assoc "Glob" results))))
+              (if (eq origin 'ordinary)
+                  (progn
+                    (should (string-search "PERSONAL-INDEX" first-prompt))
+                    (should (string-search "PERSONAL-INDEX" reads))
+                    (should (string-search "PERSONAL-TOPIC" reads))
+                    (should (string-search "personal.md" (cdr (assoc "Glob" results))))
+                    (should (string-search "Applied patch: 1 change" patch-result))
+                    (should (file-exists-p target))
+                    (delete-file target))
+                (should-not (string-search "PERSONAL-INDEX" first-prompt))
+                (should-not (string-search personal first-prompt))
+                (should-not (string-search "PERSONAL-INDEX" reads))
+                (should-not (string-search "PERSONAL-TOPIC" reads))
+                (should (string-search "Memory root is not configured" reads))
+                (should-not (string-search "personal.md" (cdr (assoc "Glob" results))))
+                (should (string-search "Memory is read-only" patch-result))
+                (should-not (file-exists-p target))
+                (let ((context (list :workspace workspace :session session)))
+                  (should-error (niwa-remember nil context) :type 'user-error)
+                  (should-error (niwa-remember-drain context) :type 'user-error)
+                  (with-temp-buffer
+                    (niwa-memory-list-mode)
+                    (setq-local niwa-cockpit--context context)
+                    (let ((err (should-error (niwa-memory-list-accept) :type 'user-error)))
+                      (should (string-search "Memory is read-only" (error-message-string err))))))))
+            (when (eq origin 'inbox)
+              (let ((id (niwa-session-session-id session)))
+                (should (kill-buffer buffer))
+                (setq external-session
+                      (buffer-local-value 'niwa--session
+                                          (niwa-coordination--session-buffer workspace id)))
+                (should (niwa-session-p external-session))
+                (should-not (eq session external-session))))))))))
+
+(niwa-deftest niwa-coordination-externally-triggered-p (:quiet t)
+  ,test
+  (test)
+  :doc "Expose and protect only project memory on gptel"
+  (niwa-admission-test--memory 'gptel)
+  :doc "Expose and protect only project memory on ACP"
+  (niwa-admission-test--memory 'acp))
+
+(defun niwa-admission-test--saved-history (engine)
+  "Exercise saved-history reads and searches on ENGINE across both scopes."
+  (niwa-admission-test--with-engine engine
+    (let ((owner (niwa-coordination-chat workspace)))
+      (niwa-admission-test--owner-send owner "SAVED-PROBE-PRIVATE")
+      (niwa-admission-test--wait-turn owner "SAVED-PROBE-PRIVATE" #'prompts)
+      (let* ((receipt (niwa-admission-test--submit workspace connection "history" "alice" "SAVED-PROBE-INBOX" 'committed))
+             (inbox (niwa-coordination--live-buffer (plist-get receipt :recipient-id)))
+             (peer-receipt (niwa-admission-test--submit workspace connection "peer" "alice" "SAVED-PROBE-PEER" 'committed "peer-thread"))
+             (peer (niwa-coordination--live-buffer (plist-get peer-receipt :recipient-id)))
+             ids)
+        (should-not (eq inbox peer))
+        (niwa-admission-test--wait-turn inbox "SAVED-PROBE-INBOX" #'prompts)
+        (niwa-admission-test--wait-turn peer "SAVED-PROBE-PEER" #'prompts)
+        (dolist (buffer (list peer inbox owner))
+          (with-current-buffer buffer
+            (niwa-session-artifacts-save niwa--session buffer nil t)
+            (push (niwa-session-session-id niwa--session) ids)))
+        (pcase-let ((`(,private ,own ,same-scope) ids))
+          (dolist (buffer (list owner inbox))
+            (let* ((restricted (eq buffer inbox))
+                   (marker (if restricted "Inbox history check" "Owner history check")))
+              (setq results nil
+                    calls `(("Glob" :pattern "*" :path "history://saved")
+                            ("Grep" :pattern "SAVED-PROBE-" :path "history://saved" :output_mode "content")
+                            ("Read" :file_path ,(format "history://saved/%s/segment-0001.chat.org" private))))
+              (niwa-admission-test--owner-send buffer marker)
+              (niwa-admission-test--wait-turn buffer marker #'prompts)
+              (should (= (length calls) (length results)))
+              (let ((listed (cdr (assoc "Glob" results)))
+                    (matches (cdr (assoc "Grep" results)))
+                    (direct (format "%s" (cdr (assoc "Read" results)))))
+                (should (string-search own listed))
+                (should (string-search same-scope listed))
+                (should (string-search "SAVED-PROBE-INBOX" matches))
+                (should (string-search "SAVED-PROBE-PEER" matches))
+                (if restricted
+                    (progn
+                      (should-not (string-search private listed))
+                      (should-not (string-search "SAVED-PROBE-PRIVATE" matches))
+                      (should-not (string-search "SAVED-PROBE-PRIVATE" direct))
+                      (should (string-search "Saved conversation is unavailable" direct)))
+                  (should (string-search private listed))
+                  (should (string-search "SAVED-PROBE-PRIVATE" matches))
+                  (should (string-search "SAVED-PROBE-PRIVATE" direct)))))))))))
+
+(niwa-deftest niwa-admission-saved-history (:quiet t)
+  ,test
+  (test)
+  :doc "Keep owner history out of Inbox tool results on gptel"
+  (niwa-admission-test--saved-history 'gptel)
+  :doc "Keep owner history out of Inbox tool results on ACP"
+  (niwa-admission-test--saved-history 'acp))
 
 (defun niwa-admission-test--rejection (engine kind)
   "Refuse KIND of input before starting a turn on ENGINE."

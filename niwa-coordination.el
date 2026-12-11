@@ -12,7 +12,7 @@
 ;; for the task, a REPORT for the requester, each committed by
 ;; `niwa-agent-control-enqueue-session-mail' under a stable id (`request:ID',
 ;; `report:ID') that the receiving transcript's receipt later repeats.  The
-;; workspace record `.niwa/state/coordination.eld' holds only the owner chat's session
+;; workspace record `.niwa/state/coordination.eld' holds the owner chat's session
 ;; id and, per request, the route (requester, recipient, resolved launch) and
 ;; a status.  It carries a report body only between the task's `report' and the
 ;; requester's mailbox commit, so a closed or unreachable requester loses nothing.
@@ -50,7 +50,9 @@
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
                   (session buffer &optional a b))
+(declare-function niwa-session-artifacts-sessions-dir "niwa-session-artifacts" (workspace))
 ;; `niwa-session-persistence'
+(declare-function niwa-session-persistence-allocate-session-id "niwa-session-persistence" (sessions-dir))
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
                   (workspace session-id))
 (declare-function niwa-session-persistence-list-sessions "niwa-session-catalog"
@@ -592,29 +594,76 @@ it owes no report."
       (user-error "Task %s still has an outstanding request" task-id))
     own))
 
-(defun niwa-coordination-register-task (workspace task-id)
-  "Record a saved TASK-ID as an owner task in WORKSPACE."
+(defun niwa-coordination-register-task (workspace task-id &optional externally-triggered)
+  "Record TASK-ID in WORKSPACE, retaining any EXTERNALLY-TRIGGERED origin."
+  (niwa-coordination--update-registration
+   workspace task-id t (and externally-triggered 'record)))
+
+(defun niwa-coordination-set-external-origin (session external)
+  "Set SESSION's EXTERNAL origin without changing task membership."
+  (niwa-coordination--update-registration
+   (niwa-session-workspace session) (niwa-session-session-id session)
+   nil (if external 'record 'forget)))
+
+(defun niwa-coordination--update-registration (workspace id task origin)
+  "Update WORKSPACE's registration of ID as a TASK and record or forget ORIGIN."
   (niwa-coordination--with-store
    workspace
    (lambda (store)
-     (let ((tasks (plist-get store :tasks)))
-       (unless (member task-id tasks)
-         (niwa-coordination--write workspace (plist-put store :tasks (cons task-id tasks))))))))
+     (let* ((tasks (plist-get store :tasks))
+            (external (plist-get store :external-tasks))
+            (new-tasks (if task (cl-adjoin id tasks :test #'equal) tasks))
+            (new-external (pcase origin
+                            ('record (cl-adjoin id external :test #'equal))
+                            ('forget (remove id external))
+                            (_ external))))
+       (unless (equal new-tasks tasks)
+         (setq store (plist-put store :tasks new-tasks)))
+       (unless (equal new-external external)
+         (setq store (plist-put store :external-tasks new-external)))
+       (unless (and (equal new-tasks tasks) (equal new-external external))
+         (niwa-coordination--write workspace store))))))
+
+(defun niwa-coordination-external-task-ids (session)
+  "Return all IDs sharing SESSION's Inbox restriction, or nil if unrestricted."
+  (when (niwa-session-p session)
+    (let ((target (niwa-session-audit-target session)))
+      (when-let* ((id (niwa-session-session-id target))
+                  (workspace (niwa-session-workspace target))
+                  (ids (plist-get (niwa-coordination--read workspace) :external-tasks)))
+        (when (member id ids) ids)))))
+
+(defun niwa-coordination-externally-triggered-p (session)
+  "Return non-nil if SESSION was started by Inbox or derived from such a task."
+  (and (niwa-coordination-external-task-ids session) t))
 
 (defun niwa-coordination-task-p (workspace task-id)
   "Return non-nil if TASK-ID is a saved task registered in WORKSPACE."
   (member task-id (plist-get (niwa-coordination--read workspace) :tasks)))
 
-(defun niwa-coordination-launch-task (workspace name launch-request &optional session-id)
+(defun niwa-coordination-launch-task (workspace name launch-request &optional session-id externally-triggered)
   "Start a root session in WORKSPACE named NAME per LAUNCH-REQUEST.
 Save its resolved preset, provider and effort before dispatch.  Return the
 resolved launch paired with the task id.  SESSION-ID is an optional
-identity already reserved by the caller."
-  (niwa-coordination--launch-resolved-task workspace name (niwa-launch-resolve launch-request) session-id))
+identity already reserved by the caller.  Record EXTERNALLY-TRIGGERED origin
+before setting up the session's prompt."
+  (niwa-coordination--launch-resolved-task
+   workspace name (niwa-launch-resolve launch-request) session-id externally-triggered))
 
-(defun niwa-coordination--launch-resolved-task (workspace name launch session-id)
-  "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH."
-  (let* ((buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace) nil nil session-id))
+(defun niwa-coordination--launch-resolved-task
+    (workspace name launch session-id &optional externally-triggered)
+  "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH.
+Register EXTERNALLY-TRIGGERED origin before creating its buffer."
+  (let* ((session-id
+          (if (and externally-triggered (not session-id))
+              (progn
+                (require 'niwa-session-persistence)
+                (niwa-session-persistence-allocate-session-id
+                 (niwa-session-artifacts-sessions-dir workspace)))
+            session-id))
+         (_ (when externally-triggered
+              (niwa-coordination-register-task workspace session-id t)))
+         (buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace) nil nil session-id))
          (task-id (with-current-buffer buffer
                     (niwa-preset-apply (plist-get launch :preset) buffer)
                     (niwa-model-set-session-provider
@@ -626,7 +675,8 @@ identity already reserved by the caller."
                     (niwa-session-artifacts-save niwa--session buffer nil t)
                     (niwa-session-session-id niwa--session))))
     ;; Every launched task is the owner's, before anything is sent to it.
-    (niwa-coordination-register-task workspace task-id)
+    (unless externally-triggered
+      (niwa-coordination-register-task workspace task-id))
     (with-current-buffer buffer (setq niwa-coordination-room-kind 'task))
     (cons launch task-id)))
 
@@ -665,7 +715,8 @@ Return the stored request record."
           (niwa-coordination--request workspace session id task-id assignment nil origin))
       (or (and destination (niwa-workspace-router-start session destination id assignment launch-request origin))
           (let ((result (niwa-coordination-launch-task
-                         workspace (format "Task %s" (substring id 2 8)) launch-request)))
+                         workspace (format "Task %s" (substring id 2 8)) launch-request nil
+                         (niwa-coordination-externally-triggered-p session))))
             (when destination
               (niwa-workspace-inbox-bind-owner-task
                workspace (car destination) (cdr destination) (cdr result)))

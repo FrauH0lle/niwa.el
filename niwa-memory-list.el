@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'niwa-cockpit)
+(require 'niwa-coordination)
 (require 'niwa-memory-pass)
 (require 'niwa-memory-library)
 (require 'niwa-utilities)
@@ -490,7 +491,8 @@ Count pending and unavailable rows, as Candidates shows."
 (defun niwa-memory-list-delete ()
   "Delete the selected stored memory and index entry with checked undo."
   (interactive)
-  (let* ((workspace (niwa-cockpit-context-workspace (niwa-cockpit-surface-context)))
+  (let* ((context (niwa-memory-list--write-context (niwa-cockpit-surface-context)))
+         (workspace (niwa-cockpit-context-workspace context))
          (item (niwa-cockpit-surface-selected))
          (path (niwa-memory-library-path workspace item)))
     (when (yes-or-no-p (format "Delete memory %s (%s)? " (plist-get item :title) path))
@@ -716,7 +718,8 @@ Check original root authority before disclosing private topic contents."
 
 (defun niwa-memory-list--act (action &optional reason all)
   "Apply ACTION with REASON to the selected proposal, or ALL pending rows."
-  (let* ((workspace (niwa-cockpit-context-workspace (niwa-cockpit-surface-context)))
+  (let* ((context (niwa-memory-list--write-context (niwa-cockpit-surface-context)))
+         (workspace (niwa-cockpit-context-workspace context))
          (items (if all (copy-sequence (niwa-cockpit-surface-items)) (list (niwa-cockpit-surface-selected))))
          continuation)
     (niwa-with-diagnostic-errors (niwa-diagnostic-scope workspace)
@@ -785,7 +788,7 @@ Check original root authority before disclosing private topic contents."
 (defun niwa-memory-list-jobs ()
   "Inspect pending journal captures and their retry/discard actions."
   (interactive)
-  (niwa-journal-jobs (niwa-cockpit-context-workspace (niwa-cockpit-surface-context))))
+  (niwa-journal-jobs nil (niwa-cockpit-surface-context)))
 
 (defun niwa-memory-list-notes ()
   "Inspect the latest shared-folder observation: ready, waiting and blocked items."
@@ -839,13 +842,20 @@ Check original root authority before disclosing private topic contents."
       ('restart-required (niwa-diagnostic-message (niwa-diagnostic-scope workspace) "%s" (plist-get result :error)))
       (_ (niwa-diagnostic-message (niwa-diagnostic-scope workspace) "memory review failed: %s" (or (plist-get result :error) "Unavailable"))))))
 
+(defun niwa-memory-list--write-context (context)
+  "Return CONTEXT unless an Inbox-triggered session owns it."
+  (when (niwa-coordination-externally-triggered-p (niwa-cockpit-context-session context))
+    (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope context)
+                                "Memory is read-only in Inbox-triggered tasks; review from a separate session"))
+  context)
+
 ;;;###autoload
 (defun niwa-remember (&optional focus context)
   "Review workspace memory now, with optional FOCUS, using cockpit CONTEXT.
 Run sessionless and open its proposals table. With a prefix argument, ask for
 a focus. An explicit review may inspect current memory without eligible digests."
   (interactive (list (if current-prefix-arg (read-string "Memory review focus: ") "")))
-  (setq context (or context (niwa-cockpit-current-context)))
+  (setq context (niwa-memory-list--write-context (or context (niwa-cockpit-current-context))))
   (let* ((workspace (niwa-cockpit-context-workspace context))
          (state (niwa-memory-pass-start workspace (lambda (result) (niwa-memory-list--finished workspace result))
                                            :focus (or focus "") :memory-only t)))
@@ -860,7 +870,7 @@ cockpit, or `niwa-memory-pass-cancel'.  Active turns wait rather than
 capturing shared notes; failures stop the drain.  Automatic cost caps do not
 limit this explicit command.  Proposals still follow the configured mode."
   (interactive)
-  (setq context (or context (niwa-cockpit-current-context)))
+  (setq context (niwa-memory-list--write-context (or context (niwa-cockpit-current-context))))
   (let* ((workspace (niwa-cockpit-context-workspace context))
          (state
           (niwa-memory-pass-drain

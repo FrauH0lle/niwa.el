@@ -79,6 +79,12 @@
 (autoload 'niwa-artifact-backend-present-p "niwa-artifact-backend")
 (autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
+(declare-function niwa-coordination-externally-triggered-p "niwa-coordination" (session))
+(autoload 'niwa-coordination-external-task-ids "niwa-coordination")
+(autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
+
 ;; `niwa-execution'
 (declare-function niwa-execution-list-user "niwa-execution" (session))
 
@@ -145,6 +151,7 @@
 ;; `niwa-structs'
 (declare-function niwa-agent-path-p "niwa-structs" (path))
 (declare-function niwa-session-agent-registry "niwa-structs" (cl-x) t)
+(declare-function niwa-session-audit-target "niwa-structs" (session))
 (declare-function niwa-session-root-buffer "niwa-structs" (cl-x) t)
 (declare-function niwa-session-save-path "niwa-structs" (cl-x) t)
 (declare-function niwa-session-skills "niwa-structs" (cl-x) t)
@@ -156,9 +163,9 @@
 
 ;; `niwa-system'
 (declare-function niwa-system--memory-content "niwa-system"
-                  (&optional workspace))
+                  (roots))
 (declare-function niwa-system--memory-roots "niwa-system"
-                  (&optional workspace))
+                  (workspace &optional session))
 (autoload 'niwa-system--memory-content "niwa-system")
 (autoload 'niwa-system--memory-roots "niwa-system")
 
@@ -696,7 +703,7 @@ digest remains the authority a readable key resolves to."
 (defun niwa-resource--memory-roots (context session)
   "Return configured memory root metadata for CONTEXT and SESSION."
   (niwa-system--memory-roots
-   (niwa-resource--workspace context session)))
+   (niwa-resource--workspace context session) session))
 
 (defun niwa-resource-completion-metadata (context &optional scheme)
   "Return resource-owned metadata for completion in CONTEXT and SCHEME.
@@ -1521,22 +1528,21 @@ context.  Other retained agents and their activity remain untouched."
            "\n"))
       "No discoverable skills")))
 
-(defun niwa-resource--memory-search-roots (context session)
-  "Return exact helper roots for the configured memory union.
+(defun niwa-resource--memory-search-roots (roots)
+  "Return exact search helper roots for the visible memory ROOTS.
 
 Configured roots whose directory does not exist are excluded, matching
 the union index read, which already tolerates missing roots."
-  (let ((roots (niwa-resource--memory-roots context session)))
-    (mapcar
-     (lambda (root)
-       (list :path (plist-get root :dir)
-             :address-prefix
-             (concat "memory://"
-                     (niwa-resource--memory-root-address-key root roots))
-             :label (plist-get root :label)))
-     (cl-remove-if-not
-      (lambda (root) (file-directory-p (plist-get root :dir)))
-      roots))))
+  (mapcar
+   (lambda (root)
+     (list :path (plist-get root :dir)
+           :address-prefix
+           (concat "memory://"
+                   (niwa-resource--memory-root-address-key root roots))
+           :label (plist-get root :label)))
+   (cl-remove-if-not
+    (lambda (root) (file-directory-p (plist-get root :dir)))
+    roots)))
 
 (defun niwa-resource--execute-logical (data options)
   "Execute virtual resource DATA using OPTIONS and return text."
@@ -1604,8 +1610,12 @@ the union index read, which already tolerates missing roots."
       ('history
        (cond
         ((equal (car components) "saved")
-         (list :history-workspace (niwa-resource--workspace context session)
-               :history-components components))
+         (let* ((allowed-ids (niwa-coordination-external-task-ids session))
+                (workspace (if allowed-ids
+                               (niwa-session-workspace (niwa-session-audit-target session))
+                             (niwa-resource--workspace context session))))
+           (list :history-workspace workspace :history-components components
+                 :history-allowed-ids allowed-ids)))
         ((null components)
          (concat (niwa-resource--agent-list-result session t)
                  (when (niwa-resource--workspace context session)
@@ -1664,20 +1674,19 @@ the union index read, which already tolerates missing roots."
                                    err (plist-get data :address) (list root)))))))))
       ('memory
        (if (equal components '("root"))
-           (pcase operation
-             ('read
-              (if (niwa-resource--memory-roots context session)
-                  (niwa-system--memory-content
-                   (niwa-resource--workspace context session))
-                "No memory roots configured."))
-             ((or 'glob 'grep)
-              (list :resource-search-roots
-                    (niwa-resource--memory-search-roots
-                     context session)
-                    :empty-result
-                    (if (niwa-resource--memory-roots context session)
-                        "No memory files found under memory://root."
-                      "No memory roots configured."))))
+           (let ((roots (niwa-resource--memory-roots context session)))
+             (pcase operation
+               ('read
+                (if roots
+                    (niwa-system--memory-content roots)
+                  "No memory roots configured."))
+               ((or 'glob 'grep)
+                (list :resource-search-roots
+                      (niwa-resource--memory-search-roots roots)
+                      :empty-result
+                      (if roots
+                          "No memory files found under memory://root."
+                        "No memory roots configured.")))))
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: memory file reached discovery execution"))))
       ('shared
@@ -1898,6 +1907,9 @@ errors before any content or handler is reached."
       (when (and (eq operation 'apply-patch) (eq scheme 'memory)
                  (equal (car components) "journal"))
         (signal 'niwa-resource-error '("Journal evidence is read-only")))
+      (when (and (eq operation 'apply-patch) (eq scheme 'memory)
+                 (niwa-coordination-externally-triggered-p session))
+        (signal 'niwa-resource-error '("Memory is read-only in Inbox-triggered tasks")))
       (when (and (eq scheme 'skill)
                  (plist-get parsed :dynamic-p)
                  (not (eq operation 'read)))

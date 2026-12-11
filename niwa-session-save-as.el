@@ -27,6 +27,12 @@
 (require 'niwa-session-persistence)
 (require 'niwa-session-rewind)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-externally-triggered-p "niwa-coordination" (session))
+(declare-function niwa-coordination-set-external-origin "niwa-coordination" (session external))
+(autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
+(autoload 'niwa-coordination-set-external-origin "niwa-coordination")
+
 ;; `files'
 (defvar remote-file-name-inhibit-cache)
 
@@ -233,6 +239,10 @@ so TRANSACTION captures the new one."
     (condition-case error
         (unwind-protect
             (progn
+              ;; Even a retained staging publication can be reopened after a quit.
+              (when (niwa-coordination-externally-triggered-p (plist-get transaction :session))
+                (plist-put transaction :external-origin t)
+                (niwa-coordination-set-external-origin child t))
               (niwa-session-publication-publish
                child
                (niwa-session-rewind-rewind-publication-artifacts
@@ -395,7 +405,10 @@ so TRANSACTION captures the new one."
       (when (and child staging-path
                  (not (file-directory-p staging-path)))
         (condition-case error
-            (niwa-session-durability-forget-removed-session child)
+            (unwind-protect
+                (niwa-session-durability-forget-removed-session child)
+              (when (plist-get transaction :external-origin)
+                (niwa-coordination-set-external-origin child nil)))
           (error
            (setq transaction
                  (niwa-session-save-as--record-error
