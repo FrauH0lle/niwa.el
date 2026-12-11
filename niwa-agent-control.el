@@ -94,6 +94,8 @@
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-plan-read-only
                   "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-progress-at
+                  "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-terminal-reason
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-transcript-relative-path
@@ -299,7 +301,10 @@ Code nested inside a settlement, timers included, sees the binding.")
   model-metadata
   ;; Transient: an interrupt reason received while the turn was `starting'
   ;; and had no invocation yet.  The start honours it once published.
-  interrupt-requested)
+  interrupt-requested
+  ;; Transient: the finished ancestor path that ended this turn.  Its RESULT
+  ;; is committed `:held', so it does not wake that finished tree again.
+  ended-by)
 
 (defun niwa-agent-control--capture-model-metadata (record)
   "Retain the provider metadata of RECORD's current invocation, if any."
@@ -620,7 +625,8 @@ since capture remain unread."
         (unless (equal previous remaining)
           ;; Snapshot before removal: even an error cannot lose live mail.
           (niwa-session-checkpoint-consume session path removed)
-          (niwa-agent-control--set-mailbox-queue session path remaining))))))
+          (niwa-agent-control--set-mailbox-queue session path remaining)
+          (niwa-agent-control--end-finished-descendants session removed))))))
 
 (autoload 'niwa-workspace-schedule-wake-state "niwa-workspace-schedule")
 
@@ -1337,12 +1343,18 @@ The model already received that result through another path."
   (let* ((records
           (mapcar
            (lambda (entry)
-             (let ((record (cdr entry)))
-               (list :path (niwa-agent-record-path record)
-                     :role (niwa-agent-record-role record)
-                     :activity
-                     (symbol-name
-                      (niwa-agent-record-activity record)))))
+             (let* ((record (cdr entry))
+                    (invocation (niwa-agent-record-invocation record))
+                    (since (and (not (eq (niwa-agent-record-activity record) 'idle))
+                                invocation
+                                (or (niwa-agent-invocation-progress-at invocation)
+                                    (niwa-agent-invocation-started-at invocation)))))
+               `(:path ,(niwa-agent-record-path record)
+                 :role ,(niwa-agent-record-role record)
+                 :activity ,(symbol-name (niwa-agent-record-activity record))
+                 ,@(when since
+                     (list :quiet_seconds
+                           (max 0 (floor (- (float-time) (float-time since)))))))))
            (niwa-session-agent-registry session)))
          (roster
           (cons (list :path "/root" :role "default"
@@ -1604,7 +1616,8 @@ already committed RESULT."
                           (niwa-agent-control--mailbox-queue session recipient)
                           :key (lambda (message) (plist-get message :id))
                           :test #'equal))
-              (setf (niwa-agent-record-result-handler record) nil))
+              (setf (niwa-agent-record-result-handler record) nil)
+              (niwa-agent-control--end-finished-descendants session (list result)))
           (error
            (setf (niwa-agent-record-result-handler record) nil)
            (niwa-diagnostic-warning
@@ -1750,6 +1763,8 @@ longer runs INVOCATION."
                        :payload
                        (niwa-agent-control--bounded-result record payload)
                        :timestamp (current-time))))
+          (when (niwa-agent-record-ended-by record)
+            (setq result (append result (list :held t))))
           (when usage
             (setq result (append result (list :usage usage))))
           (setq staged-records
@@ -2168,7 +2183,8 @@ without an ambient Plan caller: the turn reads that mail."
     (setf (niwa-agent-record-activity record) 'starting
           (niwa-agent-record-settled-result record) nil
           (niwa-agent-record-settled-outcome record) nil
-          (niwa-agent-record-interrupt-requested record) nil)
+          (niwa-agent-record-interrupt-requested record) nil
+          (niwa-agent-record-ended-by record) nil)
     (condition-case err
         (niwa-agent-control--dispatch-followup
          session record message parent-tool-use-id plan-read-only)
@@ -2202,6 +2218,31 @@ A turn still `starting' has no invocation yet; its start honours REASON."
   (if-let* ((invocation (niwa-agent-record-invocation record)))
       (niwa-agent-runtime-interrupt invocation reason)
     (setf (niwa-agent-record-interrupt-requested record) reason)))
+
+(defun niwa-agent-control--end-finished-descendants (session consumed)
+  "End the descendants of agents whose RESULT is among CONSUMED in SESSION.
+Once its spawn parent has consumed a non-root agent's RESULT and nothing
+will wake it again, that agent has finished: its active descendants are
+interrupted and its idle ones stop waiting for a slot.  Their RESULTs are
+committed `:held', unread but not waking, so no finished ancestor restarts.
+The root is exempt; it never sends a RESULT."
+  (dolist (message consumed)
+    (when-let* (((eq (plist-get message :type) 'RESULT))
+                (sender (plist-get message :sender))
+                ((not (equal sender "/root"))))
+      (niwa-agent-control-notify
+       session (list 'end-descendants sender)
+       (lambda ()
+         (when-let* ((finished (cdr (assoc sender (niwa-session-agent-registry session))))
+                     ((eq (niwa-agent-record-activity finished) 'idle))
+                     ((not (niwa-agent-control--waking-records finished))))
+           (pcase-dolist (`(,path . ,record) (niwa-session-agent-registry session))
+             (when (string-prefix-p (concat sender "/") path)
+               (niwa-agent-control-clear-agent-wakes session path)
+               (when (niwa-agent-control--active-p record)
+                 (setf (niwa-agent-record-ended-by record) sender)
+                 (niwa-agent-control--interrupt-record
+                  record (format "ended because %s finished" sender)))))))))))
 
 
 ;;;; Waking idle agents

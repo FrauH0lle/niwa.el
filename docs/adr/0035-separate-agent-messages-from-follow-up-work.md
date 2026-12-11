@@ -27,6 +27,8 @@ message IDs, replay controls, or acknowledgements.
 Every settled child turn stages one terminal RESULT for its original spawn
 parent, including later turns initiated by a peer. An ordinary RESULT wakes an
 idle spawn parent, root or non-root, but does not broadcast.
+The RESULT of a turn ended because an ancestor finished
+([ADR 0036](0036-wait-for-agents-explicitly.md)) is committed but never wakes.
 Outcomes are completed, errored, or interrupted; payloads
 carry the final response, concise failure, or interruption reason with useful
 partial text. A workflow awaiting its child may consume that exact committed

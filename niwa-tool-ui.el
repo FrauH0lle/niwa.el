@@ -440,7 +440,9 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                    (let ((row (mapcar (lambda (key) (plist-get agent key)) keys)))
                      (unless (cl-every #'stringp row)
                        (error "Invalid agent roster"))
-                     row))
+                     (if-let* ((quiet (plist-get agent :quiet_seconds)))
+                         (append row (list (concat "  quiet " (niwa--duration-label quiet))))
+                       row)))
                  agents))
                (first-width
                 (apply #'max (length (car headings))
@@ -449,7 +451,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                 (apply #'max (length (cadr headings))
                        (mapcar (lambda (row) (length (cadr row))) rows)))
                (row-format
-                (format "%%-%ds  %%-%ds  %%s" first-width second-width)))
+                (format "%%-%ds  %%-%ds  %%s%%s" first-width second-width)))
           (list :header (format "%s: %s (%d %s%s)"
                                 (or name "ListAgents") (if workspace "workspace" "session")
                                 (length rows) (if workspace "root" "agent")
@@ -457,7 +459,9 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                 :body
                 (concat (when warning (concat warning "\n\n"))
                         (mapconcat
-                         (lambda (row) (apply #'format row-format row))
+                         (lambda (row)
+                           (format row-format (nth 0 row) (nth 1 row) (nth 2 row)
+                                   (or (nth 3 row) "")))
                          (cons headings rows)
                          "\n"))
                 :body-mode nil

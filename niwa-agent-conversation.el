@@ -300,6 +300,7 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
            (prog1 nil
              (when (niwa-agent-invocation-p inv)
                (cl-incf (niwa-agent-invocation-call-count inv))
+               (setf (niwa-agent-invocation-progress-at inv) (float-time))
                (let ((tool-name
                       (or (niwa-agent-conversation--activity-tool-name args)
                           "Tool")))
@@ -316,6 +317,7 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
          (let ((inv niwa--agent-invocation))
            (prog1 nil
              (when (niwa-agent-invocation-p inv)
+               (setf (niwa-agent-invocation-progress-at inv) (float-time))
                (let ((tool-name
                       (or (niwa-agent-conversation--activity-tool-name args)
                           "Tool")))
@@ -329,6 +331,13 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
                   t))
                (niwa-agent-conversation-refresh inv)))))
        nil t)
+      ;; Streamed model output counts as liveness for the ListAgents roster.
+      (add-hook 'gptel-post-stream-hook
+                (lambda ()
+                  (when (niwa-agent-invocation-p niwa--agent-invocation)
+                    (setf (niwa-agent-invocation-progress-at niwa--agent-invocation)
+                          (float-time))))
+                nil t)
       (add-hook
        'gptel-post-response-functions
        (lambda (&rest _)

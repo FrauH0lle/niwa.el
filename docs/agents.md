@@ -203,6 +203,11 @@ native ID, frozen configuration, current invocation and accumulated usage.
 The root session retains every child's storage identity, path, activity, and
 transcript location after the turn settles. `ListAgents` returns the full
 path-sorted retained roster without storage IDs or transcript content.
+A non-root agent in an active turn also reports `quiet_seconds`, the whole
+seconds since its last tool call or streamed model output (or since the turn
+started), so a stalled turn shows within minutes rather than reading as
+ordinary `running`. Both engines record this progress through the same agent
+buffer hooks.
 `ListAgents(scope="workspace")` instead lists the roots of the current
 workspace, including reachable saved roots not open on this host. Each row
 in `sessions` has an `address` (`session:<id>`), a `title`, and a `state`
@@ -412,6 +417,13 @@ continuation builds a fresh request. A caller that needs to wait within its
 current turn invokes `WaitAgent`; a caller may instead finish while descendants
 keep running. An ordinary terminal result to `/root` can then start a Background
 event turn; a non-root parent stays idle until explicitly followed up.
+A non-root agent has finished once its spawn parent has consumed its terminal
+RESULT (through the mailbox or a workflow result handler) and no waking mail
+is queued for it. Its still-running descendants then end: each active turn is
+interrupted, every descendant stops waiting for a slot, and their interrupted
+RESULTs are committed unread but non-waking, so the finished agent does not
+start again for them. The root is exempt: its children keep running after its
+turn ends.
 `/review`, `/verify`, and fork-skill workflows may keep their owning
 interaction open until a leaf result arrives, but that awaiting behavior does
 not create another agent execution mode.

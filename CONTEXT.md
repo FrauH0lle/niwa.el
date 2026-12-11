@@ -200,7 +200,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **agent task name** — The caller-supplied local name of a child agent, restricted to lowercase ASCII letters, digits, underscores, and hyphens; `root` is reserved.
 - **agent path** — The stable model- and user-facing address formed by joining an agent's task name to its parent's path, such as `/root/spec_review`. It is distinct from the opaque storage identity.
 - **relative agent path** — A model-facing descendant address resolved beneath the caller's canonical path. Cross-branch or ancestor targets use canonical paths instead.
-- **agent roster** — The tree-wide, path-sorted list of retained agents exposed by ListAgents, with each agent's path, role, and current activity status.
+- **agent roster** — The tree-wide, path-sorted list of retained agents exposed by ListAgents, with each agent's path, role, and current activity status, plus the quiet time of a non-root agent's active turn.
 - **agent registry** — The explicitly persisted root-session index of addressable agent identities, paths, topology, configuration snapshots, activity, mailboxes, and conversation storage.
 - **historical agent transcript** — A read-only child transcript retained for inspection without registering an addressable agent identity, such as an artifact copied into a session fork.
 - **agent role** — An optional named configuration overlay that specializes an agent's instructions, tools, or model policy without defining a different runtime kind. _Avoid_: agent type, subagent type

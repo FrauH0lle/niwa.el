@@ -487,6 +487,9 @@ and render-data markers are runtime-only caches for cheap live updates."
   ;; reason string for the error / aborted badges.
   (call-count 0 :type integer)
   (started-at nil)
+  ;; Float time of the latest tool call or streamed model output; the
+  ;; ListAgents roster reports quiet time since then (or since STARTED-AT).
+  (progress-at nil)
   (terminal-reason nil :type (or null string))
   (verdict nil :type (or null symbol))
   (activity nil :type list)

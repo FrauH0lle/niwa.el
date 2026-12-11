@@ -6,10 +6,19 @@ By default, `ListAgents` returns every retained agent in the current root sessio
 including `/root`, sorted by canonical path and optionally filtered by path
 prefix. Each entry contains only `path`, `role`, and exact current activity
 status (`starting`, `running`, `waiting`, `permission-blocked`,
-`interaction-blocked`, or `idle`). It excludes opaque IDs, parent fields
+`interaction-blocked`, or `idle`), plus `quiet_seconds` for a non-root agent
+in an active turn: whole seconds since its last tool call or streamed model
+output, or since the turn started. It excludes opaque IDs, parent fields
 already encoded by the path, transcript or final-response content, and
 last-turn outcomes already delivered through the mailbox. Listing reflects
 addressable identities rather than runtime residency.
+
+## Decision history
+
+**December 2026: add a liveness signal.** Turns in a twenty-agent tree stopped
+silently while the roster still read `running`, so stalls surfaced only after
+40–90 minutes. `quiet_seconds` makes a stall visible in minutes without exposing
+transcript content.
 
 With `scope: "workspace"`, the addressable identities are root sessions,
 not retained agents. The roster exposes only stable addresses, titles, and

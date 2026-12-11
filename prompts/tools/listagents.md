@@ -17,6 +17,9 @@ List addressable agents retained by the current root session.
 - Activity is `starting`, `running`, `waiting`, `permission-blocked`,
   `interaction-blocked`, or `idle`. It describes retained state, not the quality
   or completeness of the agent's work.
+- A non-root agent in an active turn also has `quiet_seconds`: time since its
+  last tool call or streamed model output. A large value during `running` suggests
+  a stall; during `waiting` or a blocked state it may be expected.
 - With `scope="workspace"`, each row in `sessions` has an `address`, a `title`,
   and a `state` (`idle`, `busy`, or `closed` on this host). Only workspace roots are returned,
   not their retained agents. Pass an address unchanged to SendMessage or, for a
