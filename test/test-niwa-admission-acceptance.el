@@ -1500,10 +1500,14 @@ response, after that context is delivered, stages."
           (let (kill-buffer-query-functions) (kill-buffer other))
           (delete-directory other-path t)
           (offer "after-delete" "AFTER-DELETE")
-          (niwa-admission-test--wait-turn observer "AFTER-DELETE" #'prompts)
-          (niwa-admission-test--wait-turn primary "AFTER-DELETE" #'prompts)
-          (niwa-test--await 10 "Surviving observer did not receive after-delete"
-            (= 1 (niwa-admission-test--mail-count observer connection "after-delete")))
+          ;; The shared prompt trace can show one recipient while the other
+          ;; is still idle. Wait for each receipt before checking settlement,
+          ;; so Unsubscribe starts a fresh turn rather than steering one.
+          (dolist (buffer (list primary observer))
+            (niwa-test--await 10 "Recipient did not receive after-delete"
+              (> (niwa-admission-test--mail-count buffer connection "after-delete") 0))
+            (niwa-admission-test--wait-turn buffer "AFTER-DELETE" #'prompts))
+          (should (= 1 (niwa-admission-test--mail-count observer connection "after-delete")))
           (should (equal (list observer-id)
                          (plist-get (niwa-workspace-inbox-thread-binding workspace connection thread) :observers)))
           (subscribe "unsubscribe")

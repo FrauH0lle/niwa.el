@@ -125,6 +125,8 @@
 ;; `niwa-turn'
 (declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
 (autoload 'niwa-turn-busy-p "niwa-turn")
+(declare-function niwa-turn-defer-wake-during-abort "niwa-turn" (buffer))
+(autoload 'niwa-turn-defer-wake-during-abort "niwa-turn")
 
 ;; `niwa-utilities'
 (autoload 'niwa--normalize-message-text "niwa-utilities")
@@ -1349,6 +1351,8 @@ mail delivery: the unread records remain available to the next turn."
                        data-buffer
                      (niwa-session-root-buffer session)))
                   ((buffer-live-p buffer)))
+        (when (niwa-agent-control-wake-pending-p session)
+          (niwa-turn-defer-wake-during-abort buffer))
         (niwa-pending-inputs-offer-idle-work buffer))
     (error
      (niwa--warn-once

@@ -25,6 +25,7 @@
 (require 'niwa-session-rewind)
 (require 'niwa-skills-ui)
 (require 'niwa-tool-exec)
+(require 'niwa-turn)
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
@@ -1038,6 +1039,79 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
                                               workspace (plist-get sonnet :id)) :status)))
             (should (eq 'lost (plist-get (niwa-coordination--get
                                          workspace (plist-get opus :id)) :status)))))))))
+
+(defun niwa-coordination-acp-test--report-during-abort (engine trigger)
+  "Commit a report while ENGINE settles an abort of a TRIGGER turn."
+  (niwa-coordination-test--with-workspace
+    (let* ((trace (file-name-concat root "abort-trace.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (end (symbol-function 'niwa--turn-end-request))
+           (deliver (symbol-function 'niwa-pending-inputs-schedule-held-input-delivery))
+           (chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (after-teardown (and (eq engine 'acp) (not trigger)))
+           held resume reoffered)
+      (cl-labels ((prompts () (if (eq engine 'acp)
+                                 (niwa-coordination-acp-test--sent
+                                  (niwa-coordination-acp-test--trace trace) "session/prompt")
+                               payloads))
+                  (read-report () (cl-count-if (lambda (p) (string-search "ABORT-REPORT" p))
+                                               (prompts))))
+        (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch (lambda (&rest _) nil)))
+                  ((symbol-function 'niwa--turn-end-request)
+                   (lambda (fsm)
+                     (cond
+                      ((and (not held) niwa--turn-resume
+                            (eq chat (plist-get (niwa-engine-info fsm) :buffer)))
+                       (when after-teardown (funcall end fsm))
+                       (setq held fsm resume niwa--turn-resume)
+                       'niwa-turn-pending)
+                      ((not (and after-teardown (eq fsm held))) (funcall end fsm)))))
+                  ((symbol-function 'niwa-pending-inputs-schedule-held-input-delivery)
+                   (lambda (&optional buffer)
+                     (when (eq buffer chat) (setq reoffered t))
+                     (funcall deliver buffer))))
+          (with-current-buffer chat
+            (when (eq engine 'acp)
+              (niwa-claude-code-register)
+              (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+            (niwa--submit-generated-turn "wait" nil nil nil trigger))
+          (niwa-test--await 5 "The turn did not reach its engine"
+            (cl-some (lambda (p) (string-search "wait" p)) (prompts)))
+          (niwa-abort chat)
+          (niwa-test--await 5 "The abort did not reach request teardown" resume)
+          (niwa-agent-control-enqueue-session-mail
+           session '(:type REPORT :id "abort-report" :sender "task" :recipient "/root"
+                     :payload "ABORT-REPORT") #'ignore)
+          (niwa-test--await 5 "The report did not commit and offer its wake"
+            (and (niwa-agent-control-wake-pending-p session)
+                 (or (not after-teardown)
+                     (eq 'busy (buffer-local-value 'niwa-pending-inputs--wake-refusal chat)))))
+          (should (niwa-turn-busy-p chat))
+          (should (= 0 (read-report)))
+          (funcall resume)
+          (if trigger
+              (progn
+                (niwa-test--await 5 "The background abort did not settle" (not (niwa-turn-busy-p chat)))
+                (should-not reoffered)
+                (let ((unread (niwa-agent-control-wake-pending-p session)))
+                  (should unread)))
+            (niwa-test--await 5 "The owner chat never read the report"
+              (and (= 1 (read-report)) (not (niwa-agent-control-wake-pending-p session))))))))))
+
+(niwa-deftest niwa-coordination-report/during-abort (:quiet t)
+  ,test
+  (test)
+  :doc "gptel user abort reoffers a report committed before settlement"
+  (niwa-coordination-acp-test--report-during-abort 'gptel nil)
+  :doc "ACP user abort reoffers a report committed before settlement"
+  (niwa-coordination-acp-test--report-during-abort 'acp nil)
+  :doc "aborting a background turn does not reoffer the wake"
+  (niwa-coordination-acp-test--report-during-abort 'acp 'background-event))
 
 ;; An ACP owner chat is the requester here: its report arrives as the prompt the
 ;; engine is actually sent, for a gptel task and for an ACP task alike.

@@ -1150,6 +1150,22 @@ Holds nest across final-patch generation and deferred durable settlement."
                        (not (niwa--turn-publication-pending-p fsm)))
               (niwa-pending-inputs-schedule-held-input-delivery buffer))))))))
 
+(defun niwa-turn-defer-wake-during-abort (buffer)
+  "Keep a new event wake for BUFFER through a user turn's abort settlement.
+Previously pending input is not a new offer, and aborting an automatic turn
+does not restart it."
+  (with-current-buffer buffer
+    (let ((request niwa--current-request))
+      (when-let* ((owner (if request (niwa-engine-owner request)
+                           (car niwa--turn-settlements-pending)))
+                  (info (niwa-engine-info owner))
+                  ((eq (niwa-turn-trigger info) 'user)))
+        (let ((status (plist-get info :niwa-terminal-status)))
+          (when (or (eq status 'aborted)
+                    (and (not status) request (niwa-request-cancelled-p request)))
+            (setf (niwa-engine-info owner)
+                  (plist-put info :niwa-input-delivery-after-release t))))))))
+
 (defun niwa--defer-turn-steps (fsm steps &optional on-cancel)
   "Run FSM through STEPS with transport ownership and event-loop breaks.
 Keep admission fenced through publication, even when abort stops the provider.
