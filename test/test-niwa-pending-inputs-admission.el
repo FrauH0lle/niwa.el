@@ -584,8 +584,8 @@
           (niwa-pending-inputs--assert-event-wake-current context)
           (should retried)
           (should (member "new" (plist-get context :held-wake-ids)))
-          (should (niwa-tools--mailbox-claim session tick owner))
-          (should-not (niwa-tools--mailbox-claim session mail owner)))))))
+          (should (niwa-tools-mailbox-claim session tick owner))
+          (should-not (niwa-tools-mailbox-claim session mail owner)))))))
 
 (provide 'test-niwa-pending-inputs-admission)
 ;;; test-niwa-pending-inputs-admission.el ends here

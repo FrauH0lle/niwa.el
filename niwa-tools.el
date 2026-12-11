@@ -811,10 +811,10 @@ Router mail stays unread until its decision is durable."
         (niwa-agent-control-acknowledge-mail context (cl-remove-if #'niwa-tools--router-mail-p messages)))
     (niwa-agent-control-acknowledge-mail context messages)))
 
-(declare-function niwa-workspace-inbox--claim-dispatch "niwa-workspace-inbox" (context message))
-(autoload 'niwa-workspace-inbox--claim-dispatch "niwa-workspace-inbox")
+(declare-function niwa-workspace-inbox-claim-dispatch "niwa-workspace-inbox" (context message))
+(autoload 'niwa-workspace-inbox-claim-dispatch "niwa-workspace-inbox")
 
-(defun niwa-tools--mailbox-claim (context message &optional owner)
+(defun niwa-tools-mailbox-claim (context message &optional owner)
   "Return non-nil when MESSAGE cannot dispatch for CONTEXT on turn OWNER."
   (or (when-let* ((owner) (turn (plist-get (niwa-engine-info owner) :context))
                   ((listp turn)))
@@ -822,7 +822,7 @@ Router mail stays unread until its decision is durable."
         (member (plist-get message :id) (plist-get turn :held-wake-ids)))
       (niwa-agent-control-discard-cancelled-wake context message)
       (and (niwa-agent-control-inbox-source message)
-           (niwa-workspace-inbox--claim-dispatch context message))
+           (niwa-workspace-inbox-claim-dispatch context message))
       (and owner (niwa-session-p context) (eq (plist-get message :type) 'REQUEST)
            (let* ((info (niwa-engine-info owner))
                   (gptel (gptel-fsm-p owner))
@@ -848,11 +848,11 @@ Restored durable mail can overlap a receiving transcript that committed before
 its mailbox projection.  Consume that overlap by identity, not payload text.
 Pass OWNER when claiming mail for a turn.  With UNCLAIMED, skip the claim
 function; the caller claims what it emits with
-`niwa-tools--mailbox-claim'."
+`niwa-tools-mailbox-claim'."
   (let ((messages (niwa-agent-control-context-mailbox context)))
     (if (not (and messages (buffer-live-p buffer)))
         (if unclaimed messages
-          (cl-remove-if (lambda (message) (niwa-tools--mailbox-claim context message owner)) messages))
+          (cl-remove-if (lambda (message) (niwa-tools-mailbox-claim context message owner)) messages))
       (let* ((delivered (make-hash-table :test #'equal))
              (current (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer)))
              (router-mail (and current (plist-get (niwa-engine-info current) :niwa-router-mail)))
@@ -867,7 +867,7 @@ function; the caller claims what it emits with
             ;; Transcript delivery is not a decision, and a failed turn can
             ;; leave a delivery span behind. Only skip it within its own turn.
             (unless (or (member (plist-get message :id) router-mail)
-                        (and (not unclaimed) (niwa-tools--mailbox-claim context message owner)))
+                        (and (not unclaimed) (niwa-tools-mailbox-claim context message owner)))
               (push message fresh)))
            ((gethash (plist-get message :id) delivered) (push message repeated))
            ;; A buffer's own rendered receipt span is the only "already
@@ -879,7 +879,7 @@ function; the caller claims what it emits with
            ;; "dispatched, then interrupted before its own render was
            ;; saved" -- both look identically absent here.  The Inbox claim
            ;; can settle that ambiguity from its own durable state instead.
-           ((and (not unclaimed) (niwa-tools--mailbox-claim context message owner)))
+           ((and (not unclaimed) (niwa-tools-mailbox-claim context message owner)))
            (t (push message fresh))))
         (when repeated
           (niwa-agent-control-acknowledge-mail context repeated))

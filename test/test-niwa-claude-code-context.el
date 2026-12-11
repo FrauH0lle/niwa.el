@@ -429,7 +429,7 @@
     (niwa-claude-code-context-system request "sys")
     (niwa-agent-control-send-message session "/root" "ORIGINAL")
     (let ((expanded (make-string 15000 ?r)))
-      (cl-letf (((symbol-function 'niwa-tools--mailbox-claim)
+      (cl-letf (((symbol-function 'niwa-tools-mailbox-claim)
                  (lambda (_ message _owner) (plist-put message :payload expanded) nil)))
         (let ((body (niwa-claude-code-context-prepare request))
               (pending (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))

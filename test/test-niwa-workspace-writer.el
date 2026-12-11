@@ -288,7 +288,7 @@
                                    (while (not (file-exists-p (file-name-concat root "released")))
                                      (sleep-for 0.02))
                                    (funcall write-store workspace store))))
-                        (unless (niwa-workspace-inbox--claim-dispatch session message)
+                        (unless (niwa-workspace-inbox-claim-dispatch session message)
                           (write-region "" nil (file-name-concat root "dispatched") nil 'silent)))
                       (write-region "" nil (file-name-concat root "finished") nil 'silent))))
             (niwa-test--await 10 "Contender did not reach a decision"
@@ -305,7 +305,7 @@
             (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule")
             (should (= 2 (plist-get (niwa-workspace-inbox--thread-record workspace connection "thread") :epoch)))
             (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
-            (should (niwa-workspace-inbox--claim-dispatch
+            (should (niwa-workspace-inbox-claim-dispatch
                      (niwa-session-create "Observer" workspace root "observer") message)))
         (when child
           (when (process-live-p child) (kill-process child))

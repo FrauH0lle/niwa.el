@@ -664,7 +664,7 @@ Return its exit status; a connector refusal exits with 73."
                         (let ((narrow (copy-tree settings)))
                           (setf (plist-get (plist-get narrow :inbox) :follow_up_when) '(:kind "trusted"))
                           (niwa-workspace-inbox-commit-settings workspace connection narrow)))
-                      (should-not (niwa-workspace-inbox--claim-dispatch task mail))))))))
+                      (should-not (niwa-workspace-inbox-claim-dispatch task mail))))))))
           (should (equal (list task-id) (plist-get (niwa-coordination--read workspace) :tasks))))))))
 
 (defun niwa-connector-test--semantic-filter (engine &optional semantic-only)

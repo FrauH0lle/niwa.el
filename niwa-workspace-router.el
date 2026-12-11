@@ -56,8 +56,8 @@ With REQUIRE-STORE, refuse missing storage."
       (niwa-workspace-inbox--thread-in (niwa-workspace-inbox--read workspace require-store)
                                       connection thread-id))))
 
-(defun niwa-workspace-router-skip-mail-p (session message)
-  "Skip Router MESSAGE unless it represents SESSION's current offered lead.
+(defun niwa-workspace-router-mail-state (session message)
+  "Return Router MESSAGE's admission status for SESSION's current offered lead.
 Return `unknown' when its authority cannot be read."
   (condition-case nil
       (let* ((workspace (niwa-session-workspace session))
@@ -69,8 +69,7 @@ Return `unknown' when its authority cannot be read."
             (cond
              ((or (not (equal epoch (plist-get thread :epoch)))
                   (not (niwa-workspace-router--offered-p thread)))
-              (niwa-agent-control-acknowledge-mail session (list message))
-              t)
+              'stale)
              ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread))
                          (id (plist-get lead :event-id))
                          (offer (niwa-workspace-inbox--live-offer workspace (plist-get thread :connection) id)))
@@ -78,32 +77,22 @@ Return `unknown' when its authority cannot be read."
                      (equal (plist-get message :id) (niwa-workspace-router--mail-id thread lead))
                      (equal (plist-get lead :facts-proof) (niwa-workspace-inbox--facts-proof thread (nth 2 offer)))
                      (niwa-workspace-inbox--thread-current-p workspace thread)))
-              nil)
-             (t (plist-put message :wake nil) t))
-          t))
+              'deliver)
+             (t 'waiting))
+          'hold))
     (error 'unknown)))
 
-(defun niwa-workspace-router--wake-eligible-p (session message)
-  "Can Router MESSAGE wake SESSION now?"
+(defun niwa-workspace-router-wake-allowed-p (session)
+  "Return non-nil if SESSION can wake for Router mail this turn."
   (and (niwa-workspace-router--owner-turn-p session)
-       (not (plist-get (niwa-coordination-event-attribution session) :capped))
-       (not (niwa-workspace-router-skip-mail-p session message))))
-
-(defun niwa-workspace-router-recheck-wake (session message)
-  "Keep Router MESSAGE from waking SESSION without routing authority.
-Return `unknown' when the wake needs a retry."
-  (condition-case nil
-      (pcase (or (not (niwa-workspace-router--owner-turn-p session))
-                 (plist-get (niwa-coordination-event-attribution session) :capped)
-                 (niwa-workspace-router-skip-mail-p session message))
-        ('unknown 'unknown)
-        ((pred identity) (plist-put message :wake nil)))
-    (error 'unknown)))
+       (not (plist-get (niwa-coordination-event-attribution session) :capped))))
 
 (defun niwa-workspace-router--wake (session id)
   "Offer a wake for SESSION's committed Router mail ID if it can route."
   (when-let* ((record (niwa-agent-control-session-mail-record session id))
-              ((niwa-workspace-router--wake-eligible-p session record))
+              ((niwa-workspace-router-wake-allowed-p session))
+              ((eq 'router (niwa-agent-control-inbox-source record)))
+              ((not (niwa-workspace-inbox-claim-dispatch session record)))
               ((niwa-agent-control-mark-wake session id)))
     (niwa-pending-inputs-offer-root-event session)))
 

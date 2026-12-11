@@ -989,7 +989,7 @@ failing through an automatic retry, which must start no turn, before access reco
            (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
            (writer-id (plist-get receipt :recipient))
            (current-p (symbol-function 'niwa-workspace-inbox--outbox-copy-current-p))
-           (caller (if (eq site 'prune) 'niwa-workspace-inbox-prune-wakes 'niwa-workspace-inbox--claim-dispatch))
+           (caller (if (eq site 'prune) 'niwa-workspace-inbox-prune-wakes 'niwa-workspace-inbox-claim-dispatch))
            (original (symbol-function caller))
            inside (failures 0) (fail t))
       (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
@@ -1097,11 +1097,18 @@ readable and a confirmed unsubscribe retires the copy instead."
         (should record)
         (should (file-exists-p local))
         (plist-put record :wake t)
+        (should-not (niwa-workspace-inbox-prune-wakes session))
+        (should (plist-get record :wake))
+        (should-not (niwa-workspace-inbox-claim-dispatch session record))
         (when lapse (niwa-workspace-inbox-set-observer workspace connection "thread" observer-id nil))
         ;; From here every Inbox store read goes through the local-shell TRAMP method.
         (cl-letf (((symbol-function 'niwa-workspace-inbox--file) (lambda (_) remote)))
           (if lapse
-              (should (niwa-workspace-inbox--claim-dispatch session record))
+              (progn
+                (should-not (niwa-workspace-inbox-prune-wakes session))
+                (should-not (plist-get record :wake))
+                (should (eq record (niwa-agent-control-session-mail-record session mail-id)))
+                (should (niwa-workspace-inbox-claim-dispatch session record)))
             (let ((mode (file-modes state)))
               (set-file-modes state #o600)
               (unwind-protect
@@ -1109,7 +1116,7 @@ readable and a confirmed unsubscribe retires the copy instead."
                     (should (eq 'file-missing
                                 (car (should-error (with-temp-buffer (insert-file-contents remote))))))
                     (niwa-workspace-inbox-prune-wakes session)
-                    (should (niwa-workspace-inbox--claim-dispatch session record))
+                    (should (niwa-workspace-inbox-claim-dispatch session record))
                     (should (eq record (niwa-agent-control-session-mail-record session mail-id)))
                     (should (plist-get record :wake)))
                 (set-file-modes state mode))))
@@ -1601,7 +1608,7 @@ response, after that context is delivered, stages."
       (niwa-test--await 5 "Source was not acknowledged" acked)
       (let ((mail (niwa-agent-control-session-mail-record session mail-id)))
         (should mail)
-        (should-not (niwa-workspace-inbox--claim-dispatch session mail)))
+        (should-not (niwa-workspace-inbox-claim-dispatch session mail)))
       (should (zerop (niwa-admission-test--mail-count observer connection "attempted")))
       (should (member mail-id (niwa-session-persistence-published-unread-mail-ids workspace id)))
       (let (kill-buffer-query-functions) (kill-buffer observer))
@@ -1646,7 +1653,7 @@ response, after that context is delivered, stages."
                                      (unwind-protect
                                          (progn
                                            (funcall callback ok err)
-                                           (setq claimed (not (niwa-workspace-inbox--claim-dispatch session record)))
+                                           (setq claimed (not (niwa-workspace-inbox-claim-dispatch session record)))
                                            (niwa-workspace-inbox-reconcile workspace connection "thread")
                                            (setq acked-while-unavailable acked))
                                        (setq checked (if (file-exists-p catalog) 'recreated 'missing))

@@ -37,10 +37,10 @@
 (autoload 'niwa-workspace-router-reconcile-hand-back "niwa-workspace-router")
 (declare-function niwa-workspace-outbox-stage-routing-reply "niwa-workspace-outbox" (workspace thread))
 (autoload 'niwa-workspace-outbox-stage-routing-reply "niwa-workspace-outbox")
-(declare-function niwa-workspace-router-recheck-wake "niwa-workspace-router" (session message))
-(autoload 'niwa-workspace-router-recheck-wake "niwa-workspace-router")
-(declare-function niwa-workspace-router-skip-mail-p "niwa-workspace-router" (session message))
-(autoload 'niwa-workspace-router-skip-mail-p "niwa-workspace-router")
+(declare-function niwa-workspace-router-mail-state "niwa-workspace-router" (session message))
+(autoload 'niwa-workspace-router-mail-state "niwa-workspace-router")
+(declare-function niwa-workspace-router-wake-allowed-p "niwa-workspace-router" (session))
+(autoload 'niwa-workspace-router-wake-allowed-p "niwa-workspace-router")
 
 ;; `niwa-presets'
 (declare-function niwa-preset-add-session-tool "niwa-presets" (name))
@@ -1143,36 +1143,6 @@ apart use `niwa-workspace-inbox-session-status' directly."
                                      (plist-get meta :connection) (plist-get meta :thread-id))
      (niwa-session-session-id session) (plist-get meta :epoch) (plist-get meta :subscription))))
 
-(defun niwa-workspace-inbox--outbox-copy-state (session message)
-  "Check whether SESSION's Outbox MESSAGE is current.
-Return `unknown' on a read failure."
-  (condition-case nil (niwa-workspace-inbox--outbox-copy-current-p session message)
-    (error 'unknown)))
-
-(defun niwa-workspace-inbox--claim-dispatch (context message)
-  "Return non-nil if MESSAGE may not enter CONTEXT's turn.
-Ordinary mail is not owned by Inbox.  A primary claim is durable before the
-engine sees the payload.  Observer copies retain delivery at least once."
-  (when (niwa-session-p context)
-    (pcase (niwa-agent-control-inbox-source message)
-      ('router (niwa-workspace-router-skip-mail-p context message))
-      ('assignment
-       (pcase (niwa-workspace-router-assignment-state context message)
-         ('unknown t)
-         ('stale (niwa-workspace-inbox--retire context message))))
-      ('outbox
-       ;; An unreadable store holds the copy; only a confirmed lapse retires it.
-       (pcase (niwa-workspace-inbox--outbox-copy-state context message)
-         ('unknown t)
-         ('nil (niwa-workspace-inbox--retire context message))))
-      ('inbox
-       (let ((store (condition-case nil (niwa-workspace-inbox--read (niwa-session-workspace context) t)
-                      (error 'unknown))))
-         (or (eq store 'unknown)
-             (condition-case nil
-                 (niwa-workspace-inbox--claim context message store)
-               (niwa-workspace-writer-held t))))))))
-
 (defun niwa-workspace-inbox--mail-state (session message thread event settings)
   "Check SESSION's MESSAGE against THREAD, EVENT and SETTINGS without claiming it."
   (let* ((meta (plist-get message :meta))
@@ -1215,15 +1185,53 @@ engine sees the payload.  Observer copies retain delivery at least once."
         'waiting))
      (t 'stale))))
 
-(defun niwa-workspace-inbox--claim (session message store)
-  "Check MESSAGE against STORE and commit any primary claim for SESSION."
-  (let* ((workspace (niwa-session-workspace session))
-         (meta (plist-get message :meta))
-         (connection (plist-get meta :connection)) (id (plist-get meta :event-id))
-         (thread (niwa-workspace-inbox--event-thread store connection id))
-         (event (niwa-workspace-inbox--event-in thread id))
-         (settings (niwa-workspace-inbox-connection-settings workspace connection))
-         (state (niwa-workspace-inbox--mail-state session message thread event settings)))
+(defun niwa-workspace-inbox--mail-admission (session message)
+  "Return (STATUS . SNAPSHOT) for SESSION's MESSAGE, nil for ordinary mail.
+Only Inbox copies need a snapshot for the ensuing claim.  Assignment
+revocation settles in Coordination before the copy can be retired."
+  (pcase (niwa-agent-control-inbox-source message)
+    ('router (list (niwa-workspace-router-mail-state session message)))
+    ('assignment
+     (let ((state (niwa-workspace-router-assignment-state session message)))
+       (list (if (eq state 'current) 'deliver state))))
+    ('outbox
+     (list (condition-case nil
+               (if (niwa-workspace-inbox--outbox-copy-current-p session message) 'deliver 'stale)
+             (error 'unknown))))
+    ('inbox
+     (let* ((workspace (niwa-session-workspace session))
+            (store (condition-case nil (niwa-workspace-inbox--read workspace t)
+                     (error 'unknown))))
+       (if (eq store 'unknown) '(unknown)
+         (let* ((meta (plist-get message :meta))
+                (connection (plist-get meta :connection)) (id (plist-get meta :event-id))
+                (thread (niwa-workspace-inbox--event-thread store connection id))
+                (event (niwa-workspace-inbox--event-in thread id))
+                (settings (niwa-workspace-inbox-connection-settings workspace connection)))
+           (list (niwa-workspace-inbox--mail-state session message thread event settings)
+                 thread event settings)))))))
+
+(defun niwa-workspace-inbox-claim-dispatch (context message)
+  "Return non-nil if MESSAGE may not enter CONTEXT's turn.
+Ordinary mail is not owned by Inbox.  A primary claim is durable before the
+engine sees the payload.  Observer copies retain delivery at least once."
+  (when (niwa-session-p context)
+    (condition-case err
+        (pcase (niwa-workspace-inbox--mail-admission context message)
+          (`(,state ,thread ,event ,settings)
+           (niwa-workspace-inbox--claim context message state thread event settings))
+          ('(stale) (niwa-workspace-inbox--retire context message))
+          ('(waiting) (plist-put message :wake nil) t)
+          ('(hold) t)
+          ('(unknown) 'unknown))
+      (niwa-workspace-writer-held t)
+      (error (if (eq 'router (niwa-agent-control-inbox-source message)) 'unknown
+               (signal (car err) (cdr err)))))))
+
+(defun niwa-workspace-inbox--claim (session message state thread event settings)
+  "Apply STATE to SESSION's MESSAGE using the observed THREAD, EVENT and SETTINGS."
+  (let ((workspace (niwa-session-workspace session))
+        (connection (plist-get (plist-get message :meta) :connection)))
     (niwa-workspace-writer-require workspace)
     (cond
      ((eq state 'stale) (niwa-workspace-inbox--retire session message))
@@ -1253,32 +1261,22 @@ a store or writer claim retry."
         unknown)
     (dolist (message mailbox)
       (when (plist-get message :wake)
-        (let* ((meta (plist-get message :meta))
-               (connection (plist-get meta :connection)) (id (plist-get meta :event-id)))
-          (pcase (niwa-agent-control-inbox-source message)
-           ('router
-            (when (eq 'unknown (niwa-workspace-router-recheck-wake session message)) (push message unknown)))
-           ('assignment
-            (pcase (niwa-workspace-router-assignment-state session message)
-              ('unknown (push message unknown))
-              ('stale
-               (niwa-workspace-inbox--retire session message)
-               (plist-put message :wake nil))))
-           ('outbox
-            (pcase (niwa-workspace-inbox--outbox-copy-state session message)
-              ('unknown (push message unknown))
-              ('nil (plist-put message :wake nil))))
-           ('inbox
-            (pcase (condition-case nil
-                       (let* ((thread (niwa-workspace-inbox--event-thread (niwa-workspace-inbox--read workspace t) connection id))
-                              (event (niwa-workspace-inbox--event-in thread id))
-                              (settings (niwa-workspace-inbox-connection-settings workspace connection)))
-                         (and (memq (niwa-workspace-inbox--mail-state session message thread event settings)
-                                    '(observer deliver))
-                              (niwa-workspace-writer-require workspace)))
-                     (error 'unknown))
-              ('unknown (push message unknown))
-              ('nil (plist-put message :wake nil))))))))
+        (let ((source (niwa-agent-control-inbox-source message)))
+          (condition-case err
+              (cond
+               ((and (eq source 'router) (not (niwa-workspace-router-wake-allowed-p session)))
+                (plist-put message :wake nil))
+               (source
+                (pcase (car (niwa-workspace-inbox--mail-admission session message))
+                  ('unknown (push message unknown))
+                  ((or 'observer 'deliver)
+                   (when (eq source 'inbox) (niwa-workspace-writer-require workspace)))
+                  (state
+                   (when (and (eq state 'stale) (memq source '(router assignment)))
+                     (niwa-workspace-inbox--retire session message))
+                   (plist-put message :wake nil)))))
+            (error (if (memq source '(router inbox)) (push message unknown)
+                     (signal (car err) (cdr err))))))))
     (and unknown (not (cl-some (lambda (message)
                                  (and (plist-get message :wake) (not (memq message unknown))
                                       (not (member (plist-get message :id) held-ids))))
@@ -1922,7 +1920,7 @@ facts only while the offer's optional ACTIVE predicate remains true."
               (when-let* ((message (niwa-agent-control-session-mail-record
                                     session (niwa-workspace-inbox--event-mail-id thread event))))
                 ;; Retire an interrupted claim without spending a background turn.
-                (niwa-workspace-inbox--claim-dispatch session message))))
+                (niwa-workspace-inbox-claim-dispatch session message))))
           (run-at-time 0 nil #'niwa-workspace-inbox-reconcile workspace
                        (plist-get thread :connection) (plist-get thread :thread-id)))))))
 
