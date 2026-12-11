@@ -155,16 +155,17 @@ DISCARDING permits a partially removed draft, but never a replacement."
 
 (defun niwa-note-draft-discard-published (session archive)
   "Remove SESSION's private Note draft; ARCHIVE saves each deletion status."
-  (unless (niwa-session-note-conversation session)
+  (unless (and (niwa-session-note-conversation session)
+               (not (eq 'discarded (niwa-session-note-conversation session))))
     (user-error "Only Note drafts can be discarded here"))
-  (let* ((binding (niwa-session-draft session))
-         (draft (plist-get binding :draft))
+  (let* ((retrying (eq 'discarding (niwa-session-note-conversation session)))
+         (draft (if retrying (niwa-session-working-directory session)
+                  (plist-get (niwa-session-draft session) :draft)))
+         (binding (niwa-note-draft-restore draft (niwa-workspace-root (niwa-session-workspace session))
+                                          (niwa-session-session-id session) retrying))
          (file (niwa-note-draft--binding-file draft))
          (held (concat file ".discarding"))
-         (evidence (niwa-note-draft--run-file binding))
-         (retrying (eq 'discarding (niwa-session-note-conversation session))))
-    (niwa-note-draft-restore draft (niwa-workspace-root (niwa-session-workspace session))
-                             (niwa-session-session-id session) retrying)
+         (evidence (niwa-note-draft--run-file binding)))
     (unless retrying (funcall archive 'discarding))
     (let ((inhibit-quit t))
       ;; Verify what was moved, not what the old path named before rename.
@@ -177,6 +178,7 @@ DISCARDING permits a partially removed draft, but never a replacement."
            (unless (file-attributes (directory-file-name draft))
              (rename-file held (directory-file-name draft)))
            (signal (car err) (cdr err))))))
+    ;; Replacing HELD between this check and deletion requires a same-user writer in private storage.
     (when (niwa-note-draft--discard-target binding held) (delete-directory held t))
     (when (file-attributes held)
       (user-error "The Note draft was not removed; retry discarding it"))
@@ -664,31 +666,30 @@ KIND identifies Bash versus an Emacs compilation command."
         (when (and capture (not saved)) (ignore-errors (delete-directory capture t)))))))
 
 (defun niwa-note-draft-run-command (run command)
-  "Wrap COMMAND in its launch directory to fingerprint RUN's inputs."
-  (if-let* ((capture (plist-get run :capture))
-            (program (executable-find (car command))))
+  "Wrap resolved COMMAND to fingerprint RUN's inputs before launch."
+  (if-let* ((capture (plist-get run :capture)))
       ;; Python changes signal dispositions and can change locale variables.
       (append (list "/bin/sh" "-p" "-c" "\"$1\" -I -c \"$2\" \"$3\"; shift 3; exec \"$@\""
                     "niwa-draft" (plist-get run :python) niwa-note-draft--fingerprint-script capture)
-              (cons program (cdr command)))
+              command)
     command))
 
 (defun niwa-note-draft-run-shell (run shell)
   "Create a compilation launcher for RUN that delegates to SHELL."
-  (when-let* ((capture (plist-get run :capture)))
+  (when-let* ((capture (plist-get run :capture))
+              (program (executable-find shell)))
     (let ((launcher (file-name-concat capture "shell"))
-          (command (niwa-note-draft-run-command run (list shell))))
-      (unless (equal command (list shell))
-        (condition-case err
-            (progn
-              (niwa--write-file-atomically
-               launcher (concat "#!/bin/sh\nexec "
-                                (mapconcat (lambda (arg) (shell-quote-argument arg t)) command " ")
-                                " \"$@\"\n")
-               'utf-8-unix #o700)
-              launcher)
-          (file-error (message "niwa: Could not prepare compilation capture: %s" (error-message-string err))
-                      nil))))))
+          (command (niwa-note-draft-run-command run (list program))))
+      (condition-case err
+          (progn
+            (niwa--write-file-atomically
+             launcher (concat "#!/bin/sh\nexec "
+                              (mapconcat (lambda (arg) (shell-quote-argument arg t)) command " ")
+                              " \"$@\"\n")
+             'utf-8-unix #o700)
+            launcher)
+        (file-error (message "niwa: Could not prepare compilation capture: %s" (error-message-string err))
+                    nil)))))
 
 (defun niwa-note-draft--run-fingerprint (capture)
   "Read only the fixed-size evidence produced in CAPTURE before exec."

@@ -736,16 +736,16 @@ owners is dropped."
                (or (plist-get plist :note-conversation)
                    (eq (plist-get plist :preset-name) 'niwa-note))))
          (raw-directory (plist-get plist :working-directory))
-         (discarded (eq note-conversation 'discarded))
-         (draft (when (and (not discarded)
+         ;; A pending deletion cannot make the saved transcript depend on its draft.
+         (retired-draft (memq note-conversation '(discarding discarded)))
+         (draft (when (and (not retired-draft)
                            (or note-conversation (niwa-note-draft-directory-name-p raw-directory)))
                   (niwa-note-draft-restore raw-directory (niwa-workspace-root workspace)
-                                           (plist-get plist :session-id)
-                                           (eq note-conversation 'discarding))))
+                                           (plist-get plist :session-id))))
          (draft-directory (cond (draft (plist-get draft :draft))
-                                (discarded
+                                (retired-draft
                                  (unless (niwa-note-draft-directory-name-p raw-directory)
-                                   (user-error "Invalid discarded Note draft directory"))
+                                   (user-error "Invalid retired Note draft directory"))
                                  raw-directory)))
          (execution-target
           (let* ((target

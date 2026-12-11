@@ -113,7 +113,8 @@
                 (should (< (- (float-time) start) 0.6))
                 (let ((default-directory draft))
                   (setq process (make-process :name "draft-pwd" :noquery t
-                                              :command (niwa-note-draft-run-command run '("pwd")))))
+                                              :command (niwa-note-draft-run-command
+                                                        run (list (executable-find "pwd"))))))
                 (setq launch (- (float-time) start)))
               (while (process-live-p process) (accept-process-output process 0.1))
               (should (zerop (process-exit-status process)))
@@ -132,7 +133,7 @@
               (set-file-times input mtime)
               (should (eq 'changed (niwa-note-draft-tested-revision session run))))
             (let* ((default-directory draft)
-                   (argv '("bash" "--noprofile" "--norc" "-p" "-c" "kill -PIPE $$"))
+                   (argv (list (executable-find "bash") "--noprofile" "--norc" "-p" "-c" "kill -PIPE $$"))
                    (run (niwa-note-draft-start-run session (nth 5 argv) draft 'bash)))
               (unwind-protect
                   (should (equal (apply #'call-process (car argv) nil nil nil (cdr argv))
@@ -170,7 +171,7 @@
       (set-file-modes script #o700)
       (should (= (call-process program nil nil nil) 37))
       (let* ((run (niwa-note-draft-start-run session program draft 'bash))
-             (argv (niwa-note-draft-run-command run (list program))))
+             (argv (niwa-note-draft-run-command run (list (executable-find program)))))
         (should (plist-get run :capture))
         (should (= (apply #'call-process (car argv) nil nil nil (cdr argv)) 37))))))
 

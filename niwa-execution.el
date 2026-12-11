@@ -1784,7 +1784,8 @@ process-filter appends use the published path."
   (condition-case err
       (let* ((origin (niwa-execution--record-origin record))
              (session (niwa-execution--origin-session origin))
-             (child (niwa-execution--record-child record)))
+             (child (niwa-execution--record-child record))
+             (run (niwa-execution--record-draft-run record)))
         (when (eq (niwa-execution--record-kind record) 'monitor)
           (setf (niwa-execution--record-expires-at record)
                 (+ (float-time) (/ (niwa-execution--record-timeout-ms record)
@@ -1792,6 +1793,7 @@ process-filter appends use the published path."
         (niwa-execution-process-start
          child
          :name "niwa-bash" :command command
+         :local-command-wrapper (when run (lambda (argv) (niwa-note-draft-run-command run argv)))
          :target (niwa-session-execution-target session)
          :coding 'utf-8-unix
          :separate-stderr (eq (niwa-execution--record-kind record) 'monitor)
@@ -1824,11 +1826,7 @@ process-filter appends use the published path."
     (setf (niwa-execution--record-draft-run record)
           (niwa-note-draft-start-run session command-text
                                      (niwa-execution--record-workdir record) 'bash)))
-  (niwa-execution--launch-managed
-   record (if-let* ((run (niwa-execution--record-draft-run record)))
-              (let ((default-directory (niwa-execution--record-workdir record)))
-                (niwa-note-draft-run-command run command))
-            command))
+  (niwa-execution--launch-managed record command)
   (unless (niwa-execution--record-finished-p record)
     (niwa-execution--arm-managed-timers record)))
 

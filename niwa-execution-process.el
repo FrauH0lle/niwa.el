@@ -990,8 +990,9 @@ one is noticed.  Checks share periodic host wakeups with housekeeping.
 The former 0.1 s timer repainted a whole pgtk frame ten times a second.")
 
 (cl-defun niwa-execution-process-start
-    (child &key name command target coding timeout separate-stderr)
+    (child &key name command target coding timeout separate-stderr local-command-wrapper)
   "Launch COMMAND in CHILD and return CHILD, or nil on failure.
+LOCAL-COMMAND-WRAPPER may transform the local argv after executable lookup.
 SEPARATE-STDERR retains stderr in the shared bounded spool without stdout
 filtering or notifications.  Local and direct-async launches use a native
 buffer-backed stderr pipe.  A remote launch through TRAMP's sh adapter does
@@ -1034,12 +1035,15 @@ a target-side wrapper appends stderr to a temporary file instead, which
             (when remote
               (setq command
                     (niwa-execution-process--remote-command child command)))
-            (let ((executable (car-safe command)))
-              (unless (and (stringp executable)
-                           (if remote
-                               (niwa--executable-find executable remote)
-                             (executable-find executable)))
-                (signal 'file-missing (list "Executable not found" executable))))
+            (let* ((executable (car-safe command))
+                   (resolved (and (stringp executable)
+                                  (if remote (niwa--executable-find executable remote)
+                                    (executable-find executable)))))
+              (unless resolved (signal 'file-missing (list "Executable not found" executable)))
+              (unless remote
+                (setq command (cons resolved (cdr command)))
+                (when local-command-wrapper
+                  (setq command (funcall local-command-wrapper command)))))
             (when separate-stderr
               (setf (niwa-execution-process--child-stderr-buffer child)
                     (generate-new-buffer " *niwa-execution-stderr*")))
