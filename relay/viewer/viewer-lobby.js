@@ -1,4 +1,4 @@
-/* viewer-lobby.js -- a workspace's sessions, artifacts and files, from its lobby link */
+/* viewer-lobby.js -- a workspace's sessions, artifacts, files and connections */
 'use strict';
 
 (() => {
@@ -26,7 +26,7 @@
   // names the tab the entry asks for first.
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
-                   confirm = text => window.confirm(text)}) {
+                   confirm = text => window.confirm(text), confirmInSheet}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
     const sessionsTab = document.getElementById('lobby-tab-sessions');
@@ -61,12 +61,13 @@
     let shown = [];
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
+    let connectionsTab, connectionsPane, connectionList, sheet, editing, request;
 
     // The header already names the project, and the tabs, when shown,
     // stand in for this heading on screen; it labels the section for
     // assistive technology and heads a view link's tab-less list.
     function retitle() {
-      title.textContent = {files: 'Files', artifacts: 'Artifacts'}[tab] || 'Sessions';
+      title.textContent = {files: 'Files', artifacts: 'Artifacts', connections: 'Connections'}[tab] || 'Sessions';
       newButton.hidden = !state.owner || tab !== 'sessions';
       uploadButton.hidden = tab !== 'files';
       createButtons.hidden = tab !== 'artifacts';
@@ -80,6 +81,7 @@
 
     function select(next) {
       if (next === 'files' && filesAllowed()) tab = 'files';
+      else if (next === 'connections' && state.owner) tab = 'connections';
       else if (next === 'artifacts') tab = 'artifacts';
       else tab = 'sessions';
       sessionsTab.setAttribute('aria-selected', String(tab === 'sessions'));
@@ -88,15 +90,21 @@
       sessionsPane.hidden = tab !== 'sessions';
       artifactsPane.hidden = tab !== 'artifacts';
       filesPane.hidden = tab !== 'files';
+      if (connectionsTab) {
+        connectionsTab.setAttribute('aria-selected', String(tab === 'connections'));
+        connectionsPane.hidden = tab !== 'connections';
+      }
       retitle();
       if (tab === 'files') files.show();
       if (tab === 'artifacts') store.refresh();
+      if (tab === 'connections') reload();
       onTab(tab);
     }
 
     function reload() {
       if (tab === 'files') files.refresh();
       else if (tab === 'artifacts') store.refresh();
+      else if (tab === 'connections' && state.owner) send({t: 'connections-refresh'});
       else send({t: 'lobby-refresh'});
     }
 
@@ -285,6 +293,216 @@
       }
     }
 
+    function setupConnections() {
+      connectionsTab = el('button', 'lobby-tab', 'Connections');
+      connectionsTab.id = 'lobby-tab-connections';
+      connectionsTab.type = 'button';
+      connectionsTab.setAttribute('role', 'tab');
+      connectionsTab.setAttribute('aria-selected', 'false');
+      connectionsTab.setAttribute('aria-controls', 'lobby-connections');
+      connectionsTab.addEventListener('click', () => select('connections'));
+      tabs.append(connectionsTab);
+      connectionsPane = el('div');
+      connectionsPane.id = 'lobby-connections';
+      connectionsPane.setAttribute('role', 'tabpanel');
+      connectionsPane.setAttribute('aria-labelledby', connectionsTab.id);
+      connectionsPane.hidden = true;
+      connectionList = el('ul', 'lobby-list');
+      connectionsPane.append(connectionList);
+      section.append(connectionsPane);
+    }
+
+    const changeText = changes => (changes || []).map(({label, from, to}) => `${label}: ${from} → ${to}`);
+    const connectionTitle = row => [row.name, row.connector, row.version].filter(Boolean).join(' · ');
+    function connections(rows) {
+      if (!connectionList || !state.owner || !Array.isArray(rows)) return;
+      connectionsTab.textContent = rows.some(row => row.pending || row.error) ? 'Connections •' : 'Connections';
+      showRows(connectionList, rows.map(row => ({...row, id: row.name})), row => {
+        const item = el('li', 'lobby-row');
+        const open = el('button', 'btn quiet lobby-main');
+        open.type = 'button';
+        open.append(el('span', 'lobby-name', connectionTitle(row)),
+                    el('span', 'lobby-meta', row.error || (row.pending ? 'Settings pending' : row.status)));
+        open.addEventListener('click', () => openConnection(row));
+        item.append(open);
+        return item;
+      });
+      if (!rows.length) connectionList.append(el('li', 'lobby-empty', 'No connections. Add one in Emacs.'));
+      if (sheet?.open && editing) {
+        const latest = rows.find(row => row.name === editing.row.name);
+        if (!latest) sheet.close();
+        else if (typeof latest.rev === 'string' && latest.rev !== editing.row.rev) {
+          openConnection(latest, 'Changed in Emacs. Reloaded.');
+        }
+      }
+    }
+
+    function openConnection(row, message) {
+      if (!sheet?.open) {
+        sheet?.remove();
+        sheet = el('dialog', 'sheet');
+        sheet.id = 'connection-sheet';
+        sheet.setAttribute('aria-labelledby', 'connection-title');
+        section.append(sheet);
+      }
+      const form = el('form', 'sheet-form');
+      form.method = 'dialog';
+      const heading = el('h2', 'sheet-title', connectionTitle(row));
+      heading.id = 'connection-title';
+      const status = el('p', 'sheet-note', row.error || message || row.status);
+      status.setAttribute('role', 'status');
+      const button = (label, action, css = 'btn quiet') => {
+        const node = el('button', css, label);
+        node.type = 'button';
+        node.addEventListener('click', action);
+        return node;
+      };
+      const close = button('×', () => sheet.close(), 'sheet-close');
+      close.setAttribute('aria-label', 'Close connection settings');
+      form.append(close, heading, status);
+      const actions = el('div', 'sheet-actions');
+      const cancel = button('Close', () => sheet.close());
+      const values = Object.assign(Object.create(null), row.values);
+      const fresh = {row, status};
+      editing = fresh;
+      let dismiss, pending;
+      async function act(trigger, action, extra = {}) {
+        if (request || dismiss || !sheet.open) return;
+        const frame = {t: 'connection-action', reqId: ++requestSequence, action, name: row.name, rev: row.rev, ...extra};
+        const label = trigger.textContent;
+        request = {frame, trigger, label, editing: fresh, confirm: offer => {
+          if (action === 'save' && extra.values !== row.values && JSON.stringify(extra.values) !== JSON.stringify(values)) {
+            status.textContent = 'The draft changed. Save it again to review the current changes.';
+            return;
+          }
+          dismiss = confirmInSheet(actions, trigger, [...changeText(offer.changes), offer.disclosure].join('\n'),
+                                   'Accept and save', () => act(trigger, action, {...extra, accept: offer.digest}),
+                                   () => { dismiss = null; });
+        }};
+        trigger.setAttribute('aria-disabled', 'true');
+        if (action === 'test') trigger.textContent = 'Testing…';
+        if (!await send(frame)) connectionResult({reqId: frame.reqId, message: 'Not sent. Reconnect and try again.'});
+      }
+      const draft = () => ({values: {...values}});
+      const test = button('Test connection', () => { if (form.reportValidity()) act(test, 'test', draft()); });
+      const save = button('Save', () => { if (form.reportValidity()) act(save, 'save', draft()); }, 'btn');
+      const changed = () => {
+        dismiss?.();
+        save.disabled = JSON.stringify(values) === JSON.stringify(row.values);
+        if (pending) pending.disabled = !save.disabled;
+      };
+      function field({key, label = key, help, type, items, required, minimum, default: fallback, secret},
+                     source = values, write = (value, reset) => { if (reset) delete values[key]; else values[key] = value; },
+                     choices, resettable = true) {
+        const caption = el('label', 'sheet-label', label);
+        form.append(caption);
+        if (secret || (!choices && !['string', 'integer', 'boolean', 'array'].includes(type))) {
+          form.append(el('p', 'sheet-note', secret ? 'Read only by the connector. Never stored in Niwa.' : 'Edit in Emacs.'));
+        } else {
+          const input = el(choices ? 'select' : 'input', type === 'boolean' ? '' : 'sheet-input');
+          const id = `connection-field-${form.children.length}`;
+          input.id = id;
+          caption.htmlFor = id;
+          if (choices) {
+            for (const [value, name] of choices) {
+              const option = el('option', '', name);
+              option.value = value;
+              input.append(option);
+            }
+          } else if (type === 'boolean') {
+            input.type = 'checkbox';
+            caption.prepend(input);
+            caption.style.minHeight = '44px';
+          } else {
+            if (type === 'integer') { input.inputMode = 'numeric'; input.pattern = '[0-9]*'; }
+            input.setAttribute('autocapitalize', 'off');
+            input.setAttribute('autocorrect', 'off');
+            input.spellcheck = false;
+            input.required = Boolean(required && fallback == null);
+            input.placeholder = Array.isArray(fallback) ? fallback.join(', ') : fallback ?? '';
+          }
+          if (type !== 'boolean') form.append(input);
+          const reset = button('Reset to default', () => { write(undefined, true); paint(false); changed(); });
+          const paint = explicit => {
+            reset.hidden = !explicit;
+            if (type === 'boolean') input.checked = (explicit ? source[key] : fallback) === true;
+            else input.value = explicit ? (Array.isArray(source[key]) ? source[key].join(', ') : source[key]) : choices ? fallback : '';
+          };
+          paint(Object.hasOwn(source, key));
+          input.addEventListener('input', () => {
+            const number = text => /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : text;
+            const text = input.value;
+            const empty = !choices && type !== 'boolean' && type !== 'array' && text === '';
+            write(type === 'boolean' ? input.checked : type === 'integer' ? number(text)
+              : type === 'array' ? text.split(/[,\s]+/).filter(Boolean).map(items === 'integer' ? number : x => x) : text, empty);
+            reset.hidden = empty;
+            changed();
+          });
+          if (resettable) form.append(reset);
+        }
+        const hint = [help, minimum != null && `At least ${minimum}.`].filter(Boolean).join(' ');
+        if (hint) form.append(el('span', 'sheet-hint', hint));
+      }
+      if (row.pending) {
+        pending = el('fieldset');
+        pending.append(el('legend', '', 'Unaccepted settings'), el('p', 'sheet-note', 'Current permissions are unchanged.'),
+                       ...changeText(row.pending).map(text => el('p', 'sheet-note', text)));
+        const accept = button('Accept', () => act(accept, 'save', {values: row.values}));
+        pending.append(accept);
+        if (row.canKeep) {
+          const keep = button('Keep current', () => act(keep, 'keep'));
+          pending.append(keep);
+        }
+        form.append(pending);
+      }
+      if (row.fields) {
+        row.fields.forEach(spec => field(spec));
+        const permissions = [['draft_only', 'Draft only'], ['reviewed', 'Reviewed'], ['allow', 'Allow']];
+        const section = (name, key) => (value, reset) => {
+          const next = {...values[name]};
+          if (reset) delete next[key]; else next[key] = value;
+          if (Object.keys(next).length) values[name] = next; else delete values[name];
+        };
+        const inbox = {...row.inbox, ...values.inbox};
+        const matcher = object => Object.entries(object).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(' · ');
+        if (inbox.start_rules?.length) form.append(el('h3', 'sheet-title', 'Start rules'));
+        inbox.start_rules?.forEach((rule, i, rules) => field(
+          {key: 'reply_permission', label: rule.name, help: matcher(rule.when), default: 'inherit'}, rule,
+          value => section('inbox', 'start_rules')((values.inbox?.start_rules || rules)
+            .map((r, j) => i === j ? {...r, reply_permission: value} : r)), [['inherit', 'Inherit'], ...permissions], false));
+        for (const [key, label] of [['follow_up_when', 'Follow-ups'], ['close_when', 'Close'], ['notify_owner_when', 'Notify owner']]) {
+          if (inbox[key]) form.append(el('p', 'sheet-hint', `${label}: ${matcher(inbox[key])} (edit matchers in Emacs)`));
+        }
+        for (const [key, label, type, minimum] of [['semantic', 'Semantic criterion', 'string'], ['inactivity_seconds', 'Inactivity (seconds)', 'integer', 1]]) {
+          field({key, label, type, minimum, default: row.inbox?.[key]}, values.inbox || {}, section('inbox', key));
+        }
+        field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
+              values.outbox || {}, section('outbox', 'reply_permission'), permissions);
+        changed();
+        actions.append(test, save);
+      }
+      actions.append(cancel);
+      form.append(actions);
+      sheet.replaceChildren(form);
+      if (!sheet.open) sheet.showModal();
+      else sheet.scrollTop = 0;
+    }
+
+    function connectionResult(frame) {
+      if (!state.owner || frame.reqId !== request?.frame.reqId) return;
+      const current = request;
+      request = null;
+      if (!sheet?.open || current.editing !== editing) return;
+      current.trigger.setAttribute('aria-disabled', 'false');
+      current.trigger.textContent = current.label;
+      if (frame.accept) current.confirm(frame.accept);
+      else if (frame.test) {
+        const {ok, account, canRead, canPost, error} = frame.test;
+        editing.status.textContent = ok ? `✓ ${account || 'Configured'} · read ${canRead === null ? 'unknown' : canRead ? '✓' : '✗'} · post ${canPost ? '✓' : '✗'}` : `✗ ${error}`;
+      } else if (frame.ok) sheet.close();
+      else editing.status.textContent = frame.message || 'The connection could not be changed.';
+    }
+
     // A pushed listing must not drop keyboard focus or scroll a phone to the new button.
     function showRows(target, rows, render) {
       const focused = document.activeElement;
@@ -307,6 +525,7 @@
     function show(frame) {
       if (!active) {
         active = true;
+        if (state.owner) setupConnections();
         document.body.dataset.lobby = '';
         section.hidden = false;
         // The lobby is the way back from every room it opens, so it is
@@ -425,7 +644,9 @@
     }
 
     return Object.freeze({show, patchSession, open, opened, deleted, renamed, created, counts, select, scheduleResult,
+                          connections, connectionResult,
                           disconnected: () => {
+                            if (request) connectionResult({reqId: request.frame.reqId, message: 'Disconnected. Try again after reconnecting.'});
                             for (const requests of [opening, deleting, renaming, scheduleActions]) requests.clear();
                           },
                           tab: () => tab, active: () => active});

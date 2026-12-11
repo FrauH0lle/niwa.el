@@ -8,12 +8,19 @@
 ;;; Code:
 
 (require 'niwa-connector)
+(require 'gnutls)
 (require 'niwa-coordination)
 (require 'niwa-workspace-inbox)
 (require 'wid-edit)
 
 (defconst niwa-connections--absent (make-symbol "absent")
   "Marker distinguishing unset values from JSON booleans and null.")
+
+(define-error 'niwa-connections-stale "Connection changed in Emacs")
+(define-error 'niwa-connections-busy "Connection is busy in Emacs. Try again after the edit finishes")
+(autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
+(defvar niwa-connections--accept-key nil
+  "Host-local key for browser acceptance digests.")
 
 (defun niwa-connections--directory (workspace)
   "Return the directory of connection settings in WORKSPACE."
@@ -184,10 +191,11 @@
                for name = (file-name-sans-extension file)
                when (niwa-connector--name-p name) collect name))))
 
-(defun niwa-connections--config (workspace connection)
+(defun niwa-connections--config (workspace connection &optional snapshot)
   "Read and validate WORKSPACE's CONNECTION data and installed package.
+Use the already-read SNAPSHOT when provided.
 Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
-  (let* ((config (niwa-connections--read (niwa-connections--file workspace connection)))
+  (let* ((config (or snapshot (niwa-connections--read (niwa-connections--file workspace connection))))
          (name (gethash "connector" config))
          (enabled (gethash "enabled" config t))
          (overrides (gethash "values" config)))
@@ -249,13 +257,32 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
   (dolist (connection (niwa-connections--names workspace))
     (condition-case err (niwa-connections--sync workspace connection)
       (error (niwa--warn-once (niwa-diagnostic-scope workspace) (list 'connector connection)
-                              "Connection %s: %s" connection (error-message-string err))))))
+                              "Connection %s: %s" connection (niwa-connector-redact (error-message-string err)))))))
 
-(defun niwa-connections--write (workspace connection config)
-  "Write owner CONFIG for CONNECTION in WORKSPACE atomically."
+(defun niwa-connections--write (workspace connection config &optional rev)
+  "Write CONFIG for CONNECTION in WORKSPACE, checking REV if non-nil.
+REV may be `absent' when creating a new connection."
   (let ((file (niwa-connections--file workspace connection)))
     (niwa-connections--record-reference file (gethash "connector" config))
-    (niwa--write-file-atomically file (concat (json-serialize config) "\n") 'utf-8-unix #o600)))
+    (let ((data (concat (json-serialize config) "\n")) (create-lockfiles t))
+      (if (not rev)
+          (niwa--write-file-atomically file data 'utf-8-unix #o600)
+        (make-directory (file-name-directory file) t)
+        ;; Honor Emacs file locks, including a visiting buffer in this Emacs.
+        (when (or (file-locked-p file) (and-let* ((buffer (find-buffer-visiting file)))
+                                       (buffer-modified-p buffer)))
+          (signal 'niwa-connections-busy nil))
+        (cl-letf (((symbol-function 'ask-user-about-lock)
+                   (lambda (&rest _) (signal 'niwa-connections-busy nil))))
+          (lock-file file))
+        (unless (eq t (file-locked-p file)) (signal 'niwa-connections-busy nil))
+        (unwind-protect
+            (niwa--write-file-atomically
+             file data 'utf-8-unix #o600
+             (lambda (path)
+               (unless (equal rev (condition-case nil (niwa-connections--file-rev path) (file-missing 'absent)))
+                 (signal 'niwa-connections-stale nil))))
+          (unlock-file file))))))
 
 (defun niwa-connections--reference (file name)
   "Return the registry reference path for connection FILE using connector NAME."
@@ -268,21 +295,31 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
     (unless (file-exists-p reference)
       (niwa--write-file-atomically reference file 'utf-8-unix #o600))))
 
-(defun niwa-connections--save (workspace connection config effective)
-  "Save owner CONFIG and accept EFFECTIVE settings for CONNECTION in WORKSPACE."
+(defun niwa-connections--review-p (old effective)
+  "Return non-nil if EFFECTIVE needs acceptance against OLD."
+  (not (or (equal effective old) (niwa-connections--narrowing-p old effective))))
+
+(defun niwa-connections--disclosure (effective)
+  "Explain the consequences of accepting EFFECTIVE settings."
+  (concat niwa-workspace-inbox-disclosure
+          (when (plist-get (plist-get effective :inbox) :semantic)
+            "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
+
+(defun niwa-connections--save (workspace connection config effective &optional review rev)
+  "Save owner CONFIG and accept EFFECTIVE settings for CONNECTION in WORKSPACE.
+If supplied, REVIEW checks the accepted and proposed settings instead of
+prompting in Emacs.  It must exit nonlocally to refuse the save.
+REV, if provided, must still match at the file replacement."
   (let ((old (niwa-workspace-inbox-connection-settings workspace connection)))
     (niwa-connections--check-source old effective)
-    (when (and (not (or (equal effective old) (niwa-connections--narrowing-p old effective)))
-               (not (yes-or-no-p
-                     (concat niwa-workspace-inbox-disclosure
-                             (when (plist-get (plist-get effective :inbox) :semantic)
-                               "\n\nThe fast model receives the semantic criterion and event facts, including private text.")
-                             "\n\nSave this connection? "))))
-      (user-error "Connection settings were not accepted"))
+    (if review (funcall review old effective)
+      (when (and (niwa-connections--review-p old effective)
+                 (not (yes-or-no-p (concat (niwa-connections--disclosure effective) "\n\nSave this connection? "))))
+        (user-error "Connection settings were not accepted")))
     (niwa-workspace-writer-require workspace)
+    (niwa-connections--write workspace connection config rev)
     ;; Do not let the old process attach an event to the newly accepted source.
     (niwa-connector-stop workspace connection)
-    (niwa-connections--write workspace connection config)
     (niwa-workspace-inbox-commit-settings workspace connection effective)
     (niwa-connector-stop workspace connection (lambda () (niwa-connections--sync workspace connection)))))
 
@@ -296,11 +333,36 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
   "Describe CONNECTION's runtime status in WORKSPACE without IO."
   (if-let* ((instance (niwa-connections--instance workspace connection))
             (reply (niwa-connector--instance-configuration instance)))
-      (niwa-connector-configuration-summary reply)
+      (niwa-connector-configuration-summary
+       (niwa-connector-package-name (niwa-connector--instance-package instance)) reply)
     (if (niwa-connections--instance workspace connection) "Connecting" "Stopped")))
 
-(defun niwa-connections--form (workspace connection package config)
-  "Edit CONNECTION in WORKSPACE for PACKAGE starting from CONFIG."
+(defun niwa-connections--probe (workspace connection package effective &optional done)
+  "Test EFFECTIVE provider settings for CONNECTION in WORKSPACE using PACKAGE.
+Call DONE with the configured message, or display its summary in Emacs."
+  (niwa-connector-start
+   workspace connection package (json-parse-string (plist-get effective :provider-values))
+   (or done (lambda (reply)
+              (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
+                                       "%s" (niwa-connector-configuration-summary
+                                             (niwa-connector-package-name package) reply))))))
+
+(defun niwa-connections--form-values (values widgets)
+  "Collect edited WIDGETS over explicit VALUES, dropping blank overrides."
+  (let ((updated (copy-hash-table values)))
+    (dolist (entry widgets updated)
+      (pcase-let* ((`(,key ,type ,before ,widget) entry) (text (widget-value widget)))
+        (unless (equal before text)
+          (cond ((string-empty-p text) (remhash key updated))
+                ((equal type "string") (puthash key text updated))
+                (t (puthash key (json-parse-string text) updated))))))))
+
+(defun niwa-connections--form-effective (package values)
+  "Validate form VALUES using PACKAGE's current description."
+  (niwa-connections--effective package (niwa-connections--read (niwa-connector-package-settings package)) values))
+
+(defun niwa-connections--form (workspace connection package config rev)
+  "Edit CONNECTION in WORKSPACE for PACKAGE starting from CONFIG at REV."
   (let* ((description (niwa-connections--read (niwa-connector-package-settings package)))
          (fields (niwa-connections--object (gethash "fields" description)))
          (values (copy-hash-table (gethash "values" config)))
@@ -326,19 +388,20 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
                    (widget (widget-create 'editable-field :value text)))
               (push (list key type text widget) widgets)
               (widget-insert "\n")))))
+      (widget-create 'push-button :notify
+                     (lambda (&rest _)
+                       (niwa-connections--probe
+                        workspace connection package
+                        (niwa-connections--form-effective package (niwa-connections--form-values values widgets))))
+                     "Test connection")
+      (widget-insert "  ")
       (widget-create
        'push-button :notify
        (lambda (&rest _)
-         (let* ((updated (copy-hash-table values)) (save (copy-hash-table config)))
-           (dolist (entry widgets)
-             (pcase-let* ((`(,key ,type ,before ,widget) entry) (text (widget-value widget)))
-               (unless (equal before text)
-                 (cond ((string-empty-p text) (remhash key updated))
-                       ((equal type "string") (puthash key text updated))
-                       (t (puthash key (json-parse-string text) updated))))))
+         (let ((updated (niwa-connections--form-values values widgets)) (save (copy-hash-table config)))
            (puthash "values" updated save)
            (niwa-connections--save workspace connection save
-                                    (niwa-connections--effective package description updated))
+                                    (niwa-connections--form-effective package updated) nil rev)
            (niwa-connections workspace)))
        "Save")
       (use-local-map widget-keymap)
@@ -357,19 +420,177 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
     (puthash "enabled" t config)
     (puthash "values" (niwa-connections--object) config)
     (niwa-connections--form workspace connection
-                            (niwa-connector-read-package (niwa-connector--installed-root name)) config)))
+                            (niwa-connector-read-package (niwa-connector--installed-root name)) config 'absent)))
 
-(defun niwa-connections--keep (workspace connection config package active)
-  "Pin ACTIVE settings for CONNECTION in WORKSPACE against PACKAGE's new defaults."
-  (let* ((values (json-parse-string (plist-get active :provider-values)))
-         (rules (json-parse-string (plist-get active :rule-values)))
-         (description (niwa-connections--read (niwa-connector-package-settings package))))
-    (maphash (lambda (key object) (puthash key object values)) rules)
-    (puthash "values" values config)
-    (unless (equal active (niwa-connections--effective package description values))
+(defun niwa-connections--pin (package description active)
+  "Pin ACTIVE settings as explicit values under PACKAGE and DESCRIPTION."
+  (when (plist-get active :rule-values)
+    (condition-case nil
+        (let ((values (niwa-connections--policy-values active)))
+          (when (equal active (niwa-connections--effective package description values)) values))
+      (error nil))))
+
+(defun niwa-connections--snapshot (workspace connection)
+  "Read the revision and config together for CONNECTION in WORKSPACE."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally (niwa-connections--file workspace connection))
+    (cons (secure-hash 'sha256 (current-buffer))
+          (niwa-connections--object
+           (json-parse-string (decode-coding-string (buffer-string) 'utf-8))))))
+
+(defun niwa-connections--file-rev (path)
+  "Hash the literal bytes at PATH, even if they are not valid JSON."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally path)
+    (secure-hash 'sha256 (current-buffer))))
+
+(defun niwa-connections--policy-values (effective)
+  "Return the JSON values represented by EFFECTIVE, including rule sections."
+  (when effective
+    (let ((values (json-parse-string (plist-get effective :provider-values))))
+      (maphash (lambda (key object) (puthash key object values))
+               (json-parse-string (plist-get effective :rule-values)))
+      values)))
+
+(defun niwa-connections--changes (description old effective)
+  "List changes from OLD to EFFECTIVE with labels from DESCRIPTION."
+  (let ((before (or (niwa-connections--policy-values old) (niwa-connections--object)))
+        (after (niwa-connections--policy-values effective))
+        (fields (niwa-connections--object (gethash "fields" description))) changes)
+    (cl-labels ((label (key) (capitalize (string-replace "_" " " key)))
+                (display (value)
+                  (pcase value ('nil "Not set") ('t "On") (':false "Off")
+                         ((pred stringp) value) (_ (json-serialize value))))
+                (diff (from to prefix)
+                  (dolist (key (sort (delete-dups (append (hash-table-keys from) (hash-table-keys to))) #'string<))
+                    (let ((a (gethash key from)) (b (gethash key to))
+                          (field (and (not prefix) (gethash key fields))))
+                      (cond
+                       ((and (not prefix) (member key '("inbox" "outbox")))
+                        (diff (niwa-connections--object a) (niwa-connections--object b) (label key)))
+                       ((and (not (and field (eq t (gethash "secret" field))))
+                             (not (equal (json-serialize a :null-object nil) (json-serialize b :null-object nil))))
+                        (push (list :label (or (and field (gethash "label" field))
+                                               (concat (when prefix (concat prefix " · ")) (label key)))
+                                    :from (display a) :to (display b)) changes)))))))
+      (diff before after nil))
+    (vconcat (nreverse changes))))
+
+(defun niwa-connections--browser-rows (workspace)
+  "Project WORKSPACE's validated connection settings for an owner viewer."
+  (vconcat
+   (cl-loop for name in (niwa-connections--names workspace) collect
+            (condition-case nil
+                (pcase-let* ((`(,rev . ,snapshot) (niwa-connections--snapshot workspace name))
+                             (`(,config ,package ,description ,effective)
+                              (niwa-connections--config workspace name snapshot))
+                             (old (niwa-workspace-inbox-connection-settings workspace name))
+                             (fields (niwa-connections--object (gethash "fields" description)))
+                             (enabled (eq t (gethash "enabled" config t)))
+                             (result (when-let* ((instance (niwa-connections--instance workspace name)))
+                                       (niwa-connector--instance-configuration instance))))
+                  (niwa-connections--check-source old effective)
+                  (append
+                   (list :name name :rev rev :connector (niwa-connector-package-name package)
+                         :version (niwa-connector-package-version package) :enabled (if enabled t :false)
+                         :status (if enabled (niwa-connections--status workspace name) "Paused")
+                         :values (gethash "values" config)
+                         :inbox (niwa-connections--object (gethash "inbox" description))
+                         :outbox (niwa-connections--object (gethash "outbox" description))
+                         :fields (vconcat
+                                  (cl-loop for key in (niwa-connections--keys fields)
+                                           for field = (gethash key fields)
+                                           collect (cons :key (cons key
+                                            (cl-loop for attr in (if (eq t (gethash "secret" field))
+                                                                     '("label" "help" "secret")
+                                                                   '("label" "help" "type" "items" "required" "minimum" "default"))
+                                                     for value = (gethash attr field)
+                                                     when value append (list (intern (concat ":" attr)) value)))))))
+                   (when (and enabled result (not (eq t (gethash "ok" result))))
+                     (let ((failure (niwa-connector-configuration-result (niwa-connector-package-name package) result)))
+                       (list :error (plist-get failure :error) :code (plist-get failure :code))))
+                   (when (niwa-connections--review-p old effective)
+                     (list :pending (niwa-connections--changes description old effective)
+                           :canKeep (if (niwa-connections--pin package description old) t :false)))))
+              (error (list :name name :code "connection-invalid-settings"
+                           :error (format "%s: Could not load settings (connection-invalid-settings). Review in Emacs." name)))))))
+
+(defun niwa-connections--browser-action (workspace frame reply)
+  "Apply an authorized FRAME in WORKSPACE and call REPLY with the result."
+  (when-let* ((result
+               (condition-case err
+                   (niwa-connections--apply-frame workspace frame reply)
+                 (niwa-connections-busy
+                  (list :ok :json-false :code "connection-busy" :message (error-message-string err)))
+                 (niwa-connections-stale
+                  (list :ok :json-false :stale t :message "Connection changed in Emacs."))
+                 (niwa-workspace-writer-held
+                  (list :ok :json-false :code "connection-writer-held"
+                        :message "Another host holds the workspace writer claim (connection-writer-held)."))
+                 (error (list :ok :json-false :code "connection-action-failed"
+                              :message "Could not apply connection settings (connection-action-failed). Review in Emacs.")))))
+    (funcall reply result)))
+
+(defun niwa-connections--apply-frame (workspace frame reply)
+  "Apply FRAME in WORKSPACE and return the result or defer REPLY for a probe."
+  (pcase-let* ((name (plist-get frame :name)) (action (plist-get frame :action))
+               (`(,rev . ,snapshot) (niwa-connections--snapshot workspace name)))
+    (catch 'connection-result
+      (unless (or (equal action "test") (equal rev (plist-get frame :rev)))
+        (signal 'niwa-connections-stale nil))
+      (pcase-let* ((`(,config ,package ,description ,saved) (niwa-connections--config workspace name snapshot))
+                   (values (plist-get frame :values))
+                   (effective (if (plist-member frame :values)
+                                  (progn (unless (hash-table-p values) (user-error "Expected a values object"))
+                                         (niwa-connections--effective package description values))
+                                saved)))
+        (pcase action
+          ("test"
+           (niwa-connections--probe workspace name package effective
+                                    (lambda (message)
+                                      (funcall reply (list :ok t :test (niwa-connector-configuration-result
+                                                                     (niwa-connector-package-name package) message)))))
+           (throw 'connection-result nil))
+          ("keep" (niwa-connections--keep workspace name config package description
+                                          (niwa-workspace-inbox-connection-settings workspace name) rev))
+          ("save"
+           (when values (puthash "values" values config))
+           (niwa-connections--save
+            workspace name config effective
+            (lambda (old proposed)
+              (let ((digest (niwa-connections--accept-digest workspace name rev config old proposed))
+                    (accept (plist-get frame :accept)))
+                (unless (or (equal digest accept)
+                            (and (null accept) (not (niwa-connections--review-p old proposed))))
+                  (throw 'connection-result
+                         (list :ok :json-false :accept
+                               (list :digest digest :disclosure (niwa-connections--disclosure proposed)
+                                     :changes (niwa-connections--changes description old proposed)))))))
+            rev))
+          (_ (user-error "Unknown connection action")))
+        (list :ok t)))))
+
+(defun niwa-connections--accept-digest (workspace name rev config old proposed)
+  "Bind acceptance of PROPOSED against OLD to WORKSPACE, NAME, REV and CONFIG."
+  (let* ((print-level nil) (print-length nil)
+         (values (niwa-connections--sorted-json (gethash "values" config)))
+         (data (prin1-to-string (list (niwa-connections--file workspace name) rev
+                                     (json-serialize values) old proposed)))
+         ;; A plain digest would let clients guess at formerly public values.
+         (key (or niwa-connections--accept-key
+                  (setq niwa-connections--accept-key (niwa-collaboration--random-bytes 32)))))
+    (base64-encode-string (gnutls-hash-mac 'SHA256 (copy-sequence key) (encode-coding-string data 'utf-8-unix)) t)))
+
+(defun niwa-connections--keep (workspace connection config package description active rev)
+  "Pin ACTIVE policy for CONNECTION in WORKSPACE at REV.
+PACKAGE and DESCRIPTION constrain what can be pinned."
+  (let ((values (niwa-connections--pin package description active)))
+    (unless values
       (user-error "The new connector description cannot preserve these values; review settings"))
-    (niwa-connections--save workspace connection config active)
-    (niwa-connections workspace)))
+    (puthash "values" values config)
+    (niwa-connections--save workspace connection config active nil rev)))
 
 (defun niwa-connections--delegate-thread (workspace connection thread-id)
   "Prompt the owner to delegate THREAD-ID on CONNECTION in WORKSPACE."
@@ -471,14 +692,15 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
 
 (defun niwa-connections--row (workspace connection)
   "Insert a view row for CONNECTION in WORKSPACE."
-  (pcase-let* ((`(,config ,package ,_description ,effective) (niwa-connections--config workspace connection))
+  (pcase-let* ((`(,rev . ,snapshot) (niwa-connections--snapshot workspace connection))
+               (`(,config ,package ,description ,effective) (niwa-connections--config workspace connection snapshot))
                (active (niwa-workspace-inbox-connection-settings workspace connection))
                (enabled (eq t (gethash "enabled" config t))))
     (insert (format "\n%s - %s - %s%s\n" connection (niwa-connector-package-name package)
                     (if enabled (niwa-connections--status workspace connection) "Paused")
                     (if (equal active effective) "" " - settings pending")))
     (insert-text-button (if (equal active effective) "Edit" "Review and accept")
-                        'action (lambda (_) (niwa-connections--form workspace connection package config)))
+                        'action (lambda (_) (niwa-connections--form workspace connection package config rev)))
     (when (member "inbox" (niwa-connector-package-provides package))
       (insert "  ")
       (insert-text-button "Inbox threads" 'action (lambda (_) (niwa-connections--show-inbox workspace connection)))
@@ -491,22 +713,22 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
     (when (and (plist-get active :rule-values) (not (equal active effective)))
       (insert "  ")
       (insert-text-button "Keep current" 'action
-                          (lambda (_) (niwa-connections--keep workspace connection config package active))))
+                          (lambda (_)
+                            (niwa-connections--keep workspace connection config package description active rev)
+                            (niwa-connections workspace))))
     (insert "  ")
     (insert-text-button (if enabled "Pause" "Resume") 'action
                         (lambda (_)
                           (niwa-workspace-writer-require workspace)
                           (puthash "enabled" (if enabled :false t) config)
-                          (niwa-connections--write workspace connection config)
+                          (niwa-connections--write workspace connection config rev)
                           (niwa-connector-stop workspace connection
                                                (lambda () (niwa-connections--sync workspace connection)))
                           (niwa-connections workspace)))
     (insert "  ")
     (insert-text-button
      "Test connection" 'action
-     (lambda (_)
-       (niwa-connector-start workspace connection package
-                             (json-parse-string (plist-get effective :provider-values)) t)))
+     (lambda (_) (niwa-connections--probe workspace connection package effective)))
     (insert "  ")
     (insert-text-button "Test rule on sample" 'action
                         (lambda (_)
@@ -543,7 +765,7 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
       (insert "\n")
       (dolist (connection (niwa-connections--names workspace))
         (condition-case err (niwa-connections--row workspace connection)
-          (error (insert (format "\n%s: %s\n" connection (error-message-string err))))))
+          (error (insert (format "\n%s: %s\n" connection (niwa-connector-redact (error-message-string err)))))))
       (goto-char (point-min)))
     (pop-to-buffer (current-buffer))))
 

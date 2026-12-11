@@ -82,6 +82,19 @@ const listing = {
   ],
 };
 
+for (const owner of [false, true]) {
+  const {lobby, nodes, sent, document} = build({owner, wanted: 'connections'});
+  lobby.show(listing);
+  lobby.connections([{name: 'forge', pending: [], status: 'Stopped'}]);
+  const tab = nodes['lobby-tabs'].children.find(node => node.id === 'lobby-tab-connections');
+  assert.equal(Boolean(tab), owner);
+  assert.equal(lobby.tab(), owner ? 'connections' : 'sessions');
+  if (owner) assert.equal(tab.textContent, 'Connections •');
+  document.listeners.visibilitychange[0]();
+  assert.deepEqual(plain(sent), owner ? [{t: 'connections-refresh'}, {t: 'connections-refresh'}]
+    : [{t: 'lobby-refresh'}]);
+}
+
 function openButton(nodes, index) {
   const row = nodes['lobby-list'].children[index];
   return row.children[row.children.length - 1];

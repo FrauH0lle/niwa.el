@@ -179,11 +179,20 @@ so callers filling frames to this bound leave room for it.")
   "Encoded bytes one unencrypted relay control may carry.")
 
 (defun niwa-collaboration--frame-decode (text)
-  "Parse JSON TEXT into a plist frame, or nil when malformed."
+  "Parse JSON TEXT into a plist frame, or nil when malformed.
+Keep connection values in their native JSON shape for settings validation."
   (condition-case nil
-      (json-parse-string text :object-type 'plist :array-type 'list
-                         :null-object nil :false-object nil)
+      (let ((frame (json-parse-string text :object-type 'plist :array-type 'list
+                                      :null-object nil :false-object nil)))
+        (when (and (equal (plist-get frame :t) "connection-action") (plist-member frame :values))
+          (plist-put frame :values (gethash "values" (json-parse-string text))))
+        frame)
     (error nil)))
+
+(defun niwa-collaboration--frame-encode (frame)
+  "Encode FRAME, preserving native JSON values in the connections listing."
+  (if (equal (plist-get frame :t) "connections") (json-serialize frame)
+    (json-encode frame)))
 
 
 ;;
@@ -653,7 +662,8 @@ losing it silently."
                                     (niwa-collaboration--binding-nonce binding))))
                        ;; A frame for one peer carries back its nonce, so the
                        ;; relay cannot answer a later connection with it.
-                       (json-encode (if nonce (plist-put (copy-sequence frame) :nonce nonce) frame)))
+                       (niwa-collaboration--frame-encode
+                        (if nonce (plist-put (copy-sequence frame) :nonce nonce) frame)))
                    (error nil))))
       (let ((bytes (string-bytes encoded)))
         (when (> bytes niwa-collaboration--max-wire-json-bytes)

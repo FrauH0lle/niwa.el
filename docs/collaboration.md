@@ -851,6 +851,20 @@ Only an owner can pause or resume a schedule from the lobby. These controls
 change the same schedule as the controls in Emacs; they cannot restart a
 finished or expired schedule. Connected guests see changes without refreshing.
 
+The owner link also has a **Connections** tab for installed Inbox and Outbox
+connections. **Test connection** checks the unsaved form without saving or
+reading or posting events, just like the Emacs form. Fields now marked secret
+are omitted from reviews, including their previous values. Failures show a host
+message and a stable code; raw connector errors stay in the Emacs log.
+If settings changed in Emacs, the browser reloads them instead of overwriting
+them. If Emacs holds the file lock and the revision has not changed, the browser
+keeps the draft so you can retry after the edit finishes. Saves check the revision
+just before replacing the file. This protects concurrent edits only from writers
+that honor Emacs file locks; an external writer that ignores the lock can still
+race the replacement. Changes that need acceptance require a second confirmation;
+existing permissions remain in force until then.
+Adding connections and editing matchers still happen in Emacs.
+
 Full and owner links see a clock badge on each listed session with a pending
 wake-up, even when the session is closed. It shows the earliest host-local due
 time (with the date if not today) and `+N` for additional pending wake-ups.

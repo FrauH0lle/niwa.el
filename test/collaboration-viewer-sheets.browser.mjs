@@ -167,6 +167,122 @@ test('a phone lobby row opens its session; Rename, Delete and Refresh wait in me
   } finally { await browser.close(); }
 });
 
+test('owner edits and confirms pending connection settings at phone size', async () => {
+  const browser = await chromium.launch();
+  const original = answers[lobbyRoom.id];
+  const changes = [{label: 'Watch issues', from: 'Off', to: 'On'}];
+  const row = {name: 'docs', connector: 'github', version: '1.0', status: 'Stopped', rev: 'r1',
+    fields: [{key: 'issues', type: 'boolean', label: 'Watch issues', default: true},
+      {key: 'token', label: 'Token', secret: true}], values: {}, pending: changes};
+  answers[lobbyRoom.id] = (frame, reply) => {
+    original(frame, reply);
+    const result = values => reply({t: frame.t, reqId: frame.reqId, ...values});
+    if (frame.t === 'connections-refresh') reply({t: 'connections', rows: [row]});
+    if (frame.action === 'test') result({ok: true, test: {ok: true, account: '@doc-bot', canRead: null, canPost: false}});
+    if (frame.action === 'save' && !frame.accept) {
+      result({accept: {digest: 'checked', disclosure: 'Matching messages start work without asking you.', changes}});
+    } else if (frame.action === 'save') {
+      result({ok: true});
+      delete row.pending;
+      reply({t: 'connections', rows: [row]});
+    }
+  };
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    const tab = page.getByRole('tab', {name: /Connections/});
+    const refresh = sent(page, 'connections-refresh');
+    await tab.click();
+    assert.equal((await refresh).ownerToken, base64url(lobbyRoom.secret.slice(48)));
+    const bounds = await rect(tab);
+    assert.ok(bounds.left + bounds.width <= PHONE.width);
+    await page.getByRole('button', {name: /docs.*Settings pending/}).click();
+    const sheet = page.getByRole('dialog', {name: /docs.*github/});
+    assert.ok(await sheet.getByText('Watch issues: Off → On', {exact: true}).isVisible());
+    assert.equal((await rect(sheet)).bottom, PHONE.height);
+    await sheet.getByRole('checkbox', {name: 'Watch issues'}).uncheck();
+    let action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Test connection'}).click();
+    assert.deepEqual((await action).values, {issues: false});
+    await sheet.getByText('✓ @doc-bot · read unknown · post ✗').waitFor();
+    await sheet.getByRole('button', {name: 'Reset to default'}).click();
+    action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Accept', exact: true}).click();
+    assert.equal((await action).accept, undefined);
+    await sheet.getByText(/Matching messages start work/).waitFor();
+    action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Accept and save'}).click();
+    const accepted = await action;
+    assert.equal(accepted.accept, 'checked');
+    assert.equal(accepted.ownerToken, base64url(lobbyRoom.secret.slice(48)));
+    assert.equal(accepted.rev, 'r1');
+    assert.deepEqual(accepted.values, {});
+    await sheet.waitFor({state: 'hidden'});
+    await page.getByRole('tab', {name: 'Connections', exact: true}).waitFor();
+    await page.getByRole('button', {name: /docs.*Stopped/}).click();
+    const criterion = 'The event describes a search regression.';
+    await sheet.getByRole('textbox', {name: 'Semantic criterion'}).fill(criterion);
+    action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Save', exact: true}).click();
+    assert.deepEqual((await action).values, {inbox: {semantic: criterion}});
+    await sheet.getByRole('button', {name: 'Accept and save'}).waitFor();
+    action = sent(page, 'connection-action');
+    await sheet.getByRole('button', {name: 'Accept and save'}).click();
+    assert.deepEqual((await action).values, {inbox: {semantic: criterion}});
+    await sheet.waitFor({state: 'hidden'});
+  } finally {
+    answers[lobbyRoom.id] = original;
+    await browser.close();
+  }
+});
+
+test('a busy connection keeps the phone draft until the listed revision changes', async () => {
+  const browser = await chromium.launch();
+  const original = answers[lobbyRoom.id];
+  const row = {name: 'docs', status: 'Stopped', rev: 'r1', values: {}, fields: []};
+  const refusals = [
+    {code: 'connection-busy', message: 'Connection is busy in Emacs. Try again.'},
+    // The file can change and then be restored before the refresh is sent.
+    {stale: true, message: 'Connection changed in Emacs.'},
+    {stale: true, message: 'Connection changed in Emacs.'},
+  ];
+  answers[lobbyRoom.id] = (frame, reply) => {
+    original(frame, reply);
+    if (frame.t === 'connection-action') {
+      reply({t: frame.t, reqId: frame.reqId, ok: false, ...refusals.shift()});
+      row.status += '.';
+      if (!refusals.length) {
+        row.rev = 'r2';
+        row.values = {inbox: {semantic: 'New in Emacs'}};
+      }
+    }
+    if (frame.t === 'connections-refresh' || frame.t === 'connection-action') reply({t: 'connections', rows: [row]});
+  };
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(lobbyRoom.link);
+    await page.getByRole('tab', {name: 'Connections'}).click();
+    await page.getByRole('button', {name: /docs.*Stopped/}).click();
+    const sheet = page.getByRole('dialog', {name: 'docs'});
+    const input = sheet.getByRole('textbox', {name: 'Semantic criterion'});
+    const save = sheet.getByRole('button', {name: 'Save', exact: true});
+    await input.fill('My unsaved criterion');
+    for (const [index, status] of ['Stopped.', 'Stopped..', 'Stopped...'].entries()) {
+      const request = sent(page, 'connection-action');
+      await save.click();
+      assert.equal((await request).values.inbox.semantic, 'My unsaved criterion');
+      // Wait until the listing that follows the refusal has been rendered.
+      await page.locator('#lobby-connections').getByText(status, {exact: true}).waitFor({state: 'attached'});
+      if (index === 0) assert.match(await sheet.getByRole('status').innerText(), /busy.*try again/i);
+      assert.equal(await input.inputValue(), index === 2 ? 'New in Emacs' : 'My unsaved criterion');
+    }
+    assert.match(await sheet.getByRole('status').innerText(), /reloaded/i);
+  } finally {
+    answers[lobbyRoom.id] = original;
+    await browser.close();
+  }
+});
+
 test('In this room is an accordion on a phone and the plain sidebar when wide', async () => {
   const browser = await chromium.launch();
   try {

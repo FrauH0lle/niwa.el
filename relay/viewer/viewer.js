@@ -81,6 +81,9 @@
   let transport = null;
 
   function send(frame) {
+    if ((frame.t === 'connections-refresh' || frame.t === 'connection-action') && credentials?.ownerToken) {
+      frame = {...frame, ownerToken: base64urlEncode(credentials.ownerToken)};
+    }
     return transport ? transport.send(frame) : Promise.resolve(false);
   }
 
@@ -406,7 +409,7 @@
     empty: document.getElementById('lobby-store-empty'),
   });
   const lobby = window.niwaLobbyView.create(
-    {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore,
+    {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore, confirmInSheet,
      navigate: link => nav.navigate(link),
      onTab: tab => nav.note({tab}),
      initialTab: () => nav.entry().tab});
@@ -582,16 +585,19 @@
   }
   // A consequential action asks again where it was pressed, never in a
   // native popup over the sheet.  BOX joins HOST until answered.
-  function confirmInSheet(host, trigger, question, label, action) {
+  function confirmInSheet(host, trigger, question, label, action, onSettle) {
     const box = el('div', 'settings-confirm');
     box.setAttribute('role', 'group');
-    const settle = () => { box.remove(); trigger.hidden = false; };
-    box.append(el('p', 'settings-confirm-text', question));
+    const settle = () => { box.remove(); trigger.hidden = false; onSettle?.(); };
+    const text = el('p', 'settings-confirm-text', question);
+    text.style.whiteSpace = 'pre-line';
+    box.append(text);
     settingsButton(box, label, question, () => { settle(); action(); }).className = 'btn';
     settingsButton(box, 'Cancel', 'Leave things as they are', settle);
     trigger.hidden = true;
     host.append(box);
     box.scrollIntoView?.({block: 'nearest'});
+    return settle;
   }
   function needsAttention(frame) {
     return Boolean(frame && (frame.paused === true || frame.issues?.length
@@ -1971,6 +1977,10 @@
       lobby.renamed(frame);
     } else if (frame.t === 'schedule-action') {
       lobby.scheduleResult(frame);
+    } else if (frame.t === 'connections') {
+      lobby.connections(frame.rows);
+    } else if (frame.t === 'connection-action') {
+      lobby.connectionResult(frame);
     } else if (frame.t === 'files') {
       files.listed(frame);
     } else if (frame.t === 'file') {

@@ -253,10 +253,10 @@
                                   (error "Missing remote ID in accepted send")) 'sent)
                         ("gone" 'gone) ("not_sent" 'refused) ("unknown" 'unknown)
                         (_ (error "Unknown connector send outcome"))))
-             (error-text (gethash "error" message))
-             (reason (and (eq 'refused outcome) (stringp error-text)
-                          (truncate-string-to-width
-                           (replace-regexp-in-string "[[:cntrl:]]" " " error-text) 300)))
+             (reason (when (eq 'refused outcome)
+                       (niwa-connector--log instance "Send refused: %s" (gethash "error" message))
+                       (format "%s: Send refused (connector-send-refused). See the connector log in Emacs."
+                               (niwa-connector-package-name (niwa-connector--instance-package instance)))))
              (evidence (list :remote-id remote :url (and (stringp url) url) :reason reason)))
         (if callback
             (progn
@@ -311,6 +311,8 @@
         (niwa-connector--instance-configuration instance) message)
   (cond
    ((niwa-connector--instance-probe instance)
+    (unless (eq t (gethash "ok" message))
+      (niwa-connector--log instance "Configuration failed: %s" (gethash "error" message)))
     (delete-process process))
    ((not (eq t (gethash "ok" message)))
     (niwa-connector--log instance "Configuration failed: %s" (gethash "error" message))
@@ -336,16 +338,36 @@
         (niwa-workspace-inbox-replay workspace connection
                                      (lambda (id) (niwa-connector--ack instance process id))))))))
 
-(defun niwa-connector-configuration-summary (message)
-  "Describe the connector's configured MESSAGE."
-  (if (eq t (gethash "ok" message))
-      (let ((account (gethash "account" message)) (readable (gethash "can_read" message))
-            (reason (gethash "error" message)))
-        (concat (format "%s (read %s, post %s)" (if (stringp account) account "Configured")
-                        (pcase readable ('t "yes") (':null "unknown") (_ "no"))
-                        (if (eq t (gethash "can_post" message)) "yes" "no"))
-                (when (and (eq readable :null) (stringp reason)) (concat ": " reason))))
-    (format "Configuration failed: %s" (or (gethash "error" message) "see connector log"))))
+(defun niwa-connector-redact (text)
+  "Return a display-safe copy of string TEXT with token-like strings masked."
+  (when (stringp text)
+    (let ((case-fold-search t))
+      (truncate-string-to-width
+       (replace-regexp-in-string
+        (concat "\\(?:bearer[ \t]+\\|\\(?:token\\|password\\|api[-_ ]key\\)[=:][ \t]*\\)"
+                "[\"']?[^[:space:]\"',;]+\\|\\(?:gh[pousr]_\\|github_pat_\\|glpat-\\|sk-\\)[[:alnum:]_-]+"
+                "\\|[[:alnum:]_-]\\{32,\\}")
+        "[redacted]" (replace-regexp-in-string "[[:cntrl:]]" " " text)) 500))))
+
+(defun niwa-connector-configuration-result (connector message)
+  "Project CONNECTOR's configured MESSAGE, keeping raw errors in its log."
+  (if (and message (eq t (gethash "ok" message)))
+      (list :ok t :account (niwa-connector-redact (gethash "account" message))
+            :canRead (pcase (gethash "can_read" message) ('t t) (':null nil) (_ :json-false))
+            :canPost (if (eq t (gethash "can_post" message)) t :json-false))
+    (let ((code (if message "connector-config-rejected" "connector-no-reply")))
+      (list :ok :json-false :code code
+            :error (format "%s: %s (%s). See the connector log in Emacs."
+                           connector (if message "Configuration rejected" "No configuration reply") code)))))
+
+(defun niwa-connector-configuration-summary (connector message)
+  "Describe CONNECTOR's configured MESSAGE, or a failure if nil."
+  (let ((result (niwa-connector-configuration-result connector message)))
+    (if (eq t (plist-get result :ok))
+        (format "● %s (read %s, post %s)" (or (plist-get result :account) "Configured")
+                (pcase (plist-get result :canRead) ('t "✓") ('nil "unknown") (_ "✗"))
+                (if (eq t (plist-get result :canPost)) "✓" "✗"))
+      (plist-get result :error))))
 
 (defun niwa-connector--finish-fetch (process id status &optional body)
   "Settle PROCESS's fetch ID with STATUS and BODY, or cancel if STATUS is nil."
@@ -451,13 +473,10 @@ Return a cancellation function."
 (defun niwa-connector--forget (instance)
   "Forget stopped INSTANCE without deleting its diagnostic log."
   (if (niwa-connector--instance-probe instance)
-      (progn
+      (unwind-protect
         (delete-directory (niwa-connector--instance-state-dir instance) t)
-        (niwa-diagnostic-message
-         (niwa-diagnostic-scope (niwa-connector--instance-workspace instance))
-         "%s" (if-let* ((message (niwa-connector--instance-configuration instance)))
-                   (niwa-connector-configuration-summary message)
-                 (format "Configuration failed: see %s" (buffer-name (niwa-connector--instance-log instance))))))
+        (funcall (niwa-connector--instance-probe instance)
+                 (niwa-connector--instance-configuration instance)))
     (remhash (niwa-connector--key (niwa-connector--instance-workspace instance)
                                  (niwa-connector--instance-connection instance))
              niwa-connector--instances))
@@ -520,7 +539,9 @@ Return a cancellation function."
 (defun niwa-connector-start (workspace connection package values &optional probe)
   "Start PACKAGE for CONNECTION in WORKSPACE with JSON object VALUES.
 Use only accepted provider settings and never credential values.  PROBE
-tests configuration without reading or posting events for the workspace."
+is a completion function for a one-shot configuration test, called with
+the configured message or nil if no reply arrived.  No events are read
+or posted by the probe."
   (unless (and (niwa-connector--name-p connection) (hash-table-p values))
     (error "Invalid connector name or values"))
   (let* ((key (niwa-connector--key workspace connection))

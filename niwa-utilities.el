@@ -2090,7 +2090,7 @@ own creating missing parents.  CODING and MODE follow
           t))
     (error nil)))
 
-(defun niwa--write-file-atomically (path content &optional coding mode)
+(defun niwa--write-file-atomically (path content &optional coding mode before-replace)
   "Replace PATH with string CONTENT through a same-directory rename.
 
 The temp file is created in PATH's own directory so the final
@@ -2104,15 +2104,18 @@ result's file modes; nil applies `default-file-modes', matching what an
 ordinary write would have produced (`make-temp-file' creates 0600,
 which must not leak into the destination).  PATH's parent directory is
 created when missing.  A remote PATH is replaced in one target program when
-the target allows it."
+the target allows it.  Local writes may call BEFORE-REPLACE with PATH just
+before the rename; if it signals, leave PATH unchanged."
+  (when (and before-replace (file-remote-p path))
+    (error "Conditional replacement requires a local file"))
   (unless (and (file-remote-p path)
                (niwa--write-remote-file-atomically
                 path content coding (or mode (default-file-modes))))
-    (niwa--write-file-atomically-1 path content coding mode)))
+    (niwa--write-file-atomically-1 path content coding mode before-replace)))
 
-(defun niwa--write-file-atomically-1 (path content coding mode)
+(defun niwa--write-file-atomically-1 (path content coding mode &optional before-replace)
   "Replace PATH with CONTENT through TRAMP or local file operations.
-CODING and MODE follow `niwa--write-file-atomically'."
+CODING, MODE and BEFORE-REPLACE follow `niwa--write-file-atomically'."
   (let ((directory (file-name-directory (expand-file-name path))))
     (make-directory directory t)
     (let ((temporary (make-temp-file
@@ -2127,6 +2130,7 @@ CODING and MODE follow `niwa--write-file-atomically'."
                 (write-region (point-min) (point-max) temporary
                               nil 'silent)))
             (set-file-modes temporary (or mode (default-file-modes)))
+            (when before-replace (funcall before-replace path))
             (rename-file temporary path t))
         (when (file-exists-p temporary)
           (delete-file temporary))))))

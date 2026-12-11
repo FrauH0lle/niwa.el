@@ -545,6 +545,33 @@ An unreadable store reserves every row without asserting its kind."
        (append (list :t "schedule-action" :reqId req)
                (if failure (list :ok :json-false :message failure) (list :ok t)))))))
 
+(declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace))
+(declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
+
+(defun niwa-collaboration-lobby--connection-frame (lobby peer frame)
+  "Handle an owner-authorized connection FRAME from PEER in LOBBY."
+  (when-let* ((guest (niwa-collaboration--guest lobby peer))
+              ((plist-get guest :owner))
+              (token (plist-get lobby :owner-token))
+              ((equal (niwa-collaboration--base64url token) (plist-get frame :ownerToken))))
+    (require 'niwa-connector-settings)
+    (let* ((workspace (plist-get lobby :workspace))
+           (req (plist-get frame :reqId))
+           (list-rows (lambda ()
+                        (niwa-collaboration--send-guarded
+                         lobby peer (list :t "connections" :rows (niwa-connections--browser-rows workspace))))))
+      (if (equal (plist-get frame :t) "connections-refresh") (funcall list-rows)
+        (when (niwa-collaboration--request-id-p req)
+          (niwa-connections--browser-action
+           workspace frame
+           (lambda (result)
+             ;; A probe may finish after the guest leaves or the link rotates.
+             (when (and (eq guest (niwa-collaboration--guest lobby peer))
+                        (equal token (plist-get lobby :owner-token)))
+               (niwa-collaboration--send-guarded
+                lobby peer (append (list :t "connection-action" :reqId req) result))
+               (funcall list-rows)))))))))
+
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.
 An owner also receives the models it may create a session on."
@@ -840,6 +867,8 @@ returns; for the lobby's own types the value is unspecified."
      (niwa-collaboration-lobby--handle-delete lobby peer frame))
     ("schedule-action"
      (niwa-collaboration-lobby--schedule-action lobby peer frame))
+    ((or "connections-refresh" "connection-action")
+     (niwa-collaboration-lobby--connection-frame lobby peer frame))
     ("rename-session"
      (niwa-collaboration-lobby--handle-rename lobby peer frame))
     ("files"
