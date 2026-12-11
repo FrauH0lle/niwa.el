@@ -15,9 +15,11 @@
 (require 'niwa-chat)
 (require 'niwa-collaboration-agent)
 (require 'niwa-collaboration)
+(require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-projection)
+(require 'niwa-collaboration-recovery)
 (require 'niwa-collaboration-task)
 (require 'niwa-collaboration-transport)
 (require 'niwa-gptel-retry)
@@ -26,6 +28,7 @@
 (require 'niwa-session-durability)
 (require 'niwa-session-rewind)
 (require 'niwa-structs)
+(require 'niwa-view-composer)
 (require 'websocket)
 (require 'niwa-session-test-support
          (file-name-concat
@@ -455,6 +458,40 @@ the room.  START replaces the child's room dial."
       (should-not (niwa-collaboration--owner room 4))
       ;; An owner is a writer as well, never instead.
       (should (plist-get (gethash 1 guests) :writable)))))
+
+(niwa-deftest niwa-collaboration--composer-context
+  (:doc "sends the initial and cleared issue audience only to the owner")
+  (with-temp-buffer
+    (let* ((niwa-collaboration--rooms (make-hash-table :test #'eq))
+           (write (niwa-collaboration--random-bytes 16))
+           (owner (niwa-collaboration--random-bytes 16))
+           (room (list :data-buffer (current-buffer) :transport 'transport
+                       :guests (make-hash-table :test #'eql)
+                       :ui-requests (make-hash-table :test #'eql)
+                       :write-token write :owner-token owner))
+           sent)
+      (puthash (current-buffer) room niwa-collaboration--rooms)
+      (niwa-view-set-issue-context (current-buffer) '("forge / issue:7"))
+      (cl-letf (((symbol-function 'niwa-collaboration--store-frame)
+                 (lambda (_room) '(:t "store-artifacts" :artifacts [])))
+                ((symbol-function 'niwa-collaboration-recovery-send) #'ignore)
+                ((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame)
+                   (when (equal "composer-context" (plist-get frame :t))
+                     (push (cons peer frame) sent))
+                   t)))
+        (dolist (peer '(1 2 3))
+          (niwa-collaboration--handle-hello
+           room peer
+           (append (list :proto niwa-collaboration--protocol-version)
+                   (when (< peer 3)
+                     (list :writeToken (niwa-collaboration--base64url write)))
+                   (when (= peer 1)
+                     (list :ownerToken (niwa-collaboration--base64url owner))))))
+        (should (equal sent '((1 :t "composer-context" :issues ["forge / issue:7"]))))
+        (setq sent nil)
+        (niwa-view-set-issue-context (current-buffer) nil)
+        (should (equal sent '((1 :t "composer-context" :issues []))))))))
 
 (niwa-deftest niwa-collaboration--handle-new-session
   (:doc "grants owners, asks for writers, and deduplicates exact requests")

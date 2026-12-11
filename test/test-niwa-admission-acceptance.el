@@ -17,6 +17,7 @@
 (require 'niwa-claude-code)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-transport)
 (require 'niwa-hooks)
 (require 'niwa-connector-settings)
@@ -608,6 +609,62 @@ Use THREAD if supplied, else the fixture's default thread."
   :doc "ACP reports the blocker once on the addressed route"
   (niwa-admission-test--blocked-assignment 'acp))
 
+(defun niwa-admission-test--browser-outbox-receipt (chat id private deliver)
+  "Connect CHAT's owner before DELIVER; check the receipt for ID, not PRIVATE."
+  (let ((niwa-collaboration-relay-url "ws://fixture.invalid") sent)
+    (cl-letf (((symbol-function 'niwa-collaboration--transport-open)
+               (lambda (&rest _) 'fixture-transport))
+              ((symbol-function 'niwa-collaboration--transport-stop) #'ignore)
+              ((symbol-function 'niwa-collaboration--transport-send)
+               (lambda (_transport peer frame) (push (cons peer frame) sent) t)))
+      (let* ((room (niwa-collaboration--start (buffer-local-value 'niwa--session chat) chat))
+             (hello (list :t "hello" :proto niwa-collaboration--protocol-version :name "Owner"
+                          :writeToken (niwa-collaboration--base64url (plist-get room :write-token))
+                          :ownerToken (niwa-collaboration--base64url (plist-get room :owner-token))))
+             (frame (list :t "outbox-receipt" :id id))
+             receipt)
+        (unwind-protect
+            (progn
+              (niwa-collaboration--dispatch-frame room 3 hello)
+              (should (plist-get (gethash 3 (plist-get room :guests)) :owner))
+              (should (plist-get room :snapshot-chunks))
+              (should-not (string-search id (prin1-to-string sent)))
+              (setq sent nil)
+              (funcall deliver)
+              (niwa-test--await 5 "The send's chat receipt was not saved"
+                (eq t (plist-get (niwa-workspace-outbox-find-send
+                                  (niwa-session-workspace (plist-get room :session)) id)
+                                 :chat-receipt)))
+              (niwa-test--await 5 "Connected owner did not receive the Outbox record"
+                (setq receipt
+                      (cl-loop for (peer . payload) in sent
+                               for record = (plist-get payload :record)
+                               when (and (memq peer '(0 3)) (equal "record" (plist-get payload :t))
+                                         (equal id (alist-get "outboxId" record nil nil #'equal)))
+                               return record)))
+              (should (equal "Public reply sent." (alist-get "text" receipt nil nil #'equal)))
+              (niwa-collaboration--dispatch-frame room 4 hello)
+              (should (cl-loop for (peer . payload) in sent
+                               thereis (and (= peer 4) (equal "snapshot-chunk" (plist-get payload :t))
+                                            (member receipt (append (plist-get payload :records) nil)))))
+              (should-not (string-search private (prin1-to-string sent)))
+              (setq sent nil)
+              (puthash 1 '(:name "Viewer") (plist-get room :guests))
+              (puthash 2 '(:name "Full" :writable t) (plist-get room :guests))
+              (dolist (peer '(1 2))
+                (niwa-collaboration--guard-guest-frame room peer frame #'niwa-collaboration--dispatch-frame))
+              (niwa-collaboration--guard-guest-frame room 3 '(:t "outbox-receipt" :id "not-in-room")
+                                                     #'niwa-collaboration--dispatch-frame)
+              (should (equal '("notice" "notice" "notice")
+                             (mapcar (lambda (entry) (plist-get (cdr entry) :t)) sent)))
+              (should-not (string-search private (prin1-to-string sent)))
+              (setq sent nil)
+              (niwa-collaboration--dispatch-frame room 3 frame)
+              (should (equal '(3) (mapcar #'car sent)))
+              (should (equal id (plist-get (cdar sent) :id)))
+              (should (string-search private (plist-get (cdar sent) :text))))
+          (niwa-collaboration-stop-session chat))))))
+
 (defun niwa-admission-test--outbox-receipt (engine &optional wait-for-chat)
   "Check ENGINE's receipt link, creating the chat late if WAIT-FOR-CHAT."
   (niwa-admission-test--with-engine engine
@@ -615,25 +672,38 @@ Use THREAD if supplied, else the fixture's default thread."
           (adapter (niwa-recording-test--start workspace connection)))
       (niwa-workspace-inbox-write-settings
        workspace connection (niwa-recording-test--settings
-                             connection 'reviewed '((:name "alice" :when (:author "alice")))))
+                             connection (if wait-for-chat 'reviewed 'allow)
+                             '((:name "alice" :when (:author "alice")))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
              (writer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
              (private "EXACT-PUBLIC-TEXT")
              (id (plist-get (niwa-workspace-outbox-stage
                              workspace connection "reply-event" private (plist-get receipt :recipient) "thread") :id))
-             (mail-id (concat "outbox-receipt:" id)))
+             (mail-id (concat "outbox-receipt:" id))
+             before)
         (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
         (should-not (niwa-recording-test--posts adapter))
-        (niwa-workspace-outbox-approve workspace id)
-        (niwa-workspace-outbox-deliver workspace id adapter)
+        (when chat (should-not (niwa-turn-busy-p chat)))
+        (setq before (length (prompts)))
+        (when wait-for-chat (niwa-workspace-outbox-approve workspace id))
+        (if wait-for-chat
+            (niwa-workspace-outbox-deliver workspace id adapter)
+          (niwa-admission-test--browser-outbox-receipt
+           chat id private (lambda () (niwa-workspace-outbox-deliver workspace id adapter))))
         (when wait-for-chat
           (niwa-test--await 5 "Receipt was not recorded for the sent reply"
             (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
           (niwa-workspace-outbox-replay workspace adapter connection)
           (should-not (plist-get (niwa-coordination--read workspace) :chat-id))
           (setq chat (niwa-coordination-chat workspace)))
-        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (niwa-test--await 5 "The chat did not display the Outbox receipt"
+          (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
+            (string-search "Public reply sent · Outbox" (buffer-string))))
         (niwa-workspace-outbox-replay workspace adapter connection)
+        (should (= before (length (prompts))))
+        (should-not (niwa-turn-busy-p chat))
+        (should-not (niwa-agent-control-wake-pending-p (buffer-local-value 'niwa--session chat)))
+        (should (= 1 (length (niwa-recording-test--posts adapter))))
         (with-current-buffer chat
           (should (= 1 (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
                                  :key (lambda (span) (plist-get (plist-get span :record) :id)) :test #'equal))))
@@ -659,6 +729,30 @@ Use THREAD if supplied, else the fixture's default thread."
   :doc "ACP records the receipt without starting a new workspace chat"
   (niwa-admission-test--outbox-receipt 'acp t))
 
+(niwa-deftest niwa-view--input-hint-display/issue-audience ()
+  (niwa-admission-test--with-engine 'gptel
+    (let* ((receipt (niwa-admission-test--submit workspace connection "issue-guidance" "alice" "Issue work." 'claimed))
+           (task (niwa-coordination--live-buffer (plist-get receipt :recipient)))
+           (view (buffer-local-value 'niwa--view-buffer task))
+           (draft ">Private guidance draft\nDo not post."))
+      (niwa-admission-test--wait-turn task "Issue work." #'prompts)
+      (with-current-buffer (niwa-view-composer-buffer view)
+        (goto-char (point-min))
+        (let ((hint (get-text-property (line-beginning-position 2) 'display)))
+          (should (stringp hint))
+          (should (string-search (concat connection " / thread") hint))
+          (should (string-search "Private guidance" hint)))
+        (niwa-view-composer-insert draft nil view)
+        (goto-char (1- (point-max)))
+        (let ((point (point)) (window (selected-window)))
+          (niwa-workspace-inbox-release workspace connection "thread")
+          (should (= point (point)))
+          (should (eq window (selected-window))))
+        (should (equal draft (niwa-view-composer-draft-text view t)))
+        (goto-char (point-min))
+        (should-not (get-text-property (line-beginning-position 2) 'display)))
+      (should-not (niwa-workspace-outbox-sends workspace)))))
+
 (defun niwa-admission-test--outbox-observer (engine)
   "Check ENGINE's subscribed session receives the sent reply as context."
   (niwa-admission-test--with-engine engine
@@ -678,7 +772,9 @@ Use THREAD if supplied, else the fixture's default thread."
              (mail-id (concat "outbox-context:" id)))
         (niwa-workspace-outbox-deliver workspace id adapter)
         (niwa-admission-test--wait-turn observer text #'prompts)
-        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (niwa-test--await 5 "The chat did not display the Outbox receipt"
+          (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
+            (string-search "Public reply sent · Outbox" (buffer-string))))
         (niwa-workspace-outbox-replay workspace adapter connection)
         (should (= 1 (length (niwa-recording-test--posts adapter))))
         (with-current-buffer observer
@@ -770,7 +866,8 @@ Use THREAD if supplied, else the fixture's default thread."
         (should (plist-get (niwa-coordination--read workspace) :chat-id))
         (should (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
         (setq chat (niwa-coordination-chat workspace))
-        (niwa-admission-test--wait-turn chat "Public reply sent." #'prompts)
+        (niwa-test--await 5 "Receipt was not recorded after reopening the chat"
+          (eq t (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
         (should (eq t (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
         (niwa-coordination-chat workspace)
         (with-current-buffer chat

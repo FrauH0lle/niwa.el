@@ -232,7 +232,7 @@ an artifact only by its record id, never by a filesystem path."
                        :presentation :shared
                        :verb
                        :execution :description :number :firstSegment :lastSegment
-                       :sender :mailType :outcome :activity :toolUseId :forkPoint :forkTurn
+                       :sender :mailType :outboxId :outcome :activity :toolUseId :forkPoint :forkTurn
                        :retryId :retryExternal))
       (when (plist-member record key)
         (push (cons (substring (symbol-name key) 1)
@@ -961,18 +961,22 @@ handled separately, and incomplete envelopes are never guessed from prose."
                   ((or (eq kind 'agent-result)
                        (and (eq kind 'agent-message)
                             (not (member type '("EXECUTION" "MONITOR" "MONITOR_TERMINAL")))))))
-        (let ((outcome (niwa-view--mail-attribute open "outcome")))
-          (list :type 'agent-notice :sender (plist-get block :id)
-                :mailType (cond ((eq kind 'agent-result) "result")
-                                ((equal type "REPORT") "report")
-                                (t "message"))
-                :outcome (if (member outcome '("completed" "errored" "interrupted"))
-                             outcome "incomplete")
-                :text (niwa-collaboration--truncate-bytes
-                       (string-trim (buffer-substring-no-properties
-                                     (plist-get block :body-start)
-                                     (plist-get block :body-end)))
-                       niwa-collaboration--max-record-text-bytes)))))))
+        (let* ((outcome (niwa-view--mail-attribute open "outcome"))
+               (sender (plist-get block :id))
+               (outbox-id (and (equal sender "/outbox") (equal type "REPORT")
+                               (niwa-view--mail-attribute open "outbox_id"))))
+          (nconc (list :type 'agent-notice :sender sender
+                       :mailType (cond ((eq kind 'agent-result) "result")
+                                       ((equal type "REPORT") "report")
+                                       (t "message"))
+                       :outcome (if (member outcome '("completed" "errored" "interrupted"))
+                                    outcome "incomplete")
+                       :text (niwa-collaboration--truncate-bytes
+                              (string-trim (buffer-substring-no-properties
+                                            (plist-get block :body-start)
+                                            (plist-get block :body-end)))
+                              niwa-collaboration--max-record-text-bytes))
+                 (when outbox-id (list :outboxId outbox-id))))))))
 
 (defun niwa-collaboration--forwarded-execution (segment &optional events)
   "Return structured background evidence for mailbox SEGMENT, or nil.

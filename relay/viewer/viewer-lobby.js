@@ -502,8 +502,8 @@
       current.trigger.textContent = current.label;
       if (frame.accept) current.confirm(frame.accept);
       else if (frame.test) {
-        const {ok, account, canRead, canPost, error} = frame.test;
-        editing.status.textContent = ok ? `✓ ${account || 'Configured'} · read ${canRead === null ? 'unknown' : canRead ? '✓' : '✗'} · post ${canPost ? '✓' : '✗'}` : `✗ ${error}`;
+        const {ok, account, canRead, canPost, credentialIsolation, error} = frame.test;
+        editing.status.textContent = ok ? `✓ ${account || 'Configured'} · read ${canRead === null ? 'unknown' : canRead ? '✓' : '✗'} · post ${canPost ? '✓' : '✗'} · ${credentialIsolation}` : `✗ ${error}`;
       } else if (frame.ok) sheet.close();
       else editing.status.textContent = frame.message || 'The connection could not be changed.';
     }

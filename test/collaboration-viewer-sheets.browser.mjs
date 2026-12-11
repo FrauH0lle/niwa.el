@@ -33,6 +33,7 @@ await new Promise(done => viewer.once('listening', done));
 
 const PHONE = {width: 375, height: 629};
 const WIDE = {width: 1200, height: 800};
+const isolation = 'credential isolation: not verified; same-account tools may have access';
 const base64url = bytes => Buffer.from(bytes).toString('base64')
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // An owner link: key, write token, owner token.
@@ -178,7 +179,8 @@ test('owner edits and confirms pending connection settings at phone size', async
     original(frame, reply);
     const result = values => reply({t: frame.t, reqId: frame.reqId, ...values});
     if (frame.t === 'connections-refresh') reply({t: 'connections', rows: [row]});
-    if (frame.action === 'test') result({ok: true, test: {ok: true, account: '@doc-bot', canRead: null, canPost: false}});
+    if (frame.action === 'test') result({ok: true,
+      test: {ok: true, account: '@doc-bot', canRead: null, canPost: false, credentialIsolation: isolation}});
     if (frame.action === 'save' && !frame.accept && !frame.values?.outbox?.reply_guidance) {
       result({accept: {digest: 'checked', disclosure: 'Matching messages start work without asking you.', changes}});
     } else if (frame.action === 'save') {
@@ -243,6 +245,69 @@ test('owner edits and confirms pending connection settings at phone size', async
   }
 });
 
+test('a shared receipt opens the exact Outbox send only for an owner', async () => {
+  const browser = await chromium.launch();
+  const original = answers[sessionRoom.id];
+  const text = 'EXACT REPLY FOR THE SECOND SEND';
+  const receipt = id => ({id, kind: 'agent-notice', mailType: 'report', sender: '/outbox',
+    outboxId: id, text: 'Public reply sent.'});
+  answers[sessionRoom.id] = (frame, reply) => {
+    if (frame.t === 'hello') {
+      reply({t: 'welcome', proto: 5, readOnly: !frame.ownerToken, recordCount: 2});
+      reply({t: 'snapshot-chunk', records: [receipt('send-1'), receipt('send-2')], final: true});
+    } else if (frame.t === 'outbox-receipt' && frame.id === 'send-2') {
+      reply({t: frame.t, id: frame.id, text});
+    }
+  };
+  try {
+    const guest = await open(browser, PHONE);
+    await guest.goto(sessionRoom.link.split('.')[0] + '.' + base64url(sessionRoom.secret.slice(0, 32)));
+    await guest.getByText('Public reply sent.', {exact: true}).last().waitFor({state: 'visible', timeout: 3000});
+    assert.equal(await guest.getByRole('button', {name: 'Open Outbox send'}).count(), 0);
+    assert.equal(await guest.getByRole('button', {name: 'Open transcript'}).count(), 0);
+    assert.equal(await guest.getByText(text).count(), 0);
+
+    const owner = await open(browser, PHONE);
+    await owner.goto(sessionRoom.link);
+    const button = owner.getByRole('button', {name: 'Open Outbox send'}).last();
+    await button.waitFor({timeout: 3000});
+    assert.equal(await owner.getByText(text).count(), 0);
+    const [frame] = await Promise.all([sent(owner, 'outbox-receipt'), button.click()]);
+    assert.equal(frame.id, 'send-2');
+    await owner.getByRole('dialog', {name: 'Outbox send'}).getByText(text).waitFor();
+    assert.doesNotMatch(await owner.locator('#transcript').innerText(), new RegExp(text));
+    assert.equal(await guest.getByText(text).count(), 0);
+  } finally {
+    answers[sessionRoom.id] = original;
+    await browser.close();
+  }
+});
+
+test('a task owner sees private issue guidance while typing and keeps the draft on release', async () => {
+  const browser = await chromium.launch();
+  const original = answers[sessionRoom.id];
+  answers[sessionRoom.id] = (frame, reply) => {
+    original(frame, response => reply(response.t === 'welcome' ? {...response, roomKind: 'task'} : response));
+    if (frame.t === 'hello') reply({t: 'composer-context', issues: ['forge / issue:7']});
+  };
+  try {
+    const page = await open(browser, PHONE);
+    await page.goto(sessionRoom.link);
+    const label = page.locator('#composer-scope');
+    const draft = page.locator('#composer-input');
+    await label.getByText('Private guidance · forge / issue:7').waitFor({timeout: 3000});
+    await draft.fill('>Draft guidance\nDo not post.');
+    assert.equal(await label.isVisible(), true);
+    await page.push[sessionRoom.id]({t: 'composer-context', issues: []});
+    await label.waitFor({state: 'hidden', timeout: 3000});
+    assert.equal(await draft.inputValue(), '>Draft guidance\nDo not post.');
+    assert.equal(await draft.evaluate(node => node === document.activeElement), true);
+  } finally {
+    answers[sessionRoom.id] = original;
+    await browser.close();
+  }
+});
+
 test('Inbox settings render semantic and default new threads to Start task without an override', async () => {
   const browser = await chromium.launch();
   const original = answers[lobbyRoom.id];
@@ -251,7 +316,8 @@ test('Inbox settings render semantic and default new threads to Start task witho
   answers[lobbyRoom.id] = (frame, reply) => {
     original(frame, reply);
     if (frame.t === 'connections-refresh') reply({t: 'connections', rows: [row]});
-    if (frame.action === 'test') reply({t: frame.t, reqId: frame.reqId, ok: true, test: {ok: true, canRead: true, canPost: true}});
+    if (frame.action === 'test') reply({t: frame.t, reqId: frame.reqId, ok: true,
+      test: {ok: true, canRead: true, canPost: true, credentialIsolation: isolation}});
   };
   try {
     const page = await open(browser, PHONE);
@@ -270,6 +336,7 @@ test('Inbox settings render semantic and default new threads to Start task witho
     assert.equal(await routing.inputValue(), 'start_task');
     assert.equal(await sheet.getByRole('button', {name: 'Save', exact: true}).isDisabled(), true);
     assert.deepEqual(await tested(), {inbox: {semantic: 'Owner criterion', future_key: 1}});
+    await sheet.getByRole('status').getByText(isolation, {exact: false}).waitFor({timeout: 3000});
     // Only the semantic override is explicit, so its reset is the one visible.
     await sheet.getByRole('button', {name: 'Reset to default'}).click();
     assert.equal(await criterion.inputValue(), '');

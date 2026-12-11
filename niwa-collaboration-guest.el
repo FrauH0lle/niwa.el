@@ -23,6 +23,10 @@
 (require 'niwa-collaboration-wake-ups)
 (require 'niwa-utilities)
 
+;; `niwa-workspace-outbox'
+(declare-function niwa-workspace-outbox-describe "niwa-workspace-outbox" (workspace send-id &optional receipt-only))
+(autoload 'niwa-workspace-outbox-describe "niwa-workspace-outbox")
+
 ;; `niwa-collaboration'
 ;; `niwa-tool-fs-read'
 (declare-function niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read" (filename))
@@ -146,6 +150,7 @@
 ;; `niwa-coordination'
 (declare-function niwa-coordination-room-owner-only-p "niwa-coordination" (room))
 (declare-function niwa-coordination-chat-room-p "niwa-coordination" (room))
+(autoload 'niwa-coordination-chat-room-p "niwa-coordination")
 (declare-function niwa-coordination-navigation "niwa-coordination" (workspace))
 (autoload 'niwa-coordination-navigation "niwa-coordination")
 (declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
@@ -209,6 +214,7 @@
 (autoload 'niwa-view--abort-data-buffer "niwa-view")
 
 ;; `niwa-view-composer'
+(defvar niwa-view--issue-context)
 (declare-function niwa-view-abort "niwa-view-composer" ())
 (declare-function niwa-view-invocation-kind
                   "niwa-view-composer" (name &optional session))
@@ -471,6 +477,24 @@ One guest's failed send does not keep the others from hearing it."
       (error (niwa-collaboration--observer-failure room err)))))
 
 (add-hook 'niwa-schedule-late-delivery-hook #'niwa-collaboration--on-late-delivery)
+
+(defun niwa-collaboration--publish-composer-context (buffer &optional only-peer)
+  "Refresh BUFFER's issue label for its owner peers.
+With ONLY-PEER, send only to that peer on hello and omit an empty label."
+  (when-let* ((room (niwa-collaboration--room-for-buffer buffer))
+              (guests (plist-get room :guests)))
+    (let ((issues (with-current-buffer buffer (bound-and-true-p niwa-view--issue-context))))
+      (when (or issues (null only-peer))
+        (let ((frame (list :t "composer-context" :issues (vconcat issues))))
+          (maphash (lambda (peer guest)
+                     (when (and (or (null only-peer) (eql only-peer peer))
+                                (plist-get guest :owner) (plist-get guest :ready))
+                       (condition-case err
+                           (niwa-collaboration--send-guarded room peer frame)
+                         (error (niwa-collaboration--observer-failure room err)))))
+                   guests))))))
+
+(add-hook 'niwa-view-issue-context-change-hook #'niwa-collaboration--publish-composer-context)
 
 (defun niwa-collaboration--coordination-destination (room guest)
   "Return ROOM's navigation fields visible to admitted GUEST.
@@ -919,6 +943,9 @@ that step."
       (dolist (step
                (list
                 (lambda () (niwa-collaboration--send-snapshot room peer))
+                (lambda ()
+                  (when (plist-get guest :owner)
+                    (niwa-collaboration--publish-composer-context (plist-get room :data-buffer) peer)))
                 (lambda () (niwa-collaboration--send-wake-ups room peer guest))
                 (lambda () (niwa-collaboration--publish-history room peer))
                 ;; Queue and busy state travel only on change, so a joining
@@ -1388,6 +1415,18 @@ the failed-enqueue cleanup."
                 (niwa-view-abort))
             (niwa-view--abort-data-buffer data-buffer)))))))
 
+(defun niwa-collaboration--handle-outbox-receipt (room peer frame)
+  "Send only owner PEER the exact Outbox send named by a ROOM receipt in FRAME."
+  (unless (niwa-collaboration--owner room peer)
+    (user-error "An owner link is required to open an Outbox send"))
+  (let ((session (plist-get room :session)) (id (plist-get frame :id)))
+    (unless (and session (stringp id) (niwa-coordination-chat-room-p room))
+      (user-error "Open Outbox receipts from workspace chat"))
+    (let ((text (niwa-workspace-outbox-describe (niwa-session-workspace session) id t)))
+      (when (niwa-collaboration--owner room peer)
+        (niwa-collaboration--transport-send (plist-get room :transport) peer
+                                            (list :t "outbox-receipt" :id id :text text))))))
+
 (defun niwa-collaboration--on-frame (data-buffer peer frame)
   "Dispatch decoded guest FRAME from PEER for DATA-BUFFER's room."
   (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
@@ -1470,6 +1509,7 @@ Types a lobby shares fall through to
 returns; for the room's own types the value is unspecified."
   (pcase (plist-get frame :t)
     ("recovery" (niwa-collaboration-recovery-handle room peer frame))
+    ("outbox-receipt" (niwa-collaboration--handle-outbox-receipt room peer frame))
     ("hello" (niwa-collaboration--handle-hello room peer frame))
     ("set-name"
      (when-let* ((guest (niwa-collaboration--guest room peer))

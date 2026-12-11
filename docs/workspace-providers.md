@@ -44,8 +44,11 @@ connections before removing their package. Removing a connection releases its
 routes, keeps its history and unsent drafts, and retires its name. Use a new
 name for a different source; Niwa never retargets old input or sends.
 
-**Credential isolation:** a connector reads its own credential; Niwa does not
-read or store it. GitHub uses `GITHUB_TOKEN` or `gh auth token`; GitLab uses
+Connection test status in Emacs and the browser says **credential isolation:
+not verified; same-account tools may have access**. Use a least-privilege
+token limited to the intended repositories and operations. A connector reads
+its own credential; Niwa does not read or store it. GitHub uses `GITHUB_TOKEN`
+or `gh auth token`; GitLab uses
 `GITLAB_TOKEN`. With an ordinary process on the same host, admitted work
 with shell access can still read `GITHUB_TOKEN`, the `gh` credential, or
 `GITLAB_TOKEN` if its account has access. For actual isolation, run the
@@ -80,7 +83,10 @@ connection and choose **Delegate this thread** on an item without a task.
 If the thread has no receipt yet, choose **Delegate for a thread** and enter
 its connector ID: `issue:7`, `pr:7` or `discussion:7` on GitHub, and
 `issue:7` or `mr:7` on GitLab. The owner types the assignment; Niwa binds the
-saved task before dispatching it. Future matching follow-ups reach that task,
+saved task before dispatching it. The task's composer in Emacs and on browser
+owner links names the connection and thread, and labels what you type as
+private guidance, not a forge reply.
+Future matching follow-ups reach that task,
 including a later mention. Binding alone grants only **Draft only** replies.
 
 ### Optional semantic filter
@@ -228,7 +234,9 @@ acknowledging a pending copy.
   authorize a post. The forge controls who can see that thread. A task may
   use StageReply's `keep_as_draft` to keep its text private even under **Allow**.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
-  instead of the reply text. If the chat does not exist yet, the receipt waits
+  instead of the reply text, without starting a model turn. In the browser,
+  only an owner can open the exact send from that receipt; its text stays out
+  of the shared transcript. If the chat does not exist yet, the receipt waits
   for its first open. Other thread observers receive the sent text as read-only
   context because connector self-echo filtering hides it from the Inbox.
   Resubscribing after an unsubscribe does not restore unread Inbox or Outbox

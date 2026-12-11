@@ -418,12 +418,32 @@ draft starts where the prompt ends."
 (defvar-local niwa-view--input-hint nil
   "Cached hint line above the composer prompt, or nil.")
 
+(defvar-local niwa-view--issue-context nil
+  "Cached issue destinations in the data buffer, or nil.")
+
+(defvar niwa-view-issue-context-change-hook nil
+  "Hook run with the data buffer after its composer issue context changes.")
+
 (defun niwa-view--input-hint-display ()
   "Return the hint and first prompt glyph for the fixed prompt cell."
-  (when niwa-view--input-hint
-    (concat niwa-view--input-hint "\n"
-            (propertize (substring niwa-view--input-prompt 0 1)
-                        'face 'niwa-view-input-prompt))))
+  (let* ((issues (and (buffer-live-p niwa--data-buffer)
+                      (buffer-local-value 'niwa-view--issue-context niwa--data-buffer)))
+         (hint (if issues
+                   (concat "Private guidance · " (string-join issues ", ")
+                           (when niwa-view--input-hint (concat " · " niwa-view--input-hint)))
+                 niwa-view--input-hint)))
+    (when hint
+      (concat hint "\n"
+              (propertize (substring niwa-view--input-prompt 0 1)
+                          'face 'niwa-view-input-prompt)))))
+
+(defun niwa-view-set-issue-context (buffer issues)
+  "Label BUFFER's composer with the private guidance audience for ISSUES."
+  (with-current-buffer buffer
+    (unless (equal niwa-view--issue-context issues)
+      (setq niwa-view--issue-context issues)
+      (niwa-view-refresh-associated-input-prompt)
+      (run-hook-with-args 'niwa-view-issue-context-change-hook buffer))))
 
 (defun niwa-view--input-prompt-string ()
   "Return the read-only input prompt below the permanent composer rail."

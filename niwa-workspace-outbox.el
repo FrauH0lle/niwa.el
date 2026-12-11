@@ -58,12 +58,20 @@
 (require 'niwa-utilities)
 
 (declare-function niwa-coordination--read "niwa-coordination" (workspace))
-(declare-function niwa-coordination--live-buffer "niwa-coordination" (session-id))
 (declare-function niwa-coordination--session-buffer "niwa-coordination" (workspace id))
+(declare-function niwa-coordination-mail-seen-p "niwa-coordination" (buffer mail-id))
+(declare-function niwa-collaboration-notify-history-changed
+                  "niwa-collaboration" (data-buffer))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control" (session id))
 (declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
                   (session record acknowledge &optional prepare))
+(declare-function niwa-session-artifacts-save "niwa-session-artifacts" (session buffer &optional settled force token))
+(declare-function niwa-session-publication-defer "niwa-session-publication" (session preparation &optional failure token))
+(declare-function niwa-tools--message-delivery-block "niwa-tools" (msg))
+(declare-function niwa-tools--message-transcript-block "niwa-tools" (message block))
+(declare-function niwa-view-rerender "niwa-view" (&optional buffer))
 (defvar niwa--session)
+(defvar niwa--view-buffer)
 
 ;;; Adapter registry (workspace + connection scoped)
 
@@ -319,27 +327,48 @@ session and is copied to no chat."
       (dolist (n notices) (princ (format "%s\n" (plist-get n :text))))
       (unless notices (princ "No notices.\n")))))
 
+(defun niwa-workspace-outbox--publish-receipt (workspace buffer id &optional token)
+  "Commit send ID's display-only receipt in BUFFER for WORKSPACE under TOKEN."
+  (with-current-buffer buffer
+    (unless (niwa-session-publication-defer
+             niwa--session
+             (lambda (gate) (niwa-workspace-outbox--publish-receipt workspace buffer id gate))
+             (lambda (err) (niwa-workspace-outbox--receipt-error workspace err)) token)
+      (let ((mail-id (concat "outbox-receipt:" id)))
+        (unless (niwa-coordination-mail-seen-p buffer mail-id)
+          (let* ((message (list :type 'REPORT :id mail-id :sender "/outbox" :recipient "/root"
+                                :meta (list :outbox-id id) :payload "Public reply sent."))
+                 (block (niwa-tools--message-transcript-block
+                         message (niwa-tools--message-delivery-block message)))
+                 (inhibit-read-only t))
+            (save-restriction
+              (widen)
+              (atomic-change-group
+                (niwa--insert-user-role-block-at-marker block)
+                (unless (niwa-session-artifacts-save niwa--session buffer nil nil token)
+                  (error "Outbox receipt could not be saved"))))
+            (when (buffer-live-p niwa--view-buffer)
+              (niwa-view-rerender niwa--view-buffer))))
+        (niwa-workspace-outbox--update
+         workspace id (lambda (record) (plist-put record :chat-receipt t)))
+        (when (fboundp 'niwa-collaboration-notify-history-changed)
+          (niwa-collaboration-notify-history-changed buffer))))))
+
+(defun niwa-workspace-outbox--receipt-error (workspace err)
+  "Report ERR without clearing WORKSPACE's pending chat receipt."
+  (niwa-diagnostic-warning
+   (niwa-diagnostic-scope workspace) 'niwa
+   (format "Outbox chat receipt is pending: %s" (error-message-string err)) :warning))
+
 (defun niwa-workspace-outbox--receipt (workspace send)
-  "Publish SEND's one-line receipt to WORKSPACE chat, once."
+  "Publish SEND's one-line receipt to WORKSPACE chat without waking it."
   (when (eq 'pending (plist-get send :chat-receipt))
     (condition-case err
-        (when-let* ((chat-id (plist-get (niwa-coordination--read workspace) :chat-id)))
-          (let ((was-live (niwa-coordination--live-buffer chat-id)))
-            (when-let* ((buffer (niwa-coordination--session-buffer workspace chat-id))
-                        (chat (buffer-local-value 'niwa--session buffer))
-                        (id (plist-get send :id))
-                        (mail-id (concat "outbox-receipt:" id)))
-              (unless (niwa-agent-control-mail-committed-p chat mail-id)
-                (niwa-agent-control-enqueue-session-mail
-                 chat (list :type 'REPORT :id mail-id :sender "/outbox" :recipient "/root"
-                            :timestamp (current-time) :meta (list :outbox-id id)
-                            :held (not was-live) :payload "Public reply sent.") nil))
-              (niwa-workspace-outbox--update
-               workspace id (lambda (record) (plist-put record :chat-receipt t))))))
+        (when-let* ((chat-id (plist-get (niwa-coordination--read workspace) :chat-id))
+                    (buffer (niwa-coordination--session-buffer workspace chat-id)))
+          (niwa-workspace-outbox--publish-receipt workspace buffer (plist-get send :id)))
       (error
-       (niwa-diagnostic-warning
-        (niwa-diagnostic-scope workspace) 'niwa
-        (format "Outbox chat receipt is pending: %s" (error-message-string err)) :warning)))))
+       (niwa-workspace-outbox--receipt-error workspace err)))))
 
 (defun niwa-workspace-outbox-reconcile-chat (workspace)
   "Publish receipts still pending for WORKSPACE's new or existing chat."
@@ -438,11 +467,14 @@ permission is `reviewed' or `allow', and a sender is registered for it."
   (let ((status (plist-get record :status)))
     (if (eq status 'refused) "not sent" (symbol-name status))))
 
-(defun niwa-workspace-outbox-describe (workspace send-id)
+(defun niwa-workspace-outbox-describe (workspace send-id &optional receipt-only)
   "Return the disclosure caveat, then SEND-ID's destination and text in WORKSPACE.
-The caveat leads so that a long reply cannot push it out of view."
-  (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
-                    (error "Unknown send: %s" send-id))))
+When RECEIPT-ONLY is non-nil, require a published chat receipt for SEND-ID."
+  (let ((record (niwa-workspace-outbox-find-send workspace send-id)))
+    (unless (and record (or (not receipt-only)
+                            (and (eq 'sent (plist-get record :status))
+                                 (eq t (plist-get record :chat-receipt)))))
+      (user-error "No such Outbox %s" (if receipt-only "receipt" "send")))
     (format "%s\n\nReply on %s (connection %s), %s%s:\n\n%s"
             niwa-workspace-inbox-disclosure
             (plist-get record :thread-id) (plist-get record :connection)

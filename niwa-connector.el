@@ -397,7 +397,8 @@ With REGISTRATION, instead serialize first reference creation and removal."
   (if (and message (eq t (gethash "ok" message)))
       (list :ok t :account (niwa-connector-redact (gethash "account" message))
             :canRead (pcase (gethash "can_read" message) ('t t) (:false :json-false) (_ nil))
-            :canPost (if (eq t (gethash "can_post" message)) t :json-false))
+            :canPost (if (eq t (gethash "can_post" message)) t :json-false)
+            :credentialIsolation "credential isolation: not verified; same-account tools may have access")
     (let ((code (if message "connector-config-rejected" "connector-no-reply")))
       (list :ok :json-false :code code
             :error (format "%s: %s (%s). See the connector log in Emacs."
@@ -407,9 +408,10 @@ With REGISTRATION, instead serialize first reference creation and removal."
   "Describe CONNECTOR's configured MESSAGE, or a failure if nil."
   (let ((result (niwa-connector-configuration-result connector message)))
     (if (eq t (plist-get result :ok))
-        (format "● %s (read %s, post %s)" (or (plist-get result :account) "Configured")
+        (format "● %s (read %s, post %s) · %s" (or (plist-get result :account) "Configured")
                 (pcase (plist-get result :canRead) ('t "✓") ('nil "unknown") (_ "✗"))
-                (if (eq t (plist-get result :canPost)) "✓" "✗"))
+                (if (eq t (plist-get result :canPost)) "✓" "✗")
+                (plist-get result :credentialIsolation))
       (plist-get result :error))))
 
 (defun niwa-connector--finish-fetch (process id status &optional body)

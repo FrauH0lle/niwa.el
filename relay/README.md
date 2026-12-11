@@ -50,6 +50,11 @@ or `value: null` for Default. The host validates the choice against the current
 model, requires idle turns and current mutation authority, and confirms the
 persisted selection in a fresh recovery snapshot.
 
+After `hello` and when an Inbox binding changes, the host sends owner peers
+a sealed `{"t":"composer-context","issues":["forge / issue:7"]}` frame for
+the bound session. An empty `issues` array clears the label. The frame carries
+only connection and thread labels, never issue bodies or drafts.
+
 Session creation sheets refresh offered `BACKEND:MODEL` labels with
 `{"t":"session-models"}`; the host replies with `models` to writable session
 guests or lobby owners only, plus an `efforts` object mapping each label whose

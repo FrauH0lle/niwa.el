@@ -59,6 +59,7 @@
 ;; `niwa-session-control-transfer'
 (declare-function niwa-session-control-transfer-root-buffer-for-id
                   "niwa-session-control-transfer" (session-id))
+(autoload 'niwa-session-control-transfer-root-buffer-for-id "niwa-session-control-transfer")
 
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-resume-id "niwa-session-persistence"
@@ -121,6 +122,22 @@ reports it when a store exists but its directory is inaccessible."
          (plist-get (niwa-workspace-inbox--thread-record workspace (plist-get thread :connection)
                                                        (plist-get thread :thread-id)) :rev)))
 
+(declare-function niwa-view-set-issue-context "niwa-view-composer" (buffer issues))
+(autoload 'niwa-view-set-issue-context "niwa-view-composer")
+
+(defun niwa-workspace-inbox--label-composer (session threads)
+  "Label SESSION's composer using its active bindings in THREADS."
+  (when-let* ((buffer (niwa-session-root-buffer session))
+              ((buffer-live-p buffer)))
+    (niwa-view-set-issue-context
+     buffer (sort (cl-loop for thread in threads
+                           for source = (plist-get thread :connection)
+                           for id = (plist-get thread :thread-id)
+                           when (and id (equal (niwa-session-session-id session)
+                                               (plist-get (plist-get thread :owner) :session)))
+                           collect (replace-regexp-in-string "[[:cntrl:]]" " " (format "%s / %s" source id)))
+                  #'string<))))
+
 (defun niwa-workspace-inbox--tx (workspace connection thread-id rev fn)
   "Change CONNECTION and THREAD-ID at REV in WORKSPACE with FN.
 Nil REV expects an absent record.  FN receives the freshly read record (or a
@@ -133,7 +150,18 @@ only after one local store write.  FN must not yield or perform effects."
       (when-let* ((new (funcall fn (if old (copy-tree old)
                                     (list :connection connection :thread-id thread-id :epoch 1)))))
         (setq new (plist-put new :rev (1+ (or rev 0))))
-        (niwa-workspace-inbox--write workspace (list :threads (cons new (remq old (plist-get store :threads)))))
+        (let* ((threads (cons new (remq old (plist-get store :threads))))
+               (old-owner (plist-get old :owner))
+               (new-owner (plist-get new :owner))
+               (before (plist-get old-owner :session))
+               (after (plist-get new-owner :session)))
+          (niwa-workspace-inbox--write workspace (list :threads threads))
+          (unless (and (equal before after)
+                       (eq (plist-get old-owner :created) (plist-get new-owner :created)))
+            (dolist (id (delete-dups (delq nil (list before after))))
+              (when-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id id))
+                          (session (buffer-local-value 'niwa--session buffer)))
+                (niwa-workspace-inbox--label-composer session threads)))))
         new))))
 
 (defun niwa-workspace-inbox--event-in (thread id)
@@ -1865,8 +1893,10 @@ facts only while the offer's optional ACTIVE predicate remains true."
 
 (defun niwa-workspace-inbox-reconcile-session (session)
   "Reconcile threads and recover interrupted unread claims on SESSION reopen."
-  (let ((workspace (niwa-session-workspace session)) (id (niwa-session-session-id session)))
-    (dolist (thread (plist-get (niwa-workspace-inbox--read workspace) :threads))
+  (let* ((workspace (niwa-session-workspace session)) (id (niwa-session-session-id session))
+         (threads (plist-get (niwa-workspace-inbox--read workspace) :threads)))
+    (niwa-workspace-inbox--label-composer session threads)
+    (dolist (thread threads)
       (let ((owner (plist-get thread :owner)))
         (when (or (equal id (plist-get owner :session)) (member id (niwa-workspace-inbox--observers thread)))
           (dolist (event (plist-get thread :events))

@@ -57,6 +57,7 @@
     busy: null,
     roster: [],
     armed: [],
+    issueContext: [],
     model: null,
     // Models the host offers for a session this guest creates.
     models: [],
@@ -290,7 +291,7 @@
     onLoaded: () => pinnedPrompt.refresh(),
     renderRecord:record => window.niwaTranscriptRenderer.renderRecord(
       record, scopeChip, artifacts.open, null, openExecutionResult,
-      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null),
+      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null, state.owner ? openOutboxSend : null),
   });
   const agents = window.niwaAgentView.create({
     send, el, scopeChip, openArtifact: artifacts.open,
@@ -438,6 +439,25 @@
   function openReportTask(id, button) {
     if (typeof state.lobby !== 'string') return flashNotice('The workspace lobby is not running.');
     lobby.open({id}, button);
+  }
+
+  let pendingOutboxSend = null;
+  function openOutboxSend(id) {
+    pendingOutboxSend = id;
+    send({t: 'outbox-receipt', id});
+  }
+
+  function showOutboxSend(frame) {
+    if (!state.owner || frame.id !== pendingOutboxSend || typeof frame.text !== 'string') return;
+    pendingOutboxSend = null;
+    const dialog = el('dialog', 'execution-result-dialog');
+    dialog.setAttribute('aria-label', 'Outbox send');
+    const close = el('button', 'btn quiet', 'Close');
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove(), {once: true});
+    dialog.append(el('h2', '', 'Outbox send'), el('pre', '', frame.text), close);
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   // Only host-resolved identifiers travel in links, not arbitrary frame
@@ -1183,7 +1203,7 @@
     const current = state.elements.get(record.id);
     const turn = window.niwaTranscriptRenderer.renderRecord(
       record, scopeChip, artifacts.open, previous || current, openExecutionResult,
-      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null);
+      path => agents.open({path}), destinationURL, state.owner ? openReportTask : null, state.owner ? openOutboxSend : null);
     if (current) {
       turn.hidden = current.hidden;
       current.replaceWith(turn);
@@ -1431,12 +1451,13 @@
     return 'Queue a follow-up for the session…';
   }
 
-  // One line under the composer saying what the next send will do: run
-  // an armed invocation, or message the main chat or an item conversation.
+  // Show the next send's invocation and audience without touching its draft.
   function renderComposerScope() {
     if (!composerScope) return;
     composerScope.replaceChildren();
     const scoped = state.filter !== 'all' && state.filter !== 'main';
+    const guidance = !scoped && state.issueContext.length
+      ? `Private guidance · ${state.issueContext.join(', ')}` : '';
     if (state.armed.length) {
       composerScope.hidden = false;
       composerScope.className = 'composer-scope armed';
@@ -1453,12 +1474,15 @@
         chip.append(clear);
         composerScope.append(chip);
       });
+      if (guidance) composerScope.append(el('span', 'scope-selection', guidance));
       return;
     }
     composerScope.className = 'composer-scope';
-    composerScope.hidden = !scoped;
+    composerScope.hidden = !scoped && !guidance;
     if (scoped) {
       composerScope.append(`Sends to ${scopeLabel(state.filter)} · its own conversation`);
+    } else if (guidance) {
+      composerScope.append(guidance);
     }
   }
 
@@ -1829,6 +1853,8 @@
       state.roomKind = frame.roomKind === 'task' || (state.owner && frame.roomKind === 'workspace')
         ? frame.roomKind : null;
       state.workspaceLink = state.owner && state.roomKind === 'task' ? frame.workspaceLink : null;
+      state.issueContext = [];
+      renderComposerScope();
       showLobbyState(frame.lobby);
       showRoomName();
       restoreDraft();
@@ -1872,6 +1898,9 @@
       else removeRecords(frame.ids);
     } else if (frame.t === 'late-delivery') {
       showLateDelivery(frame.text);
+    } else if (frame.t === 'composer-context' && state.owner && !state.readOnly) {
+      state.issueContext = Array.isArray(frame.issues) ? frame.issues.filter(issue => typeof issue === 'string') : [];
+      renderComposerScope();
     } else if (frame.t === 'queued') {
       flashNotice(typeof frame.position === 'number'
                   ? `Queued — #${frame.position} in line.`
@@ -1979,6 +2008,8 @@
       lobby.scheduleResult(frame);
     } else if (frame.t === 'connections') {
       lobby.connections(frame.rows);
+    } else if (frame.t === 'outbox-receipt') {
+      showOutboxSend(frame);
     } else if (frame.t === 'connection-action') {
       lobby.connectionResult(frame);
     } else if (frame.t === 'files') {

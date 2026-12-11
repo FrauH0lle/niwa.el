@@ -346,6 +346,10 @@ Return its exit status; a connector refusal exits with 73."
     (should (eq :null (gethash "canRead" probe)))
     (should (eq :false (gethash "canPost" probe)))
     (should-not (string-search "private detail" wire))
+    (should (equal "credential isolation: not verified; same-account tools may have access"
+                   (gethash "credentialIsolation" probe)))
+    (should (string-search (gethash "credentialIsolation" probe)
+                           (niwa-connector-configuration-summary "recording" message)))
     (should (string-search "read unknown" (niwa-connector-configuration-summary "recording" message)))))
 
 (niwa-deftest niwa-connector-configuration-result/missing-read-is-not-verified-or-denied (:quiet t)

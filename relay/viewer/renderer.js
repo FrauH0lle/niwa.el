@@ -488,8 +488,19 @@
     return details;
   }
 
-  function renderContent(record, onArtifactOpen, disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen) {
+  function renderContent(record, onArtifactOpen, disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen, onOutboxOpen) {
     if (record.kind === 'agent-notice') {
+      if (record.outboxId) {
+        const row = el('div', 'execution-breadcrumb');
+        row.append(el('span', '', record.text));
+        if (onOutboxOpen) {
+          const button = el('button', 'btn quiet', 'Open Outbox send');
+          button.type = 'button';
+          button.addEventListener('click', () => onOutboxOpen(record.outboxId));
+          row.append(button);
+        }
+        return row;
+      }
       const details = el('details', 'agent-notice');
       disclosures.set('mailbox', details);
       const summary = el('summary');
@@ -676,7 +687,7 @@
     scope.querySelectorAll('.activity-failed').forEach(fitFailure);
   }
 
-  function renderRecord(record, scopeChip, onArtifactOpen, previous, onExecutionOpen, onAgentOpen, href, onReportOpen) {
+  function renderRecord(record, scopeChip, onArtifactOpen, previous, onExecutionOpen, onAgentOpen, href, onReportOpen, onOutboxOpen) {
     const turn = el('article', `turn ${roleOf(record)}`);
     turn.dataset.recordId = record.id;
     if (record.toolUseId) turn.dataset.toolUseId = record.toolUseId;
@@ -740,7 +751,7 @@
     turn.append(rail);
     const content = el('div', 'content');
     content.append(whoLine(record, scopeChip));
-    const rendered = renderContent(record, onArtifactOpen, turn.disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen);
+    const rendered = renderContent(record, onArtifactOpen, turn.disclosures, onExecutionOpen, onAgentOpen, href, onReportOpen, onOutboxOpen);
     content.append(rendered);
     if (record.kind === 'user' || record.kind === 'assistant') {
       messageSources.set(turn, {text: typeof record.text === 'string' ? record.text : null, rendered});
