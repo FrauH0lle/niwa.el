@@ -29,7 +29,7 @@
 (defvar gptel-system-prompt)
 
 ;; `niwa-coordination'
-(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session))
+(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session ids))
 (autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
 
 ;; `niwa-agent-conversation'
@@ -1988,6 +1988,11 @@ read.  The caller owns every staged source until acknowledgement."
               (plist-get batch :artifacts) (append changed (list marker)))
         batch))))
 
+(defun niwa-session-artifacts--acknowledged-mail (session)
+  "Read settled receipt identities before freezing SESSION's transcript."
+  (when-let* ((ids (niwa-session-checkpoint-coordination-mail-ids session)))
+    (niwa-coordination-acknowledged-mail-ids session ids)))
+
 (defun niwa-session-artifacts-prepare-save
     (session buffer &optional settled force defer-comparison)
   "Freeze portable SESSION's save from BUFFER while holding its mutation gate.
@@ -2007,6 +2012,7 @@ Edits made after capture remain modified.  Nothing is published here."
   (let ((segment-artifact nil)
         saved-transcript-p frozen-proof unchanged
         frozen-tick frozen-modification-tick
+        acknowledged
         checkpoint
         (niwa-session-artifacts--critical-artifacts nil)
         (niwa-session-artifacts--collecting-critical-artifacts-p t))
@@ -2023,6 +2029,7 @@ Edits made after capture remain modified.  Nothing is published here."
         (niwa-session-artifacts-snapshot-modified
          session turn (niwa-request-file-snapshots request)
          (niwa-request-untracked-effects request))))
+    (setq acknowledged (niwa-session-artifacts--acknowledged-mail session))
     (with-current-buffer buffer
       (when (buffer-modified-p)
         ;; The writer can run before chat setup; freeze canonical bounds
@@ -2058,7 +2065,7 @@ Edits made after capture remain modified.  Nothing is published here."
                         :coding (if native coding 'no-conversion)))))))
     (setq checkpoint
           (niwa-session-checkpoint-capture
-           session "/root" (niwa-session-artifacts--live-sidecar session buffer)))
+           session "/root" (niwa-session-artifacts--live-sidecar session buffer) acknowledged))
     ;; The first capture creates the owner epoch.  No I/O or character write
     ;; separates it from the transcript freeze above.
     (when frozen-proof
@@ -2875,8 +2882,7 @@ nil if SESSION is not yet materialized."
          (niwa-session-artifacts--rotate-segment
           session buffer summary :tail-text tail-text :pending-text pending-text
           :archive-text archive-text :truncated-tail-p truncated-tail-p
-          :acknowledged (and (niwa-session-checkpoint-coordination-mail-p session)
-                             (niwa-coordination-acknowledged-mail-ids session))))))))
+          :acknowledged (niwa-session-artifacts--acknowledged-mail session)))))))
 
 (cl-defun niwa-session-artifacts--rotate-segment
     (session buffer summary &key tail-text pending-text archive-text

@@ -3326,12 +3326,14 @@ mailbox until the recipient reads it.
 
 A checkpoint that records consumption of a coordination request or report keeps
 its receipt across rotation and reopen, so replay can finish an interrupted
-delivery without showing the same mail twice. Compaction drops receipts whose
-delivery is acknowledged and whose request has settled. Rewind keeps only the
-receipts in the retained transcript that can still prevent a replay. At 64
-unresolved receipts, Niwa warns once if another receipt would exceed the limit.
-That checkpoint does not commit; pending consumption remains in the ledger
-until coordination can reconcile enough receipts for compaction to succeed.
+delivery without showing the same mail twice. Final mailbox admission also
+checks the request store, so a retry queued before acknowledgement cannot
+redeliver after pruning. Saves and compaction drop receipts whose delivery is
+acknowledged and whose request has settled. Rewind keeps only unresolved
+receipts in the retained transcript, even if a fork inherited the receipts from
+another session. At 64 unresolved receipts, Niwa warns once if another receipt
+would exceed the limit. That checkpoint does not commit; pending consumption
+stays in the ledger until a later save can prove enough acknowledgements.
 
 A checkpoint containing all of an
 unsealed predecessor's turns replaces that predecessor's pin only after its

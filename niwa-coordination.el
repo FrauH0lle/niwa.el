@@ -80,7 +80,7 @@
                   (session effort &optional buffer))
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-enqueue-session-mail "niwa-agent-control"
-                  (session record acknowledge))
+                  (session record acknowledge &optional prepare))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control"
                   (session id))
 (declare-function niwa-agent-control-session-mail-record "niwa-agent-control"
@@ -458,6 +458,16 @@ model.  The owner's launch menu never listed that model, so an assignment
                      :key (lambda (issue) (plist-get issue :id))
                      :test #'equal))))
 
+(defun niwa-coordination--mail-still-pending-p (workspace id type)
+  "Check under WORKSPACE's lock whether request ID still needs TYPE mail."
+  (niwa-coordination--with-store
+   workspace
+   (lambda (store)
+     (let ((request (cl-find id (plist-get store :requests)
+                             :key (lambda (row) (plist-get row :id)) :test #'equal)))
+       (eq (niwa-coordination--phase request)
+           (if (eq type 'REPORT) 'delivering 'launching))))))
+
 (defun niwa-coordination--send (workspace id type sender target-id text done)
   "Commit TYPE mail TEXT from SENDER to session TARGET-ID's mailbox for request ID.
 DONE receives non-nil on a committed receipt, nil on a failed commit.  Return
@@ -485,7 +495,9 @@ nil, committing nothing, when TARGET-ID is unavailable in WORKSPACE."
             (niwa-diagnostic-warning
              (niwa-diagnostic-scope workspace) 'niwa
              (format "Request %s: %s; reopen the requester to reconcile the receipt"
-                     id (error-message-string err)) :warning)))))
+                     id (error-message-string err)) :warning))))
+       ;; A queued retry can outlive the acknowledgement and its receipt.
+       (lambda (_) (niwa-coordination--mail-still-pending-p workspace id type)))
       t)))
 
 (defun niwa-coordination--dispatch-assignment (workspace request)
@@ -840,23 +852,24 @@ An unread assignment has not started; an already saved report still delivers."
                 '(launching awaiting reported delivering unknown))))
    (niwa-coordination-requests workspace)))
 
-(defun niwa-coordination-acknowledged-mail-ids (session)
-  "Return SESSION's settled mail IDs proven by the workspace request store."
-  (when-let* ((workspace (niwa-session-workspace session))
-              (sid (niwa-session-session-id session)))
-    (cl-loop for request in (ignore-errors (niwa-coordination-requests workspace))
-             for id = (plist-get request :id)
-             for status = (plist-get request :status)
-             unless (member id niwa-coordination--sending)
-             append (delq nil
-                          (list (and (eq status 'delivered)
-                                     (equal sid (plist-get request :requester-id))
-                                     (concat "report:" id))
-                                (and (memq status '(delivered undeliverable lost aborted failed))
-                                     (or (memq status '(delivered undeliverable))
-                                         (plist-get request :assignment-acknowledged))
-                                     (equal sid (plist-get request :recipient-id))
-                                     (concat "request:" id)))))))
+(defun niwa-coordination-acknowledged-mail-ids (session ids)
+  "Return the subset of IDS settled in SESSION's workspace request store.
+A fork can retain an original recipient's receipt; the mail ID identifies
+the delivery regardless of which transcript now holds it."
+  (when-let* ((ids) (workspace (niwa-session-workspace session)))
+    (let ((wanted (make-hash-table :test #'equal)) acknowledged)
+      (dolist (id ids) (puthash id t wanted))
+      (dolist (request (ignore-errors (niwa-coordination-requests workspace)))
+        (let ((id (plist-get request :id)) (status (plist-get request :status)))
+          (when (eq status 'delivered)
+            (let ((report (concat "report:" id)))
+              (when (gethash report wanted) (push report acknowledged))))
+          (when (or (memq status '(delivered undeliverable))
+                    (and (memq status '(lost aborted failed))
+                         (plist-get request :assignment-acknowledged)))
+            (let ((assignment (concat "request:" id)))
+              (when (gethash assignment wanted) (push assignment acknowledged))))))
+      acknowledged)))
 
 (defun niwa-coordination-clear-blocker (session)
   "Return why /clear must refuse in SESSION, or nil.

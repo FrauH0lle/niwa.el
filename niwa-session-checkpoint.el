@@ -159,12 +159,14 @@ owner state is created or changed."
   (when-let* ((state (niwa-session-checkpoint-state session)))
     (and (member id (niwa-session-checkpoint--state-receipts state)) t)))
 
-(defun niwa-session-checkpoint-coordination-mail-p (session)
-  "Return non-nil if SESSION has committed receipts or pending coordination mail."
+(defun niwa-session-checkpoint-coordination-mail-ids (session)
+  "Return SESSION's committed and pending coordination receipt IDs."
   (when-let* ((state (niwa-session-checkpoint-state session)))
-    (or (niwa-session-checkpoint--state-receipts state)
-        (cl-find-if (lambda (record) (memq (plist-get record :type) '(REQUEST REPORT)))
-                    (assoc-default "/root" (niwa-session-checkpoint--state-consumed state))))))
+    (append
+     (niwa-session-checkpoint--state-receipts state)
+     (cl-loop for record in (assoc-default "/root" (niwa-session-checkpoint--state-consumed state))
+              when (memq (plist-get record :type) '(REQUEST REPORT))
+              collect (plist-get record :id)))))
 
 (defun niwa-session-checkpoint-add-receipts (session sidecar &optional receipts)
   "Return SIDECAR with SESSION's recorded RECEIPTS or its current durable set."
@@ -174,7 +176,7 @@ owner state is created or changed."
       (unless (niwa-session-checkpoint--state-receipt-limit-warned state)
         (setf (niwa-session-checkpoint--state-receipt-limit-warned state) t)
         (message "Niwa: coordination receipt limit reached; unresolved mail evidence kept"))
-      (user-error "Coordination receipt limit reached; reconcile outstanding requests and compact"))
+      (user-error "Coordination receipt limit reached; reconcile outstanding requests and retry"))
     (if ids (plist-put sidecar :coordination-receipts (niwa-session-checkpoint--copy ids))
       (cl-remf sidecar :coordination-receipts)
       sidecar)))

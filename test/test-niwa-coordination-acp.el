@@ -20,6 +20,8 @@
 (require 'niwa-coordination)
 (require 'niwa-execution)
 (require 'niwa-pending-inputs)
+(require 'niwa-session-fork)
+(require 'niwa-session-publication)
 (require 'niwa-session-rewind)
 (require 'niwa-skills-ui)
 (require 'niwa-tool-exec)
@@ -368,13 +370,13 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
                                 success)
                               failure)))
                   ((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                   (lambda (recipient record done)
+                   (lambda (recipient record done &optional prepare)
                      (if (string-search marker (plist-get record :payload))
                          (progn
                            (cl-incf attempts)
                            (funcall enqueue recipient record
-                                    (lambda (success _error) (should success) (setq ack done))))
-                       (funcall enqueue recipient record done)))))
+                                    (lambda (success _error) (should success) (setq ack done)) prepare))
+                       (funcall enqueue recipient record done prepare)))))
           (setq attempts 0)
           (when native
             (niwa-claude-code-register)
@@ -443,6 +445,191 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
   (plist-get (read (niwa-session-artifacts-read-artifact session "session.meta.eld"))
              :coordination-receipts))
 
+(defun niwa-coordination-acp-test--retry-after-prune (engine)
+  "Keep a prepared report retry out of ENGINE after its receipt is pruned."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (owner (buffer-local-value 'niwa--session chat))
+           (view (buffer-local-value 'niwa--view-buffer chat))
+           (native (eq engine 'acp))
+           (trace (file-name-concat root "late-retry.jsonl"))
+           (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0)
+           (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+           (submit (symbol-function 'niwa-session-publication-submit))
+           (report "Report already read before its retry resumes.")
+           mail-id first first-ack retry retry-result)
+      (cl-labels ((received ()
+                    (cl-count-if
+                     (lambda (payload) (string-search report payload))
+                     (if native
+                         (niwa-coordination-acp-test--sent
+                          (niwa-coordination-acp-test--trace trace) "session/prompt")
+                       payloads))))
+        (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                  ((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (&rest _) '(:meta ((responseText . "Owner response."))))))
+                  ((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                   (lambda (session record done &optional prepare)
+                     (funcall enqueue session record
+                              (if (and (not first) (equal report (plist-get record :payload)))
+                                  (lambda (ok err)
+                                    (should ok)
+                                    (setq first-ack (lambda () (funcall done ok err))))
+                                done)
+                              prepare)))
+                  ((symbol-function 'niwa-session-publication-submit)
+                   (lambda (session prepare acknowledge &optional ids &rest args)
+                     (if (and (eq owner session) mail-id (member mail-id ids))
+                         (progn
+                           (if first
+                               (setq retry
+                                     (lambda ()
+                                       (apply submit session prepare
+                                              (lambda (ok err)
+                                                (setq retry-result (cons ok err))
+                                                (funcall acknowledge ok err)) ids args)))
+                             (setq first (lambda () (apply submit session prepare acknowledge ids args))))
+                           :pending)
+                       (apply submit session prepare acknowledge ids args)))))
+          (when native
+            (niwa-claude-code-register)
+            (niwa-model-set-session-provider
+             owner (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+          (let* ((request (niwa-coordination-test--delegate owner "Do the work."))
+                 (id (plist-get request :id))
+                 (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
+            (niwa-test--await 5 "Task did not read assignment"
+              (niwa-coordination--assignment-consumed-p task id))
+            (setq mail-id (concat "report:" id)
+                  niwa-coordination-test--answers '("First." "Second." "Third."))
+            (niwa-coordination-report (buffer-local-value 'niwa--session task) report)
+            (should first)
+            (niwa-coordination-replay owner)
+            (should retry)
+            (should (eq 'delivering (plist-get (niwa-coordination--get workspace id) :status)))
+            (funcall first)
+            (niwa-test--await 10 "Original report did not reach the engine"
+              (and first-ack (= 1 (received)) (not (niwa-turn-busy-p chat))))
+            (niwa-session-artifacts-save owner chat nil t)
+            (should (equal (list mail-id) (niwa-coordination-acp-test--published-receipts owner)))
+            (funcall first-ack)
+            (should (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
+            (with-current-buffer chat (niwa-compact-target--apply "Summary without report contents."))
+            (should-not (niwa-coordination-acp-test--published-receipts owner))
+            (funcall retry)
+            (niwa-test--await 10 "Report retry not acknowledged" retry-result)
+            (should (car retry-result))
+            (let ((turn (niwa-session-turn-count owner)))
+              (with-current-buffer view
+                (niwa-view-composer-insert "A later unrelated prompt.")
+                (niwa-view-send))
+              (niwa-test--await 10 "Unrelated turn did not finish"
+                (and (> (niwa-session-turn-count owner) turn) (not (niwa-turn-busy-p chat)))))
+            (should (= 1 (received)))
+            (should-not (niwa-agent-control-session-mail-record owner mail-id))))))))
+
+(niwa-deftest niwa-coordination-replay/prepared-retry-after-prune (:quiet t)
+  ,test
+  (test)
+  :doc "gptel"
+  (niwa-coordination-acp-test--retry-after-prune 'gptel)
+  :doc "ACP"
+  (niwa-coordination-acp-test--retry-after-prune 'acp))
+
+(defun niwa-coordination-acp-test--queue-acknowledged-reports (session first end)
+  "Queue fixture reports FIRST through END (exclusive) for SESSION in one commit."
+  (let ((workspace (niwa-session-workspace session)) rows records result)
+    (cl-loop for i from first below end
+             for id = (format "r-fixture-%d" i)
+             for sender = (format "task-%d" i)
+             do (push (list :id id :status 'delivered :recipient-id sender
+                            :requester-id (niwa-session-session-id session)) rows)
+             do (push (list :type 'REPORT :id (concat "report:" id)
+                            :sender sender :recipient "/root"
+                            :payload (format "Fixture report %d." i) :timestamp (current-time)) records))
+    (niwa-agent-control--enqueue-records
+     session "/root" (nreverse records) 'session-mail
+     (lambda (ok error) (setq result (cons ok error))))
+    (niwa-test--await 10 "Report batch did not commit" result)
+    (should (car result))
+    (niwa-coordination--with-store
+     workspace
+     (lambda (store)
+       (niwa-coordination--write
+        workspace (plist-put store :requests (append (plist-get store :requests) rows)))))))
+
+(defun niwa-coordination-acp-test--prompt-and-wait (buffer prompt)
+  "Send PROMPT in BUFFER and wait for its turn to settle."
+  (let* ((session (buffer-local-value 'niwa--session buffer))
+         (turn (niwa-session-turn-count session)))
+    (setq niwa-coordination-test--answers '("Owner response."))
+    (with-current-buffer (buffer-local-value 'niwa--view-buffer buffer)
+      (niwa-view-composer-insert prompt)
+      (niwa-view-send))
+    (niwa-test--await 10 "Owner turn did not finish"
+      (and (> (niwa-session-turn-count session) turn) (not (niwa-turn-busy-p buffer))))))
+
+(defun niwa-coordination-acp-test--save-at-settled-cap (engine)
+  "Save ENGINE's transcript after consuming 65 acknowledged reports."
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (owner (buffer-local-value 'niwa--session chat))
+           (niwa-claude-code-directory (file-name-concat root "claude"))
+           (acp--shutdown-grace-period 0))
+      (cl-letf (((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
+                ((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (&rest _) '(:meta ((responseText . "Owner response."))))))
+                ((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+        (when (eq engine 'acp)
+          (niwa-claude-code-register)
+          (niwa-model-set-session-provider
+           owner (niwa-model-resolve-provider "Claude Code:sonnet") chat))
+        (niwa-coordination-acp-test--queue-acknowledged-reports owner 0 65)
+        (niwa-coordination-acp-test--prompt-and-wait chat "Read the reports.")
+        (with-current-buffer chat
+          (should (= 65 (length (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))
+        (niwa-session-artifacts-save owner chat nil t)
+        (should-not (niwa-coordination-acp-test--published-receipts owner))))))
+
+(niwa-deftest niwa-coordination-replay/save-prunes-acknowledged-receipts (:quiet t)
+  ,test
+  (test)
+  :doc "gptel"
+  (niwa-coordination-acp-test--save-at-settled-cap 'gptel)
+  :doc "ACP"
+  (niwa-coordination-acp-test--save-at-settled-cap 'acp))
+
+(niwa-deftest niwa-coordination-replay/fork-rewind-prunes-inherited-receipts (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (parent (buffer-local-value 'niwa--session chat)))
+      (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+        (niwa-coordination-acp-test--queue-acknowledged-reports parent 0 32)
+        (niwa-coordination-acp-test--prompt-and-wait chat "Read first reports.")
+        (niwa-session-artifacts-save parent chat t)
+        (with-current-buffer chat
+          (should (= 32 (length (niwa-transcript-audit-buffer-spans 'mailbox-receipt))))
+          (niwa-compact-target--apply "Summary without report contents."))
+        (niwa-coordination-acp-test--queue-acknowledged-reports parent 32 65)
+        (niwa-coordination-acp-test--prompt-and-wait chat "Read remaining reports.")
+        (niwa-session-artifacts-save parent chat t)
+        (let* ((target (cdr (cl-find-if (lambda (entry) (= 2 (plist-get (cdr entry) :cum-turn)))
+                                        (niwa-session-rewind--prompt-candidates parent))))
+               (child (niwa-session-fork-create chat target 'conversation))
+               (session (buffer-local-value 'niwa--session child)))
+          (should-not (equal (niwa-session-session-id parent) (niwa-session-session-id session)))
+          (with-current-buffer child
+            (should (= 33 (length (niwa-transcript-audit-buffer-spans 'mailbox-receipt)))))
+          (niwa-coordination-acp-test--prompt-and-wait child "Discard this turn.")
+          (niwa-session-artifacts-save session child t)
+          (should (niwa-session-rewind-rewind child target 'after 'conversation (lambda (_) t)))
+          (should (= 2 (niwa-session-turn-count session)))
+          (should-not (niwa-coordination-acp-test--published-receipts session)))))))
+
 (defun niwa-coordination-acp-test--rewind-receipts (engine across-segments)
   "Rewind ENGINE across a report or keep it in an earlier segment.
 ACROSS-SEGMENTS keeps the report and rewinds in segment two."
@@ -476,13 +663,13 @@ ACROSS-SEGMENTS keeps the report and rewinds in segment two."
                      (funcall done histories nil #'ignore)
                      :pending))
                   ((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                   (lambda (recipient record done)
+                   (lambda (recipient record done &optional prepare)
                      (if (equal report (plist-get record :payload))
                          (progn
                            (cl-incf attempts)
                            (funcall enqueue recipient record
-                                    (lambda (ok _) (should ok) (setq ack done))))
-                       (funcall enqueue recipient record done)))))
+                                    (lambda (ok _) (should ok) (setq ack done)) prepare))
+                       (funcall enqueue recipient record done prepare)))))
           (when native
             (niwa-claude-code-register)
             (niwa-model-set-session-provider
@@ -536,7 +723,7 @@ ACROSS-SEGMENTS keeps the report and rewinds in segment two."
     (let* ((chat (niwa-coordination-chat workspace))
            (owner (buffer-local-value 'niwa--session chat))
            (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
-           ack)
+           pending-acks unacknowledged)
       (dotimes (index 13)
         (let* ((request (niwa-coordination-test--delegate owner (format "Task %d." index)))
                (id (plist-get request :id))
@@ -547,23 +734,30 @@ ACROSS-SEGMENTS keeps the report and rewinds in segment two."
             (niwa-coordination--assignment-consumed-p task id))
           (setq niwa-coordination-test--answers '("Report received."))
           (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                     (lambda (session record done)
+                     (lambda (session record done &optional prepare)
                        (funcall enqueue session record
-                                (if (< index 12) done (lambda (ok _) (should ok) (setq ack mail-id)))))))
+                                (lambda (ok err)
+                                  (should ok)
+                                  (if (< index 12)
+                                      (push (lambda () (funcall done ok err)) pending-acks)
+                                    (setq unacknowledged mail-id)))
+                                prepare))))
             (niwa-coordination-report (buffer-local-value 'niwa--session task) marker)
             (niwa-test--await 5 "Report never reached its requester"
               (and (cl-some (lambda (payload) (string-search marker payload)) payloads)
                    (not (niwa-turn-busy-p chat)))))
-          (should (eq (if (< index 12) 'delivered 'delivering)
-                      (plist-get (niwa-coordination--get workspace id) :status)))
+          (should (eq 'delivering (plist-get (niwa-coordination--get workspace id) :status)))
           (niwa-abort task)
           (niwa-session-artifacts-save owner chat nil t)
           (when (= index 11)
+            (should (= 12 (length pending-acks)
+                       (length (niwa-coordination-acp-test--published-receipts owner))))
+            (mapc #'funcall pending-acks)
             (with-current-buffer chat (niwa-compact-target--apply "Twelve tasks completed."))
             (should-not (niwa-coordination-acp-test--published-receipts owner)))))
-      (should ack)
+      (should unacknowledged)
       (with-current-buffer chat (niwa-compact-target--apply "One acknowledgement is missing."))
-      (should (equal (list ack) (niwa-coordination-acp-test--published-receipts owner))))))
+      (should (equal (list unacknowledged) (niwa-coordination-acp-test--published-receipts owner))))))
 
 (defun niwa-coordination-acp-test--waiting-for-subtask (engine &optional outcome close)
   "End a helper's turn on ENGINE before its subtask reaches OUTCOME.

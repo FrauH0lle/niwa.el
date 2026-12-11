@@ -224,8 +224,9 @@
       (niwa-test--await 5 "Task did not read assignment"
         (niwa-coordination--assignment-consumed-p task id))
       (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                 (lambda (to record _done)
-                   (setq publish (lambda () (funcall enqueue to record (lambda (ok _) (should ok))))))))
+                 (lambda (to record _done &optional prepare)
+                   (setq publish (lambda () (funcall enqueue to record (lambda (ok _) (should ok))
+                                                     prepare))))))
         (niwa-coordination-report (buffer-local-value 'niwa--session task) "One result."))
       (cl-letf (((symbol-function 'niwa-coordination-mail-seen-p)
                  (lambda (buffer identity)
@@ -256,11 +257,12 @@
       (niwa-test--await 5 "Task did not read assignment"
         (niwa-coordination--assignment-consumed-p task id))
       (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                 (lambda (recipient record done)
+                 (lambda (recipient record done &optional prepare)
                    (funcall enqueue recipient record
                             (lambda (success error)
                               (should success)
-                              (setq acknowledge (lambda () (funcall done success error))))))))
+                              (setq acknowledge (lambda () (funcall done success error))))
+                            prepare))))
         (niwa-coordination-report (buffer-local-value 'niwa--session task) "Exact report body."))
       (niwa-test--await 5 "Report commit did not acknowledge" acknowledge)
       (should (niwa-coordination-mail-seen-p chat mail-id))

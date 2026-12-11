@@ -24,7 +24,7 @@
 (autoload 'backtrace-to-string "backtrace")
 
 ;; `niwa-coordination'
-(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session))
+(declare-function niwa-coordination-acknowledged-mail-ids "niwa-coordination" (session ids))
 (autoload 'niwa-coordination-acknowledged-mail-ids "niwa-coordination")
 
 ;; `niwa-agent-control'
@@ -876,7 +876,7 @@ BUFFER contains the already trimmed last segment of the retained history."
             (collect-ids))))
       (with-current-buffer buffer (collect-ids)))
     (when ids
-      (cl-set-difference ids (niwa-coordination-acknowledged-mail-ids session) :test #'equal))))
+      (cl-set-difference ids (niwa-coordination-acknowledged-mail-ids session ids) :test #'equal))))
 
 (defun niwa-session-rewind--stage-rewind
     (session candidate target staging-path staging-buffer publication)
