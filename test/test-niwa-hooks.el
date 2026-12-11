@@ -2007,18 +2007,16 @@ Return the words the hook scripts logged to ROOT's log file."
               (should (niwa-plugins-enable "demo" workspace)))
             (should (equal '("a1") (niwa-hooks-test--run-logged root session workspace)))
             (write-script "2")
-            ;; A legacy file reappearing with the new hashes is adopted
-            ;; without them.
+            ;; Neither untracked nor tracked hashes grant script approval.
             (forge)
             (niwa-test--with-captured-diagnostics nil
               (should-not (niwa-hooks-test--run-logged root session workspace)))
-            (should-not (file-exists-p (niwa-plugins--project-state-file workspace)))
-            ;; A tracked file supplies activation, never script approval.
-            (forge)
+            (should (file-exists-p (niwa-plugins--project-state-file workspace)))
             (write-region ".niwa/state/\nlog\n" nil ".gitignore" nil 'silent)
             (git "init" "-q")
             (git "add" ".gitignore" ".niwa/plugins.eld")
             (git "commit" "-q" "-m" "plugins")
+            (niwa-hooks-invalidate-config)
             (niwa-test--with-captured-diagnostics nil
               (should-not (niwa-hooks-test--run-logged root session workspace)))
             (should (file-exists-p (niwa-plugins--project-state-file workspace))))

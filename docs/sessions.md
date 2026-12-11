@@ -2792,7 +2792,7 @@ a stale fixed sidecar in it is converted, or dropped when it cannot be.
 
 A project root also renames its workspace state under `.niwa`, after
 checking that every session is closed: the
-`input-history`, `plugins` and `skills-state` files, any old
+`input-history` and `skills-state` files, any old
 `permissions.el` file, artifact `meta` and version `index` files, schedules
 and their runs,
 the artifact and instruction lease records under `leases/`,
@@ -2812,6 +2812,13 @@ With all Niwa processes for the project stopped, the same project command
 moves `.niwa/instructions.eld` (or `.niwa/instructions.el`) to
 `.niwa/state/instructions.eld` without changing its bytes. It refuses to merge
 multiple instruction stores: keep copies and reconcile them before retrying.
+It also moves untracked `.niwa/plugins.eld` (or `.niwa/plugins.el`) to
+`.niwa/state/plugins.eld` unchanged, refusing malformed or competing files.
+Tracked `.niwa/plugins.eld` remains shared activation. If Git cannot confirm
+tracking, the file stays in place. Rename a tracked `.niwa/plugins.el` to
+`.niwa/plugins.eld` in Git before migrating. Workspace files never grant
+[plugin hook consent](skills.md).
+
 For schedules that have fired but lack `:last-claimed-at`, it adds the overlap
 index from the latest earlier claimed run or run with a session. It preserves
 run files and refuses missing or invalid history before writing. The project

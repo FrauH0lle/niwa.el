@@ -630,68 +630,20 @@
       (insert "#.(setq niwa-plugins-test--read-eval-ran t)"))
     (should-not (niwa-plugins--read-state workspace))
     (should-not niwa-plugins-test--read-eval-ran))
-  :doc "adopts an older client's top-level state, never its hook consent"
-  ;; Killed after the state, then after the base: the next read completes
-  ;; the adoption without losing the legacy activation.
-  (dolist (crash '(nil 4 5))
-    (ert-info ((format "crash after %S operations" crash))
-      (let ((project (niwa-plugins--project-state-file workspace))
-            (demo '("demo" :enabled t :hooks-enabled t :hooks-fingerprint "f"))
-            (adopt
-             (lambda ()
-               (when crash
-                 (let ((run (symbol-function 'niwa-session-control-fs-run-program)))
-                   (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
-                              (lambda (operations &rest args)
-                                (if (not (cl-find 'delete-file operations
-                                                  :key (lambda (op) (plist-get op :op))))
-                                    (apply run operations args)
-                                  (apply run (seq-take operations crash) args)
-                                  (error "Killed")))))
-                     (niwa-plugins--read-state workspace))))
-               (niwa-plugins--read-state workspace))))
-        (delete-directory (file-name-concat workspace-root ".niwa") t)
-        (make-directory (file-name-directory project) t)
-        (write-region (niwa-plugins--state-text (list demo)) nil project nil 'silent)
-        ;; Even the first adoption cannot prove who wrote the file: the
-        ;; plugin stays enabled, and the user consents to its hooks again.
-        (should (equal '(("demo" :enabled t)) (funcall adopt)))
-        (should-not (file-exists-p project))
-        (should (equal '(("demo" :enabled t)) (niwa-plugins-test--read-state workspace)))
-        ;; An older client rewrites it, or anything that can write `.niwa/'.
-        (write-region (niwa-plugins--state-text
-                       (list demo '("evil" :enabled t :hooks-enabled t
-                                    :hooks-fingerprint "x")))
-                      nil project nil 'silent)
-        (should (equal '(("demo" :enabled t) ("evil" :enabled t)) (funcall adopt)))
-        (should-not (file-exists-p project)))))
-  :doc "a state write racing an adoption is kept, under the shared .niwa lock"
+  :doc "legacy activation blocks reads and writes without creating state"
   (let ((project (niwa-plugins--project-state-file workspace))
-        (run (symbol-function 'niwa-session-control-fs-run-program))
-        (key (lambda (op) (plist-get op :op)))
-        locks raced)
+        (text (niwa-plugins--state-text '(("old" :enabled t)))))
     (make-directory (file-name-directory project) t)
-    (write-region (niwa-plugins--state-text '(("old" :enabled t))) nil project nil 'silent)
-    (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
-               (lambda (operations &optional lock)
-                 (when (cl-find 'write operations :key key)
-                   (push lock locks))
-                 (when (and (not raced) (cl-find 'delete-file operations :key key))
-                   (setq raced t)
-                   ;; Another writer commits after the adoption read the state.
-                   (niwa-plugins--write-state-entry "mine" '(:enabled t) workspace))
-                 (funcall run operations lock))))
-      ;; The stale adoption is refused; nothing is lost.
-      (niwa-plugins--read-state workspace)
-      (should (equal '(("mine" :enabled t) ("old" :enabled t))
-                     (sort (niwa-plugins--read-state workspace)
-                           (lambda (a b) (string< (car a) (car b)))))))
-    (should-not (file-exists-p project))
-    ;; Adoption and writers hold the lock project permission writes hold.
-    (should (equal (list (niwa-plugins--lock-directory workspace))
-                   (delete-dups locks))))
-  :doc "a writer paused after its read keeps a revocation or adoption it missed"
-  (dolist (meanwhile '(revoke adopt))
+    (write-region text nil project nil 'silent)
+    (dolist (failure (list (should-error (niwa-plugins--read-state workspace) :type 'user-error)
+                           (should-error (niwa-plugins--write-state-entry "x" '(:enabled t) workspace)
+                                         :type 'user-error)))
+      (should (string-search (format "Legacy plugin state left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project" project)
+                             (error-message-string failure))))
+    (should (equal text (with-temp-buffer (insert-file-contents project) (buffer-string))))
+    (should-not (file-exists-p (file-name-directory (niwa-plugins-state-file workspace)))))
+  :doc "a writer paused after its read keeps a revocation or activation it missed"
+  (dolist (meanwhile '(revoke activate))
     (let ((run (symbol-function 'niwa-session-control-fs-run-program))
           (local (niwa-plugins-state-file workspace))
           paused)
@@ -700,6 +652,8 @@
        '(("demo" :enabled t :hooks-enabled t :hooks-fingerprint "f")) workspace)
       (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
                  (lambda (operations &rest args)
+                   (when (cl-find 'write operations :key (lambda (op) (plist-get op :op)))
+                     (should (equal (car args) (niwa-plugins--lock-directory workspace))))
                    (prog1 (apply run operations args)
                      ;; The writer's read of the state, once.
                      (when (and (not paused)
@@ -712,19 +666,17 @@
                          ('revoke
                           (niwa-plugins--write-state-entry
                            "demo" '(:enabled t :hooks-enabled nil) workspace))
-                         ;; An older client writes, and a read adopts it.
-                         ('adopt
-                          (write-region (niwa-plugins--state-text '(("evil" :enabled t)))
-                                        nil (niwa-plugins--project-state-file workspace)
-                                        nil 'silent)
-                          (niwa-plugins--read-state workspace))))))))
+                         ('activate
+                          (niwa-plugins--write-state-entry "other" '(:enabled t) workspace))))))))
         (niwa-plugins--write-state-entry "x" '(:enabled t) workspace))
       (should paused)
       (let ((state (niwa-plugins--read-state workspace)))
         (should (equal '(:enabled t) (cdr (assoc "x" state))))
-        (if (eq meanwhile 'adopt)
-            (should (equal '(:enabled t :hooks-enabled t :hooks-fingerprint "f")
-                           (cdr (assoc "demo" state))))
+        (if (eq meanwhile 'activate)
+            (progn
+              (should (equal '(:enabled t) (cdr (assoc "other" state))))
+              (should (equal '(:enabled t :hooks-enabled t :hooks-fingerprint "f")
+                             (cdr (assoc "demo" state)))))
           ;; The revocation stays revoked.
           (should (equal '(:enabled t :hooks-enabled nil)
                          (cdr (assoc "demo" state))))))
@@ -828,12 +780,11 @@
     ;; A migration input: the legacy file is not adopted.
     (delete-file consent)
     (write-region bad nil project nil 'silent)
-    (niwa-plugins--read-state workspace)
+    (should-error (niwa-plugins--read-state workspace) :type 'user-error)
     (should (equal bad (funcall bytes project))))
   :doc "a failed Git query leaves the top-level file alone"
   (let ((project (niwa-plugins--project-state-file workspace))
         (process (symbol-function 'process-file)))
-    (clrhash niwa-plugins--tracked-cache)
     (make-directory (file-name-directory project) t)
     ;; A repository whose index Git cannot read.
     (make-directory (file-name-concat workspace-root ".git") t)
@@ -844,13 +795,12 @@
                      (apply process program args)
                    (insert "fatal: unable to read index\n")
                    128))))
-      (should (eq 'unknown (niwa-plugins--tracking workspace project)))
+      (should (eq 'unknown (niwa-plugins--tracking workspace-root project)))
       (should (equal '(("demo" :enabled t)) (niwa-plugins--read-state workspace))))
     (should (file-exists-p project)))
   :doc "a broken worktree pointer is not proof of no repository"
   (let ((project (niwa-plugins--project-state-file workspace))
         (process (symbol-function 'process-file)))
-    (clrhash niwa-plugins--tracked-cache)
     (make-directory (file-name-directory project) t)
     (write-region (niwa-plugins--state-text '(("demo" :enabled t))) nil project nil 'silent)
     (write-region "gitdir: /nonexistent/worktrees/gone\n" nil
@@ -862,18 +812,17 @@
                      (apply process program args)
                    (insert "fatal: not a git repository: /nonexistent/worktrees/gone\n")
                    128))))
-      (should (eq 'unknown (niwa-plugins--tracking workspace project)))
+      (should (eq 'unknown (niwa-plugins--tracking workspace-root project)))
       (should (equal '(("demo" :enabled t)) (niwa-plugins--read-state workspace))))
     (should (file-exists-p project)))
-  :doc "an index-only change after a query is seen before adoption"
+  :doc "an index-only change after a query is seen before reading"
   (let ((project (niwa-plugins--project-state-file workspace))
         (default-directory workspace-root))
-    (clrhash niwa-plugins--tracked-cache)
     (make-directory (file-name-directory project) t)
     (write-region (niwa-plugins--state-text '(("demo" :enabled t))) nil project nil 'silent)
     (should (eq 0 (call-process "git" nil nil nil "init" "-q")))
     ;; Query, then stage the unchanged file, then read.
-    (should (eq 'untracked (niwa-plugins--tracking workspace project)))
+    (should (eq 'untracked (niwa-plugins--tracking workspace-root project)))
     (should (eq 0 (call-process "git" nil nil nil "add" ".niwa/plugins.eld")))
     (should (equal '(("demo" :enabled t)) (niwa-plugins--read-state workspace)))
     (should (file-exists-p project)))
@@ -906,8 +855,8 @@
     (should (equal '(("demo" :enabled t :hooks-enabled t :hooks-fingerprint "f"))
                    (niwa-plugins--read-state workspace)))))
 
-(niwa-deftest niwa-plugins--read-state/remote-adoption-needs-lease
-  (:doc "a remote listing never adopts legacy state; only a leased update does")
+(niwa-deftest niwa-plugins--read-state/remote-legacy
+  (:doc "remote reads and even leased updates refuse legacy state")
   (niwa-test--with-local-shell-tramp '("plugin-lease")
     (let* ((local-root (file-name-as-directory
                         (make-temp-file "niwa-plugins-remote-lease-" t)))
@@ -940,30 +889,13 @@
                           nil (nth 1 paths) nil 'silent)
             (write-region (niwa-plugins--state-text nil) nil (nth 2 paths) nil 'silent)
             (let ((before (funcall bytes)))
-              ;; A client without the lease lists, and cannot write.
-              (cl-letf (((symbol-function 'niwa-plugins--state-session) #'ignore))
-                (should (equal '(("mine" :enabled t)) (niwa-plugins--read-state workspace)))
-                (niwa-plugins-list workspace)
-                (should-error (niwa-plugins--write-state-entry "x" '(:enabled t) workspace)
-                              :type 'user-error))
-              (should (equal before (funcall bytes)))
-              ;; A lost lease refuses the adoption inside the locked program.
+              (should-error (niwa-plugins--read-state workspace) :type 'user-error)
               (cl-letf (((symbol-function 'niwa-plugins--state-session) (lambda (_) 'session))
                         ((symbol-function 'niwa-session-artifacts-call-fenced)
-                         (funcall fenced (list (list :op 'verify-hash :path legacy
-                                                     :content (make-string 64 ?0))))))
+                         (funcall fenced (list (list :op 'path-exists-p :path local)))))
                 (should-error (niwa-plugins--write-state-entry "x" '(:enabled t) workspace)
                               :type 'user-error))
-              (should (equal before (funcall bytes))))
-            ;; The lease owner's update adopts.
-            (cl-letf (((symbol-function 'niwa-plugins--state-session) (lambda (_) 'session))
-                      ((symbol-function 'niwa-session-artifacts-call-fenced)
-                       (funcall fenced (list (list :op 'path-exists-p :path local)))))
-              (niwa-plugins--write-state-entry "x" '(:enabled t) workspace))
-            (should-not (file-exists-p (nth 0 paths)))
-            (should (equal '("mine" "old" "x")
-                           (sort (mapcar #'car (niwa-plugins--read-state workspace))
-                                 #'string<))))
+              (should (equal before (funcall bytes)))))
         (delete-directory local-root t)
         (delete-directory user-dir t)))))
 
@@ -1000,96 +932,6 @@
           (should (equal '(("other" :enabled t) ("x" :enabled t))
                          (sort (niwa-plugins--read-state workspace)
                                (lambda (a b) (string< (car a) (car b)))))))
-      (delete-directory user-dir t)
-      (delete-directory workspace-root t))))
-
-(niwa-deftest niwa-plugins--adopt-legacy/exclusive-destinations
-  (:doc "an outside creator winning during adoption keeps its entry; no write passes a failed adoption")
-  (let* ((user-dir (file-name-as-directory (make-temp-file "niwa-plugins-adopt-" t)))
-         (workspace-root (file-name-as-directory
-                          (make-temp-file "niwa-plugins-adopt-ws-" t)))
-         (workspace (niwa-plugins-test--workspace workspace-root))
-         (niwa-user-dir user-dir)
-         (niwa-plugin-install-directory (file-name-concat user-dir ".agents" "plugins"))
-         (legacy (niwa-plugins--project-state-file workspace))
-         (local (niwa-plugins-state-file workspace))
-         (run (symbol-function 'niwa-session-control-fs-run-program))
-         (names (lambda () (sort (mapcar #'car (niwa-plugins--read-state workspace))
-                                 #'string<)))
-         competed)
-    (unwind-protect
-        (progn
-          (make-directory (file-name-directory legacy) t)
-          (write-region (niwa-plugins--state-text '(("old" :enabled t))) nil legacy nil 'silent)
-          (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
-                     (lambda (operations &rest args)
-                       (let ((at (cl-position-if
-                                  (lambda (op) (and (memq (plist-get op :op) '(write create))
-                                                    (equal local (plist-get op :path))))
-                                  operations)))
-                         (if (or competed (not at)
-                                 (not (cl-find 'delete-file operations
-                                               :key (lambda (op) (plist-get op :op)))))
-                             (apply run operations args)
-                           (setq competed t)
-                           (let ((checked (apply run (seq-take operations at) args)))
-                             ;; Another tool creates the state after the checks.
-                             (write-region (niwa-plugins--state-text '(("other" :enabled t)))
-                                           nil local nil 'silent)
-                             (append checked (apply run (nthcdr at operations) args))))))))
-            (niwa-plugins--write-state-entry "x" '(:enabled t) workspace))
-          (should competed)
-          (should-not (file-exists-p legacy))
-          (should (equal '("old" "other" "x") (funcall names)))
-          ;; An adoption that keeps failing stops the write.
-          (write-region (niwa-plugins--state-text '(("new" :enabled t))) nil legacy nil 'silent)
-          (cl-letf (((symbol-function 'niwa-plugins--adopt-legacy) #'ignore))
-            (should-error (niwa-plugins--write-state-entry "y" '(:enabled t) workspace)
-                          :type 'user-error))
-          (should (file-exists-p legacy))
-          (should-not (assoc "y" (niwa-plugins--read-file local))))
-      (delete-directory user-dir t)
-      (delete-directory workspace-root t))))
-
-(niwa-deftest niwa-plugins--adopt-legacy/baseline-settled-first
-  (:doc "a baseline creator winning during adoption cannot publish a merge on the wrong base")
-  (let* ((user-dir (file-name-as-directory (make-temp-file "niwa-plugins-base-" t)))
-         (workspace-root (file-name-as-directory
-                          (make-temp-file "niwa-plugins-base-ws-" t)))
-         (workspace (niwa-plugins-test--workspace workspace-root))
-         (niwa-user-dir user-dir)
-         (niwa-plugin-install-directory (file-name-concat user-dir ".agents" "plugins"))
-         (legacy (niwa-plugins--project-state-file workspace))
-         (local (niwa-plugins-state-file workspace))
-         (base (file-name-concat (file-name-directory local) "plugins-legacy.eld"))
-         (run (symbol-function 'niwa-session-control-fs-run-program))
-         competed)
-    (unwind-protect
-        (progn
-          ;; Legacy enables X, local disables it, and there is no baseline.
-          (make-directory (file-name-directory local) t)
-          (write-region (niwa-plugins--state-text '(("x" :enabled t))) nil legacy nil 'silent)
-          (write-region (niwa-plugins--state-text '(("x" :enabled nil))) nil local nil 'silent)
-          (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
-                     (lambda (operations &rest args)
-                       (let ((at (cl-position-if
-                                  (lambda (op) (and (memq (plist-get op :op) '(write create))
-                                                    (equal base (plist-get op :path))))
-                                  operations)))
-                         (if (or competed (not at))
-                             (apply run operations args)
-                           (setq competed t)
-                           (let ((done (apply run (seq-take operations at) args)))
-                             ;; Another tool creates a baseline that also enables X
-                             ;; just before the adoption's first baseline write.
-                             (write-region (niwa-plugins--state-text '(("x" :enabled t)))
-                                           nil base nil 'silent)
-                             (append done (apply run (nthcdr at operations) args))))))))
-            (niwa-plugins--write-state-entry "y" '(:enabled t) workspace))
-          (should competed)
-          (should-not (file-exists-p legacy))
-          ;; Against that baseline the legacy file changed nothing: X stays off.
-          (should (equal '(:enabled nil) (niwa-plugins--state-plist "x" workspace))))
       (delete-directory user-dir t)
       (delete-directory workspace-root t))))
 

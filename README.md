@@ -1516,10 +1516,10 @@ even if it was already migrated to 0.8.0. When upgrading from before 0.7.0, also
 run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** Run the migration script at the project
-root to move an old note store into `.niwa/state/` and update saved schedules.
-Niwa will not do either on first read. A Git-tracked `.niwa/plugins.eld` stays
-where it is and remains the activation source; untracked legacy plugin state
-still moves on first read.
+root to move an old note store and untracked plugin activation into
+`.niwa/state/` and update saved schedules. Niwa refuses legacy state rather
+than moving it on first read. A Git-tracked `.niwa/plugins.eld` stays where
+it is and remains the activation source.
 On interactive open, Niwa asks once about project hooks, executable skills,
 and enabled plugin hooks that need [workspace trust](docs/hooks.md#trust-and-permissions).
 If the files or named scripts change, it asks only about new or changed

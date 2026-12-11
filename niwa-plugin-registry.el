@@ -57,6 +57,7 @@
 ;; `niwa-utilities'
 (declare-function niwa--write-file-atomically
                   "niwa-utilities" (path content &optional coding mode))
+(autoload 'niwa-diagnostic-user-error "niwa-utilities")
 (autoload 'niwa--write-file-atomically "niwa-utilities")
 
 ;; `niwa-workspace'
@@ -629,148 +630,42 @@ not read."
            when (eq (and consent t) (and (memq key niwa-plugins--consent-keys) t))
            append (list key value)))
 
-(defvar niwa-plugins--tracked-cache (make-hash-table :test #'equal)
-  "Recent Git answers for project plugin files, by path.")
+(defun niwa-plugins--tracking (root file)
+  "Return `tracked', `untracked' or `unknown' for plugin FILE under ROOT.
+A broken worktree pointer can look like a non-repository, so require
+an absent `.git' entry above ROOT before treating it as outside Git."
+  (with-temp-buffer
+    (let* ((default-directory (file-name-as-directory root))
+           (status (condition-case nil
+                       (process-file "git" nil t nil "ls-files" "-z" "--"
+                                     (file-local-name file))
+                     (error nil))))
+      (cond
+       ((eq status 0) (if (> (buffer-size) 0) 'tracked 'untracked))
+       ((and (integerp status) (not (locate-dominating-file default-directory ".git")))
+        'untracked)
+       (t 'unknown)))))
 
-(defun niwa-plugins--tracking (workspace file &optional fresh)
-  "Return `tracked', `untracked' or `unknown' for WORKSPACE's plugin FILE.
-`unknown' means Git could not answer; a file is `untracked' outside any
-repository only when no `.git' entry exists above it, since a broken
-worktree pointer also fails as \"not a git repository\".  FRESH skips the
-cache, as a destructive adoption must."
-  (let ((mtime (file-attribute-modification-time (file-attributes file)))
-        (cached (gethash file niwa-plugins--tracked-cache)))
-    ;; shortcut: a 2 s answer keyed by FILE's mtime spares repeated reads a Git
-    ;; call; an index change shows within it, and always before an adoption.
-    (if (and (not fresh) cached (equal mtime (car cached))
-             (< (float-time (time-since (nth 1 cached))) 2))
-        (nth 2 cached)
-      (let ((answer
-             (with-temp-buffer
-               (let* ((default-directory
-                       (file-name-as-directory (niwa-workspace-root workspace)))
-                      (status (condition-case nil
-                                  (process-file "git" nil t nil "ls-files" "-z" "--"
-                                                (file-local-name file))
-                                (error nil))))
-                 (cond
-                  ((eq status 0) (if (> (buffer-size) 0) 'tracked 'untracked))
-                  ((and (integerp status)
-                        (not (locate-dominating-file default-directory ".git")))
-                   'untracked)
-                  (t 'unknown))))))
-        (if (eq answer 'unknown)
-            (remhash file niwa-plugins--tracked-cache)
-          (puthash file (list mtime (current-time) answer) niwa-plugins--tracked-cache))
-        answer))))
-
-(defun niwa-plugins--merge-legacy (base legacy local)
-  "Return LOCAL with LEGACY's activation changes since BASE, never consent."
-  (let ((result (copy-tree local)))
-    (dolist (name (delete-dups (mapcar #'car (append base legacy))) result)
-      (let ((old (assoc name legacy)))
-        (unless (equal (niwa-plugins--keys (cdr old))
-                       (niwa-plugins--keys (cdr (assoc name base))))
-          (let ((consent (niwa-plugins--keys (cdr (assoc name result)) t)))
-            (setq result (assoc-delete-all name result))
-            (when old
-              (setq result (append result
-                                   (list (cons name (append (niwa-plugins--keys (cdr old))
-                                                            consent))))))))))))
-
-(defun niwa-plugins--adopt-legacy (workspace &optional proof)
-  "Move WORKSPACE's untracked top-level plugin state into `state/'.
-Nothing proves who wrote it, so its activation changes since the last
-adopted file apply, but never its hook consent: the user consents once
-more.  A concurrent change leaves the file for the next read.  A remote
-session's lease PROOF leads the locked program, so only the lease owner
-migrates and deletes shared files."
-  (let* ((legacy (niwa-plugins--project-state-file workspace))
-         (local (niwa-plugins-state-file workspace))
-         (base (file-name-concat (file-name-directory local) "plugins-legacy.eld"))
-         (reads (niwa-session-control-fs-run-program
-                 (mapcar (lambda (path)
-                           (list :op 'read :path path :coding 'no-conversion :optional t))
-                         (list legacy local base))))
-         (bytes (mapcar (lambda (result)
-                          (and (eq (plist-get result :status) 'ok)
-                               (niwa-session-control-fs-program-value result)))
-                        reads))
-         ;; An unreadable input refuses the adoption and stays as it is.
-         (state (cl-mapcar (lambda (data file)
-                             (and data (niwa-plugins--parse-strict
-                                        (decode-coding-string data 'utf-8-unix) file)))
-                           bytes (list legacy local base))))
-    ;; Recheck the index right before anything destructive.  Return `skip'
-    ;; when there is nothing to adopt, nil when a destination changed.
-    (if (not (and (car state) (eq 'untracked (niwa-plugins--tracking workspace legacy t))))
-        'skip
-      (let* ((put (lambda (path data content coding)
-                    ;; A destination read absent is created exclusively, so a
-                    ;; creator outside the lock keeps its file.
-                    (list :op (if data 'write 'create) :path path
-                          :content content :coding coding)))
-             (results
-             (niwa-session-artifacts-fenced-results
-              proof
-              (niwa-session-control-fs-run-program
-               (append
-                proof
-                (list (list :op 'make-directory
-                          :path (directory-file-name (file-name-directory local))
-                          :optional t))
-                ;; Every input merged is proven unchanged.
-                (cl-loop for path in (list legacy local base) for data in bytes
-                         when data
-                         collect (list :op 'verify-hash :path path
-                                       :content (secure-hash 'sha256 data)))
-                ;; The merge depends on the base, so an absent one is settled
-                ;; before the merge is published: created exclusively as an
-                ;; empty state, which merges like none.  A creator winning it
-                ;; stops the program with nothing published.
-                (unless (nth 2 bytes)
-                  (list (funcall put base nil (niwa-plugins--state-text nil)
-                                 'utf-8-unix)))
-                ;; State, then base, then removal: after a crash or conflict
-                ;; at any point the next attempt rereads and merges again.
-                (list (funcall put local (nth 1 bytes)
-                               (niwa-plugins--state-text
-                                (niwa-plugins--merge-legacy
-                                 (nth 2 state) (car state) (nth 1 state)))
-                               'utf-8-unix)
-                      (list :op 'write :path base :content (car bytes)
-                            :coding 'no-conversion)
-                      (list :op 'delete-file :path legacy)))
-               (niwa-plugins--lock-directory workspace)))))
-        (unless (cl-some (lambda (result)
-                           (memq (plist-get result :status) '(mismatch absent conflict)))
-                         (cdr results))
-          (mapc #'niwa-session-control-fs-program-value (cdr results))
-          t)))))
+(defun niwa-plugins--project-activation (workspace)
+  "Return WORKSPACE's shared activation file, refusing legacy state.
+When Git cannot answer, treat the file as tracked."
+  (let ((project (niwa-plugins--project-state-file workspace))
+        (root (niwa-workspace-root workspace)))
+    (when (file-exists-p project)
+      (when (eq 'untracked (niwa-plugins--tracking root project))
+        (niwa-diagnostic-user-error
+         root
+         "Legacy plugin state left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
+         project))
+      project)))
 
 (defun niwa-plugins--read-state (&optional workspace)
-  "Read persistent plugin state for WORKSPACE.
-A tracked top-level file supplies activation, otherwise the file under
-`state/' does.  Hook consent comes from the user's store only, see
-`niwa-plugins--user-consent'.  An untracked top-level file is an older client's
-and is adopted first; until that succeeds it lists plugins without
-enabling hooks.  Remotely, only an authorized update adopts, see
-`niwa-plugins--change-state': reading proves no lease.  When Git cannot
-say, the file is left alone and read as tracked."
+  "Read WORKSPACE activation and apply only the user's hook consent."
   (when workspace
-    (let ((project (niwa-plugins--project-state-file workspace))
-          (local (niwa-plugins-state-file workspace)))
-      (niwa-plugins--user-consent
-       (cond
-        ((not (file-exists-p project)) (niwa-plugins--read-file local))
-        ((not (eq 'untracked (niwa-plugins--tracking workspace project)))
-         (niwa-plugins--read-file project))
-        ((and (not (file-remote-p local))
-              (eq t (ignore-errors (niwa-plugins--adopt-legacy workspace))))
-         (niwa-plugins--read-file local))
-        (t (or (niwa-plugins--read-file local)
-               (niwa-plugins--read-file project))))
-       workspace))))
+    (niwa-plugins--user-consent
+     (niwa-plugins--read-file (or (niwa-plugins--project-activation workspace)
+                                  (niwa-plugins-state-file workspace)))
+     workspace)))
 
 (defun niwa-plugins--state-session (workspace)
   "Return the live session authorized to mutate WORKSPACE plugin state."
@@ -893,39 +788,19 @@ The write proves the bytes read are unchanged in one program under the
   "Apply FUNCTION to WORKSPACE's plugin state alist and persist the result.
 The state is read once and written only if unchanged since.  On a conflict
 FUNCTION applies again to what is stored now, up to three times, so a
-concurrent adoption or consent change survives.  With a tracked top-level
-file, activation goes there and hook consent stays under `state/'."
+concurrent activation or consent change survives.  A tracked top-level
+file supplies activation; hook consent stays in the user store."
   (let ((local (or (niwa-plugins-state-file workspace)
                    (error "No workspace for plugin state")))
-        (project (niwa-plugins--project-state-file workspace)))
-    ;; Adopts an untracked legacy file first, so it is not written around:
-    ;; each attempt rereads every input, and no write proceeds past a
-    ;; failed adoption.  Remotely the adoption migrates and deletes shared
-    ;; files, so it runs inside the session's fence with the lease proof.
-    (when (and (file-exists-p project)
-               (eq 'untracked (niwa-plugins--tracking workspace project)))
-      (let ((session (and (file-remote-p local)
-                          (or (niwa-plugins--state-session workspace)
-                              (user-error "Remote plugin state requires its live session")))))
-        (unless (cl-loop
-                 repeat 3
-                 thereis (if session
-                             (niwa-session-artifacts-call-fenced
-                              session (lambda (&optional proof)
-                                        (niwa-plugins--adopt-legacy workspace proof)))
-                           (niwa-plugins--adopt-legacy workspace)))
-          (user-error "Older plugin state changed during each of three adoptions; try again"))))
+        (project (niwa-plugins--project-activation workspace)))
     ;; A local program pins parents and locks `.niwa/', so both must exist.
     ;; Remote writes create nothing before publication.
     (unless (file-remote-p local)
       (niwa-session-control-fs-make-directory
        (directory-file-name (file-name-directory local)) t))
-    (let ((project (and (file-exists-p project)
-                        (not (eq 'untracked (niwa-plugins--tracking workspace project)))
-                        project)))
-      (unless (cl-loop repeat 3
-                       thereis (niwa-plugins--try-update workspace function local project))
-        (user-error "Plugin state changed during each of three attempts; try again")))
+    (unless (cl-loop repeat 3
+                     thereis (niwa-plugins--try-update workspace function local project))
+      (user-error "Plugin state changed during each of three attempts; try again"))
     ;; Enablement and consent decide which plugin hooks resolve, so every
     ;; state write leaves the memoized hook configuration stale.  Guarded
     ;; rather than required: hooks depends on plugins, not the other way.

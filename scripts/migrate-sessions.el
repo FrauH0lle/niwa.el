@@ -21,6 +21,7 @@
 (require 'subr-x)
 (require 'seq)
 (require 'niwa-implementation-policy)
+(require 'niwa-plugin-registry)
 (require 'niwa-structs)
 (require 'niwa-session-codec)
 (require 'niwa-session-publication)
@@ -580,7 +581,7 @@ independent sessions continue.  Unsafe ownership aborts before any writes."
 ;;; Workspace and user state
 
 (defconst niwa-migrate-workspace--v0.6.0-families
-  '("\\`\\(?:permissions\\|input-history\\|plugins\\|skills-state\\)\\.el\\'"
+  '("\\`\\(?:permissions\\|input-history\\|skills-state\\)\\.el\\'"
     "\\`artifacts/\\.state/[^/]+/\\(?:meta\\|versions/index\\)\\.el\\'"
     "\\`schedules/[^/]+/\\(?:schedule\\|runs/[0-9]+\\)\\.el\\'"
     "\\`leases/\\(?:artifacts/[^/]+\\|instructions\\)/\\(?:[0-9]\\{20\\}\\|\\(?:fences/fence\\|requests/\\(?:request\\|decision\\)\\)-[0-9]\\{20\\}\\)\\.el\\'"
@@ -701,6 +702,30 @@ an interrupted run repeat.  Reads and parses every record before any write."
         (error "Not a regular instruction store move: %s to %s" (car old) target))
       (cons (car old) target))))
 
+(defun niwa-migrate-workspace--v0.9.0-plugin-move (state)
+  "Plan moving untracked activation under workspace directory STATE."
+  (let* ((root (file-name-directory (expand-file-name state)))
+         (old (file-name-concat state "plugins.el"))
+         (project (file-name-concat state "plugins.eld"))
+         (parent (file-name-concat state "state"))
+         (target (file-name-concat parent "plugins.eld"))
+         (source (if (or (file-exists-p old) (file-symlink-p old)) old project)))
+    (when (or (file-exists-p source) (file-symlink-p source))
+      (when (and (equal source old) (or (file-exists-p project) (file-symlink-p project)))
+        (error "Both %s and %s exist; resolve them before migrating" old project))
+      (cond
+       ((eq 'untracked (niwa-plugins--tracking root (expand-file-name source)))
+        (when (or (file-exists-p target) (file-symlink-p target))
+          (error "Multiple plugin states under %s; keep copies and reconcile them before migrating" state))
+        (unless (and (file-regular-p source) (not (file-symlink-p source))
+                     (not (file-symlink-p parent))
+                     (or (not (file-exists-p parent)) (file-directory-p parent)))
+          (error "Not a regular plugin state move: %s to %s" source target))
+        (niwa-plugins--parse-strict (niwa-migrate--read-text source) source)
+        (cons source target))
+       ((equal source old)
+        (error "Cannot prove %s untracked; check Git and rename shared activation to %s in Git" old project))))))
+
 (defun niwa-migrate-workspace--v0.8.0-overlap-index (path id last)
   "Return the newest overlap candidate before LAST for schedule ID at PATH."
   (unless (integerp last) (error "Invalid schedule overlap index source: %s" path))
@@ -773,13 +798,19 @@ of a file exist, or when a record is unreadable."
                      state niwa-migrate-workspace--v0.6.0-families))
              (schedules (niwa-migrate-workspace--schedule-writes state))
              (writes (append (niwa-migrate-workspace--capture-writes journal)
-                             (niwa-migrate-workspace--expiry-writes journal))))
+                             (niwa-migrate-workspace--expiry-writes journal)))
+             ;; Check the index after the other scans, just before moving.
+             (plugin (niwa-migrate-workspace--v0.9.0-plugin-move state)))
+         (when plugin
+           (make-directory (file-name-directory (cdr plugin)) t)
+           (rename-file (car plugin) (cdr plugin)))
          (dolist (write (append writes (plist-get schedules :writes)))
            (niwa-migrate--replace (car write) (cdr write)))
          (when instruction
            (make-directory (file-name-directory (cdr instruction)) t)
            (push instruction moves))
          (niwa-migrate--apply-moves moves)
+         (when plugin (push plugin moves))
          (let ((records (cl-count-if (lambda (write) (string-match-p "/expiry/[^/]+\\.json\\'" (car write)))
                                      writes)))
            (if (or moves writes (plist-get schedules :writes))
@@ -817,7 +848,8 @@ Return the session rows of `niwa-migrate-sessions', followed by a
   (let ((state (file-name-concat directory ".niwa")))
     (when (file-directory-p state)
       (when (file-symlink-p state) (error "Project state directory is a symbolic link"))
-      ;; An invalid schedule must not leave the project half-upgraded.
+      ;; Invalid workspace inputs must not leave sessions half-upgraded.
+      (niwa-migrate-workspace--v0.9.0-plugin-move state)
       (niwa-migrate-workspace--schedule-writes state))
     (let ((report (niwa-migrate-sessions directory)))
       (if (file-directory-p state)

@@ -144,22 +144,10 @@ as project trust writes do, and change only the plugins they touch.
 Activation stays in the workspace: `.niwa/state/plugins.eld`, or a tracked
 top-level `.niwa/plugins.eld` that a project shares; niwa then reads which
 plugins are enabled from it and writes activation changes back to it.
-An untracked top-level `.niwa/plugins.eld` is where older versions kept the
-state. niwa moves it into `state/` on the next read only when Git proves it
-untracked, rechecking the index right before; if Git cannot answer, the file
-is left alone and read like a tracked one. The move keeps which plugins
-are enabled but not their hook consent: nothing proves who last wrote that
-file, so hooks wait for one new consent. If an older client writes it again,
-its activation changes since the last adopted file are merged in, again
-without hook consent. The adoption writes the new state before it records
-the adopted file and removes the old one, so an interrupted adoption repeats
-on the next read without losing changes. It proves every file it merged is
-unchanged and creates a missing destination exclusively; if another writer
-got there first, the old file stays and the adoption rereads and merges
-again, and a change that cannot adopt it is refused rather than written
-around it. For a remote workspace, reading
-never adopts: until a plugin-state change adopts it with the session's lease
-proof inside the same locked program, listing reads the files as they are.
+Niwa refuses to read or update activation when the top-level file is
+untracked. Close Niwa and run the [migration script](sessions.md#explicit-session-migration)
+on the project root. If Git cannot answer, Niwa treats the file as tracked
+and the migration leaves it in place.
 
 Every plugin-state write replaces the file through a rename, so an
 interrupted write leaves the previous activations and hook consent intact
@@ -167,10 +155,9 @@ rather than a truncated file, which the reader would treat as no state at
 all. Every change, such as enabling a plugin or revoking hook consent, reads
 the state once, applies itself, and writes only if what it read is
 unchanged; otherwise it applies again to what is stored now, at most three
-times, then asks the user to retry. A concurrent adoption, consent change or
-second Emacs therefore never brings back an entry another writer changed. A
-local write and an adoption also hold the workspace's `.niwa/` lock. A state
-file read as absent is created exclusively, so a file another tool created
+times, then asks the user to retry. Local activation writes also hold the
+workspace's `.niwa/` lock. A state file read as absent is created
+exclusively, so a file another tool created
 meanwhile is reread and merged rather than replaced.
 
 For a remote workspace, plugin-state mutations additionally require the

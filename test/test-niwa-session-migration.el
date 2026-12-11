@@ -5,6 +5,7 @@
 
 ;;; Code:
 
+(require 'niwa-plugin-registry)
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -638,18 +639,69 @@ independent of the converter: plain text substitution, no shared helpers."
         (progn
           (dolist (name (append niwa-migration-test--workspace-families
                                 niwa-migration-test--workspace-kept))
-            (niwa-migration-test--put state name))
+            (niwa-migration-test--put state name (when (equal name "plugins.el") "nil")))
           (let ((row (niwa-migrate-workspace root)))
             (should (eq 'migrated (plist-get row :status)))
             (should (= (length niwa-migration-test--workspace-families) (plist-get row :files))))
           (dolist (name niwa-migration-test--workspace-families)
-            (let ((new (if (equal name "instructions.el") "state/instructions.eld"
-                         (replace-regexp-in-string "\\.el\\(\\.1\\)?\\'" ".eld\\1" name))))
-              (should (equal name (niwa-migration-test--text (file-name-concat state new))))
+            (let ((new (pcase name
+                         ("instructions.el" "state/instructions.eld")
+                         ("plugins.el" "state/plugins.eld")
+                         (_ (replace-regexp-in-string "\\.el\\(\\.1\\)?\\'" ".eld\\1" name)))))
+              (should (equal (if (equal name "plugins.el") "nil" name)
+                             (niwa-migration-test--text (file-name-concat state new))))
               (should-not (file-exists-p (file-name-concat state name)))))
           (dolist (name niwa-migration-test--workspace-kept)
             (should (equal name (niwa-migration-test--text (file-name-concat state name)))))
           (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t)))
+
+  :doc "project migration moves untracked activation once and ignores workspace consent"
+  (let* ((root (make-temp-file "niwa-migration-plugins-" t))
+         (niwa-user-dir (file-name-concat root "user"))
+         (state (file-name-concat root ".niwa"))
+         (text (niwa-plugins--state-text '(("demo" :enabled t :hooks-enabled t :hooks-fingerprint "x"))))
+         (legacy (niwa-migration-test--put state "plugins.eld" text))
+         (local (file-name-concat state "state" "plugins.eld"))
+         (default-directory (file-name-as-directory root)))
+    (unwind-protect
+        (progn
+          (should (zerop (process-file "git" nil nil nil "init" "-q")))
+          (rename-file legacy (file-name-concat state "plugins.el"))
+          (should (zerop (process-file "git" nil nil nil "add" ".niwa/plugins.el")))
+          (should-error (niwa-migrate-project root))
+          (should (zerop (process-file "git" nil nil nil "mv" ".niwa/plugins.el" ".niwa/plugins.eld")))
+          (should (eq 'current (plist-get (cdr (assoc "workspace" (niwa-migrate-project root))) :status)))
+          (should (equal text (niwa-migration-test--text legacy)))
+          (should (zerop (process-file "git" nil nil nil "rm" "--cached" ".niwa/plugins.eld")))
+          (should (eq 'migrated (plist-get (cdr (assoc "workspace" (niwa-migrate-project root))) :status)))
+          (should-not (file-exists-p legacy))
+          (should (equal text (niwa-migration-test--text local)))
+          (should (equal '(("demo" :enabled t))
+                         (niwa-plugins--read-state (niwa-workspace--create :root root))))
+          (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t)))
+
+  :doc "plugin conflicts and malformed inputs block unrelated moves"
+  (let* ((root (make-temp-file "niwa-migration-plugins-" t))
+         (state (file-name-concat root ".niwa"))
+         (other (niwa-migration-test--put state "permissions.el" "nil"))
+         (legacy (niwa-migration-test--put state "plugins.eld" "nil"))
+         (local (niwa-migration-test--put state "state/plugins.eld" "()")))
+    (unwind-protect
+        (progn
+          (should-error (niwa-migrate-project root))
+          (should (equal "nil" (niwa-migration-test--text legacy)))
+          (should (equal "()" (niwa-migration-test--text local)))
+          (delete-file local)
+          (niwa-migration-test--put state "plugins.eld" "(")
+          (should-error (niwa-migrate-project root))
+          (should (equal "(" (niwa-migration-test--text legacy)))
+          (delete-file legacy)
+          (make-symbolic-link other legacy)
+          (should-error (niwa-migrate-project root))
+          (should (file-symlink-p legacy))
+          (should (file-exists-p other)))
       (delete-directory root t)))
 
   :doc "moves instruction bytes and rebuilds the prior overlap index without changing runs"
