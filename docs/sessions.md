@@ -313,7 +313,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.8.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.9.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -1105,7 +1105,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.8.0` and the persisted session format is `v0.8.0`:
+The package release is `0.9.0` and the persisted session format is `v0.9.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2560,10 +2560,11 @@ that record; new ordinary chat with an inactive Goal uses the baseline.
 Already-admitted turns retain their snapshot through settlement. Child work
 does not inherit the root's model policy.
 
-There is no migration for this Goal shape. Older records without
-`:implementation-policy` and malformed policies load as no Goal; transcript
-history stays readable. This does not change the top-level session schema or
-introduce an older-Goal compatibility reader.
+Older records without `:implementation-policy` and malformed policies load as
+no Goal; transcript history stays readable. An implementation policy with the
+retired `:permission-mode` key instead blocks loading to preserve the saved
+Goal. Remove the key with the [offline migration command](#explicit-session-migration),
+not by saving a replacement Goal.
 
 The Goal's `:tokens-incomplete-p` flag preserves
 missing native usage across save and reopen; the numeric count then records only
@@ -2747,7 +2748,11 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0`. The `v0.8.0` step adds
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0`. The `v0.9.0` step removes the
+retired `:permission-mode` from a stored Goal policy. It keeps the model,
+reasoning effort and all other Goal state. Only the old `ask`, `edits` and
+`full-auto` values are recognized; any other value blocks conversion.
+The `v0.8.0` step adds
 `:latest-late-delivery`. It preserves an already recorded receipt, otherwise
 sets it to `nil`; it neither infers delivery from mail nor replays a wake-up.
 Publication head names and journal pins stay unchanged in this step.
@@ -2809,9 +2814,10 @@ moves `.niwa/instructions.eld` (or `.niwa/instructions.el`) to
 multiple instruction stores: keep copies and reconcile them before retrying.
 For schedules that have fired but lack `:last-claimed-at`, it adds the overlap
 index from the latest earlier claimed run or run with a session. It preserves
-run files and refuses missing or unreadable history rather than guessing.
-Until migrated, Niwa refuses the old instruction path and leaves unindexed
-schedules unarmed.
+run files and refuses missing or invalid history before writing. The project
+command also removes known retired permission modes from schedule policies,
+preserving all other fields. Until migrated, Niwa refuses either old instruction
+path and refuses schedules with an obsolete policy or missing overlap index.
 
 Validation uses a private staging copy and checks metadata and publication
 checksums. A v0.6.0 session is copied and renamed first, so the validation reads

@@ -8,6 +8,7 @@
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
+(require 'niwa-workspace-schedule)
 ;; Name the source: stale bytecode beside the script would otherwise shadow the
 ;; converter under test.
 (require 'niwa-migrate-session
@@ -390,6 +391,63 @@ independent of the converter: plain text substitution, no shared helpers."
   (when (file-exists-p file)
     (with-temp-buffer (insert-file-contents file) (buffer-string))))
 
+(niwa-deftest niwa-migrate-session-v0.8.0 (:quiet t)
+  ,test
+  (test)
+  :doc "an obsolete Goal policy refuses loading instead of dropping saved work"
+  (niwa-migration-test--with-source niwa-session-codec-format-version
+    (let* ((goal (niwa-session-codec--goal-to-plist
+                  (niwa-goal--create :id "legacy" :objective "Keep this Goal" :status 'active
+                                     :tokens-used 0 :time-used-seconds 0 :turns-run 0
+                                     :created-at "created" :updated-at "updated")))
+           (policy '(:model-provider "Provider:Model" :reasoning-effort high :permission-mode ask))
+           (path (file-name-concat source "session.meta.eld")))
+      (niwa-migrate-session--write path (plist-put old :goal (plist-put goal :implementation-policy policy)))
+      (let ((bytes (niwa-migration-test--text path)))
+        (should (string-search "scripts/migrate-sessions.el"
+                               (error-message-string
+                                (should-error (niwa-session-persistence-load-sidecar path)))))
+        (should-error (niwa-session-codec-deserialize
+                       (niwa-migrate-session--read path) (niwa-session-workspace session)))
+        (should (equal bytes (niwa-migration-test--text path))))))
+
+  :doc "migrates published Goal policy without guessing a mode or dropping other fields"
+  (niwa-migration-test--with-source "v0.8.0"
+    (let* ((manifest-path (file-name-concat source head))
+           (manifest (niwa-migrate-session--read manifest-path))
+           (entry (cdr (assoc "session.meta.eld" (plist-get manifest :artifacts))))
+           (relative (plist-get entry :published))
+           (data (file-name-concat source relative))
+           (policy (list :model-provider "Provider:Model" :reasoning-effort 'high :permission-mode 'bogus))
+           (goal (niwa-session-codec--goal-to-plist
+                  (niwa-goal--create :id "legacy" :objective "Keep this Goal" :status 'active
+                                     :token-budget 500 :tokens-used 20 :time-used-seconds 4 :turns-run 2
+                                     :created-at "created" :updated-at "updated"))))
+      (setq old (plist-put old :goal (plist-put goal :implementation-policy policy)))
+      (cl-labels ((write-head ()
+                    (niwa-migrate-session--write data old)
+                    (setf (plist-get entry :sha256) (niwa-migrate-session--hash data))
+                    (niwa-migrate-session--write manifest-path manifest)))
+        (write-head)
+        (let ((before (niwa-migrate-session--snapshot source)))
+          (should-error (niwa-migrate-session-copy source destination)
+                        :type 'niwa-migrate-invalid-permission-policy)
+          (should (equal before (niwa-migrate-session--snapshot source))))
+        (setf (plist-get policy :permission-mode) 'edits)
+        (write-head)
+        (should (niwa-migrate-session-copy source destination))
+        (let* ((saved (niwa-session-persistence-load-sidecar (file-name-concat destination relative)))
+               (restored (niwa-session-goal
+                          (plist-get (niwa-session-codec-deserialize saved (niwa-session-workspace session))
+                                     :session))))
+          (should (equal "Keep this Goal" (niwa-goal-objective restored)))
+          (should (= 500 (niwa-goal-token-budget restored)))
+          (should (= 20 (niwa-goal-tokens-used restored)))
+          (should (= 2 (niwa-goal-turns-run restored)))
+          (should (equal '(:model-provider "Provider:Model" :reasoning-effort high)
+                         (niwa-goal-implementation-policy restored))))
+        (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))))))
+
 (niwa-deftest niwa-migrate-session-v0.7.0 (:quiet t)
   (dolist (receipt '(nil (:delivered-at 1800 :late-seconds 90)))
     (niwa-migration-test--with-source "v0.7.0"
@@ -413,7 +471,7 @@ independent of the converter: plain text substitution, no shared helpers."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.8.0" (plist-get saved :version)))
+              (should (equal "v0.9.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))
@@ -597,7 +655,11 @@ independent of the converter: plain text substitution, no shared helpers."
   :doc "moves instruction bytes and rebuilds the prior overlap index without changing runs"
   (let* ((root (make-temp-file "niwa-migration-workspace-" t))
          (state (file-name-concat root ".niwa"))
-         (job-bytes "(:id \"s-abcdef\" :last-scheduled-at 20 :name \"Retain\")")
+         (job-value '(:id "s-abcdef" :last-scheduled-at 20 :name "Retain" :prompt "Check"
+                      :created-at 0 :due 80 :status active :timing (:kind interval :seconds 60)
+                      :preset default :overlap skip
+                      :policy (:model-provider "Provider:Model" :reasoning-effort high :permission-mode ask)))
+         (job-bytes (prin1-to-string job-value))
          (note-bytes "(:format 2 :files nil :rewinds nil)")
          (legacy (niwa-migration-test--put state "instructions.eld" note-bytes))
          (job (niwa-migration-test--put state "schedules/s-abcdef/schedule.eld" job-bytes))
@@ -606,8 +668,8 @@ independent of the converter: plain text substitution, no shared helpers."
     (unwind-protect
         (progn
           (dolist (run '((10 claimed) (20 skipped) (30 claimed)))
-            (let ((bytes (format "(:schedule-id \"s-abcdef\" :scheduled-at %s :status %s)"
-                                 (car run) (cadr run))))
+            (let ((bytes (format "(:schedule-id \"s-abcdef\" :scheduled-at %s :fired-at %s :status %s)"
+                                 (car run) (car run) (cadr run))))
               (push (cons (niwa-migration-test--put
                            state (format "schedules/s-abcdef/runs/%s.eld" (car run)) bytes)
                           bytes) runs)))
@@ -617,11 +679,27 @@ independent of the converter: plain text substitution, no shared helpers."
           (should (equal "different current store" (niwa-migration-test--text current)))
           (should (equal job-bytes (niwa-migration-test--text job)))
           (rename-file current (concat current ".copy"))
-          (should (= 1 (plist-get (niwa-migrate-workspace root) :overlap)))
+          ;; This newer claim must not displace the earlier, consumable claim.
+          (let ((file (niwa-migration-test--put
+                       state "schedules/s-abcdef/runs/15.eld"
+                       "(:schedule-id \"s-abcdef\" :scheduled-at 15 :status claimed)")))
+            (should-error (niwa-migrate-workspace root))
+            (should (equal note-bytes (niwa-migration-test--text legacy)))
+            (should-not (file-exists-p current))
+            (should (equal job-bytes (niwa-migration-test--text job)))
+            (delete-file file))
+          (let ((result (niwa-migrate-workspace root)))
+            (should (= 1 (plist-get result :overlap)))
+            (should (= 1 (plist-get result :policies))))
           (should-not (file-exists-p legacy))
           (should (equal note-bytes (niwa-migration-test--text current)))
-          (should (equal (plist-put (read job-bytes) :last-claimed-at 10)
-                         (read (niwa-migration-test--text job))))
+          (let* ((workspace (niwa-workspace--create :root root))
+                 (saved (niwa-workspace-schedule-get workspace "s-abcdef"))
+                 (previous (niwa-workspace-schedule--previous-run workspace saved)))
+            (should (equal "Retain" (plist-get saved :name)))
+            (should (equal '(:model-provider "Provider:Model" :reasoning-effort high)
+                           (plist-get saved :policy)))
+            (should (eql 10 (plist-get previous :scheduled-at))))
           (dolist (run runs)
             (should (equal (cdr run) (niwa-migration-test--text (car run)))))
           (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))

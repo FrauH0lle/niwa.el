@@ -106,8 +106,7 @@
               (niwa-workspace-schedule-create
                ws (append job '(:prompt "Check the build" :created-at 1799990000
                                 :preset niwa-implement :overlap skip
-                                :policy (:model-provider "test:model" :reasoning-effort nil
-                                         :permission-mode full-auto)))))
+                                :policy (:model-provider "test:model" :reasoning-effort nil)))))
             (niwa-schedules-list-open (niwa-cockpit-workspace-context ws (current-buffer)))
             (dolist (row (list (list "Check the pilot" (format-time-string "%Y-%m-%d %H:%M" 1800000000) "Once")
                                (list "Check CI" (format-time-string "%Y-%m-%d %H:%M" 1800050000)

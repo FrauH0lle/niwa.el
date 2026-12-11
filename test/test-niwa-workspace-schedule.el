@@ -301,6 +301,31 @@ sessions, as an Emacs restart would."
       (should (= 1 (length (niwa-workspace-schedule-runs workspace id))))
       (should (file-exists-p (niwa-workspace-schedule--index-file root)))))
 
+  :doc "an obsolete policy blocks reading, replacing and firing a saved schedule"
+  (niwa-workspace-schedule-test--with-workspace
+    (let* ((job (niwa-workspace-schedule-test--create workspace))
+           (id (plist-get job :id))
+           (path (niwa-workspace-schedule--path workspace id "schedule.eld"))
+           (policy (plist-put (copy-sequence (plist-get job :policy)) :permission-mode 'ask))
+           (bytes (niwa-workspace-schedule--bytes (plist-put (copy-sequence job) :policy policy)))
+           warnings)
+      (write-region bytes nil path nil 'silent)
+      (should (string-search "scripts/migrate-sessions.el"
+                             (error-message-string
+                              (should-error (niwa-workspace-schedule-get workspace id)))))
+      ;; The replacement has a valid current policy.  Refusal must precede
+      ;; the callback, not just validation of its result.
+      (should-error (niwa-workspace-schedule-update
+                     workspace id (lambda (_) (plist-put (copy-sequence job) :name "Overwrite")))
+                    :type 'niwa-implementation-policy-migration-required)
+      (setq now (plist-get job :due))
+      (niwa-test--with-captured-diagnostics warnings
+        (niwa-workspace-schedule-run-due (niwa-workspace-schedule--root workspace) now))
+      (should (string-search "scripts/migrate-sessions.el" warnings))
+      (should-not submitted)
+      (should-not (niwa-workspace-schedule-runs workspace id))
+      (should (equal bytes (niwa-session-control-fs-read-file path)))))
+
   :doc "two same-named schedules due together each start their own run session"
   (niwa-workspace-schedule-test--with-workspace
     (let ((first (niwa-workspace-schedule-test--create workspace))

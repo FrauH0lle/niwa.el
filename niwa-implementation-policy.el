@@ -31,12 +31,22 @@
 (defvar niwa-implementation-policy--admission-preparation nil
   "Preparation snapshot checked at policy capture during request admission.")
 
+(define-error 'niwa-implementation-policy-migration-required
+  "Obsolete implementation policy; close Niwa and run scripts/migrate-sessions.el"
+  'user-error)
+
+(defun niwa-implementation-policy-require-current (policy)
+  "Refuse POLICY if it names a retired permission mode."
+  (when (and (plistp policy) (plist-member policy :permission-mode))
+    (signal 'niwa-implementation-policy-migration-required nil)))
+
 (defun niwa-implementation-policy-validate (policy)
   "Return serializable implementation POLICY, or signal for malformed data.
 Nil means no override.  A present policy has one provider and explicit
 reasoning effort (nil means the model default).
 Provider availability and effort support are checked only at dispatch."
   (when policy
+    (niwa-implementation-policy-require-current policy)
     (let ((keys '(:model-provider :reasoning-effort)))
       (unless (and (proper-list-p policy)
                    (zerop (% (length policy) 2))
@@ -44,7 +54,7 @@ Provider availability and effort support are checked only at dispatch."
                             always (= 1 (cl-loop for (key _) on policy by #'cddr
                                                  count (eq key field))))
                    (cl-loop for (key _) on policy by #'cddr
-                            always (or (memq key keys) (eq key :permission-mode)))
+                            always (memq key keys))
                    (stringp (plist-get policy :model-provider))
                    (let ((label (plist-get policy :model-provider)))
                      (save-match-data

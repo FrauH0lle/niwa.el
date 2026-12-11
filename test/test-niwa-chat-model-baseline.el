@@ -45,7 +45,7 @@
       (niwa-model-set-session-effort session 'high buffer)
       (setq-local niwa--pending-implementation-policy
                   '(:model-provider "Balanced:balanced-model"
-                    :reasoning-effort nil :permission-mode edits))
+                    :reasoning-effort nil))
       (let ((gptel-use-curl t) (gptel-use-tools nil) (gptel-use-context nil)
             (gptel-send--handlers
              (niwa-preset--build-handlers (copy-tree gptel-send--handlers)))
@@ -105,7 +105,7 @@
                       gptel-tools nil
                       niwa--pending-implementation-policy
                       '(:model-provider "Claude Code:haiku"
-                        :reasoning-effort nil :permission-mode edits))
+                        :reasoning-effort nil))
           (let ((niwa-journal-enabled nil)
                 (niwa-claude-code-directory (file-name-concat root "claude"))
                 (check (symbol-function 'niwa-request-assert-target-ready))

@@ -20,10 +20,12 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'seq)
+(require 'niwa-implementation-policy)
 (require 'niwa-structs)
 (require 'niwa-session-codec)
 (require 'niwa-session-publication)
 (require 'niwa-journal-capture)
+(require 'niwa-workspace-schedule)
 
 (defun niwa-migrate-session--read (file)
   "Read one literal plist from FILE, refusing circular or trailing data."
@@ -79,9 +81,38 @@
   "Add an empty late-delivery receipt to DATA unless one is already recorded."
   (plist-put data :latest-late-delivery (plist-get data :latest-late-delivery)))
 
+(define-error 'niwa-migrate-invalid-permission-policy
+  "Cannot migrate an unknown permission policy")
+
+(defun niwa-migrate--v0.8.0-policy (policy)
+  "Remove the retired permission mode from POLICY.
+Return POLICY itself when no conversion is needed."
+  (if (not (and (plistp policy) (plist-member policy :permission-mode)))
+      policy
+    (unless (and (= 1 (cl-loop for (key _) on policy by #'cddr count (eq key :permission-mode)))
+                 (memq (plist-get policy :permission-mode) '(ask edits full-auto)))
+      (signal 'niwa-migrate-invalid-permission-policy nil))
+    (let ((converted (copy-sequence policy)))
+      (cl-remf converted :permission-mode)
+      (condition-case err
+          (or (niwa-implementation-policy-validate converted)
+              (error "Missing implementation policy"))
+        (error (signal 'niwa-migrate-invalid-permission-policy (list (error-message-string err))))))))
+
+(defun niwa-migrate-session--v0.8.0-sidecar (data)
+  "Convert the stored Goal policy in DATA to the v0.9.0 shape."
+  (when-let* ((goal (plist-get data :goal))
+              ((listp goal))
+              (policy (plist-get goal :implementation-policy))
+              (converted (niwa-migrate--v0.8.0-policy policy))
+              ((not (eq policy converted))))
+    (setq data (plist-put data :goal (plist-put (copy-sequence goal) :implementation-policy converted))))
+  data)
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
-    ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar))
+    ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
+    ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,
@@ -347,6 +378,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
                      (when (and (eq 'portable (plist-get data :authority-mode)) (not lease))
                        (error "Portable session is missing its released lease"))
                      (niwa-migrate-session--write file data))
+                 (niwa-migrate-invalid-permission-policy (signal (car err) (cdr err)))
                  (error
                   ;; An old retained generation whose sidecar no reader
                   ;; accepts, or a portable session's stale fixed cache, is
@@ -669,9 +701,29 @@ an interrupted run repeat.  Reads and parses every record before any write."
         (error "Not a regular instruction store move: %s to %s" (car old) target))
       (cons (car old) target))))
 
-(defun niwa-migrate-workspace--v0.8.0-overlap-writes (state)
-  "Plan schedule overlap index writes under workspace directory STATE."
-  (let ((schedules (file-name-concat state "schedules")) writes)
+(defun niwa-migrate-workspace--v0.8.0-overlap-index (path id last)
+  "Return the newest overlap candidate before LAST for schedule ID at PATH."
+  (unless (integerp last) (error "Invalid schedule overlap index source: %s" path))
+  (let ((runs (file-name-concat (file-name-directory path) "runs")) previous seen-last)
+    (when (file-symlink-p runs) (error "Symbolic link: %s" runs))
+    (dolist (file (directory-files runs t "\\`[0-9]+\\.eld?\\'"))
+      (unless (and (file-regular-p file) (not (file-symlink-p file)))
+        (error "Not a regular schedule run file: %s" file))
+      (let* ((run (niwa-migrate-session--read file))
+             (at (plist-get run :scheduled-at)))
+        (unless (and (niwa-workspace-schedule-run-p run)
+                     (equal id (plist-get run :schedule-id))
+                     (equal (number-to-string at) (file-name-base file)))
+          (error "Invalid schedule run: %s" file))
+        (when (= at last) (setq seen-last t))
+        (when (and (< at last) (niwa-workspace-schedule--overlap-candidate-p run))
+          (setq previous (max at (or previous at))))))
+    (unless seen-last (error "Missing last scheduled run for %s" path))
+    previous))
+
+(defun niwa-migrate-workspace--schedule-writes (state)
+  "Plan offline schedule migrations under workspace directory STATE."
+  (let ((schedules (file-name-concat state "schedules")) (indexes 0) (policies 0) writes)
     (when (file-symlink-p schedules) (error "Symbolic link: %s" schedules))
     (when (file-directory-p schedules)
       (dolist (directory (directory-files schedules t "\\`s-[0-9a-f]\\{6\\}\\'"))
@@ -682,39 +734,28 @@ an interrupted run repeat.  Reads and parses every record before any write."
             (error "Not a regular schedule file: %s" path))
           (let* ((job (niwa-migrate-session--read path))
                  (last (plist-get job :last-scheduled-at))
-                 (id (file-name-nondirectory directory)))
-            (when (and last (not (plist-member job :last-claimed-at)))
-              (unless (and (integerp last) (equal (plist-get job :id) id))
-                (error "Invalid schedule overlap index source: %s" path))
-              (let ((runs (file-name-concat directory "runs")) previous seen-last)
-                (when (file-symlink-p runs) (error "Symbolic link: %s" runs))
-                (dolist (file (directory-files runs t "\\`[0-9]+\\.eld?\\'"))
-                  (unless (and (file-regular-p file) (not (file-symlink-p file)))
-                    (error "Not a regular schedule run file: %s" file))
-                  (let* ((at (string-to-number (file-name-nondirectory file)))
-                         (run (niwa-migrate-session--read file)))
-                    (unless (and (eql at (plist-get run :scheduled-at))
-                                 (equal id (plist-get run :schedule-id))
-                                 (plist-get run :status)
-                                 (symbolp (plist-get run :status))
-                                 (or (null (plist-get run :session-id))
-                                     (stringp (plist-get run :session-id))))
-                      (error "Invalid schedule run: %s" file))
-                    (when (= at last) (setq seen-last t))
-                    (when (and (< at last)
-                               (or (plist-get run :session-id) (eq 'claimed (plist-get run :status))))
-                      (setq previous (max at (or previous at))))))
-                (unless seen-last (error "Missing last scheduled run for %s" path))
-                (let ((print-length nil) (print-level nil) (print-circle t))
-                  (push (cons path (prin1-to-string (plist-put job :last-claimed-at previous)))
-                        writes))))))))
-    (nreverse writes)))
+                 (id (file-name-nondirectory directory))
+                 (index (and last (not (plist-member job :last-claimed-at))))
+                 (policy (plist-get job :policy))
+                 (converted (niwa-migrate--v0.8.0-policy policy)))
+            (when (or index (not (eq policy converted)))
+              (unless (equal (plist-get job :id) id) (error "Mismatched schedule ID: %s" path))
+              (when index
+                (setq job (plist-put job :last-claimed-at
+                                     (niwa-migrate-workspace--v0.8.0-overlap-index path id last)))
+                (cl-incf indexes))
+              (unless (eq policy converted)
+                (setq job (plist-put job :policy converted))
+                (cl-incf policies))
+              (let ((print-length nil) (print-level nil) (print-circle t))
+                (push (cons path (prin1-to-string job)) writes)))))))
+    (list :writes (nreverse writes) :overlap indexes :policies policies)))
 
 (defun niwa-migrate-workspace (root)
   "Migrate the persisted workspace state of project ROOT.
-Return (:status migrated :files N :expiry M :overlap K) or (:status current).  Refuse
-before writing anything while a session is live, when both spellings of a file
-exist, or when a record is unreadable."
+Return a plist with status `migrated' or `current' and any changed counts.
+Refuse before writing anything while a session is live, when both spellings
+of a file exist, or when a record is unreadable."
   (let* ((state (file-name-concat (directory-file-name (expand-file-name root)) ".niwa"))
          (journal (file-name-concat state "state" "journal")))
     (when (file-symlink-p state)
@@ -730,10 +771,10 @@ exist, or when a record is unreadable."
              (moves (niwa-migrate--moves
                      (niwa-migrate--files state '("sessions" "worktrees" "shared" "memory"))
                      state niwa-migrate-workspace--v0.6.0-families))
-             (overlap (niwa-migrate-workspace--v0.8.0-overlap-writes state))
+             (schedules (niwa-migrate-workspace--schedule-writes state))
              (writes (append (niwa-migrate-workspace--capture-writes journal)
                              (niwa-migrate-workspace--expiry-writes journal))))
-         (dolist (write (append writes overlap))
+         (dolist (write (append writes (plist-get schedules :writes)))
            (niwa-migrate--replace (car write) (cdr write)))
          (when instruction
            (make-directory (file-name-directory (cdr instruction)) t)
@@ -741,8 +782,9 @@ exist, or when a record is unreadable."
          (niwa-migrate--apply-moves moves)
          (let ((records (cl-count-if (lambda (write) (string-match-p "/expiry/[^/]+\\.json\\'" (car write)))
                                      writes)))
-           (if (or moves writes overlap)
-               (list :status 'migrated :files (length moves) :expiry records :overlap (length overlap))
+           (if (or moves writes (plist-get schedules :writes))
+               (list :status 'migrated :files (length moves) :expiry records
+                     :overlap (plist-get schedules :overlap) :policies (plist-get schedules :policies))
              (list :status 'current))))))))
 
 (defun niwa-migrate-user ()
@@ -772,15 +814,20 @@ Return (:status migrated :files N) or (:status current)."
   "Migrate sessions under DIRECTORY and, for a project root, its workspace state.
 Return the session rows of `niwa-migrate-sessions', followed by a
 \"workspace\" row when DIRECTORY is a project root."
-  (let ((report (niwa-migrate-sessions directory)))
-    (if (file-directory-p (file-name-concat directory ".niwa"))
-        (append report
-                (list (cons "workspace"
-                            (condition-case err
-                                (niwa-migrate-workspace directory)
-                              (error (list :status 'failed
-                                           :reason (error-message-string err)))))))
-      report)))
+  (let ((state (file-name-concat directory ".niwa")))
+    (when (file-directory-p state)
+      (when (file-symlink-p state) (error "Project state directory is a symbolic link"))
+      ;; An invalid schedule must not leave the project half-upgraded.
+      (niwa-migrate-workspace--schedule-writes state))
+    (let ((report (niwa-migrate-sessions directory)))
+      (if (file-directory-p state)
+          (append report
+                  (list (cons "workspace"
+                              (condition-case err
+                                  (niwa-migrate-workspace directory)
+                                (error (list :status 'failed
+                                             :reason (error-message-string err)))))))
+        report))))
 
 (defun niwa-migrate-session-main ()
   "Migrate the DIRECTORY, or with `--user' the user state, from the command line."
@@ -808,7 +855,7 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                              ('migrated
                               (if (plist-get result :backup)
                                   (format " (backup: %s)" (plist-get result :backup))
-                                (format " (%d files renamed%s%s)" (plist-get result :files)
+                                (format " (%d files renamed%s%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"
                                                     (plist-get result :expiry))
@@ -816,6 +863,9 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                                         (if (plist-get result :overlap)
                                             (format ", %d schedule overlap indexes written"
                                                     (plist-get result :overlap))
+                                          "")
+                                        (if (> (or (plist-get result :policies) 0) 0)
+                                            (format ", %d schedule policies migrated" (plist-get result :policies))
                                           ""))))
                              ('failed (format " (%s)" (plist-get result :reason)))
                              (_ ""))))))

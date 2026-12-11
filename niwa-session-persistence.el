@@ -1172,6 +1172,7 @@ SCOPE is the explicit diagnostic root when the caller knows its owner."
       ((or 'missing 'unreadable)
        (niwa-diagnostic-warning (or scope 'unavailable) 'niwa (format "%s: %s" diagnostic path) :warning)
        nil)
+      ('unsupported (error "%s; close Niwa and run scripts/migrate-sessions.el" diagnostic))
       (_ (error "%s" diagnostic)))))
 
 (defun niwa-session-persistence--classify-sidecar-data (sidecar)

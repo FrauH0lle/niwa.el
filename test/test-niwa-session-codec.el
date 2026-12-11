@@ -971,11 +971,11 @@
          (session (plist-get result :session)))
     (should (equal metadata (niwa-session-plan-metadata session))))
 
-  :doc "demotes a persisted active Goal and drops its retired permission mode"
+  :doc "demotes a persisted active Goal without changing its implementation policy"
   (let* ((goal '(:id "g1" :objective "Ship" :status active :reason nil
                  :implementation-policy
                  (:model-provider "Unavailable:implementer"
-                  :reasoning-effort high :permission-mode edits)
+                  :reasoning-effort high)
                  :token-budget nil :tokens-used 9 :tokens-incomplete-p nil :time-used-seconds 4
                  :turns-run 2 :plan-reference nil
                  :created-at "created" :updated-at "updated"))

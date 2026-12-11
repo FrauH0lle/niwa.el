@@ -1508,17 +1508,18 @@ or external setup encrypts them.
 
 Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such as
 `hooks.el`. Version 0.7.0 renamed the data files that earlier versions wrote as
-`.el`. Version 0.8.0 adds the latest late wake-up delivery to session metadata.
-Before opening an existing project with 0.8.0, close niwa and run the
+`.el`. Version 0.8.0 added the latest late wake-up delivery to session metadata;
+0.9.0 removes the retired permission mode from saved implementation policies.
+Before opening an existing project with 0.9.0, close Niwa and run the
 [migration script](docs/sessions.md#explicit-session-migration) for each project,
-even if it was already migrated to 0.7.0. When upgrading from before 0.7.0, also
+even if it was already migrated to 0.8.0. When upgrading from before 0.7.0, also
 run it with `--user` to rename user-level data files.
 
-**Upgrading an existing workspace.** niwa moves the note store
-(`instructions.eld`) into `.niwa/state/` by itself the first time it reads it,
-and does the same for an untracked legacy `.niwa/plugins.eld`; a Git-tracked
-`.niwa/plugins.eld` stays where it is and remains the activation source. The
-migration script above covers session data.
+**Upgrading an existing workspace.** Run the migration script at the project
+root to move an old note store into `.niwa/state/` and update saved schedules.
+Niwa will not do either on first read. A Git-tracked `.niwa/plugins.eld` stays
+where it is and remains the activation source; untracked legacy plugin state
+still moves on first read.
 On interactive open, Niwa asks once about project hooks, executable skills,
 and enabled plugin hooks that need [workspace trust](docs/hooks.md#trust-and-permissions).
 If the files or named scripts change, it asks only about new or changed

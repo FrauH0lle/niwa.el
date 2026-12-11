@@ -346,7 +346,7 @@ owner alongside the newly committed session state."
   reason             ; non-empty string for paused/blocked/budget-limited;
                      ; optional note for complete
   reason-diagnostic  ; non-nil when reason is private host diagnostic text
-  implementation-policy ; exact model/effort/permission snapshot or nil
+  implementation-policy ; exact model/effort snapshot or nil
   token-budget       ; positive integer or nil
   tokens-used        ; non-negative integer; lower bound when incomplete
   tokens-incomplete-p ; missing native usage in an accounted request

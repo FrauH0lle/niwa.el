@@ -284,7 +284,8 @@ With WATCHDOG, also reject an existing watchdog job."
 
 (defun niwa-workspace-schedule-entry-p (entry)
   "Return non-nil when ENTRY is a well-formed stored workspace schedule.
-Keys this module does not own are allowed."
+Keys this module does not own are allowed.  Obsolete policies signal that
+the schedule needs offline migration."
   (and (proper-list-p entry)
        (cl-evenp (length entry))
        (niwa-workspace-schedule-id-p (plist-get entry :id))
@@ -299,8 +300,9 @@ Keys this module does not own are allowed."
          (or (null expires) (integerp expires)))
        (let ((preset (plist-get entry :preset)))
          (and preset (symbolp preset)))
-       (plist-get entry :policy)
-       (ignore-errors (niwa-implementation-policy-validate (plist-get entry :policy)))
+       (let ((policy (plist-get entry :policy)))
+         (niwa-implementation-policy-require-current policy)
+         (ignore-errors (niwa-implementation-policy-validate policy)))
        (memq (plist-get entry :mode) '(nil fresh bound))
        (or (not (plist-get entry :session-id))
            (and (eq 'bound (plist-get entry :mode))
@@ -455,7 +457,10 @@ within `niwa-workspace-schedule-max'."
               workspace (niwa-workspace-schedule--id id) "schedule.eld")
    (lambda (entry)
      (and (niwa-workspace-schedule-entry-p entry) (equal id (plist-get entry :id))))
-   function #'niwa-workspace-schedule--holds-slot-p))
+   (lambda (entry)
+     (niwa-implementation-policy-require-current (plist-get entry :policy))
+     (funcall function entry))
+   #'niwa-workspace-schedule--holds-slot-p))
 
 (defun niwa-workspace-schedule-update-run (workspace id scheduled-at function)
   "Replace the record of WORKSPACE's schedule ID run due at SCHEDULED-AT.
@@ -794,6 +799,8 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
           (setf (alist-get root niwa-schedule--workspaces nil nil #'equal)
                 (+ now niwa-schedule-retry-delay))
           (niwa-schedule--rearm)))
+    (niwa-implementation-policy-migration-required
+     (niwa-diagnostic-warning root 'niwa (error-message-string err) :warning))
     (error
      (push (cons root (+ now niwa-schedule-retry-delay)) niwa-schedule--workspaces)
      (niwa-diagnostic-warning

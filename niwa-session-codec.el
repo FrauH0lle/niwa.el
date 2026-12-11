@@ -46,8 +46,11 @@
   "niwa-execution-target")
 
 ;; `niwa-implementation-policy'
+(declare-function niwa-implementation-policy-require-current
+                  "niwa-implementation-policy" (policy))
 (declare-function niwa-implementation-policy-validate
                   "niwa-implementation-policy" (policy))
+(autoload 'niwa-implementation-policy-require-current "niwa-implementation-policy")
 (autoload 'niwa-implementation-policy-validate
   "niwa-implementation-policy")
 
@@ -93,7 +96,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.8.0"
+(defconst niwa-session-codec-format-version "v0.9.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this
@@ -578,6 +581,10 @@ it had then, or nil, and when it closed."
   (dolist (key niwa-session-codec--required-sidecar-keys)
     (unless (plist-member plist key)
       (error "Missing session sidecar key: %s" key)))
+  (when-let* ((goal (plist-get plist :goal))
+              ((listp goal))
+              (policy (plist-get goal :implementation-policy)))
+    (niwa-implementation-policy-require-current policy))
   (let ((ids (plist-get plist :coordination-receipts)))
     (unless (and (proper-list-p ids)
                  (cl-every (lambda (id) (and (stringp id) (not (string-empty-p id)))) ids))
@@ -726,7 +733,7 @@ Only the current sidecar version is accepted.  Task state with invalid agent
 owners is dropped."
   (unless (equal (plist-get plist :version)
                  niwa-session-codec-format-version)
-    (error "Unsupported session version: %s"
+    (error "Unsupported session version: %s; close Niwa and run scripts/migrate-sessions.el"
            (or (plist-get plist :version) "missing")))
   (niwa-session-codec-validate-current-sidecar plist)
   (let* ((workspace-binding
