@@ -33,16 +33,16 @@ printf '#!/bin/sh\nDOCKER_HOST=%q exec %q "$@"\n' "$DOCKER_HOST" "$(command -v d
 chmod +x "$docker_client"
 export NIWA_TB_DOCKER_PROGRAM=$docker_client
 
-# niwa's remote workspaces need rg, bash and setsid in the target.
+# niwa's remote workspaces need rg, bash, setsid and python3 in the target.
 docker exec "$container" sh -c '
   missing=""
-  for p in rg bash setsid; do command -v "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+  for p in rg bash setsid python3; do command -v "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && exit 0
   echo "installing niwa target tools:$missing" >&2
   if command -v apt-get >/dev/null 2>&1; then
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ripgrep bash util-linux >/dev/null
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ripgrep bash util-linux python3 >/dev/null
   elif command -v apk >/dev/null 2>&1; then
-    apk add --quiet ripgrep bash util-linux
+    apk add --quiet ripgrep bash util-linux python3
   else
     echo "no supported package manager for:$missing" >&2; exit 1
   fi' 2>&1 | tee "$out/target-setup.log"
