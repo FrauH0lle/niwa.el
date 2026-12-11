@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -31,12 +32,17 @@ class Response(BytesIO):
         self.headers = headers
 
 
-def mention_link(login, user_id=80):
-    return f'<a href="{HOST}/{login}" class="gfm gfm-project_member js-user-link" data-user="{user_id}">@{login}</a>'
+def mention_link(login, user_id=80, *, host=HOST):
+    return f'<a href="{host}/{login}" class="gfm gfm-project_member js-user-link" data-user="{user_id}">@{login}</a>'
 
 
 class Forge:
-    def __init__(self):
+    def __init__(self, host=HOST):
+        def on_host(row):
+            return dict(row, web_url=host + row["web_url"].removeprefix(HOST))
+
+        self.host = host
+        self.project = on_host(FIXTURE["project"])
         self.calls = []
         self.user = FIXTURE["user"]
         self.posts = {}
@@ -45,8 +51,8 @@ class Forge:
         self.member = FIXTURE["member"]
         self.member_error = False
         self.member_errors = {}
-        self.issues = [dict(row) for row in FIXTURE["issues"]]
-        self.merge_requests = [dict(row) for row in FIXTURE["merge_requests"]]
+        self.issues = [on_host(row) for row in FIXTURE["issues"]]
+        self.merge_requests = [on_host(row) for row in FIXTURE["merge_requests"]]
         self.notes = {key: list(rows) for key, rows in FIXTURE["notes"].items()}
         self.discussions = []
         self.page_error = False
@@ -58,6 +64,7 @@ class Forge:
 
     def __call__(self, request, timeout):
         uri = urlsplit(request.full_url)
+        assert f"{uri.scheme}://{uri.netloc}" == self.host, request.full_url
         path, query = uri.path.removeprefix("/api/v4"), parse_qs(uri.query)
         headers = Message()
         payload = json.loads(request.data) if request.data else None
@@ -65,7 +72,7 @@ class Forge:
         if path == "/user":
             value = self.user
         elif path == "/projects/acme%2Fwidget":
-            value = FIXTURE["project"]
+            value = self.project
         elif path == "/markdown":
             assert payload["gfm"] is True and payload["project"] == "acme/widget"
             text = payload["text"]
@@ -77,7 +84,7 @@ class Forge:
                 raise HTTPError(request.full_url, code, "", headers, BytesIO())
             if self.markdown_quota is not None:
                 self.markdown_quota -= 1
-            fallback = " ".join(mention_link(login, 81 if login.endswith(".extra") else 80)
+            fallback = " ".join(mention_link(login, 81 if login.endswith(".extra") else 80, host=self.host)
                                 for login in re.findall(r"(?:^|\s)@([\w.]+)", text))
             value = {"html": self.markdown.get(text, fallback)}
         elif path.startswith(PROJECT + "/members/all/"):
@@ -196,6 +203,60 @@ class GitLabTest(unittest.TestCase):
                                       url=HOST + "/acme/widget/-/merge_requests/9#note_600"))
         self.assertEqual(reopened.result(outgoing), result)
         self.assertEqual(len(self.api.posts[path]), 1)
+
+    def test_same_ids_are_isolated_between_origins(self):
+        other = Forge("https://other.gitlab.example")
+        first_dir = Path(self.directory.name) / "first"
+        second_dir = Path(self.directory.name) / "second"
+        first_dir.mkdir()
+        second_dir.mkdir()
+
+        def connect(api, directory):
+            options = dict(host=api.host, project="acme/widget", issues=False, allow_users=[33])
+            with (patch.dict(os.environ, GITLAB_TOKEN="fixture"),
+                  patch("main.build_opener", return_value=SimpleNamespace(open=api))):
+                connector = Connector(GitLab(options), directory, lambda: self.now)
+            self.addCleanup(connector.state.lock.close)
+            return connector
+
+        first, second = connect(self.api, first_dir), connect(other, second_dir)
+        event_id, thread_id = "mr:9:note:44", "mr:9"
+        first_cutoff = self.now + 30
+        self.now = first_cutoff
+        first_events, second_events = [], []
+        first.poll(first_events.append)
+        self.now += 30
+        second.poll(second_events.append)
+        for api, events in ((self.api, first_events), (other, second_events)):
+            [note] = [row for row in events if row["event_id"] == event_id]
+            self.assertEqual(note["thread_id"], thread_id)
+            self.assertEqual(note["facts"]["url"], api.host + "/acme/widget/-/merge_requests/9#note_44")
+        first.ack(event_id)
+
+        outgoing = dict(type="send", thread_id=thread_id, send_id="same-id", text="Reply")
+        path = PROJECT + "/merge_requests/9/notes"
+        status = dict(type="status", send_id=outgoing["send_id"])
+        for api, directory, connector, cutoff, pending in (
+                (self.api, first_dir, first, first_cutoff, False),
+                (other, second_dir, second, self.now, True)):
+            with self.subTest(origin=api.host):
+                result = dict(state="sent", remote_id="600",
+                              url=api.host + "/acme/widget/-/merge_requests/9#note_600")
+                self.assertEqual(connector.result(outgoing), result)
+                connector.state.lock.close()
+                reopened = connect(api, directory)
+                self.assertEqual(reopened.state.data["cursor"], cutoff)
+                replayed = []
+                reopened.offer(replayed.append)
+                self.assertEqual(event_id in {row["event_id"] for row in replayed}, pending)
+                self.assertEqual(reopened.result(status), result)
+                self.assertEqual(reopened.result(outgoing), result)
+                self.assertEqual([note["body"] for note in api.posts[path]],
+                                 ["Reply\n\n" + marker(outgoing["send_id"])])
+                reopened.state.lock.close()
+
+        with self.assertRaisesRegex(ValueError, "Connector data belongs to a different source"):
+            connect(other, first_dir)
 
     def test_no_quick_action_or_write_retry(self):
         connector = self.connect()
