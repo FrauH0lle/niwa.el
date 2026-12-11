@@ -340,7 +340,7 @@ after which the stub drains the pending request context like admission does."
   :doc "unread mail of wake-ups all asking for one model and effort yields that override"
   (niwa-schedule-test--with-session
     (niwa-schedule-test--with-woken-policies
-      (should-not (niwa-schedule-wake-request-context session))
+      (should-not (niwa-schedule-wake-request-context nil))
       (with-current-buffer data-buf
         (dotimes (_ 2)
           (niwa-schedule-create session data-buf "5m" "cheap" nil "sch:sch-cheap" "low")))
@@ -348,7 +348,8 @@ after which the stub drains the pending request context like admission does."
       (niwa-schedule-run-due)
       (should (= 2 (length (niwa-schedule-test--wake-ups session))))
       (should (equal (list :model (niwa-model-parse-selector "sch:sch-cheap") :effort 'low)
-                     (niwa-schedule-wake-request-context session)))))
+                     (niwa-schedule-wake-request-context
+                      (niwa-agent-control-context-mailbox session))))))
 
   :doc "a wake-up without an override or with another one keeps the session's selection"
   (dolist (other '((nil nil) ("sch:sch-cheap" "high")))
@@ -361,7 +362,8 @@ after which the stub drains the pending request context like admission does."
         (niwa-schedule-run-due)
         (should (= 2 (length (niwa-schedule-test--wake-ups session))))
         (ert-info ((format "%S" other))
-          (should-not (niwa-schedule-wake-request-context session)))))))
+          (should-not (niwa-schedule-wake-request-context
+                       (niwa-agent-control-context-mailbox session))))))))
 
 (niwa-deftest niwa-schedule-settle-wake ()
   ,test

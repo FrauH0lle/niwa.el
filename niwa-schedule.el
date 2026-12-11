@@ -1087,16 +1087,16 @@ Then re-arm."
               (list :overdue-by (niwa--duration-label late)
                     :late-delivery (list :delivered-at now :late-seconds late))))))
 
-(defun niwa-schedule-wake-request-context (session)
-  "Return the request context for SESSION's woken turn, or nil.
-The turn runs on a wake-up's model and effort only when every unread root
+(defun niwa-schedule-wake-request-context (mailbox)
+  "Return the request context for a turn answering MAILBOX, or nil.
+The turn runs on a wake-up's model and effort only when every eligible
 record is a WAKE_UP asking for that same override; any other mail answered
 by the same turn keeps the session's selection.  The result is for
 `niwa-skills--pending-request-context'."
   (let* ((metas (mapcar (lambda (record)
                           (and (eq 'WAKE_UP (plist-get record :type))
                                (or (plist-get record :meta) '(:none t))))
-                        (niwa-agent-control-context-mailbox session)))
+                        mailbox))
          (first (car metas)))
     (when (and first
                (or (plist-get first :model) (plist-get first :effort))

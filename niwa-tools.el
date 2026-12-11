@@ -824,11 +824,33 @@ before.  Exactly one caller (currently `niwa-workspace-inbox.el') installs
 this, scoped to its own message ids; every other message, and every
 ordinary chat with no such plugin loaded, is unaffected.")
 
-(defun niwa-tools--mailbox-claim (context message)
-  "Return non-nil when MESSAGE is cancelled or excluded from CONTEXT's dispatch."
-  (or (niwa-agent-control-discard-cancelled-wake context message)
-      (and niwa-tools-mailbox-claim-function
-           (funcall niwa-tools-mailbox-claim-function context message))))
+(defun niwa-tools--mailbox-claim (context message &optional owner)
+  "Return non-nil when MESSAGE cannot dispatch for CONTEXT on turn OWNER."
+  (or (when-let* ((owner) (turn (plist-get (niwa-engine-info owner) :context))
+                  ((listp turn)))
+        ;; A repaired wake belongs to a later turn with its own settlement.
+        (member (plist-get message :id) (plist-get turn :held-wake-ids)))
+      (niwa-agent-control-discard-cancelled-wake context message)
+      (and (niwa-agent-control-inbox-source message)
+           (niwa-workspace-inbox--claim-dispatch context message))
+      (and owner (niwa-session-p context) (eq (plist-get message :type) 'REQUEST)
+           (let* ((info (niwa-engine-info owner))
+                  (gptel (gptel-fsm-p owner))
+                  (data (and gptel (plist-get info :data)))
+                  (explicit (and (listp data) (plist-member data :model)))
+                  (backend (plist-get info :backend))
+                  (model (if explicit (plist-get data :model)
+                           (plist-get info (if gptel :model :niwa-acknowledged-model))))
+                  (invalid (and explicit (not (and (stringp model) (not (string-blank-p model))))))
+                  (provider (and (not invalid) backend model
+                                 (format "%s:%s" (gptel-backend-name backend) (gptel--model-name model)))))
+             (niwa-coordination-skip-assignment-p
+              context message provider
+              (when invalid
+                (cond ((equal model "") "\"\"")
+                      ((stringp model) "a blank string")
+                      ((or (symbolp model) (numberp model)) (format "%S" model))
+                      (t (format "a %s" (type-of model))))))))))
 
 (defun niwa-tools--mailbox-new-messages (context buffer &optional unclaimed)
   "Return CONTEXT's FIFO mail not already represented in BUFFER.

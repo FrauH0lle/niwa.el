@@ -85,7 +85,18 @@ starts a fresh session for each run.
   The opt-in [workspace watchdog](../tools.md#workspace-watchdog) uses a
   per-job exemption: a provider outage must not pause the job charged with
   detecting outages. The first failure in a streak notifies; success resets
-  the streak. An idle watchdog firing is recorded as skipped without a turn.
+  the streak. An idle watchdog firing is recorded as skipped without a turn;
+  the saved workspace chat's error still counts when the chat is closed.
+  If the saved outcome is unreadable, the firing is held and retried.
+  A queued watchdog wake is discarded only after its schedule is confirmed
+  deleted. When the schedule record cannot be read or validated, the wake
+  stays unread and is retried rather than dispatched or discarded. It does
+  not block other eligible mail for that session.
+  Accepting owner steering or a follow-up updates the target's activity time,
+  so consumption or withdrawal does not remove that protection. Each
+  intervention reserves the caller's cooldown in a receipt in the target
+  session before aborting; closing the
+  target or losing Emacs after the receipt does not reset the window.
 - **Sessions that are not open.** An Emacs-wide index under `niwa-user-dir`
   names every saved session holding a pending wake-up, one file per session.
   It is a cache: once Emacs is idle after startup, `niwa-schedule-restore` reads each indexed

@@ -1726,8 +1726,13 @@ the saved session are left intact.
 The job appears in Standing jobs. It skips a quiet workspace rather than
 starting a model turn. By default it checks unattended Delegate, workspace
 schedule and Inbox tasks, plus infrastructure errors in the workspace chat.
+An unreadable saved chat outcome holds the check for retry rather than
+counting as quiet. A queued tick held by an unreadable job does not block
+other eligible mail for the same session.
 Set `niwa-watchdog-scope` to `workspace` before enabling to watch other roots
-too; user turns are still protected. `niwa-watchdog-interval` defaults to
+too; user turns are still protected. The activity window also applies after
+owner steering is consumed or an accepted follow-up is withdrawn.
+`niwa-watchdog-interval` defaults to
 `every 15m` and `niwa-watchdog-window` to 1800 seconds.
 
 For stalled work it can nudge by mail, interrupt with a recorded reason,

@@ -8,12 +8,18 @@
 
 (require 'niwa-coordination)
 (require 'niwa-launch-policy)
+(require 'niwa-session-artifacts)
+(require 'niwa-session-codec)
+(require 'niwa-session-control-fs)
+(require 'niwa-session-publication)
 (require 'niwa-tool-ui)
 (require 'niwa-workspace-schedule)
 
 (declare-function niwa-abort "niwa-chat" (&optional buf))
 (declare-function niwa-view-composer-draft-text "niwa-view-composer" (&optional view without-properties))
 (declare-function niwa-view-interaction-pending-p "niwa-view-interaction" (&optional view-buffer))
+(declare-function niwa-session-persistence-workspace-matches-p
+                  "niwa-session-persistence" (workspace saved))
 
 (defcustom niwa-watchdog-interval "every 15m"
   "Recurring timing for new workspace watchdog jobs."
@@ -113,11 +119,31 @@ Finish silently when nothing needs action."
            (and id (or (member id (plist-get store :tasks))
                        (cl-find id jobs :key (lambda (entry) (plist-get entry :session-id)) :test #'equal))))))))
 
-(defun niwa-watchdog-needed-p (workspace job)
-  "Return non-nil if WORKSPACE has anything for watchdog JOB to check."
+(defun niwa-watchdog--closed-chat-state (workspace id)
+  "Return `needed', `unreadable', or nil for WORKSPACE's closed chat ID."
+  (when (and id (not (niwa-coordination--live-buffer id)))
+    (condition-case nil
+        (if (not (and (stringp id) (equal id (file-name-nondirectory id))
+                      (not (member id '("" "." "..")))))
+            'unreadable
+          (let* ((directory (file-name-concat (niwa-session-artifacts-sessions-dir workspace) id))
+                 (publication (niwa-session-publication-read directory)))
+            (if publication
+                (let* ((sidecar (niwa-session-codec-read (plist-get publication :sidecar)))
+                       (outcome (plist-get sidecar :last-outcome)))
+                  (cond ((not (and (equal id (plist-get sidecar :session-id))
+                                   (niwa-session-persistence-workspace-matches-p
+                                    workspace (plist-get sidecar :workspace)))) 'unreadable)
+                        ((eq outcome 'error) 'needed)))
+              (unless (niwa-session-control-fs-prove-absent directory) 'unreadable))))
+      (error 'unreadable))))
+
+(defun niwa-watchdog-check-state (workspace job)
+  "Return `needed', `unreadable', or `quiet' for WORKSPACE's watchdog JOB."
   (let ((store (niwa-coordination--read workspace))
         (jobs (niwa-workspace-schedule-list workspace)))
-    (or (cl-some (lambda (request)
+    (cond
+     ((or (cl-some (lambda (request)
                    (memq (plist-get request :status) '(launching awaiting unknown lost reported delivering)))
                  (plist-get store :requests))
         (cl-some (lambda (entry)
@@ -131,10 +157,20 @@ Finish silently when nothing needs action."
                           (or (niwa-watchdog--watches-p job session jobs store)
                               (and errorp (equal id (plist-get store :chat-id))))
                           (or errorp (niwa-turn-busy-p (niwa-session-root-buffer session))))))
-                 (niwa-tool-ui--workspace-roots workspace)))))
+                 (niwa-tool-ui--workspace-roots workspace))) 'needed)
+     (t (let ((chat (plist-get store :chat-id)))
+          (or (and (not (equal chat (plist-get job :session-id)))
+                   (niwa-watchdog--closed-chat-state workspace chat))
+              'quiet))))))
 
-(defvar-local niwa-watchdog--interrupts nil
-  "Recent interrupt timestamps keyed by caller session ID.")
+(defun niwa-watchdog--interrupt-receipts (path sender cutoff)
+  "Read target receipt PATH, refusing if SENDER intervened after CUTOFF."
+  (let ((receipts (condition-case nil
+                      (json-parse-string (niwa-session-control-fs-read-file path))
+                    (niwa-session-control-fs-absent (make-hash-table :test #'equal)))))
+    (when (> (gethash sender receipts 0) cutoff)
+      (user-error "You already interrupted this session inside the watchdog window"))
+    receipts))
 
 (defun niwa-watchdog--interruptible-p (caller target request cutoff)
   "Check CALLER still watches TARGET's REQUEST and owner activity predates CUTOFF."
@@ -172,18 +208,26 @@ Finish silently when nothing needs action."
       (user-error "Target must be a different live, writable root in this workspace"))
     (with-current-buffer root
       (let ((request niwa--current-request)
+            (path (file-name-concat (or (niwa-session-save-path target)
+                                        (user-error "Target must be a saved session"))
+                                    "watchdog-interrupts.json"))
             (cutoff (- (float-time) niwa-watchdog-window)))
         (unless (niwa-watchdog--interruptible-p caller target request cutoff)
           (user-error "Target is outside the watchdog scope or has no interruptible background turn"))
-        (when (> (or (alist-get sender niwa-watchdog--interrupts nil nil #'equal) 0) cutoff)
-          (user-error "You already interrupted this session inside the watchdog window"))
+        (niwa-watchdog--interrupt-receipts path sender cutoff)
         ;; Held reason mail documents the stop without starting a replacement turn.
         (niwa-agent-control-enqueue-session-mail
          target (list :type 'MAIL :sender (concat "session:" sender) :recipient "/root"
                       :payload reason :timestamp (current-time) :held t) nil)
+        (let ((receipts (niwa-watchdog--interrupt-receipts path sender cutoff)))
+          (niwa-session-artifacts-assert-mutation-authority target root)
+          (unless (niwa-watchdog--interruptible-p caller target request cutoff)
+            (user-error "Target changed while recording the reason; nothing interrupted"))
+          ;; A crash after this write conservatively spends the cooldown.
+          (puthash sender (float-time) receipts)
+          (niwa-session-control-fs-write-file path (json-serialize receipts)))
         (unless (niwa-watchdog--interruptible-p caller target request cutoff)
-          (user-error "Target changed while recording the reason; nothing interrupted"))
-        (setf (alist-get sender niwa-watchdog--interrupts nil nil #'equal) (float-time))
+          (user-error "Target changed while recording the intervention; nothing interrupted"))
         (niwa-abort root)
         (list :path address :previous-activity 'running)))))
 

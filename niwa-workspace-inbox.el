@@ -1228,9 +1228,10 @@ engine sees the payload.  Observer copies retain delivery at least once."
       t)
      (t (niwa-workspace-inbox--retire session message)))))
 
-(defun niwa-workspace-inbox-prune-wakes (session)
+(defun niwa-workspace-inbox-prune-wakes (session &optional held-ids)
   "Clear SESSION's stale Inbox wake hints without claiming mail.
-Return non-nil if the only remaining wakes need a store or writer claim retry."
+Ignore wakes in HELD-IDS.  Return non-nil if the only remaining wakes need
+a store or writer claim retry."
   (let ((workspace (niwa-session-workspace session))
         (mailbox (niwa-agent-control-context-mailbox session))
         unknown)
@@ -1260,7 +1261,8 @@ Return non-nil if the only remaining wakes need a store or writer claim retry."
               ('unknown (push message unknown))
               ('nil (plist-put message :wake nil))))))))
     (and unknown (not (cl-some (lambda (message)
-                                 (and (plist-get message :wake) (not (memq message unknown))))
+                                 (and (plist-get message :wake) (not (memq message unknown))
+                                      (not (member (plist-get message :id) held-ids))))
                                mailbox)))))
 
 (setq niwa-tools-mailbox-claim-function #'niwa-workspace-inbox--claim-dispatch)

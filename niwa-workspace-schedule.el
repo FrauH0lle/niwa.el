@@ -343,6 +343,16 @@ Signal for an ID that is not a canonical schedule id."
          (equal id (plist-get entry :id))
          entry)))
 
+(defun niwa-workspace-schedule-wake-state (workspace id)
+  "Return `current', `deleted', or `unknown' for WORKSPACE schedule ID.
+Only a proven deletion permits discarding its queued watchdog wake."
+  (condition-case nil
+      (cond ((niwa-workspace-schedule-get workspace id) 'current)
+            ((niwa-session-control-fs-prove-absent
+              (niwa-workspace-schedule--path workspace id "schedule.eld")) 'deleted)
+            (t 'unknown))
+    (error 'unknown)))
+
 (defun niwa-workspace-schedule-runs (workspace id)
   "Return the run records of WORKSPACE's schedule ID, oldest first."
   (let* ((paths (niwa-session-control-fs-list-directory
@@ -823,12 +833,12 @@ A schedule that fails to fire is retried after `niwa-schedule-retry-delay'."
             (niwa-turn-busy-p (cdr open)))
       (niwa-workspace-schedule-run-blocks-p workspace run due))))
 
-(autoload 'niwa-watchdog-needed-p "niwa-watchdog")
+(autoload 'niwa-watchdog-check-state "niwa-watchdog")
 
 (defun niwa-workspace-schedule--fire (workspace id now)
   "Fire WORKSPACE's schedule ID, due by clock seconds NOW, at most once.
 Return the recorded run, or nil when there was nothing to fire or another
-Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
+Emacs fired it.  Return `held' when a retry is needed before firing."
   (cl-loop
    repeat 5
    do (pcase-let* ((path (niwa-workspace-schedule--path workspace id "schedule.eld"))
@@ -841,10 +851,12 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
         (let* ((due (plist-get schedule :due))
                (expires (plist-get schedule :expires-at))
                (late (and expires (> now expires)))
-               (quiet (and (not late) (plist-get schedule :watchdog-scope)
-                           (not (niwa-watchdog-needed-p workspace schedule))))
+               (watchdog (and (not late) (plist-get schedule :watchdog-scope)
+                              (niwa-watchdog-check-state workspace schedule)))
+               (quiet (eq watchdog 'quiet))
                (bound (eq 'bound (plist-get schedule :mode)))
-               (target (and bound (not (or late quiet)) (plist-get schedule :session-id)
+               (target (and bound (not (or late quiet (eq watchdog 'unreadable)))
+                            (plist-get schedule :session-id)
                             (niwa-workspace-schedule--bound-target workspace (plist-get schedule :session-id))))
                (previous (unless (and bound (plist-get schedule :session-id))
                            (niwa-workspace-schedule--previous-run workspace schedule)))
@@ -863,9 +875,10 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
                                         ((niwa-workspace-schedule--previous-busy-p workspace previous due)
                                          'skipped)
                                         (t 'claimed)))))
-          (when (and target (symbolp target))
-            (cl-return (and (niwa-workspace-schedule--hold workspace path bytes schedule target)
-                            (not (eq target 'deleted)) 'held)))
+          (when-let* ((hold (or (and (eq watchdog 'unreadable) 'watchdog-chat-unreadable)
+                                (and (symbolp target) target))))
+            (cl-return (and (niwa-workspace-schedule--hold workspace path bytes schedule hold)
+                            (not (eq hold 'deleted)) 'held)))
           (cl-remf updated :hold-reason)
           ;; Keep the candidate if this run skips or never acquires a session.
           (setf (plist-get updated :last-claimed-at) (plist-get previous :scheduled-at))
@@ -960,11 +973,13 @@ Emacs fired it.  Return `held' if a bound target cannot receive mail yet."
   "Hold JOB with REASON if PATH in WORKSPACE still matches BYTES.
 Confirmed deletion pauses the job until the owner resumes it."
   (let ((old (copy-sequence job))
-        (text (format "Bound session %s %s" (plist-get job :session-id)
-                      (pcase reason
-                        ('deleted "was deleted; restore it before resuming the job")
-                        ('unreadable "or its store is unreadable")
-                        (_ "is unavailable for writing")))))
+        (text (if (eq reason 'watchdog-chat-unreadable)
+                  "Saved workspace chat outcome cannot be read; retrying"
+                (format "Bound session %s %s" (plist-get job :session-id)
+                        (pcase reason
+                          ('deleted "was deleted; restore it before resuming the job")
+                          ('unreadable "or its store is unreadable")
+                          (_ "is unavailable for writing"))))))
     (or (and (not (eq reason 'deleted)) (equal text (plist-get job :hold-reason)))
         (progn
           (when (eq reason 'deleted)

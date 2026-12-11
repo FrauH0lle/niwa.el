@@ -79,7 +79,7 @@
 (defvar niwa-compact-run-in-flight)
 
 ;; `niwa-schedule'
-(declare-function niwa-schedule-wake-request-context "niwa-schedule" (session))
+(declare-function niwa-schedule-wake-request-context "niwa-schedule" (mailbox))
 (autoload 'niwa-schedule-settle-wake "niwa-schedule")
 (autoload 'niwa-schedule-wake-request-context "niwa-schedule")
 
@@ -607,6 +607,7 @@ explicitly selected skills applied together, with the same admission recheck."
                        (niwa-view--reserved-goal-handoff-id session))
                    :queued-at-turn
                    (or (niwa-session-turn-count session) 0)))))
+      (setf (niwa-session-last-user-turn-at session) (plist-get entry :queued-at-time))
       (niwa-telemetry-record
        session 'user-message-queued
        :message-hash (secure-hash 'sha256 input)
@@ -696,6 +697,7 @@ Clear SUBMITTED-DRAFT only if the composer still holds that exact text."
               (entry
                (niwa-session-enqueue-pending-input
                 session 'steering prepared)))
+    (setf (niwa-session-last-user-turn-at session) (plist-get entry :queued-at-time))
     (niwa-recovery-save session)
     (let ((input (plist-get entry :input)))
       (niwa-view-history-add input)
@@ -1452,13 +1454,14 @@ A refused wake records its gate once per change of reason."
           (niwa-pending-inputs--note-wake-refusal session data-buffer reason)
           (unless reason view-buffer))))))
 
-(declare-function niwa-workspace-inbox-prune-wakes "niwa-workspace-inbox" (session))
+(declare-function niwa-workspace-inbox-prune-wakes "niwa-workspace-inbox" (session &optional held-ids))
+(autoload 'niwa-workspace-inbox-prune-wakes "niwa-workspace-inbox")
 
 (defvar-local niwa-pending-inputs--event-wake-retry nil
-  "Timer retrying an event wake blocked by Inbox state or writer authority.")
+  "Timer retrying an event wake blocked by unreadable state or writer authority.")
 
 (defun niwa-pending-inputs--retry-event-wake (data-buffer)
-  "Re-offer DATA-BUFFER's event wake after an Inbox check could not complete."
+  "Re-offer DATA-BUFFER's event wake after an authority check could not complete."
   (with-current-buffer data-buffer
     (unless niwa-pending-inputs--event-wake-retry
       (setq niwa-pending-inputs--event-wake-retry
@@ -1484,26 +1487,31 @@ runs in the current session."
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     (dolist (message (niwa-agent-control-context-mailbox session))
-       (niwa-agent-control-discard-cancelled-wake session message))
-     (let ((retry (and (fboundp 'niwa-workspace-inbox-prune-wakes)
-                       (niwa-workspace-inbox-prune-wakes session))))
+     (let* ((held (cl-loop for message in (niwa-agent-control-context-mailbox session)
+                           when (eq 'held (niwa-agent-control-discard-cancelled-wake session message))
+                           collect (plist-get message :id)))
+            (inbox-retry (and (cl-some (lambda (message)
+                                        (and (plist-get message :wake) (niwa-agent-control-inbox-source message)))
+                                      (niwa-agent-control-context-mailbox session))
+                              (niwa-workspace-inbox-prune-wakes session held)))
+            (eligible (cl-remove-if (lambda (message) (member (plist-get message :id) held))
+                                    (niwa-agent-control-context-mailbox session))))
        ;; Authority and wake checks can yield. A draft, turn or cleared wake wins.
        (when (and (eq view-buffer
                       (niwa-pending-inputs--event-wake-view data-buffer))
                   (eq session (buffer-local-value 'niwa--session data-buffer)))
-         (if retry (niwa-pending-inputs--retry-event-wake data-buffer)
+         (when (or held inbox-retry) (niwa-pending-inputs--retry-event-wake data-buffer))
+         (when (and (not inbox-retry) (cl-some (lambda (message) (plist-get message :wake)) eligible))
            (with-current-buffer data-buffer
-             (when-let* ((context (niwa-schedule-wake-request-context session)))
+             (when-let* ((context (niwa-schedule-wake-request-context eligible)))
                (setq-local niwa-skills--pending-request-context context))
              (setq niwa-view--pending-guest-attribution
                    (append (list :type 'background-event)
                            (and (fboundp 'niwa-coordination-event-attribution)
                                 (niwa-coordination-event-attribution session))))
-             (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type)))
-                                               (niwa-agent-control-context-mailbox session)))
-                    (trigger (if records (list :turn-trigger 'scheduled-wake :wake-runs records)
-                               'background-event)))
+             (let* ((records (cl-remove-if-not (lambda (r) (eq 'WAKE_UP (plist-get r :type))) eligible))
+                    (trigger (list :turn-trigger (if records 'scheduled-wake 'background-event)
+                                   :wake-runs records :held-wake-ids held)))
                (unwind-protect
                    (condition-case err
                        (niwa--submit-generated-turn
