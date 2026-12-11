@@ -416,7 +416,7 @@ otherwise kept about as much Lisp data alive as its transcript, and a
 continuation builds a fresh request. A caller that needs to wait within its
 current turn invokes `WaitAgent`; a caller may instead finish while descendants
 keep running. An ordinary terminal result to `/root` can then start a Background
-event turn; a non-root parent stays idle until explicitly followed up.
+event turn, and one to an idle non-root parent starts that parent's next turn.
 A non-root agent has finished once its spawn parent has consumed its terminal
 RESULT (through the mailbox or a workflow result handler) and no waking mail
 is queued for it. Its still-running descendants then end: each active turn is
