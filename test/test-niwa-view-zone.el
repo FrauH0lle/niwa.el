@@ -568,7 +568,7 @@ The current buffer is the owning view."
                   (get-text-property (1+ (point)) 'niwa-view-zone-activate))))))
 
 (niwa-deftest niwa-view-zone-reconcile-read-only-end
-  (:doc "agent transcript EOF is not an editable composer anchor")
+  (:doc "an agent transcript keeps its start when status rows below it clear")
   (niwa-view-test--with-buffers
     (save-window-excursion
       (switch-to-buffer view-buf)
@@ -588,21 +588,10 @@ The current buffer is the owning view."
                    :body (mapconcat #'identity
                                     (make-list 3 (make-string 50 ?x)) "\n"))))
       (goto-char (point-max))
-      (set-window-start nil (save-excursion (vertical-motion -6) (point)) t)
-      (niwa-view-zone-clear 'status)
-      ;; Without an editable composer, net-tail shrink fills the last page.
-      ;; Treating the EOF marker as a composer instead preserves six rows.
-      ;; Reserve a row for the empty EOF line too: a start one row too early
-      ;; leaves EOF outside the viewport, despite filling all history rows.
-      (should (= (1- (window-body-height))
-                 (save-excursion
-                   (goto-char (window-start))
-                   (vertical-motion (window-body-height)))))
-      (should (= (window-start)
-                 (save-excursion
-                   (goto-char (point-max))
-                   (vertical-motion (- (1- (window-body-height))))
-                   (point)))))))
+      (let ((start (save-excursion (vertical-motion -6) (point))))
+        (set-window-start nil start t)
+        (niwa-view-zone-clear 'status)
+        (should (= start (window-start)))))))
 
 (niwa-deftest niwa-view-zone--anchor-start
   (:doc "returns the start of the anchor run, bounded by the fragment start")

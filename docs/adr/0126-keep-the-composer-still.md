@@ -32,7 +32,7 @@ left by the write.
 | Output write with the buffer end visible and no surviving visit | Keep the new end visible. Keep the caret if it remains visible on the new page. |
 | Logical start removed or truncated | Fill the last page if the restored start is later than it, regardless of the new character tail. |
 | History reader with a surviving start | Keep the logical reading viewport through changes below it. |
-| Other restored starts | Clamp backward only when the character tail shrank. |
+| Other surviving starts | Keep the start, even when text below it shrank. |
 
 An ordinary status or card update does not opt in to output following. A row
 visit takes priority over following even during a stream update. Strict
@@ -134,6 +134,14 @@ finished expansion keeps its displayed height, not just its logical line count.
 - **Status visits retain their screen row (2026-11-01).** Filling blanks
   under a shrinking status row repeatedly moved the row down. Status now
   retains the row instead; interaction shrink still fills newly empty space.
+- **Surviving starts no longer fill a shrunk tail (2026-12-11).** From
+  2026-10-18, a surviving start moved back to the last page whenever the
+  text below it shrank, so a composer inside the transcript could not be
+  stranded above blank space after an Ask. The composer is now docked in its
+  own buffer, and a live log showed the fill sliding a following view down
+  each time background work ended or agent rows refreshed. The user chose
+  blank space below over moving the text being read. Only a removed or
+  truncated start still fills.
 - **Absent zones skip viewport work (2026-11-07).** A matched graphical probe
   found two anchor transactions per stream update: one for the live turn
   and another for an empty status zone. Skipping the absent zone removed

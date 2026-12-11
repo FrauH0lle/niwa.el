@@ -126,19 +126,24 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                           (point) (selected-window)))))
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))))
 
-(niwa-deftest niwa-view--history-reader-windows ()
+(niwa-deftest niwa-view--following-window-stays-still
+  (:doc "A window showing the end keeps its start when status rows below it vanish")
   (niwa-view-test--with-buffers
     (save-window-excursion
       (switch-to-buffer view-buf)
       (delete-other-windows)
       (let ((inhibit-read-only t))
         (goto-char (point-min))
-        (insert "history\n"))
-      (goto-char ,position)
-      (should (equal ,expected (niwa-view--history-reader-windows)))))
-  (position expected)
-  :doc "Transcript point is captured before mutation" (point-min) (list (selected-window))
-  :doc "Status and interaction chrome are not history readers" niwa-view--status-marker nil)
+        (forward-line 1)
+        (dotimes (n 100) (insert (format "transcript %d\n" n))))
+      (let ((start (save-excursion
+                     (goto-char (point-max))
+                     (forward-line -10) (point))))
+        (set-window-start nil start t)
+        (goto-char (point-max))
+        (dolist (count '(4 1 0))
+          (niwa-view-composer-test--status-rows count)
+          (should (= start (window-start))))))))
 
 (niwa-deftest niwa-view--history-reader-scrolled
   (:doc "A scrolled transcript window keeps its start as status grows")
@@ -193,9 +198,6 @@ Pass VIEW explicitly to composer bounds used inside BODY."
             (should (= (if (eq scenario 'full) (1- height) 5)
                        (niwa-view-test--position-screen-y (point-max) (selected-window)))))
           (let ((saved-start (window-start)))
-            (should (= (alist-get (selected-window)
-                                  (niwa-view--window-tail-lengths))
-                       (- (point-max) saved-start)))
             (when (memq scenario '(transcript transcript-render))
               (should-not (niwa-view-zone-bounds-at saved-start)))
             (pcase scenario
@@ -211,7 +213,8 @@ Pass VIEW explicitly to composer bounds used inside BODY."
             (ert-info ((format "viewport after %s settlement" scenario))
               (should (= (window-start)
                          (cond
-                          ((eq scenario 'survive) saved-start)
+                          ((memq scenario '(survive transcript transcript-render))
+                           saved-start)
                           (t
                            (save-excursion
                              (goto-char (point-max))
@@ -231,13 +234,13 @@ Pass VIEW explicitly to composer bounds used inside BODY."
   'truncate
   :doc "surviving fragment starts keep deliberate blank space below"
   'survive
-  :doc "a split window starting in transcript fills after card removal"
+  :doc "a split window starting in transcript keeps its start after card removal"
   'transcript
-  :doc "outer restoration fills a transcript-start window after card removal"
+  :doc "outer restoration keeps a transcript-start window after card removal"
   'transcript-render)
 
 (niwa-deftest niwa-view--clamp-window-starts-force
-  (:doc "only a lost logical start fills old blanks when the character tail did not shrink")
+  (:doc "only a lost logical start fills the last page")
   (niwa-view-test--with-buffers
     (save-window-excursion
       (switch-to-buffer view-buf)
@@ -246,12 +249,11 @@ Pass VIEW explicitly to composer bounds used inside BODY."
       (let ((inhibit-read-only t))
         (dotimes (n 200) (insert (format "line %d\n" n))))
       (let* ((window (selected-window))
-             (start (save-excursion (forward-line -5) (point)))
-             (tails (list (cons window (- (point-max) start)))))
+             (start (save-excursion (forward-line -5) (point))))
         (set-window-start window start t)
-        (niwa-view--clamp-window-starts tails)
+        (niwa-view--clamp-window-starts nil)
         (should (= start (window-start window)))
-        (niwa-view--clamp-window-starts tails (list window))
+        (niwa-view--clamp-window-starts (list window))
         (should (= (window-start window)
                    (save-excursion
                      (goto-char (point-max))

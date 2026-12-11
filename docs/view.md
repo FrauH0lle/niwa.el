@@ -1139,11 +1139,8 @@ if new text no longer fits. Scrolling away keeps the reading start; scrolling
 back to the end resumes following. A visible, surviving row visit takes
 priority over this rule. Status-only and card-only writes do not follow output.
 Surviving history readers keep their viewport through both growth and shrinkage
-below them. For other unanchored windows, a smaller character tail also permits
-clamping a start later than the last page backward; unchanged or growing tails
-retain their position. Equal-length reflow alone does not trigger that fallback.
-Reader ownership is captured before mutation, so removing a visited interaction
-does not mistake its fallback point for a surviving history reader.
+below them. So do other windows whose start survives, including one following
+output: text shrinking below leaves blank space instead of sliding the page.
 
 Status and interaction chrome fit the narrowest transcript window, not the
 dock. Rail updates change display properties on fixed cells, so activity and

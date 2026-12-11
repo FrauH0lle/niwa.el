@@ -316,24 +316,6 @@ restoration, including numeric no-ops."
       (unless (zerop vscroll)
         (set-window-vscroll window vscroll t t)))))
 
-(defun niwa-view--history-reader-windows (&optional windows)
-  "Return displayed windows whose caret is in the current transcript.
-WINDOWS defaults to the current buffer's geometry windows.
-Capture this before mutation: a disappearing interaction must not become
-a history reader just because its fallback point lands in the transcript."
-  (when (and (markerp (bound-and-true-p niwa-view--status-marker))
-             (eq (marker-buffer niwa-view--status-marker) (current-buffer)))
-    (cl-loop for window in (or windows (niwa-view--windows 'geometry))
-             when (< (window-point window) niwa-view--status-marker) collect window)))
-
-(defun niwa-view--window-tail-lengths (&optional windows)
-  "Return (WINDOW . LENGTH) entries for displayed windows.
-WINDOWS defaults to the current buffer's geometry windows.
-LENGTH counts characters from the window start to `point-max'."
-  (mapcar (lambda (window)
-            (cons window (- (point-max) (window-start window))))
-          (or windows (niwa-view--windows 'geometry))))
-
 (defun niwa-view--last-page (window)
   "Return the viewport that fits the last page of WINDOW."
   (niwa-view--viewport-at-y
@@ -358,22 +340,16 @@ Keep its caret if it remains visible on the last page."
       (unless (pos-visible-in-window-p (window-point window) window t)
         (set-window-point window (point-max))))))
 
-(defun niwa-view--clamp-window-starts (tails &optional force)
-  "Fill the last page when text below a restored start shrank.
-TAILS contains (WINDOW . LENGTH) entries captured before mutation by
-`niwa-view--window-tail-lengths'.  Compare against restored starts,
-after semantic anchoring.  Unchanged or growing tails keep
-their reading position, including deliberate space below the buffer.
-FORCE lists windows whose logical start was lost; fill their last page
-regardless of character-tail length after anchoring.
-Compute the last page in pixels, including wrapped and variable-height lines."
-  (pcase-dolist (`(,window . ,length) tails)
+(defun niwa-view--clamp-window-starts (windows)
+  "Fill the last page of WINDOWS, whose logical start a write removed.
+A surviving start never moves: text shrinking below it leaves blank space
+rather than sliding what the reader sees (ADR 0126).  Compute the last
+page in pixels, including wrapped and variable-height lines."
+  (dolist (window windows)
     (when (and (window-live-p window)
                (eq (window-buffer window) (current-buffer))
                (or (> (window-start window) (point-min))
-                   (> (window-vscroll window t) 0))
-               (or (memq window force)
-                   (< (- (point-max) (window-start window)) length)))
+                   (> (window-vscroll window t) 0)))
       (let* ((last-page (niwa-view--last-page window))
              (current (window-start window)))
         (when (or (> current (car last-page))
@@ -416,12 +392,9 @@ last row separately because an empty EOF has no text pixel size."
 With FOLLOW-OUTPUT, remember windows showing the end.  Return an opaque
 snapshot for `niwa-view-viewport-apply'."
   (when-let* ((windows (niwa-view--windows 'geometry)))
-    (let ((readers (niwa-view--history-reader-windows windows))
-          (tails (niwa-view--window-tail-lengths windows))
-          placements)
-      (dolist (tail tails)
-        (let* ((window (car tail))
-               (point (window-point window))
+    (let (placements)
+      (dolist (window windows)
+        (let* ((point (window-point window))
                (visit (niwa-view-zone-visit-anchor point))
                (y (and visit (niwa-view--position-screen-y point window)))
                (following (and follow-output (pos-visible-in-window-p (point-max) window)
@@ -435,13 +408,13 @@ snapshot for `niwa-view-viewport-apply'."
                              (or (niwa-view--window-blank-pixels window) 0))
                         following)
                   placements))))
-      (list readers tails placements))))
+      (list windows placements))))
 
 (defun niwa-view-viewport-apply (snapshot resolved)
   "Restore the captured viewport SNAPSHOT using RESOLVED window starts.
 Each entry is (WINDOW START :lost-p LOST [NO-FOLLOW]).  NO-FOLLOW means
 an anchored tool row survived; it cancels tool-row following only."
-  (pcase-let ((`(,readers ,tails ,placements) snapshot)
+  (pcase-let ((`(,_windows ,placements) snapshot)
               (lost nil) (placed nil))
     (dolist (entry resolved)
       (pcase-let ((`(,window ,start :lost-p ,lost-p . ,rest) entry))
@@ -465,12 +438,7 @@ an anchored tool row survived; it cancels tool-row following only."
               (when (and following (not (and (eq following 'tool) (car rest))))
                 (niwa-view-transcript-show-end window)
                 (push window placed)))))))
-    (niwa-view--clamp-window-starts
-     (seq-remove (lambda (tail)
-                   (or (memq (car tail) placed)
-                       (and (memq (car tail) readers) (not (memq (car tail) lost)))))
-                 tails)
-     lost)
+    (niwa-view--clamp-window-starts (seq-remove (lambda (window) (memq window placed)) lost))
     (niwa-view--keep-native-vscroll)))
 
 (defun niwa-view--call-preserving-window-state
@@ -516,12 +484,11 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
          (old-mark (mark t))
          (mark-anchor (and old-mark (niwa-view--position-render-anchor old-mark nil region)))
          (active mark-active) (deactivate deactivate-mark)
-         (saved (mapcar (lambda (tail)
-                          (let* ((window (car tail))
-                                 (wp (window-point window)) (ws (window-start window)))
+         (saved (mapcar (lambda (window)
+                          (let ((wp (window-point window)) (ws (window-start window)))
                             (list window wp ws (niwa-view--position-render-anchor wp nil region)
                                   (niwa-view--position-render-anchor ws window region))))
-                        (nth 1 snapshot))))
+                        (car snapshot))))
     (lambda ()
       ;; Restoration can fail too; detach this call's markers anyway.
       (unwind-protect
