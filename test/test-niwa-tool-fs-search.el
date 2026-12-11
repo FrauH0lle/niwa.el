@@ -125,6 +125,36 @@
                            (invoke)))))))
             (should (= 1 deliveries))))))))
 
+(niwa-deftest niwa-tool-fs-search--rewrite-resource-search-roots ()
+  ,test
+  (test)
+  :doc "warns after safe results but fails a wholly unsafe resource search"
+  (test-niwa-tool-fs-search--with-directory
+    (let* ((root (file-name-concat tmp-dir "root"))
+           (safe (file-name-concat root "safe.md"))
+           (unsafe (file-name-concat root "unsafe.md"))
+           (outside (file-name-concat tmp-dir "outside.md"))
+           (roots (list (list :path root :address-prefix "memory://test"))))
+      (make-directory root)
+      (write-region "safe" nil safe nil 'silent)
+      (write-region "private" nil outside nil 'silent)
+      (make-symbolic-link outside unsafe)
+      (dolist (file-list '(t nil))
+        (let ((safe-row (concat safe "\0" (unless file-list "1:safe\n")))
+              (unsafe-row (concat unsafe "\0" (unless file-list "1:private\n"))))
+          (dolist (input (list (concat unsafe-row safe-row) (concat safe-row unsafe-row)))
+            (should (equal (concat "memory://test/safe.md" (unless file-list ":1:safe")
+                                   "\nWarning: Resource search skipped unsafe paths")
+                           (niwa-tool-fs-search--rewrite-resource-search-roots input roots file-list ":"))))
+          (should (equal "Error: Resource search returned an unsafe path"
+                         (niwa-tool-fs-search--rewrite-resource-search-roots
+                          unsafe-row roots file-list ":")))
+          (let ((diagnostic "Error: rg failed (exit code 2).\n\n"))
+            (should (string-prefix-p
+                     diagnostic
+                     (niwa-tool-fs-search--rewrite-resource-search-roots
+                      (concat diagnostic unsafe-row safe-row) roots file-list ":")))))))))
+
 (niwa-deftest niwa-tool-fs-search--scrub-resource-search-output ()
   ,test
   (test)

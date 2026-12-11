@@ -26,6 +26,7 @@
 (require 'niwa-pending-inputs)
 (require 'niwa-transcript-audit)
 (require 'niwa-session-artifacts)
+(require 'niwa-tool-fs-search)
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-outbox)
 
@@ -33,14 +34,36 @@
   "Identical task text submitted through all three input routes.")
 
 (defun niwa-admission-test--trace-prompts (file)
-  "Return the actual ACP session/prompt payloads logged in FILE."
+  "Return the newline-terminated ACP session/prompt payloads logged in FILE."
   (when (file-exists-p file)
     (with-temp-buffer
       (insert-file-contents file)
-      (cl-loop for line in (split-string (buffer-string) "\n" t)
-               for frame = (json-parse-string line :object-type 'alist)
-               when (equal "session/prompt" (alist-get 'method frame))
-               collect (json-serialize (alist-get 'params frame))))))
+      (goto-char (point-max))
+      ;; A peer may still be appending the last frame.
+      (when (search-backward "\n" nil t)
+        (cl-loop for line in (split-string (buffer-substring-no-properties (point-min) (point)) "\n" t)
+                 for frame = (json-parse-string line :object-type 'alist)
+                 when (equal "session/prompt" (alist-get 'method frame))
+                 collect (json-serialize (alist-get 'params frame)))))))
+
+(niwa-deftest niwa-admission-test--trace-prompts ()
+  ,test
+  (test)
+  :doc "returns earlier prompts while an ACP trace frame is partially written"
+  (let ((file (make-temp-file "niwa-acp-trace-" nil ".jsonl"))
+        (first "{\"text\":\"first\"}")
+        (partial "{\"method\":\"session/prompt\",\"params\":{\"text\":"))
+    (unwind-protect
+        (progn
+          (write-region (format "{\"method\":\"session/prompt\",\"params\":%s}\n%s" first partial)
+                        nil file nil 'silent)
+          (should (equal (list first) (niwa-admission-test--trace-prompts file)))
+          (write-region "\"second\"}}\n" nil file t 'silent)
+          (should (equal (list first "{\"text\":\"second\"}")
+                         (niwa-admission-test--trace-prompts file)))
+          (write-region (concat partial "\n") nil file t 'silent)
+          (should-error (niwa-admission-test--trace-prompts file) :type 'json-end-of-file))
+      (delete-file file))))
 
 (defun niwa-admission-test--batches (calls)
   "Return CALLS as one batch of (NAME . ARGS) calls per model response.
@@ -262,7 +285,19 @@ Use THREAD if supplied, else the fixture's default thread."
           (let* ((marker (format "MEMORY-PROBE-%s" origin))
                  (buffer
                   (pcase origin
-                    ('ordinary (niwa-admission-test--owner-send ordinary marker) ordinary)
+                    ('ordinary
+                     (let ((rewrite (symbol-function 'niwa-tool-fs-search--rewrite-resource-search-roots)))
+                       (cl-letf (((symbol-function 'niwa-tool-fs-search--rewrite-resource-search-roots)
+                                  (lambda (output roots &optional path-list-p separator)
+                                    ;; Force the rejected symlink ahead of ripgrep's valid paths.
+                                    (funcall rewrite
+                                             (if path-list-p
+                                                 (concat (file-name-concat linked-index "MEMORY.md") "\0" output)
+                                               output)
+                                             roots path-list-p separator))))
+                         (niwa-admission-test--owner-send ordinary marker)
+                         (niwa-admission-test--wait-turn ordinary marker #'prompts)))
+                     ordinary)
                     ('inbox (niwa-coordination--live-buffer
                              (plist-get (niwa-admission-test--submit
                                          workspace connection "memory" "alice" marker 'claimed)
@@ -271,22 +306,28 @@ Use THREAD if supplied, else the fixture's default thread."
                                 (plist-get (niwa-coordination-test--delegate external-session marker)
                                            :recipient-id)))))
                  (session (buffer-local-value 'niwa--session buffer)))
-            (niwa-admission-test--wait-turn buffer marker #'prompts)
+            (unless (eq origin 'ordinary)
+              (niwa-admission-test--wait-turn buffer marker #'prompts))
             (should (= (length calls) (length results)))
             (let* ((first-prompt (cl-find-if (lambda (payload) (string-search marker payload))
                                              (if acp-p (prompts) (reverse (prompts)))))
                    (reads (mapconcat (lambda (pair) (format "%s" (cdr pair)))
                                      (assoc-delete-all "ApplyPatch" (copy-sequence results)) "\n"))
-                   (patch-result (format "%s" (cdr (assoc "ApplyPatch" results)))))
+                   (patch-result (format "%s" (cdr (assoc "ApplyPatch" results))))
+                   (glob-result (cdr (assoc "Glob" results))))
               (should (string-search "PROJECT-INDEX" first-prompt))
               (should (string-search "PROJECT-TOPIC" reads))
-              (should (string-search "project.md" (cdr (assoc "Glob" results))))
+              (should (stringp glob-result))
+              (should-not (string-prefix-p "Error:" glob-result))
+              (should (string-search "project.md" glob-result))
               (if (eq origin 'ordinary)
                   (progn
                     (should (string-search "PERSONAL-INDEX" first-prompt))
                     (should (string-search "PERSONAL-INDEX" reads))
                     (should (string-search "PERSONAL-TOPIC" reads))
-                    (should (string-search "personal.md" (cdr (assoc "Glob" results))))
+                    (should (string-search "personal.md" glob-result))
+                    (should (string-search "Warning: Resource search" glob-result))
+                    (should-not (string-search linked-index glob-result))
                     (should (string-search "Applied patch: 1 change" patch-result))
                     (should (file-exists-p target))
                     (delete-file target))

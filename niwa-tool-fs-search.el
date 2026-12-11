@@ -321,65 +321,58 @@ output: a newline for headings, or a colon for counts."
 ROOTS are plists with `:path', `:address-prefix', and optional `:label'.
 The same path-prefix and containment checks as single-root rewriting apply
 before a logical address is emitted.  PATH-LIST-P selects file lists;
-otherwise SEPARATOR replaces the NUL path delimiter."
+otherwise SEPARATOR replaces the NUL path delimiter.  Report rejected
+paths after any valid results, or as an error if none are valid."
   (if (or (null output) (null roots))
       output
-    (let ((roots
-           (sort (copy-sequence roots)
-                 (lambda (left right)
-                   (> (length (expand-file-name (plist-get left :path)))
-                      (length (expand-file-name (plist-get right :path))))))))
-      (if (and path-list-p (string-search "\0" output))
-          (mapconcat
-           (lambda (path)
-             (or
-              (cl-loop
-               for root-data in roots
-               for root = (expand-file-name (plist-get root-data :path))
-               for logical =
-               (niwa-tool-fs-resource-child-address
-                (or (plist-get root-data :address-prefix)
-                    (plist-get root-data :address))
-                root path (plist-get root-data :address-prefix))
-               when logical
-               return
-               (concat logical
-                       (when-let* ((label (plist-get root-data :label)))
-                         (concat "\t" label))))
-              "Error: Resource search returned an unsafe path"))
-           (split-string output "\0" t) "\n")
-        (mapconcat
-         (lambda (line)
-           (or
-             (cl-loop
-             for root-data in roots
-             for root = (expand-file-name (plist-get root-data :path))
-             for candidate-end =
-             (niwa-tool-fs-search--resource-search-candidate-end line root)
-             for candidate = (and candidate-end
-                                  (substring line 0 candidate-end))
-             for logical =
-             (and candidate-end
-                  (niwa-tool-fs-resource-child-address
-                   (or (plist-get root-data :address-prefix)
-                       (plist-get root-data :address))
-                   root candidate
-                   (plist-get root-data :address-prefix)))
-             for nul-p = (and candidate-end
-                              (< candidate-end (length line))
-                              (= (aref line candidate-end) 0))
-             if candidate-end
-             return
-             (if logical
-                 (concat logical
-                         (when-let* ((label (plist-get root-data :label)))
-                           (concat "\t" label))
-                         (and nul-p separator)
-                         (substring line (if nul-p (1+ candidate-end) candidate-end)))
-               (format "Error: Resource search returned an unsafe path")))
-            line))
-         (split-string output "\n" nil)
-         "\n")))))
+    (let* ((path-list (and path-list-p (string-search "\0" output)))
+           ;; A failed rg run can prepend its diagnostic to a NUL-delimited list.
+           (header-end (and path-list (string-prefix-p "Error:" output)
+                            (string-search "\n\n" output)))
+           (start (if header-end (+ header-end 2) 0))
+           (roots
+            (sort (copy-sequence roots)
+                  (lambda (left right)
+                    (> (length (expand-file-name (plist-get left :path)))
+                       (length (expand-file-name (plist-get right :path)))))))
+           found skipped
+           (lines
+            (delq nil
+             (mapcar
+              (lambda (line)
+                (cl-loop
+                 for root-data in roots
+                 for root = (expand-file-name (plist-get root-data :path))
+                 for end = (if path-list (length line)
+                             (niwa-tool-fs-search--resource-search-candidate-end line root))
+                 for logical =
+                 (and end (niwa-tool-fs-resource-child-address
+                           (or (plist-get root-data :address-prefix)
+                               (plist-get root-data :address))
+                           root (substring line 0 end)
+                           (plist-get root-data :address-prefix)))
+                 when logical
+                 return (let ((nul-p (and (< end (length line)) (= (aref line end) 0))))
+                          (setq found t)
+                          (concat logical
+                                  (when-let* ((label (plist-get root-data :label)))
+                                    (concat "\t" label))
+                                  (and nul-p separator)
+                                  (substring line (if nul-p (1+ end) end))))
+                 when (and end (not path-list))
+                 return (progn (setq skipped t) nil)
+                 finally return (if path-list (progn (setq skipped t) nil) line)))
+              (if path-list (split-string (substring output start) "\0" t)
+                (split-string output "\n" nil)))))
+           (text (string-join lines "\n")))
+      (concat
+       (and header-end (substring output 0 start))
+       (cond
+        ((not skipped) text)
+        (found (concat (string-trim-right text "\n+")
+                       "\nWarning: Resource search skipped unsafe paths"))
+        (t (concat "Error: Resource search returned an unsafe path"
+                   (unless (string-blank-p text) (concat "\n" text)))))))))
 
 (defun niwa-tool-fs-search--scrub-resource-search-output (output roots)
   "Replace physical ROOTS anywhere in resource search OUTPUT.
