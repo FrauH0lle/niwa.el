@@ -202,11 +202,11 @@ provenance; delivery re-derives the permission from current settings by
 that name, never from this record."
   (niwa-workspace-writer-require workspace)
   (let* ((send-id (format "send:%s:%s" event-ref (format-time-string "%s%N")))
-         (generation (niwa-workspace-inbox-binding-generation workspace connection thread-id))
+         (thread-epoch (niwa-workspace-inbox-binding-epoch workspace connection thread-id))
          (rule (niwa-workspace-inbox-thread-rule workspace connection thread-id))
          (perm (niwa-workspace-inbox-effective-permission workspace connection thread-id))
          (record (list :id send-id :connection connection :event-ref event-ref
-                      :thread-id thread-id :session-id session-id :generation generation
+                      :thread-id thread-id :session-id session-id :thread-epoch thread-epoch
                       :rule rule :text text :status (if (and (not keep-draft) (eq perm 'allow)) 'staged 'draft-only)
                       :epoch (niwa-workspace-inbox-grant-epoch workspace connection)))
          (store (or (niwa-workspace-outbox--read workspace) '(:sends nil))))
@@ -401,8 +401,8 @@ before its callback runs, or gone-evidence before calling back with `gone'."
                   perm (if (eq 'approved (plist-get record :status)) 'reviewed 'allow))))
         (niwa-workspace-outbox--update
          workspace send-id (lambda (s) (plist-put s :status 'draft-only-narrowed))))
-       ((not (and (equal (plist-get current-binding :session-id) (plist-get record :session-id))
-                 (eql (plist-get current-binding :generation) (plist-get record :generation))))
+       ((not (and (equal (plist-get current-binding :session) (plist-get record :session-id))
+                 (eql (plist-get current-binding :epoch) (plist-get record :thread-epoch))))
         (niwa-workspace-outbox--update
          workspace send-id (lambda (s) (plist-put s :status 'revoked))))
        ((not (niwa-workspace-adapter-available-p adapter)) 'held)

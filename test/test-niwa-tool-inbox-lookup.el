@@ -58,22 +58,28 @@
                         answer)
                       (parsed () (json-parse-string (answer) :object-type 'plist))
                       (subscribers (ids)
-                        (let ((store (niwa-workspace-inbox--read workspace)))
-                          (niwa-workspace-inbox--write
-                           workspace (plist-put store :routing
-                                               (list (list :connection "route" :thread-id "issue:2"
-                                                           :session-id task-id :generation 1 :subscribers ids))))))
+                        (let ((thread (niwa-workspace-inbox--thread-record workspace "route" "issue:2")))
+                          (niwa-workspace-inbox--tx
+                           workspace "route" "issue:2" (plist-get thread :rev)
+                           (lambda (record)
+                             (plist-put record :owner (plist-put (plist-get record :owner) :observers ids))))))
                       (respond (id body)
                         (niwa-connector--dispatch instance pipe
                                                   (json-serialize (list :type "fetch_result" :event_id id
                                                                         :request_id (plist-get (car emitted) :request_id)
                                                                         :body body)))))
-            (niwa-workspace-inbox--write-receipt
-             workspace (niwa-workspace-inbox--receipt
-                        "route" "note:1" "issue:2" 'committed
-                        '(:author_login "Casey" :kind "comment" :surface "issue" :body "Not retained.")))
-            (niwa-workspace-inbox--write-receipt
-             workspace (niwa-workspace-inbox--receipt "route" "unbound" "issue:3" 'no-match '(:title "Other")))
+            (niwa-workspace-inbox--tx
+             workspace "route" "issue:2" nil
+             (lambda (record)
+               (setf (plist-get record :owner) (list :session task-id :kind 'owner))
+               (plist-put record :events
+                          (list (list :event-id "note:1" :epoch 1 :phase 'claimed :recipient task-id
+                                      :author_login "Casey" :kind "comment" :surface "issue")))))
+            (niwa-workspace-inbox--tx
+             workspace "route" "issue:3" nil
+             (lambda (record)
+               (plist-put record :events
+                          '((:event-id "unbound" :epoch 1 :phase dropped :outcome no-match :title "Other")))))
             (subscribers (list observer-id))
             (with-current-buffer observer
               (niwa-preset--setup-catalog 'niwa-implement)

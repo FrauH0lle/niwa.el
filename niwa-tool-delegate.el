@@ -24,7 +24,7 @@
 (declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
                   (workspace connection thread-id task-id))
 (declare-function niwa-workspace-router-authorized-p "niwa-workspace-router" (session destination))
-(declare-function niwa-workspace-router-bound "niwa-workspace-router" (workspace connection thread))
+(declare-function niwa-workspace-router-bind "niwa-workspace-router" (session destination task))
 (declare-function niwa-workspace-router-hand-back "niwa-workspace-router"
                   (session connection thread reason callback))
 (declare-function niwa-workspace-inbox-set-observer "niwa-workspace-inbox"
@@ -67,6 +67,8 @@
   (let ((connection (plist-get args :connection)) (thread (plist-get args :thread_id)))
     (when (or connection thread)
       (require 'niwa-workspace-router)
+      (unless (and (stringp connection) (stringp thread))
+        (user-error "Delegate needs both connection and thread_id"))
       (unless (or (niwa-coordination-owner-chat-turn-p session)
                   (niwa-workspace-router-authorized-p session (cons connection thread)))
         (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
@@ -82,8 +84,8 @@
         (workspace (niwa-session-workspace session)))
     (unless (and destination (stringp task) (niwa-coordination-task-p workspace task))
       (user-error "Delegate bind needs a known thread and workspace task"))
-    (niwa-workspace-inbox-bind-owner-task workspace (car destination) (cdr destination) task)
-    (niwa-workspace-router-bound workspace (car destination) (cdr destination))
+    (unless (niwa-workspace-router-bind session destination task)
+      (niwa-workspace-inbox-bind-owner-task workspace (car destination) (cdr destination) task))
     (list :task_session task :connection (car destination) :thread_id (cdr destination))))
 
 (defun niwa-tool-delegate--threads (session)

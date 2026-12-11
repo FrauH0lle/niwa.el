@@ -121,7 +121,7 @@
                           (let* ((connection "wake-inbox")
                                  (event '(:event-id "stale" :thread-id "thread"
                                           :facts (:author "alice" :body "Stale input")))
-                                 (mail-id (niwa-workspace-inbox--mail-id connection "stale"))
+                                 (mail-id (niwa-workspace-inbox--mail-id connection "stale" 1))
                                  acked)
                             (setq admitted nil)
                             (niwa-workspace-inbox-write-settings
@@ -134,7 +134,9 @@
                             (niwa-workspace-inbox-submit workspace connection event
                                                         (lambda (ok) (setq acked ok)))
                             (niwa-test--await 5 "Inbox wake was not held behind the draft"
-                              (and acked (eq niwa-pending-inputs--wake-refusal 'composer-draft)))
+                              (and (niwa-agent-control-session-mail-record session mail-id)
+                                   (eq niwa-pending-inputs--wake-refusal 'composer-draft)))
+                            (should-not acked)
                             (should (niwa-agent-control-wake-pending-p session))
                             (niwa-workspace-inbox-release workspace connection "thread")
                             (let ((before (buffer-string)))
@@ -144,9 +146,8 @@
                               (should (equal before (buffer-string))))
                             (should-not admitted)
                             (should-not (niwa-turn-busy-p buffer))
-                            (should (niwa-agent-control-session-mail-record session mail-id))
-                            (should-not (plist-get (niwa-workspace-inbox-find-receipt
-                                                   workspace connection "stale") :attempted))))
+                            (should-not (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt
+                                                                 workspace connection "stale") :phase)))))
                         (dolist (source '(workspace-schedule goal monitor bash wake mixed user))
                           (ert-info ((format "Completion after %S" source))
                             (setq admitted nil controls nil)

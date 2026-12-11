@@ -99,30 +99,30 @@ current admission rules; a non-match is recorded without starting work. If
 the classifier cannot decide, Niwa leaves the event unacknowledged and retries
 with backoff. After eight attempts it stops. **Inbox threads** shows stopped
 events and offers **Retry filter** to reset their budgets. Later events on the
-same thread wait in order. Niwa can drain offers from a live connector. After
-reconnect it waits for fresh offers because author admission may have
-changed. It drops held facts when it decides the receipt.
+same thread wait in order. Niwa keeps live offer facts only in memory. After
+reconnect it waits for fresh offers because author admission may have changed.
 
 ### Admission and recovery
 
-Each reservation, Router offer, binding, and staged mail names its event and
-the thread generation under which it was admitted. Close and release advance
-that generation. A match against the current generation permits the next
-check; it does not replace checking the current offer and rules.
+Niwa saves one record per connection and thread. It contains the owner,
+the routing decision, and the events in arrival order, without their bodies.
+Binding a task keeps the thread's epoch. Close, release, or loss of the owner
+ends that epoch. Mail IDs include the epoch, so a saved copy from an earlier
+owner cannot stand in for new mail.
 
-| State | Event | Next state and generation check |
-|---|---|---|
-| Fresh or reserved | Live offer or replay | Apply the same rules. Reuse an earlier start binding only if its event and admitted generation match the reservation; it is not a follow-up. |
-| Router offered | Delegate or resume launch | Bind only if the offer's generation still matches, including after launch. A stale offer cannot bind. |
-| Staged | Publish | Commit only for the current event and generation. If they changed, discard the staged mail and reassess admission. |
-| Pending recheck (TRAMP) | Publish returns or session reopens | A saved copy is not admission. Keep it unclaimable until the current generation and admission are checked; durably retract it if refused. |
-| Eligible mail | Settle, wake, or acknowledge | Compare the event and generation again. A mismatch returns to admission, not delivery. |
-| Any unfinished state | Close or release | Advance the generation. Old offers and mail cannot dispatch under the new generation. |
-| Already settled | Duplicate offer | Acknowledge the saved outcome without reauthorizing mail or starting work. |
+| State | What happens next |
+|---|---|
+| Held | Reconcile against a live offer and current rules. Wait if the earlier event needs a semantic verdict or a current offer. |
+| Deliver | Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID. Once the copy is saved, later events can proceed in mailbox order without waiting for a claim. |
+| Claimed | Only now does the engine see the mail. Claim checks the full mail ID, recipient, epoch, and current admission. A later close or release never cancels a claimed turn. |
+| Dropped | Acknowledge the durable outcome. A repeat offer does not restart work. |
 
-With a local workspace store and a TRAMP sessions directory, an interruption
-can leave a pending copy on disk. A worker cannot claim that copy while the
-recheck is pending. This does not cancel a turn that already took up mail.
+The connector is acknowledged after a claim or drop, not after publication.
+A later close can therefore revoke an unread copy without waiting for the
+worker. The claim step retires stale copies, including those left in a TRAMP
+mailbox; the text can remain on disk until then. A confirmed task that later
+disappears ends its epoch. An unreadable sessions directory is not evidence
+of deletion. Upgrading to this format resets the previous Inbox store.
 
 ### Route new threads through workspace chat
 
@@ -179,9 +179,9 @@ acknowledging a pending copy.
   access to files, shell, network, and live Lisp. Connect only inputs you
   trust with that access. See [Tool execution and access](permissions.md).
 - Before an unread input is dispatched, the Inbox checks the original
-  recipient, binding generation, and current admission again. Changed
-  admission or a released binding holds that input rather than retargeting it.
-  This does not cancel a running turn or hold unrelated owner reports.
+  recipient, binding epoch, and current admission again. It retires stale
+  copies rather than retargeting them. This does not cancel a running turn
+  or hold unrelated owner reports.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval
   of the exact text and thread. **Allow** is a standing grant to send staged
   replies to their bound thread. A tool result or internal report does not

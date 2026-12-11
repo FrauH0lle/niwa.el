@@ -1,10 +1,8 @@
 ;;; test-niwa-workspace-inbox.el --- Workspace Inbox behavioral tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Admission, dedup, routing, replay-settlement, resume-status distinction,
-;; release and settings widening, plus one real engine-seam kill (A7-style)
-;; proving the Inbox never re-dispatches or re-acks once a recipient's
-;; mailbox commit is durable, however the subsequent turn's engine fares.
+;; Admission and recovery across interrupted effects, both engines' claim
+;; paths, thread ownership, and connection settings.
 
 ;;; Code:
 
@@ -16,6 +14,8 @@
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
 (require 'niwa-tools)
+(require 'niwa-workspace-inbox-semantic)
+(require 'niwa-workspace-router)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -24,23 +24,441 @@
                            "helpers"))
 (require 'cl-lib)
 
-(defun niwa-inbox-test--mailbox-record (session mail-id)
-  "Return the mailbox record keyed by MAIL-ID in SESSION's root queue."
-  (cl-find mail-id (niwa-agent-control--mailbox-queue session "/root")
-           :key (lambda (r) (plist-get r :id)) :test #'equal))
+;;; Fault proof: durable prefixes and changed facts at the real uptake seams.
 
-(defun niwa-inbox-test--await-receipt (workspace connection event-id status)
-  "Wait until EVENT-ID's receipt for CONNECTION in WORKSPACE reaches STATUS."
-  (niwa-test--await 5 (format "Receipt for %s never reached %s" event-id status)
-    (eq status (plist-get (niwa-workspace-inbox-find-receipt workspace connection event-id)
-                          :status))))
+(defun niwa-inbox-test--uptake (session engine &optional live)
+  "Return model-visible mail text for SESSION through ENGINE, with LIVE buffer context."
+  (let* ((buffer (and live (niwa-session-root-buffer session)))
+         (data (list :messages []))
+         (info (list :buffer buffer :data data
+                     :position (and buffer (with-current-buffer buffer (point-max-marker))))))
+    (if (eq engine 'acp)
+        (let ((request (niwa-request--create :session session)))
+          (setf (niwa-engine-info request) info)
+          (or (niwa-claude-code-context-prepare request t) ""))
+      (let ((fsm (gptel-make-fsm :info info)))
+        (if live
+            (niwa-tools--handle-message-inject fsm)
+          ;; With no buffer, supply the session explicitly and omit transcript insertion.
+          (cl-letf (((symbol-function 'niwa-tools--context-for) (lambda (_) session))
+                    ((symbol-function 'niwa-tools--insert-session-injected-prompt) #'always))
+            (niwa-tools--handle-message-inject fsm)))
+        (mapconcat (lambda (item) (plist-get item :content))
+                   (plist-get data :messages) "\n")))))
 
-;; Captured before any test installs its fake transport, so the real-kill
-;; test can temporarily restore genuine curl dispatch inside that stub's
-;; dynamic extent (`niwa-coordination-test--with-workspace' cuts gptel off
-;; at `gptel-curl-get-response' for every other test in this file).
-(defvar niwa-inbox-test--real-gptel-curl-get-response
-  (symbol-function 'gptel-curl-get-response))
+(defun niwa-inbox-test--mail (session connection event-id epoch)
+  "Return SESSION's copy of EVENT-ID for CONNECTION and EPOCH."
+  (niwa-agent-control-session-mail-record
+   session (niwa-workspace-inbox--mail-id connection event-id epoch)))
+
+(defun niwa-inbox-test--take-router (session engine epoch)
+  "Receive SESSION's Router offer at EPOCH in a real ENGINE turn context."
+  (niwa-test--await 5 "Router offer not published"
+    (cl-some (lambda (mail)
+               (let ((meta (plist-get mail :meta)))
+                 (and (plist-get meta :router) (equal epoch (plist-get meta :epoch)))))
+             (niwa-agent-control-context-mailbox session)))
+  (with-current-buffer (niwa-session-root-buffer session)
+    (let* ((info (list :buffer (current-buffer) :data (list :messages []) :position (point-max-marker)))
+           (fsm (and (eq engine 'gptel) (gptel-make-fsm :info info)))
+           (request (niwa-request--create :session session :fsm fsm :id "router-proof")))
+      (setq-local niwa--current-request request)
+      (if fsm
+          (niwa-tools--handle-message-inject fsm)
+        (setf (niwa-engine-info request) info)
+        (niwa-claude-code-context-system request "Fixture system")
+        (let* ((body (niwa-claude-code-context-prepare request))
+               (stdout (json-serialize (list :hookSpecificOutput
+                                             (list :hookEventName "PostToolBatch" :additionalContext body)))))
+          (should body)
+          (niwa-claude-code-context-observe
+           request `((method . "_claude/sdkMessage")
+                     (params (message (type . "system") (subtype . "hook_response")
+                                      (hook_event . "PostToolBatch") (outcome . "success")
+                                      (exit_code . 0) (stdout . ,stdout)))))))
+      (let ((owner (niwa-engine-owner request)))
+        (should (= 1 (length (plist-get (niwa-engine-info owner) :niwa-router-mail))))
+        owner))))
+
+(defun niwa-inbox-test--start-fault (cut fault engine)
+  "Interrupt a real start at CUT, apply FAULT, and check uptake in ENGINE."
+  (ert-info ((format "cut=%s fault=%s engine=%s" cut fault engine))
+    (niwa-inbox-test--with-workspace
+      (let* ((settings (copy-tree '(:source ("recording")
+                                    :inbox (:start_rules ((:name "alice-rule" :when (:author "alice")))
+                                            :close_when (:kind "deleted")
+                                            :follow_up_when (:author "carol")))))
+             (inbox (plist-get settings :inbox))
+             (launch (symbol-function 'niwa-coordination-launch-task))
+             (publish (symbol-function 'niwa-workspace-inbox--publish))
+             (wake (symbol-function 'niwa-workspace-inbox--wake))
+             (source (list t)) acks launches publications wake-cut verdicts router router-session)
+        (pcase fault
+          ('verdict (setf (plist-get inbox :semantic) "Match a regression"))
+          ('router (setf (plist-get inbox :on_new_thread) 'ask-router)))
+        (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :inbox inbox))
+        (cl-labels ((offer (id facts)
+                      (niwa-workspace-inbox-submit
+                       workspace connection (list :thread-id "thread" :event-id id :facts facts)
+                       (lambda (ok) (when ok (push id acks)))
+                       (let ((offer-source source)) (lambda () (eq source offer-source)))))
+                    (receipt (id) (niwa-workspace-inbox-find-receipt workspace connection id))
+                    (thread () (niwa-workspace-inbox--thread-record workspace connection "thread"))
+                    (reconcile () (niwa-workspace-inbox-reconcile workspace connection "thread")))
+          (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
+                    ((symbol-function 'niwa-workspace-inbox-semantic-request)
+                     (lambda (_criterion _facts callback) (push callback verdicts)))
+                    ((symbol-function 'niwa-coordination-launch-task)
+                     (lambda (&rest args)
+                       (when (eq cut 'launch)
+                         (niwa-coordination-register-task workspace (nth 3 args) t)
+                         (throw 'power-loss cut))
+                       (push (nth 3 args) launches)
+                       (prog1 (apply launch args)
+                         (when (eq cut 'saved) (throw 'power-loss cut)))))
+                    ((symbol-function 'niwa-workspace-inbox--publish)
+                     (lambda (&rest args)
+                       (when (eq cut 'publish) (throw 'power-loss cut))
+                       (push (plist-get (nth 2 args) :epoch) publications)
+                       (apply publish args)))
+                    ((symbol-function 'niwa-workspace-inbox--wake)
+                     (lambda (&rest args)
+                       (if (eq cut 'wake) (setq wake-cut t) (apply wake args)))))
+            (let* ((facts '(:author "alice" :author_allowed t :body "ORIGINAL-START"))
+                   (stopped
+                    (catch 'power-loss
+                      (pcase fault
+                        ('verdict
+                         (offer "start" '(:author "alice" :body "EARLIER-FACTS"))
+                         (offer "start" facts)
+                         (should (= 2 (length verdicts)))
+                         (funcall (pop verdicts) '(match . "Current facts match")))
+                        ('router
+                         (offer "start" facts)
+                         (setq router-session (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))
+                               router (niwa-inbox-test--take-router router-session engine 1))
+                         (should (niwa-workspace-router-authorized-p router-session (cons connection "thread")))
+                         (setf (plist-get inbox :on_new_thread) 'start-task)
+                         (niwa-workspace-inbox-commit-settings workspace connection settings)
+                         (offer "start" facts))
+                        (_ (offer "start" facts)))
+                      nil))
+                   (reserved (plist-get (thread) :owner))
+                   (id (plist-get reserved :session))
+                   (session (and launches (niwa-workspace-inbox--resolve-session workspace id)))
+                   (saved-session (and session t))
+                   old prior-publications)
+              (should (eq stopped (and (memq cut '(launch saved publish)) cut)))
+              (when (memq cut '(wake complete))
+                (niwa-test--await 5 "Publication did not reach the wake boundary"
+                  (if (eq cut 'wake) wake-cut
+                    (plist-get (niwa-inbox-test--mail session connection "start" 1) :wake))))
+              (setq old (and session (niwa-inbox-test--mail session connection "start" 1))
+                    prior-publications (length publications))
+              (should id)
+              (should (eq 'start (plist-get reserved :kind)))
+              (should (equal "start" (plist-get reserved :lead)))
+              (should (> (plist-get (thread) :rev) 1))
+              (should (eq 'deliver (plist-get (receipt "start") :phase)))
+              (should (eq 'start (plist-get (receipt "start") :role)))
+              (should (equal id (plist-get (receipt "start") :recipient)))
+              (should (= 1 (plist-get (thread) :epoch) (plist-get (receipt "start") :epoch)))
+              (should (eq (and old t) (and (memq cut '(wake complete)) t)))
+              (should (eq (and (plist-get old :wake) t) (eq cut 'complete)))
+              (should (eq (plist-get reserved :created) (and (memq cut '(publish wake complete)) t)))
+              (when (eq cut 'launch)
+                (should (niwa-coordination-task-p workspace id))
+                (should (equal '(:deleted) (niwa-workspace-inbox-session-status workspace id))))
+              (should-not acks)
+              (setq cut nil)
+              (pcase fault
+                ('verdict
+                 (let ((accepted (plist-get (receipt "start") :semantic)))
+                   (should (eq 'match (nth 1 accepted)))
+                   (funcall (pop verdicts) '(no-match . "Old facts do not match"))
+                   (should (equal accepted (plist-get (receipt "start") :semantic))))
+                 (offer "start" facts))
+                ('router
+                 (should-error (niwa-workspace-router-start router-session (cons connection "thread")
+                                                             "stale" "Do not start" nil nil) :type 'user-error)
+                 (niwa-workspace-router-complete-turn router)
+                 (should (eq 'deliver (plist-get (receipt "start") :phase)))
+                 (offer "start" facts))
+                ('veto
+                 (if (not old)
+                     (offer "start" '(:author "alice" :author_allowed nil :body "VETO"))
+                   ;; Uptake can run before reconciliation has materialized the new veto.
+                   (cl-letf (((symbol-function 'niwa-workspace-inbox-reconcile) #'ignore))
+                     (offer "start" '(:author "alice" :author_allowed nil :body "VETO"))
+                     (should (eq 'deliver (plist-get (receipt "start") :phase)))
+                     (should-not (string-search "ORIGINAL-START" (niwa-inbox-test--uptake session engine t))))
+                   (reconcile)))
+                ('matcher
+                 (let ((settings (niwa-workspace-inbox-connection-settings workspace connection)))
+                   (setf (plist-get (plist-get settings :inbox) :start_rules)
+                         '((:name "alice-rule" :when (:author "carol"))))
+                   (niwa-workspace-inbox-commit-settings workspace connection settings))
+                 (when old
+                   (should (eq 'deliver (plist-get (receipt "start") :phase)))
+                   (should-not (string-search "ORIGINAL-START" (niwa-inbox-test--uptake session engine t))))
+                 (reconcile))
+                ('close (offer "close" '(:author "alice" :kind "deleted")))
+                ('release
+                 (setq source nil)
+                 (niwa-workspace-inbox-release workspace connection "thread")
+                 (reconcile)
+                 (should-not (plist-get (thread) :owner))
+                 (should-not acks)
+                 (when old (should (niwa-inbox-test--mail session connection "start" 1)))
+                 (setq source (list t) facts '(:author "alice" :body "READMITTED-START"))
+                 (offer "start" facts))
+                (_ (offer "start" facts)))
+              (pcase fault
+                ((or 'veto 'matcher 'close)
+                 (if (eq fault 'close)
+                     (progn
+                       (niwa-test--await 5 "Close did not settle behind published mail" (member "close" acks))
+                       (should (eq 'closed (plist-get (receipt "close") :outcome)))
+                       (should (eq 'stale (plist-get (receipt "start") :outcome)))
+                       (should (= 2 (plist-get (thread) :epoch)))
+                       (should (equal '("close" "start") acks))
+                       (offer "close" '(:author "alice" :kind "deleted"))
+                       (should (equal '("close" "close" "start") acks))
+                       (should (= 2 (plist-get (thread) :epoch))))
+                   (should (eq 'dropped (plist-get (receipt "start") :phase)))
+                   (should (eq 'no-match (plist-get (receipt "start") :outcome)))
+                   (should (equal '("start") acks)))
+                 (should-not (plist-get (thread) :owner))
+                 (when-let* ((recipient (and launches
+                                              (niwa-workspace-inbox--resolve-session workspace (car launches)))))
+                   (should-not (string-search "ORIGINAL-START" (niwa-inbox-test--uptake recipient engine t)))))
+                (_
+                 (let* ((epoch (if (eq fault 'release) 2 1))
+                        (event (receipt "start"))
+                        (recipient (plist-get event :recipient))
+                        (session (niwa-workspace-inbox--resolve-session workspace recipient)))
+                   (should (equal (list recipient) launches))
+                   (when (or (not (eq fault 'release)) saved-session)
+                     (should (equal id recipient)))
+                   (should (equal recipient (plist-get (plist-get (thread) :owner) :session)))
+                   (should (eq 'start (plist-get event :role)))
+                   (should (= epoch (plist-get event :epoch) (plist-get (thread) :epoch)))
+                   (niwa-test--await 5 "Recovered mail did not become ready to wake"
+                     (plist-get (niwa-inbox-test--mail session connection "start" epoch) :wake))
+                   (when (and old (memq fault '(retry verdict router)))
+                     (should (= prior-publications (length publications))))
+                   (should (equal (delete-dups (copy-sequence publications))
+                                  (if (and old (eq fault 'release)) '(2 1) (list epoch))))
+                   (should-not acks)
+                   (let ((body (niwa-inbox-test--uptake session engine t)))
+                     (should (string-search (plist-get facts :body) body))
+                     (when (eq fault 'release) (should-not (string-search "ORIGINAL-START" body))))
+                   (should (eq 'claimed (plist-get (receipt "start") :phase)))
+                   (reconcile)
+                   (should (equal '("start") acks))
+                   (niwa-workspace-inbox-release workspace connection "thread")
+                   (offer "start" '(:author "alice" :author_allowed nil :body "VETO"))
+                   (should (equal '("start" "start") acks))
+                   (should (eq 'claimed (plist-get (receipt "start") :phase)))
+                   (should-not (plist-get (thread) :owner))
+                   (should (equal '("start")
+                                  (mapcar (lambda (item) (plist-get item :event-id)) (plist-get (thread) :events))))
+                   (should-not (string-search (plist-get facts :body)
+                                             (niwa-inbox-test--uptake session engine t)))
+                   (should (equal (list recipient) launches))))))))))))
+
+(niwa-deftest niwa-workspace-inbox-reconcile/fault-matrix (:quiet t)
+  (dolist (cut '(launch saved publish wake complete))
+    (dolist (fault '(retry veto matcher close release verdict router))
+      (dolist (engine '(gptel acp))
+        (niwa-inbox-test--start-fault cut fault engine)))))
+
+(niwa-deftest niwa-workspace-inbox-reconcile/restart-close-before-claim (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-inbox-test--write-close-settings workspace connection t)
+    (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+      (let ((start '(:thread-id "thread" :event-id "start" :facts (:author "alice" :body "UNCLAIMED-BEFORE-CLOSE")))
+            (process (niwa-recording-test--start workspace connection)) session)
+        (niwa-recording-test--offer process start t)
+        (niwa-test--await 5 "Start was not published"
+          (when-let* ((id (niwa-workspace-inbox-route workspace connection "thread")))
+            (setq session (niwa-workspace-inbox--resolve-session workspace id))
+            (and session (niwa-inbox-test--mail session connection "start" 1))))
+        (should-not (niwa-recording-test--received process))
+        (niwa-recording-test--stop process)
+        (setq process (niwa-recording-test--start workspace connection))
+        (should-not (string-search "UNCLAIMED-BEFORE-CLOSE"
+                                  (niwa-inbox-test--uptake session 'gptel t)))
+        (should (niwa-inbox-test--mail session connection "start" 1))
+        ;; The recording fixture retries only when prompted; the old source is gone.
+        (niwa-recording-test--offer process start t)
+        (niwa-recording-test--offer process '(:thread-id "thread" :event-id "close" :facts (:author "alice" :kind "deleted")) t)
+        (niwa-test--await 5 "Only terminal events should be acknowledged, in arrival order"
+          (equal '("start" "close") (niwa-recording-test--received process)))
+        (should (eq 'stale (plist-get (niwa-workspace-inbox-find-receipt workspace connection "start") :outcome)))
+        (should (eq 'closed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "close") :outcome)))
+        (should-not (niwa-workspace-inbox-route workspace connection "thread"))
+        (should-not (string-search "UNCLAIMED-BEFORE-CLOSE"
+                                  (niwa-inbox-test--uptake session 'acp t)))))))
+
+(niwa-deftest niwa-workspace-inbox-reconcile/created-owner (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+      (let* ((event '(:thread-id "thread" :event-id "start" :facts (:author "alice" :body "CREATED-START")))
+             (catalog (directory-file-name (niwa-session-artifacts-sessions-dir workspace)))
+             (parked (concat catalog ".parked")) acks)
+        (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (when ok (push ok acks))))
+        (niwa-inbox-test--await-mail workspace connection "start")
+        (let* ((id (niwa-workspace-inbox-route workspace connection "thread"))
+               (session (niwa-workspace-inbox--resolve-session workspace id))
+               (buffer (niwa-session-root-buffer session)))
+          (should (niwa-inbox-test--mail session connection "start" 1))
+          (should (plist-get (niwa-workspace-inbox-thread-binding workspace connection "thread") :created))
+          (kill-buffer buffer)
+          (if ,unknown
+              (progn
+                (rename-file catalog parked)
+                (unwind-protect
+                    (progn
+                      (write-region "catalog inaccessible" nil catalog nil 'silent)
+                      (should (equal '(:inaccessible) (niwa-workspace-inbox-session-status workspace id)))
+                      (niwa-workspace-inbox-reconcile workspace connection "thread")
+                      (should (equal id (niwa-workspace-inbox-route workspace connection "thread")))
+                      (should (= 1 (niwa-workspace-inbox-binding-epoch workspace connection "thread")))
+                      (should-not acks))
+                  (when (file-regular-p catalog) (delete-file catalog))
+                  (rename-file parked catalog)))
+            (delete-directory (file-name-concat catalog id) t)
+            (should (niwa-coordination-task-p workspace id))
+            (should (equal '(:deleted) (niwa-workspace-inbox-session-status workspace id))))
+          (niwa-workspace-inbox-reconcile workspace connection "thread")
+          (niwa-inbox-test--await-mail workspace connection "start")
+          (let* ((recipient (niwa-workspace-inbox-route workspace connection "thread"))
+                 (epoch (if ,unknown 1 2))
+                 (session (niwa-workspace-inbox--resolve-session workspace recipient)))
+            (should (eq ,unknown (equal recipient id)))
+            (should (= epoch (niwa-workspace-inbox-binding-epoch workspace connection "thread")))
+            (should (niwa-inbox-test--mail session connection "start" epoch))
+            (should-not acks)
+            (should (string-search "CREATED-START" (niwa-inbox-test--uptake session 'gptel t)))
+            (niwa-workspace-inbox-reconcile workspace connection "thread")
+            (should (equal '(t) acks)))))))
+  (unknown)
+  :doc "Confirmed deletion after creation advances the epoch"
+  nil
+  :doc "An unreadable saved session keeps its reservation and recovers in place"
+  t)
+
+(niwa-deftest niwa-workspace-inbox-reconcile/semantic-fifo (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-commit-settings
+     workspace connection '(:inbox (:semantic "Match regressions"
+                                    :start_rules ((:name "alice" :when (:author "alice")))
+                                    :follow_up_when (:author "carol"))))
+    (let ((publish (symbol-function 'niwa-workspace-inbox--publish))
+          (blocked t) (source (list t)) verdicts acks)
+      (cl-labels ((offer (id author)
+                    (niwa-workspace-inbox-submit
+                     workspace connection `(:thread-id "thread" :event-id ,id :facts (:author ,author :body ,id))
+                     (lambda (ok) (when ok (push id acks)))
+                     (let ((offer-source source)) (lambda () (eq source offer-source)))))
+                  (receipt (id) (niwa-workspace-inbox-find-receipt workspace connection id))
+                  (reconcile () (niwa-workspace-inbox-reconcile workspace connection "thread")))
+        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
+                  ((symbol-function 'niwa-workspace-inbox-semantic-request)
+                   (lambda (_criterion _facts callback) (push callback verdicts)))
+                  ((symbol-function 'niwa-workspace-inbox--publish)
+                   (lambda (&rest args) (unless blocked (apply publish args)))))
+          (offer "FIRST-FIFO" "alice")
+          (offer "SECOND-FIFO" "carol")
+          (niwa-test--await 5 "First semantic verdict was not requested" (= 1 (length verdicts)))
+          (should (eq 'held (plist-get (receipt "SECOND-FIFO") :phase)))
+          (when ,late
+            (setq source nil)
+            (niwa-workspace-inbox-release workspace connection "thread")
+            (funcall (pop verdicts) '(match . "Stale verdict"))
+            (should-not (niwa-workspace-inbox-route workspace connection "thread"))
+            (should-not acks)
+            (setq source (list t))
+            (offer "FIRST-FIFO" "alice")
+            (offer "SECOND-FIFO" "carol")
+            (should (= 1 (length verdicts))))
+          (funcall (pop verdicts) '(match . "Start permitted"))
+          (should (eq 'deliver (plist-get (receipt "FIRST-FIFO") :phase)))
+          (should (eq 'held (plist-get (receipt "SECOND-FIFO") :phase)))
+          (should-not verdicts)
+          (setq blocked nil)
+          (reconcile)
+          (niwa-test--await 5 "Follow-up verdict remained fenced after publication" (= 1 (length verdicts)))
+          (should-not acks)
+          (funcall (pop verdicts) '(match . "Follow-up permitted"))
+          (should (eq 'follow-up (plist-get (receipt "SECOND-FIFO") :role)))
+          (niwa-inbox-test--await-mail workspace connection "SECOND-FIFO")
+          (let* ((id (plist-get (receipt "FIRST-FIFO") :recipient))
+                 (session (niwa-workspace-inbox--resolve-session workspace id))
+                 (body (niwa-inbox-test--uptake session 'acp t)))
+            (should (equal id (plist-get (receipt "SECOND-FIFO") :recipient)))
+            (should (< (string-search "FIRST-FIFO" body) (string-search "SECOND-FIFO" body))))
+          (reconcile)
+          (should (equal '("SECOND-FIFO" "FIRST-FIFO") acks))))))
+  (late)
+  :doc "Both semantic wait and unfinished publication fence later decisions"
+  nil
+  :doc "A late verdict cannot bind a released epoch, and a fresh verdict drains FIFO"
+  t)
+
+(niwa-deftest niwa-workspace-inbox-reconcile/router-fence (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-commit-settings
+     workspace connection '(:source ("recording")
+                            :inbox (:on_new_thread ask-router :close_when (:kind "deleted")
+                                    :start_rules ((:name "alice" :when (:author "alice"))))))
+    (let* ((chat (niwa-coordination-chat workspace))
+           (session (buffer-local-value 'niwa--session chat))
+           (destination (cons connection "thread")) acks)
+      (cl-labels ((offer (id facts)
+                    (niwa-workspace-inbox-submit
+                     workspace connection `(:thread-id "thread" :event-id ,id :facts ,facts)
+                     (lambda (ok) (when ok (push id acks)))))
+                  (uptake (epoch)
+                    (niwa-inbox-test--take-router session 'gptel epoch)))
+        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+          (offer "lead" '(:author "alice" :body "ROUTER-LEAD"))
+          (let ((stale (uptake 1)))
+            (should (niwa-workspace-router-authorized-p session destination))
+            (should-not acks)
+            (if ,close
+                (offer "close" '(:kind "deleted"))
+              (niwa-workspace-inbox-release workspace connection "thread"))
+            (offer "fresh" '(:author "alice" :body "ROUTER-FRESH"))
+            (should (= 2 (niwa-workspace-inbox-binding-epoch workspace connection "thread")))
+            (should-not (niwa-workspace-router-authorized-p session destination))
+            (should-error (niwa-workspace-router-start session destination "old" "Do not start" nil nil) :type 'user-error)
+            (niwa-workspace-router-complete-turn stale)
+            (should-not (member "fresh" acks))
+            (should-not (niwa-workspace-inbox-route workspace connection "thread"))
+            (should-not (plist-get (niwa-coordination--read workspace) :tasks))
+            (niwa-workspace-router-complete-turn (uptake 2))
+            (should (eq 'router-declined
+                        (plist-get (niwa-workspace-inbox-find-receipt workspace connection "fresh") :outcome)))
+            (should (member "fresh" acks)))))))
+  (close)
+  :doc "A Router turn cannot decide after release"
+  nil
+  :doc "A Router turn cannot decide after source close"
+  t)
+
+(defun niwa-inbox-test--await-mail (workspace connection event-id)
+  "Wait for EVENT-ID's mail in WORKSPACE and CONNECTION, without starting a turn."
+  (let (session)
+    (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+      (niwa-test--await 5 (format "Mail for %s never committed" event-id)
+        (when-let* ((event (niwa-workspace-inbox-find-receipt workspace connection event-id))
+                    (id (plist-get event :recipient))
+                    ((setq session (niwa-workspace-inbox--resolve-session workspace id))))
+          (niwa-agent-control-mail-committed-p
+           session (niwa-workspace-inbox--mail-id connection event-id (plist-get event :epoch)))))
+      (niwa-session-publication-barrier session))))
 
 ;;; Receive and persist
 
@@ -50,8 +468,8 @@
      (niwa-recording-test--start workspace connection)
      '(:event-id "ev-01" :thread-id "th-01" :facts (:author "alice" :body "Fix this")))
     (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-01"))
-           (task-id (plist-get receipt :recipient-id)))
-      (should (eq 'committed (plist-get receipt :status)))
+           (task-id (plist-get receipt :recipient)))
+      (should (eq 'claimed (plist-get receipt :phase)))
       (should task-id)
       (should (eq :live (car (niwa-workspace-inbox-session-status workspace task-id))))
       (should (equal task-id (niwa-workspace-inbox-route workspace connection "th-01"))))))
@@ -94,7 +512,7 @@ random component, never by event-id alone.")
      workspace connection
      '(:event-id "ev-tool" :thread-id "th-tool" :facts (:author "alice" :body "Fix this"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-tool" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-tool")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-tool"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
       (with-current-buffer buffer
@@ -102,16 +520,6 @@ random component, never by event-id alone.")
         ;; must not need ToolSearch to find its own reply tool.
         (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
                          gptel-tools))))))
-
-(niwa-deftest niwa-workspace-inbox-submit/deduplicates-same-event-id ()
-  (niwa-inbox-test--with-workspace
-    (let ((instance (niwa-recording-test--start workspace connection))
-          (event '(:event-id "ev-dup" :thread-id "th-dup" :facts (:author "alice"))))
-      (niwa-recording-test--offer instance event)
-      (let ((before (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
-        (niwa-recording-test--offer instance event)
-        (should (equal '("ev-dup" "ev-dup") (niwa-recording-test--received instance)))
-        (should (= (length before) (length (plist-get (niwa-workspace-inbox--read workspace) :receipts))))))))
 
 ;;; Source-close rule: unconditional precedence, no turn/launch
 
@@ -131,29 +539,6 @@ exercised."
                        nil)
                      :close_when (list :kind "deleted")))))
 
-(niwa-deftest niwa-workspace-inbox-submit/close-rule-releases-bound-thread-without-launch
-  (:doc "A recognized close fact on an already-bound thread acks a
-terminal `closed' receipt, releases the binding, and launches nothing --
-no `committing'/`committed' receipt, no recipient.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-open" :thread-id "th-close" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-open" 'committed)
-    (should (niwa-workspace-inbox-route workspace connection "th-close"))
-    (niwa-inbox-test--write-close-settings workspace connection t)
-    (let (acked)
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-close" :thread-id "th-close" :facts (:kind "deleted"))
-       (lambda (ok) (setq acked ok)))
-      (should (eq t acked))
-      (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-close")))
-        (should (eq 'closed (plist-get receipt :status)))
-        (should-not (plist-get receipt :recipient-id)))
-      (should-not (niwa-workspace-inbox-route workspace connection "th-close")))))
-
 (niwa-deftest niwa-workspace-inbox-submit/close-rule-precedes-unbound-matching-start-rule
   (:doc "A close fact that would ALSO match an active start rule, on a
 thread never bound at all, still closes: the close rule's precedence is
@@ -169,61 +554,8 @@ unconditional, not merely a property of an already-bound thread.")
       (should (eq t acked))
       (should (eq 'closed (plist-get (niwa-workspace-inbox-find-receipt
                                       workspace connection "ev-close-fresh")
-                                     :status)))
+                                     :outcome)))
       (should-not (niwa-workspace-inbox-route workspace connection "th-never-bound")))))
-
-(niwa-deftest niwa-workspace-inbox-submit/close-rule-resubmit-is-deduplicated
-  (:doc "Resubmitting the exact same close event-id acks true again without
-adding a second receipt or re-releasing anything.")
-  (niwa-inbox-test--with-workspace
-    (niwa-inbox-test--write-close-settings workspace connection nil)
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-close-dup" :thread-id "th-close-dup" :facts (:kind "deleted"))
-     #'ignore)
-    (let ((before (length (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
-          (acked nil))
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-close-dup" :thread-id "th-close-dup" :facts (:kind "deleted"))
-       (lambda (ok) (setq acked ok)))
-      (should (eq t acked))
-      (should (= before (length (plist-get (niwa-workspace-inbox--read workspace) :receipts)))))))
-
-(niwa-deftest niwa-workspace-inbox-submit/old-close-receipt-never-reaches-a-fresh-rematch
-  (:doc "A thread closed once can still be rematched fresh later by a new
-event-id against a start rule, as an ordinary new binding; the old
-`closed' receipt is inert (never `committing'), so a later
-`niwa-workspace-inbox-replay' pass cannot touch it, close the fresh
-binding, or otherwise affect the new session.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-first" :thread-id "th-reopen" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-first" 'committed)
-    (niwa-inbox-test--write-close-settings workspace connection t)
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-close-mid" :thread-id "th-reopen" :facts (:kind "deleted"))
-     #'ignore)
-    (should-not (niwa-workspace-inbox-route workspace connection "th-reopen"))
-    ;; A fresh event on the SAME thread-id, matching the start rule again,
-    ;; rebinds as an ordinary new binding -- not reopening anything closed.
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-reopen" :thread-id "th-reopen" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-reopen" 'committed)
-    (should (niwa-workspace-inbox-route workspace connection "th-reopen"))
-    (let ((bound-before (niwa-workspace-inbox-route workspace connection "th-reopen")))
-      (niwa-workspace-inbox-replay workspace)
-      ;; Replay only settles `committing' receipts; the old `closed' one and
-      ;; the fresh rematch are both untouched.
-      (should (equal bound-before (niwa-workspace-inbox-route workspace connection "th-reopen")))
-      (should (eq 'closed (plist-get (niwa-workspace-inbox-find-receipt
-                                      workspace connection "ev-close-mid")
-                                     :status))))))
 
 ;;; Rule evaluation
 
@@ -249,7 +581,7 @@ binding, or otherwise affect the new session.")
       (should (eq t acked))
       (should (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt
                                         workspace connection "ev-nomatch")
-                                       :status)))
+                                       :outcome)))
       (should-not (niwa-workspace-inbox-route workspace connection "th-nomatch")))))
 
 ;;; Follow-up routing (A3): a known thread never re-evaluates rules
@@ -260,7 +592,7 @@ binding, or otherwise affect the new session.")
      workspace connection
      '(:event-id "ev-a1" :thread-id "th-a1" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-a1" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-a1")
     (let ((task-id (niwa-workspace-inbox-route workspace connection "th-a1")))
       (should task-id)
       (niwa-workspace-inbox-submit
@@ -269,10 +601,10 @@ binding, or otherwise affect the new session.")
        ;; re-matching, decided this.
        '(:event-id "ev-a2" :thread-id "th-a1" :facts (:author "carol" :body "Still failing?"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-a2" 'committed)
+      (niwa-inbox-test--await-mail workspace connection "ev-a2")
       (should (equal task-id (plist-get (niwa-workspace-inbox-find-receipt
                                          workspace connection "ev-a2")
-                                        :recipient-id))))))
+                                        :recipient))))))
 
 (niwa-deftest niwa-workspace-inbox-submit/regrants-stage-reply-after-independent-resume ()
   (niwa-inbox-test--with-workspace
@@ -280,7 +612,7 @@ binding, or otherwise affect the new session.")
      workspace connection
      '(:event-id "ev-regrant1" :thread-id "th-regrant" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-regrant1" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-regrant1")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-regrant"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
       ;; Simulate a buffer resumed through the ordinary session catalog,
@@ -297,7 +629,7 @@ binding, or otherwise affect the new session.")
        workspace connection
        '(:event-id "ev-regrant2" :thread-id "th-regrant" :facts (:author "alice"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-regrant2" 'committed)
+      (niwa-inbox-test--await-mail workspace connection "ev-regrant2")
       (with-current-buffer buffer
         (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
                          gptel-tools))))))
@@ -315,7 +647,7 @@ at all before the grant must already be in place.")
      workspace connection
      '(:event-id "ev-startgrant" :thread-id "th-startgrant" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-startgrant" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-startgrant")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-startgrant"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
       (with-current-buffer buffer
@@ -341,7 +673,7 @@ granted StageReply merely because its own session once was responsible --
      workspace connection
      '(:event-id "ev-released-grant" :thread-id "th-released-grant" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-released-grant" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-released-grant")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-released-grant"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
       (niwa-workspace-inbox-release workspace connection "th-released-grant")
@@ -361,7 +693,8 @@ granted StageReply merely because its own session once was responsible --
      workspace connection
      '(:event-id "ev-rel1" :thread-id "th-rel" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-rel1" 'committed)
+    (niwa-test--await 5 "Start was not claimed"
+      (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-rel1") :phase)))
     (should (niwa-workspace-inbox-route workspace connection "th-rel"))
     (niwa-workspace-inbox-release workspace connection "th-rel")
     (should-not (niwa-workspace-inbox-route workspace connection "th-rel"))
@@ -371,9 +704,18 @@ granted StageReply merely because its own session once was responsible --
      #'ignore)
     (should (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt
                                       workspace connection "ev-rel2")
-                                     :status)))))
+                                     :outcome)))))
 
 ;;; Inactivity: no background monitor, only a lazy check at local ingress
+
+(defun niwa-inbox-test--backdate (workspace connection thread-id seconds)
+  "Set WORKSPACE's CONNECTION owner on THREAD-ID to SECONDS of inactivity."
+  (let ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id)))
+    (should (niwa-workspace-inbox--tx
+             workspace connection thread-id (plist-get thread :rev)
+             (lambda (current)
+               (setf (plist-get (plist-get current :owner) :last-activity) (- (float-time) seconds))
+               current)))))
 
 (niwa-deftest niwa-workspace-inbox-submit/inactive-binding-releases-and-rematches
   (:doc "A thread whose binding has gone stale past the connection's own
@@ -393,21 +735,11 @@ start-rule matching, same as any other never-bound thread.")
      workspace connection
      '(:event-id "ev-stale1" :thread-id "th-stale" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-stale1" 'committed)
+    (niwa-test--await 5 "Start was not claimed"
+      (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-stale1") :phase)))
     (let ((original (niwa-workspace-inbox-route workspace connection "th-stale")))
       (should original)
-      ;; Backdate the binding's own activity past a one-second threshold
-      ;; written separately (a fresh write-settings would itself touch
-      ;; nothing route-related), without ever starting a timer.
-      (let* ((store (niwa-workspace-inbox--read workspace))
-             (routes (mapcar (lambda (r)
-                               (if (equal (plist-get r :thread-id) "th-stale")
-                                   (plist-put (copy-sequence r) :last-activity
-                                              (- (float-time) 1000))
-                                 r))
-                             (plist-get store :routing))))
-        (niwa-workspace-inbox--write
-         workspace (plist-put (copy-sequence store) :routing routes)))
+      (niwa-inbox-test--backdate workspace connection "th-stale" 1000)
       ;; Now give the connection an inactivity ceiling shorter than that
       ;; backdated age.
       (let ((settings (niwa-workspace-inbox-connection-settings workspace connection)))
@@ -421,25 +753,16 @@ start-rule matching, same as any other never-bound thread.")
        workspace connection
        '(:event-id "ev-stale2" :thread-id "th-stale" :facts (:author "bob"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-stale2" 'committed)
-      ;; Both the original and the rematched task's receipts commit
-      ;; synchronously, so `niwa-inbox-test--await-receipt' never actually
-      ;; pumps the event queue; explicitly pump here, still inside this
-      ;; test's own active transport stub, so neither task's offered turn
-      ;; is left dangling to run (unstubbed) during a later test.
-      (dotimes (_ 10) (accept-process-output nil 0.02))
+      (niwa-inbox-test--await-mail workspace connection "ev-stale2")
       ;; A genuinely fresh bind, not a routed follow-up to the stale
       ;; original: the thread's own start rule is now "bob-rule" --
       ;; "alice"'s facts could never have matched it -- proving this event
       ;; was rematched from scratch, not routed through the old binding
       ;; (which carried "alice-rule" and no rule re-evaluation at all).
-      ;; The launch primitive's own session-id scheme may coincidentally
-      ;; repeat a prior id (already an anticipated case this plugin's
-      ;; binding-generation counter exists to handle), so the rule name is
-      ;; the reliable evidence here, not recipient-id inequality.
+      ;; The retained task can be reused, so the rule is the rematch evidence.
       (should (equal "bob-rule" (niwa-workspace-inbox-thread-rule
                                 workspace connection "th-stale")))
-      (should (> (niwa-workspace-inbox-binding-generation workspace connection "th-stale")
+      (should (> (niwa-workspace-inbox-binding-epoch workspace connection "th-stale")
                 1)))))
 
 (niwa-deftest niwa-workspace-inbox-submit/activity-touch-prevents-staleness
@@ -457,31 +780,21 @@ inactivity ceiling never goes stale underneath active work.")
      workspace connection
      '(:event-id "ev-touch1" :thread-id "th-touch" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-touch1" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-touch1")
     (let ((original (niwa-workspace-inbox-route workspace connection "th-touch")))
       ;; Backdate the binding's own activity close to -- but still inside --
       ;; the ceiling.  Only a real touch on the next routed follow-up, not
       ;; merely a value still fresh from `--bind' moments ago, can explain
       ;; the refreshed value checked below.
-      (let* ((store (niwa-workspace-inbox--read workspace))
-             (routes (mapcar (lambda (r)
-                               (if (equal (plist-get r :thread-id) "th-touch")
-                                   (plist-put (copy-sequence r) :last-activity
-                                              (- (float-time) 55))
-                                 r))
-                             (plist-get store :routing))))
-        (niwa-workspace-inbox--write workspace (plist-put (copy-sequence store) :routing routes)))
+      (niwa-inbox-test--backdate workspace connection "th-touch" 55)
       ;; A follow-up well inside the ceiling must touch, not release.
       (niwa-workspace-inbox-submit
        workspace connection
        '(:event-id "ev-touch2" :thread-id "th-touch" :facts (:author "carol"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-touch2" 'committed)
+      (niwa-inbox-test--await-mail workspace connection "ev-touch2")
       (should (equal original (niwa-workspace-inbox-route workspace connection "th-touch")))
-      ;; The stored activity record itself was refreshed -- proves
-      ;; `--touch-route' actually wrote a new value from THIS read, not an
-      ;; `eq' check comparing conses from two separate, independent file
-      ;; reads that can never match.
+      ;; The follow-up must refresh the stored activity rather than merely route.
       (should (< (- (float-time)
                    (plist-get (niwa-workspace-inbox-thread-binding workspace connection "th-touch")
                               :last-activity))
@@ -497,165 +810,15 @@ binding's own activity record is.")
      workspace connection
      '(:event-id "ev-nolimit1" :thread-id "th-nolimit" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-nolimit1" 'committed)
-    (let* ((original (niwa-workspace-inbox-route workspace connection "th-nolimit"))
-           (store (niwa-workspace-inbox--read workspace))
-           (routes (mapcar (lambda (r)
-                             (if (equal (plist-get r :thread-id) "th-nolimit")
-                                 (plist-put (copy-sequence r) :last-activity
-                                            (- (float-time) 100000))
-                               r))
-                           (plist-get store :routing))))
-      (niwa-workspace-inbox--write
-       workspace (plist-put (copy-sequence store) :routing routes))
+    (niwa-inbox-test--await-mail workspace connection "ev-nolimit1")
+    (let ((original (niwa-workspace-inbox-route workspace connection "th-nolimit")))
+      (niwa-inbox-test--backdate workspace connection "th-nolimit" 100000)
       (niwa-workspace-inbox-submit
        workspace connection
        '(:event-id "ev-nolimit2" :thread-id "th-nolimit" :facts (:author "carol"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "ev-nolimit2" 'committed)
+      (niwa-inbox-test--await-mail workspace connection "ev-nolimit2")
       (should (equal original (niwa-workspace-inbox-route workspace connection "th-nolimit"))))))
-
-;;; Released-thread rematch: reuse a retained root, never a duplicate
-
-(niwa-deftest niwa-workspace-inbox-submit/rematch-reuses-retained-live-root
-  (:doc "A start rule rematching a released thread must not spawn a
-duplicate task when the thread's own original root is still genuinely
-live: it is reused under a fresh binding generation instead.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-reuse1" :thread-id "th-reuse" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-reuse1" 'committed)
-    (let* ((original (niwa-workspace-inbox-route workspace connection "th-reuse"))
-           (generation-1 (niwa-workspace-inbox-binding-generation workspace connection "th-reuse"))
-           (sessions-dir (niwa-session-artifacts-sessions-dir workspace))
-           (before (length (directory-files sessions-dir nil directory-files-no-dot-files-regexp))))
-      (should original)
-      ;; Released without the original root ever going away: it stays a
-      ;; genuinely live buffer in this very process.
-      (niwa-workspace-inbox-release workspace connection "th-reuse")
-      (should-not (niwa-workspace-inbox-route workspace connection "th-reuse"))
-      (let (acked)
-        (niwa-workspace-inbox-submit
-         workspace connection
-         '(:event-id "ev-reuse2" :thread-id "th-reuse" :facts (:author "alice"))
-         (lambda (ok) (setq acked ok)))
-        (niwa-inbox-test--await-receipt workspace connection "ev-reuse2" 'committed)
-        (should (eq t acked))
-        ;; Same root reused, under a fresh generation -- no duplicate task,
-        ;; confirmed both by the routed id and by the sessions directory's
-        ;; own entry count staying unchanged.
-        (should (equal original (niwa-workspace-inbox-route workspace connection "th-reuse")))
-        (should (> (niwa-workspace-inbox-binding-generation workspace connection "th-reuse")
-                  generation-1))
-        (should (= before (length (directory-files sessions-dir nil
-                                                    directory-files-no-dot-files-regexp))))))))
-
-(niwa-deftest niwa-workspace-inbox-submit/rematch-never-launches-when-retained-root-inaccessible
-  (:doc "When the thread's retained original root cannot be confirmed live,
-resumable or deleted -- only `:inaccessible' -- nothing is launched and
-nothing is acknowledged: a possible duplicate root is never risked on a
-guess, and nothing durably committed yet means the plugin's own retry
-safely re-enters this same decision later.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-inacc1" :thread-id "th-inacc" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-inacc1" 'committed)
-    (let* ((original (niwa-workspace-inbox-route workspace connection "th-inacc"))
-           (buffer (cadr (niwa-workspace-inbox-session-status workspace original)))
-           (sessions-dir (niwa-session-artifacts-sessions-dir workspace))
-           (before (length (directory-files sessions-dir nil directory-files-no-dot-files-regexp))))
-      (niwa-workspace-inbox-release workspace connection "th-inacc")
-      ;; Not live in this process any more, and its catalog listing itself
-      ;; now fails: genuinely unknown, not confirmed absent.
-      (kill-buffer buffer)
-      (set-file-modes sessions-dir #o000)
-      (unwind-protect
-          (let (acked)
-            (niwa-workspace-inbox-submit
-             workspace connection
-             '(:event-id "ev-inacc2" :thread-id "th-inacc" :facts (:author "alice"))
-             (lambda (ok) (setq acked ok)))
-            (should-not acked)
-            (should-not (niwa-workspace-inbox-find-receipt workspace connection "ev-inacc2")))
-        (set-file-modes sessions-dir #o755))
-      (should (= before (length (directory-files sessions-dir nil
-                                                  directory-files-no-dot-files-regexp)))))))
-
-(niwa-deftest niwa-workspace-inbox-submit/still-bound-confirmed-deleted-recipient-starts-fresh
-  (:doc "A thread whose route is still, technically, bound -- never
-explicitly released -- but whose recipient is confirmed `:deleted' (not
-merely inaccessible) must not wedge every future event on it forever: a
-new event rematches a start rule and starts a genuinely fresh root,
-exactly as an unbound thread would.")
-  (niwa-inbox-test--with-workspace
-    ;; Hand-bind straight to a session-id that was never actually created:
-    ;; `niwa-workspace-inbox-route' reports it bound, but it is confirmed
-    ;; `:deleted', not stale and not inaccessible.
-    (make-directory (niwa-session-artifacts-sessions-dir workspace) t)
-    (niwa-workspace-inbox--bind workspace connection "th-gone" "sess-never-existed" "alice-rule")
-    (should (equal "sess-never-existed" (niwa-workspace-inbox-route workspace connection "th-gone")))
-    (should (eq :deleted (car (niwa-workspace-inbox-session-status workspace "sess-never-existed"))))
-    (let (acked)
-      (niwa-workspace-inbox-submit
-       workspace connection
-       '(:event-id "ev-gone" :thread-id "th-gone" :facts (:author "alice"))
-       (lambda (ok) (setq acked ok)))
-      (niwa-inbox-test--await-receipt workspace connection "ev-gone" 'committed)
-      (should (eq t acked))
-      (let ((fresh (niwa-workspace-inbox-route workspace connection "th-gone")))
-        (should fresh)
-        (should-not (equal "sess-never-existed" fresh))
-        (should (eq :live (car (niwa-workspace-inbox-session-status workspace fresh))))))))
-
-;;; Bound-but-inaccessible: never commits speculatively, retries into the same root
-
-(niwa-deftest niwa-workspace-inbox-submit/bound-inaccessible-never-commits-then-recovers-same-root
-  (:doc "A follow-up to a thread whose bound recipient is currently
-`:inaccessible' commits nothing and acks nothing -- not even a
-`committing' receipt naming a mail that was, in fact, never enqueued, and
-the binding itself is left alone (inaccessible is never a license to
-release or replace it).  Once the catalog is readable again, a genuine
-retry of that same event admits normally into the SAME original root,
-never a fresh one.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-recov1" :thread-id "th-recov" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-recov1" 'committed)
-    (let* ((original (niwa-workspace-inbox-route workspace connection "th-recov"))
-           (buffer (cadr (niwa-workspace-inbox-session-status workspace original)))
-           (sessions-dir (niwa-session-artifacts-sessions-dir workspace))
-           (before (length (directory-files sessions-dir nil directory-files-no-dot-files-regexp))))
-      (kill-buffer buffer)
-      (set-file-modes sessions-dir #o000)
-      (unwind-protect
-          (let (acked)
-            (niwa-workspace-inbox-submit
-             workspace connection
-             '(:event-id "ev-recov2" :thread-id "th-recov" :facts (:author "alice"))
-             (lambda (ok) (setq acked ok)))
-            (should-not acked)
-            (should-not (niwa-workspace-inbox-find-receipt workspace connection "ev-recov2"))
-            (should (equal original (niwa-workspace-inbox-route workspace connection "th-recov"))))
-        (set-file-modes sessions-dir #o755))
-      (let (acked)
-        (niwa-workspace-inbox-submit
-         workspace connection
-         '(:event-id "ev-recov2" :thread-id "th-recov" :facts (:author "alice"))
-         (lambda (ok) (setq acked ok)))
-        (niwa-inbox-test--await-receipt workspace connection "ev-recov2" 'committed)
-        (should (eq t acked))
-        (should (equal original (niwa-workspace-inbox-route workspace connection "th-recov")))
-        (should (equal original (plist-get (niwa-workspace-inbox-find-receipt
-                                            workspace connection "ev-recov2")
-                                           :recipient-id)))
-        (should (= before (length (directory-files sessions-dir nil
-                                                    directory-files-no-dot-files-regexp))))))))
 
 (niwa-deftest niwa-workspace-inbox-effective-permission/denies-after-release
   (:doc "A released thread's binding carries a real `allow'-ceiling rule right
@@ -667,7 +830,7 @@ ceiling as though the thread had never carried a rule at all.")
      workspace connection
      '(:event-id "ev-rel-perm" :thread-id "th-rel-perm" :facts (:author "alice"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-rel-perm" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-rel-perm")
     (should (eq 'allow (niwa-workspace-inbox-effective-permission
                         workspace connection "th-rel-perm")))
     (niwa-workspace-inbox-release workspace connection "th-rel-perm")
@@ -756,18 +919,10 @@ connection ceiling.")
     ;; time; a bare symbol followed by stray text would not -- `read' only
     ;; needs its first complete form, and a downstream accessor can tolerate
     ;; a non-list value silently instead of erroring.
-    (write-region "(:routing (:connection \"x\"" nil
+    (write-region "(:threads (:connection \"x\"" nil
                   (niwa-workspace-inbox--file workspace) nil 'silent)
     (should (eq 'draft-only (niwa-workspace-inbox-effective-permission
                             workspace connection "th-route-corrupt")))))
-
-(niwa-deftest niwa-workspace-inbox--bind/advances-generation-even-for-same-session ()
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox--bind workspace connection "th-g" "sess-x")
-    (let ((g1 (niwa-workspace-inbox-binding-generation workspace connection "th-g")))
-      (niwa-workspace-inbox-release workspace connection "th-g")
-      (niwa-workspace-inbox--bind workspace connection "th-g" "sess-x")
-      (should (> (niwa-workspace-inbox-binding-generation workspace connection "th-g") g1)))))
 
 ;;; Resume status: deleted vs. inaccessible (never conflated)
 
@@ -790,341 +945,6 @@ connection ceiling.")
                                          workspace "whatever-id"))))
         (set-file-modes sessions-dir #o755)))))
 
-;;; Replay settlement: mailbox/transcript evidence, never presence alone
-
-(niwa-deftest niwa-workspace-inbox-startup/reports-uncertain-uncommitted-mail ()
-  (niwa-inbox-test--with-workspace
-    (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-               (lambda (&rest _) (error "Fixture stopped before mailbox commit"))))
-      (should-error
-       (niwa-workspace-inbox-submit
-        workspace connection
-        '(:event-id "ev-uncertain" :thread-id "th-uncertain" :facts (:author "alice"))
-        (lambda (_) (ert-fail "Uncommitted mail acknowledged")))))
-    (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-uncertain"))
-          warnings)
-      (should (eq 'committing (plist-get receipt :status)))
-      (cl-letf (((symbol-function 'display-warning)
-                 (lambda (_category text &rest _)
-                   (when (string-search "ev-uncertain" text) (push text warnings)))))
-        (dotimes (_ 2)
-          (let ((instance (niwa-recording-test--start workspace connection)))
-            (niwa-recording-test--stop instance)
-            (should-not (niwa-recording-test--received instance)))))
-      (should (= (length warnings) 1))
-      (should (string-search "unknown" (car warnings)))
-      (should (equal receipt (niwa-workspace-inbox-find-receipt workspace connection
-                                                               "ev-uncertain")))
-      (should-not payloads))))
-
-(niwa-deftest niwa-workspace-inbox-replay/settles-lost-ack-from-mailbox-evidence ()
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-lost" :thread-id "th-lost" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-lost" 'committed)
-    ;; Simulate a lost acknowledgement: roll the durable receipt back to
-    ;; `committing', exactly as if Emacs died between the mailbox commit's
-    ;; own write and this module's status update -- the mail itself is
-    ;; already durably committed and untouched.
-    (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-lost")))
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :status 'committing)))
-    (niwa-workspace-inbox-replay workspace)
-    (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
-                                       workspace connection "ev-lost")
-                                      :status)))))
-
-(niwa-deftest niwa-workspace-inbox-replay/does-not-settle-from-a-tentative-record (:quiet t)
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-tentative" :thread-id "th-tentative" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-tentative" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-tentative"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-tentative"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
-      (should record)
-      ;; Roll the receipt back to `committing', as a lost-acknowledgement
-      ;; replay would find it, and put the very same mailbox record back
-      ;; into its own in-flight `prepare' state -- exactly the interleaving
-      ;; window a retry arriving during an actual pending commit batch
-      ;; produces: present in the raw queue, absent from the committed view.
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :status 'committing))
-      (plist-put record :uncommitted t)
-      (niwa-workspace-inbox-replay workspace)
-      (should (eq 'committing (plist-get (niwa-workspace-inbox-find-receipt
-                                          workspace connection "ev-tentative")
-                                         :status)))
-      ;; The real commit finishes: the exact same record is now durably
-      ;; committed, and only now may replay settle on it.
-      (plist-put record :uncommitted nil)
-      (niwa-workspace-inbox-replay workspace)
-      (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
-                                         workspace connection "ev-tentative")
-                                        :status))))))
-
-(niwa-deftest niwa-workspace-inbox-replay/reoffers-wake-lost-before-deliver-mail-step ()
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-prewake" :thread-id "th-prewake" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-prewake" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-prewake"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-prewake"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
-      (should record)
-      ;; Simulate the exact crash window: the mail is durably committed, but
-      ;; `niwa-agent-control--deliver-mail''s own wake-marking step never ran,
-      ;; so nothing would otherwise offer this fresh task a first turn.
-      (plist-put record :wake nil)
-      (should-not (niwa-agent-control-wake-pending-p session))
-      ;; Roll the receipt back to `committing', as a lost-acknowledgement
-      ;; replay would find it after the same crash.
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :status 'committing))
-      (niwa-workspace-inbox-replay workspace)
-      (should (niwa-agent-control-wake-pending-p session)))))
-
-(niwa-deftest niwa-workspace-inbox-submit/retry-of-committed-receipt-reoffers-lost-wake ()
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-retry-wake" :thread-id "th-retry-wake" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-retry-wake" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-retry-wake"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-retry-wake"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
-      (plist-put record :wake nil)
-      (should-not (niwa-agent-control-wake-pending-p session))
-      ;; The receipt itself is already `committed' -- a plugin retry of the
-      ;; very same event must still notice and repair the lost wake, not
-      ;; merely dedupe and ack.
-      (let (acked)
-        (niwa-workspace-inbox-submit
-         workspace connection
-         '(:event-id "ev-retry-wake" :thread-id "th-retry-wake" :facts (:author "alice"))
-         (lambda (ok) (setq acked ok)))
-        (should (eq t acked)))
-      (should (niwa-agent-control-wake-pending-p session)))))
-
-(niwa-deftest niwa-workspace-inbox-claim-dispatch/blocks-duplicate-after-unsaved-render (:quiet t)
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-claim" :thread-id "th-claim" :facts (:author "alice" :body "hi"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-claim" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-claim"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-claim")))
-      ;; First turn-prep: nothing has rendered this id anywhere yet, so it
-      ;; dispatches normally and the receipt is durably marked `:attempted'.
-      (let ((buf1 (generate-new-buffer " *inbox-claim-1*")))
-        (unwind-protect
-            (let ((messages (niwa-tools--mailbox-new-messages session buf1)))
-              (should (= 1 (length messages)))
-              (should (equal mail-id (plist-get (car messages) :id))))
-          (kill-buffer buf1)))
-      (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-claim")
-                         :attempted))
-      ;; Simulate a crash before that render ever saved: the fresh resumed
-      ;; buffer has no rendered span either, identical to the first call --
-      ;; but the receipt's own durable `:attempted' evidence now blocks a
-      ;; silent repeat instead of dispatching the same content twice.
-      (let ((buf2 (generate-new-buffer " *inbox-claim-2*")))
-        (unwind-protect
-            (let ((messages (niwa-tools--mailbox-new-messages session buf2)))
-              (should-not messages))
-          (kill-buffer buf2)))
-      (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-claim")
-                         :interrupted))
-      ;; The stuck original is retired, not left to loop, and nothing
-      ;; automatically wakes a new turn over it.
-      (should-not (niwa-inbox-test--mailbox-record session mail-id))
-      (should-not (niwa-agent-control-wake-pending-p session)))))
-
-(niwa-deftest niwa-workspace-inbox-claim-dispatch/revalidates-queued-follow-up (:quiet t)
-  (dolist (change '(rebind rule-removed duplicate-rule follow-up-rule notice-only source-changed
-                           legacy unreadable outbox-only))
-    (ert-info ((format "Admission change: %s" change))
-      (niwa-inbox-test--with-workspace
-        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
-          (when (eq change 'source-changed)
-            (niwa-workspace-inbox-commit-settings
-             workspace connection (plist-put (niwa-workspace-inbox-connection-settings workspace connection)
-                                             :source '("recording" ("repo" . "original")))))
-          (niwa-workspace-inbox-submit
-           workspace connection '(:event-id "start" :thread-id "thread" :facts (:author "alice")) #'ignore)
-          (niwa-inbox-test--await-receipt workspace connection "start" 'committed)
-          (let* ((id (niwa-workspace-inbox-route workspace connection "thread"))
-                 (session (niwa-workspace-inbox--resolve-session workspace id))
-                 (buffer (niwa-session-root-buffer session))
-                 (start (niwa-inbox-test--mailbox-record session (niwa-workspace-inbox--mail-id connection "start")))
-                 (event '(:event-id "follow" :thread-id "thread" :facts (:author "bob" :body "Queue me.")))
-                 (mail-id (niwa-workspace-inbox--mail-id connection "follow")))
-            (should-not (niwa-tools--mailbox-claim session start))
-            (niwa-agent-control-acknowledge-mail session (list start))
-            (niwa-workspace-inbox-submit workspace connection event #'ignore)
-            (niwa-inbox-test--await-receipt workspace connection "follow" 'committed)
-            (let* ((current (niwa-workspace-inbox-connection-settings workspace connection))
-                   (receipt (niwa-workspace-inbox-find-receipt workspace connection "follow"))
-                   (held (niwa-inbox-test--mailbox-record session mail-id)))
-              (should-not (plist-get receipt :attempted))
-              (pcase change
-                ('rebind
-                 (niwa-workspace-inbox-release workspace connection "thread")
-                 (niwa-workspace-inbox--bind workspace connection "thread" id "alice-rule")
-                 (should (equal id (niwa-workspace-inbox-route workspace connection "thread"))))
-                ('rule-removed (setf (plist-get (plist-get current :inbox) :start_rules) nil))
-                ('duplicate-rule
-                 (push '(:name "alice-rule" :when (:author "bob"))
-                       (plist-get (plist-get current :inbox) :start_rules)))
-                ('follow-up-rule (setf (plist-get (plist-get current :inbox) :follow_up_when) '(:author "alice")))
-                ('notice-only (setf (plist-get (plist-get current :inbox) :notify_owner_when) '(:author "bob")))
-                ('source-changed (setf (plist-get current :source) '("recording" ("repo" . "other"))))
-                ('legacy (niwa-workspace-inbox--write-receipt workspace (plist-put receipt :admission nil)))
-                ('outbox-only (setf (plist-get (plist-get current :outbox) :reply_permission) 'draft-only)))
-              (niwa-workspace-inbox-write-settings workspace connection current)
-              (niwa-agent-control-enqueue-session-mail
-               session '(:type REPORT :id "owner-report" :recipient "/root"
-                               :sender "/other-root" :payload "Report for the owner.") #'ignore)
-              (niwa-test--await 5 "Report was not queued"
-                (niwa-agent-control-session-mail-record session "owner-report"))
-              (when (eq change 'unreadable)
-                (write-region "(" nil (niwa-workspace-inbox--settings-file workspace) nil 'silent))
-              (let ((messages (niwa-tools--mailbox-new-messages session buffer)))
-                (should (equal (if (eq change 'outbox-only) (list mail-id "owner-report") '("owner-report"))
-                               (mapcar (lambda (message) (plist-get message :id)) messages))))
-              (should (eq (eq change 'outbox-only)
-                          (plist-get (niwa-workspace-inbox-find-receipt workspace connection "follow") :attempted)))
-              (unless (eq change 'outbox-only)
-                (should (eq held (niwa-inbox-test--mailbox-record session mail-id)))
-                (should-not (plist-get held :wake)))
-              (unless (eq change 'unreadable)
-                (let (acked)
-                  (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (setq acked ok)))
-                  (should acked)
-                  (should (= 1 (length (plist-get (niwa-workspace-inbox--read workspace) :routing)))))))))))))
-
-(niwa-deftest niwa-workspace-inbox-submit/retry-after-attempted-unsettled-does-not-wake
-  (:quiet t :doc "Mirrors a real two-ACK trace: the first commit's own reoffer already
-marked wake and scheduled a turn; that turn's claim gate durably marked the
-receipt `:attempted' before a crash interrupted it, never settling.  A
-plugin retry of the very same event must still ack (the receipt is
-genuinely `committed'), but the early `--reoffer' gate must recognize the
-exact receipt and exact live record as still-unsettled and refuse to mark
-or offer a second time, retiring it immediately instead of leaving it for
-some later unrelated turn to rediscover and log again.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-rendered" :thread-id "th-rendered" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-rendered" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-rendered"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-rendered"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
-      ;; A turn already started reading this mail (its claim gate marked the
-      ;; receipt `:attempted'), then a crash cleared its in-memory wake
-      ;; without ever settling or removing the record.
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :attempted t))
-      (plist-put record :wake nil)
-      (should-not (niwa-agent-control-wake-pending-p session))
-      (let (acked)
-        (niwa-workspace-inbox-submit
-         workspace connection
-         '(:event-id "ev-rendered" :thread-id "th-rendered" :facts (:author "alice"))
-         (lambda (ok) (setq acked ok)))
-        (should (eq t acked)))
-      ;; No wake, and the stuck record is retired right here -- not left
-      ;; dangling for a later unrelated turn to rediscover and log again.
-      (should-not (niwa-agent-control-wake-pending-p session))
-      (should-not (niwa-inbox-test--mailbox-record session mail-id))
-      (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-rendered")
-                         :interrupted)))))
-
-(niwa-deftest niwa-workspace-inbox-submit/retry-during-still-running-original-is-left-alone
-  (:doc "A plugin retry arriving while the ORIGINAL turn for this exact mail is
-genuinely still active in this same live process -- not crashed, merely
-slow -- must never be logged as interrupted or have its record touched:
-`niwa-turn-busy-p' is reliable same-process evidence of that, checked only
-once the mail is found attempted and still present -- the only case where
-\"interrupted\" versus \"still genuinely running\" is actually ambiguous.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-busy" :thread-id "th-busy" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-busy" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-busy"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-busy")))
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :attempted t))
-      (with-current-buffer (niwa-session-root-buffer session)
-        (setq-local niwa--turn-settlements-pending (list 'niwa-inbox-test--fake-pending-settlement)))
-      (let (acked)
-        (niwa-workspace-inbox-submit
-         workspace connection
-         '(:event-id "ev-busy" :thread-id "th-busy" :facts (:author "alice"))
-         (lambda (ok) (setq acked ok)))
-        (should (eq t acked)))
-      ;; Untouched: no retirement, no interrupted marker, record still there.
-      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-busy")
-                             :interrupted))
-      (should (niwa-inbox-test--mailbox-record session mail-id)))))
-
-(niwa-deftest niwa-workspace-inbox-replay/marks-wake-even-while-root-is-busy
-  (:doc "A pre-ACK crash settled by replay must still durably mark the
-record to wake, queuing it for the next idle boundary, even when this
-exact replay call happens to land while the root is busy with unrelated
-work: marking is never gated on busy-ness, only the separate
-interrupted-retirement decision for an ALREADY-attempted record is.
-`niwa-pending-inputs-offer-root-event' itself stays a safe no-op while
-occupied; this asserts the durable `:wake' mark survives regardless.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-busy-replay" :thread-id "th-busy-replay" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-busy-replay" 'committed)
-    (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-busy-replay"))
-           (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-busy-replay"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
-      ;; Simulate the exact A7 crash window: wake lost before ever being
-      ;; marked, receipt rolled back to `committing' as a real crash would
-      ;; leave it -- but this time the root happens to be busy with
-      ;; unrelated work at the moment replay runs.
-      (plist-put record :wake nil)
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put (copy-sequence receipt) :status 'committing))
-      (with-current-buffer (niwa-session-root-buffer session)
-        (setq-local niwa--turn-settlements-pending (list 'niwa-inbox-test--fake-pending-settlement)))
-      (niwa-workspace-inbox-replay workspace)
-      (should (eq 'committed (plist-get (niwa-workspace-inbox-find-receipt
-                                         workspace connection "ev-busy-replay")
-                                        :status)))
-      (should (niwa-agent-control-wake-pending-p session)))))
-
 (niwa-deftest niwa-workspace-inbox-submit/payload-is-a-bounded-authored-string ()
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-submit
@@ -1132,63 +952,16 @@ occupied; this asserts the durable `:wake' mark survives regardless.")
      '(:event-id "ev-text" :thread-id "th-text"
        :facts (:author "alice" :body "Please check this"))
      #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-text" 'committed)
+    (niwa-inbox-test--await-mail workspace connection "ev-text")
     (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-text"))
            (session (niwa-workspace-inbox--resolve-session
-                     workspace (plist-get receipt :recipient-id)))
-           (mail-id (niwa-workspace-inbox--mail-id connection "ev-text"))
-           (record (niwa-inbox-test--mailbox-record session mail-id)))
+                     workspace (plist-get receipt :recipient)))
+           (record (niwa-inbox-test--mail session connection "ev-text" (plist-get receipt :epoch))))
       (should (stringp (plist-get record :payload)))
       (should (string-match-p "alice" (plist-get record :payload)))
       (should (string-match-p "Please check this" (plist-get record :payload)))
       ;; The model's only way to learn which id to call StageReply with.
       (should (string-match-p "ev-text" (plist-get record :payload))))))
-
-(niwa-deftest niwa-workspace-inbox-replay/admitting-without-recipient-waits-for-retry ()
-  (niwa-inbox-test--with-workspace
-    ;; A crash before the launch primitive ever created a session: nothing
-    ;; is committed, so a bare replay (no facts available) must not guess.
-    (niwa-workspace-inbox--write-receipt
-     workspace (list :connection connection :event-id "ev-mid" :thread-id "th-mid"
-                     :recipient-id nil :status 'admitting))
-    (niwa-workspace-inbox-replay workspace)
-    (should (eq 'admitting (plist-get (niwa-workspace-inbox-find-receipt
-                                       workspace connection "ev-mid")
-                                      :status)))
-    ;; The plugin's own retry, carrying facts again, completes it exactly
-    ;; once -- no second session for the same event-id.
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-mid" :thread-id "th-mid" :facts (:author "alice"))
-     #'ignore)
-    (niwa-inbox-test--await-receipt workspace connection "ev-mid" 'committed)
-    (should (niwa-workspace-inbox-route workspace connection "th-mid"))))
-
-(niwa-deftest niwa-workspace-inbox-replay/resumes-intended-task-after-launch-before-binding ()
-  (niwa-inbox-test--with-workspace
-    (let ((event '(:event-id "crash" :thread-id "thread" :facts (:author "alice")))
-          (launch (symbol-function 'niwa-coordination-launch-task))
-          reserved ack)
-      (cl-letf (((symbol-function 'niwa-coordination-launch-task)
-                 (lambda (&rest args)
-                   (let ((receipt (niwa-workspace-inbox-find-receipt workspace connection "crash")))
-                     (should (eq 'admitting (plist-get receipt :status)))
-                     (setq reserved (plist-get receipt :recipient-id))
-                     (should (equal reserved (nth 3 args))))
-                   (apply launch args)))
-                ((symbol-function 'niwa-workspace-inbox--bind)
-                 (lambda (&rest _) (error "Interrupted after saving the root"))))
-        (should-error (niwa-workspace-inbox-submit workspace connection event
-                                                   (lambda (ok) (setq ack ok)))))
-      (should reserved)
-      (should-not ack)
-      (should (equal (list reserved) (plist-get (niwa-coordination--read workspace) :tasks)))
-      (should-not (niwa-workspace-inbox-route workspace connection "thread"))
-      (niwa-workspace-inbox-replay workspace)
-      (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (setq ack ok)))
-      (niwa-test--await 5 "Retried launch did not settle" ack)
-      (should (equal reserved (niwa-workspace-inbox-route workspace connection "thread")))
-      (should (equal (list reserved) (plist-get (niwa-coordination--read workspace) :tasks))))))
 
 ;;; Settings widening waits for owner acceptance
 
@@ -1443,8 +1216,7 @@ receipt or touches routing: only the connection's own settings are read.")
     (niwa-workspace-inbox-write-settings
      workspace connection (niwa-recording-test--settings connection 'allow nil))
     (niwa-workspace-inbox-sample-match workspace connection '(:author "alice"))
-    (should-not (plist-get (niwa-workspace-inbox--read workspace) :receipts))
-    (should-not (plist-get (niwa-workspace-inbox--read workspace) :routing))))
+    (should-not (plist-get (niwa-workspace-inbox--read workspace) :threads))))
 
 (niwa-deftest niwa-workspace-inbox-sample-match/unreadable-settings-fails-closed ()
   (niwa-inbox-test--with-workspace
@@ -1455,96 +1227,16 @@ receipt or touches routing: only the connection's own settings are read.")
                    (niwa-workspace-inbox-sample-match
                     workspace connection '(:author "alice"))))))
 
-;;; Real engine-seam kill: mid-turn interruption never duplicates the admit
-
-(niwa-deftest niwa-workspace-inbox-submit/real-gptel-kill-mid-turn-does-not-repeat
-  (:doc "Kill the real curl subprocess the dispatched task's own turn opens -- the
-controlled engine seam -- after a real local server has actually accepted its
-connection but before any response.  The Inbox's receipt/ack layer never
-depended on that turn settling, so a same-event-id retry afterwards finds
-`committed' and neither redispatches nor re-enqueues; no synthetic status is
-written anywhere in this test.")
-  (niwa-inbox-test--with-workspace
-    (let (accepted server-process port curl-process)
-      (setq server-process
-            (make-network-process
-             :name "niwa-inbox-test-kill-server" :server t :host 'local :service t
-             :filter (lambda (proc _s) (setq accepted proc))))
-      (setq port (let ((contact (process-contact server-process :local)))
-                  (aref contact (1- (length contact)))))
-      (unwind-protect
-          (let* ((backend (gptel-make-openai "recording-kill-test"
-                                             :host (format "127.0.0.1:%d" port)
-                                             :protocol "http" :stream nil
-                                             :key "CREDENTIAL-SENTINEL-kill"
-                                             :models '(co-main)))
-                 acked)
-            (niwa-workspace-inbox-submit
-             workspace connection
-             '(:event-id "ev-kill" :thread-id "th-kill" :facts (:author "alice"))
-             (lambda (ok) (setq acked ok)))
-            (niwa-inbox-test--await-receipt workspace connection "ev-kill" 'committed)
-            (should (eq t acked))
-            (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-kill"))
-                   (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
-              ;; gptel kills its current prompt buffer before entering WAIT.
-              ;; Start the real curl from the request buffer, not the fallback
-              ;; buffer, which can still point at an earlier test's temp root.
-              (cl-letf (((symbol-function 'gptel-curl-get-response)
-                        (lambda (fsm)
-                          (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
-                            (funcall niwa-inbox-test--real-gptel-curl-get-response fsm)))))
-                (with-current-buffer buffer
-                  (let ((gptel-backend backend) (gptel-model 'co-main)
-                        (gptel-use-curl t)
-                        ;; A genuine local loopback server, never a real
-                        ;; provider: the sanctioned escape hatch for exactly
-                        ;; this case (see `niwa-test-allow-provider-requests').
-                        (niwa-test-allow-provider-requests t))
-                    (gptel-request "Simulated inbox turn" :buffer buffer :stream nil
-                                   :callback #'ignore))))
-              (niwa-test--await 5 "The server never accepted the real connection"
-                (process-live-p accepted))
-              (setq curl-process (get-process "gptel-curl"))
-              (should curl-process)
-              ;; Real SIGKILL on the real engine subprocess -- not a status
-              ;; write, not a stubbed callback.
-              (signal-process curl-process 'KILL)
-              (niwa-test--await 5 "The accepted connection is still alive"
-                (not (process-live-p curl-process)))
-              ;; A later resubmission of the very same event-id, after the
-              ;; engine's own connection was killed mid-flight, is settled
-              ;; from evidence already on disk -- not re-dispatched.
-              (let ((before (length (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
-                    (acked2 nil))
-                (niwa-workspace-inbox-submit
-                 workspace connection
-                 '(:event-id "ev-kill" :thread-id "th-kill" :facts (:author "alice"))
-                 (lambda (ok) (setq acked2 ok)))
-                (should (eq t acked2))
-                (should (= before (length (plist-get (niwa-workspace-inbox--read workspace)
-                                                     :receipts)))))))
-        (when (and accepted (process-live-p accepted)) (delete-process accepted))
-        (when (process-live-p server-process) (delete-process server-process))
-        ;; Let Emacs's process machinery actually reap the deleted server
-        ;; and connection before the harness's leak check inspects them.
-        (accept-process-output nil 0.1)))))
-
 ;;; Persistence: a tight ambient print-length/print-level never truncates
 
 (niwa-deftest niwa-workspace-inbox--write/survives-ambient-print-truncation
-  (:doc "Writing Inbox state and connection settings round-trips in full
-under a tight ambient `print-length'/`print-level' -- the hand-rolled
-`prin1'-based writers this now goes through `niwa--write-private-data-file'
-instead of bound neither, so a caller's own dynamic binding (or a global
-customization) could otherwise silently truncate a receipt or rule on
-disk.")
+  (:doc "Round-trip complete Inbox state and settings with tight print limits.")
   (let* ((root (make-temp-file "niwa-inbox-persist-" t))
          (workspace (niwa-workspace-get-or-create 'project root root "persist"))
-         (receipts (mapcar (lambda (n)
-                             (list :connection "c" :event-id (format "ev-%02d" n)
-                                   :status 'committed :recipient-id (format "s-%d" n)))
-                           (number-sequence 1 40)))
+         (events (mapcar (lambda (n)
+                           (list :event-id (format "ev-%02d" n)
+                                 :epoch 1 :phase 'claimed :recipient "task"))
+                         (number-sequence 1 40)))
          (settings (list :outbox (list :reply_permission 'allow)
                         :inbox (list :start_rules
                                      (mapcar (lambda (n)
@@ -1554,8 +1246,9 @@ disk.")
                                              (number-sequence 1 10))))))
     (unwind-protect
         (let ((print-length 2) (print-level 2))
-          (niwa-workspace-inbox--write workspace (list :receipts receipts :routing nil))
-          (should (equal receipts (plist-get (niwa-workspace-inbox--read workspace) :receipts)))
+          (niwa-workspace-inbox--tx workspace "c" "thread" nil
+                                   (lambda (thread) (plist-put thread :events events)))
+          (should (equal events (plist-get (niwa-workspace-inbox--thread-record workspace "c" "thread") :events)))
           (niwa-workspace-inbox--settings-write-all
            workspace (list (list :connection "c" :settings settings)))
           (should (equal settings
@@ -1569,32 +1262,23 @@ disk.")
   (niwa-inbox-test--with-workspace
     (let* ((buffer (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session buffer))
-           (id (niwa-workspace-inbox--mail-id connection "dropped"))
-           (text "DROPPED-INBOX-MAIL")
-           (data (list :messages []))
-           (info (list :buffer (and ,live buffer) :data data)))
+           (id (niwa-workspace-inbox--mail-id connection "dropped" 1))
+           (text "DROPPED-INBOX-MAIL"))
       (niwa-workspace-inbox-submit
        workspace connection '(:event-id "dropped" :thread-id "thread" :facts (:author "bob"))
        #'ignore)
-      (niwa-inbox-test--await-receipt workspace connection "dropped" 'no-match)
+      (should (eq 'dropped (plist-get (niwa-workspace-inbox-find-receipt workspace connection "dropped") :phase)))
       (niwa-agent-control-enqueue-session-mail
        session (list :id id :type 'REQUEST :sender (concat "/inbox/" connection)
-                     :recipient "/root" :payload text
-                     :meta (list :connection connection :event-id "dropped")) nil)
-      (should (niwa-inbox-test--mailbox-record session id))
-      (if (eq ,engine 'acp)
-          (let ((request (niwa-request--create :session session)))
-            (setf (niwa-engine-info request) info)
-            (should-not (string-search text (or (niwa-claude-code-context-prepare request t) ""))))
-        (let ((fsm (gptel-make-fsm :info info)))
-          (if ,live
-              (niwa-tools--handle-message-inject fsm)
-            ;; gptel normally gets its session from the live buffer. Supply
-            ;; it explicitly to probe uptake even if the buffer is absent.
-            (cl-letf (((symbol-function 'niwa-tools--context-for) (lambda (_) session))
-                      ((symbol-function 'niwa-tools--insert-session-injected-prompt) #'always))
-              (niwa-tools--handle-message-inject fsm)))
-          (should (equal [] (plist-get data :messages)))))))
+                     :recipient "/root" :payload text :held t
+                     :meta (list :connection connection :event-id "dropped" :epoch 1)) nil)
+      (niwa-agent-control-enqueue-session-mail
+       session '(:id "ordinary" :type REPORT :sender "/other-root" :recipient "/root"
+                 :payload "ORDINARY-REPORT" :held t) nil)
+      (should (niwa-inbox-test--mail session connection "dropped" 1))
+      (let ((body (niwa-inbox-test--uptake session ,engine ,live)))
+        (should (string-search "ORDINARY-REPORT" body))
+        (should-not (string-search text body)))))
   (engine live)
   :doc "gptel with a live buffer"
   'gptel t
@@ -1618,7 +1302,7 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
                 `(:event-id ,id :thread-id "th-hook"
                   :facts (:author "alice" :body ,(make-string size ?x)))
                 #'ignore)
-               (niwa-inbox-test--await-receipt workspace connection id 'committed))
+               (niwa-inbox-test--await-mail workspace connection id))
              event-ids sizes))
   (should-not niwa-coordination-test--payloads)
   (let* ((session (niwa-workspace-inbox--resolve-session
@@ -1629,7 +1313,7 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
     (should (equal event-ids (mapcar (lambda (record) (plist-get (plist-get record :meta) :event-id))
                                     records)))
     (dolist (id event-ids)
-      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :attempted)))
+      (should (eq 'deliver (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :phase))))
     (setf (niwa-engine-info request) (list :buffer buffer))
     (cons session (cons request records))))
 
@@ -1640,10 +1324,8 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
     (pcase-let* ((`(,session ,request ,first ,second)
                   (niwa-inbox-test--hook-request
                    workspace connection '(300 3900) "ev-hook-1" "ev-hook-2"))
-                 (attempted (lambda (id)
-                              (plist-get (niwa-workspace-inbox-find-receipt
-                                          workspace connection id)
-                                         :attempted))))
+                 (phase (lambda (id)
+                          (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :phase))))
       ;; The turn's context (about 9,000 units) leaves room for the 300-character
       ;; message only; the 3,900-character one (within the 4,000 cap) overflows.
       (should (niwa-claude-code-context-prepare request))
@@ -1651,8 +1333,8 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                      (plist-get (plist-get (niwa-engine-info request)
                                            :niwa-claude-context-pending)
                                 :messages)))
-      (should (funcall attempted "ev-hook-1"))
-      (should-not (funcall attempted "ev-hook-2"))
+      (should (eq 'claimed (funcall phase "ev-hook-1")))
+      (should (eq 'deliver (funcall phase "ev-hook-2")))
       ;; The first batch is received; the leftover is still eligible next round.
       (niwa-agent-control-acknowledge-mail session (list first))
       (setf (niwa-engine-info request)
@@ -1662,10 +1344,7 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                      (plist-get (plist-get (niwa-engine-info request)
                                            :niwa-claude-context-pending)
                                 :messages)))
-      (should (funcall attempted "ev-hook-2"))
-      (should-not (plist-get (niwa-workspace-inbox-find-receipt
-                              workspace connection "ev-hook-2")
-                             :interrupted)))))
+      (should (eq 'claimed (funcall phase "ev-hook-2"))))))
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/hook-claim-failure-fails-closed ()
   (niwa-inbox-test--with-workspace
@@ -1673,17 +1352,15 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                   (niwa-inbox-test--hook-request
                    workspace connection '(100) "ev-hook-fail"))
                  (writes nil))
-      (cl-letf (((symbol-function 'niwa-workspace-inbox--write-receipt)
-                 (lambda (_workspace receipt)
-                   (push (list (plist-get receipt :event-id) (plist-get receipt :attempted)) writes)
-                   (error "Receipt write failed"))))
-        (should-error (niwa-claude-code-context-prepare request) :type 'error))
-      (should (equal '(("ev-hook-fail" t)) writes))
+      (cl-letf (((symbol-function 'niwa-workspace-inbox--write)
+                 (lambda (_workspace store)
+                   (push (plist-get (car (plist-get (car (plist-get store :threads)) :events)) :phase) writes)
+                   (signal 'file-error '("Claim write failed")))))
+        (condition-case nil (niwa-claude-code-context-prepare request) (file-error nil)))
+      (should (equal '(claimed) writes))
       (should-not payloads)
-      (should-not (plist-get (niwa-engine-info request) :niwa-claude-context-pending))
-      (should-not (plist-get (niwa-workspace-inbox-find-receipt
-                              workspace connection "ev-hook-fail")
-                             :attempted))
+      (should-not (plist-get (plist-get (niwa-engine-info request) :niwa-claude-context-pending) :messages))
+      (should (eq 'deliver (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-hook-fail") :phase)))
       (should (equal (list record) (niwa-agent-control-context-mailbox session))))))
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/mid-turn-hook-holds-released-mail (:quiet t)
@@ -1713,116 +1390,34 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
       (let ((batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
         (should (equal '("owner-report")
                        (mapcar (lambda (record) (plist-get record :id)) (plist-get batch :messages)))))
-      (should (memq queued (niwa-agent-control-context-mailbox session)))
-      (should-not (plist-get queued :wake))
-      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection "later") :attempted)))))
+      (should-not (memq queued (niwa-agent-control-context-mailbox session)))
+      (should (eq request (buffer-local-value 'niwa--current-request (niwa-session-root-buffer session))))
+      (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "first") :phase)))
+      (should-not (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "later") :phase))))))
 
-(defun niwa-inbox-test--lose-wake (workspace connection event-id)
-  "Submit EVENT-ID on CONNECTION in WORKSPACE; return its recipient session.
-Call `niwa-inbox-test--undispatch' afterwards, once no fixture turn can run."
-  (niwa-workspace-inbox-submit
-   workspace connection
-   `(:event-id ,event-id :thread-id ,(concat "th-" event-id) :facts (:author "alice"))
-   #'ignore)
-  (niwa-inbox-test--await-receipt workspace connection event-id 'committed)
-  (niwa-workspace-inbox--resolve-session
-   workspace (plist-get (niwa-workspace-inbox-find-receipt workspace connection event-id)
-                        :recipient-id)))
-
-(defun niwa-inbox-test--undispatch (workspace session connection event-id)
-  "Model a kill after the source ACK and before the wake for EVENT-ID.
-WORKSPACE, SESSION and CONNECTION locate its receipt and mail.  The fixture's cut-off launch turn claims the mail (`:attempted') and marks it
-to wake; a real kill before the wake leaves neither."
-  (let ((receipt (copy-sequence (niwa-workspace-inbox-find-receipt
-                                 workspace connection event-id))))
-    (plist-put receipt :attempted nil)
-    (niwa-workspace-inbox--write-receipt workspace receipt))
-  (plist-put (niwa-inbox-test--mailbox-record
-              session (niwa-workspace-inbox--mail-id connection event-id))
-             :wake nil)
-  (should-not (niwa-agent-control-wake-pending-p session)))
-
-(niwa-deftest niwa-workspace-inbox-startup/re-acks-then-wakes-committed-unread-mail
-  (:doc "A kill after the source ACK strands durable unread mail once the source
-stops retrying.  Production startup re-emits the ACK through its own adapter
-before it offers the wake.")
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/interrupted-claim-is-not-redispatched (:quiet t)
   (niwa-inbox-test--with-workspace
-    (let* ((session (niwa-inbox-test--lose-wake workspace connection "ev-post-ack"))
-           (order nil))
-      (niwa-inbox-test--undispatch workspace session connection "ev-post-ack")
-      (cl-letf* ((receive (symbol-function 'niwa-connector--ack))
-                 (offer (symbol-function 'niwa-workspace-inbox--reoffer))
-                 ;; The real handshake pumps timers; hold consumption, not the mark.
-                 ((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore)
-                 ((symbol-function 'niwa-connector--ack)
-                  (lambda (instance process event-id)
-                    (push (list 'ack event-id) order)
-                    (funcall receive instance process event-id)))
-                 ((symbol-function 'niwa-workspace-inbox--reoffer)
-                  (lambda (&rest args)
-                    (push (list 'wake (nth 2 args)) order)
-                    (apply offer args))))
-        (let ((instance (niwa-recording-test--start workspace connection)))
-          (niwa-test--await 5 "Connector did not receive the replayed acknowledgement"
-            (equal '("ev-post-ack") (niwa-recording-test--received instance)))))
-      (should (equal '((ack "ev-post-ack") (wake "ev-post-ack")) (reverse order)))
-      (should (niwa-agent-control-wake-pending-p session)))))
-
-(niwa-deftest niwa-workspace-inbox-startup/is-scoped-to-its-connection ()
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox--write-receipt
-     workspace (list :connection "recording-02" :event-id "ev-other" :thread-id "th"
-                     :recipient-id "ghost" :status 'committed))
-    (let (resolved)
-      (cl-letf* ((resolve (symbol-function 'niwa-workspace-inbox--resolve-session))
-                 ((symbol-function 'niwa-workspace-inbox--resolve-session)
-                  (lambda (ws id) (push id resolved) (funcall resolve ws id))))
-        (should-not (niwa-recording-test--received
-                     (niwa-recording-test--start workspace connection))))
-      (should-not resolved))))
-
-(niwa-deftest niwa-workspace-inbox-startup/retires-attempted-unread-but-skips-consumed-mail
-  (:quiet t)
-  (niwa-inbox-test--with-workspace
-    ;; The attempted session is created last: no await follows, so no fixture
-    ;; launch turn can render and consume its mail before it is published.
-    (let* ((consumed (niwa-inbox-test--lose-wake workspace connection "ev-consumed"))
-           (attempted (niwa-inbox-test--lose-wake workspace connection "ev-dispatched"))
-           (attempted-id (niwa-session-session-id attempted))
-           (consumed-id (niwa-session-session-id consumed))
-           resumed adapter)
-      (niwa-inbox-test--undispatch workspace attempted connection "ev-dispatched")
-      (niwa-inbox-test--undispatch workspace consumed connection "ev-consumed")
-      (let ((receipt (niwa-workspace-inbox-find-receipt
-                      workspace connection "ev-dispatched")))
-        (niwa-workspace-inbox--write-receipt
-         workspace (plist-put (copy-sequence receipt) :attempted t)))
-      (niwa-agent-control-acknowledge-mail
-       consumed (list (niwa-inbox-test--mailbox-record
-                       consumed (niwa-workspace-inbox--mail-id connection "ev-consumed"))))
-      (dolist (session (list attempted consumed))
-        (let ((buffer (niwa-session-root-buffer session)))
-          (niwa-session-artifacts-save session buffer nil t)
-          (test-niwa-session-persistence--release-and-kill buffer session)))
-      ;; Cold evidence, before startup: the attempted mail is published unread
-      ;; and the consumed one is not.
-      (should (equal (list (niwa-workspace-inbox--mail-id connection "ev-dispatched"))
-                     (niwa-session-persistence-published-unread-mail-ids
-                      workspace attempted-id)))
-      (should-not (niwa-session-persistence-published-unread-mail-ids
-                   workspace consumed-id))
-      (cl-letf* ((resolve (symbol-function 'niwa-workspace-inbox--resolve-session))
-                 ((symbol-function 'niwa-workspace-inbox--resolve-session)
-                  (lambda (ws id) (push id resumed) (funcall resolve ws id))))
-        (setq adapter (niwa-recording-test--start workspace connection)))
-      (should (equal (list attempted-id) resumed))
-      (should-not (niwa-session-control-transfer-root-buffer-for-id consumed-id))
-      (niwa-test--await 5 "The restarted connector never received the durable ack"
-        (equal '("ev-dispatched") (niwa-recording-test--received adapter)))
-      (should (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-dispatched")
-                         :interrupted))
-      (should-not (niwa-agent-control-wake-pending-p
-                   (niwa-workspace-inbox--resolve-session workspace attempted-id))))))
+    (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+      (let ((event '(:thread-id "thread" :event-id "event" :facts (:author "alice" :body "UNRECEIVED-CLAIM")))
+            acks)
+        (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (when ok (push ok acks))))
+        (niwa-inbox-test--await-mail workspace connection "event")
+        (let* ((id (niwa-workspace-inbox-route workspace connection "thread"))
+               (session (niwa-workspace-inbox--resolve-session workspace id)))
+          ;; ACP has formed its prompt but has not received the SDK echo.
+          (should (string-search "UNRECEIVED-CLAIM" (niwa-inbox-test--uptake session 'acp t)))
+          (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "event") :phase)))
+          (should (niwa-inbox-test--mail session connection "event" 1))
+          (niwa-workspace-inbox-reconcile workspace connection "thread")
+          (should (equal '(t) acks))
+          (kill-buffer (niwa-session-root-buffer session))
+          (setq session (niwa-workspace-inbox--resolve-session workspace id))
+          (should (eq 'interrupted (plist-get (niwa-workspace-inbox-find-receipt workspace connection "event") :outcome)))
+          (should-not (niwa-agent-control-wake-pending-p session))
+          (should-not (string-search "UNRECEIVED-CLAIM" (niwa-inbox-test--uptake session 'gptel t)))
+          (niwa-workspace-inbox-submit workspace connection event (lambda (ok) (when ok (push ok acks))))
+          (should (equal '(t t) acks))
+          (should-not (niwa-inbox-test--mail session connection "event" 1)))))))
 
 (provide 'test-niwa-workspace-inbox)
 ;;; test-niwa-workspace-inbox.el ends here

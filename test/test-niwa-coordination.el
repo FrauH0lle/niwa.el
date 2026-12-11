@@ -224,9 +224,9 @@
       (niwa-test--await 5 "Task did not read assignment"
         (niwa-coordination--assignment-consumed-p task id))
       (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                 (lambda (to record _done &optional prepare guarded)
+                 (lambda (to record _done &optional prepare)
                    (setq publish (lambda () (funcall enqueue to record (lambda (ok _) (should ok))
-                                                     prepare guarded))))))
+                                                     prepare))))))
         (niwa-coordination-report (buffer-local-value 'niwa--session task) "One result."))
       (cl-letf (((symbol-function 'niwa-coordination-mail-seen-p)
                  (lambda (buffer identity)
@@ -257,12 +257,12 @@
       (niwa-test--await 5 "Task did not read assignment"
         (niwa-coordination--assignment-consumed-p task id))
       (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
-                 (lambda (recipient record done &optional prepare guarded)
+                 (lambda (recipient record done &optional prepare)
                    (funcall enqueue recipient record
                             (lambda (success error)
                               (should success)
                               (setq acknowledge (lambda () (funcall done success error))))
-                            prepare guarded))))
+                            prepare))))
         (niwa-coordination-report (buffer-local-value 'niwa--session task) "Exact report body."))
       (niwa-test--await 5 "Report commit did not acknowledge" acknowledge)
       (should (niwa-coordination-mail-seen-p chat mail-id))
@@ -374,7 +374,13 @@
                             :preset "niwa-review"))
                     :type 'niwa-launch-rejected)
       (should-not (niwa-coordination-requests workspace))
-      (should (= 1 (length (niwa--workspace-sessions workspace))))
+      ;; Other workspace fixtures can share our synthetic project ID.
+      (should (equal (list chat)
+                     (cl-loop for (_ . buffer) in (niwa--workspace-sessions workspace)
+                              for session = (buffer-local-value 'niwa--session buffer)
+                              when (equal (niwa-workspace-root (niwa-session-workspace session))
+                                          (niwa-workspace-root workspace))
+                              collect buffer)))
       (let* ((started (niwa-coordination-test--tool
                        chat '(:action "start" :assignment "Investigate #42."
                               :model "co-test:co-other")))

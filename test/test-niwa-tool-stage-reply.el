@@ -17,11 +17,11 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "helpers"))
 
-(defun niwa-stage-reply-test--await-receipt (workspace connection event-id status)
-  "Wait until EVENT-ID's receipt for CONNECTION in WORKSPACE reaches STATUS."
-  (niwa-test--await 5 (format "Receipt for %s never reached %s" event-id status)
-    (eq status (plist-get (niwa-workspace-inbox-find-receipt workspace connection event-id)
-                          :status))))
+(defun niwa-stage-reply-test--await-claim (workspace connection event-id)
+  "Wait until EVENT-ID for CONNECTION in WORKSPACE is claimed."
+  (niwa-test--await 5 (format "Event %s was never claimed" event-id)
+    (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection event-id)
+                            :phase))))
 
 (niwa-deftest niwa-tool-stage-reply/responsible-session-stages-and-delivers ()
   (niwa-inbox-test--with-workspace
@@ -29,6 +29,7 @@
      (niwa-recording-test--start workspace connection)
      '(:event-id "ev-reply" :thread-id "th-reply"
        :facts (:author "alice" :body "Please check this")))
+    (niwa-stage-reply-test--await-claim workspace connection "ev-reply")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-reply"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id)))
            result)
@@ -50,7 +51,7 @@
      workspace connection
      '(:event-id "ev-other" :thread-id "th-other" :facts (:author "alice"))
      #'ignore)
-    (niwa-stage-reply-test--await-receipt workspace connection "ev-other" 'committed)
+    (niwa-stage-reply-test--await-claim workspace connection "ev-other")
     ;; The owner chat is a real session in this workspace but never the task
     ;; the event routed to.
     (with-current-buffer (niwa-coordination-chat workspace)
@@ -77,10 +78,13 @@
        adapter '(:event-id "ev-one-way" :facts (:author "alice" :body "One-way fixture")))
       (niwa-test--await 5 "Threadless input did not reach the engine" payloads)
       (should (string-search "One-way fixture" (car payloads)))
-      (should-not (string-search "StageReply" (car payloads)))
+      (let ((names (mapcar (lambda (tool) (plist-get tool :name))
+                           (plist-get (read (car payloads)) :tools))))
+        (should (member "Read" names))
+        (should-not (member "StageReply" names)))
       (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-one-way"))
              (buffer (cadr (niwa-workspace-inbox-session-status
-                            workspace (plist-get receipt :recipient-id)))))
+                            workspace (plist-get receipt :recipient)))))
         (with-current-buffer buffer
           (let ((refusal (should-error (niwa-tool-stage-reply--handle
                                         #'ignore (list :event_ref "ev-one-way" :text "No target"))
@@ -93,18 +97,22 @@
 
 (niwa-deftest niwa-tool-stage-reply/old-event-ref-refused-after-release-and-rematch
   (:doc "A thread released and rematched back into its own still-live root
-under a fresh generation must not let the model answer the OLD event
-through that new authority: only the event's own admission generation,
+under a fresh epoch must not let the model answer the OLD event
+through that new authority: only the event's own admission epoch,
 not merely being \"the responsible session\" (identical either way, since
 the very same root was reused), decides this.  The new event's own ref
 still reaches the same recording receiver normally.")
   (niwa-inbox-test--with-workspace
     (niwa-recording-test--start workspace connection)
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-old" :thread-id "th-rebind" :facts (:author "alice" :body "First"))
-     #'ignore)
-    (niwa-stage-reply-test--await-receipt workspace connection "ev-old" 'committed)
+    (let ((niwa-coordination-test--answers '("First finished.")))
+      (niwa-workspace-inbox-submit
+       workspace connection
+       '(:event-id "ev-old" :thread-id "th-rebind" :facts (:author "alice" :body "First"))
+       #'ignore)
+      (niwa-stage-reply-test--await-claim workspace connection "ev-old")
+      (let ((first (niwa-workspace-inbox-route workspace connection "th-rebind")))
+        (niwa-test--await 5 "First turn did not finish before rematch"
+          (not (niwa-turn-busy-p (niwa-coordination--live-buffer first))))))
     (let* ((original (niwa-workspace-inbox-route workspace connection "th-rebind"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace original))))
       (niwa-workspace-inbox-release workspace connection "th-rebind")
@@ -112,7 +120,7 @@ still reaches the same recording receiver normally.")
        workspace connection
        '(:event-id "ev-new" :thread-id "th-rebind" :facts (:author "alice" :body "Second"))
        #'ignore)
-      (niwa-stage-reply-test--await-receipt workspace connection "ev-new" 'committed)
+      (niwa-stage-reply-test--await-claim workspace connection "ev-new")
       ;; Reused the very same retained live root -- not a duplicate task.
       (should (equal original (niwa-workspace-inbox-route workspace connection "th-rebind")))
       (with-current-buffer buffer
@@ -127,8 +135,8 @@ still reaches the same recording receiver normally.")
           (should result)
           (should (string-match-p "\"staged\":true" (plist-get result :result))))))))
 
-(niwa-deftest niwa-tool-stage-reply/missing-generation-receipt-is-refused
-  (:doc "Negative control: a receipt with no stamped admission generation at
+(niwa-deftest niwa-tool-stage-reply/missing-event-epoch-is-refused
+  (:doc "Negative control: an event with no stamped admission epoch at
 all is refused exactly like a mismatched one, never treated as implicitly
 current.")
   (niwa-inbox-test--with-workspace
@@ -136,14 +144,15 @@ current.")
      workspace connection
      '(:event-id "ev-nogen" :thread-id "th-nogen" :facts (:author "alice"))
      #'ignore)
-    (niwa-stage-reply-test--await-receipt workspace connection "ev-nogen" 'committed)
+    (niwa-stage-reply-test--await-claim workspace connection "ev-nogen")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-nogen"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
-      (niwa-workspace-inbox--write-receipt
-       workspace (plist-put
-                  (copy-sequence
-                   (niwa-workspace-inbox-find-receipt workspace connection "ev-nogen"))
-                  :generation nil))
+      (let ((thread (niwa-workspace-inbox--thread-record workspace connection "th-nogen")))
+        (niwa-workspace-inbox--tx
+         workspace connection "th-nogen" (plist-get thread :rev)
+         (lambda (record)
+           (setf (plist-get (car (plist-get record :events)) :epoch) nil)
+           record)))
       (with-current-buffer buffer
         (should-error
          (niwa-tool-stage-reply--handle

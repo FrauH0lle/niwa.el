@@ -259,26 +259,29 @@
 (niwa-deftest niwa-workspace-writer/non-writer-cannot-resurrect-released-observers (:quiet t)
   (niwa-inbox-test--with-workspace
     (let* ((root (niwa-workspace-root workspace))
-           (generation (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule"))
            (settings (niwa-workspace-inbox-connection-settings workspace connection))
-           (receipt (list :connection connection :thread-id "thread" :event-id "event"
-                          :recipient-id "primary" :generation generation :status 'committed
-                          :admission (niwa-workspace-inbox--admission-proof settings "alice-rule" t)
-                          :observers (list (cons "observer" 'committed) (list "pending"))))
+           (message (list :type 'MAIL :recipient "/root" :sender (concat "/inbox/" connection)
+                          :id (niwa-workspace-inbox--mail-id connection "event" 1)
+                          :meta (list :connection connection :thread-id "thread" :event-id "event" :epoch 1)))
            child)
       (niwa-workspace-writer-require workspace)
+      (niwa-workspace-inbox--tx
+       workspace connection "thread" nil
+       (lambda (record)
+         (setf (plist-get record :owner) '(:session "primary" :rule "alice-rule" :kind start :lead "event"))
+         (plist-put record :events
+                    (list (list :event-id "event" :phase 'claimed :epoch 1 :role 'start
+                                :recipient "primary" :observers '("observer" "pending")
+                                :admission (niwa-workspace-inbox--admission-proof settings "alice-rule" t))))))
       (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
       (niwa-workspace-inbox--change-observer workspace connection "thread" "pending" t)
-      (niwa-workspace-inbox--write-receipt workspace receipt)
       (unwind-protect
           (progn
             (setq child
                   (niwa-writer-test--spawn-emacs
                    root connection
-                   '(let ((session (niwa-session-create "Observer" workspace root "observer"))
-                          (message (list :type 'MAIL :recipient "/root" :sender (concat "/inbox/" connection)
-                                         :id (niwa-workspace-inbox--mail-id connection "event")
-                                         :meta (list :connection connection :event-id "event")))
+                   `(let ((session (niwa-session-create "Observer" workspace root "observer"))
+                          (message ',message)
                           (write-store (symbol-function 'niwa-workspace-inbox--write)))
                       (cl-letf (((symbol-function 'niwa-workspace-inbox--write)
                                  (lambda (workspace store)
@@ -300,11 +303,12 @@
             (should (file-exists-p (file-name-concat root "finished")))
             (should-not (niwa-workspace-inbox-thread-binding workspace connection "thread"))
             (should-not (file-exists-p (file-name-concat root "dispatched")))
-            ;; Even a delayed callback on the writer cannot change the released generation.
-            (should-not (niwa-workspace-inbox--advance-observer workspace receipt "pending" nil 'committed))
-            (should (> (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule") generation))
-            (niwa-workspace-inbox--change-observer workspace connection "thread" "pending" t)
-            (should-not (niwa-workspace-inbox--advance-observer workspace receipt "pending" nil 'committed)))
+            ;; Re-subscribing the same recipient cannot revive its old copy.
+            (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule")
+            (should (= 2 (plist-get (niwa-workspace-inbox--thread-record workspace connection "thread") :epoch)))
+            (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
+            (should (niwa-workspace-inbox--claim-dispatch
+                     (niwa-session-create "Observer" workspace root "observer") message)))
         (when child
           (when (process-live-p child) (kill-process child))
           (kill-buffer (process-buffer child)))))))

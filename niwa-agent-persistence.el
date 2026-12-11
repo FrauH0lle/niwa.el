@@ -129,8 +129,6 @@ fields such as a record's wake mark are not part of the canonical form."
                (plist-put clean :meta (copy-tree (plist-get entry :meta)))))
        (when (eq t (plist-get entry :held))
          (setq clean (plist-put clean :held t)))
-       (when (eq t (plist-get entry :pending-recheck))
-         (setq clean (plist-put clean :pending-recheck t)))
        (when (and (eq type 'USER)
                   (niwa--plain-data-p
                    (plist-get entry :transcript-payload)))

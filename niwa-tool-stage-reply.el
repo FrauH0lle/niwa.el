@@ -43,7 +43,7 @@
 (declare-function niwa-workspace-inbox-find-receipt-for-recipient "niwa-workspace-inbox"
                   (workspace event-id recipient-id))
 (declare-function niwa-workspace-inbox-route "niwa-workspace-inbox" (workspace connection thread-id))
-(declare-function niwa-workspace-inbox-binding-generation "niwa-workspace-inbox"
+(declare-function niwa-workspace-inbox-binding-epoch "niwa-workspace-inbox"
                   (workspace connection thread-id))
 
 ;; `niwa-workspace-outbox'
@@ -98,9 +98,9 @@
         (user-error "StageReply: session %s is not responsible for thread %s"
                     session-id thread-id))
       ;; A reused root must not let old events borrow the new rule's grant.
-      (unless (and (plist-get receipt :generation)
-                   (equal (plist-get receipt :generation)
-                          (niwa-workspace-inbox-binding-generation workspace connection thread-id)))
+      (unless (and (plist-get receipt :epoch)
+                   (equal (plist-get receipt :epoch)
+                          (niwa-workspace-inbox-binding-epoch workspace connection thread-id)))
         (user-error "StageReply: event %s's admission has been superseded by a later binding"
                     event-ref))
       ;; Stage the send: permission derived from durable settings at stage time.

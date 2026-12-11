@@ -607,7 +607,7 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
   "Choose a session to observe CONNECTION's THREAD-ID in WORKSPACE."
   (require 'niwa-tool-ui)
   (let* ((route (niwa-workspace-inbox-thread-binding workspace connection thread-id))
-         (responsible (plist-get route :session-id))
+         (responsible (plist-get route :session))
          (target (and responsible (niwa-workspace-inbox-observer-target workspace responsible)))
          (excluded (mapcar (lambda (id) (concat "session:" id))
                            (cons responsible (plist-get route :observers))))
@@ -648,10 +648,7 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
   "Show recent thread receipts for CONNECTION in WORKSPACE."
   (let ((buffer (get-buffer-create (format "*Niwa Inbox: %s (%s)*" connection (niwa-workspace-root workspace))))
         (receipts (niwa-workspace-inbox-recent-threads workspace connection))
-        (held (cl-remove-if-not (lambda (item)
-                                 (and (eq 'semantic-held (plist-get item :status))
-                                      (equal connection (plist-get item :connection))))
-                               (plist-get (niwa-workspace-inbox--read workspace) :receipts))))
+        (held (niwa-workspace-inbox-stopped-events workspace connection)))
     (with-current-buffer buffer
       (special-mode)
       (let ((inhibit-read-only t))
@@ -660,7 +657,7 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
         (unless (or held receipts) (insert "No thread receipts yet.\n"))
         (dolist (receipt held)
           (let ((id (plist-get receipt :event-id)))
-            (insert (format "Filter stopped for event %s — %s  " id (plist-get receipt :semantic-reason)))
+            (insert (format "Filter stopped for event %s  " id))
             (insert-text-button "Retry filter" 'action
                                 (lambda (_)
                                   (niwa-workspace-inbox-retry-semantic workspace connection id)
@@ -670,12 +667,12 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
         (dolist (receipt receipts)
           (let ((thread (plist-get receipt :thread-id)) (title (plist-get receipt :title))
                 (author (plist-get receipt :author_login)) (url (plist-get receipt :url))
-                (status (plist-get receipt :status)))
+                (status (niwa-workspace-inbox-event-status receipt)))
             (insert (format "%s%s — %s%s\n" (if title (concat title " — ") "") thread
                             (if (eq status 'router-declined) "Router declined" status)
                             (if author (concat " by @" author) "")))
-            (when-let* ((reason (plist-get receipt :semantic-reason)))
-              (insert (format "  Semantic %s: %s\n" (plist-get receipt :semantic-decision) reason)))
+            (when-let* ((verdict (cadr (plist-get receipt :semantic))))
+              (insert (format "  Semantic %s\n" verdict)))
             (insert (format "  Event %s  " (plist-get receipt :event-id)))
             (when url (insert-text-button "Open on forge" 'action (lambda (_) (browse-url url))) (insert "  "))
             (if (plist-get receipt :bound-p)

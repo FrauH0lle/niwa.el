@@ -291,29 +291,24 @@ destination.")
 (niwa-deftest niwa-recording-test--start/never-touches-another-connections-pending-work
   (:quiet t :doc "Starting one connection's recording adapter registers an adapter
 scoped to that connection alone and settles only that connection's own
-crash-window state: a different connection's own pending `committing'
-Inbox receipt and `sending' Outbox send are left completely untouched,
+crash-window state: a different connection's own pending `deliver'
+Inbox event and `sending' Outbox send are left completely untouched,
 and that other connection gets no adapter of its own from this call.")
   (niwa-inbox-test--with-workspace
     (let ((other-connection "other-connection"))
       (niwa-workspace-inbox-write-settings
        workspace other-connection (niwa-recording-test--settings other-connection 'allow))
-      ;; CONNECTION's own crash-window state: an admitted-but-uncertain
-      ;; Inbox receipt, and a staged-but-undelivered Outbox send.
+      ;; This connection has a staged but undelivered Outbox send.
       (niwa-workspace-inbox--bind workspace connection "th-start-mine" "sess-start-mine")
-      (niwa-workspace-inbox--write-receipt
-       workspace (list :connection connection :event-id "ev-start-mine"
-                       :thread-id "th-start-mine" :recipient-id "sess-start-mine"
-                       :status 'committing))
       (let* ((mine (niwa-outbox-test--stage workspace connection "ev-start-mine-out" "Mine"
                                             "sess-start-mine" "th-start-mine"))
              (mine-id (plist-get mine :id)))
-        ;; OTHER-CONNECTION's own crash-window state, set up the same way.
-        (niwa-workspace-inbox--bind workspace other-connection "th-start-other" "sess-start-other")
-        (niwa-workspace-inbox--write-receipt
-         workspace (list :connection other-connection :event-id "ev-start-other"
-                         :thread-id "th-start-other" :recipient-id "sess-start-other"
-                         :status 'committing))
+        (niwa-workspace-inbox--tx
+         workspace other-connection "th-start-other" nil
+         (lambda (record)
+           (setf (plist-get record :owner) '(:session "sess-start-other" :kind start :lead "ev-start-other"))
+           (plist-put record :events '((:event-id "ev-start-other" :epoch 1 :phase deliver
+                                        :role start :recipient "sess-start-other")))))
         (let* ((other (niwa-workspace-outbox-stage workspace other-connection "ev-start-other-out"
                                                    "Other" "sess-start-other" "th-start-other"))
                (other-id (plist-get other :id)))
@@ -328,11 +323,9 @@ and that other connection gets no adapter of its own from this call.")
           ;; recovery pass and delivered.
           (niwa-test--await 5 "Startup did not deliver this connection's staged reply"
             (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace mine-id) :status)))
-          ;; The other connection's own receipt and send are byte-for-byte
-          ;; untouched: still exactly `committing' / `sending'.
-          (should (eq 'committing (plist-get (niwa-workspace-inbox-find-receipt
-                                              workspace other-connection "ev-start-other")
-                                             :status)))
+          (should (eq 'deliver (plist-get (niwa-workspace-inbox-find-receipt
+                                          workspace other-connection "ev-start-other")
+                                         :phase)))
           (should (eq 'sending (plist-get (niwa-workspace-outbox-find-send workspace other-id)
                                           :status))))))))
 

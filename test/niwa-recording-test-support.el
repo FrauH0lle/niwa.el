@@ -50,18 +50,20 @@
   "Return the posts INSTANCE's receiver accepted."
   (niwa-recording-test--input instance "posts.jsonl"))
 
-(defun niwa-recording-test--offer (instance event)
-  "Offer EVENT through INSTANCE and wait for its acknowledgement on the wire."
+(defun niwa-recording-test--offer (instance event &optional no-wait)
+  "Offer EVENT through INSTANCE; wait for its wire ack unless NO-WAIT."
   (let* ((id (plist-get event :event-id)) (thread (plist-get event :thread-id))
-         (already (cl-count id (niwa-recording-test--received instance) :test #'equal)))
+         (already (unless no-wait
+                    (cl-count id (niwa-recording-test--received instance) :test #'equal))))
     (niwa-connector--emit
      (niwa-connector--instance-process instance)
      (list :type "fixture_event"
            :event (append (list :event_id id :facts (or (plist-get event :facts)
                                                        (make-hash-table :test #'equal)))
                           (and thread (list :thread_id thread)))))
-    (niwa-recording-test--wait (lambda () (> (cl-count id (niwa-recording-test--received instance)
-                                                       :test #'equal) already)))))
+    (unless no-wait
+      (niwa-recording-test--wait (lambda () (> (cl-count id (niwa-recording-test--received instance)
+                                                         :test #'equal) already))))))
 
 (defun niwa-recording-test--stop (instance)
   "Stop INSTANCE and wait until it has been removed."

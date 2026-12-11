@@ -43,7 +43,6 @@
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-context-mailbox
                   "niwa-agent-control" (context))
-(declare-function niwa-agent-control-recheck-wakes "niwa-agent-control" (session))
 (declare-function niwa-agent-control-root-waiting-p
                   "niwa-agent-control" (session))
 (declare-function niwa-agent-control-wake-root-user
@@ -1453,6 +1452,8 @@ A refused wake records its gate once per change of reason."
           (niwa-pending-inputs--note-wake-refusal session data-buffer reason)
           (unless reason view-buffer))))))
 
+(declare-function niwa-workspace-inbox-prune-wakes "niwa-workspace-inbox" (session))
+
 (defun niwa-pending-inputs--wake-for-event (data-buffer)
   "Start one background-event turn in DATA-BUFFER when no hold remains.
 The holds are those of the follow-up drain, plus queued follow-ups, which
@@ -1462,7 +1463,8 @@ runs in the current session."
               (session (buffer-local-value 'niwa--session data-buffer)))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
-     (niwa-agent-control-recheck-wakes session)
+     (when (fboundp 'niwa-workspace-inbox-prune-wakes)
+       (niwa-workspace-inbox-prune-wakes session))
      ;; Authority and wake checks can yield during target I/O.  A user draft,
      ;; another turn, or a cleared wake must win over this stale offer.
      (when (and (eq view-buffer

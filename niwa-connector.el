@@ -335,8 +335,7 @@
                      (equal connection (plist-get send :connection)))
             (niwa-connector--request instance process send))))
       (when (and (member "inbox" provides) (eq t (gethash "can_read" message)))
-        (niwa-workspace-inbox-replay workspace connection
-                                     (lambda (id) (niwa-connector--ack instance process id))))))))
+        (niwa-workspace-inbox-replay workspace connection))))))
 
 (defun niwa-connector-redact (text)
   "Return a display-safe copy of string TEXT with token-like strings masked."
