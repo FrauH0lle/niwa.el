@@ -41,6 +41,21 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   descendants when the child's own turn completes.
   It recurred the next day with `/root/fidelity-a/gateway` (3 hours, after its
   parent had already reported); interrupting it woke the finished parent again.
+- **Micro-VM execution for unattended tasks** (needs planning first): run
+  Inbox, Router and scheduled sessions in a local micro-VM such as
+  [Gondolin](https://github.com/earendil-works/gondolin) (libkrun/QEMU; see its
+  [Pi extension](https://github.com/earendil-works/gondolin/blob/main/host/examples/pi-gondolin.ts)).
+  Main appeal: secrets stay on the host and are injected only into requests to
+  allowlisted hosts, so the guest sees placeholders; egress follows a host policy.
+  This would make "deployment is the boundary" real for forge tokens. Likely
+  shape: a wrapper around tool calls, or the VM as another SSH execution target
+  (`vm.enableSsh()`). Holes to plan for: live Eval runs in the host Emacs, so
+  VM sessions need Eval off or batch Eval in the guest; unsaved buffers are
+  invisible to the guest; Alpine-only custom images for toolchains (Emacs, Eask,
+  Node); HTTP/1.1-only egress, no HTTP/2/QUIC/UDP; a read-write `.git` mount
+  lets the agent rewrite history (keep Rewind snapshots outside the mount);
+  no CPU/memory governance. Compare first with the existing Podman target with
+  no network plus a credential proxy.
 
 ## Defects
 
