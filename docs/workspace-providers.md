@@ -68,7 +68,9 @@ An HTTPS origin typed in the browser does not show that the token belongs to
 that server. Browser tests and saves therefore accept a destination only from
 `niwa-connections-browser-destinations`, or the connection's already accepted
 value. Without an entry for the connector, only the description's default is
-accepted. Niwa checks this before starting the connector. To let owners add a
+accepted; an entry with no values accepts none. A `destination` marker must be
+a JSON boolean, or Niwa refuses the description. Niwa checks this before
+starting the connector. To let owners add a
 self-hosted GitLab project from the browser, the host admin adds:
 
 ```elisp

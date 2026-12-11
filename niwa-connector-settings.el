@@ -31,7 +31,8 @@ Each entry is (CONNECTOR VALUE...).  A connector setting whose description
 marks it \"destination\" (such as the GitLab origin) receives the
 connector's credential.  Browser tests and saves may set it only to a listed
 VALUE, to the connection's already accepted value, or, when CONNECTOR has no
-entry, to the description's default.  Settings made in Emacs are not limited."
+entry, to the description's default.  An entry without VALUEs approves no
+destination.  Settings made in Emacs are not limited."
   :type '(alist :key-type (string :tag "Connector")
                 :value-type (repeat (string :tag "Value")))
   :group 'niwa)
@@ -232,9 +233,16 @@ Return (CONFIG PACKAGE DESCRIPTION EFFECTIVE)."
       (list config package description (niwa-connections--effective package description overrides)))))
 
 (defun niwa-connections--installed (name)
-  "Return (PACKAGE DESCRIPTION) for installed connector NAME."
-  (let ((package (niwa-connector-read-package (niwa-connector--installed-root name))))
-    (list package (niwa-connections--read (niwa-connector-package-settings package)))))
+  "Return (PACKAGE DESCRIPTION) for installed connector NAME.
+Refuse a description whose destination marker is not a JSON boolean, so a
+malformed marker cannot silently disable the destination check."
+  (let* ((package (niwa-connector-read-package (niwa-connector--installed-root name)))
+         (description (niwa-connections--read (niwa-connector-package-settings package)))
+         (fields (niwa-connections--object (gethash "fields" description))))
+    (dolist (key (niwa-connections--keys fields))
+      (unless (memq (gethash "destination" (niwa-connections--object (gethash key fields)) :false) '(t :false))
+        (error "Connector %s: setting %s has a non-boolean destination marker" name key)))
+    (list package description)))
 
 (defun niwa-connections--narrowing-p (old effective)
   "Return non-nil only when EFFECTIVE provably narrows OLD without changing inputs."
@@ -395,9 +403,11 @@ REV, if provided, must still match at the file replacement."
   "Return the host-approved values of PACKAGE's destination FIELD named KEY.
 The value in OLD, the connection's accepted settings, stays approved."
   (delete-dups
-   (delq nil (append (or (cdr (assoc (niwa-connector-package-name package)
-                                     niwa-connections-browser-destinations))
-                         (list (gethash "default" field)))
+   (delq nil (append (if-let* ((entry (assoc (niwa-connector-package-name package)
+                                             niwa-connections-browser-destinations)))
+                         ;; An empty entry approves nothing, not the package default.
+                         (cdr entry)
+                       (list (gethash "default" field)))
                      (when-let* ((values (plist-get old :provider-values)))
                        (list (gethash key (json-parse-string values))))))))
 

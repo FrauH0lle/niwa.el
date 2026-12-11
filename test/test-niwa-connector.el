@@ -1345,6 +1345,13 @@ Return its exit status; a connector refusal exits with 73."
               (puthash "origin" "https://work.example" values)
               (should (eq t (plist-get (plist-get (draft "test" "board" :schema schema :values values) :test) :ok)))
               (should (equal '(("board" "https://work.example" t)) starts)))
+            (let ((niwa-connections-browser-destinations '(("recording"))))
+              ;; An empty host entry approves nothing, not the package default.
+              (should (equal [] (plist-get (aref (plist-get (aref (niwa-connections--browser-connectors) 0) :fields) 1)
+                                           :choices)))
+              (puthash "origin" "https://a.example" values)
+              (should (equal "connection-destination" (plist-get (draft "test" "board" :schema schema :values values) :code)))
+              (should (equal '(("board" "https://work.example" t)) starts)))
             (setq starts nil)
             (remhash "origin" values)
             (should (equal "connection-invalid-name" (plist-get (draft "test" "../board" :schema schema :values values) :code)))
@@ -1390,7 +1397,17 @@ Return its exit status; a connector refusal exits with 73."
             (niwa-workspace-inbox-remove-connection workspace "board")
             (delete-file file)
             (should (equal "connection-name-used" (plist-get (draft "create" "board" :schema schema :values values) :code)))
-            (should-not (file-exists-p file))))))))
+            (should-not (file-exists-p file))
+            ;; A malformed destination marker refuses the description instead of skipping the check.
+            (write-region (concat "{\"fields\":{\"origin\":{\"type\":\"string\",\"default\":\"https://a.example\","
+                                  "\"destination\":\"true\"}}}")
+                          nil (niwa-connector-package-settings package) nil 'silent)
+            (should-error (niwa-connections--installed "recording"))
+            (should (equal [] (niwa-connections--browser-connectors)))
+            (setq starts nil)
+            (puthash "origin" "https://evil.example" values)
+            (should-not (eq t (plist-get (draft "test" "fresh" :schema schema :values values) :ok)))
+            (should-not starts)))))))
 
 (niwa-deftest niwa-connections--lobby-create/racing-create (:quiet t)
   (niwa-coordination-test--with-workspace
