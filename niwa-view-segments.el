@@ -11,6 +11,7 @@
 (eval-when-compile (require 'cl-lib))
 
 (require 'niwa-structs)
+(require 'text-property-search)
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-collect-prompts
@@ -47,6 +48,7 @@
 (defvar niwa-view--side-conversation-p)
 
 ;; `niwa-view-composer'
+(declare-function niwa-view-arm-conversation-fork "niwa-view-composer" ())
 (declare-function niwa-view-composer-session-fork-armed-p
                   "niwa-view-composer" ())
 (declare-function niwa-view-composer-set-historical-visible
@@ -452,6 +454,27 @@ current chat returns to the live segment."
                             choices))
               (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "This session has one chat; /clear starts another")))))
     (niwa-view-go-to-segment (plist-get chat :last-segment))))
+
+(defun niwa-view-fork-chat (data-buffer number)
+  "Show DATA-BUFFER's chat NUMBER and arm a Conversation Fork from its end.
+The fork starts from the chat's last assistant response when the next
+prompt is sent; cancelling it leaves the session unchanged.  When no fork
+can be armed, the view returns to the live segment before the error."
+  (with-current-buffer (buffer-local-value 'niwa--view-buffer data-buffer)
+    (niwa-view-go-to-chat number)
+    (condition-case err
+        (progn
+          (goto-char (or (niwa-view-transcript-tail) (point-max)))
+          (let ((match (text-property-search-backward
+                        'niwa-view-turn-role 'assistant t)))
+            (unless match
+              (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
+                                          "Chat %d has no assistant response to fork" number))
+            (goto-char (prop-match-beginning match)))
+          (niwa-view-arm-conversation-fork))
+      (error
+       (niwa-view-return-to-latest-segment)
+       (signal (car err) (cdr err))))))
 
 (defvar-keymap niwa-view-segments--chats-map
   :doc "Keymap for the earlier-chats line of a view."

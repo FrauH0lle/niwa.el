@@ -260,8 +260,14 @@ a failed clear records nothing. An untitled chat is labelled by its first
 prompt. Fork and Rewind keep only the chats closed before their target
 segment, so a later clear appends in order; Save As keeps all, and restoring
 an earlier published head restores the record with the rest of its sidecar. The resume
-picker counts chats rather than segments and names the earlier ones, newest
-first, from the sidecar alone; it reads no segment files.
+picker counts chats rather than segments, from the sidecar alone; it reads no
+segment files. Resuming, taking over or switching to a session with several
+chats then asks which chat to open, newest first. `Continue` on the current
+chat, the default, resumes as before. `Fork` on an earlier chat opens the
+session at that chat's last segment and arms a Conversation Fork from its last
+assistant response, so the next prompt starts a new session and the original
+stays unchanged; cancelling the fork arms nothing further. A read-only join is
+not asked.
 The collaboration viewer uses these same chat descriptors to group lazy
 archived-segment disclosures and mark the live conversation. Owner links can
 rename through Session settings or the lobby; both use the native naming writer,

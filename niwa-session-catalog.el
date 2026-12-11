@@ -509,7 +509,8 @@ SESSIONS may supply an already-loaded session summary list."
 Shows a relative-time annotation first so the newest session is
 easiest to recognise at a glance.  DETAIL, when given, names the machine
 holding the session and is placed ahead of the message preview, which is the
-one field with no bound on its length."
+one field with no bound on its length.  A session's chats are counted here
+and listed by `niwa-session-persistence--choose-chat'."
   (let* ((s        (plist-get entry :summary))
          (updated  (plist-get s :updated-at))
          (relative (niwa-session-rewind-format-relative-time updated))
@@ -518,10 +519,6 @@ one field with no bound on its length."
                        (plist-get s :first-user-message)
                        ""))
          (chats    (plist-get s :chats))
-         (earlier
-          (mapcar (lambda (chat) (plist-get chat :title))
-                  (reverse (seq-remove (lambda (chat) (plist-get chat :current-p))
-                                       chats))))
          (turns    (or (plist-get s :total-turn-count) 0))
          (worktree
           (when (eq (plist-get s :fork-type) 'worktree)
@@ -548,19 +545,41 @@ one field with no bound on its length."
                      (t "active"))))
               (format "  Worktree Fork: %s (%s)"
                       (or current origin "?") status)))))
-    (format "%-12s  %s  [%d chat%s, %d turns]%s%s%s  %s"
+    (format "%-12s  %s  [%d chat%s, %d turns]%s%s  %s"
             relative name (max 1 (length chats))
             (if (> (length chats) 1) "s" "")
             turns
-            ;; Newest first, bounded: the preview after it is the row's end.
-            (if earlier
-                (concat "  ↩ "
-                        (truncate-string-to-width
-                         (string-join earlier " · ") 60 nil nil "…"))
-              "")
             (or worktree "")
             (if detail (format "  (%s)" detail) "")
             preview)))
+
+(defun niwa-session-persistence--choose-chat (entry)
+  "Return the number of ENTRY's earlier chat to fork, or nil to continue.
+Only a session with several chats asks.  Its current chat comes first and
+is the default; choosing an earlier chat forks a new session from it."
+  (let ((chats (plist-get (plist-get entry :summary) :chats)))
+    (when (cdr chats)
+      (let* ((choices
+              (mapcar
+               (lambda (chat)
+                 (cons (format "%-8s  Chat %d  %s%s"
+                               (if (plist-get chat :current-p) "Continue" "Fork")
+                               (plist-get chat :number)
+                               (or (plist-get chat :title) "")
+                               (if-let* ((closed (plist-get chat :closed-at)))
+                                   (format "  (cleared %s)"
+                                           (niwa-session-rewind-format-relative-time closed))
+                                 ""))
+                       chat))
+               (reverse chats)))
+             (choice (completing-read
+                      "Chat (an earlier chat forks into a new session): "
+                      (niwa--ordered-completion-table (mapcar #'car choices)
+                                                      'niwa-session-chat)
+                      nil t nil nil (caar choices)))
+             (chat (cdr (assoc choice choices))))
+        (unless (plist-get chat :current-p)
+          (plist-get chat :number))))))
 
 (defun niwa-session-persistence--entry-live-buffer (entry)
   "Return the live root buffer already open for session ENTRY, or nil."
@@ -718,7 +737,9 @@ client holds is joined read-only and follows the owner from there, and an
 expired lease is taken over.  Starting a new session alongside an active
 writer requires accepting the shared-files advisory once per Emacs process.
 Recovery-blocked sessions offer Recover, Discard and Cancel.  Discard refreshes
-the chooser; it never implicitly starts a replacement session."
+the chooser; it never implicitly starts a replacement session.  Choosing an
+earlier chat of a session that `/clear' divided returns
+`(:action fork-chat :buffer BUFFER :chat NUMBER)'."
   (let ((result 'refresh) refreshed)
     (while (eq result 'refresh)
       (setq result (niwa-session-persistence--choose-entry-once workspace refreshed)
@@ -771,9 +792,10 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                      "%-10s %s" action
                      (niwa-session-persistence--format-session-candidate
                       entry (plist-get authority :detail)))
-                    (if (plist-get authority :cleanup)
-                        (append entry (list :cleanup (plist-get authority :cleanup)))
-                      entry))))
+                    (append entry
+                            (list :row-action action)
+                            (when (plist-get authority :cleanup)
+                              (list :cleanup (plist-get authority :cleanup)))))))
                sessions))
              (incompatible-candidates
               (mapcar
@@ -840,9 +862,13 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                          (niwa-diagnostic-scope workspace))))
                  (t
                   (niwa-with-diagnostic-errors (niwa-diagnostic-scope workspace)
-                    (let ((buffer (niwa-session-persistence-restore
-                                   (plist-get entry :save-path) nil nil workspace))
-                          (recovery (plist-get assessment :recovery)))
+                    (let* ((fork-chat (and (not action)
+                                           (member (plist-get entry :row-action)
+                                                   '("Resume" "Take over" "Switch"))
+                                           (niwa-session-persistence--choose-chat entry)))
+                           (buffer (niwa-session-persistence-restore
+                                    (plist-get entry :save-path) nil nil workspace))
+                           (recovery (plist-get assessment :recovery)))
                       (when (equal action "Recover")
                         (message "Recovery opened; %s. %s"
                                  (niwa-session-persistence--cleanup-reasons assessment)
@@ -853,7 +879,9 @@ REFRESHED keeps an empty chooser open after deleting its last session."
                                   ((memq 'unsettled-mutation (plist-get assessment :reasons))
                                    "Verify previous processes stopped before M-x niwa-retry-target-readiness.")
                                   (t "Review the last committed transcript; prior client-local staging may be unavailable."))))
-                      buffer))))))))))))
+                      (if (and fork-chat buffer)
+                          (list :action 'fork-chat :buffer buffer :chat fork-chat)
+                        buffer)))))))))))))
 
 (defun niwa-session-persistence-choose-conversation-variant
     (variants current-session-id)

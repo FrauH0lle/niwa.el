@@ -12,6 +12,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-session-artifacts)
+(require 'niwa-session-rewind)
 (require 'niwa-session-test-support
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name)) "niwa-session-test-support"))
@@ -709,6 +710,32 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
   :doc "a session with one chat has nothing to choose"
   (niwa-view-segments-test--with-view
     (should-error (niwa-view-go-to-chat) :type 'user-error)))
+
+(niwa-deftest niwa-view-fork-chat ()
+  ,test
+  (test)
+  :doc "shows an earlier chat and arms a fork from its last response"
+  (niwa-view-segments-test--with-view
+    (setf (niwa-session-chapters session)
+          '((:segment 2 :title "First chat" :closed-at "t1")))
+    ;; Source stability has its own tests; this fixture has no live request.
+    (cl-letf (((symbol-function 'niwa-session-rewind-assert-stable-source) #'ignore))
+      (niwa-view-fork-chat data-buf 1))
+    (should (= 2 (niwa-view-segments-current-number)))
+    (should (equal 2 (plist-get niwa-view--armed-session-fork :segment)))
+    (should (eq 'conversation (plist-get niwa-view--armed-session-fork :fork-type)))
+    (should (string-match-p "Fork conversation from Assistant turn"
+                            (plist-get (gethash 'armed-session-fork
+                                                niwa-view--interaction-descriptors)
+                                       :body))))
+  :doc "refuses a chat without a response, arms nothing and returns live"
+  (niwa-view-segments-test--with-view
+    (setf (niwa-session-chapters session)
+          '((:segment 2 :title "First chat" :closed-at "t1")))
+    (cl-letf (((symbol-function 'text-property-search-backward) #'ignore))
+      (should-error (niwa-view-fork-chat data-buf 1) :type 'user-error))
+    (should-not niwa-view--armed-session-fork)
+    (should-not (niwa-view-historical-segment-p))))
 
 (niwa-deftest niwa-view-segments--candidate ()
   ,test

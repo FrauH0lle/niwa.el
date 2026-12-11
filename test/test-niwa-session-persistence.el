@@ -3547,6 +3547,47 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
       (when (file-directory-p root)
         (delete-directory root t))
       (niwa-workspace-clear-registry)))
+  :doc "asks for the chat of a divided session and forks an earlier one"
+  (let* ((root (make-temp-file "niwa-entry-chats-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (session (list :save-path "/session/"
+                        :summary (list :session-name "main"
+                                       :chats (niwa-session-artifacts-chats
+                                               '((:segment 1 :title "Earlier"))
+                                               nil 2 "main"))))
+         (restored (generate-new-buffer " *niwa-entry-chats-restored*"))
+         (authority '(:action "Resume" :detail nil :held nil))
+         prompts)
+    (unwind-protect
+        (cl-letf
+            (((symbol-function 'niwa-session-persistence-cleanup-expired) #'ignore)
+             ((symbol-function 'niwa-session-persistence--enumerate-sessions)
+              (lambda (&rest _) (list :sessions (list session) :incompatible nil)))
+             ((symbol-function 'niwa-session-persistence--entry-authority)
+              (lambda (&rest _) authority))
+             ((symbol-function 'niwa-session-persistence--format-session-candidate)
+              (lambda (&rest _) "main"))
+             ((symbol-function 'niwa--ordered-completion-table)
+              (lambda (values &rest _) values))
+             ((symbol-function 'completing-read)
+              (lambda (prompt choices &rest _)
+                (push prompt prompts)
+                (if (string-prefix-p "Chat" prompt)
+                    (seq-find (lambda (choice) (string-prefix-p "Fork" choice)) choices)
+                  (nth 1 choices))))
+             ((symbol-function 'niwa-session-persistence-restore)
+              (lambda (&rest _) restored)))
+          (should (equal (list :action 'fork-chat :buffer restored :chat 1)
+                         (niwa-session-persistence-choose-entry workspace)))
+          (should (= 2 (length prompts)))
+          ;; A read-only join cannot fork, so it is not asked.
+          (setq authority '(:action "Join" :detail "held by desktop" :held t)
+                prompts nil)
+          (should (eq restored (niwa-session-persistence-choose-entry workspace)))
+          (should (= 1 (length prompts))))
+      (kill-buffer restored)
+      (delete-directory root t)
+      (niwa-workspace-clear-registry)))
   :doc "keeps a non-inspectable incompatible row visible and fails closed"
   (let* ((root (make-temp-file "niwa-entry-refuse-inspect-" t))
          (workspace
@@ -4615,7 +4656,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                       :total-turn-count 1
                       :first-user-message "Original request")))))
     (should (string-match-p "Original request" display)))
-  :doc "counts chats, not segments, and names earlier chats newest first"
+  :doc "counts chats, not segments, and leaves naming them to the chat step"
   (let ((display
          (niwa-session-persistence--format-session-candidate
           (list :summary
@@ -4629,7 +4670,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                                 (:segment 3 :title "Cursor Jump" :closed-at "t2"))
                               nil 4 "Background Review"))))))
     (should (string-match-p
-             "Background Review  \\[3 chats, 41 turns\\]  ↩ Cursor Jump · Review queue timeout  Please commit\\'"
+             "Background Review  \\[3 chats, 41 turns\\]  Please commit\\'"
              display)))
   :doc "a session without clears is one chat with no earlier names"
   (let ((display
@@ -4640,6 +4681,39 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                       :latest-user-message "Hi"
                       :chats (niwa-session-artifacts-chats nil nil 3 "demo"))))))
     (should (string-match-p "demo  \\[1 chat, 2 turns\\]  Hi\\'" display))))
+
+(niwa-deftest niwa-session-persistence--choose-chat ()
+  ,test
+  (test)
+  :doc "lists the current chat first as Continue and earlier chats as Fork"
+  (let* ((entry (list :summary
+                      (list :chats (niwa-session-artifacts-chats
+                                    '((:segment 1 :title "Review queue timeout"
+                                       :closed-at "2026-04-20T12-00-00")
+                                      (:segment 3 :title "Cursor Jump"
+                                       :closed-at "2026-04-21T12-00-00"))
+                                    nil 4 "Background Review"))))
+         (pick nil) prompt offered default)
+    (cl-letf (((symbol-function 'niwa--ordered-completion-table)
+               (lambda (values &rest _) values))
+              ((symbol-function 'completing-read)
+               (lambda (p choices _pred _require _initial _hist def)
+                 (setq prompt p offered choices default def)
+                 (or pick def))))
+      (should-not (niwa-session-persistence--choose-chat entry))
+      (should (string-match-p "fork" prompt))
+      (should (string-match-p "\\`Continue  Chat 3  Background Review\\'" (nth 0 offered)))
+      (should (string-match-p "\\`Fork      Chat 2  Cursor Jump  (cleared " (nth 1 offered)))
+      (should (string-match-p "\\`Fork      Chat 1  Review queue timeout" (nth 2 offered)))
+      (should (equal default (nth 0 offered)))
+      (setq pick (nth 2 offered))
+      (should (= 1 (niwa-session-persistence--choose-chat entry)))))
+  :doc "a session with one chat does not ask"
+  (cl-letf (((symbol-function 'completing-read)
+             (lambda (&rest _) (ert-fail "One chat needs no choice"))))
+    (should-not (niwa-session-persistence--choose-chat
+                 (list :summary
+                       (list :chats (niwa-session-artifacts-chats nil nil 2 "demo")))))))
 
 
 ;;

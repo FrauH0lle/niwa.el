@@ -248,6 +248,7 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view--refresh-animation-on-face "niwa-view-stream")
 (autoload 'niwa-view--resume-attended-views "niwa-view")
 (autoload 'niwa-view--transform-model-input "niwa-view-composer")
+(autoload 'niwa-view-fork-chat "niwa-view-segments")
 (autoload 'niwa-view-pair-display-action "niwa-view-pair")
 
 (autoload 'niwa-view-stream-handle-execution-event "niwa-view-stream")
@@ -363,6 +364,9 @@ See `niwa-library-provenance' for how installation methods are covered.")
 ;; `niwa-view-pair'
 (declare-function niwa-view-pair-display-action "niwa-view-pair" ())
 
+;; `niwa-view-segments'
+(declare-function niwa-view-fork-chat "niwa-view-segments" (data-buffer number))
+
 ;; `niwa-view-stream'
 (declare-function niwa-view--refresh-animation-on-face
                   "niwa-view-stream" (face frame &rest attributes))
@@ -454,6 +458,10 @@ With prefix ARG (\\[universal-argument]):
 				      (cond
 				       ((and (consp entry) (eq (plist-get entry :action) 'inspect))
 					(display-buffer (plist-get entry :buffer) (niwa-view-pair-display-action)))
+				       ((and (consp entry) (eq (plist-get entry :action) 'fork-chat))
+					(niwa--display-chat-buffer (plist-get entry :buffer))
+					(niwa-view-fork-chat (plist-get entry :buffer)
+							     (plist-get entry :chat)))
 				       ((bufferp entry)
 					(niwa--display-chat-buffer entry))
 				       ((eq entry 'new)
