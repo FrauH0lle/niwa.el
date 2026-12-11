@@ -361,6 +361,8 @@ Use THREAD if supplied, else the fixture's default thread."
 (defun niwa-admission-test--rejection (engine kind)
   "Refuse KIND of input before starting a turn on ENGINE."
   (niwa-admission-test--with-engine engine
+    (when (eq kind 'author-veto)
+      (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :source '("recording"))))
     (let* ((receipt (niwa-admission-test--submit workspace connection "seed" "alice" "Bind the fixture." 'claimed))
            (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
            (view (buffer-local-value 'niwa--view-buffer buffer))
@@ -377,12 +379,14 @@ Use THREAD if supplied, else the fixture's default thread."
              (niwa-collaboration--handle-prompt room 1 (list :text marker))
              (should (niwa-session-pending-follow-ups session))
              (niwa-collaboration--stop-internal room 'revoked)))
-          ('revoked-rule
+          ('author-veto
            (niwa-admission-test--submit workspace connection "withheld" "alice" marker 'deliver)
            (niwa-test--await 5 "Withheld Inbox mail did not register a wake behind the draft"
              (niwa-agent-control-wake-pending-p session))
-           (niwa-workspace-inbox-write-settings workspace connection
-                                               '(:inbox (:start_rules nil))))
+           (niwa-workspace-inbox-submit
+            workspace connection `(:event-id "withheld" :thread-id "thread"
+                                   :facts (:author "alice" :author_allowed :false :body ,marker)) #'ignore)
+           (should (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt workspace connection "withheld") :outcome))))
           ('unmatched
            (niwa-workspace-inbox-write-settings
             workspace connection (niwa-recording-test--settings
@@ -961,10 +965,10 @@ Use THREAD if supplied, else the fixture's default thread."
   (niwa-admission-test--rejection 'gptel 'room)
   :doc "ACP never starts a turn from an input queued under a revoked link"
   (niwa-admission-test--rejection 'acp 'room)
-  :doc "gptel never starts a turn from Inbox input queued under a revoked rule"
-  (niwa-admission-test--rejection 'gptel 'revoked-rule)
-  :doc "ACP never starts a turn from Inbox input queued under a revoked rule"
-  (niwa-admission-test--rejection 'acp 'revoked-rule)
+  :doc "gptel never starts a turn from queued Inbox input after an author veto"
+  (niwa-admission-test--rejection 'gptel 'author-veto)
+  :doc "ACP never starts a turn from queued Inbox input after an author veto"
+  (niwa-admission-test--rejection 'acp 'author-veto)
   :doc "gptel receives no turn or content for an unmatched Inbox input"
   (niwa-admission-test--rejection 'gptel 'unmatched)
   :doc "ACP receives no turn or content for an unmatched Inbox input"

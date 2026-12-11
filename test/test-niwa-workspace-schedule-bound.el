@@ -259,8 +259,9 @@
     (setq niwa-coordination-test--answers '("Restored"))
     (cl-incf now niwa-schedule-retry-delay)
     (niwa-schedule-run-due)
-    (niwa-test--await 5 "Retry did not deliver the unread firing"
-      (cl-some (lambda (payload) (string-search "BOUND-REGRESSION" payload)) payloads))))
+    (niwa-test--await 5 "The restored turn did not settle"
+      (and (cl-some (lambda (payload) (string-search "BOUND-REGRESSION" payload)) payloads)
+           (not (niwa-turn-busy-p (live)))))))
 
 (niwa-deftest niwa-workspace-schedule/lease-retry (:quiet t)
   ,test
@@ -285,7 +286,8 @@
             (niwa-session-durability-lease-release path))))
       (cl-incf now niwa-schedule-retry-delay)
       (niwa-schedule-run-due)
-      (niwa-test--await 5 "Lease retry did not wake the session" (= 2 (length payloads)))
+      (niwa-test--await 5 "The retried turn did not settle"
+        (and (= 2 (length payloads)) (not (niwa-turn-busy-p (live)))))
       (should (niwa-schedule--session (live))))))
 
 (niwa-deftest niwa-workspace-schedule/ambiguous-deletion (:quiet t)

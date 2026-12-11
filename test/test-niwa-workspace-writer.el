@@ -259,7 +259,6 @@
 (niwa-deftest niwa-workspace-writer/non-writer-cannot-resurrect-released-observers (:quiet t)
   (niwa-inbox-test--with-workspace
     (let* ((root (niwa-workspace-root workspace))
-           (settings (niwa-workspace-inbox-connection-settings workspace connection))
            (message (list :type 'MAIL :recipient "/root" :sender (concat "/inbox/" connection)
                           :id (niwa-workspace-inbox--mail-id connection "event" 1)
                           :meta (list :connection connection :thread-id "thread" :event-id "event" :epoch 1)))
@@ -271,8 +270,7 @@
          (setf (plist-get record :owner) '(:session "primary" :rule "alice-rule" :kind start :lead "event"))
          (plist-put record :events
                     (list (list :event-id "event" :phase 'claimed :epoch 1 :role 'start
-                                :recipient "primary" :observers '("observer" "pending")
-                                :admission (niwa-workspace-inbox--admission-proof settings "alice-rule" t))))))
+                                :recipient "primary" :observers '("observer" "pending"))))))
       (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
       (niwa-workspace-inbox--change-observer workspace connection "thread" "pending" t)
       (unwind-protect

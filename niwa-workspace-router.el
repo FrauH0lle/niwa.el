@@ -21,11 +21,16 @@
     (format "router:%d:%s:%s:%d:%s:" (length connection) connection
             (if (stringp thread-id) "thread" "event") (length key) key)))
 
-(defun niwa-workspace-router--mail-id (thread event)
-  "Identify the Router offer of THREAD for lead EVENT."
+(defun niwa-workspace-router--lead-prefix (thread event)
+  "Identify THREAD and lead EVENT without depending on its fact revision."
   (concat (niwa-workspace-router--mail-prefix (plist-get thread :connection) (plist-get thread :thread-id))
-          (format "%s:%s:%s" (plist-get thread :epoch) (or (plist-get event :mail-revision) 1)
-                  (plist-get event :event-id))))
+          (let ((id (plist-get event :event-id)))
+            (format "%d:%d:%s:" (plist-get thread :epoch) (length id) id))))
+
+(defun niwa-workspace-router--mail-id (thread event)
+  "Identify the Router copy of THREAD for lead EVENT's current revision."
+  (concat (niwa-workspace-router--lead-prefix thread event)
+          (number-to-string (or (plist-get event :mail-revision) 1))))
 
 (defun niwa-workspace-router--offered-p (thread)
   "Return non-nil if THREAD has an undecided Router offer."
@@ -63,9 +68,13 @@
                   (not (niwa-workspace-router--offered-p thread)))
               (niwa-agent-control-acknowledge-mail session (list message))
               t)
-             ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread)))
-                (and (equal (plist-get meta :event-id) (plist-get lead :event-id))
-                     (equal (plist-get message :id) (niwa-workspace-router--mail-id thread lead))))
+             ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread))
+                         (id (plist-get lead :event-id))
+                         (offer (niwa-workspace-inbox--live-offer workspace (plist-get thread :connection) id)))
+                (and (equal (plist-get meta :event-id) id)
+                     (equal (plist-get message :id) (niwa-workspace-router--mail-id thread lead))
+                     (equal (plist-get lead :facts-proof) (niwa-workspace-inbox--facts-proof thread (nth 2 offer)))
+                     (niwa-workspace-inbox--thread-current-p workspace thread)))
               nil)
              (t (plist-put message :wake nil) t))
           t))
@@ -179,13 +188,16 @@ With TASK, bind it and optionally reserve ASSIGNMENT; otherwise decline."
                 (workspace (niwa-session-workspace session)))
       (dolist (message (niwa-agent-control-context-mailbox session))
         (when-let* (((member (plist-get message :id) ids))
-                    ((not (niwa-workspace-router-skip-mail-p session message)))
-                    (thread (niwa-workspace-router--mail-thread workspace message))
-                    (lead (niwa-workspace-router--offered-lead workspace thread))
-                    ((equal (plist-get message :id) (niwa-workspace-router--mail-id thread lead)))
-                    ((niwa-workspace-router--decide workspace thread lead)))
-          (niwa-agent-control-acknowledge-mail session (list message))
-          (niwa-workspace-inbox-reconcile workspace (plist-get thread :connection) (plist-get thread :thread-id)))))))
+                    (thread (niwa-workspace-router--mail-thread workspace message)))
+          (cond
+           ((or (not (niwa-workspace-router--offered-p thread))
+                (not (equal (plist-get thread :epoch) (plist-get (plist-get message :meta) :epoch))))
+            (niwa-agent-control-acknowledge-mail session (list message)))
+           ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread))
+                        ((string-prefix-p (niwa-workspace-router--lead-prefix thread lead) (plist-get message :id)))
+                        ((niwa-workspace-router--decide workspace thread lead)))
+              (niwa-agent-control-acknowledge-mail session (list message))
+              (niwa-workspace-inbox-reconcile workspace (plist-get thread :connection) (plist-get thread :thread-id))))))))))
 
 (defun niwa-workspace-router--active-mail (session)
   "Return the Router mail ids taken up by SESSION's current request."
@@ -198,7 +210,8 @@ With TASK, bind it and optionally reserve ASSIGNMENT; otherwise decline."
   "Return THREAD's current lead if SESSION took it up with Router authority."
   (when (niwa-workspace-router--owner-turn-p session)
     (when-let* ((lead (niwa-workspace-router--offered-lead (niwa-session-workspace session) thread))
-                ((member (niwa-workspace-router--mail-id thread lead) (niwa-workspace-router--active-mail session))))
+                (prefix (niwa-workspace-router--lead-prefix thread lead))
+                ((cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session))))
       lead)))
 
 (defun niwa-workspace-router-authorized-p (session destination)
@@ -285,13 +298,12 @@ Store ASSIGNMENT, resolved LAUNCH-REQUEST and ORIGIN before creating a task."
                   (router (plist-get thread :router))
                   (id (plist-get (plist-get router :assignment) :id))
                   (lead (niwa-workspace-inbox--event-in thread (plist-get owner :lead)))
-                  (proof (plist-get lead :admission))
                   (settings (niwa-workspace-inbox-connection-settings workspace (car route))))
         (and (eq 'routed (plist-get router :state))
              (plist-get owner :created)
              (eq 'router-routed (plist-get lead :outcome))
              (not (niwa-workspace-inbox--inactive-p owner settings))
-             (equal proof (niwa-workspace-inbox--admission-proof settings (car proof) nil))
+             (not (plist-get settings :removed))
              (equal route (list (plist-get thread :connection) (plist-get thread :thread-id)
                                 (plist-get owner :lead) (plist-get thread :epoch)))
              (eq 'REQUEST (plist-get message :type))

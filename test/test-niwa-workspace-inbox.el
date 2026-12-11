@@ -93,10 +93,8 @@
              (launch (symbol-function 'niwa-coordination-launch-task))
              (publish (symbol-function 'niwa-workspace-inbox--publish))
              (wake (symbol-function 'niwa-workspace-inbox--wake))
-             (source (list t)) acks launches publications wake-cut verdicts router router-session)
-        (pcase fault
-          ('verdict (setf (plist-get inbox :semantic) "Match a regression"))
-          ('router (setf (plist-get inbox :on_new_thread) 'ask-router)))
+             (source (list t)) acks launches publications wake-cut verdicts)
+        (when (eq fault 'verdict) (setf (plist-get inbox :semantic) "Match a regression"))
         (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :inbox inbox))
         (cl-labels ((offer (id facts)
                       (niwa-workspace-inbox-submit
@@ -134,14 +132,6 @@
                          (offer "start" facts)
                          (should (= 2 (length verdicts)))
                          (funcall (pop verdicts) '(match . "Current facts match")))
-                        ('router
-                         (offer "start" facts)
-                         (setq router-session (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))
-                               router (niwa-inbox-test--take-router router-session engine 1))
-                         (should (niwa-workspace-router-authorized-p router-session (cons connection "thread")))
-                         (setf (plist-get inbox :on_new_thread) 'start-task)
-                         (niwa-workspace-inbox-commit-settings workspace connection settings)
-                         (offer "start" facts))
                         (_ (offer "start" facts)))
                       nil))
                    (reserved (plist-get (thread) :owner))
@@ -180,11 +170,13 @@
                    (should (equal accepted (plist-get (receipt "start") :semantic))))
                  (offer "start" facts))
                 ('router
-                 (should-error (niwa-workspace-router-start router-session (cons connection "thread")
-                                                             "stale" "Do not start" nil nil) :type 'user-error)
-                 (niwa-workspace-router-complete-turn router)
-                 (should (eq 'deliver (plist-get (receipt "start") :phase)))
-                 (offer "start" facts))
+                 (setf (plist-get inbox :on_new_thread) 'ask-router)
+                 (niwa-workspace-inbox-commit-settings workspace connection settings)
+                 (offer "start" facts)
+                 (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
+                   (should-not (niwa-workspace-router-start chat (cons connection "thread")
+                                                           "late" "Do not start" nil nil))
+                   (should-not (plist-get (thread) :router))))
                 ('veto
                  (if (not old)
                      (offer "start" '(:author "alice" :author_allowed nil :body "VETO"))
@@ -199,9 +191,6 @@
                    (setf (plist-get (plist-get settings :inbox) :start_rules)
                          '((:name "alice-rule" :when (:author "carol"))))
                    (niwa-workspace-inbox-commit-settings workspace connection settings))
-                 (when old
-                   (should (eq 'deliver (plist-get (receipt "start") :phase)))
-                   (should-not (string-search "ORIGINAL-START" (niwa-inbox-test--uptake session engine t))))
                  (reconcile))
                 ('close (offer "close" '(:author "alice" :kind "deleted")))
                 ('release
@@ -215,7 +204,7 @@
                  (offer "start" facts))
                 (_ (offer "start" facts)))
               (pcase fault
-                ((or 'veto 'matcher 'close)
+                ((or 'veto 'close)
                  (if (eq fault 'close)
                      (progn
                        (niwa-test--await 5 "Close did not settle behind published mail" (member "close" acks))
@@ -246,7 +235,7 @@
                    (should (= epoch (plist-get event :epoch) (plist-get (thread) :epoch)))
                    (niwa-test--await 5 "Recovered mail did not become ready to wake"
                      (plist-get (niwa-inbox-test--mail session connection "start" epoch) :wake))
-                   (when (and old (memq fault '(retry verdict router)))
+                   (when (and old (memq fault '(retry verdict router matcher)))
                      (should (= prior-publications (length publications))))
                    (should (equal (delete-dups (copy-sequence publications))
                                   (if (and old (eq fault 'release)) '(2 1) (list epoch))))
@@ -301,11 +290,18 @@
         (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
                   ((symbol-function 'niwa-workspace-inbox-semantic-request)
                    (lambda (_criterion facts callback) (push (cons (plist-get facts :body) callback) verdicts))))
-          (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless))
+          (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless router-correction))
             (let ((inbox (plist-get settings :inbox)))
               (if (memq scenario '(router-bounded router-threadless))
                   (setf (plist-get inbox :on_new_thread) 'ask-router)
                 (setf (plist-get inbox :semantic) "Match a regression"))
+              (when (eq scenario 'router-correction)
+                (setq settings (plist-put settings :source '("recording")))
+                (setf (plist-get inbox :on_new_thread) 'ask-router))
+              (when (eq scenario 'semantic-after)
+                (setf (plist-get inbox :start_rules)
+                      '((:name "first" :when (:author "alice"))
+                        (:name "second" :when (:author "bob")))))
               (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :inbox inbox))))
           (pcase scenario
             ((or 'observer 'observer-correction)
@@ -336,6 +332,34 @@
                    (should (string-search body text))
                    (when (eq scenario 'observer-correction)
                      (should-not (string-search "CACHED-OBSERVER" text)))))))
+            ((or 'observer-after-claim 'observer-interrupted)
+             (offer "seed" "SEED-TEXT")
+             (let* ((primary (session))
+                    (id (cdr (niwa-coordination-launch-task workspace "Review observer" nil)))
+                    (observer (niwa-workspace-inbox--resolve-session workspace id))
+                    (status (symbol-function 'niwa-workspace-inbox-session-status)))
+               (mail primary "seed")
+               (should (string-search "SEED-TEXT" (uptake primary)))
+               (niwa-workspace-inbox-set-observer workspace connection thread id t)
+               (cl-letf (((symbol-function 'niwa-workspace-inbox-session-status)
+                          (lambda (scope session-id &rest args)
+                            (if (equal id session-id) '(:inaccessible) (apply status scope session-id args)))))
+                 (offer "next" "ACCEPTED-BODY")
+                 (mail primary "next")
+                 (should (string-search "ACCEPTED-BODY" (uptake primary)))
+                 (when (eq scenario 'observer-interrupted)
+                   (should (niwa-workspace-inbox--claim-dispatch primary (mail primary "next")))
+                   (should (eq 'interrupted (plist-get (receipt "next") :outcome))))
+                 (niwa-workspace-inbox-reconcile workspace connection thread)
+                 (should-not (member "next" acks)))
+               (offer "next" "CORRECTED-BODY"
+                      (lambda ()
+                        (should (cl-some (lambda (msg)
+                                           (niwa-agent-control-mail-committed-p observer (plist-get msg :id)))
+                                         (niwa-agent-control-context-mailbox observer)))))
+               (niwa-test--await 5 "Corrected offer not acknowledged after observer publication" (member "next" acks))
+               (should (string-search "CORRECTED-BODY" (uptake observer)))
+               (should-not (string-search "CORRECTED-BODY" (uptake primary)))))
             ((or 'first-save-live 'first-save-cold)
              (let ((save (symbol-function 'niwa-session-artifacts-save)) path buffer id)
                (cl-letf (((symbol-function 'niwa-session-artifacts-save)
@@ -403,7 +427,8 @@
                (should (string-search "ACK-SECOND" (uptake target)))))
             ((or 'plain-after 'semantic-before 'semantic-after)
              (let ((semantic (not (eq scenario 'plain-after))))
-               (offer "a" "ORIGINAL-BODY")
+               (offer "a" "ORIGINAL-BODY" nil
+                      '(:title "Original title" :author_login "alice" :url "https://example.test/old"))
                (when (eq scenario 'semantic-after)
                  (funcall (cdr (assoc "ORIGINAL-BODY" verdicts)) '(match . "Original matched")))
                (unless (eq scenario 'semantic-before) (mail (session) "a"))
@@ -411,18 +436,27 @@
                  (cl-letf (((symbol-function 'niwa-workspace-inbox-reconcile) #'ignore))
                    (offer "a" "CORRECTED-BODY")
                    (should-not (string-search "ORIGINAL-BODY" (uptake (session))))))
-               (offer "a" "CORRECTED-BODY")
-               (when semantic
+               (offer "a" "CORRECTED-BODY" nil
+                      (list :title "Corrected title" :author_login "bob"
+                            :author (if (eq scenario 'semantic-after) "bob" "alice")))
+               (when (eq scenario 'semantic-before)
                  (should (assoc "CORRECTED-BODY" verdicts))
-                 (when (session) (should-not (string-search "ORIGINAL-BODY" (uptake (session)))))
                  (funcall (cdr (assoc "CORRECTED-BODY" verdicts)) '(match . "Correction matched")))
+               (when (eq scenario 'semantic-after)
+                 (should (= 1 (length verdicts)))
+                 (should (equal "first" (plist-get (plist-get (record) :owner) :rule))))
                (let ((target (session)))
                  (niwa-test--await 5 "Corrected copy was not published"
                    (cl-some (lambda (msg) (string-search "CORRECTED-BODY" (plist-get msg :payload)))
                             (niwa-agent-control-context-mailbox target)))
                  (let ((text (uptake target)))
                    (should (string-search "CORRECTED-BODY" text))
-                   (should-not (string-search "ORIGINAL-BODY" text))))))
+                   (should-not (string-search "ORIGINAL-BODY" text)))
+                 (unless semantic
+                   (let ((facts (plist-get (niwa-workspace-inbox-lookup target connection "a" nil) :facts)))
+                     (should (equal "Corrected title" (plist-get facts :title)))
+                     (should (equal "bob" (plist-get facts :author_login)))
+                     (should-not (plist-get facts :url)))))))
             ('budget
              (dotimes (n 10) (offer "a" (format "PRIOR-BODY-%d" n)))
              (should (= niwa-workspace-inbox--semantic-max-attempts (length verdicts)))
@@ -434,6 +468,33 @@
              (funcall (cdar verdicts) '(match . "Current match"))
              (mail (session) "a")
              (should (string-search "PRIOR-BODY-9" (uptake (session)))))
+            ('router-correction
+             (offer "a" "ORIGINAL-LEAD")
+             (funcall (cdar verdicts) '(match . "A matched"))
+             (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                    (id (cdr (niwa-coordination-launch-task workspace "Router target" nil)))
+                    (destination (cons connection thread)))
+               (mail chat "a")
+               (offer "a" "EDITED-BEFORE-UPTAKE")
+               (niwa-test--await 5 "Router did not publish the corrected lead"
+                 (cl-some (lambda (msg) (string-search "EDITED-BEFORE-UPTAKE" (plist-get msg :payload)))
+                          (niwa-agent-control-context-mailbox chat)))
+               (niwa-inbox-test--take-router chat engine 1)
+               (should (niwa-workspace-router-authorized-p chat destination))
+               (offer "b" "ORIGINAL-FOLLOWER")
+               (funcall (cdar verdicts) '(match . "B matched"))
+               (offer "a" "EDITED-AFTER-UPTAKE")
+               (offer "b" "EDITED-FOLLOWER")
+               (should (= 2 (length verdicts)))
+               (should-not acks)
+               (should (niwa-workspace-router-bind chat destination id))
+               (dolist (event '("a" "b"))
+                 (should (eq 'router-routed (plist-get (receipt event) :outcome)))
+                 (should (member event acks)))
+               (offer "b" "EDITED-AFTER-ROUTING" nil '(:title "Final title"))
+               (should (eq 'router-routed (plist-get (receipt "b") :outcome)))
+               (should (equal "Final title" (plist-get (receipt "b") :title)))
+               (should (= 2 (length verdicts)))))
             ((or 'router-threadless 'router-bounded)
              (let* ((extra (list :title (make-string 12000 ?Q) :author_login (make-string 8000 ?Z)))
                     (chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
@@ -479,6 +540,8 @@
   (scenario engine)
   'observer 'gptel 'observer 'acp
   'observer-correction 'gptel 'observer-correction 'acp
+  'observer-after-claim 'gptel 'observer-after-claim 'acp
+  'observer-interrupted 'acp
   'first-save-live 'gptel 'first-save-live 'acp
   'first-save-cold 'gptel 'first-save-cold 'acp
   'fifo 'gptel 'fifo 'acp
@@ -487,6 +550,7 @@
   'semantic-before 'gptel 'semantic-before 'acp
   'semantic-after 'gptel 'semantic-after 'acp
   'budget 'gptel 'budget 'acp
+  'router-correction 'gptel 'router-correction 'acp
   'router-threadless 'gptel 'router-threadless 'acp
   'router-bounded 'gptel 'router-bounded 'acp
   'hand-back 'gptel 'hand-back 'acp)

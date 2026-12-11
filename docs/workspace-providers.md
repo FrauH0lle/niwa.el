@@ -112,10 +112,17 @@ copy from an earlier owner or a corrected offer cannot stand in for new mail.
 
 | State | What happens next |
 |---|---|
-| Held | Reconcile against a live offer and current rules. Wait if the earlier event needs a semantic verdict or a current offer. |
+| Held | Use the latest live facts and current rules until Inbox records a decision. A verdict for superseded facts cannot decide a corrected event. |
+| Router offered | The event has passed Inbox admission. Corrections refresh the routing mail but do not change the lead's authority in a turn that already took it up. |
 | Deliver | Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID until it has a saved head. Later events can be published, but neither session engine can take them up ahead of an earlier unclaimed event on that thread. |
-| Claimed | The responsible session's engine sees only the copy that matches the live offer, recipient, epoch, and current admission. A later close or release never cancels a claimed turn. |
+| Claimed | The responsible session's engine sees only the copy that matches the live offer, recipient, and epoch. A later close or release never cancels a claimed turn. |
 | Dropped | Acknowledge the durable outcome. A repeat offer does not restart work. |
+
+Inbox rules and the classifier decide an event once per epoch, while it is
+held. After delivery or routing is decided, body and title edits refresh the
+cached text and lookup facts without running those filters again. Changing a
+start or follow-up rule does not revoke a decision. An author veto, close, or
+release can still prevent an unclaimed event from reaching an engine.
 
 The connector is acknowledged after a claim or drop, not after publication.
 A later close can therefore revoke an unread copy without waiting for the
@@ -124,11 +131,11 @@ mailbox; the text can remain on disk until then. A confirmed task that later
 disappears ends its epoch. An unreadable sessions directory is not evidence
 of deletion. Upgrading to this format resets the previous Inbox store.
 
-A correction before claim replaces the cached copy and, when needed, runs
-the semantic filter again. Its call budget applies to the event, not to
-each revision. Subscribers also need a matching live offer before the
-responsible session claims it. Afterward, they can read their committed copy
-of the accepted revision even after the connector has acknowledged it.
+Subscribers need a matching live offer before the responsible session claims
+the event. Afterward, they can read their committed copy without a live offer.
+Inbox waits to acknowledge the claim until still-subscribed sessions have
+their copies. If a subscriber missed publication, a corrected reoffer can
+supply the missing copy without replaying the responsible session's turn.
 
 ### Route new threads through workspace chat
 
@@ -188,7 +195,7 @@ acknowledging a pending copy.
   access to files, shell, network, and live Lisp. Connect only inputs you
   trust with that access. See [Tool execution and access](permissions.md).
 - Before an unread input is dispatched, the Inbox checks the original
-  recipient, binding epoch, and current admission again. It retires stale
+  recipient, binding epoch, latest offer, and any veto. It retires stale
   copies rather than retargeting them. This does not cancel a running turn
   or hold unrelated owner reports.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval

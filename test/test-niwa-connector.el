@@ -408,7 +408,7 @@
           (should-error (niwa-coordination-delegate chat "Replace" nil nil (cons connection thread))
                         :type 'user-error)
           (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
-            (dolist (event '(("blocked" :false t) ("follow" t :false) ("mention" t t) ("stale" t t)))
+            (dolist (event '(("blocked" :false t) ("follow" t :false) ("mention" t t) ("rule-edited" t t)))
               (pcase-let ((`(,id ,allowed ,mentioned) event))
                 (niwa-recording-test--offer
                  instance (list :event-id id :thread-id thread
@@ -425,12 +425,11 @@
                           mail)
                       (niwa-test--await 5 "Inbox mail was not published"
                         (setq mail (niwa-agent-control-session-mail-record task mail-id)))
-                      (when (equal id "stale")
+                      (when (equal id "rule-edited")
                         (let ((narrow (copy-tree settings)))
                           (setf (plist-get (plist-get narrow :inbox) :follow_up_when) '(:kind "trusted"))
                           (niwa-workspace-inbox-commit-settings workspace connection narrow)))
-                      (should (eq (equal id "stale")
-                                  (niwa-workspace-inbox--claim-dispatch task mail)))))))))
+                      (should-not (niwa-workspace-inbox--claim-dispatch task mail))))))))
           (should (equal (list task-id) (plist-get (niwa-coordination--read workspace) :tasks))))))))
 
 (defun niwa-connector-test--semantic-filter (engine &optional semantic-only)
