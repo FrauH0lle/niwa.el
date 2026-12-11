@@ -282,12 +282,11 @@ on CLIENT before each line is handled.  Each input chunk is scanned once."
 
 (defun niwa-mcp-socket-root (&optional noerror)
   "Return the owner-only local directory holding every MCP server socket.
-One stable parent lets confinement mask all live servers at once.  A success
-fixes the directory for this Emacs while it exists; ownership is checked every
-call.  A vanished directory (for example a removed runtime directory) holds no
-live server, so it is resolved again.  With NOERROR, return the existing
-directory last established, or nil, instead of signalling: no server can exist
-in a directory that was never established."
+On success, the directory is fixed for this Emacs while it exists.  Ownership
+is checked on every call.  A vanished directory (for example a removed runtime
+directory) holds no live server, so it is resolved again.  With NOERROR,
+return the existing directory last established, or nil, instead of signalling:
+no server can exist in a directory that was never established."
   (when (and niwa-mcp--socket-root
              (not (file-directory-p niwa-mcp--socket-root)))
     (setq niwa-mcp--socket-root nil))

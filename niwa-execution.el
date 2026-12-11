@@ -5,8 +5,8 @@
 ;; Owns managed execution admission, per-session records, observations,
 ;; delivery, and the public execution facade.  The opaque child/process-group
 ;; and bounded spool lifecycle belongs to `niwa-execution-process.el'.
-;; `niwa-execution-telemetry.el' owns safe event projection, sandbox
-;; summaries, and optional profiler resource capture.
+;; `niwa-execution-telemetry.el' owns safe event projection and optional
+;; profiler resource capture.
 
 ;;; Code:
 

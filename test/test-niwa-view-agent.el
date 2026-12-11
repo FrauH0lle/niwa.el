@@ -1419,7 +1419,7 @@
         (should (get-text-property pos 'keymap text))))))
 
 (niwa-deftest niwa-view--refresh-agent-handle-at
-  (:doc "keeps sandbox warnings read-only after a targeted refresh")
+  (:doc "keeps the handle read-only and retires stale renderings on targeted refresh")
   ,test
   (test)
   (niwa-view-test--with-buffers
@@ -1438,12 +1438,7 @@
             :vtype agent-handle
             :agent-path ,path
             :agent-status running
-            :initially-collapsed-p t
-            :sandbox-summary
-            (:attempt-count 1 :started-count 1 :refused-count 0
-             :sandbox bubblewrap :filesystem workspace-write
-             :network isolated :proc fresh
-             :additional-read-count 0 :additional-write-count 1)))))
+            :initially-collapsed-p t))))
       (niwa-view-test--insert-data
        data-buf
        "(:name \"RefreshAgent\" :args (:task_name \"review\"))\n\nRunning.\n"
@@ -1461,8 +1456,8 @@
             (niwa-view-render-add-display-properties
              start (point) 'agent-handle))
           (goto-char (point-min))
-          (search-forward "Sandbox:")
-          (goto-char (+ (match-beginning 0) 2))
+          (search-forward "Started ")
+          (goto-char (1+ (match-beginning 0)))
           (should (get-text-property (point) 'read-only))
           (should (eq niwa-view--agent-handle-map
                       (get-text-property (point) 'keymap)))
@@ -1480,8 +1475,8 @@
               (should (niwa-view--refresh-agent-handle-at (point-min) path)))
             (should (= 1 (hash-table-count niwa-view--tool-rendering-cache))))
           (goto-char (point-min))
-          (search-forward "Sandbox:")
-          (goto-char (+ (match-beginning 0) 2))
+          (search-forward "Started ")
+          (goto-char (1+ (match-beginning 0)))
           (should (get-text-property (point) 'read-only))
           (should (eq niwa-view--agent-handle-map
                       (get-text-property (point) 'keymap)))

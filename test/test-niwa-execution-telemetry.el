@@ -2,8 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests safe execution telemetry projection, sandbox summaries, and profiler
-;; resource capture.
+;; Tests safe execution telemetry projection and profiler resource capture.
 
 ;;; Code:
 
@@ -162,53 +161,6 @@
       (dolist (key '(:test-targets :resource-report-relative-path
                      :justification))
         (should-not (plist-member props key))))))
-
-(niwa-deftest niwa-execution-telemetry-sandbox-summary-class
-  ()
-  ,test
-  (test)
-  :doc "leaves the default boundary and read-only mounts unclassified"
-  (let ((default
-         '(:attempt-count 1 :started-count 1 :refused-count 0
-           :sandbox bubblewrap :filesystem workspace-write
-           :network isolated :proc fresh
-           :additional-read-count 0 :additional-write-count 0)))
-    (should-not (niwa-execution-telemetry-sandbox-summary-class default))
-    (should-not
-     (niwa-execution-telemetry-sandbox-summary-class
-      (plist-put (copy-sequence default) :additional-read-count 1))))
-  :doc "warns only when a child was refused or never started"
-  (let ((default
-         '(:attempt-count 2 :started-count 2 :refused-count 0
-           :sandbox bubblewrap :filesystem workspace-write
-           :network isolated :proc fresh
-           :additional-read-count 0 :additional-write-count 0)))
-    (should
-     (eq 'warning
-         (niwa-execution-telemetry-sandbox-summary-class
-          (plist-put (copy-sequence default) :started-count 1))))
-    (should
-     (eq 'warning
-         (niwa-execution-telemetry-sandbox-summary-class
-          (plist-put (copy-sequence default) :refused-count 1)))))
-  :doc "notes a wider boundary the session was configured or granted"
-  (let ((granted
-         '(:attempt-count 2 :started-count 2 :refused-count 0
-           :sandbox bubblewrap :filesystem workspace-write
-           :network isolated :proc fresh
-           :additional-read-count 0 :additional-write-count 0)))
-    (dolist (deviation '((:additional-write-count 1)
-                         (:network unrestricted)
-                         (:filesystem unrestricted)
-                         (:proc host)
-                         (:sandbox escalated)
-                         (:sandbox unavailable)
-                         (:sandbox off)))
-      (should
-       (eq 'note
-           (niwa-execution-telemetry-sandbox-summary-class
-            (plist-put (copy-sequence granted)
-                       (car deviation) (cadr deviation))))))))
 
 (provide 'test-niwa-execution-telemetry)
 ;;; test-niwa-execution-telemetry.el ends here

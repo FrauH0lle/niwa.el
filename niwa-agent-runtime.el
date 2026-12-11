@@ -1080,8 +1080,6 @@ conversation's optional execution directory, never a resource grant."
           (or plan-read-only (niwa-plan-read-only-p session))
           (niwa-agent-invocation-parent-tool-use-id invocation)
           parent-tool-use-id
-          (niwa-agent-invocation-sandbox-summary-cell invocation)
-          (list nil)
           (niwa-agent-invocation-transcript-status invocation) 'running
           (niwa-agent-invocation-runtime-unpublished invocation) t)
     (niwa-telemetry-record

@@ -165,17 +165,12 @@
 (autoload 'niwa-view-agent-live-transcript-stream "niwa-view-agent")
 (autoload 'niwa-view-refresh-agent-rendering "niwa-view-agent")
 
-;; `niwa-view-tool-render'
-(declare-function niwa-view--refresh-tool-row "niwa-view-tool-render"
-                  (data-buffer tool-use-id))
-
 ;; `org-element'
 (declare-function org-element-cache-reset "ext:org-element"
                   (&optional all no-persistence))
 (defvar org-element-cache-persistent)
 (defvar org-element-use-cache)
 
-(require 'niwa-execution-telemetry)
 (require 'niwa-execution-transcript)
 (require 'niwa-tool-render-data)
 
@@ -584,40 +579,11 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
 (defun niwa-agent-conversation-refresh (invocation)
   "Persist and redraw INVOCATION's live conversation presentation."
   (let ((parent (niwa-agent-invocation-parent-data-buffer invocation))
-        (agent-id (niwa-agent-invocation-agent-id invocation))
-        patched-summary-p
-        patched-render-data-p)
+        (agent-id (niwa-agent-invocation-agent-id invocation)))
     (niwa-agent-conversation--sync-entry invocation)
     (when (and (buffer-live-p parent) agent-id)
       (condition-case err
           (with-current-buffer parent
-            (when-let* ((tool-use-id
-                         (niwa-agent-invocation-parent-tool-use-id
-                          invocation))
-                        (summary
-                         (car
-                          (niwa-agent-invocation-sandbox-summary-cell
-                           invocation)))
-                        ((niwa-execution-telemetry-sandbox-summary-class
-                          summary))
-                        ((not
-                          (equal
-                           summary
-                           (plist-get
-                            (niwa-tool-render-data-for-tool
-                             parent tool-use-id)
-                            :sandbox-summary)))))
-              (let ((updates
-                     (list :sandbox-summary (copy-tree summary))))
-                (setq patched-summary-p
-                      (niwa-tool-render-data-update
-                       parent tool-use-id updates))
-                (unless patched-summary-p
-                  (niwa-execution-transcript-store-pending-terminal
-                   parent (list :tool-use-id tool-use-id) updates)
-                  ;; A retained agent may outlive the parent's compacted row.
-                  ;; The transcript owner settles that update in its archive.
-                  (niwa-execution-transcript-retry-pending-terminals parent))))
             (when-let* ((bounds
                          (niwa-agent-conversation--render-data-bounds
                           invocation agent-id)))
@@ -660,28 +626,13 @@ When SUPPRESS-RERENDER is non-nil, do not schedule a parent view refresh."
                   (let ((inhibit-read-only t)
                         (inhibit-modification-hooks t))
                     (niwa-tool-render-data-patch-block
-                     beg end updated)
-                    (setq patched-render-data-p t)))))
+                     beg end updated)))))
             (when-let* ((view niwa--view-buffer)
                         ((buffer-live-p view)))
               ;; A retained handle has marker-backed source coordinates, so
               ;; replacing its metadata need not rebuild unrelated history.
-              ;; A summary without retained metadata changed only its own
-              ;; tool row, which may be a compound call's child: redraw that
-              ;; row.  Its counters change with every sandboxed command the
-              ;; agent runs, and the full re-render this used to request took
-              ;; 1.6 s of a long session's view each time.  A row the view
-              ;; cannot find as a tool row, such as a `Started' agent handle,
-              ;; gets the coalesced handle refresh; a full projection here
-              ;; would remove and re-add the running row on every command.
-              (unless (and patched-summary-p (not patched-render-data-p)
-                           (with-current-buffer view
-                             (niwa-view--refresh-tool-row
-                              parent
-                              (niwa-agent-invocation-parent-tool-use-id
-                               invocation))))
-                (niwa-view-refresh-agent-rendering
-                 view (niwa-agent-invocation-path invocation)))))
+              (niwa-view-refresh-agent-rendering
+               view (niwa-agent-invocation-path invocation))))
         (error
          (niwa-diagnostic-warning
           (niwa-diagnostic-scope

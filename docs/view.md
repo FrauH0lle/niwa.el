@@ -883,7 +883,7 @@ row reads like a tool row: its call count and colon stand where a tool row's
 `Name:` stands, the count in the tool-name face, bold. A muted `▸` at the end
 says it expands and turns to `▾` while it is open. A summary too long for the
 narrowest window showing the view ends in `…`, leaving room for its running
-count, unconfined note and marker, so the folded row stays one screen line as
+count and disclosure marker, so the folded row stays one screen line as
 the count comes and goes. Failure counts the cut removes are added up after
 the `…`, as in `… (2 failed) · 1 running ▸`, so a narrow folded row still
 shows that a call failed while the running marker holds the status column. A
@@ -914,9 +914,6 @@ its children's states. Rows that demand individual presentation — agent
 handles, compound tools, rows carrying hook audits, rows their renderer wants expanded or
 compact, and coalescing rows — never fold into a group; they split the run
 around themselves. A standalone hook audit row splits the run the same way.
-A historical row's saved sandbox disclosure (`◇ Sandbox: …`) stays with that
-row, not as a hook audit. A folded group containing a row marked unconfined
-shows `· unconfined` once; each expanded row keeps its own disclosure.
 Hidden rows such as routine polls, the transcript's own completion delivery
 and request summaries, which render after the activity they close, neither
 join nor split it. In-flight calls join the trailing run as running members. Substantive thinking also splits surrounding tool runs:
@@ -989,17 +986,16 @@ still says which tool failed without a separate tail. The failed row inside the 
 a warning carries `!`, and the warning stays visible on its nested row.
 Failed tool rows, including nested calls inside compound tools, start collapsed.
 Only the marker uses warning or error highlighting; the tool name, argument,
-metadata, and sandbox summary text keep their normal faces. An error takes
-precedence over an accompanying sandbox warning. Explicit expansion survives
-redraws. A `note`-class sandbox disclosure stays with its nested row without
-marking the group. The same rules apply to native, wrapped/MCP, and generic
-tools. A valid empty search is successful; a search that failed to run shows
-an error instead of a zero-match count. Bash rows show command, status and
-elapsed time; execution IDs, output counts, working directory and routine exit
-facts belong in expanded details. Their output disclosure starts closed for
-running and completed commands. A still-running command carries the running
-marker `●` rather than `✓`. The original row owns all progress and output,
-including output returned by a hidden, successful empty-input WriteStdin poll.
+and metadata keep their normal faces. An error takes precedence over a
+warning. Explicit expansion survives redraws. The same rules apply to native,
+wrapped/MCP, and generic tools. A valid empty search is successful; a search
+that failed to run shows an error instead of a zero-match count. Bash rows
+show command, status and elapsed time; execution IDs, output counts, working
+directory and routine exit facts belong in expanded details. Their output
+disclosure starts closed for running and completed commands. A still-running
+command carries the running marker `●` rather than `✓`. The original row owns
+all progress and output, including output returned by a hidden, successful
+empty-input WriteStdin poll.
 Input and stop interactions remain visible and link to the original execution;
 their result links resolve the execution ID across the current transcript and
 readable older segments, including nested Bash calls. Failed control
@@ -1024,9 +1020,9 @@ archive does not hide available later terminal evidence. If the source row is
 gone, the result link opens retained output read-only instead of navigating
 into the parent's segments. An empty retained output is shown as an explicit
 no-output result; only absent evidence reports an unavailable result.
-The read-only fallback preserves any saved sandbox disclosures and marks
-incomplete preview output when the complete output artifact is unavailable. A readable
-artifact capped by the execution output limit remains marked as truncated. A process
+The read-only fallback marks incomplete preview output when the complete
+output artifact is unavailable. A readable artifact capped by the execution
+output limit remains marked as truncated. A process
 signal is labeled as signaled rather than as a requested stop in the Bash row
 and completion breadcrumb; the guest projection reports it as a failure without
 calling its signal number an exit code.
@@ -2322,8 +2318,7 @@ retained-agent metadata replacements refresh their source-backed handles and
 status rows. Tool-use IDs and enclosing tool blocks recover current source
 bounds when replacement moved an endpoint into deleted metadata or restored
 properties split the metadata from its call. Missing or stale handles fall back to full
-projection; a sandbox summary patched into a generic tool row without retained-agent metadata also
-uses that fallback. Managed Bash progress and terminal events
+projection. Managed Bash progress and terminal events
 identify their row by durable tool-use ID and replace only that row. If the row
 is not visible yet, the stream scheduler coalesces one incremental recovery
 render.

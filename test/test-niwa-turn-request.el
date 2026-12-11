@@ -339,7 +339,7 @@
                      :working-directory "/ssh:user@host:/srv/project/"))
            (probe-count 0))
       (cl-letf (((symbol-function 'niwa-execution-target-probe)
-                 (lambda (probed &optional _refresh _sandbox-mode)
+                 (lambda (probed &optional _refresh)
                    (cl-incf probe-count)
                    (setf (niwa-execution-target-readiness probed)
                          '(:status ready))))

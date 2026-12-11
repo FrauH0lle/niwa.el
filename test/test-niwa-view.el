@@ -1682,7 +1682,7 @@
 (niwa-deftest niwa-view--status-fragments ()
   ,test
   (test)
-  :doc "status zone contains tasks, executions, and agents but no sandbox row"
+  :doc "status zone combines executions and agents in one background row"
   (let ((session (niwa-session--create :name "status")))
     (cl-letf (((symbol-function 'niwa-execution-count-user)
              (lambda (seen-session)
@@ -1702,10 +1702,6 @@
     (let* ((fragments
             (niwa-view--status-fragments
              (list :session session :task-body "tasks\n")))
-           (sandbox (seq-find
-                     (lambda (fragment)
-                       (eq (plist-get fragment :id) 'sandbox))
-                     fragments))
            (tasks (seq-find
                    (lambda (fragment)
                      (eq (plist-get fragment :id) 'tasks))
@@ -1714,7 +1710,6 @@
                         (lambda (fragment)
                           (eq (plist-get fragment :id) 'background))
                         fragments)))
-      (should-not sandbox)
       (should (> (plist-get tasks :priority)
                  (plist-get executions :priority)))
       (should-not (seq-find (lambda (fragment)

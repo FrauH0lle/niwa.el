@@ -1277,7 +1277,6 @@
                                  :render-data (:status running :keep child))
                                 (:id "outer/2/2" :tool "Read" :status error
                                  :render-data (:keep sibling))))))))
-           (summary '(:attempt-count 2 :started-count 1 :refused-count 1))
            (next (propertize "next tool" 'gptel '(tool . "next"))))
       (insert (propertize (concat "visible result"
                                   (niwa-tool-render-data-format data "outer"))
@@ -1285,22 +1284,20 @@
               next)
       (should (niwa-tool-render-data-update
                (current-buffer) "outer/2/1"
-               (list :sandbox-summary summary :status 'completed)))
+               '(:status completed)))
       (let* ((outer (niwa-tool-render-data-for-tool (current-buffer) "outer"))
              (branch (cadr (plist-get outer :calls)))
              (calls (plist-get (plist-get branch :render-data) :calls))
              (updated (plist-get (car calls) :render-data)))
         (should (eq 'completed (plist-get updated :status)))
         (should (eq 'child (plist-get updated :keep)))
-        (should (equal summary (plist-get updated :sandbox-summary)))
         (should (equal (car (plist-get data :calls)) (car (plist-get outer :calls))))
         (should (equal
                  (cadr (plist-get (plist-get (cadr (plist-get data :calls))
                                             :render-data) :calls))
                  (cadr calls)))
         (should (eq 'success (plist-get outer :status)))
-        (should (eq 'completed (plist-get outer :outcome)))
-        (should-not (plist-get outer :sandbox-summary)))
+        (should (eq 'completed (plist-get outer :outcome))))
       (should-not (niwa-tool-render-data-segment-bounds "outer/2/1"))
       (should (equal-including-properties
                next (buffer-substring (- (point-max) (length next)) (point-max))))
@@ -1342,7 +1339,7 @@
   (with-temp-buffer
     (let* ((ids (list "outer"))
            (id "outer")
-           (leaf '(:status completed :sandbox-summary (:attempt-count 1)))
+           (leaf '(:status completed))
            (data leaf))
       (dotimes (_ 24)
         (setq id (concat id "/1"))

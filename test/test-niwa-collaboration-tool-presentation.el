@@ -251,13 +251,10 @@
   (should (niwa-collaboration--tool-record
            '(:name "WriteStdin" :args (:chars "hi") :result "sent") "input")))
 
-(niwa-deftest niwa-collaboration-tool-presentation-sandbox
+(niwa-deftest niwa-collaboration-tool-presentation-bash-results
   () ,test (test)
-  :doc "guest Bash header discloses the actual sandbox without changing output"
-  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
-        (summary '(:attempt-count 1 :started-count 1 :sandbox off
-                   :filesystem unrestricted :network unrestricted
-                   :private-credential "must-not-travel")))
+  :doc "projects Bash output without leaking private data or changing ToolCall results"
+  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
      (niwa-tool--create :name "Bash" :category "niwa"
                           :renderer #'niwa-tool-exec--render-bash))
@@ -270,11 +267,9 @@
                           :render-data
                           (list :state 'completed :status 'success :outcome 'success
                                 :execution-output "hello\n"
-                                :sandbox-summary summary)) "direct"))
+                                :private-credential "must-not-travel")) "direct"))
            (presentation (plist-get direct :presentation))
            (wire (json-encode (niwa-collaboration--json-record direct))))
-      (should (string-match-p "Sandbox:.*sandbox disabled"
-                              (plist-get presentation :header)))
       (should (equal "hello\n" (plist-get direct :result)))
       (should (equal "$ echo hello\n\nhello\n\n\nDetails: success"
                      (plist-get presentation :body)))
@@ -289,12 +284,11 @@
                                             :render-data
                                             (list :state 'completed :status 'success
                                                   :outcome 'success
-                                                  :execution-output "child\n"
-                                                  :sandbox-summary summary)))))
+                                                  :execution-output "child\n")))))
              "direct-call"))
            (header (plist-get (plist-get direct-call :presentation) :header)))
       (should (equal "Bash" (plist-get (plist-get direct-call :presentation) :name)))
-      (should (string-match-p "Sandbox:.*sandbox disabled" header))
+      (should (equal "Bash: echo child · finished" header))
       (should (equal "model-facing value" (plist-get direct-call :result))))
     (let* ((nested (niwa-collaboration--tool-record
                     (list :name "ToolCall" :result "script value"
@@ -306,12 +300,10 @@
                                                    :render-data
                                                    (list :state 'completed :status 'success
                                                          :outcome 'success
-                                                         :execution-output "child\n"
-                                                         :sandbox-summary summary)))))
+                                                         :execution-output "child\n")))))
                     "nested"))
            (child (aref (plist-get (plist-get nested :presentation) :children) 0)))
-      (should (string-match-p "Sandbox:.*sandbox disabled"
-                              (plist-get child :header)))
+      (should (equal "Bash: echo child · finished" (plist-get child :header)))
       (should (equal "script value" (plist-get nested :result))))))
 
 (niwa-deftest niwa-collaboration--tool-segment-records-pending-terminal

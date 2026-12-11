@@ -928,7 +928,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-execution-start-bash
-  (:doc "runs managed commands through confinement and resource capture")
+  (:doc "runs managed commands and captures resource usage")
   ,test
   (test)
   :doc "a command that ends on its own delivers after its settlement returns"

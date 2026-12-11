@@ -353,7 +353,6 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
                :worktree-branch nil
                :worktree-base-commit nil
                :permission-mode 'ask
-               :sandbox-mode 'best-effort
                :plan-mode nil
                :permission-rules nil
                :resource-grants nil

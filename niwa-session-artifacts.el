@@ -988,15 +988,13 @@ to `niwa-session-artifacts-save' after it updates the prompt and snapshot maps."
   "Refresh TARGET's incarnation observation and return its readiness.
 
 Admission needs the replacement fingerprint, not the whole readiness suite:
-environment, capabilities, and sandbox facts are fixed for the life of a
+environment and capabilities are fixed for the life of a
 connection, while the fingerprint is one target command.  A first probe or a
 reconnect still runs the full probe, because a new connection may be a new
 target.  A failed observation falls back to the full probe, which settles a
-blocked readiness the caller reports.  Unavailable child confinement does not
-prevent observing target identity."
+blocked readiness the caller reports."
   (let ((readiness (niwa-execution-target-probe target)))
-    (if (not (or (eq 'ready (plist-get readiness :status))
-                 (eq 'sandbox-unavailable (plist-get readiness :reason))))
+    (if (not (eq 'ready (plist-get readiness :status)))
         readiness
       (condition-case nil
           (progn

@@ -137,14 +137,6 @@
     (let ((rendering (niwa-view--child-call-rendering
                       (list :tool "External" :status status :result "usable result"))))
       (should (eq status (plist-get rendering :status)))))
-  :doc "sandbox warnings on successful children warn on the completed parent"
-  (let ((rendering (niwa-view--legacy-toolcall-render
-                    "Usable result"
-                    '(:kind ptc :outcome completed
-                            :calls ((:tool "Bash" :status success :render-data
-                                           (:sandbox-summary
-                                            (:attempt-count 2 :started-count 1 :refused-count 1))))))))
-    (should (eq 'warning (plist-get rendering :status))))
   :doc "unknown and MCP-style tools use the same generic status rules"
   (dolist (status '(success error))
     (let* ((data (list :status status))
@@ -201,16 +193,12 @@
 (niwa-deftest niwa-view--rendering-status ()
   ,test
   (test)
-  :doc "errors outrank warning disclosures and lifecycle states remain distinct"
+  :doc "errors outrank warnings and lifecycle states remain distinct"
   (dolist (status '(error failed denied blocked))
     (should (eq 'error (niwa-view--rendering-status
-                        (list :status status :sandbox-summary
-                              '(:attempt-count 1 :started-count 0 :refused-count 1))))))
+                        (list :status status) '(:status warning)))))
   (dolist (status '(running cancelled success warning))
     (should (eq status (niwa-view--rendering-status (list :status status)))))
-  (should (eq 'warning (niwa-view--rendering-status
-                        '(:status success :sandbox-summary
-                                  (:attempt-count 2 :started-count 1 :refused-count 1)))))
   :doc "warnings and errors color only their marker in every tool row shape"
   (dolist (vtype '(tool-summary tool-child tool-group))
     (dolist (case '((error "×" error) (warning "!" niwa-view-tool-warning)))
@@ -227,7 +215,7 @@
 (niwa-deftest niwa-view-tool-outcomes/grouping ()
   ,test
   (test)
-  :doc "warnings group across streaming and redraw without losing child state or drafts"
+  :doc "failed calls group across streaming and redraw without losing child state or drafts"
   (niwa-view-test--with-buffers
     (niwa-tools-register)
     (with-current-buffer view-buf
@@ -236,12 +224,10 @@
       (niwa-view-test--insert-data
        data-buf
        (concat "#+begin_tool (Grep)\n"
-               (format "(:name \"Grep\" :args (:pattern \"needle%d\"))\n\nfile:1:matched\n" i)
+               (format "(:name \"Grep\" :args (:pattern \"needle%d\"))\n\n%s\n"
+                       i (if (= i 1) "Error: Cannot search file" "file:1:matched"))
                (niwa-tool-render-data-format
-                (if (= i 1)
-                    '(:status success :count 1 :sandbox-summary
-                              (:attempt-count 2 :started-count 1 :refused-count 1))
-                  '(:status success :count 1))
+                (if (= i 1) '(:status error) '(:status success :count 1))
                 (format "call_%d" i))
                "\n#+end_tool\n")
        `(tool . ,(format "call_%d" i)))
@@ -249,19 +235,19 @@
         (niwa-view-stream-render-response (point-min) (point-max))))
     (with-current-buffer view-buf
       (dotimes (_ 2)
-        (should (string-search "! 4 calls: searched 4 patterns" (buffer-string)))
+        (should (string-search "! 4 calls: searched 4 patterns (1 failed)" (buffer-string)))
         (should-not (string-search "needle1" (buffer-string)))
         (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
         (niwa-view--full-rerender))
       (goto-char (point-min))
       (search-forward "searched 4 patterns")
       (niwa-view-toggle-section)
-      (should (string-search "! Grep: needle1" (buffer-string)))
+      (should (string-search "× Grep: needle1" (buffer-string)))
       (search-forward "needle1")
       (niwa-view-toggle-section)
-      (should (string-search "file:1:matched" (buffer-string)))
+      (should (string-search "Cannot search file" (buffer-string)))
       (niwa-view--full-rerender)
-      (should (string-search "file:1:matched" (buffer-string)))
+      (should (string-search "Cannot search file" (buffer-string)))
       (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
 
 (niwa-deftest niwa-view-tool-outcomes/browser ()
@@ -270,9 +256,8 @@
   :doc "browser warnings and errors agree with Emacs and failures stay collapsed"
   (progn
     (niwa-tools-register)
-    (dolist (case '((success "warning") (error "failed")))
-      (let* ((data (list :status (car case) :sandbox-summary
-                         '(:attempt-count 2 :started-count 1 :refused-count 1)))
+    (dolist (case '((warning "warning") (error "failed")))
+      (let* ((data (list :status (car case)))
              (display (niwa-collaboration-tool-presentation
                        (list :name "Grep" :args '(:pattern "needle")
                              :result "Partial output" :render-data data))))

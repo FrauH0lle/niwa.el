@@ -391,13 +391,11 @@ layout widths in `niwa-menu--layout-widths' assume this bound.")
   "Return SESSION's execution-target info-panel rows."
   (when-let* ((target (and session (niwa-session-execution-target session))))
     (let* ((readiness (niwa-execution-target-readiness target))
-           (status (or (plist-get readiness :status) 'not-probed))
-           (sandbox (plist-get readiness :sandbox-status)))
+           (status (or (plist-get readiness :status) 'not-probed)))
       (niwa-report-fields
        (list "Target" (niwa-execution-target-label target))
        (list "Support tier" (niwa-execution-target-support-tier target))
-       (list "Readiness" status)
-       (when sandbox (list "Sandbox" sandbox))))))
+       (list "Readiness" status)))))
 
 (defun niwa-menu--durability-description (session)
   "Return SESSION's persistence, lease, and publication info-panel rows."
@@ -421,15 +419,12 @@ may want to act on earn a line in a cockpit header."
            (readiness (and target
                            (niwa-execution-target-readiness target)))
            (status (and readiness (plist-get readiness :status)))
-           (sandbox (and readiness (plist-get readiness :sandbox-status)))
            (publication (and (niwa-session-workspace session)
                              (niwa-session-publication-status session)))
            (lease (and publication (plist-get publication :lease-state)))
            alerts)
       (when (and status (not (eq status 'ready)))
         (push (format "target %s" status) alerts))
-      (when (memq sandbox '(unavailable unsupported))
-        (push (format "sandbox %s" sandbox) alerts))
       (when (and lease (not (memq lease '(owned local))))
         (push (format "lease %s" lease) alerts))
       (when (and publication (plist-get publication :pending-publication))

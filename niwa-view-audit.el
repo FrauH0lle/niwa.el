@@ -101,7 +101,6 @@
 ;; `niwa-view-tool-render'
 (autoload 'niwa-view--execution-terminal-render-data
   "niwa-view-tool-render")
-(autoload 'niwa-view--sandbox-summary-line "niwa-view-tool-render")
 (autoload 'niwa-view--tool-call-parse "niwa-view-tool-render")
 
 (require 'niwa-tool-render-data)
@@ -797,8 +796,6 @@ The completion's source target may be a later segment after compaction."
          (output (or (plist-get data :execution-output)
                      (plist-get facts :execution-output)))
          (execution-error (plist-get data :execution-error))
-         (sandbox (or (plist-get data :sandbox-summary)
-                      (plist-get facts :sandbox-summary)))
          (preview-truncated
           (or (plist-get data :output-preview-truncated-p)
               (plist-get facts :output-preview-truncated-p)
@@ -837,8 +834,6 @@ The completion's source target may be a later segment after compaction."
         (erase-buffer)
         (insert (or (plist-get record :command) (plist-get facts :command) "Bash")
                 "\n\n")
-        (when-let* ((disclosure (niwa-view--sandbox-summary-line sandbox)))
-          (insert disclosure "\n"))
         (cond
          (output-limited
           (insert (niwa-diagnostic-format scope "Output truncated: execution output limit reached; retained output may omit content.\n")))

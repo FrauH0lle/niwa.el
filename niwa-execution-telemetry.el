@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Owns the opaque per-execution telemetry context, privacy-safe event
-;; projection, sandbox summaries, Eask profiler recognition, and optional GNU
+;; projection, Eask profiler recognition, and optional GNU
 ;; time resource capture.  The context retains live ownership provenance and
 ;; mutable aggregation cells, but never observes live process records.
 
@@ -21,12 +21,11 @@
 (require 'niwa-utilities)
 
 (defconst niwa-execution-telemetry--audit-prop-keys
-  '(:additional-read-count :additional-write-count
-    :cache-identity :chunk-bytes :command-hash
-    :duration-ms :exit-code :filesystem :lane :native-resource-capture
-    :native-resource-report-bytes :network :output-bytes :output-limit
-    :overlap-count :preparation-state :proc :protected-path-count :queue-depth
-    :queue-duration-ms :reason-class :sandbox :termination :test-scope
+  '(:cache-identity :chunk-bytes :command-hash
+    :duration-ms :exit-code :lane :native-resource-capture
+    :native-resource-report-bytes :output-bytes :output-limit
+    :overlap-count :preparation-state :queue-depth
+    :queue-duration-ms :termination :test-scope
     :timed-out :tty :workload :yield-time-ms)
   "Execution properties allowed in a side conversation's durable audit.")
 
@@ -77,31 +76,6 @@
   "Finish CONTEXT's optional telemetry span with PROPERTIES."
   (when-let* ((span (niwa-execution-telemetry--context-span context)))
     (apply #'niwa-telemetry-finish span properties)))
-
-(defun niwa-execution-telemetry-sandbox-summary-class (summary)
-  "Return SUMMARY's disclosure class, or nil for the default boundary.
-
-`warning' marks a call where something the model asked for did not run: a
-child was refused, or one never started.  Everything else noteworthy is a
-`note' -- a wider boundary than the strictest default is what the session
-was configured or granted to run with, so network access, an additional
-write path, an escalation, or an unavailable sandbox record the boundary
-without claiming anything went wrong."
-  (and summary
-       (let ((attempts (or (plist-get summary :attempt-count) 0))
-             (sandbox (plist-get summary :sandbox)))
-         (when
-             (or (> (or (plist-get summary :additional-write-count) 0) 0)
-                 (> (or (plist-get summary :refused-count) 0) 0)
-                 (< (or (plist-get summary :started-count) 0) attempts)
-                 (not (eq sandbox 'bubblewrap))
-                 (not (eq (plist-get summary :filesystem) 'workspace-write))
-                 (not (eq (plist-get summary :network) 'isolated))
-                 (eq (plist-get summary :proc) 'host))
-           (if (or (> (or (plist-get summary :refused-count) 0) 0)
-                   (< (or (plist-get summary :started-count) 0) attempts))
-               'warning
-             'note)))))
 
 (defun niwa-execution-telemetry--eask-command-p (command)
   "Return non-nil when COMMAND invokes Eask directly or through npx."

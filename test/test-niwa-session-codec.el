@@ -999,12 +999,12 @@
   :doc "ignores old modes and grants on load and omits them on save"
   (let* ((loaded (test-niwa-session-persistence--deserialize-sidecar
                   '(:session-name "Legacy" :permission-mode full-auto
-                    :sandbox-mode required :permission-rules (("Bash" :action allow))
+                    :permission-rules (("Bash" :action allow))
                     :resource-grants ((:path "/old/input" :access read)))))
          (session (plist-get loaded :session))
          (saved (niwa-session-codec-serialize session)))
     (should (equal "Legacy" (niwa-session-name session)))
-    (dolist (key '(:permission-mode :sandbox-mode :permission-rules :resource-grants))
+    (dolist (key '(:permission-mode :permission-rules :resource-grants))
       (should-not (plist-member saved key))))
   :doc "preserves relocated working directories under the new workspace root"
   (let* ((old-root (make-temp-file "niwa-old-root-" t))

@@ -205,16 +205,6 @@
     (should (eq 'failure (funcall part summary "1 failed")))
     (should (eq 'muted (funcall part summary "(")))
     (should-not (funcall part summary "ran 2 commands")))
-  :doc "a group is unconfined when any tool ran without confinement"
-  (let ((group (lambda (&rest flags)
-                 (car (niwa-activity-group-partition
-                       (mapcar (lambda (flag)
-                                 (plist-put (niwa-activity-group-test--tool "Bash")
-                                            :unconfined flag))
-                               flags)
-                       nil)))))
-    (should (plist-get (funcall group nil t nil) :unconfined))
-    (should-not (plist-get (funcall group nil nil) :unconfined)))
   :doc "status falls from failed to warning to completed"
   (should (equal '(failed warning completed)
                  (mapcar (lambda (status)

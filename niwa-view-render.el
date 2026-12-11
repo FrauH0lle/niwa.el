@@ -4170,8 +4170,6 @@ and standalone audits are boundaries."
                        ('warning 'warning)
                        ('running 'running)
                        (_ 'completed))
-             :unconfined (niwa-view--sandbox-unconfined-p
-                          (plist-get rendering :sandbox-summary))
              :view entry)))
     ('completion
      (let ((record (plist-get (plist-get (plist-get entry :group-child) :rendering)
@@ -4602,7 +4600,6 @@ before expanding children."
             :child-calls children
             :pending-count (niwa-view--pending-running-count pending)
             :pending-failed (niwa-view--pending-failed-count pending)
-            :unconfined (plist-get group :unconfined)
             ;; Only a group whose every call failed is an error; some
             ;; failures warn, as the summary's own counts say which.
             :status (let ((failed (plist-get group :failed)))
@@ -4627,7 +4624,7 @@ before expanding children."
   "Return HEADER shortened so RENDERING's folded group row is one screen line.
 The summary grows with every kind of tool a run uses, and its running count
 comes and goes; a summary that wrapped would add or drop a row as it did.
-Room is kept for that count, the unconfined note and the disclosure
+Room is kept for that count and the disclosure
 marker, measured against the narrowest window showing the view.  Failure
 counts cut off with the summary are added up after the `…', as in
 `… (2 failed)', so a folded row always shows that a call failed."
@@ -4636,9 +4633,7 @@ counts cut off with the summary are added up after the `…', as in
                     (apply #'min (mapcar #'window-body-width windows))
                   (window-body-width)))
          (count (plist-get rendering :pending-count))
-         (suffix (concat (and count (format " · %d running" count))
-                         (and (plist-get rendering :unconfined) " · unconfined")
-                         " ▸"))
+         (suffix (concat (and count (format " · %d running" count)) " ▸"))
          ;; The marker column, a line prefix for nested rows, and the
          ;; last column, which would wrap the line in a terminal.
          (available (max 10 (- width 4 2 1 (string-width suffix)))))

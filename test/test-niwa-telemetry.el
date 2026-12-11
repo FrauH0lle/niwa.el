@@ -62,14 +62,14 @@
         (progn
           (setf (niwa-session-goal session) goal)
           (niwa-telemetry-record
-           session 'permission-decision
+           session 'tool-finished
            :request-id "request-1"
+           :tool-name "Bash"
            :tool-use-id "parent/1"
            :parent-tool-use-id "parent"
            :call-source 'ptc
-           :outcome 'allow
-           :permission-id "permission-1" :permission-via 'resource
-           :settlement-source 'user
+           :outcome 'success
+           :result-bytes 42
            :command "SECRET raw command"
            :origin "bounded\nvalue")
           (should (= 1 (length (niwa-session-telemetry-pending session))))
@@ -80,7 +80,7 @@
                  (entry (car entries)))
             (should (= 1 (length entries)))
             (should (= 1 (plist-get entry :schema-version)))
-            (should (eq 'permission-decision (plist-get entry :event)))
+            (should (eq 'tool-finished (plist-get entry :event)))
             (should-not (plist-member entry :session-id))
             (should-not (plist-member entry :profiler-run-id))
             (should-not (plist-member entry :goal-tokens-incomplete-p))
@@ -89,9 +89,9 @@
             (should (equal "parent/1" (plist-get entry :tool-use-id)))
             (should (equal "parent" (plist-get entry :parent-tool-use-id)))
             (should (eq 'ptc (plist-get entry :call-source)))
-            (should (equal "permission-1" (plist-get entry :permission-id)))
-            (should (eq 'resource (plist-get entry :permission-via)))
-            (should (eq 'user (plist-get entry :settlement-source)))
+            (should (equal "Bash" (plist-get entry :tool-name)))
+            (should (eq 'success (plist-get entry :outcome)))
+            (should (= 42 (plist-get entry :result-bytes)))
             (should (eq 'active (plist-get entry :goal-status)))
             (should (= 21 (plist-get entry :goal-tokens-used)))
             (should (= 2 (plist-get entry :goal-turns-run)))

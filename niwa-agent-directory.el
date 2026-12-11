@@ -3,8 +3,7 @@
 ;;; Commentary:
 
 ;; Resolves a retained agent's optional execution directory on the session's
-;; existing target.  Directory membership is not filesystem authority: shared
-;; permission rules, resource grants and sandbox roots still decide access.
+;; existing target.  Directory membership does not grant filesystem access.
 
 ;;; Code:
 

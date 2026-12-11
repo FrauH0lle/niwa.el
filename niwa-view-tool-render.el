@@ -22,10 +22,6 @@
 ;; `ext:org-src'
 (declare-function org-unescape-code-in-string "ext:org-src" (s))
 
-;; `niwa-execution-telemetry'
-(declare-function niwa-execution-telemetry-sandbox-summary-class
-                  "niwa-execution-telemetry" (summary))
-
 ;; `niwa-execution-transcript'
 (declare-function niwa-execution-transcript-pending-render-data
                   "niwa-execution-transcript"
@@ -480,11 +476,7 @@ nested-row machinery."
                      ((not (eq outcome 'completed)) 'error)
                      ((or (> error-count 0)
                           (cl-some (lambda (call)
-                                     (or (eq (plist-get call :status) 'warning)
-                                         (eq (niwa-execution-telemetry-sandbox-summary-class
-                                              (plist-get (plist-get call :render-data)
-                                                         :sandbox-summary))
-                                             'warning)))
+                                     (eq (plist-get call :status) 'warning))
                                    calls))
                       'warning)
                      (t 'success))
@@ -693,7 +685,7 @@ Return nil when HEADER is not a `Tool: argument' style line."
 
 (defun niwa-view--rendering-status (rendering &optional render-data)
   "Return RENDERING's visual status, with errors preceding warnings.
-RENDER-DATA supplies child status and sandbox facts before attachment.
+RENDER-DATA supplies child status before attachment.
 Execution outcome remains independent of lifecycle and disclosure state."
   (let ((status (plist-get rendering :status))
         (render-data (niwa-view--presentation-render-data render-data)))
@@ -704,12 +696,6 @@ Execution outcome remains independent of lifecycle and disclosure state."
      ((memq status '(running cancelled)) status)
      ((memq (plist-get render-data :status) '(warning running cancelled))
       (plist-get render-data :status))
-     ((or (eq status 'warning)
-          (eq (niwa-execution-telemetry-sandbox-summary-class
-               (or (plist-get rendering :sandbox-summary)
-                   (plist-get render-data :sandbox-summary)))
-              'warning))
-      'warning)
      (t status))))
 
 (defun niwa-view--rendering-header-line (rendering)
@@ -762,8 +748,7 @@ Execution outcome remains independent of lifecycle and disclosure state."
       (let ((line
              (cond
               (group-p
-               (niwa-view--group-header-text
-                marker marker-face header (plist-get rendering :unconfined)))
+               (niwa-view--group-header-text marker marker-face header))
               (tool-split
                (niwa-view--tool-call-line
                 marker marker-face
@@ -819,12 +804,11 @@ Execution outcome remains independent of lifecycle and disclosure state."
                        'font-lock-face 'niwa-view-tool-metadata))
             line))))))
 
-(defun niwa-view--group-header-text (marker marker-face summary unconfined)
+(defun niwa-view--group-header-text (marker marker-face summary)
   "Return an activity group's header from MARKER, MARKER-FACE and SUMMARY.
 SUMMARY comes from `niwa-activity-group-partition': its call count
 takes the tool-name face, like the `Name:' of a tool row, and its failure
-counts take the error face.  UNCONFINED adds `· unconfined' once for the
-members whose own rows say they ran without confinement."
+counts take the error face."
   (let ((text (propertize summary 'font-lock-face 'niwa-view-tool-summary))
         (pos 0))
     (while (< pos (length text))
@@ -840,107 +824,15 @@ members whose own rows say they ran without confinement."
                              text))
         (setq pos next)))
     (concat (propertize (concat "  " marker " ") 'font-lock-face marker-face)
-            text
-            (when unconfined
-              (propertize " · unconfined"
-                          'font-lock-face 'niwa-view-tool-metadata)))))
-
-(defun niwa-view--sandbox-summary-line (summary)
-  "Return the durable disclosure line for material sandbox SUMMARY.
-A `warning' class states that something the model asked for did not run.
-A `note' class records the boundary the call actually ran with, which is
-the boundary the session was configured or granted -- nothing went wrong,
-so it takes the quiet marker and metadata face instead of shouting on
-every row."
-  (when-let* ((class
-               (and summary
-                    (niwa-execution-telemetry-sandbox-summary-class
-                     summary)))
-              (face (if (eq class 'note)
-                        'niwa-view-tool-metadata
-                      'niwa-view-tool-warning)))
-    (let* ((notep (eq class 'note))
-           (attempts (or (plist-get summary :attempt-count) 0))
-           (started (or (plist-get summary :started-count) 0))
-           (refused (or (plist-get summary :refused-count) 0))
-           (writes (or (plist-get summary :additional-write-count) 0))
-           (sandbox (plist-get summary :sandbox))
-           (filesystem (plist-get summary :filesystem))
-           (network (plist-get summary :network))
-           (proc (plist-get summary :proc))
-           (all-refused (and (> attempts 0)
-                             (= refused attempts)
-                             (zerop started)))
-           details)
-      (if all-refused
-          (setq details '("execution refused" "no child started"))
-        (pcase sandbox
-          ('escalated (push "full execution access" details))
-          ('off (push "sandbox disabled · ran without confinement" details))
-          ('unavailable
-           (push "sandbox unavailable · ran without confinement" details))
-          ('refused (push "execution refused" details))
-          ((pred (lambda (value)
-                   (and value (not (eq value 'bubblewrap)))))
-           (push (format "sandbox %s" sandbox) details)))
-        (unless (memq sandbox '(escalated off unavailable))
-          (when (and filesystem (not (eq filesystem 'workspace-write)))
-            (push (pcase filesystem
-                    ('unrestricted "unrestricted filesystem access")
-                    ('unavailable "filesystem confinement unavailable")
-                    (_ (format "filesystem %s" filesystem)))
-                  details))
-          (when (and network (not (eq network 'isolated)))
-            (push (pcase network
-                    ('unrestricted "network access allowed")
-                    ('unavailable "network confinement unavailable")
-                    (_ (format "network %s" network)))
-                  details))
-          (when (eq proc 'host)
-            (push "host /proc access" details))
-          (when (> writes 0)
-            (push "additional filesystem write access" details)))
-        (when (< started attempts)
-          (push (format "%d %s did not start"
-                        (- attempts started)
-                        (if (= (- attempts started) 1)
-                            "child"
-                          "children"))
-                details))
-        (setq details (nreverse details)))
-      (let ((line (niwa-view--operation-line
-                   (if notep "\u25c7" "!")
-                   face
-                   "Sandbox:"
-                   (string-join details " · ")
-                   nil
-                   'niwa-view-tool-metadata)))
-        ;; A note annotates the call above it and must not read louder
-        ;; than that call; a warning keeps its full-contrast detail.
-        (when notep
-          (put-text-property 0 (length line)
-                             'font-lock-face 'niwa-view-tool-metadata line))
-        line))))
-
-(defun niwa-view--sandbox-unconfined-p (summary)
-  "Return non-nil when sandbox SUMMARY says the call ran without confinement.
-These are the rows whose disclosure reads `ran without confinement'; an
-activity group shows the fact once on its header."
-  (and summary
-       (memq (plist-get summary :sandbox) '(off unavailable))
-       (> (or (plist-get summary :started-count) 0) 0)))
+            text)))
 
 (defun niwa-view--rendering-header-block (rendering)
-  "Return RENDERING's header plus any durable sandbox disclosure."
-  (let ((header (niwa-view--rendering-header-line rendering))
-        (sandbox
-         (niwa-view--sandbox-summary-line
-          (plist-get rendering :sandbox-summary))))
-    (let ((block (if sandbox (concat header "\n" sandbox) header)))
-      ;; A collapsed group still projects the completions folded into it.
-      (if-let* ((records (plist-get rendering :execution-completions)))
-          (propertize block 'niwa-view-execution-completions records)
-        block))))
+  "Return RENDERING's header with any execution completions attached."
+  (let ((header (niwa-view--rendering-header-line rendering)))
+    ;; A collapsed group still projects the completions folded into it.
+    (if-let* ((records (plist-get rendering :execution-completions)))
+        (propertize header 'niwa-view-execution-completions records)
+      header)))
 
 (defvar niwa-view--rendering-indent ""
   "Line prefix applied to the rendering currently being inserted.
@@ -1103,8 +995,7 @@ Tool rows start collapsed, including failures.
 
 A nested compound call keeps its own `:child-calls', so expanding it
 inside a block or an activity group shows the calls it ran rather than
-the text it returned.  A row's sandbox disclosure travels with it, so
-folding a run into a group does not lose the boundary it ran with."
+the text it returned."
   (let* ((name (plist-get child :tool))
          (args (plist-get child :args))
          (data (niwa-view-segments-display-buffer))
@@ -1191,14 +1082,6 @@ folding a run into a group does not lose the boundary it ran with."
       (when (and (not latest) (memq child-status '(warning running cancelled))
                  (not (eq (niwa-view--rendering-status rendering) 'error)))
         (setq rendering (plist-put rendering :status child-status)))
-      (when-let* ((summary
-                   (or (plist-get render-data :sandbox-summary)
-                       (plist-get (plist-get direct :render-data)
-                                  :sandbox-summary)
-                       (plist-get (plist-get child :render-data)
-                                  :sandbox-summary))))
-        (setq rendering
-              (plist-put rendering :sandbox-summary (copy-tree summary))))
       (when-let* ((media (plist-get child :media)))
         (setq rendering
               (plist-put rendering :body
@@ -1674,15 +1557,8 @@ finish before this function invokes registered renderers or reads live events."
                   (path (plist-get render-data :path)))
         (setq rendering (plist-put rendering :agent-path path)))
       ;; A direct ToolCall renders its child as the outer row.  Its terminal
-      ;; facts can arrive after the envelope, so retain the child's disclosure
-      ;; and execution identity on that same row without changing the source ID.
-      (when-let* ((summary (or (plist-get direct-latest :sandbox-summary)
-                               (plist-get (plist-get direct-child :render-data)
-                                          :sandbox-summary)
-                               (plist-get call-render-data :sandbox-summary)
-                               (plist-get render-data :sandbox-summary))))
-        (setq rendering
-              (plist-put rendering :sandbox-summary (copy-tree summary))))
+      ;; facts can arrive after the envelope, so retain the child's execution
+      ;; identity on that same row without changing the source ID.
       (when (member (plist-get direct-child :tool) '("Bash" "Monitor"))
         (when-let* ((id (or (plist-get direct-latest :execution-id)
                            (plist-get (plist-get direct-child :render-data)

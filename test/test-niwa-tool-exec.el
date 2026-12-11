@@ -1005,11 +1005,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                                          :exit-code 0 :outcome success
                                          :wall-time-seconds 0.1
                                          :output-bytes 600000 :output-lines 1
-                                         :omitted-output-bytes 0 :tty nil)
-                                :sandbox-facts
-                                '(:sandbox bubblewrap
-                                           :filesystem workspace-write
-                                           :network isolated))))))
+                                         :omitted-output-bytes 0 :tty nil))))))
       (niwa-tool-exec-test--call-bash
        (lambda (envelope)
          (setq result (niwa-tool-exec-test--handler-result envelope)))
@@ -1318,7 +1314,6 @@ A synchronous result must come with exactly one matching acknowledgement."
                      (plist-get
                       (car (niwa-agent-control-context-mailbox niwa--session))
                       :payload))))
-              ;; Model delivery may append a sandbox disclosure to the preview.
               (should (string-search preview payload))
               (should (< (length payload) (+ niwa-execution-inline-output-limit 1000)))))))))
   :doc "yielded batch calls stream messages into a running poll"
@@ -1474,7 +1469,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (string-search "STDOUT:\nbefore failure" result))
       (let ((trace (cadr (split-string result "BACKTRACE:\n"))))
         (should trace)
-        (setq trace (car (split-string trace "\n\n\\(?:Execution:\\|\\[sandbox:\\)")))
+        (setq trace (car (split-string trace "\n\nExecution:")))
         (should (string-search "error(\"failing frame\")" trace))
         (should (<= (length trace) niwa-tool-exec--eval-backtrace-chars)))))
   :doc "limits the number of frames passed to the backtrace formatter"
@@ -1500,7 +1495,7 @@ A synchronous result must come with exactly one matching acknowledgement."
           (while (null result) (accept-process-output nil 0.05)))
         (let ((trace (cadr (split-string result "BACKTRACE:\n"))))
           (should trace)
-          (setq trace (car (split-string trace "\n\n\\(?:Execution:\\|\\[sandbox:\\)")))
+          (setq trace (car (split-string trace "\n\nExecution:")))
           (should (<= (length trace) niwa-tool-exec--eval-backtrace-chars))
           (should (string-suffix-p niwa-tool-exec--eval-backtrace-marker trace))))))
   :doc "returns batch errors with unreadable error data"

@@ -378,16 +378,12 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
 
 (defun niwa-graphical-check--capture-tool-groups (output)
   "Render activity groups and save collapsed and expanded exports under OUTPUT.
-One run mixes Read with Bash calls that ran without confinement; another
-holds failures."
+One run mixes successful Read and Bash calls; another holds failures."
   (require 'niwa-tool-exec-registration)
   (require 'niwa-view-disclosure)
   (niwa-view-test--with-buffers
     (niwa-tool-exec--register)
-    (let ((sandbox '(:attempt-count 1 :started-count 1 :refused-count 0
-                     :sandbox off :filesystem unrestricted :network unrestricted
-                     :proc nil :additional-read-count 0 :additional-write-count 0))
-          (id 0))
+    (let ((id 0))
       (cl-flet ((tool (name args &optional failed)
                   (let ((tool-id (format "graphical-%d" (cl-incf id))))
                     (with-current-buffer data-buf
@@ -406,8 +402,7 @@ holds failures."
                                           :exit-code (if failed 2 0)
                                           :outcome (if failed 'failure 'success)
                                           :wall-time-seconds 3.0
-                                          :status (if failed 'error 'success)
-                                          :sandbox-summary sandbox)
+                                          :status (if failed 'error 'success))
                                     tool-id)))
                           (put-text-property start (point) 'niwa-render-data t)))
                       (insert "#+end_tool\n")))))

@@ -2240,8 +2240,13 @@ and then (1 in 19 runs; 3 in 3 after another thread waited in `sleep-for`): the
 thread waits in `gtk_main_iteration` for the GLib context while the main thread
 waits for the Lisp lock. The module did not change that rate (2 in 28).
 The isolated test starts with a hidden frame and yields the Lisp lock without
-a competing GTK wait. It still fails on a hang or crash; the watchdog reports
-the last worker checkpoint. This fixes the fixture, not stock PGTK. Production
+a competing GTK wait. That left a rarer hang: `xg_select` keeps the GLib
+context on the main thread for good once it starts with an event pending
+(`xgselect.c`, the `already_has_events` branch never drops its first hold).
+The fixture now forces that state with an idle source and releases the context
+through its test module before the worker starts; without the release the
+forced state hangs every run. It still fails on a hang or crash; the watchdog
+reports the last worker checkpoint. This fixes the fixture, not stock PGTK. Production
 view preparation parses source without invoking frame operations or waiting in
 the event loop. The telemetry worker hands workspace target programs to the
 main thread because synchronous process waits can enter GTK indirectly.

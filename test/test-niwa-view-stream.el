@@ -588,13 +588,6 @@ render would see once gptel has written the batch."
                     :tool-use-id "call-live"
                     :tool-args '(:command "printf run")
                     :whole-output "whole head\nwhole tail"
-                    :observation
-                    '(:sandbox-summary
-                      (:attempt-count 1 :started-count 1 :refused-count 0
-                       :sandbox bubblewrap :filesystem workspace-write
-                       :network isolated :proc fresh
-                       :additional-read-count 0
-                       :additional-write-count 1))
                     :facts '(:execution-id "exec-000001" :state completed
                              :termination exited :exit-code 0 :outcome success
                              :wall-time-seconds 3.0 :output-bytes 21
@@ -608,19 +601,11 @@ render would see once gptel has written the batch."
                        (point-min) (point-max))
                       nil "call-live"))))
               (should (equal "whole head\nwhole tail"
-                             (plist-get (cdr parsed) :execution-output)))
-              (should
-               (= 1
-                  (plist-get
-                   (plist-get (cdr parsed) :sandbox-summary)
-                   :additional-write-count))))
+                             (plist-get (cdr parsed) :execution-output))))
             (let ((visible (buffer-substring-no-properties
                             (point-min) (niwa-view-transcript-tail))))
               (should-not (string-match-p "whole head" visible))
               (should-not (string-match-p "whole tail" visible))
-              (should (string-match-p
-                       "Sandbox:.*additional filesystem write access"
-                       visible))
               (should (string-match-p "Bash: printf run · finished · 3s"
                                       visible)))
             (save-excursion
@@ -3786,16 +3771,22 @@ turn's later text, live and after reconstruction."
   :doc "spinner ticks update frames without rewriting unchanged status text"
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--with-visible-view
-      (let ((niwa-view-spinner-style 'ascii))
-        (niwa-view--start-spinner "Working...")
-        (let ((niwa-view--spinner-last-second (floor (float-time))))
-          (cl-letf (((symbol-function 'niwa-view--write-request-rail)
-                     (lambda (&rest _) (ert-fail "Frame tick rewrote the rail")))
-                    ((symbol-function 'niwa-view--animation-seconds)
-                     (lambda () 0.24)))
-            (dotimes (_ 10) (niwa-view--spinner-tick))))
-        (should (equal "\\ Working..." (niwa-view-stream-test--rail-activity)))
-        (niwa-view--stop-spinner))))
+      (let ((niwa-view-spinner-style 'ascii)
+            (now (seconds-to-time 100))
+            (real-float-time (symbol-function 'float-time)))
+        ;; Advance animation without crossing a semantic elapsed-time tick.
+        (cl-letf (((symbol-function 'current-time) (lambda () now))
+                  ((symbol-function 'float-time)
+                   (lambda (&optional time) (funcall real-float-time (or time now)))))
+          (niwa-view--start-spinner "Working...")
+          (let ((niwa-view--spinner-last-second (floor (float-time))))
+            (cl-letf (((symbol-function 'niwa-view--write-request-rail)
+                       (lambda (&rest _) (ert-fail "Frame tick rewrote the rail")))
+                      ((symbol-function 'niwa-view--animation-seconds)
+                       (lambda () 0.24)))
+              (dotimes (_ 10) (niwa-view--spinner-tick))))
+          (should (equal "\\ Working..." (niwa-view-stream-test--rail-activity)))
+          (niwa-view--stop-spinner)))))
 
   :doc "decorated spinner status is normalized to its base label"
   (should (equal "Working..."

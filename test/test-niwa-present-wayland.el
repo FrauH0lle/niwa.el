@@ -258,25 +258,35 @@ Each line is capped at 220 characters to keep failure diagnostics bounded."
   (pcase-let* ((_ (skip-unless (niwa-test--wayland-available-p)))
                (launch-environments nil)
                (real-make-process (symbol-function 'make-process))
+               (module-directory (make-temp-file "niwa-wayland-sync-" t))
                (process-environment
-                (append '("DBUS_SESSION_BUS_ADDRESS=niwa-invalid-host-bus"
-                          "DBUS_STARTER_ADDRESS=niwa-invalid-starter-bus"
-                          "DBUS_STARTER_BUS_TYPE=niwa-invalid-starter-bus-type")
+                (append (list "DBUS_SESSION_BUS_ADDRESS=niwa-invalid-host-bus"
+                              "DBUS_STARTER_ADDRESS=niwa-invalid-starter-bus"
+                              "DBUS_STARTER_BUS_TYPE=niwa-invalid-starter-bus-type"
+                              (concat "NIWA_NATIVE_SYNC_MODULE="
+                                      (file-name-concat
+                                       module-directory
+                                       (concat "present-wayland-sync"
+                                               module-file-suffix))))
                         process-environment))
                (`(,observed ,status . ,trace)
-                (cl-letf (((symbol-function 'make-process)
-                           (lambda (&rest arguments)
-                             (let ((name (plist-get arguments :name)))
-                               (when (member name '("niwa-test-kwin"
-                                                    "niwa-test-wayland-daemon"))
-                                 (dolist (variable '("DBUS_SESSION_BUS_ADDRESS"
-                                                     "DBUS_STARTER_ADDRESS"
-                                                     "DBUS_STARTER_BUS_TYPE"))
-                                   (should-not (getenv variable))))
-                               (push (cons name (copy-sequence process-environment))
-                                     launch-environments)
-                               (apply real-make-process arguments)))))
-                  (niwa-test--run-wayland-fixture "present-wayland-thread.el" 60))))
+                (unwind-protect
+                    (cl-letf (((symbol-function 'make-process)
+                               (lambda (&rest arguments)
+                                 (let ((name (plist-get arguments :name)))
+                                   (when (member name '("niwa-test-kwin"
+                                                        "niwa-test-wayland-daemon"))
+                                     (dolist (variable '("DBUS_SESSION_BUS_ADDRESS"
+                                                         "DBUS_STARTER_ADDRESS"
+                                                         "DBUS_STARTER_BUS_TYPE"))
+                                       (should-not (getenv variable))))
+                                   (push (cons name (copy-sequence process-environment))
+                                         launch-environments)
+                                   (apply real-make-process arguments)))))
+                      (niwa-present-wayland--build-sync-module
+                       (getenv "NIWA_NATIVE_SYNC_MODULE"))
+                      (niwa-test--run-wayland-fixture "present-wayland-thread.el" 60))
+                  (delete-directory module-directory t))))
     (should (equal (sort (mapcar #'car launch-environments) #'string<)
                    '("niwa-test-kwin" "niwa-test-wayland-daemon")))
     (dolist (variable '(("DBUS_SESSION_BUS_ADDRESS" . "niwa-invalid-host-bus")
@@ -290,6 +300,8 @@ Each line is capped at 220 characters to keep failure diagnostics bounded."
       (should-not (plist-get observed :error))
       (should (= 0 status))
       (should (eq 'enabled (plist-get observed :state)))
+      ;; The fixture reached and ran the GTK context release.
+      (should (natnump (plist-get observed :context-released)))
       (should (eq t (plist-get observed :thread-side)))
       (should (eq t (plist-get observed :show-returned)))
       (should (eq t (plist-get observed :visible)))

@@ -142,12 +142,11 @@ profile file larger and cost a little more per sample."
 (defconst niwa-telemetry--allowed-keys
   '(:adapter-exit-code :adapter-signal :queued-handover :resend :since-end-turn-ms
     :since-send-ms
-    :abort-plan-approval :active-work-paused :additional-read-count
-    :additional-write-count :admitted :allocated-kb :approval-lifetime
+    :abort-plan-approval :active-work-paused :admitted :allocated-kb
     :application-duration-ms :application-recovery-round-trip-ms :artifact-count
     :agent-id :agent-path :agent-type :aggressive :artifacts-directory
     :artifacts-local :attempt-generation :backend :baseline-marker-position
-    :backend-type :baseline-request-id :blocked :boundary :bubblewrap-available :bucket
+    :backend-type :baseline-request-id :blocked :boundary :bucket
     :budget-kind :budget-status :buffer-chars-total
     :buffers :cache-identity :cache-write-tokens :cached-tokens :call-id :call-source :calls :candidate-count :capture-id
     :captured-goal-id
@@ -159,7 +158,7 @@ profile file larger and cost a little more per sample."
     :dirty-content-hash :dirty-file-count :dirty-state-hash :duration-ms
     :effective-wait-ms :effort :emacs-version :enqueue-goal-id
     :error-class :estimate :estimate-source :eval-mode :execution-id :exit-code
-    :exit-status :failure-class :failure-stage :fallback :filesystem :first-byte-seen :frames
+    :exit-status :failure-class :failure-stage :fallback :first-byte-seen :frames
     :fresh-visible-prompt-estimate
     :gc-count :gc-ms :git-head :goal-id
     :gptel-commit :gptel-file-hash :gptel-version :handler-count
@@ -175,29 +174,26 @@ profile file larger and cost a little more per sample."
     :model-context-source
     :model-context-window :modes
     :native-resource-capture :native-resource-report-bytes :nested-call-count
-    :network
     :new-count :new-segment :note-cycle-attempted :note-cycle-count :note-cycle-deferred
     :note-cycle-id :note-cycle-remaining :note-cycle-status
     :offset :old-segment :omitted-count :operation-count :origin :outcome
     :output-bytes :output-estimated-tokens :output-limit :output-tokens
     :over-1000-ms :over-200-ms :over-500-ms :overlap-count :owner
-    :parent-tool-use-id :parent-turn :partial :pass-id :pending-count :permission-id :permission-mode
-    :permission-mode-base
-    :permission-mode-effective :permission-via :preexisting-count
+    :parent-tool-use-id :parent-turn :partial :pass-id :pending-count :preexisting-count
     :preparation-duration-ms :preparation-recovery-duration-ms :preparation-state
-    :previous-owner :previous-status :proc :processes :profile :profile-bytes-total
+    :previous-owner :previous-status :processes :profile :profile-bytes-total
     :profile-file-names :prompt-chars :prompt-function :prompt-hash :proposed-count
-    :protected-path-count :provider-call-count :provider-context-model :provider-context-status
+    :provider-call-count :provider-context-model :provider-context-status
     :provider-context-tokens :provider-context-usage
     :provider-context-window :provider-duration-ms :provider-error-code :provider-error-type
     :provider-status :publication-duration-ms :purpose :queue-depth
     :queue-depth-before :queue-duration-ms :read-only :reason
-    :reason-class :reasoning-bytes :remaining-count :repair-count :reply-bytes
+    :reasoning-bytes :remaining-count :repair-count :reply-bytes
     :report-bytes-total :report-file-names
     :request-id :requested-yield-time-ms :resolved-count :resource-access
     :restored :result-bytes :result-chars :result-hash :retained :retained-count :retirement-duration-ms
     :review-request-duration-ms :reviewed-count :roster-chars :rounds :rss-kb
-    :sandbox :sandbox-mode :sandbox-permissions :scope :settled :settlement-source
+    :scope :settled
     :skill-count :skill-name :skill-names :skip-gates :span-id
     :specifier-key :stage :status :step :summary-context-source :summary-context-window
     :summary-model :summary-reserve-tokens :summary-threshold :summary-usable-tokens

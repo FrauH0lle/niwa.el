@@ -165,6 +165,38 @@ static emacs_value niwa_test_wayland_sync(emacs_env *env,
   return env->intern(env, "t");
 }
 
+static gboolean idle_done(gpointer data)
+{
+  (void) data;
+  return G_SOURCE_REMOVE;
+}
+
+static emacs_value niwa_test_wayland_queue_idle(emacs_env *env,
+                                                ptrdiff_t nargs,
+                                                emacs_value *args, void *data)
+{
+  (void) nargs;
+  (void) args;
+  (void) data;
+  g_idle_add(idle_done, NULL);
+  return env->intern(env, "t");
+}
+
+static emacs_value niwa_test_wayland_release_context(emacs_env *env,
+                                                     ptrdiff_t nargs,
+                                                     emacs_value *args,
+                                                     void *data)
+{
+  (void) nargs;
+  (void) args;
+  (void) data;
+  GMainContext *context = g_main_context_default();
+  int released = 0;
+  for (; g_main_context_is_owner(context); released++)
+    g_main_context_release(context);
+  return env->make_integer(env, released);
+}
+
 int emacs_module_init(struct emacs_runtime *runtime)
 {
   emacs_env *env = runtime->get_environment(runtime);
@@ -181,5 +213,18 @@ int emacs_module_init(struct emacs_runtime *runtime)
   emacs_value queue_arguments[] = {
     env->intern(env, "niwa-test-wayland-queue-configure"), queue_function};
   env->funcall(env, env->intern(env, "fset"), 2, queue_arguments);
+  emacs_value idle_arguments[] = {
+    env->intern(env, "niwa-test-wayland-queue-idle"),
+    env->make_function(env, 0, 0, niwa_test_wayland_queue_idle,
+                       "Queue a GLib idle source, making an event pending.",
+                       NULL)};
+  env->funcall(env, env->intern(env, "fset"), 2, idle_arguments);
+  emacs_value release_arguments[] = {
+    env->intern(env, "niwa-test-wayland-release-context"),
+    env->make_function(env, 0, 0, niwa_test_wayland_release_context,
+                       "Release this thread's hold on GLib's default context."
+                       "\nReturn the number of holds released.",
+                       NULL)};
+  env->funcall(env, env->intern(env, "fset"), 2, release_arguments);
   return env->non_local_exit_check(env) == emacs_funcall_exit_return ? 0 : 1;
 }

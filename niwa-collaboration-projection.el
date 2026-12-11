@@ -538,18 +538,7 @@ are exported, with one shared text/structure budget across the entire tree."
                                           (plist-get data :live-p))
                                      (plist-get data :calls)
                                    (plist-get rendering :child-calls)))
-                    (sandbox-line
-                     (when-let* ((summary (or (plist-get rendering :sandbox-summary)
-                                              (plist-get data :sandbox-summary)))
-                                 (line (niwa-view--sandbox-summary-line summary)))
-                       (niwa-collaboration--truncate-bytes
-                        (string-trim (substring-no-properties line)) 280)))
                     (header (plist-get rendering :header))
-                    (header (if sandbox-line
-                                (concat (niwa-collaboration--truncate-bytes
-                                         header 700)
-                                        " · " sandbox-line)
-                              header))
                     (status
                      (pcase (or (and (memq (plist-get data :status) '(denied cancelled running warning))
                                      (plist-get data :status))

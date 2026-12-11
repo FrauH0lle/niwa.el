@@ -500,7 +500,7 @@ targets do not need the full command probe merely to detect replacement."
   "Refresh TARGET's incarnation observation with one target command.
 
 Mutation admission only needs to know whether the target was replaced.  A
-full readiness probe re-derives environment, capabilities, and sandbox facts
+full readiness probe re-derives environment and capabilities
 that are fixed for the life of the connection, at a cost of roughly fifteen
 synchronous round trips; this observation costs one.  TARGET must already
 carry a readiness result, because the fingerprint command runs through the
@@ -802,14 +802,7 @@ reconnect or non-nil REFRESH discards it."
          (reason (plist-get readiness :reason))
          (retry "run M-x niwa-retry-target-readiness after fixing it"))
     (pcase (plist-get readiness :status)
-      ('ready
-       (pcase (plist-get readiness :sandbox-status)
-         ('unavailable
-          (format
-           "ready; sandbox unavailable, best-effort execution will be unconfined: %s"
-           (or (plist-get readiness :sandbox-reason) "unknown reason")))
-         ('off "ready; sandbox disabled")
-         (_ "ready")))
+      ('ready "ready")
       ('blocked
        (format
         "%s%s; %s"
@@ -840,10 +833,6 @@ reconnect or non-nil REFRESH discards it."
           ('probe-failed
            (format "target probe failed: %s"
                    (or (plist-get readiness :error) "unknown error")))
-          ('sandbox-unavailable
-           (format "required target sandbox unavailable: %s"
-                   (or (plist-get readiness :sandbox-reason)
-                       "unknown reason")))
           (_ "target readiness blocked"))
         (if-let* ((hint (plist-get readiness :install-hint)))
             (format "; install them with: %s" hint)

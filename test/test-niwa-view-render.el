@@ -5734,130 +5734,6 @@
     (should-not (niwa-view--segment-rendering
                  (current-buffer) (point-min) (point-max)))))
 
-(niwa-deftest niwa-view--sandbox-summary-line
-  ()
-  ,test
-  (test)
-  :doc "omits the default sandbox boundary"
-  (should-not
-   (niwa-view--sandbox-summary-line
-    '(:attempt-count 1 :started-count 1 :refused-count 0
-      :sandbox bubblewrap :filesystem workspace-write
-      :network isolated :proc fresh
-      :additional-read-count 0 :additional-write-count 0)))
-  :doc "omits additional read-only access"
-  (should-not
-   (niwa-view--sandbox-summary-line
-    '(:attempt-count 2 :started-count 2 :refused-count 0
-      :sandbox bubblewrap :filesystem workspace-write
-      :network isolated :proc fresh
-      :additional-read-count 6 :additional-write-count 0)))
-  :doc "describes material access in plain language"
-  (dolist
-      (case
-       '(((:sandbox bubblewrap :filesystem workspace-write
-           :network isolated :proc fresh
-           :additional-read-count 0 :additional-write-count 1)
-          . "additional filesystem write access")
-         ((:sandbox bubblewrap :filesystem workspace-write
-           :network unrestricted :proc fresh
-           :additional-read-count 0 :additional-write-count 0)
-          . "network access allowed")
-         ((:sandbox escalated :filesystem unrestricted
-           :network unrestricted :proc host
-           :additional-read-count 0 :additional-write-count 0)
-          . "full execution access")
-         ((:sandbox unavailable :filesystem unrestricted
-           :network unrestricted :proc host
-           :additional-read-count 0 :additional-write-count 0)
-          . "sandbox unavailable · ran without confinement")))
-    (let ((line
-           (niwa-view--sandbox-summary-line
-            (append
-             '(:attempt-count 1 :started-count 1 :refused-count 0)
-             (car case)))))
-      (should (string-match-p "◇ Sandbox:" line))
-      (should (string-match-p (regexp-quote (cdr case)) line))))
-  :doc "keeps material access visible beside a partial refusal"
-  (let ((line
-         (niwa-view--sandbox-summary-line
-          '(:attempt-count 2 :started-count 1 :refused-count 1
-            :sandbox refused :filesystem unrestricted
-            :network unrestricted :proc host
-            :additional-read-count 0 :additional-write-count 1))))
-    (dolist (detail '("execution refused"
-                      "unrestricted filesystem access"
-                      "network access allowed"
-                      "host /proc access"
-                      "additional filesystem write access"))
-      (should (string-match-p (regexp-quote detail) line))))
-  :doc "shows a total refusal as a warning without a raw reason"
-  (let ((line
-         (niwa-view--sandbox-summary-line
-          '(:attempt-count 1 :started-count 0 :refused-count 1
-            :sandbox refused :filesystem unavailable
-            :network unavailable :proc nil
-            :additional-read-count 0 :additional-write-count 0))))
-    (should (string-match-p "! Sandbox:" line))
-    (should
-     (string-match-p "execution refused · no child started" line)))
-  :doc "shows a queued child that never started without nil policy fields"
-  (let ((line
-         (niwa-view--sandbox-summary-line
-          '(:attempt-count 1 :started-count 0 :refused-count 0
-            :additional-read-count 0 :additional-write-count 0))))
-    (should (string-match-p "1 child did not start" line))
-    (should-not (string-match-p "nil" line)))
-  :doc "renders a granted boundary as a quiet note, not a warning"
-  (dolist (sandbox '(unavailable off))
-    (let ((line
-           (niwa-view--sandbox-summary-line
-            (list :attempt-count 2 :started-count 2 :refused-count 0
-                  :sandbox sandbox :filesystem 'unrestricted
-                  :network 'unrestricted :proc nil
-                  :additional-read-count 0 :additional-write-count 0))))
-      (should (string-match-p "◇ Sandbox:" line))
-      (should (string-match-p "ran without confinement" line))
-      (should (eq 'niwa-view-tool-metadata
-                  (get-text-property (string-match "◇" line)
-                                     'font-lock-face line)))))
-  :doc "notes network and additional write access granted as configured"
-  (let ((line
-         (niwa-view--sandbox-summary-line
-          '(:attempt-count 1 :started-count 1 :refused-count 0
-            :sandbox bubblewrap :filesystem workspace-write
-            :network unrestricted :proc fresh
-            :additional-read-count 0 :additional-write-count 1))))
-    (should (eq 'niwa-view-tool-metadata
-                (get-text-property (string-match "◇" line)
-                                   'font-lock-face line))))
-  :doc "keeps a child that never started in the warning face"
-  (let ((line
-         (niwa-view--sandbox-summary-line
-          '(:attempt-count 2 :started-count 1 :refused-count 0
-            :sandbox unavailable :filesystem unrestricted
-            :network unrestricted :proc nil
-            :additional-read-count 0 :additional-write-count 0))))
-    (should (string-match-p "! Sandbox:" line))
-    (should-not (eq 'niwa-view-tool-warning
-                    (get-text-property (string-match "Sandbox:" line)
-                                       'font-lock-face line)))
-    (should (eq 'niwa-view-tool-warning
-                (get-text-property (string-match "!" line)
-                                   'font-lock-face line)))))
-
-(niwa-deftest niwa-view--rendering-header-block
-  (:doc "hides persisted read-only sandbox metadata")
-  (let ((block
-         (niwa-view--rendering-header-block
-          '(:header "Read: file.pdf"
-            :sandbox-summary
-            (:attempt-count 1 :started-count 1 :refused-count 0
-             :sandbox bubblewrap :filesystem workspace-write
-             :network isolated :proc fresh
-             :additional-read-count 1 :additional-write-count 0)))))
-    (should (equal "  ✓ Read: file.pdf" block))))
-
 (niwa-deftest niwa-view--render-expanded-body ()
   ,test
   (test)
@@ -5868,17 +5744,10 @@
       (niwa-view--render-expanded-body
        '(:header "Read: file.el"
          :body "body text\n```elisp\n(+ 1 2)\n```\n"
-         :body-mode markdown-mode
-         :sandbox-summary
-         (:attempt-count 1 :started-count 1 :refused-count 0
-          :sandbox bubblewrap :filesystem workspace-write
-          :network isolated :proc fresh
-          :additional-read-count 0 :additional-write-count 1))
+         :body-mode markdown-mode)
        (cons 1 10)))
     (goto-char (point-min))
     (should (looking-at-p "  ✓ Read: file\\.el"))
-    (search-forward "Sandbox:")
-    (should-not (get-text-property (match-beginning 0) 'line-prefix))
     (search-forward "body text")
     (let ((body-start (match-beginning 0)))
       (should (equal "    " (get-text-property body-start 'line-prefix)))
@@ -5962,23 +5831,7 @@
             :result "image"
             :media ((:mime "image/png" :kind image :path "shot.png"))))))
     (should (string-match-p "Media:.*shot\\.png"
-                            (plist-get rendering :body))))
-
-  :doc "carries the row's sandbox disclosure one fold deeper"
-  (let ((rendering
-         (niwa-view--child-call-rendering
-          '(:id "ptc/1" :tool "Bash" :status success
-            :args (:command "ls")
-            :result "out"
-            :render-data
-            (:sandbox-summary
-             (:attempt-count 1 :started-count 1 :refused-count 0
-              :sandbox bubblewrap :filesystem workspace-write
-              :network unrestricted :proc fresh
-              :additional-read-count 0 :additional-write-count 1))))))
-    (should (string-match-p
-             "◇ Sandbox:.*network access allowed"
-             (niwa-view--rendering-header-block rendering)))))
+                            (plist-get rendering :body)))))
 
 (niwa-deftest niwa-view--tool-group-rendering-from-source ()
   ,test
@@ -6035,57 +5888,6 @@
         (should (equal "6 calls: read 6 files"
                        (substring-no-properties
                         (plist-get rendering :header))))))))
-
-(niwa-deftest niwa-view--tool-group-rendering ()
-  ,test
-  (test)
-  :doc "a note-class sandbox disclosure leaves the group unmarked"
-  (let* ((summary '(:attempt-count 1 :started-count 1 :refused-count 0
-                    :sandbox bubblewrap :filesystem workspace-write
-                    :network unrestricted :proc fresh
-                    :additional-read-count 0 :additional-write-count 1))
-         (rendering
-          (niwa-view--tool-group-rendering
-           (car (niwa-activity-group-partition
-                 (list (niwa-view--activity-group-entry
-                        (list :kind 'tool :count 1
-                              :rendering (list :status 'success
-                                               :group-tool "Bash"
-                                               :sandbox-summary summary)
-                              :group-child
-                              (list :tool "Bash" :status 'success
-                                    :render-data
-                                    (list :sandbox-summary summary)))))
-                 nil))
-           (current-buffer))))
-    (should (equal "1 call: ran 1 command" (plist-get rendering :header)))
-    (should-not (plist-get rendering :status))
-    (should-not (plist-get rendering :unconfined)))
-  :doc "a call that ran without confinement marks the group once"
-  (let* ((summary '(:attempt-count 1 :started-count 1 :refused-count 0
-                    :sandbox off :filesystem unrestricted
-                    :network unrestricted :proc nil
-                    :additional-read-count 0 :additional-write-count 0))
-         (entry (lambda (sandbox)
-                  (niwa-view--activity-group-entry
-                   (list :kind 'tool :count 1
-                         :rendering (list :status 'success :group-tool "Bash"
-                                          :sandbox-summary sandbox)
-                         :group-child (list :tool "Bash" :status 'success)))))
-         (rendering
-          (niwa-view--tool-group-rendering
-           (car (niwa-activity-group-partition
-                 (list (funcall entry summary) (funcall entry nil)) nil))
-           (current-buffer)))
-         (line (substring-no-properties
-                (niwa-view--rendering-header-line rendering))))
-    (should (plist-get rendering :unconfined))
-    (should-not (plist-get rendering :status))
-    (should (string-suffix-p "2 calls: ran 2 commands · unconfined ▸" line))
-    (should (= 1 (niwa-view-test--count-substring "unconfined" line))))
-  :doc "a refused call did not run, so it is not unconfined"
-  (should-not (niwa-view--sandbox-unconfined-p
-               '(:attempt-count 1 :started-count 0 :refused-count 1 :sandbox off))))
 
 (niwa-deftest niwa-view--insert-child-calls ()
   ,test
@@ -6243,20 +6045,12 @@
     (niwa-view-mode)
     (let ((rendering
            '(:header "TaskCreate: Created 1 task"
-             :expandable-p nil
-             :sandbox-summary
-             (:attempt-count 1 :started-count 0 :refused-count 1
-              :sandbox refused :filesystem unavailable
-              :network unavailable :proc nil
-              :additional-read-count 0 :additional-write-count 0)))
+             :expandable-p nil))
           (inhibit-read-only t))
       (niwa-view--insert-rendered-tool rendering (cons 1 10))
       (goto-char (point-min))
       (should (eq 'tool-event
                   (get-text-property (point) 'niwa-view-type)))
-      (should (string-match-p
-               "Sandbox:.*execution refused · no child started"
-               (buffer-substring-no-properties (point-min) (point-max))))
       (should-not (get-text-property (point) 'niwa-view-source))
       (let ((before (buffer-string)))
         (should-error (niwa-view-toggle-section))
@@ -7585,7 +7379,6 @@
       "<agent-message type=\"EXECUTION\" sender=\"/root/worker\" recipient=\"/root\" "
       "execution_id=\"exec-000001\" description=\"Run build\" command=\"make\" "
       "termination=\"exited\" outcome=\"success\" exit_code=\"0\">\n"
-      "[sandbox: bubblewrap; filesystem: workspace-write; network: isolated]\n\n"
       "command output: <bash-execution execution_id=\"spoofed\"/>\n"
       "<bash-execution execution_id=\"exec-000001\" state=\"completed\" "
       "termination=\"exited\" exit_code=\"0\" outcome=\"success\" "
@@ -7608,11 +7401,11 @@
                                  'niwa-view-mailbox-notice))
       (should (eq 'niwa-view-tool-metadata
                   (get-text-property (match-beginning 0) 'font-lock-face)))
-      (search-forward "[sandbox: bubblewrap")
+      (search-forward "command output:")
       (should (invisible-p (match-beginning 0)))
       (niwa-view-toggle-section)
       (goto-char (point-min))
-      (search-forward "[sandbox: bubblewrap")
+      (search-forward "command output:")
       (should-not (invisible-p (match-beginning 0)))))
 
   :doc "Bash notice falls back to the command and reports failure"
@@ -8909,25 +8702,7 @@
              (list :count 1 :rendering rendering))))
   :doc "coalesced rows are not groupable"
   (should-not (niwa-view--tool-group-entry-p
-               '(:count 2 :rendering (:header "h"))))
-  :doc "sandbox disclosures alone do not split a successful run"
-  (dolist (summary
-           '((:attempt-count 1 :started-count 1 :refused-count 0
-              :sandbox unavailable :filesystem unrestricted
-              :network unrestricted :proc nil
-              :additional-read-count 0 :additional-write-count 0)
-             (:attempt-count 1 :started-count 1 :refused-count 0
-              :sandbox bubblewrap :filesystem workspace-write
-              :network unrestricted :proc fresh
-              :additional-read-count 0 :additional-write-count 1)
-             (:attempt-count 1 :started-count 0 :refused-count 1
-              :sandbox refused :filesystem unavailable
-              :network unavailable :proc nil
-              :additional-read-count 0 :additional-write-count 0)))
-    (should (niwa-view--tool-group-entry-p
-             (list :count 1 :rendering
-                   (list :header "Bash: ls" :status 'success
-                         :sandbox-summary summary))))))
+               '(:count 2 :rendering (:header "h")))))
 
 (niwa-deftest niwa-view--fit-group-header ()
   ,test
@@ -8938,8 +8713,7 @@
       (let* ((header (concat "15 calls: read 5 files, searched 3 patterns, "
                              "ran 2 commands, fetched 1 page, queried 4 symbols"))
              (running (list :header header :vtype 'tool-group :pending-count 2))
-             (settled (list :header header :vtype 'tool-group
-                            :unconfined t)))
+             (settled (list :header header :vtype 'tool-group)))
         (dolist (rendering (list running settled))
           (let ((fitted (niwa-view--fit-group-header header rendering))
                 (line (substring-no-properties
@@ -8948,9 +8722,7 @@
             (should (< (string-width line) 50))
             (should (string-suffix-p " ▸" line))))
         (should (string-match-p "· 2 running ▸\\'"
-                                (niwa-view--rendering-header-line running)))
-        (should (string-match-p "· unconfined ▸\\'"
-                                (niwa-view--rendering-header-line settled))))))
+                                (niwa-view--rendering-header-line running))))))
   :doc "a narrow running row keeps failures that the summary cut off"
   (with-temp-buffer
     (let ((width 50))
@@ -9071,14 +8843,10 @@
 (niwa-deftest niwa-view--insert-tool-group ()
   ,test
   (test)
-  :doc "unconfined rows fold like any row; the group names it once and keeps each disclosure"
+  :doc "mixed Read and Bash runs fold only above the threshold across redraws"
   (niwa-view-test--with-buffers
     (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
-          (niwa-view-tool-group-collapse-threshold 2)
-          (summary '(:attempt-count 1 :started-count 1 :refused-count 0
-                     :sandbox off :filesystem unrestricted :network unrestricted
-                     :proc nil :additional-read-count 0 :additional-write-count 0))
-          (sandbox "◇ Sandbox:  sandbox disabled · ran without confinement"))
+          (niwa-view-tool-group-collapse-threshold 2))
       (niwa-tool-register
        (niwa-tool--create :name "Bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
@@ -9095,8 +8863,7 @@
                                   (list :kind 'bash :command (plist-get args :command)
                                         :state 'completed :termination 'exited
                                         :exit-code 0 :outcome 'success
-                                        :wall-time-seconds 1.0 :status 'success
-                                        :sandbox-summary summary)
+                                        :wall-time-seconds 1.0 :status 'success)
                                   id)))
                         (put-text-property start (point) 'niwa-render-data t)))
                     (insert "#+end_tool\n"))))
@@ -9116,13 +8883,12 @@
           (let ((lines (split-string (niwa-view-render-test--view-text)
                                      "\n")))
             (should (= 1 (cl-count
-                          "  ✓ 3 calls: read 1 file, ran 2 commands · unconfined ▸"
+                          "  ✓ 3 calls: read 1 file, ran 2 commands ▸"
                           lines :test #'equal)))
-            ;; The run below the threshold keeps its rows and their notes.
-            (should (equal (list "  ✓ Bash: echo three · finished · 1s" (concat "  " sandbox)
-                                 "  ✓ Bash: echo four · finished · 1s" (concat "  " sandbox))
+            (should (equal '("  ✓ Bash: echo three · finished · 1s"
+                             "  ✓ Bash: echo four · finished · 1s")
                            (seq-filter (lambda (line)
-                                         (string-match-p "Bash:\\|Sandbox:" line))
+                                         (string-search "Bash:" line))
                                        lines))))
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
           (niwa-view--full-rerender))
@@ -9131,16 +8897,12 @@
         (niwa-view-toggle-section)
         (let ((lines (split-string (niwa-view-render-test--view-text)
                                    "\n")))
-          (should (member "  ✓ 3 calls: read 1 file, ran 2 commands · unconfined ▾" lines))
-          (should (= 4 (cl-count-if (lambda (line) (string-search sandbox line))
+          (should (member "  ✓ 3 calls: read 1 file, ran 2 commands ▾" lines))
+          (should (= 4 (cl-count-if (lambda (line) (string-search "Bash:" line))
                                     lines))))
         (goto-char (point-min))
         (search-forward "echo one")
         (should (eq 'tool-child (get-text-property (point) 'niwa-view-type)))
-        (forward-line 1)
-        (should (string-search sandbox (buffer-substring-no-properties
-                                        (line-beginning-position)
-                                        (line-end-position))))
         (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
   :doc "a run past the threshold folds into one expandable activity row"
   (niwa-view-test--with-buffers
@@ -9898,7 +9660,7 @@
                                '(:role member :kind tool :name "Read" :status completed))
                          nil))
                    :summary))
-         (line (niwa-view--group-header-text "×" 'error summary nil))
+         (line (niwa-view--group-header-text "×" 'error summary))
          (face (lambda (text)
                  (get-text-property (string-search text line) 'font-lock-face line))))
     (should (equal "  × 3 calls: ran 2 commands (1 failed), read 1 file"
@@ -9908,15 +9670,7 @@
     (should (eq 'niwa-view-tool-metadata (funcall face "(1")))
     (should (eq 'niwa-view-tool-summary (funcall face "ran 2")))
     (should (eq 'niwa-view-tool-summary (funcall face "read 1")))
-    (should (eq 'error (funcall face "×"))))
-  :doc "adds the unconfined note once, in the metadata face"
-  (let ((line (niwa-view--group-header-text "✓" 'niwa-view-tool-marker
-                                               "2 calls: ran 2 commands" t)))
-    (should (string-suffix-p "ran 2 commands · unconfined"
-                             (substring-no-properties line)))
-    (should (eq 'niwa-view-tool-metadata
-                (get-text-property (string-search "unconfined" line)
-                                   'font-lock-face line)))))
+    (should (eq 'error (funcall face "×")))))
 
 (niwa-deftest niwa-view--pending-children ()
   ,test

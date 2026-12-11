@@ -18,6 +18,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-interaction-prompt)
 (require 'niwa-note-frame)
 
 (require 'niwa-menu)
@@ -467,7 +468,7 @@ body height and composer draft."
 (niwa-deftest niwa-view-panel-dim ()
   ,test
   (test)
-  :doc "dim text on a permission card clears the contrast floor against the card"
+  :doc "dim text on an interaction card clears the contrast floor against the card"
   (progn
     (skip-unless (display-graphic-p))
     (let ((saved (list (face-attribute 'default :foreground)
@@ -493,17 +494,12 @@ body height and composer draft."
                               (lambda (descriptor)
                                 (setq body (plist-get descriptor :body))
                                 (funcall register descriptor))))
-                    (with-current-buffer data-buf
-                      (niwa-permission-prompt-render
-                       (list :kind 'bash :origin "/root" :command "rm -rf build"
-                             :command-class 'dangerous
-                             :permission-mode-effective 'ask :permission-via 'mode)
-                       "/root" #'ignore 1)))
+                    (with-current-buffer view-buf
+                      (niwa--prompt-user-with-overlay
+                       "Review change" "Proposed change" "Apply the change?" nil #'ignore)))
                   (let ((panel (face-background 'niwa-view-panel nil t))
                         (plain (face-foreground 'niwa-view-dim nil t)))
-                    ;; The action labels and the dimmed explanation.
-                    (dolist (text '("allow once" "deny session"
-                                    "Session/permanent allow is disabled"))
+                    (dolist (text '("approve" "deny" "feedback"))
                       (let* ((faces (ensure-list
                                      (get-text-property (string-search text body)
                                                         'font-lock-face body)))

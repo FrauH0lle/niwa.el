@@ -10,7 +10,6 @@
 ;;; Code:
 
 (eval-when-compile (require 'cl-lib))
-(require 'niwa-execution-telemetry)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-audit)
 (require 'niwa-utilities)
@@ -85,10 +84,6 @@
 (defvar-local niwa-execution-transcript--completion-index nil
   "(TICK . TABLE) mapping tool-use ids to their newest recorded render data.")
 
-(defvar-local niwa-execution-transcript--archived-update-cache nil
-  "Last published archived updates, keyed by exact tool-use id.
-Each value is (DESCRIPTOR IDENTITY UPDATES); identity guards external changes.")
-
 (defvar-local niwa-execution-transcript--archived-rows nil
   "Execution tool-use ids whose rows were explicitly removed by compaction.")
 
@@ -105,32 +100,20 @@ Each value is (DESCRIPTOR IDENTITY UPDATES); identity guards external changes.")
 (defun niwa-execution-transcript-terminal-render-data (event)
   "Return durable terminal render data projected from EVENT."
   (let* ((facts (copy-tree (plist-get event :facts)))
-         (summary
-          (copy-tree
-           (plist-get (plist-get event :observation) :sandbox-summary)))
-         (render-data
-          (append
-           facts
-           (list :status (if (plist-get (plist-get event :observation) :error)
-                             'error
-                           (niwa-execution-transcript--status facts))
-                 :live-execution-p nil
-                 :output-preview-truncated-p
-                 (plist-get event :whole-output-truncated-p)
-                 :sandbox-facts
-                 (copy-tree
-                  (plist-get (plist-get event :observation) :sandbox-facts))
-                 :permission-approvals
-                 (copy-tree
-                  (plist-get (plist-get event :observation) :permission-approvals))
-                 :execution-error
-                 (copy-tree (plist-get (plist-get event :observation) :error))
-                 :execution-output
-                 (copy-sequence (or (plist-get event :whole-output) ""))))))
-    (if (and summary
-             (niwa-execution-telemetry-sandbox-summary-class summary))
-        (plist-put render-data :sandbox-summary summary)
-      render-data)))
+         (observation (plist-get event :observation)))
+    (append
+     facts
+     (list :status (if (plist-get observation :error)
+                       'error
+                     (niwa-execution-transcript--status facts))
+           :live-execution-p nil
+           :output-preview-truncated-p
+           (plist-get event :whole-output-truncated-p)
+           :permission-approvals
+           (copy-tree (plist-get observation :permission-approvals))
+           :execution-error (copy-tree (plist-get observation :error))
+           :execution-output
+           (copy-sequence (or (plist-get event :whole-output) ""))))))
 
 (defvar niwa-execution-transcript--segment-breadcrumbs
   (make-hash-table :test #'equal)
@@ -565,68 +548,6 @@ after the text changes."
                (list :event event :render-data render-data)
                table))))
 
-(defun niwa-execution-transcript--update-archived-render-data
-    (data-buffer tool-use-id updates &optional token)
-  "Merge UPDATES into TOOL-USE-ID's archived row from DATA-BUFFER.
-Search only this receiving transcript's history, newest first.  Summary
-updates can outlive their Agent row after compaction; never discard them or
-substitute the root transcript for an agent's history.  Return non-nil only
-after publishing the updated archive.  TOKEN belongs to the current
-publication preparation."
-  (when (buffer-live-p data-buffer)
-    (with-current-buffer data-buffer
-      (when-let* ((session niwa--session)
-                  (save-path (niwa-session-save-path session)))
-        (catch 'updated
-          (let ((cached (and niwa-execution-transcript--archived-update-cache
-                             (gethash tool-use-id
-                                      niwa-execution-transcript--archived-update-cache))))
-            (when (and cached (equal updates (nth 2 cached))
-                       (nth 1 cached)
-                       (equal (nth 1 cached)
-                              (niwa-session-artifacts-transcript-segment-identity
-                               session (car cached))))
-              (throw 'updated t)))
-          (dolist (descriptor
-                   (reverse
-                    (niwa-session-artifacts-transcript-segments
-                     session data-buffer niwa--agent-invocation)))
-            (when (and (eq (plist-get descriptor :status) 'readable)
-                       (not (plist-get descriptor :current-p)))
-              (let ((archive
-                     (niwa-session-artifacts-read-transcript-segment
-                      session descriptor)))
-                (unwind-protect
-                    (when (niwa-tool-render-data-update
-                           archive tool-use-id updates)
-                      (with-current-buffer archive
-                        (let ((inhibit-read-only t))
-                          (niwa-session-artifacts-stabilize-gptel-bounds))
-                        (let ((path
-                               (expand-file-name
-                                (or (plist-get descriptor :logical)
-                                    (format "segment-%04d.chat.org"
-                                            (plist-get descriptor :number)))
-                                save-path))
-                              (coding (or buffer-file-coding-system 'utf-8-unix)))
-                          (niwa-session-artifacts-publish-transcript-state
-                           session (niwa-session-root-buffer session) path
-                           (buffer-substring-no-properties (point-min) (point-max))
-                           nil coding nil token)))
-                      (unless niwa-execution-transcript--archived-update-cache
-                        (setq niwa-execution-transcript--archived-update-cache
-                              (make-hash-table :test #'equal)))
-                      (puthash tool-use-id
-                               (list descriptor
-                                     (niwa-session-artifacts-transcript-segment-identity
-                                      session descriptor)
-                                     (copy-tree updates))
-                               niwa-execution-transcript--archived-update-cache)
-                      (throw 'updated t))
-                  (when (buffer-live-p archive)
-                    (with-current-buffer archive (set-buffer-modified-p nil))
-                    (kill-buffer archive)))))))))))
-
 (defun niwa-execution-transcript--defer-terminal-retry (data-buffer token)
   "Queue a fresh retry of DATA-BUFFER if TOKEN does not own its busy gate."
   (when-let* ((session niwa--session)
@@ -679,7 +600,6 @@ Update live rows immediately; defer only work that can publish committed bytes."
                     (t
                      (let ((route
                             (cond
-                             ((not (eq (plist-get event :type) 'terminal)) 'update)
                              ((niwa-execution-transcript--archived-row-p
                                data-buffer tool-use-id) 'archived)
                              ((niwa-execution-transcript--nested-tool-use-id-p
@@ -688,9 +608,6 @@ Update live rows immediately; defer only work that can publish committed bytes."
                                   (not (niwa-execution-transcript--defer-terminal-retry
                                         data-buffer token))
                                   (pcase route
-                                    ('update
-                                     (niwa-execution-transcript--update-archived-render-data
-                                      data-buffer tool-use-id render-data token))
                                     ('archived
                                      (setq writing-archive-p t)
                                      (niwa-execution-transcript--record-archived-terminal

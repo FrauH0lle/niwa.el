@@ -5,8 +5,8 @@
 ;; against a headless compositor.  With cheaper presentation enabled, a
 ;; Lisp thread shows a hidden frame: waiting for the map event runs
 ;; GTK's own main loop iteration in that thread, which painted with the
-;; main thread's GL context and crashed.  The main thread yields the Lisp
-;; lock without holding GTK's main context while the worker maps its frame.
+;; main thread's GL context and crashed.  The main thread gives up GTK's
+;; main context, then yields the Lisp lock while the worker maps its frame.
 ;; Observations go to the file named by NIWA_NATIVE_RESULT.
 
 ;;; Code:
@@ -65,6 +65,15 @@
       (when (frame-visible-p other)
         (error "Frame was already visible before the worker started"))
       (present-wayland-thread--checkpoint 'starting-worker)
+      ;; Emacs's `xg_select' never returns GTK's context once it starts with
+      ;; an event pending.  The worker would then wait for that context while
+      ;; holding the Lisp lock.  Force that state, then release the context.
+      (module-load (getenv "NIWA_NATIVE_SYNC_MODULE"))
+      (niwa-test-wayland-queue-idle)
+      (sleep-for 0.01)
+      (setq present-wayland-thread--results
+            (plist-put present-wayland-thread--results :context-released
+                       (niwa-test-wayland-release-context)))
       (let* ((main (current-thread))
              (worker (make-thread
                       (lambda ()

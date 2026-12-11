@@ -310,38 +310,6 @@ The current buffer is the owning view."
        (should (string-search "◆ Prompt" text))
        (should-not (string-search "Read: /tmp/example.el" text)))))
 
-  :doc "collapsed tools retain material sandbox disclosure"
-  (niwa-view-test--with-buffers
-   (with-current-buffer data-buf
-     (insert "sandboxed tool source\n"))
-   (with-current-buffer view-buf
-     (let* ((source (cons 1 (with-current-buffer data-buf (point-max))))
-            (rendering
-             '(:header "Bash: test"
-                       :body "test output\n"
-                       :body-mode text-mode
-                       :sandbox-summary
-                       (:attempt-count 1 :started-count 1 :refused-count 0
-                                       :sandbox bubblewrap :filesystem workspace-write
-                                       :network unrestricted :proc fresh
-                                       :additional-read-count 0 :additional-write-count 1))))
-       (let ((inhibit-read-only t))
-         (goto-char (niwa-view-transcript-tail))
-         (niwa-view--render-expanded-body rendering source))
-       (cl-letf (((symbol-function 'niwa-view--segment-rendering)
-                  (lambda (_buf _start _end &optional _collapsed-only)
-                    rendering)))
-         (goto-char (point-min))
-         (search-forward "test output")
-         (niwa-view-toggle-section)
-         (let ((text (buffer-substring-no-properties
-                      (point-min) (niwa-view-transcript-tail))))
-           (should (string-match-p "Bash: test" text))
-           (should (string-match-p
-                    "Sandbox:.*network access allowed.*additional filesystem write access"
-                    text))
-           (should-not (string-match-p "test output" text)))))))
-
   :doc "collapsing a compound tool takes its nested call rows with it"
   (niwa-view-test--with-buffers
    (with-current-buffer data-buf
@@ -482,6 +450,7 @@ The current buffer is the owning view."
                                  (niwa-view-transcript-tail) t))))
 
   :doc "TAB toggles running and completed Agent rows; RET opens transcripts"
+  (require 'niwa-view-agent)
   (dolist (status '(running completed))
     (niwa-view-test--with-buffers
      (with-current-buffer data-buf

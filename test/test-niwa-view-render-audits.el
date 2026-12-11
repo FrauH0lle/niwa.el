@@ -432,7 +432,7 @@
 (niwa-deftest niwa-view--render-tool-call/direct-terminal ()
   ,test
   (test)
-  :doc "a running Bash row retains its material sandbox summary on progress"
+  :doc "a running Bash row shows its progress tail without a truncation notice"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
      (niwa-tool--create :name "Bash" :category "niwa"
@@ -446,19 +446,11 @@
       (let ((row (niwa-view--render-tool-call
                   '(:name "Bash" :tool-use-id "direct-progress"
                     :args (:command "seq 7; sleep 30") :result "initial"
-                    :render-data
-                    (:status success :state running
-                     :sandbox-summary
-                     (:attempt-count 1 :started-count 1 :sandbox unavailable
-                      :filesystem unrestricted :network unrestricted)))
+                    :render-data (:status success :state running))
                   (current-buffer))))
-        (should (equal 'unavailable
-                       (plist-get (plist-get row :sandbox-summary) :sandbox)))
         (should (string-match-p "1\n2\n3\n4\n5\n6\n7"
                                 (plist-get row :body)))
-        (should-not (string-match-p "output truncated" (plist-get row :header)))
-        (should (string-match-p "Sandbox:.*without confinement"
-                                (niwa-view--rendering-header-block row))))))
+        (should-not (string-match-p "output truncated" (plist-get row :header))))))
   :doc "direct ToolCall Bash reconciles retained failure and output with its child ID"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
@@ -534,36 +526,6 @@
             (should (string-match-p "Failed to start process: spawning child process"
                                     (plist-get row :body)))
             (should-not (string-match-p "execution_id=" (plist-get row :body))))))))
-  :doc "a direct Bash keeps its terminal sandbox disclosure on the outer row"
-  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
-    (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
-                           :renderer #'niwa-tool-exec--render-bash))
-    (niwa-tool-register
-     (niwa-tool--create :name "ToolCall" :category "niwa"
-                           :renderer #'ignore))
-    (with-temp-buffer
-      (let* ((data (current-buffer))
-             (summary '(:attempt-count 1 :started-count 1 :refused-count 0
-                        :sandbox direct :filesystem unrestricted
-                        :network unrestricted))
-             (call '(:name "ToolCall" :tool-use-id "outer"
-                     :result "INITIAL OUTPUT" :render-data
-                     (:kind ptc :direct-tool "Bash" :outcome completed
-                      :calls ((:id "outer/1" :tool "Bash" :status success
-                               :args (:command "make test")
-                               :render-data (:execution-id "exec-1"
-                                             :state running)))))))
-        (niwa-execution-transcript-handle-event
-         (list :type 'terminal :data-buffer data :tool-use-id "outer/1"
-               :owner "/root" :whole-output "FINAL OUTPUT"
-               :facts (list :execution-id "exec-1" :command "make test"
-                            :state 'completed :outcome 'success :exit-code 0
-                            :sandbox-summary summary)))
-        (let ((after (niwa-view--render-tool-call call data)))
-          (should (equal summary (plist-get after :sandbox-summary)))
-          (should (string-match-p "Sandbox:.*unrestricted"
-                                  (niwa-view--rendering-header-block after)))))))
   :doc "a live direct Bash child uses the cached progress tail and elapsed time"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
@@ -585,9 +547,6 @@
                       '(:name "ToolCall" :tool-use-id "outer"
                         :result "OLD OUTPUT" :render-data
                         (:kind ptc :direct-tool "Bash" :outcome completed
-                         :sandbox-summary
-                         (:attempt-count 1 :started-count 1 :sandbox unavailable
-                          :filesystem unrestricted :network unrestricted)
                          :calls ((:id "outer/1" :tool "Bash" :status success
                                   :args (:command "make test")
                                   :render-data (:state running
@@ -595,8 +554,6 @@
                       data)))
             (should (string-match-p "running · 7s" (plist-get row :header)))
             (should (string-match-p "NEW OUTPUT" (plist-get row :body)))
-            (should (equal 'unavailable
-                           (plist-get (plist-get row :sandbox-summary) :sandbox)))
             (should-not (string-match-p "OLD OUTPUT" (plist-get row :body)))))))))
 
 (niwa-deftest niwa-view-audit-breadcrumb-present-p ()
@@ -700,15 +657,9 @@
                         '(:id "outer/1" :tool "Bash" :status success
                           :args (:command "make test") :result "OLD OUTPUT"
                           :render-data (:execution-id "exec-1" :state running
-                                        :sandbox-summary
-                                        (:attempt-count 1 :started-count 1
-                                         :sandbox unavailable :filesystem unrestricted
-                                         :network unrestricted)
                                         :wall-time-seconds 0.25)))))
               (should (string-match-p "running · 7s" (plist-get row :header)))
               (should (string-match-p "NEW OUTPUT" (plist-get row :body)))
-              (should (equal 'unavailable
-                             (plist-get (plist-get row :sandbox-summary) :sandbox)))
               (should-not (string-match-p "OLD OUTPUT" (plist-get row :body))))))))))
 
 (niwa-deftest niwa-view-child-call-rendering-retained-output ()
@@ -1706,16 +1657,13 @@
 (niwa-deftest niwa-view-audit-retained-disclosures ()
   ,test
   (test)
-  :doc "read-only preview warns about missing bytes and preserves sandbox boundary"
+  :doc "read-only preview warns about missing bytes"
   (with-temp-buffer
     (insert (niwa--format-hook-audit-record
              '(:type execution-completion :tool-use-id "bounded-call"
                :render-data (:execution-output "partial output"
                              :output-preview-truncated-p t
-                             :omitted-output-bytes 123
-                             :sandbox-summary (:attempt-count 1 :started-count 1
-                                               :sandbox off :filesystem unrestricted
-                                               :network unrestricted)))))
+                             :omitted-output-bytes 123))))
     (let ((niwa--data-buffer (current-buffer)))
       (unwind-protect
           (cl-letf (((symbol-function 'display-buffer) (lambda (buffer) buffer)))
@@ -1723,8 +1671,6 @@
                            '(:tool-use-id "bounded-call" :command "echo many"))))
               (with-current-buffer result
                 (should (derived-mode-p 'special-mode))
-                (should (string-match-p "Sandbox:.*ran without confinement"
-                                        (buffer-string)))
                 (should (string-match-p "Output truncated:.*retained preview"
                                         (buffer-string)))
                 (should (string-match-p "partial output" (buffer-string))))))

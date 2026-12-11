@@ -26,7 +26,6 @@
 ;;                In-flight calls enter as running tools.
 ;;   :completion  For a completion, (KEY . STATUS): KEY identifies the
 ;;                execution, STATUS is its outcome word.
-;;   :unconfined  Non-nil for a tool that ran without sandbox confinement.
 ;;   :scope       Compared with `equal'; a change ends the run.
 ;;
 ;; Callers may add their own keys; entries are returned unchanged.
@@ -123,14 +122,12 @@ commands (2 failed)'; then distinct completions by outcome, then messages."
 
 (defun niwa-activity-group--group (entries)
   "Return the group of run ENTRIES, which start and end with members."
-  (let ((running 0) (failed 0) (tools 0) warning unconfined members)
+  (let ((running 0) (failed 0) (tools 0) warning members)
     (dolist (entry entries)
       (unless (eq (plist-get entry :role) 'transparent)
         (push entry members)
         (when (eq (plist-get entry :kind) 'tool)
           (cl-incf tools)
-          (when (plist-get entry :unconfined)
-            (setq unconfined t))
           (pcase (plist-get entry :status)
             ('running (setq running (1+ running)))
             ('failed (setq failed (1+ failed)))
@@ -144,7 +141,6 @@ commands (2 failed)'; then distinct completions by outcome, then messages."
           :failed failed
           :tools tools
           :warning warning
-          :unconfined unconfined
           :status (cond ((> running 0) 'running)
                         ((and (> failed 0) (= failed tools)) 'failed)
                         ((or (> failed 0) warning) 'warning)
@@ -164,8 +160,7 @@ stay single.
 A group is a plist: `:group' t, `:entries' its member and enclosed
 transparent entries, `:ids' their `:id's, `:summary', `:running' (running
 tools), `:failed' (failed tools), `:tools' (all tools), `:warning' (non-nil
-when a tool warned),
-`:unconfined' (non-nil when a tool ran without sandbox confinement), and
+when a tool warned), and
 `:status', which is `running', `failed', `warning' or `completed'.  The
 summary counts each tool's failures beside it.  A group is `failed' only
 when every tool failed; some failures make it `warning'.  Running and

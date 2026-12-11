@@ -323,7 +323,6 @@
   (niwa-view-composer-graphical--with-chat
     (let ((niwa-view-spinner-animate nil)
           (view-text (with-current-buffer view-buf (buffer-string))))
-      (should (string-match-p "\\`\\[[^]\n]+\\]" (niwa-view-test--rail-text)))
       (niwa-view-composer-graphical--type "unsent draft")
       (let ((draft-start (niwa-view-composer-draft-start))
             (draft-point (point)))

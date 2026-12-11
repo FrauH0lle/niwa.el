@@ -689,8 +689,7 @@
              :working-directory "/ssh:user@host:/srv/project/"
              :execution-target target)))
       (setf (niwa-execution-target-readiness target)
-            '(:status ready :sandbox-mode best-effort
-              :sandbox-status bubblewrap)
+            '(:status ready)
             (niwa-session-lease remote-session) '(:state owned))
       (with-current-buffer data-buf
         (setq-local niwa--session remote-session))
@@ -716,8 +715,7 @@
              :working-directory "/ssh:user@host:/srv/project/"
              :execution-target target)))
       (setf (niwa-execution-target-readiness target)
-            '(:status not-probed :sandbox-mode best-effort
-              :sandbox-status unavailable)
+            '(:status not-probed)
             (niwa-session-lease remote-session) '(:state owned)
             (niwa-session-pending-publication remote-session)
             '(:reason "remote write failed"))
@@ -730,7 +728,6 @@
                                   (niwa-menu--header))
                                  "\n"))))
               (should (string-match-p "target not-probed" alert))
-              (should (string-match-p "sandbox unavailable" alert))
               (should (string-match-p "publication pending" alert))))
         ;; The header is what this case is about; leaving the substituted
         ;; session in the buffer would make teardown warn about saving it.
@@ -772,8 +769,7 @@
              :working-directory "/ssh:user@host:/srv/project/"
              :execution-target target)))
       (setf (niwa-execution-target-readiness target)
-            '(:status ready :sandbox-mode best-effort
-              :sandbox-status bubblewrap)
+            '(:status ready)
             (niwa-session-lease remote-session) '(:state owned))
       (with-current-buffer data-buf
         (setq-local niwa--session remote-session))
@@ -784,7 +780,6 @@
 			    (should (string-match-p "Session info\nremote" text))
               (should (string-match-p "Target.*ssh:user@host" text))
 			    (should (string-match-p "Support tier +supported\nReadiness +ready" text))
-			    (should (string-match-p "Sandbox +bubblewrap" text))
               (should (string-match-p "Persistence" text))
 			    (should (string-match-p "Lease +owned\nPublication +published"
                                       text))

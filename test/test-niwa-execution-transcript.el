@@ -18,7 +18,6 @@
           "niwa-engine-test-support"))
 (require 'gptel)
 (require 'niwa-agents)
-(require 'niwa-agent-conversation)
 (require 'niwa-execution-target)
 (require 'niwa-execution)
 (require 'niwa-execution-transcript)
@@ -80,92 +79,6 @@ only through a publication, never a plain file under the save path."
                        collect (list logical :published published
                                      :sha256 (secure-hash 'sha256 bytes))))))
 
-(niwa-deftest niwa-execution-transcript--update-archived-render-data ()
-  ,test
-  (test)
-  :doc "retained Agent summary reaches its own archived row through refresh"
-  (dolist (nested '(nil t))
-    (let* ((directory (make-temp-file "niwa-summary-archive-" t))
-           (parent (generate-new-buffer " *summary-parent*"))
-           (session (niwa-session--create :save-path directory))
-           (archive "agents/parent.compact-0001.chat.org")
-           (id (if nested "outer/1" "outer"))
-           (summary '(:attempt-count 3 :started-count 3 :refused-count 0
-                      :sandbox off :filesystem unrestricted :network unrestricted))
-           (invocation (niwa-agent-invocation--create
-                        :agent-id "retained" :path "/root/retained"
-                        :parent-data-buffer parent :parent-tool-use-id id
-                        :sandbox-summary-cell (list summary))))
-      (unwind-protect
-          (progn
-            (niwa-execution-transcript-test--publish
-             session
-             (list
-              (cons archive
-                    (with-temp-buffer
-                      (niwa--transcript-org-mode)
-                      (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
-                      (insert "#+begin_tool (Agent)\n")
-                      (insert (propertize
-                               (concat "(:name \"Agent\" :args nil)\n\nstarted\n"
-                                       (niwa-tool-render-data-format
-                                        (if nested
-                                            '(:kind ptc :calls
-                                              ((:id "outer/1" :tool "Agent"
-                                                :render-data (:kind collaboration-event :agent-id "retained"))))
-                                          '(:kind collaboration-event :agent-id "retained"))
-                                        "outer"))
-                               'gptel '(tool . "outer")))
-                      (insert "#+end_tool\n")
-                      (niwa-session-artifacts-stabilize-gptel-bounds)
-                      (buffer-substring-no-properties (point-min) (point-max))))))
-            (with-current-buffer parent
-              (setq-local niwa--session session
-                          niwa--agent-invocation invocation
-                          buffer-file-name (file-name-concat directory "agents/parent.chat.org"))
-              (insert "unsent draft must stay here\n"))
-            (cl-letf (((symbol-function 'niwa-agent-conversation--sync-entry) #'ignore)
-                      ((symbol-function 'niwa-agent-conversation--render-data-bounds)
-                       (lambda (&rest _) nil)))
-              (let (diagnostics)
-                (niwa-test--with-captured-diagnostics diagnostics
-                  (cl-letf (((symbol-function 'niwa-session-artifacts-publish-transcript-state)
-                             (lambda (&rest _) (error "Injected archive failure"))))
-                    (niwa-agent-conversation-refresh invocation)))
-                (should (string-match-p "Injected archive failure" diagnostics)))
-              (with-current-buffer parent
-                (should (gethash id niwa-execution-transcript--pending-terminals)))
-              ;; The publication contract is tested elsewhere; adopt its bytes.
-              (cl-letf (((symbol-function 'niwa-session-artifacts-publish-transcript-state)
-                         (lambda (session _root path content &rest _)
-                           (niwa-execution-transcript-test--publish
-                            session
-                            (list (cons (file-relative-name
-                                         path (niwa-session-save-path session))
-                                        content))))))
-                (niwa-agent-conversation-refresh invocation)
-                ;; Identical refreshes must not parse/rewrite the archived file.
-                (cl-letf (((symbol-function 'niwa-session-artifacts-read-transcript-segment)
-                           (lambda (&rest _) (error "Redundant archive read"))))
-                  (niwa-agent-conversation-refresh invocation))))
-            (with-current-buffer parent
-              (should (= 0 (hash-table-count niwa-execution-transcript--pending-terminals)))
-              (should (equal "unsent draft must stay here\n" (buffer-string))))
-            (with-temp-buffer
-              (insert (decode-coding-string
-                       (niwa-session-artifacts-read-artifact session archive)
-                       'utf-8-unix))
-              (niwa--transcript-org-mode)
-              (niwa-transcript-restore-properties)
-              (should (equal summary (plist-get
-                                      (niwa-tool-render-data-for-tool (current-buffer) id)
-                                      :sandbox-summary)))
-              (should-not (string-search "unsent draft" (buffer-string)))))
-        (when (buffer-live-p parent)
-          (with-current-buffer parent (set-buffer-modified-p nil))
-          (kill-buffer parent))
-        (delete-directory directory t)))))
-
 (niwa-deftest niwa-execution-transcript-terminal-render-data ()
   ,test
   (test)
@@ -198,42 +111,6 @@ only through a publication, never a plain file under the save path."
                 (plist-get
                  (niwa-tool-render-data-for-tool (current-buffer) "approved-call")
                  :permission-approvals))))))
-  :doc "omits the default sandbox boundary"
-  (should-not
-   (plist-member
-    (niwa-execution-transcript-terminal-render-data
-     '(:facts (:outcome success)
-              :observation
-              (:sandbox-summary
-               (:attempt-count 1 :started-count 1 :refused-count 0
-                               :sandbox bubblewrap :filesystem workspace-write
-                               :network isolated :proc fresh
-                               :additional-read-count 0 :additional-write-count 0))))
-    :sandbox-summary))
-  :doc "omits additional read-only access"
-  (should-not
-   (plist-member
-    (niwa-execution-transcript-terminal-render-data
-     '(:facts (:outcome success)
-              :observation
-              (:sandbox-summary
-               (:attempt-count 1 :started-count 1 :refused-count 0
-                               :sandbox bubblewrap :filesystem workspace-write
-                               :network isolated :proc fresh
-                               :additional-read-count 2 :additional-write-count 0))))
-    :sandbox-summary))
-  :doc "keeps a material sandbox boundary"
-  (should
-   (plist-get
-    (niwa-execution-transcript-terminal-render-data
-     '(:facts (:outcome success)
-              :observation
-              (:sandbox-summary
-               (:attempt-count 1 :started-count 1 :refused-count 0
-                               :sandbox bubblewrap :filesystem workspace-write
-                               :network isolated :proc fresh
-                               :additional-read-count 0 :additional-write-count 1))))
-    :sandbox-summary))
   :doc "reports cumulative preview truncation after individually complete polls"
   (let* ((niwa-execution-inline-output-limit 2000)
          (record (niwa-execution--record-create)))
@@ -1519,50 +1396,7 @@ only through a publication, never a plain file under the save path."
                                                   (should (= 1
                                                              (length
                                                               (niwa-transcript-audit-records
-                                                               (buffer-string) 'execution-completion)))))
-                                                ;; A late Agent summary must update its published
-                                                ;; compaction archive, not the poisoned fixed cache.
-                                                (let* ((logical "agents/remote-call.compact-0001.chat.org")
-                                                       (path (file-name-concat session-dir logical))
-                                                       (text
-                                                        (with-temp-buffer
-                                                          (niwa--transcript-org-mode)
-                                                          (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
-                                                          (insert "#+begin_tool (Agent)\n")
-                                                          (insert (propertize
-                                                                   (concat "(:name \"Agent\")\nstarted\n"
-                                                                           (niwa-tool-render-data-format
-                                                                            '(:kind collaboration-event :agent-id "child")
-                                                                            "agent-call"))
-                                                                   'gptel '(tool . "agent-call")))
-                                                          (insert "#+end_tool\n")
-                                                          (niwa-session-artifacts-stabilize-gptel-bounds)
-                                                          (buffer-string)))
-                                                       (updates '(:sandbox-summary
-                                                                  (:attempt-count 1 :started-count 1
-                                                                   :sandbox off))))
-                                                  (niwa-session-artifacts-publish-transcript-state
-                                                   session root-buffer path text nil)
-                                                  (write-region "poisoned archive cache" nil path nil 'silent)
-                                                  (niwa-execution-transcript-store-pending-terminal
-                                                   buffer '(:tool-use-id "agent-call") updates)
-                                                  (niwa-execution-transcript-retry-pending-terminals buffer)
-                                                  (with-current-buffer buffer
-                                                    (should-not (gethash "agent-call"
-                                                                         niwa-execution-transcript--pending-terminals)))
-                                                  (with-temp-buffer
-                                                    (insert (decode-coding-string
-                                                             (niwa-session-artifacts-read-artifact session logical t)
-                                                             'utf-8-unix))
-                                                    (niwa--transcript-org-mode)
-                                                    (niwa-transcript-restore-properties)
-                                                    (should (equal (plist-get updates :sandbox-summary)
-                                                                   (plist-get
-                                                                    (niwa-tool-render-data-for-tool
-                                                                     (current-buffer) "agent-call")
-                                                                    :sandbox-summary)))
-                                                    (should-not (string-search "poisoned" (buffer-string)))
-                                                    (should-not (string-search "pending prompt" (buffer-string))))))
+                                                               (buffer-string) 'execution-completion))))))
         (when (and session (niwa-session-lease session))
           (ignore-errors
             (niwa-session-durability-lease-release session-dir session)))

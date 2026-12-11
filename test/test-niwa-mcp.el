@@ -491,7 +491,7 @@ once `connect' returns."
       (should (= #o700 (file-modes root)))
       (should (equal root (niwa-mcp-socket-root)))))
 
-  :doc "the first established directory stays fixed for servers and confinement"
+  :doc "the first established socket directory stays fixed for servers"
   (niwa-mcp-test--with-runtime
     (let ((root (niwa-mcp-socket-root))
           (process-environment (cons (concat "XDG_RUNTIME_DIR="

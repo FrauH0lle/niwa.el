@@ -5,8 +5,8 @@
 ;; Argument-aware inspection policy for Git 2.56.  Classification alone does
 ;; not authorize an ordinary Git launch: callers must execute the argv returned
 ;; by `niwa-bash-git-prepare', and must fail closed if preparation fails.
-;; Shell parsing, quoting, resource permissions and confinement belong to the
-;; caller.  This module neither parses shell text nor grants filesystem access.
+;; Shell parsing, quoting and resource permissions belong to the caller.
+;; This module neither parses shell text nor grants filesystem access.
 ;;
 ;; Keep normal repository, user and system config, overriding only unsafe
 ;; inspection behavior.  Built-in command names cannot be replaced by aliases.
@@ -28,8 +28,7 @@
 ;; entry at the actual execution target, then installs only fixed inspection
 ;; controls.  GNU env's NUL-delimited enumeration also covers names that Bash
 ;; cannot import as shell variables.  This is not a defense against an untrusted
-;; Git/env executable, PATH, dynamic loader or Git bug;
-;; ordinary child confinement and trusted executable resolution still apply.
+;; Git/env executable, PATH, dynamic loader or Git bug.
 
 ;;; Code:
 

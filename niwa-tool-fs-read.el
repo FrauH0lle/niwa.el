@@ -125,9 +125,7 @@ Read state rather than waiting here: a wait would re-enter the event loop
 from gptel's process callbacks, where quitting is inhibited.  A helper that
 could not run, and any error K raises, settle the Read as an error."
   ;; Converters (pdfinfo, pdftoppm, ImageMagick) open READ-PATHS by name, not
-  ;; through a pin.  They are safe against a swapped symlink only because they
-  ;; run under the same confinement as any process that could swap it, which
-  ;; masks protected trees by canonical path -- like Grep and Glob.
+  ;; through a pin, so the child open can race a symlink change.
   (if niwa-tool-fs-read--synchronous
       (let* ((result (niwa-execution-run-helper
                       name command read-paths writable-roots

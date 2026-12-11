@@ -828,8 +828,8 @@
       (niwa-execution-target-probe target)
       (should (= 5 lookups))
       (should (= 1 fingerprints))
-      ;; An unchanged target costs one target command and no capability,
-      ;; environment, or sandbox work.
+      ;; An unchanged target costs one target command and no capability or
+      ;; environment work.
       (niwa-execution-target-observe-incarnation target)
       (should (= 5 lookups))
       (should (= 2 fingerprints))
@@ -993,8 +993,7 @@
                 'niwa-execution-target--local-incarnation)
                (lambda () incarnation)))
       (let ((target (niwa-execution-target-create default-directory)))
-        (setf (niwa-execution-target-readiness target)
-              '(:status ready :sandbox-mode nil))
+        (setf (niwa-execution-target-readiness target) '(:status ready))
         (setq incarnation "replacement-incarnation")
         (niwa-execution-target-probe target)
         (should (niwa-execution-target-incarnation-changed-p target))
@@ -1179,16 +1178,6 @@
     (should (string-match-p
              "Host unavailable"
              (niwa-execution-target-readiness-message target))))
-
-  :doc "reports required sandbox failure and retry guidance"
-  (let ((target (niwa-execution-target-create
-                 "/ssh:user@host:/srv/project/")))
-    (setf (niwa-execution-target-readiness target)
-          '(:status blocked :reason sandbox-unavailable
-            :sandbox-reason "User namespaces disabled"))
-    (let ((message (niwa-execution-target-readiness-message target)))
-      (should (string-match-p "User namespaces disabled" message))
-      (should (string-match-p "niwa-retry-target-readiness" message))))
 
   :doc "reports ready targets compactly"
   (let ((target (niwa-execution-target-create
