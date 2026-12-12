@@ -1522,19 +1522,22 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (string-search (make-string 100 ?t) result))
     (should-not (string-search "Output truncated" result)))
   :doc "prints shared structure once in live and batch results"
-  (dolist (mode '("live" "batch"))
-    (let (result)
-      (niwa-tool-exec-test--call-eval
-       (lambda (r)
-         (setq result (niwa-tool-exec-test--handler-result r)))
-       ;; Without shared-structure notation this prints 2^22 leaves.
-       (list :expression "(let ((x 1)) (dotimes (_ 22) (setq x (cons x x))) x)"
-             :mode mode))
-      (let ((deadline (+ (float-time) 30)))
-        (while (and (not result) (< (float-time) deadline))
-          (accept-process-output nil 0.05)))
-      (should (string-search "#1=" result))
-      (should (< (length result) 4096))))
+  (dolist (expression
+           ;; Without shared-structure notation these print 2^22 leaves and,
+           ;; for the function's constants, more than 8 MB.
+           '("(let ((x 1)) (dotimes (_ 22) (setq x (cons x x))) x)"
+             "(let ((x (make-string 512 ?a))) (dotimes (_ 14) (setq x (vector x x))) (make-byte-code 0 \"\" x 0))"))
+    (dolist (mode '("live" "batch"))
+      (let (result)
+        (niwa-tool-exec-test--call-eval
+         (lambda (r)
+           (setq result (niwa-tool-exec-test--handler-result r)))
+         (list :expression expression :mode mode))
+        (let ((deadline (+ (float-time) 30)))
+          (while (and (not result) (< (float-time) deadline))
+            (accept-process-output nil 0.05)))
+        (should (string-search "#1=" result))
+        (should (< (length result) 4096)))))
   :doc "reports eval errors"
   (let (result)
     (niwa-tool-exec-test--call-eval

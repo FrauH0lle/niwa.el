@@ -28,3 +28,7 @@ process's authority; it is not sandboxed. Keep editor work short. Do not use
 Eval to work around a tool denial. For slow local Lisp computation use batch.
 Live Eval cannot ask minibuffer questions: they and passphrase prompts signal
 an error.
+
+The result prints shared structure once: `#1=` labels an object and `#1#`
+refers to it. Printing inside the form does not; bind `print-circle` to `t`
+before printing a function, closure or struct yourself.
