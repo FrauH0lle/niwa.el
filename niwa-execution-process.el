@@ -253,7 +253,10 @@ SERVICE keeps pipe stdin open, omits the spool and observes exits by sentinel."
     process-environment))
 
 (defun niwa-execution-process--localize-command (command workdir target)
-  "Return COMMAND in TARGET's native path domain for WORKDIR."
+  "Return COMMAND in TARGET's native path domain for WORKDIR.
+Only whole arguments are validated.  Joined options like `--opt=PATH'
+pass unchanged.  This is not a security boundary: the target's native
+filesystem cannot resolve a TRAMP name on another target."
   (let ((target (or target (niwa-execution-target-create workdir))))
     (mapcar (lambda (argument)
               (if (stringp argument)
