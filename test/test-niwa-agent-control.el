@@ -1955,6 +1955,128 @@
           'waiting)
     (should-not (niwa-agent-control--capacity-p session))))
 
+(defmacro niwa-agent-control-test--with-lag (&rest body)
+  "Run BODY with the process-wide lag gate closed and releases run inline."
+  (declare (indent 0))
+  `(let ((niwa-admission-lag-gate t)
+         (niwa-admission--stalls nil)
+         (niwa-admission--closed-since 1.0)
+         (niwa-admission--calm-since nil)
+         (niwa-admission--waiters nil)
+         (niwa-admission--grants nil)
+         (niwa-admission--timer nil)
+         (niwa-admission--noticed 1.0))
+     (cl-letf (((symbol-function 'run-at-time)
+                (lambda (_time _repeat function &rest args)
+                  (apply function args) nil)))
+       ,@body)))
+
+(niwa-deftest niwa-agent-control--delay-spawn (:quiet t)
+  ,test
+  (test)
+  :doc "a spawn waits for the lag gate, then reserves and prepares once"
+  (let ((session (niwa-agent-control-test--session))
+        (buffer (generate-new-buffer " *agent-control-lag-spawn*"))
+        prepared outcomes cancel)
+    (unwind-protect
+        (niwa-agent-control-test--with-lag
+          (cl-letf (((symbol-function 'niwa-agent-runtime-prepare-task)
+                     (lambda (_agent _description _message path _callback &rest _)
+                       (push path prepared))))
+            (with-current-buffer buffer
+              (setq-local niwa--session session)
+              (setq cancel (niwa-agent-control-spawn
+                            session "late" "Task"
+                            (lambda (value) (push value outcomes)))))
+            (should (functionp cancel))
+            (should-not (niwa-session-agent-reservations session))
+            (should-not prepared)
+            (should-not outcomes)
+            (niwa-admission--open)
+            (should (equal '("/root/late") prepared))
+            (should (assoc "/root/late" (niwa-session-agent-reservations session)))
+            ;; Reopening again never starts the same spawn twice.
+            (niwa-admission--open)
+            (should (= 1 (length prepared)))
+            ;; Cancelling after admission reaches the real preparation.
+            (funcall cancel)
+            (should (equal '((:outcome aborted)) outcomes))
+            (should-not (niwa-session-agent-reservations session))))
+      (kill-buffer buffer)))
+
+  :doc "cancelling a waiting spawn aborts it without a reservation"
+  (let ((session (niwa-agent-control-test--session))
+        (buffer (generate-new-buffer " *agent-control-lag-cancel*"))
+        prepared outcomes)
+    (unwind-protect
+        (niwa-agent-control-test--with-lag
+          (cl-letf (((symbol-function 'niwa-agent-runtime-prepare-task)
+                     (lambda (&rest _) (push t prepared))))
+            (with-current-buffer buffer
+              (setq-local niwa--session session)
+              (funcall (niwa-agent-control-spawn
+                        session "gone" "Task"
+                        (lambda (value) (push value outcomes)))))
+            (should (equal '((:outcome aborted)) outcomes))
+            (niwa-admission--open)
+            (should-not prepared)
+            (should-not (niwa-session-agent-reservations session))))
+      (kill-buffer buffer)))
+
+  :doc "a full tree fails at once instead of waiting for the gate"
+  (let ((session (niwa-agent-control-test--session))
+        (buffer (generate-new-buffer " *agent-control-lag-full*")))
+    (setf (niwa-session-agent-turn-capacity session) 1
+          (niwa-session-agent-registry session)
+          (list (cons "/root/busy" (niwa-agent-record--create
+                                    :path "/root/busy" :activity 'running))))
+    (unwind-protect
+        (niwa-agent-control-test--with-lag
+          (with-current-buffer buffer
+            (setq-local niwa--session session)
+            (should-error (niwa-agent-control-spawn session "more" "Task" #'ignore)
+                          :type 'user-error))
+          (should-not niwa-admission--waiters))
+      (kill-buffer buffer))))
+
+(niwa-deftest niwa-agent-control--lag-admit-p (:quiet t)
+  ,test
+  (test)
+  :doc "mail for an idle agent waits for the lag gate and starts it once"
+  (let* ((session (niwa-agent-control-test--session))
+         (root (generate-new-buffer " *agent-control-lag-mail*"))
+         (record (niwa-agent-record--create :path "/root/a" :activity 'idle))
+         started)
+    (setf (niwa-session-root-buffer session) root
+          (niwa-session-agent-registry session) (list (cons "/root/a" record)))
+    (with-current-buffer root (setq-local niwa--session session))
+    (unwind-protect
+        (niwa-agent-control-test--with-lag
+          (cl-letf (((symbol-function 'niwa-agent-control--dispatch-followup)
+                     (lambda (_session record message &rest _)
+                       (push (list (niwa-agent-record-path record) message) started)
+                       (setf (niwa-agent-record-activity record) 'running)))
+                    ((symbol-function 'niwa-agent-control--schedule-agent-wakes)
+                     (lambda (session)
+                       (niwa-agent-control--offer-agent-wakes session))))
+            (with-current-buffer root
+              (should (eq 'lag (plist-get (niwa-agent-control-send-message
+                                           session "/root/a" "Next step")
+                                          :delivery))))
+            (niwa-agent-control--offer-agent-wakes session)
+            (should-not started)
+            (should (equal "editor lag"
+                           (plist-get (cadr (niwa-agent-control-list-agents session))
+                                      :delayed_by)))
+            (niwa-admission--open)
+            (should (equal `(("/root/a" ,niwa-agent-control--wake-prompt)) started))
+            (should-not (plist-get (cadr (niwa-agent-control-list-agents session))
+                                   :delayed_by))
+            (niwa-admission--open)
+            (niwa-agent-control--offer-agent-wakes session)
+            (should (= 1 (length started)))))
+      (kill-buffer root))))
+
 (niwa-deftest niwa-agent-control-clear-agent-wakes ()
   ,test
   (test)

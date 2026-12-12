@@ -27,7 +27,7 @@ Send a message to a retained agent, starting its turn if idle.
 - Omit `target` to message your immediate parent. Root has no parent and must
   supply a target. Explicit targets accept a canonical path, including `/root`,
   or a relative descendant path. Success returns an empty result, or a short notice when the target must
-  wait for an active-turn slot.
+  wait for an active-turn slot or for editor lag to ease.
 - An active recipient reads mail before its next model sample in FIFO order.
   Delivery does not interrupt an in-flight response, tool call, or prompt.
   An idle recipient starts a turn; mail to `/root` uses the Background event

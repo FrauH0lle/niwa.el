@@ -20,6 +20,8 @@ List addressable agents retained by the current root session.
 - A non-root agent in an active turn also has `quiet_seconds`: time since its
   last tool call or streamed model output. A large value during `running` suggests
   a stall; during `waiting` or a blocked state it may be expected.
+- An idle agent with `delayed_by: "editor lag"` has mail waiting while Emacs is
+  lagging; it starts by itself when the lag eases, within five minutes.
 - With `scope="workspace"`, each row in `sessions` has an `address`, a `title`,
   and a `state` (`idle`, `busy`, or `closed` on this host). Only workspace roots are returned,
   not their retained agents. Pass an address unchanged to SendMessage or, for a

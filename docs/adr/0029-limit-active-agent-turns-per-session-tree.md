@@ -17,14 +17,36 @@ work after releasing capacity.
 Idle-root wakes do not consume tree capacity;
 see [ADR 0035](0035-separate-agent-messages-from-follow-up-work.md).
 
+A second, process-wide gate sits in front of the tree bound. Every tree and
+every unattended worker session shares one Emacs event loop, so while recent
+event-loop stalls reach 10 s per minute, new non-root turns (spawns and mail
+starts) and background root turns wait. The gate reopens after a minute at no
+more than 3 s per minute. Waiters are never dropped: each starts once on
+reopening or after five minutes at most. Root user turns are never delayed.
+`niwa-admission-lag-gate` disables it.
+
 ## Rationale and consequences
 
 One shared active-turn bound limits concurrent work without confusing runtime
 cost with retained identity. Separate depth/total-agent limits, an unlimited
-mode, spawn admission queues, and residency eviction are not part of this design.
+mode, capacity spawn queues, and residency eviction are not part of this design:
+a spawn into a full tree still fails at once.
 Waiting still holds a slot, so delegators must account for the tree's capacity.
 
+A per-tree count cannot see load from other trees, and stalls, not turn counts,
+are what the user feels. The lag gate therefore reads heartbeat delays already
+measured by telemetry instead of a turn count. Its thresholds are internal
+constants; only the on/off option is user-facing. It holds a spawn's tool call
+open for at most five minutes, well below the MCP client idle timeout, and the
+wait cap trades lag relief for guaranteed progress.
+
 ## Decision history
+
+**December 2026: delay new background work while Emacs lags.** Two weekly
+sweeps with many concurrent trees showed stalls of up to 17 s and, on
+2026-12-01, fail-closed hook timeouts during a cluster of CPU-bound stalls.
+The user asked for workspace-wide admission by lag that queues instead of
+dropping. The tree bound stays unchanged.
 
 **October 2026: queue retained-agent work at capacity.** Merging FollowupAgent
 into SendMessage removed the idle-follow-up capacity error. Existing mailbox

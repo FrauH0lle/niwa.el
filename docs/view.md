@@ -3123,7 +3123,8 @@ Agent handles use `TAB` to expand or collapse their details.  `RET` on the
 visible agent path, or a mouse click, opens the transcript.  Agent handles
 and activity-row paths are clickable when a transcript entry is available.
 `SendMessage: PATH` starts collapsed and expands to the exact sent message.
-Its header reports `message queued`, `started`, or `waiting for a slot` from
+Its header reports `message queued`, `started`, `waiting for a slot`, or
+`waiting for editor lag` from
 the call's delivery render-data.
 Resident retained agents show status/activity in the main view and open a
 rendered read-only transcript view over their conversation buffer whether

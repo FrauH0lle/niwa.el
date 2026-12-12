@@ -972,7 +972,8 @@ are the only sources for `Started PATH`,
 Settled `WaitAgent` calls render `WaitAgent: agents (OUTCOME)`; consecutive
 waits coalesce into the final row with a count. `SendMessage: PATH` starts
 collapsed and expands to its exact message. Its `:delivery` render-data field
-selects `message queued`, `started`, or `waiting for a slot` in the header.
+selects `message queued`, `started`, `waiting for a slot`, or
+`waiting for editor lag` in the header.
 Render-data lookup/patching searches opening delimiters and decodes the complete
 payload rather than stopping at the first closing marker or matching the whole
 hidden block with one regexp; live agent metadata

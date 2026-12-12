@@ -236,6 +236,7 @@ Prompt / presets / agents
   niwa-agent-conversation.el  retained conversation buffers, activity, and saves
   niwa-agent-directory.el  same-target workspace/worktree cwd validation without authority grants
   niwa-agent-control.el    retained-agent tree addressing, turns and their settlement, mail, waits
+  niwa-admission.el        process-wide lag gate delaying new agent and background turns
   niwa-agent-exec.el       sub-agent request runner and FSM handlers
   niwa-agent-persistence.el durable agent registry codec and cold hydration
   niwa-agent-runtime.el    retained agent provider turns: start, transcript, end, interruption

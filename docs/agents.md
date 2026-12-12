@@ -320,6 +320,24 @@ turns by default), regardless of path depth. The root does not consume a slot,
 allowing eleven active agents in total. Waiting and human-blocked turns remain
 active and continue consuming their existing slot.
 
+Every session tree, the workspace chat and every Router, schedule and Inbox
+worker share one Emacs event loop, so a process-wide lag gate
+(`niwa-admission.el`) also delays new work while that loop stalls. The
+telemetry heartbeat feeds it: once heartbeat delays over 1 s add up to at
+least 10 s in the last minute, the gate closes; it reopens after a full
+minute at no more than 3 s per minute. While closed, a new `Agent` spawn waits
+before reserving its path, mail does not start an idle agent, and a background
+root turn (Inbox, Router, schedule and agent-report wakes) is refused with
+reason `lag`. Nothing is dropped: each waiter starts once when the gate
+reopens, or after at most five minutes. Root user turns, follow-ups and
+running turns are never delayed, and the per-tree capacity still applies; a
+spawn the tree has no slot for fails at once as before. A delayed spawn's
+`Agent` result adds `delayed_by_editor_lag_seconds`, SendMessage reports
+`waiting for editor lag`, `ListAgents` marks an idle agent with waiting mail
+`delayed_by: "editor lag"`, and the echo area announces each lag episode once.
+`niwa-admission-lag-gate` nil disables the gate; it is also inert while
+`niwa-telemetry-enabled` is nil, because no heartbeat runs.
+
 Before the first sample, the WAIT boundary injects only the caller's direct
 children as compact path and role references. Later WAIT boundaries add a
 child created in the same turn exactly once. Peers and deeper descendants are
@@ -506,9 +524,9 @@ task. For an active recipient, or at capacity, it queues one canonical `MAIL`
 record containing type, sender path, recipient path, and payload. Agent mail to
 `/root` can wake the idle root; self-mail never starts a turn.
 Successful sends confirm the recipient path and whether the message was queued,
-started a turn, or is waiting for a slot. A collapsed
+started a turn, or is waiting for a slot or for editor lag to ease. A collapsed
 `SendMessage: PATH` disclosure reports `message queued`, `started`, or
-`waiting for a slot`; its path opens the retained transcript and its body holds
+`waiting for a slot` (or `waiting for editor lag`); its path opens the retained transcript and its body holds
 the sent message. Canonical `MAIL` payloads are retained in full without a
 mailbox body cap. Since delivery may cross a root-turn boundary,
 an agent should put its final verdict in its terminal response rather than

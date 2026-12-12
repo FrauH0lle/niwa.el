@@ -121,7 +121,10 @@
                    (niwa-tool-ui--deliver-result
                     callback
                     (list
-                     :result (json-serialize (list :path path))
+                     :result (json-serialize
+                              (append (list :path path)
+                                      (when-let* ((wait (plist-get outcome :lag-wait)))
+                                        (list :delayed_by_editor_lag_seconds wait))))
                      :render-data
                      (list :kind 'collaboration-event
                            :event 'started
@@ -305,7 +308,8 @@
         (list :result (format (pcase-exhaustive delivery
                                 ('started "Delivered to %s; its turn started.")
                                 ('queued "Queued for %s.")
-                                ('waiting "Queued for %s; it starts when a slot frees."))
+                                ('waiting "Queued for %s; it starts when a slot frees.")
+                                ('lag "Queued for %s; it starts when editor lag eases."))
                               path)
               :render-data
               (list :kind 'collaboration-event
@@ -415,6 +419,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                             (pcase (plist-get render-data :delivery)
                               ('started "started")
                               ('waiting "waiting for a slot")
+                              ('lag "waiting for editor lag")
                               (_ "message queued")))
             :body (or (plist-get args :message) "")
             :body-mode nil
@@ -442,7 +447,9 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                        (error "Invalid agent roster"))
                      (if-let* ((quiet (plist-get agent :quiet_seconds)))
                          (append row (list (concat "  quiet " (niwa--duration-label quiet))))
-                       row)))
+                       (if (plist-get agent :delayed_by)
+                           (append row (list "  delayed by editor lag"))
+                         row))))
                  agents))
                (first-width
                 (apply #'max (length (car headings))

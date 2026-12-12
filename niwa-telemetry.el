@@ -96,6 +96,7 @@
 (defvar profiler-memory-log)
 
 (require 'niwa-execution-target)
+(require 'niwa-admission)
 
 
 ;;
@@ -1141,6 +1142,8 @@ never reports settling."
            (cpu-before (or niwa-telemetry--lag-cpu cpu))
            (input-before (or niwa-telemetry--lag-input num-nonmacro-input-events))
            (niwa-telemetry--workspace-batch nil))
+      ;; One Emacs runs every session, so admission reads the unscoped delay.
+      (niwa-admission-observe delay now)
       (setq niwa-telemetry--lag-due
             (if niwa-telemetry--lag-timer
                 (float-time (timer--time niwa-telemetry--lag-timer))

@@ -20,6 +20,7 @@
 ;;; Code:
 
 (require 'niwa-telemetry)
+(require 'niwa-admission)
 (require 'niwa-utilities)
 
 (require 'niwa-recovery)
@@ -1570,7 +1571,13 @@ runs in the current session."
                (cons data-buffer niwa-pending-inputs--admitting-event-wakes))
               (view-buffer (niwa-pending-inputs--event-wake-view data-buffer))
               ((not (buffer-local-value 'niwa-pending-inputs--event-wake-reservation data-buffer)))
-              (session (buffer-local-value 'niwa--session data-buffer)))
+              (session (buffer-local-value 'niwa--session data-buffer))
+              ;; Background turns share the lagging event loop; user turns never ask.
+              ((or (niwa-admission-request
+                    data-buffer
+                    (lambda () (niwa-pending-inputs-offer-idle-work data-buffer)))
+                   (ignore (niwa-pending-inputs--note-wake-refusal
+                            session data-buffer 'lag)))))
     (niwa-session-durability-with-transaction
      (niwa-session-artifacts-assert-new-mutation-authority session)
      (let* ((preflight (niwa-pending-inputs--prune-event-wakes session))

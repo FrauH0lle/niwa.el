@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'niwa-telemetry)
+(require 'niwa-admission)
 (require 'niwa-utilities)
 
 (eval-when-compile
@@ -1229,7 +1230,9 @@ being `started', `queued', or `waiting' for a slot."
     (condition-case err
         (if (and idle
                  (niwa-agent-control--startable-p session record)
-                 (niwa-agent-control--capacity-p session))
+                 (niwa-agent-control--capacity-p session)
+                 (or (niwa-agent-control--lag-admit-p session)
+                     (progn (setq idle 'lag) nil)))
             (progn
               (niwa-agent-control--activate
                session record message parent-tool-use-id)
@@ -1245,7 +1248,8 @@ being `started', `queued', or `waiting' for a slot."
                    (and record
                         (niwa-plan-read-only-p session)
                         (list :plan-read-only t))))
-          (list :path recipient :delivery (if idle 'waiting 'queued)))
+          (list :path recipient
+                :delivery (pcase idle ('lag 'lag) ('nil 'queued) (_ 'waiting))))
       ((error quit)
        ;; A failed delivery does not move the agent either.
        (when working-directory
@@ -1456,6 +1460,10 @@ The model already received that result through another path."
                `(:path ,(niwa-agent-record-path record)
                  :role ,(niwa-agent-record-role record)
                  :activity ,(symbol-name (niwa-agent-record-activity record))
+                 ,@(when (and (niwa-admission-closed-p)
+                              (eq (niwa-agent-record-activity record) 'idle)
+                              (niwa-agent-control--waking-records record))
+                     (list :delayed_by "editor lag"))
                  ,@(when since
                      (list :quiet_seconds
                            (max 0 (floor (- (float-time) (float-time since)))))))))
@@ -2258,6 +2266,54 @@ pass SendMessage working_directory to move it"
   (< (niwa-agent-control--active-count session)
      (niwa-session-agent-turn-capacity session)))
 
+(defun niwa-agent-control--lag-admit-p (session)
+  "Return non-nil unless Emacs lag delays SESSION's next agent turn.
+A delayed SESSION has its mail wakes offered again once admitted."
+  (niwa-admission-request
+   session (lambda () (niwa-agent-control--schedule-agent-wakes session))))
+
+(defvar niwa-agent-control--spawn-admitted nil
+  "Seconds a resuming spawn waited for the lag gate, or nil.")
+
+(defun niwa-agent-control--delay-spawn (session callback resume)
+  "Return a cancellation thunk when Emacs lag delays a spawn in SESSION.
+Return nil when the spawn may proceed now.
+RESUME restarts the spawn in the current buffer and returns its own
+cancellation thunk.  A spawn the tree has no slot for is not delayed:
+it fails now, as without the gate.  CALLBACK receives a failed resume."
+  (unless (or niwa-agent-control--spawn-admitted
+              (not (niwa-agent-control--capacity-p session)))
+    (let ((key (make-symbol "spawn"))
+          (buffer (current-buffer))
+          (since (float-time))
+          cancel done)
+      (unless (niwa-admission-request
+               key
+               (lambda ()
+                 (unless done
+                   (condition-case err
+                       (let ((niwa-agent-control--spawn-admitted
+                              (max 1 (round (- (float-time) since)))))
+                         (unless (buffer-live-p buffer)
+                           (error "Agent caller buffer is gone"))
+                         (setq cancel (with-current-buffer buffer
+                                        (funcall resume))))
+                     ((error quit)
+                      (setq done t)
+                      (funcall callback
+                               (list :outcome 'error
+                                     :error (error-message-string err))))))))
+        (niwa-telemetry-record session 'agent-admission-delayed
+                               :stall-seconds
+                               (round (niwa-admission-stall-seconds)))
+        (lambda ()
+          (cond
+           (cancel (funcall cancel))
+           ((not done)
+            (setq done t)
+            (niwa-admission-cancel key)
+            (funcall callback '(:outcome aborted)))))))))
+
 (defun niwa-agent-control--startable-p (session record)
   "Return non-nil when idle RECORD in SESSION may start its next turn.
 Settlement marks a record idle before its RESULT commits and before the
@@ -2429,8 +2485,10 @@ cannot start leaves its mail unread for a later turn without retrying."
               ;; The queue is newest first, so its last waking record is oldest.
               (push (list (plist-get (car (last waking)) :timestamp) record)
                     candidates))))
-        (dolist (candidate (sort candidates
-                                 (lambda (a b) (time-less-p (car a) (car b)))))
+        (dolist (candidate (and candidates
+                                (niwa-agent-control--lag-admit-p session)
+                                (sort candidates
+                                      (lambda (a b) (time-less-p (car a) (car b))))))
           (let ((record (cadr candidate)))
             ;; An earlier start can yield: re-check this agent's state now.
             (when (and (niwa-agent-control--waking-records record)
@@ -2492,6 +2550,7 @@ alone.  The agent stays retained, as after `InterruptAgent'."
 
 (cl-defun niwa-agent-control-spawn
     (session task-name message callback
+             &rest keys
              &key role agent context model effort model-policy working-directory
              description on-invocation result-handler
              skill-hook-rules parent-tool-use-id)
@@ -2499,7 +2558,9 @@ alone.  The agent stays retained, as after `InterruptAgent'."
 CALLBACK receives a success, error, or aborted outcome plist.  Return an
 idempotent cancellation thunk for the unpublished preparation transaction.
 WORKING-DIRECTORY selects an existing execution directory; omission inherits
-the caller's optional override, without changing shared resource authority."
+the caller's optional override, without changing shared resource authority.
+While Emacs lags, the spawn waits for admission before reserving its path;
+a success outcome then carries `:lag-wait' seconds."
   (niwa-agent-control--validate-spawn session task-name message)
   (unless (functionp callback)
     (error "Agent spawn callback must be a function"))
@@ -2507,6 +2568,12 @@ the caller's optional override, without changing shared resource authority."
              (niwa-agents-specs)
              (not (assoc-string role (niwa-agents-specs))))
     (user-error "Agent role is not available to this session: %s" role))
+  (when-let* ((delayed (niwa-agent-control--delay-spawn
+                        session callback
+                        (lambda ()
+                          (apply #'niwa-agent-control-spawn
+                                 session task-name message callback keys)))))
+    (cl-return-from niwa-agent-control-spawn delayed))
   (let* ((resolved-agent
           (or agent (niwa-agent-resolve-role role)))
          (resolved-agent
@@ -2533,6 +2600,7 @@ the caller's optional override, without changing shared resource authority."
                  niwa--conversation-working-directory)))
          (caller-path (niwa-agent-control-current-path session))
          (scope (niwa-diagnostic-scope session))
+         (lag-wait niwa-agent-control--spawn-admitted)
          (record (niwa-agent-control--reserve
                   session caller-path task-name role-name))
          context-snapshot
@@ -2591,6 +2659,7 @@ the caller's optional override, without changing shared resource authority."
                        (error "Agent conversation location was not recorded"))
                      (settle (list :outcome 'success
                                    :record record
+                                   :lag-wait lag-wait
                                    ;; Launch snapshot: resolved before any
                                    ;; asynchronous provider acknowledgement.
                                    :model-metadata

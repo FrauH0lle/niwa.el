@@ -501,6 +501,58 @@
       (should (niwa-pending-inputs-cancel-event-wake buffer))
       (should-not (niwa-pending-inputs-release-event-wake buffer newer)))))
 
+(niwa-deftest niwa-pending-inputs--wake-for-event/lag
+  (:quiet t :doc "Emacs lag delays an Inbox wake but never the owner's own turn.")
+  (niwa-engine-test--with-session :file-workspace t
+    (niwa-request-end)
+    (let ((gptel--known-backends nil) (gptel--known-presets nil) (niwa-preset--registry nil)
+          (view (generate-new-buffer " *lag-wake-view*"))
+          (connection "lag-inbox") (payloads nil) (continuations nil)
+          (niwa-admission-lag-gate t) (niwa-admission--closed-since (float-time))
+          (niwa-admission--noticed nil) (niwa-admission--calm-since nil)
+          (niwa-admission--waiters nil) (niwa-admission--grants nil)
+          (niwa-admission--timer nil) (niwa-admission--stalls nil))
+      (setq niwa-admission--noticed niwa-admission--closed-since)
+      (unwind-protect
+          (cl-letf* ((receive (lambda (fsm) (push fsm payloads)))
+                     ((symbol-function 'gptel--url-get-response) receive)
+                     ((symbol-function 'gptel-curl-get-response) receive)
+                     ((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore))
+            (gptel-make-openai "Lag" :key "k" :models '(lag))
+            (niwa-model-set-session-provider session (niwa-model-resolve-provider "Lag:lag") buffer)
+            (setq-local gptel-use-curl nil gptel-stream nil gptel-tools nil
+                        gptel-system-prompt "Lag wake fixture"
+                        gptel-send--handlers (niwa-preset--build-handlers
+                                              (copy-tree (default-value 'gptel-send--handlers)))
+                        gptel-prompt-transform-functions
+                        (list #'niwa-skills--transform-apply-request-model-policy
+                              (lambda (continue _fsm) (push continue continuations))))
+            (niwa-chat-install-request-hooks)
+            (niwa-view--setup view buffer)
+            (should (niwa-session-artifacts-save session buffer nil t))
+            (niwa-workspace-inbox-write-settings workspace connection '(:inbox nil))
+            (niwa-workspace-inbox--bind workspace connection "thread" (niwa-session-session-id session))
+            (niwa-workspace-inbox-submit
+             workspace connection '(:event-id "event" :thread-id "thread" :facts (:body "Source text"))
+             #'ignore (lambda () t))
+            (niwa-test--await 5 "Wake did not commit" (niwa-agent-control-wake-pending-p session))
+            (niwa-pending-inputs--wake-for-event buffer)
+            (should-not continuations)
+            (should (eq 'lag (buffer-local-value 'niwa-pending-inputs--wake-refusal buffer)))
+            (should (assq buffer niwa-admission--waiters))
+            ;; The owner's turn does not ask the gate.
+            (niwa-view-composer-replace "Owner asks" view)
+            (with-current-buffer (niwa-view-composer-buffer view)
+              (niwa-view-send))
+            (should (= 1 (length continuations)))
+            (funcall (car continuations))
+            (should (= 1 (length payloads)))
+            (gptel--fsm-transition (car payloads) 'DONE)
+            (niwa-test--await 5 "Owner turn did not settle" (not (niwa-turn-busy-p buffer))))
+        (kill-buffer view))))
+  (engine)
+  'gptel)
+
 (niwa-deftest niwa-pending-inputs--wake-for-event/suspended (:quiet t)
   (niwa-engine-test--with-session :file-workspace t
     (niwa-request-end)
