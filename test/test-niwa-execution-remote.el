@@ -54,6 +54,7 @@
 
 (defvar tramp-ssh-controlmaster-options)
 (defvar tramp-use-connection-share)
+(defvar niwa-session-publication--auto-retries)
 
 (defconst test-niwa-execution-remote--directory
   (or (and load-file-name (file-name-directory load-file-name))
@@ -598,9 +599,17 @@ connection charges for, so the program path is proved here too."
          'niwa-session-publication--publish-critical-batches)
         (lambda (&rest _args)
           (error "Injected real remote publication failure"))))
-    (should-error (niwa-session-artifacts-save session buffer)))
+    (should-error (niwa-session-artifacts-save session buffer))
+    (should (niwa-session-pending-publication session))
+    ;; Admission retries the publication itself, and refuses while that fails.
+    (should-error
+     (niwa-session-artifacts-assert-mutation-authority session buffer)
+     :type 'user-error))
   (should (niwa-session-pending-publication session))
-  ;; Admission alone retries the retained publication and commits it.
+  ;; Admission retries once a minute.  A minute later, with the failure
+  ;; gone, admission alone commits the retained publication.
+  (setcar (gethash session niwa-session-publication--auto-retries)
+          (- (float-time) 61))
   (should (niwa-session-artifacts-assert-mutation-authority session buffer))
   (should-not (niwa-session-pending-publication session))
   (let ((recovery-dir (make-temp-file "niwa-remote-incomplete-" t)))

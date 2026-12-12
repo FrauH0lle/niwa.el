@@ -1353,12 +1353,25 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
             (should (eq main-thread ran))))
       (setq niwa-transport--waker waker))))
 
-(niwa-deftest niwa-transport-prepare-main-thread-wake
-  (:doc "starts no helper while the transport is uninstalled")
+(niwa-deftest niwa-transport-prepare-main-thread-wake ()
+  ,test
+  (test)
+  :doc "starts no helper while the transport is uninstalled"
   (let ((niwa-transport--enabled-p nil)
         (niwa-transport--waker nil))
     (niwa-transport-prepare-main-thread-wake)
-    (should-not niwa-transport--waker)))
+    (should-not niwa-transport--waker))
+
+  :doc "starts no helper from another thread"
+  (let ((waker niwa-transport--waker))
+    (unwind-protect
+        (progn
+          ;; Another thread sees only the global value.
+          (setq niwa-transport--waker nil)
+          (thread-join (make-thread #'niwa-transport-prepare-main-thread-wake))
+          (should-not niwa-transport--waker))
+      (when niwa-transport--waker (delete-process niwa-transport--waker))
+      (setq niwa-transport--waker waker))))
 
 (provide 'test-niwa-transport)
 

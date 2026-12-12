@@ -805,8 +805,10 @@ The operation's `last-coding-system-used' travels back.")
 
 (defun niwa-transport--schedule-main-queue (&rest _)
   "Schedule the functions queued for the main thread.
-This is the wake helper's filter, which only the main thread runs, and
-its sentinel, so that a helper that dies strands nothing."
+The wake helper's filter calls this, and only the main thread runs that
+filter.  Its sentinel calls this too, in whichever thread notices the
+exit, so that a helper that dies strands nothing; from another thread
+the functions then wait for the retrying timer."
   (let ((functions (nreverse niwa-transport--main-queue)))
     (setq niwa-transport--main-queue nil)
     (mapc #'niwa-transport-run-on-main-thread functions)))
@@ -820,8 +822,10 @@ when something else woke it.  The helper echoes a byte, and process
 output does end the wait.  Call this on the main thread: Emacs locks the
 helper to the thread that starts it, so only that thread reads the echo.
 Without `cat' the work still runs, at the main thread's next wakeup.
-An uninstalled transport starts no helper."
+An uninstalled transport starts no helper, and neither does a call from
+another thread."
   (when (and niwa-transport--enabled-p
+             (eq (current-thread) main-thread)
              (not (process-live-p niwa-transport--waker)))
     (setq niwa-transport--waker
           (ignore-errors
