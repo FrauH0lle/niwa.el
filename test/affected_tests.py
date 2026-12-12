@@ -97,15 +97,14 @@ def select(root, changed):
             pattern = re.compile('|'.join(r'(?<![\w.-])' + re.escape(name) for name in names))
             matches = {test for test in tests if pattern.search(texts[test])}
             reason = 'no test file names it or its directory'
-            if not matches and documentation_p(path):
-                notes.append(f'{path}: documentation; smoke set only')
-                continue
             if not matches and node_test_p(path):
                 notes.append(f'{path}: Node/browser test; run by its own runner')
                 continue
-        if not matches and (path == 'test/terminal-check.el' or
-                            (path.startswith('benchmark/') and path.endswith('.el'))):
+        if not matches and (path == 'test/terminal-check.el' or path.startswith('benchmark/')):
             notes.append(f'{path}: standalone check; no matching ERT smoke test')
+            continue
+        if not matches and documentation_p(path):
+            notes.append(f'{path}: documentation; smoke set only')
             continue
         if not matches:
             notes.append(f'{path}: full suite ({reason})')

@@ -567,6 +567,15 @@ else:
                               'test/test_tools.py': 'raise SystemExit(23)',
                               'test/test-bench.el': '"bench.el"\n',
                               'test/test-other-bench.el': '"benchmark/other.el"\n'})
+            for path in ('benchmark/x.sh', 'benchmark/x.py', 'benchmark/x.el',
+                         'benchmark/README.md'):
+                with self.subTest(path=path):
+                    selected, notes = affected_tests.select(root, [path])
+                    self.assertEqual(selected, [])
+                    self.assertEqual(notes, [f'{path}: standalone check; no matching ERT smoke test'])
+            write_tree(root, {'test/test-script.el': '"benchmark/x.py"\n'})
+            self.assertEqual(affected_tests.select(root, ['benchmark/x.py'])[0],
+                             ['test/test-script.el'])
             changed = ['test/test_tools.py', 'test/test_deleted.py', 'test/terminal-check.el',
                        'benchmark/bench.el', 'benchmark/no-smoke.el']
             self.assertEqual(affected_tests.select(root, changed)[0], ['test/test-bench.el'])
