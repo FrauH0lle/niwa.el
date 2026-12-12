@@ -518,8 +518,9 @@ CHECK_BASE=BASE NIWA_AFFECTED_BASE=BASE eask run script check -- --affected
   also add nothing: they run under their own runners (see
   [relay/AGENTS.md](https://github.com/FrauH0lle/niwa.el/blob/master/relay/AGENTS.md#checks)), not ERT.
 - Changed `test/test_*.py` files run directly with Python and add no ERT files;
-  deleted Python tests are ignored. The terminal check and `benchmark/*.el`
-  select matching ERT tests, or only the smoke set if none match.
+  deleted Python tests are ignored.
+- The terminal check and every path under `benchmark/` select matching ERT
+  tests, or only the smoke set if none match.
 
 The console prints one line per changed file with its selection or fallback
 reason. A change to runtime code maps to test files or to the full suite.
