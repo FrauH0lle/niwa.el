@@ -989,12 +989,16 @@ permission or handler work begins."
 (defun niwa-pipeline--stop-turn-for-hook (context event decision)
   "End CONTEXT's turn at its tool boundary for EVENT's stopping DECISION.
 A root turn also pauses its active Goal, whose continuation would otherwise
-restart the stopped work."
+restart the stopped work.  An agent's result names the hook and its reason,
+so its parent can tell the stop from an answer and message it to continue."
   (when-let* ((stop (niwa-hooks-stop-reason decision "no reason given"))
               (fsm (plist-get context :engine))
               ((niwa-turn-end-at-boundary fsm 'hook-stop)))
     (let ((reason (format "%s hook stopped the turn: %s" event stop)))
-      (unless (plist-get context :invocation)
+      (if (plist-get context :invocation)
+          (setf (niwa-engine-info fsm)
+                (plist-put (niwa-engine-info fsm) :niwa-agent-stop-note
+                           (format "[Stopped before a final answer: %s]" reason)))
         (setf (niwa-engine-info fsm)
               (plist-put (niwa-engine-info fsm) :niwa-hook-stop-reason reason))
         (niwa-goal-pause-runtime-failure (plist-get context :buffer) reason))

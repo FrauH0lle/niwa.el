@@ -1417,6 +1417,7 @@ cover, so the permission step's warning about it is captured here."
                                               '(:continue nil)))
       (should (equal "ok" result))
       (should (eq 'hook-stop (niwa-turn-end-requested-p (gptel-fsm-info fsm))))
+      (should-not (plist-get (gptel-fsm-info fsm) :niwa-agent-stop-note))
       (should (eq 'paused (niwa-goal-status goal)))
       (should (equal "PostToolUse hook stopped the turn: halt"
                      (niwa-goal-reason goal)))
@@ -1435,6 +1436,9 @@ cover, so the permission step's warning about it is captured here."
                :invocation (niwa-agent-invocation--create))
          'PreToolUse '(:continue nil :stop-reason "no")))
       (should (eq 'hook-stop (niwa-turn-end-requested-p (gptel-fsm-info fsm))))
+      (should (equal "[Stopped before a final answer: PreToolUse hook stopped the turn: no]"
+                     (plist-get (gptel-fsm-info fsm) :niwa-agent-stop-note)))
+      (should-not (plist-get (gptel-fsm-info fsm) :niwa-hook-stop-reason))
       (should (eq 'active (niwa-goal-status goal))))))
 
 (niwa-deftest niwa-pipeline--step-post-tool-hooks/buffer-local

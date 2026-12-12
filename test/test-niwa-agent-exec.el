@@ -1012,6 +1012,19 @@ fire-count and payload."
     (should (equal "[Stopped before a final answer: a hook stopped the turn.]"
                    (plist-get info :niwa-agent-stop-note))))
 
+  :doc "names the hook and its reason when a fail-closed hook timed out"
+  (let* ((info (list :niwa-agent-terminal-callback #'ignore))
+         (fsm (gptel-make-fsm :info info)))
+    (cl-letf (((symbol-function 'message) #'ignore))
+      (niwa-pipeline--stop-turn-for-hook
+       (list :engine fsm :invocation (niwa-agent-invocation--create))
+       'PreToolUse
+       (niwa-hooks--failure-decision '(:fail-closed t)
+                                     "Hook timed out after 1 seconds")))
+    (niwa-agent-exec--handle-done-ended fsm)
+    (should (equal "[Stopped before a final answer: PreToolUse hook stopped the turn: Hook timed out after 1 seconds]"
+                   (plist-get (gptel-fsm-info fsm) :niwa-agent-stop-note))))
+
   :doc "names the agent's cap when the turn limit stopped it"
   (let* ((info (list :niwa-end-turn 'agent-turn-limit
                      :niwa-agent-invocation

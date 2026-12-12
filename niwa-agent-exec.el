@@ -236,20 +236,22 @@ agent stopped without a final answer, so its result says why."
     (when-let* ((reason (plist-get info :niwa-end-turn))
                 (callback (plist-get info :niwa-agent-terminal-callback)))
       (plist-put info :tool-use nil)
-      (plist-put info :niwa-agent-stop-note
-                 (format "[Stopped before a final answer: %s.]"
-                         (pcase reason
-                           ('agent-turn-limit
-                            (let* ((inv (plist-get
-                                         info :niwa-agent-invocation))
-                                   (agent (and inv (niwa-agent-invocation-agent
-                                                    inv))))
-                              (format "the %s-turn limit was reached"
-                                      (or (and agent
-                                               (niwa-agent-max-turns agent))
-                                          "configured"))))
-                           ('hook-stop "a hook stopped the turn")
-                           (_ (format "%s" reason)))))
+      ;; A hook stop has already recorded its own note.
+      (unless (plist-get info :niwa-agent-stop-note)
+        (plist-put info :niwa-agent-stop-note
+                   (format "[Stopped before a final answer: %s.]"
+                           (pcase reason
+                             ('agent-turn-limit
+                              (let* ((inv (plist-get
+                                           info :niwa-agent-invocation))
+                                     (agent (and inv (niwa-agent-invocation-agent
+                                                      inv))))
+                                (format "the %s-turn limit was reached"
+                                        (or (and agent
+                                                 (niwa-agent-max-turns agent))
+                                            "configured"))))
+                             ('hook-stop "a hook stopped the turn")
+                             (_ (format "%s" reason))))))
       (funcall callback t info))))
 
 (defun niwa-agent-exec--handle-done-save (fsm)

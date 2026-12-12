@@ -8,6 +8,7 @@
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
+(require 'niwa-claude-code)
 (require 'niwa-claude-code-agent)
 (require 'niwa-claude-code-session)
 
@@ -64,6 +65,54 @@
                       (should (= (1+ phase) (niwa-engine-test--count-evidence "You have used 2 of 3 turns"))))))))
           (when (and record (buffer-live-p (niwa-agent-record-conversation-buffer record)))
             (kill-buffer (niwa-agent-record-conversation-buffer record))))))))
+
+(niwa-deftest niwa-agent-control-spawn/claude-hook-stop (:quiet t)
+  ;; A fail-closed PreToolUse hook times out and stops the child's turn.
+  (niwa-engine-test--with-claude-session
+    (let ((file (file-name-concat root "evidence.txt"))
+          (niwa-hooks-slow-threshold nil)
+          (niwa-hook-rules
+           '((PreToolUse
+              ((:matcher "Read"
+                :hooks ((:type command :command "sleep 5" :timeout 1
+                         :fail-closed t)))))))
+          (launches 0) record invocation)
+      (write-region "Evidence" nil file nil 'silent)
+      (niwa-tool-ensure "Read")
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                     (niwa-engine-test--claude-launch
+                      (lambda (_system _mcp _model _effort &optional _id hook)
+                        (cl-incf launches)
+                        (list :meta `((hookCommand . ,hook) (suppressResponseOnStop . t)
+                                      (responseText . "All work completed")
+                                      (toolBatches . [[((name . "Read") (id . ,(format "read-%d" launches))
+                                                        (args . ((file_path . ,file))))]])))))))
+            (niwa-agent-control-spawn
+             session "guarded" "Read the evidence."
+             (lambda (value) (setq record (plist-get value :record)))
+             :agent (niwa-agent--create :name "guarded" :description "Read evidence"
+                                          :tools '(Read) :system-prompt "Read evidence")
+             :on-invocation (lambda (value) (setq invocation value)))
+            (niwa-test--await 10 "Hook-stopped child did not settle"
+              (niwa-agent-invocation-runtime-settled-p invocation))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should (string-suffix-p
+                     "[Stopped before a final answer: PreToolUse hook stopped the turn: Hook timed out after 1 seconds]"
+                     (niwa-agent-record-settled-result record)))
+            ;; The parent resumes it; without the stop its answer carries no note.
+            (setq niwa-hook-rules nil)
+            (niwa-agent-control-send-message session "/root/guarded" "Continue.")
+            (setq invocation (niwa-agent-record-invocation record))
+            (niwa-test--await 10 "Resumed child did not settle"
+              (niwa-agent-invocation-runtime-settled-p invocation))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should (string-suffix-p "All work completed"
+                                     (niwa-agent-record-settled-result record)))
+            (should-not (string-search "Stopped before"
+                                       (niwa-agent-record-settled-result record))))
+        (when (and record (buffer-live-p (niwa-agent-record-conversation-buffer record)))
+          (kill-buffer (niwa-agent-record-conversation-buffer record)))))))
 
 (niwa-deftest niwa-agent-control-send-message/claude-edited-history (:quiet t)
   (dolist (phase '(completed compacted active reopened))
