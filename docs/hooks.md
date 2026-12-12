@@ -222,7 +222,8 @@ it does not relocate the plugin root or change the root/data environment values.
 
 For a project plugin on a remote target, all six values use target-native
 paths.  A plugin root naming another execution target is refused before the
-command process starts.
+command process starts.  The model sees only a fixed reason; the host and
+path details stay in the hook log.
 
 A client-local plugin in a remote session receives the three root variables
 but not the three data variables: its workspace data is authoritative on the

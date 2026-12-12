@@ -2641,7 +2641,10 @@ ignoring until M-x niwa-hooks-trust-project"
                      session
                      (niwa-hooks--log-entry
                       event event-plist handler 'error :error reason))
-                    (advance (niwa-hooks--block-decision event reason))))))))
+                    ;; Raw text names hosts and paths: log it, never show the model.
+                    ;; One message covers foreign and unknown origins alike.
+                    (advance (niwa-hooks--block-decision
+                              event "Hook command could not be matched to this execution host"))))))))
             (_ (advance nil))))))))
 
 (defun niwa-hooks-run-tool-event

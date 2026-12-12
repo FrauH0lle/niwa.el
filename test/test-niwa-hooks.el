@@ -4026,9 +4026,11 @@ Return the words the hook scripts logged to ROOT's log file."
                    '(:tool-name "Bash" :tool-input (:command "echo hi"))
                    cb session)))))
           (should (eq 'deny (plist-get decision :permission-decision)))
-          (should (string-match-p
+          (should (equal "Hook command could not be matched to this execution host"
+                         (plist-get decision :permission-reason)))
+          (should (string-search
                    "execution origin"
-                   (plist-get decision :permission-reason)))
+                   (plist-get (car (niwa-session-hook-log session)) :error)))
           (should-not (file-exists-p marker)))
       (delete-directory root t))))
 
@@ -4349,9 +4351,13 @@ Return the words the hook scripts logged to ROOT's log file."
                       :tool-name "Bash" :tool-input '(:command "echo hi"))
                      cb session)))))
             (should (eq 'deny (plist-get decision :permission-decision)))
-            (should (string-match-p
-                     "another execution target"
-                     (plist-get decision :permission-reason)))
+            (should (equal "Hook command could not be matched to this execution host"
+                           (plist-get decision :permission-reason)))
+            ;; The raw host and path stay in the hook log only.
+            (should-not (string-search "foreign" (format "%S" decision)))
+            (should (string-search
+                     "foreign"
+                     (plist-get (car (niwa-session-hook-log session)) :error)))
             (should-not (file-exists-p marker))))
       (delete-directory root t))))
 
