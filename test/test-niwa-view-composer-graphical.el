@@ -238,6 +238,10 @@
       (should (zerop (window-mode-line-height transcript)))
       (should (> (window-mode-line-height dock) 0))
       (should (> (window-header-line-height dock) 0))
+      (when (facep 'header-line-active)
+        (with-current-buffer (window-buffer dock)
+          (should (memq 'niwa-composer-rule
+                        (alist-get 'header-line-active face-remapping-alist)))))
       (dolist (x (list 0 (- width (frame-char-width))))
         (should (eq (posn-area (posn-at-x-y x 0 dock)) 'header-line)))
       (should (eq (posn-area (posn-at-x-y 1 (1- (window-pixel-height dock)) dock))

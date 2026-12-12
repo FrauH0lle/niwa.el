@@ -255,6 +255,7 @@ The placement is (FRAME GEOMETRY FONT BACKGROUND)."
                              (point))))
                   (font (font-at start window)))
         (let* ((edges (window-inside-pixel-edges window))
+               ;; Header height affects only Y; X is already the glyph edge.
                (x (+ (car edges) (car xy)))
                ;; Before redisplay a window switch can put the reported
                ;; position inside the glyph.  Anchor at its top edge.
