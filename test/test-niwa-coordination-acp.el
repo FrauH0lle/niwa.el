@@ -1079,11 +1079,23 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
             (when (eq engine 'acp)
               (niwa-claude-code-register)
               (niwa-model-set-session-provider session (niwa-model-resolve-provider "Claude Code:sonnet") chat))
-            (niwa--submit-generated-turn "wait" nil nil nil trigger))
+            ;; The prepared-outcome branch of `niwa--submit-generated-turn'
+            ;; in niwa-chat.el sends :model-input without transcript whitespace.
+            (niwa--submit-generated-turn
+             "wait" nil nil (when (eq engine 'acp)
+                              '(:transcript-input "wait" :model-input "wait"))
+             trigger))
           (niwa-test--await 5 "The turn did not reach its engine"
             (cl-some (lambda (p) (string-search "wait" p)) (prompts)))
+          (when (eq engine 'acp)
+            (niwa-test--await 5 "The ACP peer did not enter its wait"
+              (with-current-buffer chat
+                (when-let* ((start (text-property-any (point-min) (point-max) 'gptel 'response))
+                            (end (next-single-property-change start 'gptel nil (point-max))))
+                  (equal "waiting" (buffer-substring-no-properties start end))))))
           (niwa-abort chat)
           (niwa-test--await 5 "The abort did not reach request teardown" resume)
+          (should (eq 'aborted (plist-get (niwa-engine-info held) :niwa-terminal-status)))
           (niwa-agent-control-enqueue-session-mail
            session '(:type REPORT :id "abort-report" :sender "task" :recipient "/root"
                      :payload "ABORT-REPORT") #'ignore)
