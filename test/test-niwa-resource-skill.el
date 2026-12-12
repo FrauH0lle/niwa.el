@@ -51,6 +51,7 @@
             (should (string-match "skill://demo@[[:xdigit:]]+" listing))
             (setq address (match-string 0 listing))
             (should-not (string-match-p (regexp-quote external) listing))
+            ;; A skill without a readable alias falls back to its exact address.
             (should (string-match-p
                      (regexp-quote address) (niwa-skills-prompt-section session)))
             (niwa-pipeline-run-tool

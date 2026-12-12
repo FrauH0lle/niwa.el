@@ -194,14 +194,16 @@
                  (system (niwa-system-build-prompt 'main :retained t
                                                       :session session)))
             (niwa-context-delivery-stage fsm)
-            (should (= 9 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            ;; Without instructions or a Goal, workspace-config, goal-policy and
+            ;; active-goal are empty on first delivery and stay out.
+            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             ;; Retrying undelivered staging neither acknowledges nor duplicates it.
             (niwa-context-delivery-stage fsm)
-            (should (= 9 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
             (let ((body (plist-get (car (last (append (plist-get data :messages) nil)))
                                    :content)))
-              (dolist (text '("## Environment\n" "## Active Goal\n" "## Tools\n" "## Skills\n"
+              (dolist (text '("## Environment\n" "## Tools\n" "## Skills\n"
                               "## Memory\n" "## Journal\n" "## Resources\n" "<env>"
                               "Unreviewed digests: 1" "journal lesson"
                               "Inspect fixture state." "### Available indexes"))
@@ -331,13 +333,46 @@
             ;; Filtering payload history rearms delivery even if source is intact.
             (setf (plist-get data :messages) [(:role "user" :content "Selected new task")])
             (niwa-context-delivery-stage fsm)
-            (should (= 9 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            ;; The retired Goal and the deleted journal are empty and no longer
+            ;; delivered, so their "None" is not re-sent.
+            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
             ;; Removing the retained observations (compaction or rewind) rearms delivery.
             (erase-buffer)
             (set-marker (plist-get (gptel-fsm-info fsm) :position) (point-max))
             (niwa-context-delivery-stage fsm)
-            (should (= 9 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))))
+            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))))
+      (delete-directory root t)))
+
+  :doc "an empty first delivery skips workspace-config, goal-policy, active-goal and journal"
+  (let* ((root (make-temp-file "niwa-empty-first-" t))
+         (workspace (niwa-workspace--create :root (file-name-as-directory root)
+                                               :id root :type 'project :name "empty"))
+         (session (niwa-session-create "empty" workspace)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session session)
+          (let* ((fsm (gptel-make-fsm :info (list :buffer (current-buffer)
+                                                  :data (list :messages [(:role "user" :content "Task")]))))
+                 (types (progn
+                          (niwa-context-delivery-stage fsm)
+                          (mapcar (lambda (entry) (plist-get entry :type))
+                                  (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)))))
+            (should (memq 'context-environment types))
+            (dolist (type '(context-workspace-config context-goal-policy
+                            context-active-goal context-journal))
+              (should-not (memq type types)))
+            ;; Negative control: real guidance that ends with the empty
+            ;; sentence is not empty and must still reach the model.
+            (with-temp-file (file-name-concat root "AGENTS.md")
+              (insert "Always run make check.\nNone currently available or active."))
+            (setf (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries) nil)
+            (niwa-context-delivery-stage fsm)
+            (let ((entry (cl-find 'context-workspace-config
+                                  (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)
+                                  :key (lambda (e) (plist-get e :type)))))
+              (should entry)
+              (should (string-search "Always run make check." (plist-get entry :body))))))
       (delete-directory root t)))
 
   :doc "expiry replaces a delivered journal observation even with a warm journal cache"
@@ -457,7 +492,7 @@
               (should (string-search "PROJECT-RULE-7731" body))
               (should (string-search "<env>" body))
               (should-not (string-search "ROOT-ONLY-OBJECTIVE" body))
-              (should (string-search "- (niwa-call-tool \"Imenu\" :file_path string)" tools))
+              (should (string-search "Imenu" tools))
               (should-not (string-search "TaskWrite" tools)))))
       (delete-directory root t)))
 

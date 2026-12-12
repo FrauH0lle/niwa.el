@@ -91,6 +91,8 @@
 (declare-function niwa-resource--skill-address
                   "niwa-resource" (skill &optional components))
 (autoload 'niwa-resource--skill-address "niwa-resource")
+(declare-function niwa-resource--skill-alias-address "niwa-resource" (skill))
+(autoload 'niwa-resource--skill-alias-address "niwa-resource")
 
 ;; `niwa-skills-preparation'
 (declare-function niwa-skills-preparation-expand-body
@@ -1676,8 +1678,11 @@ When DORMANT is non-nil, mark the skill as dormant path-scoped."
   (format "- %s%s%s:"
           (niwa-skill-name skill)
           (if dormant " [dormant path-scoped]" "")
-          (if (niwa-skill-source-file skill)
-              (format " [Read %s]" (niwa-resource--skill-address skill))
+          ;; Prefer the short readable alias; only alias-less skills need the hash.
+          (if-let* ((location (or (niwa-resource--skill-alias-address skill)
+                                  (and (niwa-skill-source-file skill)
+                                       (niwa-resource--skill-address skill)))))
+              (format " (%s)" location)
             "")))
 
 (defun niwa-skills--entry-description (skill &optional dormant)
@@ -1694,7 +1699,7 @@ When DORMANT is non-nil, mark the skill as dormant path-scoped."
   "Return a one-line entry for SKILL.
 
 Format:
-  - name [Read skill://name@source-identity]: description
+  - name (skill://source/name): description
 
 `niwa-skills-listing-max-entry-chars' (1,536 by default) caps entries by
 truncation with an ellipsis so a single verbose skill cannot starve

@@ -38,6 +38,8 @@ nav:
       - Files and search: tools/files.md
       - ApplyPatch: tools/applypatch.md
       - Execution: tools/execution.md
+      - Resource addresses: tools/resources.md
+      - Eval specialists: tools/eval.md
   - Development:
       - Development guide: development.md
       - Telemetry and diagnostics: telemetry.md

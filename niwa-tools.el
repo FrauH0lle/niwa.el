@@ -655,10 +655,9 @@ ENGINE, RESTRICTION and INCLUDE-HIDDEN select the discovery roster."
 
 (defcustom niwa-tools-listing-budget 0.02
   "Fraction of the context window allotted to the specialist tool listing.
-The listing names each callable specialist with its argument shape and
-summary.  This fraction of the active model's context window, converted to
-characters at four characters per token, caps it; tools beyond the cap stay
-reachable through ToolSearch."
+The listing names each callable specialist.  This fraction of the active
+model's context window, converted to characters at four characters per
+token, caps it; tools beyond the cap stay reachable through ToolSearch."
   :type 'float
   :group 'niwa)
 
@@ -699,18 +698,16 @@ live Eval, excluding native tools.  Without native Eval there is none."
             (used 0)
             lines)
         (dolist (name names)
-          (let ((line (niwa-tools--tool-declaration name)))
-            (when (<= (+ used (length line) 1) budget)
-              (cl-incf used (1+ (length line)))
-              (push line lines))))
+          (when (<= (+ used (length name) 2) budget)
+            (cl-incf used (+ (length name) 2))
+            (push name lines)))
         (let ((omitted (- (length names) (length lines))))
           (concat
            "## Tools\n"
-           "Specialists you can call from live Eval without searching first. "
-           "Use `(niwa-call-tool \"NAME\" :ARG VALUE ...)`; bracketed arguments are optional. "
-           "ToolSearch with an exact name returns the full contract when "
-           "argument meaning or usage rules matter.\n\n"
-           (string-join (reverse lines) "\n")
+           "Specialists callable from live Eval as "
+           "`(niwa-call-tool \"NAME\" :ARG VALUE ...)`; ToolSearch returns "
+           "their signatures and contracts, `niwa://tools/eval.md` the rules.\n\n"
+           (string-join (reverse lines) ", ")
            (if (> omitted 0)
                (format "\n\n%d more tools are omitted; find them with ToolSearch."
                        omitted)

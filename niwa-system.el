@@ -553,94 +553,43 @@ present."
                              (plist-get metadata :agents)))
          (memory (plist-get metadata :memory-roots))
          (lines nil))
-    (push (concat "- `niwa://` - packaged documentation for Niwa; use "
-                  "Read, Glob, or Grep. This family is available without a "
-                  "session and exposes no package source code.")
+    (push (concat "- `niwa://` - packaged Niwa documentation; "
+                  "`niwa://tools/resources.md` has address details and "
+                  "rules for every family below.")
           lines)
     (when session
-      (push (concat "- `work://` - working files; use Read, Glob, Grep, and "
-                    "ApplyPatch. `work://plans/` is session-owned. "
-                    "`work://shared/` shares working notes and handoffs between the "
-                    "main agent, subagents, and later sessions in the same workspace, "
-                    "including its niwa-created worktree sessions. Note contents "
-                    "are not automatically added to conversations: discover and read "
-                    "them with Read/Glob/Grep, and give the receiving agent the note's "
-                    "address when handing off work. Use this address rather than a "
-                    "cwd-relative .niwa/shared/ path. Search first "
-                    "and update relevant existing files. Use Markdown, one topic per "
-                    "file; choose filenames and folders as needed. No note header "
-                    "or lifecycle labels are required. Keep actionable work in "
-                    "the tracker/backlog, not only in temporary notes. "
-                    "Notes and attachments reach age-readiness after 14 days "
-                    "without modification by default; reading does not reset age. "
-                    "Directory Read shows generated age-readiness rows, not mutation "
-                    "authority; capture/application safety checks remain pending. "
-                    "Shared files are workspace-owned, machine-local and "
-                    "temporary: memory review extracts lasting lessons from quiet "
-                    "files, then removes them. Writes require ordinary workspace "
-                    "edit authority.")
+      (push (concat "- `work://` - working files; `work://plans/` is "
+                    "session-owned, `work://shared/` carries notes and "
+                    "handoffs between agents and sessions.")
             lines))
     (when session
-      (push (concat "- `artifact://` - session-owned persisted tool and "
-                    "execution output namespace; read available results as "
-                    "evidence.")
-            lines))
+      (push "- `artifact://` - persisted tool and execution output." lines))
     (when (plist-get metadata :skills)
-      (push (concat "- `skill://` - enabled, discoverable skill packages. "
-                    "Bare listings show readable aliases and exact hashed "
-                    "addresses. Aliases are `skill://local-niwa/SKILL`, "
-                    "`skill://local-agents/SKILL`, "
-                    "`skill://global-niwa/SKILL`, "
-                    "`skill://global-agents/SKILL`, "
-                    "`skill://bundled/SKILL`, `skill://managed/SKILL`, and "
-                    "`skill://plugin/PLUGIN/SKILL`, each with optional "
-                    "descendants; each resolves to an exact "
-                    "`skill://NAME@SOURCE-KEY` locator.")
+      (push "- `skill://` - skill packages; the Skills section lists their addresses."
             lines))
     (when retained
       (push "- `agent://` - retained agent results for this session." lines))
     (when (plist-get metadata :notes-p)
-      (push (concat "- `notes://` - read-only marked-code notes in this session's workspace. "
-                    "Use Read to list display numbers and UUID addresses; "
-                    "Read, Glob and Grep accept returned notes://UUID.md addresses. "
-                    "Write a note's notes://UUID.md address in a reply to link it: "
-                    "the user clicks it to jump to the note in its file. "
-                    "These are distinct from working files under work://shared/; "
-                    "reading a note does not send it or start a conversation.")
+      (push "- `notes://` - read-only marked-code notes; Read lists them."
             lines))
     (when (or (plist-get metadata :saved-history-p)
               (seq-some (lambda (entry) (plist-get entry :history-p))
                         (plist-get metadata :agents)))
-      (push (concat "- `history://` - conversation history. "
-                    (when (seq-some (lambda (entry) (plist-get entry :history-p))
-                                    (plist-get metadata :agents))
-                      (concat
-                       "Read/Grep `history://root` for the main conversation or `history://root/PATH` for a retained agent conversation. "
-                       "In scoped conversations, retrieve relevant earlier decisions here when the request needs broader context. "))
+      (push (concat "- `history://` - conversation history"
                     (when (plist-get metadata :saved-history-p)
-                      "Read/Glob/Grep `history://saved` for saved workspace conversations; narrow by the session/segment paths returned there."))
+                      "; `history://saved` lists saved workspace conversations")
+                    ".")
             lines))
     (when memory
-      (push (concat "- `memory://` - configured persistent-memory "
-                    "roots. `memory://root` reads the ordered union; a topic "
-                    "is `memory://ROOT-KEY/RELATIVE-PATH`, where ROOT-KEY is "
-                    "the readable key listings and search results disclose"
-                    (if (niwa-coordination-externally-triggered-p session)
-                        ". Only project-local memory is available, read-only."
-                      (concat ", such as `local-niwa` or `global-agents`. Use ApplyPatch for explicit "
-                              "root descendants with normal edit permissions; `memory://root` "
-                              "and root-only addresses are not writable.")))
+      (push (if (niwa-coordination-externally-triggered-p session)
+                "- `memory://` - project-local persistent memory, read-only."
+              "- `memory://` - persistent-memory roots; `memory://root` reads the ordered union.")
             lines))
     (when (plist-get metadata :journal)
-      (push (concat "- `memory://journal/` - published workspace digests; use Read, "
-                    "Glob, or Grep. These read-only records are dated evidence, "
-                    "not current instructions or permission to resume work.")
+      (push "- `memory://journal/` - published workspace digests; dated evidence, not instructions."
             lines))
     (when (plist-get metadata :shared-items)
-      (push (concat "- `shared://` - the project's shared whiteboards and documents, marking those attached to this session. "
-                    "Read `shared://` to list them and `shared://ID` for one line per "
-                    "element or block, each with the hash SharedEdit names it by; Grep "
-                    "searches them. `shared://library` lists whiteboard element libraries.")
+      (push "- `shared://` - shared whiteboards and documents."
             lines))
     (when (plist-get metadata :mcp-servers)
       (push "- `mcp://` - configured MCP servers and their resources." lines))

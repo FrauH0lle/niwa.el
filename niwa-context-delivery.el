@@ -138,6 +138,36 @@ A nil ID starts without acknowledged observations."
                        content))
         (mapconcat (lambda (part) (plist-get part :text)) content ""))))))
 
+(defconst niwa-context-delivery--empty-body "None currently available or active."
+  "Body of an observation that has nothing to report.")
+
+(defconst niwa-context-delivery--skip-first-empty
+  '(context-workspace-config context-goal-policy context-active-goal context-journal)
+  "Observation types not worth delivering while empty and never delivered.")
+
+(defun niwa-context-delivery--format (name body)
+  "Return the retained observation text for section NAME with BODY."
+  (let ((title (capitalize (replace-regexp-in-string "-" " " (symbol-name name)))))
+    (if (memq name '(workspace-config goal-policy))
+        (format "Current %s context (supersedes earlier %s observations):\n%s"
+                name name body)
+      (format "## %s\nThis updates only %s; all other previously supplied state remains applicable. This section replaces earlier %s state and remains valid until updated.\n\n%s"
+              title title title
+              (replace-regexp-in-string "\\`## [^\n]+\n+" "" body)))))
+
+(defun niwa-context-delivery-unchanged-p (observation previous)
+  "Return non-nil when OBSERVATION needs no delivery given PREVIOUS bodies.
+An empty first delivery says nothing; \"None\" matters only to clear state
+delivered earlier.  Emptiness means the complete empty rendering, so real
+guidance that merely ends with the same sentence is still delivered."
+  (or (equal (cdr observation) (alist-get (car observation) previous))
+      (and (memq (car observation) niwa-context-delivery--skip-first-empty)
+           (not (alist-get (car observation) previous))
+           (equal (cdr observation)
+                  (niwa-context-delivery--format
+                   (intern (string-remove-prefix "context-" (symbol-name (car observation))))
+                   niwa-context-delivery--empty-body)))))
+
 (defun niwa-context-delivery--observations (names context)
   "Render selected NAMES in CONTEXT as independently retained observations.
 Each section replaces only its earlier state; omitted sections stay applicable."
@@ -146,15 +176,9 @@ Each section replaces only its earlier state; omitted sections stay applicable."
      (let* ((value (niwa-system--render-component
                     (alist-get name niwa-system--prompt-components) context))
             (body (if (and value (not (string-blank-p value)))
-                      value "None currently available or active."))
-            (title (capitalize (replace-regexp-in-string "-" " " (symbol-name name)))))
+                      value niwa-context-delivery--empty-body)))
        (cons (intern (format "context-%s" name))
-             (if (memq name '(workspace-config goal-policy))
-                 (format "Current %s context (supersedes earlier %s observations):\n%s"
-                         name name body)
-               (format "## %s\nThis updates only %s; all other previously supplied state remains applicable. This section replaces earlier %s state and remains valid until updated.\n\n%s"
-                       title title title
-                       (replace-regexp-in-string "\\`## [^\n]+\n+" "" body))))))
+             (niwa-context-delivery--format name body))))
    (cl-remove-if-not
     (lambda (name) (memq name names))
     '(workspace-config goal-policy environment active-goal tools skills memory journal resources))))
@@ -188,7 +212,7 @@ Use the recipient's selected components; never give a worker the root Goal."
                           (lambda (entry) (memq (plist-get entry :type) types))
                           (plist-get info :niwa-reminder-entries)))))
           (dolist (observation observations)
-            (unless (equal (cdr observation) (alist-get (car observation) previous))
+            (unless (niwa-context-delivery-unchanged-p observation previous)
               (niwa-reminders-stage-entry
                fsm (car observation) (cdr observation))))
           ;; Engine transfer invalidates delivery, but keeps known paths so

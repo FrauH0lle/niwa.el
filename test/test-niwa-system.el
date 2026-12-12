@@ -329,8 +329,8 @@
          (roster (niwa-system--resource-roster context)))
     (should (string-match-p "niwa://" roster))
     (should-not (string-match-p "niwa://docs" roster))
-    (should (string-match-p "packaged documentation" roster))
-    (should (string-match-p "Read.*Glob.*Grep" roster)))
+    (should (string-match-p "packaged Niwa documentation" roster))
+    (should (string-match-p "tools/resources.md" roster)))
 
   :doc "advertises only resource families usable by the request context"
   (let* ((workspace (niwa-workspace-get-or-create
@@ -347,8 +347,7 @@
         (let ((roster (niwa-system--resource-roster context)))
           (dolist (scheme '("work://" "artifact://" "memory://"))
             (should (string-match-p (regexp-quote scheme) roster)))
-          (should (string-match-p "workspace-owned" roster))
-          (should (string-match-p "ApplyPatch" roster))
+          (should (string-match-p "work://shared/" roster))
           (should (string-match-p "niwa://" roster))
           (should (string-search "history://saved" roster))
           (dolist (scheme '("skill://" "agent://" "history://root"
@@ -358,7 +357,7 @@
       (cl-letf (((symbol-function 'mcp-hub-get-servers) (lambda () nil))
                 ((symbol-function 'niwa-shared-editing-list)
                  (lambda (_) (list (list :id "board" :kind "whiteboard" :title "Plan")))))
-        (should (string-search "`shared://` - the project's shared whiteboards and documents"
+        (should (string-search "`shared://` - shared whiteboards and documents"
                                (niwa-system--resource-roster context))))))
 
   :doc "advertises root history without retained agents or reading content"
@@ -373,8 +372,7 @@
       (cl-letf (((symbol-function 'niwa-agent-conversation-project-history)
                  (lambda (&rest _) (ert-fail "Roster read history"))))
         (let ((roster (niwa-system--resource-roster context)))
-          (should (string-match-p "Read/Grep `history://root`" roster))
-          (should (string-match-p "history://root/PATH" roster))
+          (should (string-match-p "`history://` - conversation history" roster))
           (should-not (string-match-p "agent://" roster)))))
     (should-not (string-match-p
                  "history://root" (niwa-system--resource-roster context))))
@@ -416,14 +414,8 @@
                 (dolist (scheme '("work://" "artifact://" "skill://"
                                   "memory://" "mcp://" "niwa://"))
                   (should (string-match-p (regexp-quote scheme) roster)))
-                (dolist (alias '("skill://local-niwa/SKILL"
-                                 "skill://local-agents/SKILL"
-                                 "skill://global-niwa/SKILL"
-                                 "skill://global-agents/SKILL"
-                                 "skill://bundled/SKILL"
-                                 "skill://managed/SKILL"
-                                 "skill://plugin/PLUGIN/SKILL"))
-                  (should (string-match-p (regexp-quote alias) roster)))
+                ;; Alias and hash detail lives in the on-demand manual.
+                (should-not (string-search "skill://local-niwa/SKILL" roster))
                 (dolist (scheme '("agent://" "history://root"))
                   (should-not (string-match-p (regexp-quote scheme) roster)))))))
       (delete-directory save-path t))))
@@ -1068,14 +1060,8 @@
             (should (string-match-p "Recent journal evidence" prompt))
             (should (string-match-p "Map-only lesson" prompt))
             (should (string-match-p "work://shared/" prompt))
-            (dolist (guidance '("main agent, subagents, and later sessions in the same workspace"
-                                "niwa-created worktree sessions"
-                                "not automatically added to conversations"
-                                "give the receiving agent the note's address"
-                                "No note header or lifecycle labels are required"
-                                "after 14 days without modification by default"
-                                "capture/application safety checks remain pending"))
-              (should (string-search guidance prompt))))
+            (dolist (guidance '("source/task attribution" "age-readiness after 14 days"))
+              (should (string-search guidance (replace-regexp-in-string "\n" " " prompt)))))
           (let ((prompt (niwa-system-build-prompt 'main :retained t
                                                     :workspace workspace :session session)))
             (should-not (string-search "Map-only lesson" prompt)))
@@ -1093,14 +1079,8 @@
                 (should (string-search "memory://journal/" context))
                 (should-not (string-search "Map-only lesson" context))
                 (should (string-search "work://shared/" context))
-                (dolist (guidance '("main agent, subagents, and later sessions in the same workspace"
-                                    "niwa-created worktree sessions"
-                                    "not automatically added to conversations"
-                                    "give the receiving agent the note's address"
-                                    "No note header or lifecycle labels are required"
-                                    "after 14 days without modification by default"
-                                    "capture/application safety checks remain pending"))
-                  (should (string-search guidance context))))
+                ;; One copy of the note lifecycle lives in the base prompt.
+                (should-not (string-search "age-readiness" context)))
               (if (equal name "worker")
                   (should (string-search "Persistent memory" prompt))
                 (should (string-search "source/task attribution" prompt)))))

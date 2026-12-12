@@ -133,11 +133,9 @@
                   (should (= 1 (how-many "2 attached skills (base, alpha)"
                                          (point-min) (niwa-view-transcript-tail))))
                   (should (string-search
-                           (concat "9 system reminders (context-workspace-config, "
-                                   "context-goal-policy, context-environment, "
-                                   "context-active-goal, context-tools, "
+                           (concat "5 system reminders (context-environment, context-tools, "
                                    "context-skills, context-memory, "
-                                   "context-journal, context-resources)")
+                                   "context-resources)")
                            (buffer-string)))
                   (should (string-search "ALPHA ATTACHMENT BODY" (buffer-string)))
                   (should (string-search "BASE ATTACHMENT BODY" (buffer-string)))

@@ -2103,6 +2103,10 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
                (niwa-inbox-test--await-mail workspace connection id))
              event-ids sizes))
   (should-not niwa-coordination-test--payloads)
+  ;; Workspace instructions give the turn's context the bulk the hook cap tests
+  ;; need; the lean first-request guidance alone leaves room for every message.
+  (write-region (make-string 3000 ?y) nil
+                (expand-file-name "AGENTS.md" (niwa-workspace-root workspace)) nil 'silent)
   (let* ((session (niwa-workspace-inbox--resolve-session
                    workspace (niwa-workspace-inbox-route workspace connection "th-hook")))
          (buffer (niwa-session-root-buffer session))

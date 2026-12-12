@@ -287,10 +287,12 @@ different same-named skill. Hot reload may change content at the same source,
 and skill addresses retain their client-local origin rather than becoming
 execution-target paths. See [`address-to-resource.md`](address-to-resource.md#skill).
 
-The model-facing roster and `ListSkills` include the exact registered resource
-address for each file-backed entry. Package guidance directs source inspection
-to `Read` on that address and resource discovery to `Read("skill://")`, avoiding
-host-directory rediscovery for known skills. This does not invoke the skill.
+The model-facing roster lists each file-backed skill by name, description and
+its readable alias (for example `skill://local-niwa/NAME`); only a skill without
+an alias shows its exact registered address. `ListSkills` shows the same form.
+Aliases resolve to the exact address, so `Read` on either inspects the source,
+and `Read("skill://")` lists both forms, avoiding host-directory rediscovery for
+known skills. This does not invoke the skill.
 The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.

@@ -907,15 +907,12 @@
              (schemas (gptel--json-encode
                        (gptel--parse-tools backend gptel-tools)))
              (native (copy-sequence gptel-tools)))
-        ;; The listing offers callable shapes, so known specialists need no
-        ;; search; native execution tools are not repeated there.
+        ;; The listing names known specialists; native execution tools are not
+        ;; repeated there, and signatures come from ToolSearch.
         (let ((listing (niwa-tools-listing-section)))
-          (dolist (shape '("- (niwa-call-tool \"TaskWrite\" [:tasks array]" "- (niwa-call-tool \"Imenu\" :file_path string)"
-                           "- (niwa-call-tool \"EmacsDescribe\" :symbol string :aspect string [:kind string])"
-                           "- (niwa-call-tool \"Agent\" :task_name string :message string"
-                           "- (niwa-call-tool \"SendMessage\" [:target string] :message string [:working_directory string])"))
-            (should (string-search shape listing)))
-          (dolist (native '("(Eval" "(WriteStdin" "(Monitor" "(Bash" "(Eval"))
+          (dolist (name '("TaskWrite" "Imenu" "EmacsDescribe" "Agent" "SendMessage"))
+            (should (string-search name listing)))
+          (dolist (native '("Eval," "WriteStdin" "Monitor" "Bash"))
             (should-not (string-search native listing))))
         (should-not (string-search "Useful search keys"
                                    (gptel-tool-description search)))

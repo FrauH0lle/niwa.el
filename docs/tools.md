@@ -28,7 +28,9 @@ Tools with meaningful advanced behavior point to packaged Markdown and name
 the cases that need it. Read, Glob, and Grep share
 [`tools/files.md`](tools/files.md); ApplyPatch uses
 [`tools/applypatch.md`](tools/applypatch.md); Bash uses
-[`tools/execution.md`](tools/execution.md). Models retrieve these through Read at stable
+[`tools/execution.md`](tools/execution.md); the Eval specialist call shape is in
+[`tools/eval.md`](tools/eval.md) and the address families in
+[`tools/resources.md`](tools/resources.md). Models retrieve these through Read at stable
 `niwa://` addresses, with no mandatory full-manual load for ordinary calls.
 Simple tools do not need manuals. Keep consequential prerequisites, authority
 boundaries, irreversible effects, and ordinary grammar visible in descriptions.
@@ -672,15 +674,16 @@ tool with TEXT as its description, leaving the registered tool and its
 permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
 short descriptions that point to the `niwa://tools/` manuals.
 
-Each conversation receives a retained **specialist tool listing**: every catalog
-tool its current role and request may call through live Eval, excluding native
-tools, as a calling shape and summary such as
-`- (niwa-call-tool "Imenu" :file_path string) - Fast outline of ...`.
-Bracketed arguments are optional. `Skill` is native because it prepares
-prompt content for the next turn. Interactive tools such as `Ask` can wait
-inside live Eval. The listing lets the model call a known specialist without searching
-first; ToolSearch supplies full contracts when argument meaning or usage rules
-matter, and recovers after a failed call. `niwa-tools-listing-section` renders
+Each conversation whose preset offers native Eval and ToolSearch receives a
+retained **specialist tool listing**; the lean presets (`niwa-lean`,
+`niwa-bash`) omit both the listing and ToolSearch and keep manual access through
+Read. The listing names every catalog tool its current role and request may call through live Eval,
+excluding native tools, with a pointer to the
+[Eval manual](tools/eval.md) and ToolSearch. Signatures and summaries are not
+repeated there; ToolSearch supplies them and full contracts when argument
+meaning or usage rules matter, and recovers after a failed call. `Skill` is
+native because it prepares prompt content for the next turn. Interactive tools
+such as `Ask` can wait inside live Eval. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
 actual native tool set, including current root Goal attribution; an unrelated
@@ -693,8 +696,8 @@ Every registered tool has a summary. An omitted `:summary` defaults to the first
 sentence of the tool's description, at most 160 characters. Built-in summaries
 describe useful outcomes in ordinary vocabulary; for example, introspection
 summaries identify Emacs, and task summaries expose plan/checklist tracking,
-ownership, and dependencies. Summaries serve search matching, broad results and
-the listing; full prompts are not search indexes.
+ownership, and dependencies. Summaries serve search matching and broad results;
+the listing shows names only, and full prompts are not search indexes.
 
 ToolSearch performs case-insensitive OR matching over names, summaries,
 categories and groups. One to three matches return all contracts, arguments,

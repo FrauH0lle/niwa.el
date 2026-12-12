@@ -350,7 +350,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                              (niwa-claude-code-context--observations owner)))
              (previous (plist-get info :niwa-claude-observations))
              (changed (cl-remove-if
-                       (lambda (item) (equal (cdr item) (alist-get (car item) previous)))
+                       (lambda (item) (niwa-context-delivery-unchanged-p item previous))
                        observations))
              (events (niwa-reminders--stage-turn-events (plist-get info :buffer)))
              (roster (and context (niwa-tools-agent-roster owner)))

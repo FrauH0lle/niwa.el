@@ -177,6 +177,7 @@
                  :display-name "Pretty Simplifier"
                  :description "Review code"
                  :source-file "/tmp/r/.niwa/skills/simplify/SKILL.md"
+                 :source 'project :source-family 'niwa :raw-name "simplify"
                  :active-p t
                  :model-invocable-p t)
                 (niwa-skill--create
@@ -198,8 +199,9 @@
     (setq section (niwa-skills-prompt-section session))
     (should (string-match-p "## Skills" section))
     (should (string-match-p
-             "^- simplify \\[Read skill://simplify@[[:xdigit:]]+\\]: Review code$"
+             "^- simplify (skill://local-niwa/simplify): Review code$"
              section))
+    (should-not (string-match-p "@[[:xdigit:]]\\{16\\}" section))
     (should (string-match-p "^- plugin:flow: Plugin flow$" section))
     (should (string-match-p "\\$SkillName" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (should (string-match-p "native Skill" (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))

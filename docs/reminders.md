@@ -100,6 +100,12 @@ A trigger that mutates state has no commit channel, so a reminder
 whose trigger consumes still reports once per attempt rather than once
 per delivery.
 
+Context observations for workspace-config, goal-policy, active-goal and
+journal are not delivered while empty and never delivered before: the "None
+currently available or active." body would carry nothing. Once one has been
+delivered, a later empty state still sends "None" to clear it. Both engines
+share this rule (`niwa-context-delivery-unchanged-p`).
+
 At Roland's request for cache stability and engine parity, Claude delivers
 the same selected observations as gptel through conversation reminders, starting
 after the first user input, rather than rebuilding its native system prompt.
