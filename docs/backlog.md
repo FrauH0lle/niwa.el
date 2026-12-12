@@ -94,15 +94,18 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   failed, dropped), a `summary` and an optional single `question` with
   keep (omitted), clear (null) and replace (new text) semantics. A `progress`
   report updates the record without waking the router; the cockpit shows
-  "needs you" for an open question. Old free-text reports need a default
-  state. Adopted from DeepSeek's dsh-superagent-prototype
+  "needs you" for an open question. The migration script assigns old
+  free-text reports a default state; the runtime keeps no reader for the old
+  format. Adopted from DeepSeek's dsh-superagent-prototype
   (`orchestrator_report`); check ADR 0035 and ADR 0127 for fit.
 - **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
   ADR): let a task hand back or drop one Inbox message while it keeps the
   thread binding. Today `Delegate hand_back` releases the whole thread
   binding. This changes the per-thread epoch and binding routing in the Inbox
-  (see [Workspace provider connections](workspace-providers.md)). Idea
-  "per-message hand-back" from DeepSeek's dsh-superagent-prototype.
+  (see [Workspace provider connections](workspace-providers.md)). No ADR
+  covers thread binding today (ADR 0139 covers admission only), so a new ADR
+  records per-message routing. Idea "per-message hand-back" from DeepSeek's
+  dsh-superagent-prototype.
 - **Overridable, composable and versioned prompts** (decided 2026-12-12):
   prompts and their components, at least the system prompt, must be
   overridable or composable. ADR 0070 profiles already compose named
@@ -113,9 +116,10 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   and a save against a stale base is refused. Idea "versioned overrides" from
   the same prototype.
 - **Prompt-file and tool-surface hygiene** (agreed 2026-12-12): decide in
-  CODING_STANDARDS and apply once one sentence per line in `prompts/**`; add a
-  drift test over model-facing tool descriptions and prompts; have tool
-  descriptions cross-reference prompt sections instead of repeating rules.
+  CODING_STANDARDS whether `prompts/**` use one sentence per line, then apply
+  it once; add a drift test over model-facing tool descriptions and prompts;
+  have tool descriptions cross-reference prompt sections instead of repeating
+  rules.
   Idea "prompt-file and tool-surface hygiene" from the same prototype.
 
 ## Defects
@@ -290,11 +294,11 @@ launch menu, if one is needed. Next, consider `niwa-lean` as the new
 interactive default; first confirm on harder tasks and on other models (such
 as DeepSeek) that pass rates hold.
 
-Unattended tool set (open): Router- and Inbox-started tasks still discover
-Ask, which can wait on a form nobody sees. Revisit excluding it, or describing
-it as owner-present only, when presets are re-derived from the
-[harness benchmark](#harness-benchmark). Questions would then go through the
-structured report above.
+Unattended tool set (open): Ask is already hidden from unattended roots and
+their agents (see [Agents](agents.md)). The remaining gap is an owner chat
+acting as Router, which keeps Ask. Revisit that, and a smaller unattended
+preset, when presets are re-derived from the
+[harness benchmark](#harness-benchmark).
 
 Guidance should follow the work mode too. niwa's main prompt is written for
 interactive collaboration: updates before tool work, a final report, nested
