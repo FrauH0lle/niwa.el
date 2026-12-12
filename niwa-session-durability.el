@@ -417,10 +417,27 @@ not declare the variables; a lexical binding would silently share nothing."
 
 (defun niwa-session-durability--assert-no-pid-lock (session-dir)
   "Signal when portable SESSION-DIR contains a legacy pre-lease `.lock'."
-  (setq session-dir (niwa-session-control-fs-physical-path
-                     session-dir))
-  (when (niwa-session-control-fs-path-exists-p (file-name-concat session-dir ".lock"))
-    (error "Unsupported transcript format (before portable leases): %s" session-dir)))
+  (niwa-session-durability--no-pid-lock-settle
+   session-dir
+   (car (niwa-session-control-fs-run-program
+         (list (niwa-session-durability--no-pid-lock-operation session-dir))))))
+
+(defun niwa-session-durability--no-pid-lock-operation (session-dir)
+  "Return the operation proving SESSION-DIR has no legacy `.lock'.
+It is not optional: a `.lock' stops its program before anything follows."
+  (list :op 'absent
+        :path (file-name-concat (niwa-session-control-fs-physical-path session-dir)
+                                ".lock")))
+
+(defun niwa-session-durability--no-pid-lock-settle (session-dir result)
+  "Signal unless RESULT of the `.lock' operation proved SESSION-DIR has none.
+A missing SESSION-DIR has none either."
+  (pcase (plist-get result :status)
+    ((or 'ok 'absent) nil)
+    ('mismatch
+     (error "Unsupported transcript format (before portable leases): %s"
+            (niwa-session-control-fs-physical-path session-dir)))
+    (_ (niwa-session-control-fs-program-value result))))
 
 (defun niwa-session-durability--clock-operation (directory)
   "Return an operation reading DIRECTORY's target clock for this transaction.
@@ -784,12 +801,21 @@ A released or merely expired lease is not proof of process death."
   "Ensure that lease generation DIRECTORY exists, in one target program.
 A symlink or non-directory at DIRECTORY is an invalid lease; a directory
 that is still missing after creation could not be created."
-  (let* ((directory (niwa-session-control-fs-physical-path directory))
-         (results (niwa-session-control-fs-run-program
-                   (list (list :op 'make-directory :path directory :optional t)
-                         (list :op 'directory-p :path directory :optional t))))
-         (made (car results))
-         (checked (cadr results)))
+  (let ((directory (niwa-session-control-fs-physical-path directory)))
+    (niwa-session-durability--ensure-lease-settle
+     directory
+     (niwa-session-control-fs-run-program
+      (niwa-session-durability--ensure-lease-operations directory)))))
+
+(defun niwa-session-durability--ensure-lease-operations (directory)
+  "Return the two optional operations ensuring lease DIRECTORY."
+  (list (list :op 'make-directory :path directory :optional t)
+        (list :op 'directory-p :path directory :optional t)))
+
+(defun niwa-session-durability--ensure-lease-settle (directory results)
+  "Signal unless RESULTS of the ensure operations left lease DIRECTORY."
+  (let ((made (car results))
+        (checked (cadr results)))
     (cond
      ((eq 'ok (plist-get checked :status)))
      ;; The `directory' verb's exits for a symlink or another kind of file.
@@ -1195,7 +1221,8 @@ UNSETTLED-MUTATION instead of preserving EXPECTED's value.
 TRANSFER-GENERATION explicitly opens that request round; otherwise a
 same-owner successor preserves EXPECTED's round.  OBSERVED is a lease
 observation the caller already took of DIRECTORY, which replaces this
-function's own."
+function's own.  A successful claim program also lists DIRECTORY after its
+activation; that listing is recorded in OBSERVED as `:claimed-names'."
   (let* ((status (or status 'active))
          (lock-directory (niwa-session-durability--lease-lock-directory directory))
          ;; One observation answers the clock and the known generations.
@@ -1266,14 +1293,23 @@ function's own."
             (setq candidate (plist-put candidate :status status))
             ;; Settling the claim and pruning superseded generations share
             ;; one program; a prune that fails is best-effort, but a failed
-            ;; settle write must still raise.
+            ;; settle write must still raise.  The trailing listing shows
+            ;; whether a newer generation appeared beside the activation.
             (append (list (list :op 'verify :path candidate-path :content claiming-bytes)
                           (list :op 'write :path candidate-path
                         :content (niwa-session-durability-record-bytes
                                   candidate)))
                   (mapcar (lambda (path)
                             (list :op 'delete-file :path path :optional t))
-                          older))))
+                          older)
+                  (list (list :op 'list-directory :path directory :optional t)))))
+         (note-listing
+          (lambda (results)
+            (let ((listing (car (last results))))
+              (setq observed
+                    (plist-put observed :claimed-names
+                               (and (eq 'ok (plist-get listing :status))
+                                    (plist-get listing :value)))))))
          (abort
           (lambda ()
             (setq candidate (plist-put candidate :status 'aborted))
@@ -1294,30 +1330,34 @@ function's own."
          (create (list :op 'create :path candidate-path
                        :content (niwa-session-durability-record-bytes
                                  candidate))))
-    (if expected-bytes
+    (if (or expected-bytes (and (null expected) (null older)))
         ;; Fence, prove, settle and prune in one program.  A failed proof
         ;; stops it before the settle write, leaving the claim to abort.
-        (let* ((results
+        ;; With no predecessor listed none can appear before the exclusive
+        ;; create, so an absent EXPECTED needs no proof between them.
+        (let* ((proof (and expected-bytes
+                           (list (list :op 'verify
+                                       :path (niwa-session-durability-record-generation-path
+                                              directory (plist-get expected :generation))
+                                       :content expected-bytes))))
+               (results
                 (niwa-session-control-fs-run-program
-                 (append (list create
-                               (list :op 'verify
-                                     :path (niwa-session-durability-record-generation-path
-                                            directory (plist-get expected :generation))
-                                     :content expected-bytes))
-                         (funcall settle)) lock-directory))
+                 (append (list create) proof (funcall settle)) lock-directory))
                (created (nth 0 results))
-               (proved (nth 1 results)))
+               (proved (and proof (nth 1 results)))
+               (settled (nthcdr (if proof 2 1) results)))
           (cond
            ((eq 'conflict (plist-get created :status)) nil)
            ((not (eq 'ok (plist-get created :status)))
             (niwa-session-control-fs-program-value created))
-           ((not (eq 'ok (plist-get proved :status)))
+           ((and proof (not (eq 'ok (plist-get proved :status))))
             (if (memq (plist-get proved :status) '(mismatch absent))
                 (funcall abort)
               (niwa-session-control-fs-program-value proved)))
            (t
-            (niwa-session-control-fs-program-value (nth 2 results))
-            (niwa-session-control-fs-program-value (nth 3 results))
+            (niwa-session-control-fs-program-value (nth 0 settled))
+            (niwa-session-control-fs-program-value (nth 1 settled))
+            (funcall note-listing settled)
             candidate)))
       ;; The fencing create and the predecessor reads are one program: the
       ;; create is first, so a lost race skips the reads.
@@ -1343,7 +1383,8 @@ function's own."
           (let ((settled (niwa-session-control-fs-run-program
                           (funcall settle) lock-directory)))
             (niwa-session-control-fs-program-value (car settled))
-            (niwa-session-control-fs-program-value (cadr settled)))
+            (niwa-session-control-fs-program-value (cadr settled))
+            (funcall note-listing settled))
           candidate)
          (t (funcall abort)))))))
 
@@ -1386,12 +1427,25 @@ refuses expired foreign leases and any acquisition that needs confirmation."
   (require 'niwa-session-publication)
   (niwa-session-durability--gate session token)
   (let* ((remote-file-name-inhibit-cache t)
-         (_ (niwa-session-durability--assert-no-pid-lock session-dir))
          (directory (niwa-session-durability--lease-path session-dir))
-         (_ (niwa-session-durability--ensure-lease-directory directory))
-         ;; One observation answers the clock and the listing the head
-         ;; reads work from.
-         (observed (niwa-session-durability-observe-lease directory nil))
+         ;; One program refuses a legacy `.lock', which stops it before the
+         ;; lease directory is created, ensures that directory, and observes
+         ;; the clock and the listing the head reads work from.
+         (plan (niwa-session-durability--observe-lease-plan directory nil nil))
+         (results (niwa-session-control-fs-run-program
+                   (append (list (niwa-session-durability--no-pid-lock-operation
+                                  session-dir))
+                           (niwa-session-durability--ensure-lease-operations directory)
+                           (plist-get plan :operations))))
+         (_ (niwa-session-durability--no-pid-lock-settle session-dir (car results)))
+         ;; A missing session stopped the program there, before the creation
+         ;; that would have reported it.
+         (_ (when (eq 'absent (plist-get (car results) :status))
+              (signal 'niwa-session-control-fs-absent (list directory))))
+         (_ (niwa-session-durability--ensure-lease-settle
+             directory (seq-take (cdr results) 2)))
+         (observed (niwa-session-durability--observe-lease-settle
+                    directory plan (nthcdr 3 results)))
          (now (let ((niwa-session-durability--observed-time
                      (plist-get observed :now)))
                 (niwa-session-durability-target-time directory)))
@@ -1510,7 +1564,11 @@ refuses expired foreign leases and any acquisition that needs confirmation."
            (t
             (niwa-session-durability--claim-next
              directory existing buffer-name)))))
-    (let* ((current (niwa-session-durability--strict-lease-head directory))
+    ;; A claim's own trailing listing proves its record is still the head
+    ;; when nothing newer is listed; otherwise the head is read.
+    (let* ((current (or (niwa-session-durability--observed-head
+                         lease (plist-get observed :claimed-names))
+                        (niwa-session-durability--strict-lease-head directory)))
            (current-now (niwa-session-durability-target-time directory))
            (owned
             (and lease

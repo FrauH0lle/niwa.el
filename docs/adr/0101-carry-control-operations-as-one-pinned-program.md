@@ -162,6 +162,17 @@ Renewals omit the trailing clock operation while the transaction's existing
 reading is fresh, without refreshing its age. Once that reading expires, the
 ordinary target-clock observation is required again.
 
+Lease acquisition opens with one program: the legacy `.lock` proof, the lease
+directory's creation and check, and the lease observation. The `.lock` proof
+is not optional, so a legacy store stops the program before the lease
+directory exists. A claim program lists the lease directory after its
+activation. When nothing newer than the claim is listed, that listing proves
+the claim is the head, as a commit's trailing listing does, and no head read
+follows. A first claim with no listed predecessor creates and activates in
+one program. Nothing older can appear after the listing, because a newer
+claim collides with the exclusive create, so there is nothing to prove
+between the create and the activation.
+
 The argument bounds address different limits. TRAMP's canonical PTY line can
 truncate above 4 KiB and wedge `process-send-string`; ordinary timeout handling
 does not unwind that write. The 3-KiB physical-line allowance reserves room for
@@ -181,6 +192,32 @@ an optional read optimization with an ordinary-read fallback. No new caller
 protocol, extraction directory, or generic resolver cache is needed.
 
 ## Decision history
+
+- **A launch repeated lease work and split adjacent steps (2026-12-12).**
+  Launching a coordination task took 22 control programs. The `.lock` was
+  probed twice. The lease directory took four programs and was listed twice.
+  The lease head was read three times with no write between the reads. The
+  first claim's create and activation were separate programs, and so were the
+  acquisition's opening probes. The duplicates were removed first. Then
+  acquisition opened with one program, and a first claim created, activated
+  and listed in one program (see the rationale). Order and proofs are
+  unchanged. A crash can still land between create and activation, and the
+  next acquisition still replaces that claim. Two publication reads now take
+  the head from the bound lease. In one case the subsequent head commit
+  requires that head. In the other the answer only marks a buffer for saving.
+  Measured in batch Emacs with uncompiled sources, through
+  `niwa-coordination-launch-task` in the inbox workspace fixture, alternating
+  three runs of 20 warm launches per build:
+
+  - Programs per launch: 22 before, 13 after removing duplicates, 8 after
+    batching.
+  - Wall time per launch: 188 to 190 ms before, 148 to 151 ms after removing
+    duplicates, 127 to 131 ms after batching.
+
+  These are local measurements. On a TRAMP target that costs about 50 ms per
+  program (the 2026-09-23 capture), 14 fewer programs would save about 0.7 s
+  per launch. That figure is an estimate from the program count, not a
+  measurement.
 
 - **The asynchronous job dropped the lapsed-deadline recommit (2026-12-01).**
   The warm-local publication job carried the generation as its head commit's

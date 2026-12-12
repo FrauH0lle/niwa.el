@@ -136,6 +136,9 @@ All participating machines now run the lease protocol. Discovery, opening,
 acquisition and cleanup still refuse legacy `.lock` evidence without changing
 it. Once a lease is held, saves, polls and publication reads rely on the lease
 and its generation fences; they neither probe `.lock` nor cache its absence.
+Acquisition refuses `.lock` in the first operation of its first program, before
+the lease directory is created. A caller that knows the session's mode does not
+probe `.lock` again before acquiring.
 Starting a PID-lock writer against an open store is unsupported. The standalone
 migration script does not convert PID-lock stores.
 

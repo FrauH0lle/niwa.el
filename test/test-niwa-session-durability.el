@@ -1560,16 +1560,17 @@ holder identity is recorded by an owner lease acquired before the call."
     (unwind-protect
         (cl-letf (((symbol-function 'niwa-session-durability-target-time)
                    (lambda (&optional _) now))
-                  ;; A claim finalizes through the program whose second
-                  ;; operation is the settle write; the fencing create and
-                  ;; the lease commits open with other verbs.
+                  ;; A first claim creates and settles in one program: the
+                  ;; crash lands after its create, before the settle runs.
                   ((symbol-function 'niwa-session-control-fs-run-program)
                    (lambda (operations &optional lock-directory)
                      (if (and fail-finalization
-                              (eq 'verify (plist-get (car operations) :op))
-                              (eq 'write (plist-get (cadr operations) :op)))
+                              (eq 'create (plist-get (car operations) :op))
+                              (eq 'verify (plist-get (cadr operations) :op)))
                          (progn
                            (setq fail-finalization nil)
+                           (funcall run-program-function
+                                    (list (car operations)) lock-directory)
                            (error "Injected claim finalization crash"))
                        (funcall run-program-function operations lock-directory)))))
           (should-error
@@ -5764,6 +5765,44 @@ holder identity is recorded by an owner lease acquired before the call."
                          (file-name-concat root "missing" ".lease"))
                         :type 'niwa-session-control-fs-absent))
       (advice-remove 'niwa-session-control-fs-run-program count)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-session-durability-lease-acquire/claim-listing
+  (:doc "a generation listed beside a first claim's activation wins ownership")
+  (let* ((root (make-temp-file "niwa-claim-listing-" t))
+         (session (test-niwa-session-durability--local-session root))
+         (directory (file-name-concat root "session"))
+         (lease-dir (niwa-session-durability--lease-path directory))
+         (niwa-session-durability--client-id (make-string 64 ?a))
+         (foreign (make-string 64 ?f))
+         ;; Lands a foreign generation 2 between the claim's activation and
+         ;; its listing, which then shows it.
+         (inject
+          (lambda (original operations &rest args)
+            (let ((results (apply original operations args)))
+              (if (not (eq 'create (plist-get (car operations) :op)))
+                  results
+                (niwa-session-durability--write-generation
+                 lease-dir
+                 (let ((niwa-session-durability--client-id foreign))
+                   (niwa-session-durability-lease-record
+                    "foreign" 2 'active nil nil
+                    (niwa-session-durability-target-time lease-dir))))
+                (append (butlast results)
+                        (funcall original
+                                 (list (list :op 'list-directory :path lease-dir)))))))))
+    (setf (niwa-session-save-path session) directory)
+    (unwind-protect
+        (progn
+          (make-directory directory t)
+          (advice-add 'niwa-session-control-fs-run-program :around inject)
+          (unwind-protect
+              (should-not (niwa-session-durability-lease-acquire
+                           directory "mine" session))
+            (advice-remove 'niwa-session-control-fs-run-program inject))
+          (should (eq 'foreign (plist-get (niwa-session-lease session) :state)))
+          (should (equal foreign (plist-get (niwa-session-lease session) :client-id))))
+      (niwa-session-durability--cancel-renewal session)
       (delete-directory root t))))
 
 (provide 'test-niwa-session-durability)
