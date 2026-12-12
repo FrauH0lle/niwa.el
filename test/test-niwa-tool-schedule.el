@@ -372,7 +372,7 @@ presets are registered.  `workspace' is the session's workspace."
       (should (eq 'success (plist-get outcome :status)))
       (should (equal '(:model-provider "ws-models:ws-main" :reasoning-effort low)
                      (plist-get stored :policy)))
-      (should (eq 'niwa-implement (plist-get stored :preset)))
+      (should (eq 'niwa-bash (plist-get stored :preset)))
       (should-not (plist-get stored :expires-at))
       (should (string-search (plist-get stored :id) (plist-get outcome :result)))))
 

@@ -80,6 +80,13 @@
 (declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
 (autoload 'niwa-turn-busy-p "niwa-turn")
 
+(defcustom niwa-unattended-default-preset 'niwa-bash
+  "Preset a new workspace schedule stores when none is given.
+Nil restores `niwa-implement'.  Stored schedules and explicit presets are
+unchanged; Delegate launches use `niwa-launch-default-preset' instead."
+  :type '(choice (const :tag "niwa-implement" nil) symbol)
+  :group 'niwa)
+
 (defconst niwa-workspace-schedule-max 50
   "Most active or paused workspace schedules one workspace may hold.")
 
@@ -508,7 +515,8 @@ Stop its active local tick if the job is a watchdog."
   "Return the schedule ARGS describe, without storing it, or signal `user-error'.
 ARGS is a plist of `:name', `:prompt', `:when' and `:expires' (timing
 texts; see `niwa-schedule-parse-expiry'), `:preset' (a symbol, default
-`niwa-implement') and `:policy' (an implementation policy).  `:mode' is
+`niwa-unattended-default-preset', else `niwa-implement') and `:policy' (an
+implementation policy).  `:mode' is
 `fresh' (default) or `bound' and is fixed at creation; `:session-id' names
 the saved session to bind, leaving first firing to create it if omitted.  For a
 change, PREVIOUS is the stored schedule and supplies whatever ARGS omits;
@@ -530,7 +538,8 @@ default expiry."
          (expires-at (if expires
                          (niwa-schedule-parse-expiry expires now)
                        (plist-get previous :expires-at)))
-         (preset (or (funcall field :preset) 'niwa-implement))
+         (preset (or (funcall field :preset) niwa-unattended-default-preset
+                     'niwa-implement))
          (policy (funcall field :policy))
          (mode (or (funcall field :mode) 'fresh))
          (session-id (funcall field :session-id))

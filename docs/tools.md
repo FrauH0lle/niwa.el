@@ -1615,7 +1615,8 @@ It also requires a one-line
 `name` of at most 80 characters and takes the same `when` forms as a wake-up.
 There is no default expiry; an optional `expires` drops runs after it, and
 `expires` `never` on a change removes it. The
-schedule stores a base `preset` (default `niwa-implement`) and one
+schedule stores a base `preset` (default `niwa-unattended-default-preset`, `niwa-bash`;
+nil restores `niwa-implement`; stored schedules are unchanged) and one
 implementation policy in the strict shape accepted plans and Goals use: the
 exact `BACKEND:MODEL` and effort resolved at creation from `model` and
 `effort` (default the session's selection). A workspace holds at most 50 active

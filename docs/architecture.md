@@ -610,7 +610,11 @@ when it shows a gain. `niwa-lean` follows Pi: Read, Bash, ApplyPatch and Eval
 with a short role prompt (`prompts/system/lean.md`). `niwa-bash` follows
 Freehand: Bash and Eval with a short autonomous-task prompt
 (`prompts/system/bash.md`); it suits Delegate tasks and standing assignments
-through `niwa-launch-default-preset` and `niwa-launch-menu`. Both give their
+through `niwa-launch-default-preset` and `niwa-launch-menu`; the benchmark
+showed the same pass rate at about 46% lower cost on the Terminal-Bench tasks, so set `niwa-bash` as
+`niwa-launch-default-preset` for unattended launches (behaviour unchanged unless
+you do; new workspace schedules default to it, see
+`niwa-unattended-default-preset`). Both give their
 tools short descriptions that point to the `niwa://tools/` manuals, reach
 WriteStdin, ListExecutions and StopExecution only through Eval (`niwa-bash`
 also Read, for those manuals), register no

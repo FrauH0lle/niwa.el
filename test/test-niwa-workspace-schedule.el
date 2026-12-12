@@ -175,6 +175,25 @@ sessions, as an Emacs restart would."
                   :preset 'niwa-implement
                   :policy niwa-workspace-schedule-test--policy)))))
 
+(niwa-deftest niwa-workspace-schedule-default-preset ()
+  ,test
+  (test)
+  :doc "an omitted schedule preset follows `niwa-unattended-default-preset', nil restores niwa-implement and an explicit preset wins"
+  (niwa-workspace-schedule-test--with-workspace
+   (let ((propose (lambda (&rest extra)
+                   (plist-get
+                    (niwa-workspace-schedule-propose
+                     (append extra
+                             (list :name "Triage" :when "0 7 * * 1-5" :prompt "Triage."
+                                   :policy niwa-workspace-schedule-test--policy)))
+                    :preset))))
+    (should (eq 'niwa-bash (funcall propose)))
+    (let ((niwa-unattended-default-preset nil))
+      (should (eq 'niwa-implement (funcall propose))))
+    (let ((niwa-unattended-default-preset 'niwa-lean))
+      (should (eq 'niwa-lean (funcall propose)))
+      (should (eq 'niwa-implement (funcall propose :preset 'niwa-implement)))))))
+
 (niwa-deftest niwa-workspace-schedule-run-due ()
   ,test
   (test)
@@ -786,6 +805,8 @@ sessions, as an Emacs restart would."
       (let* ((job (car (niwa-workspace-schedule-list workspace)))
              (id (plist-get job :id)))
         (should (eq 'bound (plist-get job :mode)))
+        ;; Its instructions need tools niwa-bash lacks.
+        (should (eq 'niwa-implement (plist-get job :preset)))
         (should (eq 'unattended (plist-get job :watchdog-scope)))
         (should (plist-get job :keep-running-on-failure))
         (should-error (niwa-workspace-schedule-create workspace job) :type 'user-error)

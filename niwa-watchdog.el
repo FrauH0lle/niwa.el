@@ -99,7 +99,7 @@ Finish silently when nothing needs action."
              (model (completing-read "Watchdog model: " (cons "fast" choices) nil t nil nil (or other "fast")))
              (selection (niwa-model-resolve-workload nil (niwa-model-parse-selector model)))
              (entry (niwa-workspace-schedule-propose
-                     (list :name "Watchdog" :mode 'bound :when niwa-watchdog-interval
+                     (list :name "Watchdog" :preset 'niwa-implement :mode 'bound :when niwa-watchdog-interval
                            :prompt (format "Scope: %s. Window: %d seconds.\n%s"
                                            niwa-watchdog-scope niwa-watchdog-window niwa-watchdog--instructions)
                            :policy (list :model-provider (niwa-model--provider-label selection)
