@@ -1760,7 +1760,9 @@ Runs from a buffer-local hook, so the current buffer names the room."
   "Keep ROOM and its last good snapshot after observer failure ERR.
 The host is warned and guests told once; the next successful publication
 re-arms the report, so a repeating fault does not flood either."
-  (when (and room (not (plist-get room :observer-failed)))
+  ;; A held lock is retried shortly; it is no failure to announce.
+  (when (and room (not (plist-get room :observer-failed))
+             (not (eq (car-safe err) 'niwa-transport-contended)))
     (plist-put room :observer-failed t)
     (condition-case nil
         (progn

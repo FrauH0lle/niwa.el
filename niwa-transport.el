@@ -622,8 +622,9 @@ Return non-nil when work was accepted; disabled transport drops late work."
 (define-error 'niwa-transport-contended
   "Control lock is held elsewhere; background work retries later")
 
-(defvar niwa-transport--contended nil
-  "Non-nil once the running background job found a control lock held.")
+(defvar niwa-transport-background-contended nil
+  "Non-nil once the running background job found a control lock held.
+Its scheduler retries it, so the job's own failure reports stay silent.")
 
 (defun niwa-transport-try-locks-p ()
   "Return non-nil when control locks must be tried rather than awaited.
@@ -635,7 +636,7 @@ reschedules it instead of blocking the editor until the holder finishes."
   "Refuse background work because another process holds LOCK.
 Its scheduler retries the same opportunity even when the job's own error
 handling consumes this signal."
-  (setq niwa-transport--contended t)
+  (setq niwa-transport-background-contended t)
   (signal 'niwa-transport-contended (list lock)))
 
 (defun niwa-transport--idle-attempt (attempt _thunk)
@@ -672,13 +673,13 @@ see `niwa-transport-try-locks-p'; a held lock retries it a second later."
                  (forget)
                  (unwind-protect
                      (let ((niwa-transport--background-running t)
-                           (niwa-transport--contended nil))
+                           (niwa-transport-background-contended nil))
                        (condition-case nil (funcall thunk)
                          (niwa-transport-contended nil))
                        ;; Holders keep locks for seconds; a faster retry only
                        ;; spawns refused programs.  The thunk may have queued
                        ;; its own successor.
-                       (when (and niwa-transport--contended (not (gethash key table)))
+                       (when (and niwa-transport-background-contended (not (gethash key table)))
                          (puthash key timer table)
                          (timer-set-time timer (time-add nil 1))
                          (timer-activate timer)))

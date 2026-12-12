@@ -629,15 +629,21 @@ attribution from an earlier human projection is replaced, not stacked."
               (_ "workspace unavailable"))
             text)))
 
+(defvar niwa-transport-background-contended)
+
 (defun niwa-diagnostic-message (scope format-string &rest args)
-  "Report FORMAT-STRING and ARGS as a message attributed to SCOPE."
-  (message "%s" (apply #'niwa-diagnostic-format scope format-string args)))
+  "Report FORMAT-STRING and ARGS as a message attributed to SCOPE.
+Background work refused by a held lock is retried and reports nothing."
+  (unless (bound-and-true-p niwa-transport-background-contended)
+    (message "%s" (apply #'niwa-diagnostic-format scope format-string args))))
 
 (defun niwa-diagnostic-warning (scope type message &optional level buffer-name)
   "Report MESSAGE attributed to SCOPE using `display-warning'.
-TYPE, LEVEL and BUFFER-NAME retain their `display-warning' meanings."
-  (display-warning type (niwa-diagnostic-format scope "%s" message)
-                   level buffer-name))
+TYPE, LEVEL and BUFFER-NAME retain their `display-warning' meanings.
+Background work refused by a held lock is retried and reports nothing."
+  (unless (bound-and-true-p niwa-transport-background-contended)
+    (display-warning type (niwa-diagnostic-format scope "%s" message)
+                     level buffer-name)))
 
 (defun niwa-diagnostic-user-error (scope format-string &rest args)
   "Signal a user error for FORMAT-STRING and ARGS attributed to SCOPE."
@@ -674,14 +680,18 @@ conditions and quit stay unchanged: a string operand is not a message."
 KEY is compared with `equal'.  The first call per KEY raises a
 `display-warning' under category `niwa'; later calls log the
 formatted text to *Messages* with `inhibit-message' bound so the
-echo area stays untouched.  FORMAT and ARGS are as for `format'."
+echo area stays untouched.  FORMAT and ARGS are as for `format'.
+Background work refused by a held lock neither reports nor uses up KEY."
   (let ((text (apply #'niwa-diagnostic-format scope format args))
         (key (cons scope key)))
-    (if (gethash key niwa--warn-once-table)
+    (cond
+     ((bound-and-true-p niwa-transport-background-contended))
+     ((gethash key niwa--warn-once-table)
         (let ((inhibit-message t))
-          (message "%s" text))
+          (message "%s" text)))
+     (t
       (puthash key t niwa--warn-once-table)
-      (display-warning 'niwa text :warning))))
+      (display-warning 'niwa text :warning)))))
 
 (defun niwa--warn-once-reset-site (scope site)
   "Forget `niwa--warn-once' keys for SITE in SCOPE only."
