@@ -152,13 +152,60 @@
                    (should (< (- (float-time) start) 0.5)))
                  (should-not (niwa-journal-capture-trigger workspace capture))
                  (let ((retry (gethash session niwa-journal-idle--seal-timers)))
-                   (should (timerp retry))
+                   (should (equal 5 (car (last (timer--args retry)))))
+                   ;; Still busy: the next retry backs off instead of polling.
+                   (apply (timer--function retry) (timer--args retry))
+                   (niwa-test-journal-idle--drain)
+                   (setq retry (gethash session niwa-journal-idle--seal-timers))
+                   (should (equal 10 (car (last (timer--args retry)))))
+                   (should-not (niwa-journal-capture-trigger workspace capture))
                    (funcall release)
                    (test-niwa-publication-async--wait
                     (lambda () (not (niwa-session-publication-busy-p session))))
                    (apply (timer--function retry) (timer--args retry)))
                  (niwa-test-journal-idle--drain)))
            (funcall release)))
+       (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
+       (should (equal (list (list 'process workspace nil)) calls)))))
+
+  :doc "unresolved publication restarts the period instead of polling, then seals after recovery"
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (turn (niwa-session-turn-count session))
+            calls)
+       ;; The head write runs but its result and every observation are lost.
+       (let ((commit (symbol-function 'niwa-session-durability-commit-publication-head-async)))
+         (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head-async)
+                    (lambda (owner head callback)
+                      (funcall commit owner head
+                               (lambda (_ok _err)
+                                 (funcall callback nil '(file-error "Lost head result"))))))
+                   ((symbol-function 'niwa-session-durability-observe-publication-head-async)
+                    (lambda (_owner callback)
+                      (funcall callback nil '(file-error "Head temporarily unreadable")))))
+           (test-niwa-publication-async--send session "unresolved" #'ignore)
+           (test-niwa-publication-async--wait
+            (lambda () (niwa-session-pending-publication session)))))
+       (should (niwa-session-publication-busy-p session))
+       ;; A failed assertion must not leave teardown on the unresolved job.
+       (unwind-protect
+           (niwa-test-journal-idle--recording calls
+             (niwa-journal-idle--seal-due session buffer turn)
+             (niwa-test-journal-idle--drain)
+             (let ((period (gethash session niwa-journal-idle--seal-timers)))
+               (should (equal (list session buffer turn) (timer--args period)))
+               (should (> (float-time (time-subtract (timer--time period) nil)) 60))
+               (should-not (niwa-journal-capture-trigger workspace capture))
+               (should (niwa-session-publication-retry session))
+               (should-not (niwa-session-publication-busy-p session))
+               (apply (timer--function period) (timer--args period)))
+             (niwa-test-journal-idle--drain))
+         (when (niwa-session-pending-publication session)
+           (ignore-errors (niwa-session-publication-retry session))))
        (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
        (should (equal (list (list 'process workspace nil)) calls)))))
 

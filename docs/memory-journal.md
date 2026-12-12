@@ -139,8 +139,10 @@ no running request, the ready checkpoints are sealed with the `idle` trigger
 once the workspace transport is idle, and a processing opportunity is queued. A
 request still running at that moment restarts the period instead. While the
 session still has asynchronous publication work, such as agents delivering
-results, the seal retries every five seconds instead of draining that work in
-the editor. Later turns
+results, the seal retries after five seconds, doubling up to one period, instead
+of draining that work in the editor. A publication awaiting explicit retry or
+abandonment restarts the period instead, since sealing cannot proceed until
+then. Later turns
 form a new checkpoint, so a long-running session produces digests without
 compaction, clear, or close. The same ownership rules apply: the buffer must
 still be the session's root, read-only buffers do not seal, and a portable
