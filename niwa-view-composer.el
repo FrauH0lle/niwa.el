@@ -254,6 +254,8 @@
 (declare-function niwa-request-end
                   "niwa-turn" (&optional abort-plan-approval))
 (declare-function niwa-turn-busy-p "niwa-turn" (&optional buffer))
+(declare-function niwa-request-workspace-capture "niwa-turn" (session))
+(defvar niwa-request--prepared-capture)
 (autoload 'niwa-request-assert-target-ready "niwa-turn")
 (autoload 'niwa-request-begin "niwa-turn")
 (autoload 'niwa-request-call-owned "niwa-turn")
@@ -1818,13 +1820,13 @@ HOOK-AUDITS are the accepted `UserPromptSubmit' result."
 
 (cl-defun niwa-view--dispatch-prepared-outcome
     (submission data-buffer &key before-send after-insert on-block dispatch
-                submitted-draft)
+                submitted-draft on-busy)
   "Dispatch accepted prompt SUBMISSION through DATA-BUFFER.
 BEFORE-SEND runs at the dispatch boundary.  AFTER-INSERT runs once the prompt
 is durably recorded.  ON-BLOCK runs after a dispatch error.  DISPATCH, when
 non-nil, receives SUBMISSION instead of starting a request.  SUBMITTED-DRAFT is
 the composer text captured before preparation began, so a draft typed while it
-ran survives the send."
+ran survives the send.  ON-BUSY is as in `niwa-view--forward-input'."
   (let* ((view-buffer (current-buffer))
          (diagnostic-scope (niwa-diagnostic-scope data-buffer))
          (outcome (niwa-prompt-submission-outcome submission))
@@ -1899,6 +1901,7 @@ ran survives the send."
              :submission submission
              :after-insert after-insert
              :model-input (concat model-input render-data)
+             :on-busy on-busy
              :submitted-draft submitted-draft))))
       (error
        (when (buffer-live-p data-buffer)
@@ -1944,6 +1947,7 @@ ran survives the send."
            :after-insert (plist-get plan-submission :after-insert)
            :on-block (plist-get plan-submission :on-block)
            :dispatch (plist-get plan-submission :dispatch)
+           :on-busy (plist-get plan-submission :on-busy)
            :submitted-draft (plist-get plan-submission :submitted-draft)))))))
 
 (defun niwa-view--handle-prepared-plan (submission prepared)
@@ -1971,7 +1975,7 @@ ran survives the send."
 
 (defun niwa-view--submit-planned-input
     (input &optional before-send on-block dispatch after-insert inert-skills
-           selected-skills)
+           selected-skills on-busy)
   "Plan, prepare, and submit atomically bound user INPUT.
 
 BEFORE-SEND runs exactly once at the dispatch boundary.  ON-BLOCK runs when
@@ -1982,7 +1986,8 @@ starting a new request.  AFTER-INSERT runs once the prompt is durably recorded.
 When INERT-SKILLS is non-nil, skip skill planning entirely: any skill token in
 INPUT stays literal text.  External input -- a collaboration guest's prompt --
 carries prompting authority only, never skill invocation.
-SELECTED-SKILLS explicitly names the skills to apply to literal INPUT."
+SELECTED-SKILLS explicitly names the skills to apply to literal INPUT.
+ON-BUSY is as in `niwa-view--forward-input'."
   (let ((view-buffer (current-buffer))
         (data-buffer niwa--data-buffer)
         (session (niwa-view--session))
@@ -2032,7 +2037,8 @@ SELECTED-SKILLS explicitly names the skills to apply to literal INPUT."
                on-block)
             (niwa-view--forward-input
              input :before-send before-send :after-insert after-insert
-             :on-block on-block :submitted-draft submitted-draft))
+             :on-block on-block :on-busy on-busy
+             :submitted-draft submitted-draft))
         (let* ((token (list :cancelled nil))
                (submission
                 (list :token token
@@ -2044,6 +2050,7 @@ SELECTED-SKILLS explicitly names the skills to apply to literal INPUT."
                       :after-insert after-insert
                       :dispatch dispatch
                       :on-block on-block
+                      :on-busy on-busy
                       :submitted-draft submitted-draft)))
           (setq niwa-view--pending-skill-submission token)
           (with-current-buffer data-buffer
@@ -2281,7 +2288,11 @@ instead of the composer, preserving its draft."
 		(niwa-view--submit-planned-input
 		 input
 		 (lambda ()
-	                   (niwa-view-history-add input))))))))))
+	                   (niwa-view-history-add input))
+                 nil nil nil nil nil
+                 ;; Another turn took the session during preparation: the
+                 ;; prompt waits as a follow-up, as if sent a moment later.
+                 (lambda () (niwa-view--queue-follow-up input))))))))))
   ;; Accepted sends clear the submitted draft and land at the composer end.
   ;; Rejected sends preserve the exact input-relative point.
   (let ((view (current-buffer)))
@@ -2411,7 +2422,7 @@ input."
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "A prompt hook is still running -- wait or abort first"))
   (let ((view-buffer (current-buffer))
         (data-buffer niwa--data-buffer)
-        session workspace submission scope)
+        session workspace submission scope returned)
     (unless (and data-buffer (buffer-live-p data-buffer))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Data buffer has been killed"))
     (with-current-buffer data-buffer
@@ -2475,8 +2486,17 @@ input."
                          (niwa-prompt-submission-accept
                           submission submitted context
                           (and audit (list audit)) pending-entries)
-                         (funcall callback submission))))))))
-           session workspace nil nil))
+                         (if (not returned)
+                             (funcall callback submission)
+                           ;; A process sentinel has no command loop to show
+                           ;; a refusal; report it and keep the draft.
+                           (condition-case err
+                               (funcall callback submission)
+                             (user-error
+                              (niwa-prompt-submission-cancel submission)
+                              (message "%s" (error-message-string err))))))))))))
+           session workspace nil nil)
+          (setq returned t))
       (error
        (when (eq niwa-view--prompt-hook-pending submission)
          (setq niwa-view--prompt-hook-pending nil))
@@ -2485,7 +2505,7 @@ input."
 
 (cl-defun niwa-view--forward-input
     (input &key display-text before-send after-insert prompt-checked on-block
-           submission model-input
+           submission model-input on-busy
            (submitted-draft (niwa-view--visible-draft)))
   "Render INPUT in the history region, forward to the data buffer, and send.
 Helper for `niwa-view-send'.  When DISPLAY-TEXT is non-nil, show
@@ -2497,7 +2517,8 @@ already ran it.  ON-BLOCK is called when a prompt hook blocks.
 SUBMISSION carries hook context, audits, and commit ownership when
 PROMPT-CHECKED is non-nil.  MODEL-INPUT, when non-nil, replaces INPUT only in
 the temporary request prompt.  SUBMITTED-DRAFT defaults to the composer text
-captured when this submission starts.
+captured when this submission starts.  ON-BUSY requeues the input when another
+turn took the session before the prompt was inserted; without it, refuse.
 
 Anchors the incremental-render markers so progress hooks can redraw
 the in-flight assistant turn as tool calls complete:
@@ -2513,16 +2534,16 @@ after the forwarded prompt, where the LLM's response will begin."
          (when (buffer-local-value 'niwa--pending-implementation-policy
                                    niwa--data-buffer)
            (signal 'niwa-stale-implementation-preparation nil))
-         (when (niwa-turn-busy-p niwa--data-buffer)
-           (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer) "The session became busy before dispatch"))
-         (niwa-view--forward-input-now
-          stored-input
-          :display-text view-text
-          :before-send before-send
-          :submission accepted
-          :after-insert after-insert
-          :model-input request-input
-          :submitted-draft submitted-draft)))
+         (unless (niwa-view--busy-requeued-p accepted on-busy)
+           (niwa-view--forward-input-now
+            stored-input
+            :display-text view-text
+            :before-send before-send
+            :submission accepted
+            :after-insert after-insert
+            :model-input request-input
+            :on-busy on-busy
+            :submitted-draft submitted-draft))))
     (if prompt-checked
         (send-now input (or display-text input) submission model-input)
       (niwa-view--run-prompt-submit-hook
@@ -2541,16 +2562,29 @@ after the forwarded prompt, where the LLM's response will begin."
             nil)))
        on-block))))
 
+(defun niwa-view--busy-requeued-p (submission on-busy)
+  "Return non-nil when a busy session made ON-BUSY requeue SUBMISSION's input.
+Refuse a busy session when ON-BUSY is nil; return nil when it is idle."
+  (when (niwa-turn-busy-p niwa--data-buffer)
+    (unless on-busy
+      (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer)
+                                  "The session became busy before dispatch"))
+    ;; The follow-up runs its own prompt hooks; release this run's context.
+    (when submission (niwa-prompt-submission-cancel submission))
+    (funcall on-busy)
+    t))
+
 (cl-defun niwa-view--forward-input-now
     (input &key display-text submission before-send after-insert model-input
-           submitted-draft)
+           submitted-draft on-busy)
   "Forward INPUT to gptel immediately, after prompt hooks have run.
 DISPLAY-TEXT is shown in the view instead of INPUT when non-nil.  SUBMISSION
 supplies hook context, audits, and commit ownership.  MODEL-INPUT, when non-nil,
 replaces INPUT only in the temporary request prompt.  BEFORE-SEND runs after
 readiness checks and before prompt insertion.  SUBMITTED-DRAFT is the
 composer text this submission captured; a draft the user changed while
-asynchronous preparation ran is left alone instead of cleared."
+asynchronous preparation ran is left alone instead of cleared.  ON-BUSY is
+called instead of refusing when another turn took the session first."
   (niwa-view--ensure-interactive-chat-view)
   (when (buffer-local-value 'niwa-compact-run-in-flight niwa--data-buffer)
     (message "niwa: compacting, please wait...")
@@ -2573,6 +2607,7 @@ asynchronous preparation ran is left alone instead of cleared."
           (preparation
            (with-current-buffer data-buffer
              (niwa-implementation-policy-capture-preparation)))
+          (niwa-request--prepared-capture nil)
           (_admission
            (progn
              (niwa-request-assert-target-ready session)
@@ -2587,8 +2622,14 @@ asynchronous preparation ran is left alone instead of cleared."
                (niwa-diagnostic-user-error
                 (niwa-diagnostic-scope data-buffer)
                 "Wait for native history preparation before starting a turn"))
-             (when (niwa-turn-busy-p niwa--data-buffer)
-               (niwa-diagnostic-user-error (niwa-diagnostic-scope data-buffer) "The session became busy before dispatch"))))
+             ;; Capture yields to process sentinels that can admit another
+             ;; request; do it before the prompt is inserted, then recheck.
+             (when session
+               (setq niwa-request--prepared-capture
+                     (with-current-buffer data-buffer
+                       (cons session (cdr (niwa-request-workspace-capture session))))))
+             (when (niwa-view--busy-requeued-p submission on-busy)
+               (cl-return-from niwa-view--forward-input-now nil))))
           (_before-send (when before-send (funcall before-send)))
           (dropped-file-grants
            (niwa-view--pop-dropped-file-grants-for-input input session)))

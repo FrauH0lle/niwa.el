@@ -440,6 +440,26 @@ from another session, a failed turn, or an open Pending Inputs cockpit."
 
 (autoload 'niwa-workspace-snapshot-capture "niwa-workspace-snapshot")
 
+(defvar niwa-request--prepared-capture nil
+  "(SESSION . BEFORE) captured by a caller before it inserted its prompt.
+The next admission for SESSION consumes it instead of capturing again.")
+
+(defun niwa-request-workspace-capture (session)
+  "Return (CAPTURE-P . BEFORE) for a request admitted for SESSION here.
+Capture yields to process sentinels, which can admit another request; a
+caller that inserts its prompt first binds `niwa-request--prepared-capture'."
+  (let ((capture (and (eq (current-buffer) (niwa-session-root-buffer session))
+                      (not niwa--agent-invocation)
+                      (not (niwa-session-note-conversation session))
+                      (not (and (niwa-session-plan-mode session)
+                                (niwa-session-draft session))))))
+    (cons capture
+          (and capture
+               (if (eq session (car niwa-request--prepared-capture))
+                   (prog1 (cdr niwa-request--prepared-capture)
+                     (setq niwa-request--prepared-capture nil))
+                 (niwa-workspace-snapshot-capture session))))))
+
 (defun niwa-request-begin (session &optional options)
   "Create a new request for SESSION, guarding against stale requests.
 
@@ -531,11 +551,7 @@ recovery state alone."
                    :started-at (current-time)
                    :origin origin)))
     ;; shortcut: capture is synchronous (~165 ms / 1.5k files), move async when large trees hurt
-    (let* ((capture (and (eq (current-buffer) (niwa-session-root-buffer session))
-                         (not niwa--agent-invocation)
-                         (not (niwa-session-note-conversation session))
-                         (not (and (niwa-session-plan-mode session) (niwa-session-draft session)))))
-           (before (and capture (niwa-workspace-snapshot-capture session))))
+    (pcase-let ((`(,capture . ,before) (niwa-request-workspace-capture session)))
       (when (or niwa--current-request niwa--turn-settlements-pending)
         (user-error "Request ownership changed during workspace capture"))
       (setf (niwa-request-context request)

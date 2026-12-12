@@ -6,11 +6,13 @@
 ;;; Code:
 
 (require 'niwa)
+(require 'niwa-hooks)
 (require 'niwa-presets)
 (require 'niwa-review)
 (require 'niwa-turn)
 (require 'niwa-view)
 (require 'niwa-workspace-identity)
+(require 'niwa-workspace-snapshot)
 (require 'niwa-tools)
 (require 'niwa-agent-exec)
 (require 'niwa-compact)
@@ -423,6 +425,104 @@
             (should replacement)
             (should (eq replacement (buffer-local-value 'niwa--current-request data-buf)))
             (should-not (niwa-request-cancelled-p replacement))))))))
+
+(niwa-deftest niwa-view--forward-input-now/capture-ownership (:quiet t)
+  ,test
+  (test)
+  :doc "a request admitted during workspace capture leaves the prompt unsent and the draft kept"
+  (niwa-turn-ownership-test--with-session
+    (niwa-request-end)
+    (niwa-view-test--with-buffers
+      (setf (niwa-session-root-buffer session) data-buf)
+      (with-current-buffer data-buf
+        (setq-local niwa--session session niwa--workspace workspace
+                    default-directory (file-name-as-directory root)))
+      (with-current-buffer view-buf
+        (niwa-view-composer-insert "Inspect safely"))
+      (let ((before (with-current-buffer data-buf (buffer-string)))
+            competitor sent)
+        ;; Capture yields to process sentinels; one admits another request.
+        (cl-letf (((symbol-function 'niwa-workspace-snapshot-capture)
+                   (lambda (_session)
+                     (unless competitor
+                       (setq competitor 'pending)
+                       (with-current-buffer data-buf
+                         (setq competitor (niwa-request-begin session))))
+                     nil))
+                  ((symbol-function 'gptel-send)
+                   (lambda (&rest _) (setq sent t) (niwa-request-begin session))))
+          (with-current-buffer view-buf
+            (should-error (niwa-view--forward-input-now
+                           "Inspect safely" :submitted-draft "Inspect safely")
+                          :type 'user-error)))
+        (should-not sent)
+        (should (niwa-request-p competitor))
+        (should (eq competitor (buffer-local-value 'niwa--current-request data-buf)))
+        (should-not (niwa-request-cancelled-p competitor))
+        (with-current-buffer data-buf (should (equal before (buffer-string))))
+        (with-current-buffer view-buf
+          (should (equal "Inspect safely" (niwa-view-composer-draft-text))))))))
+
+(niwa-deftest niwa-view--send-root/capture-ownership (:quiet t)
+  ,test
+  (test)
+  :doc "a composer send losing the session during capture waits as a follow-up"
+  (niwa-turn-ownership-test--with-session
+    (niwa-request-end)
+    (niwa-view-test--with-buffers
+      (setf (niwa-session-root-buffer session) data-buf)
+      (with-current-buffer data-buf
+        (setq-local niwa--session session niwa--workspace workspace
+                    default-directory (file-name-as-directory root)))
+      (with-current-buffer view-buf
+        (niwa-view-composer-insert "Inspect safely"))
+      (let ((before (with-current-buffer data-buf (buffer-string)))
+            decide competitor)
+        (cl-letf (((symbol-function 'niwa-hooks-run-event)
+                   (lambda (_event _plist callback &rest _) (setq decide callback)))
+                  ((symbol-function 'niwa-workspace-snapshot-capture)
+                   (lambda (_session)
+                     (unless competitor
+                       (setq competitor 'pending)
+                       (with-current-buffer data-buf
+                         (setq competitor (niwa-request-begin session))))
+                     nil))
+                  ((symbol-function 'gptel-send) (lambda (&rest _) (ert-fail "Sent"))))
+          (with-current-buffer view-buf (niwa-view--send-root))
+          ;; The asynchronous prompt hook finishes from its process sentinel.
+          (funcall decide nil))
+        (should (niwa-request-p competitor))
+        (should (eq competitor (buffer-local-value 'niwa--current-request data-buf)))
+        (with-current-buffer data-buf (should (equal before (buffer-string))))
+        (should (equal '("Inspect safely")
+                       (mapcar (lambda (entry) (plist-get entry :input))
+                               (niwa-session-pending-follow-ups session))))
+        (with-current-buffer view-buf
+          (should (equal "" (niwa-view-composer-draft-text))))))))
+
+(niwa-deftest niwa-view--run-prompt-submit-hook/async-refusal (:quiet t)
+  ,test
+  (test)
+  :doc "a refusal after an asynchronous prompt hook is reported, not raised from its sentinel"
+  (niwa-turn-ownership-test--with-session
+    (niwa-request-end)
+    (niwa-view-test--with-buffers
+      (with-current-buffer data-buf
+        (setq-local niwa--session session niwa--workspace workspace))
+      (let (decide accepted messages)
+        (cl-letf (((symbol-function 'niwa-hooks-run-event)
+                   (lambda (_event _plist callback &rest _) (setq decide callback)))
+                  ((symbol-function 'message)
+                   (lambda (format &rest args) (push (apply #'format format args) messages))))
+          (with-current-buffer view-buf
+            (niwa-view--run-prompt-submit-hook
+             "Inspect" nil
+             (lambda (submission)
+               (setq accepted submission)
+               (user-error "The session became busy before dispatch"))))
+          (funcall decide nil))
+        (should (eq 'cancelled (niwa-prompt-submission-state accepted)))
+        (should (member "The session became busy before dispatch" messages))))))
 
 (niwa-deftest niwa-view--dispatch-prepared-outcome/ownership (:quiet t)
   ,test

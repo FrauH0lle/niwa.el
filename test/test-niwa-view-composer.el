@@ -6047,7 +6047,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
 		(should (string-empty-p (buffer-string)))))
       (delete-directory root t)))
 
-  :doc "a settlement arriving in a prompt hook preserves transcript and draft"
+  :doc "a settlement arriving in a prompt hook queues the draft as a follow-up"
   (niwa-view-test--with-buffers
     (let* ((workspace (niwa-workspace--create
                        :type 'file :id "hook-settlement" :root (niwa-test--placeholder-root)
@@ -6074,9 +6074,11 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                  (lambda (&rest _)
                    (ert-fail "Settlement fence allowed provider dispatch"))))
         (with-current-buffer view-buf
-          (should-error (with-current-buffer (niwa-view-composer-buffer) (niwa-view-send)) :type 'user-error)
-          (should (equal draft (niwa-view-composer-draft-text nil t)))
-          (should-not (niwa-view-history--entries))))
+          (with-current-buffer (niwa-view-composer-buffer) (niwa-view-send))
+          (should (equal (list draft)
+                         (mapcar (lambda (entry) (plist-get entry :input))
+                                 (niwa-session-pending-follow-ups session))))
+          (should (equal "" (niwa-view-composer-draft-text nil t)))))
       (with-current-buffer data-buf
         (should (equal data-before (buffer-string))))))
 

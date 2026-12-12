@@ -2971,6 +2971,10 @@ send keys accept ordinary composer text as a queued follow-up. It starts only
 after settlement finishes and the normal delivery holds clear; it cannot steer
 the completed turn or start a new request before its history is published.
 
+An idle send whose asynchronous preparation or prompt hook finishes after
+another turn took the session is queued the same way, before its prompt
+reaches the transcript.
+
 The interaction zone shows up to three compact previews per category. Click or
 `RET` on an entry expands its input locally, with one entry open at a time.
 `d` or `DEL` on an entry's header row drops only that entry without a cockpit or
