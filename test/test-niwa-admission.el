@@ -86,6 +86,58 @@
       (should (niwa-admission-request 'turn #'ignore))
       (should-not (niwa-admission-request 'turn #'ignore))))
 
+  :doc "a released waiter that defers its request passes once, however late"
+  (dolist (late '(nil t))
+    (niwa-admission-test--with-gate
+      (let (queue passed)
+        (niwa-admission-test--lag 0 10)
+        (should-not (niwa-admission-request
+                     'turn
+                     (lambda ()
+                       ;; Like the wake paths: ask again from a time-0 timer.
+                       (run-at-time 0 nil
+                                    (lambda ()
+                                      (push (niwa-admission-request 'turn #'ignore)
+                                            passed)
+                                      (push (niwa-admission-request 'turn #'ignore)
+                                            passed))))))
+        (should-not (niwa-admission-request 'other #'ignore))
+        (setf (nth 1 (assq 'turn niwa-admission--waiters))
+              (- (float-time) niwa-admission--max-wait))
+        (cl-letf (((symbol-function 'niwa-admission--update) #'ignore)
+                  ((symbol-function 'run-at-time)
+                   (lambda (_time _repeat fn &rest args)
+                     (push (lambda () (apply fn args)) queue)
+                     nil)))
+          (niwa-admission--tick))
+        (should-not passed)
+        ;; Transport-idle deferral has no upper bound.
+        (cl-letf (((symbol-function 'float-time)
+                   (let ((real (symbol-function 'float-time)))
+                     (lambda (&rest args)
+                       (+ (apply real args) (if late 3600 0))))))
+          (mapc #'funcall (nreverse queue)))
+        (should (equal '(nil t) passed))
+        (should-not (niwa-admission-request 'other #'ignore)))))
+
+  :doc "waiters whose buffer was killed are dropped without a failure message"
+  (niwa-admission-test--with-gate
+    (let ((buffer (generate-new-buffer " *admission*")) (started 0) messages)
+      (niwa-admission-test--lag 0 10)
+      (should-not (niwa-admission-request buffer (lambda () (cl-incf started))))
+      (kill-buffer buffer)
+      (cl-letf (((symbol-function 'niwa-admission--update) #'ignore)
+                ((symbol-function 'message)
+                 (lambda (&rest args) (push args messages))))
+        (niwa-admission--tick)
+        (should-not niwa-admission--waiters)
+        (niwa-admission-request buffer (lambda () (cl-incf started)))
+        (setf (nth 1 (assq buffer niwa-admission--waiters))
+              (- (float-time) niwa-admission--max-wait))
+        (niwa-admission--release niwa-admission--waiters))
+      (should (= 0 started))
+      (should-not (cl-find "failed" messages :key #'car :test #'string-search))))
+
   :doc "a cancelled waiter never starts"
   (niwa-admission-test--with-gate
     (let ((started 0))

@@ -34,7 +34,10 @@ stays open while `niwa-telemetry-enabled' is nil."
 (defvar niwa-admission--closed-since nil "Time the gate closed, or nil when open.")
 (defvar niwa-admission--calm-since nil "Start of the current calm stretch while closed.")
 (defvar niwa-admission--waiters nil "Delayed work: (KEY SINCE THUNK), compared with `eq'.")
-(defvar niwa-admission--grants nil "Keys whose wait expired; their next request passes.")
+(defvar niwa-admission--grants nil
+  "Keys whose wait expired; their next request passes.
+Released work may defer that request arbitrarily long, so a grant has no
+deadline; reopening the gate or `niwa-admission-cancel' clears it.")
 (defvar niwa-admission--timer nil "Re-evaluation timer while the gate is closed.")
 (defvar niwa-admission--noticed nil "Closing time of the episode already announced.")
 
@@ -94,17 +97,24 @@ gate's effects run from timers."
                    (setq niwa-admission--waiters nil)))))
 
 (defun niwa-admission--release (waiters)
-  "Run each of WAITERS' thunks once, oldest first."
-  (dolist (waiter waiters)
+  "Run each of WAITERS' thunks once, oldest first.
+Waiters keyed by a killed buffer are dropped silently."
+  (dolist (waiter (seq-remove #'niwa-admission--dead-p waiters))
     (condition-case err
         (funcall (nth 2 waiter))
       (error (message "niwa: delayed work failed to start: %s"
                       (error-message-string err))))))
 
+(defun niwa-admission--dead-p (waiter)
+  "Return non-nil when WAITER's key is a buffer that was killed."
+  (and (bufferp (car waiter)) (not (buffer-live-p (car waiter)))))
+
 (defun niwa-admission--tick ()
   "Re-evaluate the closed gate and release waiters past the wait cap."
   (let ((now (float-time)))
     (niwa-admission--update now)
+    (setq niwa-admission--waiters
+          (seq-remove #'niwa-admission--dead-p niwa-admission--waiters))
     (let (expired)
       (dolist (waiter niwa-admission--waiters)
         (when (>= (- now (nth 1 waiter)) niwa-admission--max-wait)
