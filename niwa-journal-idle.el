@@ -43,6 +43,10 @@
 (declare-function niwa-memory-pass-schedule "niwa-memory-pass" (workspace))
 (autoload 'niwa-memory-pass-schedule "niwa-memory-pass")
 
+;; `niwa-session-publication'
+(declare-function niwa-session-publication-busy-p "niwa-session-publication" (session))
+(autoload 'niwa-session-publication-busy-p "niwa-session-publication")
+
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
 (autoload 'niwa-diagnostic-warning "niwa-utilities")
@@ -69,6 +73,9 @@ disables the timer."
 
 (defconst niwa-journal-idle--quiet-seconds 30
   "Seconds without input before a due maintenance opportunity runs.")
+
+(defconst niwa-journal-idle--busy-retry-seconds 5
+  "Seconds before a due idle seal retries behind busy session publication.")
 
 (defvar niwa-journal-idle--inhibit-scheduling nil
   "Non-nil suppresses idle sealing and maintenance during exit or isolated tests.")
@@ -129,7 +136,14 @@ so a request that later fails does not leave the checkpoint unsealed."
        (lambda ()
          (when (and (not niwa-journal-idle--inhibit-scheduling)
                     (niwa-journal-idle--quiet-p session buffer turn))
-           (niwa-journal-capture-seal-and-schedule session buffer 'idle)))))
+           ;; The seal's lease gate drains publication synchronously; agents
+           ;; publishing meanwhile can keep it draining until its deadline.
+           (if (niwa-session-publication-busy-p session)
+               (puthash session
+                        (run-at-time niwa-journal-idle--busy-retry-seconds nil
+                                     #'niwa-journal-idle--seal-due session buffer turn)
+                        niwa-journal-idle--seal-timers)
+             (niwa-journal-capture-seal-and-schedule session buffer 'idle))))))
      ((and (buffer-live-p buffer)
            (eq buffer (niwa-session-root-buffer session))
            (eql turn (niwa-session-turn-count session)))

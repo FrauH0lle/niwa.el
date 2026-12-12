@@ -137,7 +137,10 @@ root turn restarts a per-session period of `niwa-journal-seal-idle-minutes`
 (default 20; nil disables). When it ends with no newer completed root turn and
 no running request, the ready checkpoints are sealed with the `idle` trigger
 once the workspace transport is idle, and a processing opportunity is queued. A
-request still running at that moment restarts the period instead. Later turns
+request still running at that moment restarts the period instead. While the
+session still has asynchronous publication work, such as agents delivering
+results, the seal retries every five seconds instead of draining that work in
+the editor. Later turns
 form a new checkpoint, so a long-running session produces digests without
 compaction, clear, or close. The same ownership rules apply: the buffer must
 still be the session's root, read-only buffers do not seal, and a portable

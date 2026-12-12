@@ -13,6 +13,13 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-journal-test-support"))
 (require 'niwa-journal-idle)
+(require 'niwa-session-publication)
+(require 'niwa-session-durability)
+(require 'niwa-session-publication-test-helpers
+         (file-name-concat
+          (file-name-directory
+           (or buffer-file-name load-file-name byte-compile-current-file))
+          "niwa-session-publication-test-helpers"))
 
 (defvar niwa--agent-invocation)
 
@@ -111,6 +118,49 @@
        ;; Later work forms a new checkpoint outside the sealed one.
        (niwa-test-journal-capture--turn session buffer "Later" "Later result")
        (should (= 2 (length (niwa-journal-capture-list workspace)))))))
+
+  :doc "a busy session publication defers the seal instead of draining it inline"
+  (niwa-test-journal-capture--with-portable-session
+   (lambda (session buffer)
+     (niwa-session-set-root-buffer session buffer)
+     (niwa-test-journal-capture--turn session buffer "Request" "Result")
+     (let* ((workspace (niwa-session-workspace session))
+            (capture (car (niwa-journal-capture-list workspace)))
+            (reserve (symbol-function 'niwa-session-durability-reserve-publication-lease-async))
+            ;; Before the fix the seal drained inline until this deadline.
+            (niwa-session-publication--barrier-seconds 1)
+            continuation calls
+            (release (lambda ()
+                       (when continuation
+                         (funcall (prog1 continuation (setq continuation nil)))))))
+       (should (niwa-session-publication-async-eligible-p session))
+       (cl-letf (((symbol-function 'niwa-session-durability-reserve-publication-lease-async)
+                  (lambda (owner callback)
+                    (funcall reserve owner
+                             (lambda (ok err)
+                               (setq continuation (lambda () (funcall callback ok err))))))))
+         (test-niwa-publication-async--send session "busy" #'ignore)
+         (test-niwa-publication-async--wait (lambda () continuation))
+         ;; A failed assertion must not leave teardown draining the held job.
+         (unwind-protect
+             (progn
+               (should (niwa-session-publication-busy-p session))
+               (niwa-test-journal-idle--recording calls
+                 (let ((start (float-time)))
+                   (niwa-journal-idle--seal-due session buffer (niwa-session-turn-count session))
+                   (niwa-test-journal-idle--drain)
+                   (should (< (- (float-time) start) 0.5)))
+                 (should-not (niwa-journal-capture-trigger workspace capture))
+                 (let ((retry (gethash session niwa-journal-idle--seal-timers)))
+                   (should (timerp retry))
+                   (funcall release)
+                   (test-niwa-publication-async--wait
+                    (lambda () (not (niwa-session-publication-busy-p session))))
+                   (apply (timer--function retry) (timer--args retry)))
+                 (niwa-test-journal-idle--drain)))
+           (funcall release)))
+       (should (eq 'idle (niwa-journal-capture-trigger workspace capture)))
+       (should (equal (list (list 'process workspace nil)) calls)))))
 
   :doc "a newer completed turn leaves the stale period without sealing or re-arming"
   (niwa-test-journal-capture--with-session
