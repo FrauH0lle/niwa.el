@@ -289,7 +289,22 @@
              (cadr (should-error
                     (niwa-engine-test--with-session
                       (setq stray (run-at-time 60 nil #'ignore)))))))
-    (should-not (memq stray timer-list))))
+    (should-not (memq stray timer-list))
+    ;; A leaked per-view timer names its view and the test that set it up.
+    (let ((data (generate-new-buffer " *leak-data*"))
+          (view (generate-new-buffer " *leak-view*")))
+      (unwind-protect
+          (let ((message
+                 (cadr (should-error
+                        (niwa-engine-test--with-session
+                          (with-current-buffer data (niwa-chat-prepare-transcript-buffer))
+                          (niwa-view--setup view data))))))
+            (should (string-match-p
+                     (concat "(niwa-view--control-transfer-refresh \" \\*leak-view\\*\" "
+                             ":live t :created-by niwa-engine-test--with-session/test)")
+                     message)))
+        (kill-buffer view)
+        (kill-buffer data)))))
 
 (niwa-deftest niwa-test--check-write ()
   ,test

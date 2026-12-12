@@ -461,6 +461,33 @@ target is gone, which is slow, noisy, and order dependent."
   (advice-add 'niwa-session-publication--stage-artifacts :filter-return
               #'niwa-test--record-staged-publication))
 
+(defvar niwa-test--view-origins (make-hash-table :test #'eq :weakness 'key)
+  "Map each view buffer to its name and the ERT test that set it up.
+A leaked per-view timer can then name its view even after the view died.")
+
+(defun niwa-test--record-view-origin (view-buf &rest _)
+  "Remember VIEW-BUF's name and the running test that set it up."
+  (when (buffer-live-p view-buf)
+    (puthash view-buf
+             (list (buffer-name view-buf)
+                   (when-let* ((test (ert-running-test))) (ert-test-name test)))
+             niwa-test--view-origins)))
+
+(with-eval-after-load 'niwa-view
+  (advice-add 'niwa-view--setup :after #'niwa-test--record-view-origin))
+
+(defun niwa-test--describe-timer (timer)
+  "Return TIMER's function, with its buffer argument's origin when it has one.
+A buffer argument reads (FUNCTION NAME :live LIVE :created-by TEST)."
+  (let ((function (timer--function timer))
+        (buffer (seq-find #'bufferp (timer--args timer))))
+    (setq function (if (symbolp function) function 'lambda))
+    (if (not buffer)
+        function
+      (pcase-let ((`(,name ,test) (gethash buffer niwa-test--view-origins)))
+        (list function (or (buffer-name buffer) name)
+              :live (buffer-live-p buffer) :created-by test)))))
+
 (defun niwa-test--delete-staged-publications ()
   "Delete the publication staging directories the running test left."
   (dolist (directory niwa-test--staged-publications)

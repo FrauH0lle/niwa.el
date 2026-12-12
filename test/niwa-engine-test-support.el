@@ -97,10 +97,7 @@ Fail when BODY leaves a timer the fixture does not own."
            (mapc #'cancel-timer leaked)
            (when (and done leaked)
              (error "Fixture left timers: %S"
-                    (mapcar (lambda (timer)
-                              (let ((function (timer--function timer)))
-                                (if (symbolp function) function 'lambda)))
-                            leaked))))))))
+                    (mapcar #'niwa-test--describe-timer leaked))))))))
 
 (defmacro niwa-engine-test--with-claude-session (&rest body)
   "Run BODY in `niwa-engine-test--with-session' on Claude Code's sonnet.
