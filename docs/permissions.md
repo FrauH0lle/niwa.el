@@ -28,7 +28,7 @@ for reviewing and undoing recorded file changes. Native write tools check
 protected Niwa state paths to avoid bypassing their normal state handlers;
 that check is not an OS boundary.
 
-Optional command review can use a [`PreToolUse` hook](../README.md#hooks)
+Optional command review can use a [`PreToolUse` hook](https://github.com/FrauH0lle/niwa.el/blob/master/README.md#hooks)
 matched to Bash. No review hook is enabled by default. A hook can block a
 call or add advice; it does not grant authority or approve a post. The `Ask`
 tool still lets an assistant ask the user a question.

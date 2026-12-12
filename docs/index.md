@@ -63,7 +63,7 @@ Read the relevant contracts before planning or changing an unfamiliar area.
   Outbox approval, and local workflow controls
 - [`workspace-providers.md`](workspace-providers.md) — configuring the GitHub issue
   connection, polling, reviewed replies, and the public-posting caveat
-- [Workspace super-agent handoff](../handoffs/workspace-super-agent/README.md) — where to resume,
+- [Workspace super-agent handoff](https://github.com/FrauH0lle/niwa.el/blob/master/handoffs/workspace-super-agent/README.md) — where to resume,
   static design snapshots, verified behavior, manual acceptance and next proposals
 - [`agents.md`](agents.md) — worker/explorer/verifier/reviewer,
   retained asynchronous spawning, canonical paths, mailboxes, waits,

@@ -3,8 +3,8 @@
 Niwa connects the workspace Inbox and Outbox to code forges through separate
 connector processes. GitHub watches a repository for issues, pull requests,
 and optional Discussions. GitLab watches a project's issues and merge requests.
-See the [GitHub guide](../connectors/github/README.md) or
-[GitLab guide](../connectors/gitlab/README.md) for credentials and limitations.
+See the [GitHub guide](https://github.com/FrauH0lle/niwa.el/blob/master/connectors/github/README.md) or
+[GitLab guide](https://github.com/FrauH0lle/niwa.el/blob/master/connectors/gitlab/README.md) for credentials and limitations.
 
 ```text
 forge -> connector -> Inbox receipt -> responsible task

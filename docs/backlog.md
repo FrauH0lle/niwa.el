@@ -183,7 +183,7 @@ first-party harnesses by 5.1 points at 49% lower cost. With lower-tier models
 won by 5.1-6.7 points. In its ablations, restoring Codex's prompt and tools
 raised cost by 53-68%. Replacing self-management with threshold compaction left
 accuracy unchanged and raised cost by 7-19%. This matches the
-[deep harness](../CODING_STANDARDS.md#deep-harness) rule: cut guidance that
+[deep harness](https://github.com/FrauH0lle/niwa.el/blob/master/CODING_STANDARDS.md#deep-harness) rule: cut guidance that
 depends on model capability, and keep the mechanics (permissions, execution
 lifecycle, persistence, review). The paper's claim that safety boundaries
 belong in the execution environment rather than in prompts is not tested by
