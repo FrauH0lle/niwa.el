@@ -1099,6 +1099,36 @@
           (should-not niwa-transport--paused))
       (delete-process process))))
 
+(defconst niwa-transport-test--root
+  (file-name-parent-directory (file-name-directory (or load-file-name buffer-file-name)))
+  "Repository root holding the modules the wait guard reads.")
+
+(niwa-deftest niwa-transport-accept-process-output/guard
+  (:doc "modules reachable from scheduled jobs wait only through the scoped wrapper")
+  ;; A raw wait lets a callback inherit the job's try-lock scope.  Add an
+  ;; intentional raw wait as (FILE . DEFUN) with the reason beside it.
+  (let ((allowed '())
+        (files '("niwa-transport.el" "niwa-session-control-fs.el" "niwa-session-publication.el"
+                 "niwa-journal-cleanup.el" "niwa-journal-worker.el" "niwa-workspace-snapshot.el"
+                 "niwa-collaboration-artifact.el" "niwa-journal-idle.el" "niwa-journal-process.el"
+                 "niwa-memory-decision.el" "niwa-memory-pass.el" "niwa-session-catalog.el"
+                 "niwa-session-persistence.el"))
+        found)
+    (dolist (file files)
+      (with-temp-buffer
+        (insert-file-contents (expand-file-name file niwa-transport-test--root))
+        (condition-case nil
+            (while t
+              (let* ((form (read (current-buffer)))
+                     (hit (cons file (and (consp form) (nth 1 form)))))
+                (named-let walk ((form form))
+                  (when (consp form)
+                    (when (memq (car form) '(accept-process-output sit-for sleep-for))
+                      (push hit found))
+                    (while (consp form) (walk (pop form)))))))
+          (end-of-file nil))))
+    (should (equal nil (cl-set-difference found allowed :test #'equal)))))
+
 (provide 'test-niwa-transport)
 
 ;;; test-niwa-transport.el ends here

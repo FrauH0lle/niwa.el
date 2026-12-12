@@ -476,7 +476,7 @@ Return nil when the guard cannot be reached: nothing may stop then."
                          :connection-type 'pipe :noquery t
                          :filter #'ignore :sentinel #'ignore))
                 niwa-transport--pause-guard guard)
-          (unless (accept-process-output guard 1 nil 1)
+          (unless (niwa-transport-accept-process-output guard 1 nil 1)
             (delete-process guard)
             (error "Pause guard did not start")))
         (process-send-string
