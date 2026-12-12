@@ -511,6 +511,19 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
                            :timestamp '(1 0 0 0)))))
       (should (equal raw (niwa-agent-persistence-sanitize-mailbox
                          raw parent)))))
+  :doc "retains the stall watch's reserved sender for agent recipients only"
+  (dolist (recipient '("/root" "/root/parent"))
+    (let ((raw (list (list :id "stall" :type 'MAIL :sender "/watchdog" :recipient recipient
+                           :payload "notice" :timestamp '(1 0 0 0)))))
+      (should (equal raw (niwa-agent-persistence-sanitize-mailbox raw recipient)))))
+  (should-not (niwa-agent-persistence-sanitize-mailbox
+               (list (list :id "x" :type 'MAIL :sender "/watchdog" :recipient "bogus"
+                           :payload "n" :timestamp '(1 0 0 0)))
+               "bogus"))
+  (should-not (niwa-agent-persistence-sanitize-mailbox
+               (list (list :id "x" :type 'MAIL :sender "/watchdog2" :recipient "/root"
+                           :payload "n" :timestamp '(1 0 0 0)))
+               "/root"))
   :doc "retains root agent MAIL and RESULT without persisting their wake marks"
   (let* ((raw (list (list :id "mail" :type 'MAIL :sender "/root/child" :recipient "/root"
                           :payload "report" :timestamp '(1 0 0 0) :wake t)

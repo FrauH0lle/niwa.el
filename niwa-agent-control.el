@@ -489,38 +489,44 @@ nil disables the report.  The report only informs: nothing is interrupted."
   (make-hash-table :test 'eq :weakness 'key)
   "Invocation -> progress stamp already reported, so a quiet period reports once.")
 
+(defun niwa-agent-control--stall-minutes (seconds)
+  "Return SECONDS as a whole-minute label."
+  (format "%d min" (max 1 (round (/ seconds 60.0)))))
+
 (defun niwa-agent-control--stall-text (path quiet invocation)
-  "Return the notice that agent PATH was quiet for QUIET seconds in INVOCATION."
+  "Return the notice that agent PATH made no progress for QUIET seconds.
+INVOCATION supplies its last tool."
   (let ((last (cl-find-if (lambda (item) (plist-get item :tool-name))
                           (niwa-agent-invocation-activity invocation)
                           :from-end t)))
-    (format "Agent %s has shown no activity for %s (threshold %s).  %s  It is still running; nothing was interrupted.  Check it with ListAgents, message it, or interrupt it."
-            path (niwa--duration-label quiet)
-            (niwa--duration-label (* 60 niwa-agent-stall-report-minutes))
+    (format "[Automated notice from the stall watch; /watchdog is not an agent and cannot be messaged.]  Agent %s has made no tool call or streamed output for %s (threshold %s).  %s  It is still running; nothing was interrupted.  To act, address %s: check ListAgents, SendMessage it, or InterruptAgent it."
+            path (niwa-agent-control--stall-minutes quiet)
+            (niwa-agent-control--stall-minutes (* 60 niwa-agent-stall-report-minutes))
             (if last
                 (format "Last tool: %s (%s)." (plist-get last :tool-name)
                         (if (eq (plist-get last :type) 'tool-start) "still running" "finished"))
-              "No tool call recorded."))))
+              "No tool call recorded.")
+            path)))
 
-(defun niwa-agent-control--stall-check (session)
-  "Report SESSION's quiet running turns once each, then re-arm the watch."
-  (setq niwa-agent-control--stall-timers
-        (assq-delete-all session niwa-agent-control--stall-timers))
-  ;; A session whose root buffer is gone has no one left to tell.
-  (when (and niwa-agent-stall-report-minutes
-             (buffer-live-p (niwa-session-root-buffer session)))
-   (let ((limit (* 60 niwa-agent-stall-report-minutes))
-         (active nil))
-    (dolist (entry (niwa-session-agent-registry session))
-      (let* ((record (cdr entry))
-             (invocation (niwa-agent-record-invocation record)))
-        (when (and invocation (niwa-agent-control--active-p record))
-          (setq active t)
-          (let ((stamp (or (niwa-agent-invocation-progress-at invocation)
-                           (niwa-agent-invocation-started-at invocation))))
-            (when (and stamp (eq (niwa-agent-record-activity record) 'running)
-                       (>= (- (float-time) stamp) limit)
-                       (not (eql stamp (gethash invocation niwa-agent-control--stall-reported))))
+(defun niwa-agent-control--stall-scan (session)
+  "Report SESSION's quiet running turns once each.
+Return non-nil if any non-root turn is active.  Leaves the watch timer alone."
+  (let ((limit (and niwa-agent-stall-report-minutes
+                    (* 60 niwa-agent-stall-report-minutes)))
+        active)
+    ;; A session whose root buffer is gone has no one left to tell.
+    (when (and limit (buffer-live-p (niwa-session-root-buffer session)))
+      (dolist (entry (niwa-session-agent-registry session))
+        (let* ((record (cdr entry))
+               (invocation (niwa-agent-record-invocation record)))
+          (when (and invocation (niwa-agent-control--active-p record))
+            (setq active t)
+            (when-let* ((stamp (or (niwa-agent-invocation-progress-at invocation)
+                                   (niwa-agent-invocation-started-at invocation)))
+                        (stamp (float-time stamp))
+                        ((eq (niwa-agent-record-activity record) 'running))
+                        ((>= (- (float-time) stamp) limit))
+                        ((not (eql stamp (gethash invocation niwa-agent-control--stall-reported)))))
               (puthash invocation stamp niwa-agent-control--stall-reported)
               (condition-case nil
                   (niwa-agent-control--enqueue
@@ -533,25 +539,40 @@ nil disables the report.  The report only informs: nothing is interrupted."
                          :timestamp (current-time)))
                 ;; A busy or stopping session retries on the next tick.
                 (error (remhash invocation niwa-agent-control--stall-reported))))))))
-    (when active
-      (niwa-agent-control--arm-stall-watch session)))))
+    active))
+
+(defun niwa-agent-control--stall-tick (session token)
+  "Timer callback: scan SESSION and re-arm, unless TOKEN lost the watch."
+  (when-let* ((entry (assq session niwa-agent-control--stall-timers))
+              ((eq token (cddr entry))))
+    (setq niwa-agent-control--stall-timers
+          (delq entry niwa-agent-control--stall-timers))
+    (when (niwa-agent-control--stall-scan session)
+      (niwa-agent-control--arm-stall-watch session))))
 
 (defun niwa-agent-control--arm-stall-watch (session)
   "Ensure SESSION has its one stall-watch timer while the report is enabled."
   (when (and niwa-agent-stall-report-minutes
              (not (assq session niwa-agent-control--stall-timers)))
-    (push (cons session
-                (niwa-transport-run-at-time
-                 (max 1 (min 60 (* 15 niwa-agent-stall-report-minutes)))
-                 #'niwa-agent-control--stall-check session))
-          niwa-agent-control--stall-timers)))
+    (let ((token (list 'stall-watch)))
+      (push (cons session
+                  (cons (niwa-transport-run-at-time
+                         (max 1 (min 60 (* 15 niwa-agent-stall-report-minutes)))
+                         #'niwa-agent-control--stall-tick session token)
+                        token))
+            niwa-agent-control--stall-timers))))
 
 (defun niwa-agent-control--cancel-stall-watch (session)
   "Cancel SESSION's stall-watch timer."
   (when-let* ((entry (assq session niwa-agent-control--stall-timers)))
-    (cancel-timer (cdr entry))
+    (cancel-timer (cadr entry))
     (setq niwa-agent-control--stall-timers
           (delq entry niwa-agent-control--stall-timers))))
+
+(defun niwa-agent-control--stall-watch-settled (session)
+  "Cancel SESSION's stall watch once no non-root turn is active."
+  (unless (niwa-agent-control-active-turn-p session)
+    (niwa-agent-control--cancel-stall-watch session)))
 
 (defun niwa-agent-control-retained-buffer-p (session buffer)
   "Return non-nil when SESSION retains BUFFER as an agent conversation."
@@ -1520,6 +1541,7 @@ rewrite after the complete registry has been repaired."
             (setf (niwa-agent-record-activity record) 'idle)
             (setf (niwa-agent-record-invocation record) nil)
             (setf (niwa-agent-record-blockers record) nil)
+            (niwa-agent-control--stall-watch-settled session)
             (niwa-agent-control--enqueue
              session (niwa-agent-record-parent-path record)
              (list :type 'RESULT
@@ -1836,6 +1858,7 @@ longer runs INVOCATION."
           (setf (niwa-agent-record-activity record) 'idle
                 (niwa-agent-record-invocation record) nil
                 (niwa-agent-record-blockers record) nil)
+          (niwa-agent-control--stall-watch-settled session)
           (setq result
                 (niwa-agent-control--identify-record
                  (list :id (niwa-agent-control--settlement-mail-id invocation 'result)

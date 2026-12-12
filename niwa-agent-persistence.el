@@ -93,7 +93,10 @@ fields such as a record's wake mark are not part of the canonical form."
                       (string-match-p
                        (concat "\\`" (regexp-quote recipient) "/[^/]+\\'")
                        sender))))
+            ;; The stall watch's reserved sender is no retained agent path.
             ('MAIL (or (niwa-agent-path-p sender)
+                       (and (equal sender "/watchdog")
+                            (niwa-agent-path-p recipient))
                        (and (equal recipient "/root")
                             (stringp sender)
                             (or (string-match-p "\\`session:[[:alnum:]_-]+\\'" sender)

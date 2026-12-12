@@ -111,7 +111,14 @@
                                       :quiet_seconds)))
         (niwa-agent-control-teardown-session session)))))
 
-(niwa-deftest niwa-agent-control-stall-check/reports-once-per-quiet-period (:quiet t)
+(defun niwa-stranded-test--watch-timers (session)
+  "Return SESSION's live stall-watch timers."
+  (cl-remove-if-not (lambda (timer)
+                      (and (eq (timer--function timer) #'niwa-agent-control--stall-tick)
+                           (eq session (car (timer--args timer)))))
+                    timer-list))
+
+(niwa-deftest niwa-agent-control-stall-scan/reports-once-per-quiet-period (:quiet t)
   (niwa-engine-test--with-claude-session
     (let* ((file (file-name-concat root "evidence.txt"))
            (read (symbol-function 'niwa-tool-fs-read))
@@ -140,19 +147,44 @@
             (niwa-test--await 8 "The child's Read was not held" held)
             ;; One timer serves the tree while a non-root turn is active.
             (should (assq session niwa-agent-control--stall-timers))
+            (should (= 1 (length (niwa-stranded-test--watch-timers session))))
+            (let* ((invocation (niwa-agent-record-invocation
+                                (cdr (assoc "/root/reader" (niwa-session-agent-registry session)))))
+                   (niwa-agent-stall-report-minutes 20))
+              ;; Before its first progress a turn is measured from START, an
+              ;; Emacs time value rather than a float.
+              (should-not (floatp (niwa-agent-invocation-started-at invocation)))
+              (setf (niwa-agent-invocation-progress-at invocation) nil)
+              (niwa-stranded-test--later 1300
+                (niwa-agent-control--stall-scan session))
+              (should (= 1 (length notices)))
+              (let ((text (cdr (car notices))))
+                (should (string-match-p "Automated notice" text))
+                (should (string-match-p "no tool call or streamed output for 22 min" text))
+                (should (string-match-p "address /root/reader" text)))
+              (setq notices nil))
+            ;; Direct scans never touch the timer; a stale callback cannot either.
+            (let ((entry (assq session niwa-agent-control--stall-timers)))
+              (dotimes (_ 3) (niwa-agent-control--stall-scan session))
+              (niwa-agent-control--stall-tick session (list 'stale))
+              (should (eq entry (assq session niwa-agent-control--stall-timers)))
+              (should (= 1 (length (niwa-stranded-test--watch-timers session)))))
+            (with-current-buffer (niwa-agent-record-conversation-buffer
+                                  (cdr (assoc "/root/reader" (niwa-session-agent-registry session))))
+              (run-hooks 'gptel-post-stream-hook))
             (let ((niwa-agent-stall-report-minutes 20))
               ;; Negative control: a fresh stamp is not quiet.
-              (niwa-agent-control--stall-check session)
+              (niwa-agent-control--stall-scan session)
               (should-not notices)
               (niwa-stranded-test--later 1300
                 ;; Waits that await the user or that the agent chose are not stalls.
                 (dolist (activity '(interaction-blocked waiting))
                   (let ((release (niwa-agent-control-block-turn session "/root/reader" activity)))
-                    (niwa-agent-control--stall-check session)
+                    (niwa-agent-control--stall-scan session)
                     (funcall release)))
                 (should-not notices)
-                (niwa-agent-control--stall-check session)
-                (niwa-agent-control--stall-check session)
+                (niwa-agent-control--stall-scan session)
+                (niwa-agent-control--stall-scan session)
                 (should (= 1 (length notices)))
                 (should (equal "/root" (car (car notices))))
                 (should (string-match-p "/root/reader .*Last tool: Read (still running)"
@@ -161,18 +193,23 @@
                 (with-current-buffer (niwa-agent-record-conversation-buffer
                                       (cdr (assoc "/root/reader" (niwa-session-agent-registry session))))
                   (run-hooks 'gptel-post-stream-hook))
-                (niwa-agent-control--stall-check session)
+                (niwa-agent-control--stall-scan session)
                 (should (= 1 (length notices))))
               (niwa-stranded-test--later 2700
-                (niwa-agent-control--stall-check session)
+                (niwa-agent-control--stall-scan session)
                 (should (= 2 (length notices))))
               ;; Disabled: no report, and the watch stops re-arming.
               (setq notices nil)
               (let ((niwa-agent-stall-report-minutes nil))
                 (niwa-stranded-test--later 5000
-                  (niwa-agent-control--stall-check session)))
-              (should-not notices)
-              (should-not (assq session niwa-agent-control--stall-timers))))
+                  (niwa-agent-control--stall-scan session)))
+              (should-not notices))
+            ;; The watch ends when the last non-root turn settles, not a tick later.
+            (funcall read (car held) (cdr held))
+            (niwa-test--await 8 "The delegated turn did not settle"
+              (not (or (niwa-turn-busy-p buffer) (niwa-agent-control-active-turn-p session))))
+            (should-not (assq session niwa-agent-control--stall-timers))
+            (should-not (niwa-stranded-test--watch-timers session)))
         (niwa-agent-control-teardown-session session)))))
 
 (niwa-deftest niwa-agent-control/finished-agent-ends-descendants (:quiet t)
