@@ -29,7 +29,8 @@ A child that outlives two minutes is killed and fails the test."
 (defun niwa-loading--run-chains (chains)
   "Run CHAINS, lists of (LABEL FORM), and return the failures.
 Chains overlap; the entries of one chain run in order.  A failure is
-\\(LABEL STATUS OUTPUT) for a child that exited non-zero or printed anything."
+\\(LABEL STATUS OUTPUT) for a child that exited non-zero, printed anything
+or outlived two minutes (STATUS `timeout', OUTPUT as captured so far)."
   (let (active failures
         (pending (copy-sequence chains)))
     (cl-flet ((start (chain)
@@ -40,23 +41,26 @@ Chains overlap; the entries of one chain run in order.  A failure is
                          :connection-type 'pipe :sentinel #'ignore
                          :command (list (expand-file-name invocation-name invocation-directory)
                                         "--batch" "-Q" "--eval" (prin1-to-string form)))
-                        label (cdr chain)))))
-      (with-timeout (600 (dolist (entry active) (delete-process (car entry)))
-                         (ert-fail "Child Emacsen timed out"))
-        (while (or pending active)
-          (while (and pending (< (length active) niwa-loading--concurrency))
-            (push (start (pop pending)) active))
-          (accept-process-output nil 0.05)
-          (dolist (entry active)
-            (pcase-let ((`(,process ,label ,rest) entry))
-              (unless (process-live-p process)
-                (accept-process-output process 0)
-                (setq active (delq entry active))
-                (let ((output (with-current-buffer (process-buffer process) (buffer-string))))
-                  (kill-buffer (process-buffer process))
-                  (if (and (equal 0 (process-exit-status process)) (equal "" output))
-                      (when rest (push (start rest) active))
-                    (push (list label (process-exit-status process) output) failures)))))))))
+                        label (cdr chain) (float-time)))))
+      (while (or pending active)
+        (while (and pending (< (length active) niwa-loading--concurrency))
+          (push (start (pop pending)) active))
+        (accept-process-output nil 0.05)
+        (dolist (entry active)
+          (pcase-let* ((`(,process ,label ,rest ,started) entry)
+                       (timed-out (and (process-live-p process)
+                                       (> (- (float-time) started) 120))))
+            (unless (and (process-live-p process) (not timed-out))
+              (when timed-out (delete-process process))
+              (accept-process-output process 0)
+              (setq active (delq entry active))
+              (let ((output (with-current-buffer (process-buffer process) (buffer-string))))
+                (kill-buffer (process-buffer process))
+                (cond (timed-out (push (list label 'timeout output) failures))
+                      ((and (equal 0 (process-exit-status process)) (equal "" output))
+                       (when rest (push (start rest) active)))
+                      (t (push (list label (process-exit-status process) output)
+                               failures)))))))))
     failures))
 
 (ert-deftest niwa-loading/features ()
