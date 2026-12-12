@@ -2217,6 +2217,25 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
         (niwa-claude-code--release-lost-hook request (list :kind 'hook :id 3))
         (should (eq 'claimed (funcall phase)))))))
 
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/lost-hook-real-receipt-keeps-claim (:quiet t)
+  ;; Same as above, but Claude's hook_response receipt goes through the real
+  ;; observer instead of being simulated.
+  (niwa-inbox-test--with-workspace
+    (pcase-let* ((`(,_session ,request ,_record)
+                  (niwa-inbox-test--hook-request workspace connection '(100) "ev-real"))
+                 (output (plist-get (niwa-claude-code--control request '(:hook_event_name "PostToolBatch"))
+                                    :hookSpecificOutput))
+                 (batch (niwa-claude-code--hook-carried request)))
+      (should (and output batch))
+      (niwa-claude-code-context-observe
+       request `((method . "_claude/sdkMessage")
+                 (params (message (type . "system") (subtype . "hook_response")
+                                  (hook_event . "PostToolBatch") (outcome . "success") (exit_code . 0)
+                                  (stdout . ,(json-serialize (list :hookSpecificOutput output)))))))
+      (niwa-claude-code--release-lost-hook request (list :kind 'hook :id 2 :carried batch))
+      (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-real")
+                                      :phase))))))
+
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/mid-turn-hook-holds-released-mail (:quiet t)
   (niwa-inbox-test--with-workspace
     (pcase-let ((`(,session ,request ,first ,queued)
