@@ -491,6 +491,8 @@ draft starts where the prompt ends."
               ((eq (niwa-view-composer-window dock) dock))
               (transcript (niwa-view-transcript-window dock)))
     (niwa-view-transcript-show-end transcript)
+    ;; A caret left on a tool row would read as a visit and stop following.
+    (set-window-point transcript (with-current-buffer (window-buffer transcript) (point-max)))
     (with-current-buffer (window-buffer dock)
       (force-mode-line-update))))
 

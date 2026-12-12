@@ -290,6 +290,121 @@
         (should (eq (selected-window) dock))
         (should (= (point) caret))))))
 
+(defun niwa-view-composer-graphical--back-to-bottom-then-stream
+    (data-buf view-buf scroll parts &optional before)
+  "In DATA-BUF's chat VIEW-BUF, scroll with SCROLL keys, click, stream PARTS.
+Call BEFORE on the transcript before the click.  Each part is
+\(TEXT GPTEL-PROPS) or a function of the data buffer.  The transcript
+end stays visible after the turn starts and after each part."
+  (let* ((dock (selected-window))
+         (transcript (niwa-view-transcript-window dock)))
+    (niwa-view-test--insert-data
+     data-buf (mapconcat (lambda (n) (format "Earlier line %d." n))
+                         (number-sequence 1 180) "\n")
+     'response)
+    (niwa-view-test--insert-data
+     data-buf "\n(:name \"Read\" :args (:file_path \"old.el\"))\n\nOld detail\n"
+     '(tool . "b2b-old"))
+    (niwa-view-test--insert-data data-buf "Last old line.\n" 'response)
+    (with-current-buffer view-buf (niwa-view--full-rerender))
+    (niwa-view-transcript-show-end transcript)
+    (niwa-view-composer-graphical--settle)
+    ;; Leave the transcript caret on the last page's tool row.
+    (set-window-point transcript (with-current-buffer view-buf
+                                   (save-excursion
+                                     (goto-char (point-max))
+                                     (search-backward "Read: old.el")
+                                     (line-beginning-position))))
+    (niwa-view-composer-graphical--keys scroll 'scroll-other-window-down)
+    (should-not (niwa-view-transcript-end-visible-p transcript))
+    (when before (funcall before transcript))
+    (let ((pos (cl-loop for x downfrom (1- (window-pixel-width dock)) to 0
+                        for pos = (posn-at-x-y x 1 dock)
+                        for (string . index) = (posn-string pos)
+                        when (and string (get-text-property index 'local-map string))
+                        return pos)))
+      (should pos)
+      (niwa-view-composer-graphical--events
+       (list (list 'mouse-1 pos)) 'niwa-composer-back-to-bottom))
+    (should (niwa-view-transcript-end-visible-p transcript))
+    (with-current-buffer view-buf
+      (niwa-view--begin-external-turn
+       "Next prompt" (with-current-buffer data-buf (point-max-marker))))
+    (niwa-view-composer-graphical--settle)
+    (should (niwa-view-transcript-end-visible-p transcript))
+    (dolist (part parts)
+      (if (functionp part) (funcall part data-buf)
+        (niwa-view-test--insert-data data-buf (car part) (cadr part))
+        (with-current-buffer view-buf
+          (niwa-view--schedule-render 'incremental data-buf 0)))
+      (niwa-view-composer-graphical--settle)
+      (should (niwa-view-transcript-end-visible-p transcript)))))
+
+(defconst niwa-view-composer-graphical--new-turn
+  `(("Streaming response begins.\n" response)
+    ("(:name \"Grep\" :args (:pattern \"x\"))\n\nGrep detail\n" (tool . "b2b-1"))
+    (,(mapconcat (lambda (n) (format "New line %d." n)) (number-sequence 1 30) "\n")
+     response)
+    ("\n(:name \"Read\" :args (:file_path \"new.el\"))\n\nRead detail\n" (tool . "b2b-2"))
+    ("Final words.\n" response))
+  "A streamed assistant turn mixing text and tool rows.")
+
+(ert-deftest niwa-view-composer-graphical/back-to-bottom-follows-new-turn ()
+  "A turn streamed after a page scroll and the button keeps the end visible."
+  (niwa-view-composer-graphical--with-chat
+    (niwa-view-composer-graphical--back-to-bottom-then-stream
+     data-buf view-buf "C-M-S-v" niwa-view-composer-graphical--new-turn)))
+
+(ert-deftest niwa-view-composer-graphical/back-to-bottom-follows-from-tool-caret ()
+  "A short scroll keeps the caret on a last-page tool row; output still follows."
+  (niwa-view-composer-graphical--with-chat
+    (niwa-view-composer-graphical--back-to-bottom-then-stream
+     data-buf view-buf "C-u 3 C-M-S-v" niwa-view-composer-graphical--new-turn
+     (lambda (transcript)
+       (should (eq 'tool-summary (get-text-property (window-point transcript) 'niwa-view-type
+                                                    (window-buffer transcript))))))))
+
+(ert-deftest niwa-view-composer-graphical/new-turn-follows-mid-page-caret ()
+  "A new turn follows a window showing the end whatever its caret."
+  (niwa-view-composer-graphical--with-chat
+    (let ((transcript (niwa-view-transcript-window (selected-window))))
+      (niwa-view-test--insert-data
+       data-buf (mapconcat (lambda (n) (format "Earlier line %d." n))
+                           (number-sequence 1 180) "\n")
+       'response)
+      (with-current-buffer view-buf (niwa-view--full-rerender))
+      (niwa-view-transcript-show-end transcript)
+      (niwa-view-composer-graphical--settle)
+      (set-window-point transcript (with-current-buffer view-buf
+                                     (save-excursion
+                                       (goto-char (point-max))
+                                       (search-backward "Earlier line 178.")
+                                       (point))))
+      (niwa-view-composer-graphical--settle)
+      (should (niwa-view-transcript-end-visible-p transcript))
+      (should (pos-visible-in-window-p (window-point transcript) transcript))
+      (should (< (window-point transcript) (with-current-buffer view-buf (point-max))))
+      (with-current-buffer view-buf
+        (niwa-view--begin-external-turn
+         "Next prompt" (with-current-buffer data-buf (point-max-marker))))
+      (niwa-view-composer-graphical--settle)
+      (should (niwa-view-transcript-end-visible-p transcript)))))
+
+(ert-deftest niwa-view-composer-graphical/back-to-bottom-follows-tool-row-update ()
+  "A tool row refreshed in place after the button keeps the end visible."
+  (niwa-view-composer-graphical--with-chat
+    (niwa-view-composer-graphical--back-to-bottom-then-stream
+     data-buf view-buf "C-M-S-v"
+     `(("Streaming response begins.\n" response)
+       ("(:name \"Read\" :args (:file_path \"grow.el\"))\n\nShort\n" (tool . "b2b-grow"))
+       ,(lambda (data)
+          (niwa-view-test--insert-data
+           data (mapconcat (lambda (n) (format "Result %d" n)) (number-sequence 1 30) "\n")
+           '(tool . "b2b-grow"))
+          (with-current-buffer view-buf
+            (niwa-view--refresh-tool-row data "b2b-grow")))
+       ("\nAfter the tool.\n" response)))))
+
 (ert-deftest niwa-view-composer-graphical/header-reuses-unchanged-transcript ()
   "A dock header does not walk unchanged transcript rows on every format."
   :tags '(niwa-docked-composer)

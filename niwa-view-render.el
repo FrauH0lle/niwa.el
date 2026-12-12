@@ -217,6 +217,8 @@
 ;; `niwa-view-viewport'
 (declare-function niwa-view-call-preserving-user-view-state
                   "niwa-view-viewport" (thunk &optional region follow-output))
+(declare-function niwa-view--call-preserving-window-state "niwa-view-viewport"
+                  (thunk &optional positions-preserved region follow-output))
 (declare-function niwa-view--call-with-render-boundaries-advancing
                   "niwa-view-viewport" (thunk &optional types))
 (declare-function niwa-view--position-render-anchor
@@ -5045,80 +5047,85 @@ same exchange -- see `niwa-view-stream-render-response'.  Returns a
 marker at the end of the inserted block."
   (ignore kind)
   (niwa-view--ensure-interactive-chat-view)
-  (save-excursion
-    (goto-char (niwa-view--history-insertion-marker))
-    (niwa-view-render--with-boundaries-advancing
-      (let ((inhibit-read-only t)
-            (start (point))
-            (fold-start nil)
-            (guest-name (plist-get attribution :name))
-            (background
-             (eq (plist-get attribution :type) 'background-event))
-            (shared-display (niwa-transcript-audit-shared-context
-                             text (plist-get attribution :shared)))
-            user-end)
-        (unless background (setq niwa-view--prompt-headers nil))
-        (insert (propertize (cond
-                             (background "")
-                             (guest-name (format "%s (guest)\n" guest-name))
-                             (t "You\n"))
-                            'font-lock-face
-                            (if (or guest-name background)
-                                'niwa-view-guest-header
-                              'niwa-view-user-header)
-                            'niwa-view-prompt-preview
-                            (niwa-view--prompt-preview text shared-display)))
-        (cond
-         (background)
-         (shared-display
-          (setq fold-start
-                (niwa-view--insert-shared-context shared-display user-source)))
-         ((niwa-view--user-input-fold-p text)
-          (setq fold-start (point))
-          (niwa-view--insert-user-input-fold text))
-         (t
-          (insert (niwa-view--fontify-as text 'markdown-mode))
-          (unless (eq (char-before) ?\n)
-            (insert "\n"))))
-        (setq user-end (point))
-        (when-let* ((events (niwa-view--hook-context-events-from-text
-                             hook-context)))
-          (niwa-view--insert-hook-context-block events))
-        (dolist (audit hook-audits)
-          (niwa-view--insert-hook-audit-block
-           audit
-           (plist-get audit :source)))
-        (let ((inline-skill
-               (when (and user-source (buffer-live-p niwa--data-buffer))
-                 (with-current-buffer niwa--data-buffer
-                   (niwa-view--inline-skill-info
-                    (niwa-transcript-segments (car user-source) (cdr user-source))
-                    (current-buffer))))))
-          (if inline-skill
-              (niwa-view--insert-skill-disclosures inline-skill)
-            (let ((prompt-body (and (stringp prompt-summary-body)
-                                    (string-trim prompt-summary-body))))
-              (when (and prompt-body (not (string-empty-p prompt-body)))
-                (niwa-view--insert-rendered-tool
-                 (list :header "Prompt" :body prompt-body
-                       :body-mode 'markdown-mode :vtype 'prompt-summary
-                       :initially-collapsed-p t)
-                 prompt-summary-source)))))
-        (insert (propertize "\n" 'font-lock-face 'niwa-view-separator))
-        (add-text-properties start (point)
-                             `(read-only t
-                               keymap ,niwa-view--display-map
-                               front-sticky (read-only keymap)
-                               rear-nonsticky (read-only keymap)))
-        (put-text-property start user-end 'niwa-view-type 'user)
-        ;; The blanket `user' stamp above overwrites the fold's own
-        ;; vtype, which is what its toggle dispatches on.
-        (when fold-start
-          (put-text-property fold-start user-end
-                             'niwa-view-type 'user-input-summary))
-        (niwa-view-pair-refresh-turn-rule)
-        (setq niwa-view--user-pre-rendered t)
-        (copy-marker (point) nil)))))
+  ;; A new turn is output: windows showing the end follow it whatever their
+  ;; caret, and readers keep their viewport (ADR 0126).
+  (niwa-view--call-preserving-window-state
+   (lambda ()
+     (save-excursion
+       (goto-char (niwa-view--history-insertion-marker))
+       (niwa-view-render--with-boundaries-advancing
+         (let ((inhibit-read-only t)
+               (start (point))
+               (fold-start nil)
+               (guest-name (plist-get attribution :name))
+               (background
+                (eq (plist-get attribution :type) 'background-event))
+               (shared-display (niwa-transcript-audit-shared-context
+                                text (plist-get attribution :shared)))
+               user-end)
+           (unless background (setq niwa-view--prompt-headers nil))
+           (insert (propertize (cond
+                                (background "")
+                                (guest-name (format "%s (guest)\n" guest-name))
+                                (t "You\n"))
+                               'font-lock-face
+                               (if (or guest-name background)
+                                   'niwa-view-guest-header
+                                 'niwa-view-user-header)
+                               'niwa-view-prompt-preview
+                               (niwa-view--prompt-preview text shared-display)))
+           (cond
+            (background)
+            (shared-display
+             (setq fold-start
+                   (niwa-view--insert-shared-context shared-display user-source)))
+            ((niwa-view--user-input-fold-p text)
+             (setq fold-start (point))
+             (niwa-view--insert-user-input-fold text))
+            (t
+             (insert (niwa-view--fontify-as text 'markdown-mode))
+             (unless (eq (char-before) ?\n)
+               (insert "\n"))))
+           (setq user-end (point))
+           (when-let* ((events (niwa-view--hook-context-events-from-text
+                                hook-context)))
+             (niwa-view--insert-hook-context-block events))
+           (dolist (audit hook-audits)
+             (niwa-view--insert-hook-audit-block
+              audit
+              (plist-get audit :source)))
+           (let ((inline-skill
+                  (when (and user-source (buffer-live-p niwa--data-buffer))
+                    (with-current-buffer niwa--data-buffer
+                      (niwa-view--inline-skill-info
+                       (niwa-transcript-segments (car user-source) (cdr user-source))
+                       (current-buffer))))))
+             (if inline-skill
+                 (niwa-view--insert-skill-disclosures inline-skill)
+               (let ((prompt-body (and (stringp prompt-summary-body)
+                                       (string-trim prompt-summary-body))))
+                 (when (and prompt-body (not (string-empty-p prompt-body)))
+                   (niwa-view--insert-rendered-tool
+                    (list :header "Prompt" :body prompt-body
+                          :body-mode 'markdown-mode :vtype 'prompt-summary
+                          :initially-collapsed-p t)
+                    prompt-summary-source)))))
+           (insert (propertize "\n" 'font-lock-face 'niwa-view-separator))
+           (add-text-properties start (point)
+                                `(read-only t
+                                  keymap ,niwa-view--display-map
+                                  front-sticky (read-only keymap)
+                                  rear-nonsticky (read-only keymap)))
+           (put-text-property start user-end 'niwa-view-type 'user)
+           ;; The blanket `user' stamp above overwrites the fold's own
+           ;; vtype, which is what its toggle dispatches on.
+           (when fold-start
+             (put-text-property fold-start user-end
+                                'niwa-view-type 'user-input-summary))
+           (niwa-view-pair-refresh-turn-rule)
+           (setq niwa-view--user-pre-rendered t)
+           (copy-marker (point) nil)))))
+   nil nil t))
 
 
 (provide 'niwa-view-render)
