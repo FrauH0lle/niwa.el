@@ -875,8 +875,9 @@ until the deferred fit, which flickers.  Accept the clip while it fits."
   (setq-local header-line-format
               '(:eval (when (eq (window-buffer) (current-buffer))
                         (niwa-composer--top-line))))
-  (dolist (face '(header-line header-line-inactive))
-    (face-remap-add-relative face 'niwa-composer-rule))
+  (dolist (face '(header-line header-line-active header-line-inactive))
+    (when (facep face)
+      (face-remap-add-relative face 'niwa-composer-rule)))
   (add-hook 'window-buffer-change-functions #'niwa-view-stream-composer-window-change nil t)
   (add-hook 'window-size-change-functions #'niwa-view-stream-composer-window-change nil t)
   (add-hook 'window-scroll-functions #'niwa-view-stream-composer-window-change nil t)

@@ -565,7 +565,20 @@
                         (< (float-time) deadline))
               (sit-for 0.02)))
           (should (= (aref (niwa-view-native--stats) 0) (1+ (aref before 0))))
-          (should (> (aref (niwa-view-native--stats) 1) (1+ (aref before 1)))))))))
+          (should (> (aref (niwa-view-native--stats) 1) (1+ (aref before 1))))
+          (let ((dock (selected-window)))
+            (dolist (window (list dock (niwa-view-transcript-window dock)))
+              (select-window window)
+              (redisplay t)
+              (with-current-buffer (window-buffer dock)
+                (let ((deadline (+ (float-time) 2)))
+                  (while (and (not niwa-view-native--entries) (< (float-time) deadline))
+                    (sit-for 0.02)))
+                ;; Check the surface actually placed before redisplay, not
+                ;; a fresh measurement after Emacs has settled the header.
+                (let ((geometry (cadr (nth 3 (car niwa-view-native--entries)))))
+                  (should (= (aref geometry 1)
+                             (cadr (window-inside-pixel-edges dock)))))))))))))
 
 (ert-deftest niwa-view-composer-graphical/rail-visits-card ()
   "A question announces itself in the dock without moving the transcript."

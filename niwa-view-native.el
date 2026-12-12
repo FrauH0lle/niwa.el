@@ -256,7 +256,9 @@ The placement is (FRAME GEOMETRY FONT BACKGROUND)."
                   (font (font-at start window)))
         (let* ((edges (window-inside-pixel-edges window))
                (x (+ (car edges) (car xy)))
-               (y (+ (cadr edges) (cdr xy)))
+               ;; Before redisplay a window switch can put the reported
+               ;; position inside the glyph.  Anchor at its top edge.
+               (y (- (+ (cadr edges) (cdr xy)) (cdr (posn-object-x-y first))))
                (width
                 (if (and (= end (1+ start))
                          (stringp (get-char-property start 'display window)))
