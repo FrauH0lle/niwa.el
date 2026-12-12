@@ -194,7 +194,7 @@ blocks enter the transcript only at the next model input boundary."
   "Register the StageReply tool."
   (niwa-define-tool
    :name "StageReply"
-   :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft. Follow the owner's public reply guidance; if you have not been given its current state, nothing is staged and the call returns it."
+   :description "Stage an exact reply to an Inbox event. A reply can post immediately if policy allows it, unless you explicitly keep it as a draft. Follow the owner's public reply guidance; if you have not been given its current state, nothing is staged and the call returns it. Before staging, name what the reader can now review, use, decide or unblock; if nothing, stage nothing. Lead with the outcome and a link; keep engineering detail in the PR or report."
    :handler #'niwa-tool-stage-reply--handle
    :async-p t
    :args ((connection string :required "The connection shown with event_ref in Inbox mail.")

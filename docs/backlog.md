@@ -89,6 +89,14 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   lets the agent rewrite history (keep Rewind snapshots outside the mount);
   no CPU/memory governance. Compare first with the existing Podman target with
   no network plus a credential proxy.
+- **Structured Delegate report** (approved 2026-12-12; needs a design pass
+  first): give `Delegate report` a `state` enum (progress, ready, blocked,
+  failed, dropped), a `summary` and an optional single `question` with
+  keep (omitted), clear (null) and replace (new text) semantics. A `progress`
+  report updates the record without waking the router; the cockpit shows
+  "needs you" for an open question. Old free-text reports need a default
+  state. Adopted from DeepSeek's dsh-superagent-prototype
+  (`orchestrator_report`); check ADR 0035 and ADR 0127 for fit.
 
 ## Defects
 
@@ -261,6 +269,12 @@ where the docs recommend `niwa-bash`. Open: a worker-chat default outside the
 launch menu, if one is needed. Next, consider `niwa-lean` as the new
 interactive default; first confirm on harder tasks and on other models (such
 as DeepSeek) that pass rates hold.
+
+Unattended tool set (open): Router- and Inbox-started tasks still discover
+Ask, which can wait on a form nobody sees. Revisit excluding it, or describing
+it as owner-present only, when presets are re-derived from the
+[harness benchmark](#harness-benchmark). Questions would then go through the
+structured report above.
 
 Guidance should follow the work mode too. niwa's main prompt is written for
 interactive collaboration: updates before tool work, a final report, nested

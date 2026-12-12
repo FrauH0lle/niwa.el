@@ -1526,6 +1526,9 @@ unregistered child is a normal transient state, not an error."
      "Agent turn was interrupted by session recovery."
       "\n\nReason: the persisted turn had no live provider "
       "request after resume."
+      "\n\nBefore repeating any outside action (push, post, send), check "
+      "the working directory, git history and the forge for whether it "
+      "already happened."
       (when partial
         (format "\n\nPartial response:\n\n%s" partial))
       (when location

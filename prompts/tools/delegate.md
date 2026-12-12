@@ -19,9 +19,14 @@ its one report, or report on work another session assigned to you.
   Use `start` with an assignment for a new task, or `bind` with an existing
   `task_session`. When a Router offer has no thread, use `start` with the
   `connection` and `event_ref` from the offer instead of `thread_id`.
+  A Router `start` must not rewrite the request: add no requirements, plans,
+  acceptance criteria or checklists. The bound task derives its requirements
+  from the original event; keep any routing note to about 30 words.
   Use `subscribe` to follow the thread as read-only context without binding
   a task; it subscribes this chat, or the session named in `task_session`.
   If the offer needs no task, make no routing tool call.
+  Do not wait with sleep, polling or job waits; end the turn when nothing is
+  left to do.
 - `hand_back`: if you are the responsible task and cannot continue a thread,
   pass `connection`, `thread_id` and a short reason in `text`. The workspace
   chat gets the reason and the next qualifying event is routed again.
@@ -29,6 +34,9 @@ its one report, or report on work another session assigned to you.
   done, blocked or failed. Report once, with the revision you actually
   tested, the result and where any change is. The report goes to whoever
   asked; it is not a push, a public reply or permission to act further.
+  Before messaging a human, name what they can now review, use, decide or
+  unblock; if nothing, send nothing. Lead with the outcome and a link; keep
+  engineering detail in the PR or report.
   When Ask is unavailable and a decision blocks you, report blocked with
   your one question in `text` and stop; don't guess.
 - `status`: see the state of requests you made or received.
