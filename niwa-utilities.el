@@ -334,12 +334,14 @@ other process immediately.  The caller still owns its buffers."
           (funcall collect process nil)))
     (delete-process process)))
 
-(defun niwa-start-helper-capturing-output
-    (callback name command read-paths &optional writable-roots session settlement)
+(cl-defun niwa-start-helper-capturing-output
+    (callback name command read-paths &optional writable-roots
+              (session (bound-and-true-p niwa--session)) settlement)
   "Start helper COMMAND as NAME and call CALLBACK with its settlement.
 CALLBACK receives EXIT-CODE, OUTPUT and ERROR; ERROR is condition data when
 the helper failed to run or its owner was torn down, and nil otherwise.
 READ-PATHS and WRITABLE-ROOTS declare the helper's filesystem boundary.
+SESSION defaults to the current session.  Pass nil explicitly to run locally.
 OUTPUT is passed unchanged so callers may interpret its whitespace.
 CALLBACK runs exactly once, and may run before this returns: a refused
 launch settles immediately.  Return the helper's idempotent cancellation
@@ -361,7 +363,7 @@ that inhibit quitting, and the helper's own settlement needs that loop."
             (setq cancel
                   (niwa-execution-start-helper
                    #'settle name command read-paths writable-roots
-                   :session (or session (bound-and-true-p niwa--session))
+                   :session session
                    :owner (niwa-current-origin)
                    :settlement settlement
                    :teardown-callback
@@ -410,30 +412,29 @@ must finish even after its producer request was cancelled."
       (error
        (funcall remove)
        (signal (car err) (cdr err))))
-    ;; Both sides are local snapshots, so the diff runs beside Emacs even
-    ;; under an ambient remote session.
-    (let ((niwa--session nil))
-      (niwa-start-helper-capturing-output
-       (lambda (_exit-code output error)
-         (funcall remove)
-         (funcall callback
-                  (and (not error)
-                       (cond ((string-empty-p output) "")
-                             ((string-suffix-p "\n" output) output)
-                             (t (concat output "\n"))))
-                  error))
-       "niwa-diff"
-       (list "diff" "-u"
-             "--label" (if (or labels-real
-                               (and original (not (string-empty-p original))))
-                           (niwa--diff-label "a" filepath)
-                         "/dev/null")
-             "--label" (if (or labels-real
-                               (and modified (not (string-empty-p modified))))
-                           (niwa--diff-label "b" filepath)
-                         "/dev/null")
-             orig-file mod-file)
-       (list orig-file mod-file) nil nil settlement))))
+    ;; Only the snapshot diff is local.  A refused launch can resume the
+    ;; provider inline, so never rebind the caller's session here.
+    (niwa-start-helper-capturing-output
+     (lambda (_exit-code output error)
+       (funcall remove)
+       (funcall callback
+                (and (not error)
+                     (cond ((string-empty-p output) "")
+                           ((string-suffix-p "\n" output) output)
+                           (t (concat output "\n"))))
+                error))
+     "niwa-diff"
+     (list "diff" "-u"
+           "--label" (if (or labels-real
+                             (and original (not (string-empty-p original))))
+                         (niwa--diff-label "a" filepath)
+                       "/dev/null")
+           "--label" (if (or labels-real
+                             (and modified (not (string-empty-p modified))))
+                         (niwa--diff-label "b" filepath)
+                       "/dev/null")
+           orig-file mod-file)
+     (list orig-file mod-file) nil nil settlement)))
 
 
 
