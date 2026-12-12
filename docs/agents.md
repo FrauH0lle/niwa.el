@@ -208,6 +208,12 @@ seconds since its last tool call or streamed model output (or since the turn
 started), so a stalled turn shows within minutes rather than reading as
 ordinary `running`. Both engines record this progress through the same agent
 buffer hooks.
+When a `running` turn stays quiet longer than `niwa-agent-stall-report-minutes`
+(default 20, nil disables), its parent receives one waking `MAIL` from
+`/watchdog` naming the agent, its quiet time and its last tool. One timer per
+session tree checks while a non-root turn is active; fresh progress re-arms the
+report. Agents in `waiting` (`WaitAgent`) or blocked on permission or the user
+are not reported. The report only informs; it never interrupts the agent.
 `ListAgents(scope="workspace")` instead lists the roots of the current
 workspace, including reachable saved roots not open on this host. Each row
 in `sessions` has an `address` (`session:<id>`), a `title`, and a `state`

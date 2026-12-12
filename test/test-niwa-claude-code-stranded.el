@@ -9,6 +9,7 @@
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
+(require 'niwa-agent-control)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-session)
 (require 'niwa-tool-fs-read)
@@ -108,6 +109,70 @@
             ;; An idle agent has no turn to be quiet in.
             (should-not (plist-member (niwa-stranded-test--row session "/root/reader")
                                       :quiet_seconds)))
+        (niwa-agent-control-teardown-session session)))))
+
+(niwa-deftest niwa-agent-control-stall-check/reports-once-per-quiet-period (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let* ((file (file-name-concat root "evidence.txt"))
+           (read (symbol-function 'niwa-tool-fs-read))
+           (enqueue (symbol-function 'niwa-agent-control--enqueue))
+           held notices)
+      (write-region "EVIDENCE" nil file nil 'silent)
+      (setq-local gptel-system-prompt "Stall fixture"
+                  gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                      '("Agent" "WaitAgent" "Read")))
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-tool-fs-read)
+                     (lambda (callback args) (setq held (cons callback args)) nil))
+                    ((symbol-function 'niwa-agent-control--enqueue)
+                     (lambda (session recipient record &rest more)
+                       (push (cons recipient (plist-get record :payload)) notices)
+                       (apply enqueue session recipient record more)))
+                    ((symbol-function 'niwa-claude-code-launch)
+                     (niwa-stranded-test--launch
+                      `(("/root"
+                         . [[((name . "Agent") (id . "spawn")
+                              (args . ((task_name . "reader") (message . "Read."))))]
+                            [((name . "WaitAgent") (id . "wait") (args . ((timeout_ms . 30000))))]])
+                        ("/root/reader" . [,(niwa-stranded-test--read file)])))))
+            (niwa--insert-user-turn "Delegate a read")
+            (niwa--send-request "Delegate a read")
+            (niwa-test--await 8 "The child's Read was not held" held)
+            ;; One timer serves the tree while a non-root turn is active.
+            (should (assq session niwa-agent-control--stall-timers))
+            (let ((niwa-agent-stall-report-minutes 20))
+              ;; Negative control: a fresh stamp is not quiet.
+              (niwa-agent-control--stall-check session)
+              (should-not notices)
+              (niwa-stranded-test--later 1300
+                ;; Waits that await the user or that the agent chose are not stalls.
+                (dolist (activity '(interaction-blocked waiting))
+                  (let ((release (niwa-agent-control-block-turn session "/root/reader" activity)))
+                    (niwa-agent-control--stall-check session)
+                    (funcall release)))
+                (should-not notices)
+                (niwa-agent-control--stall-check session)
+                (niwa-agent-control--stall-check session)
+                (should (= 1 (length notices)))
+                (should (equal "/root" (car (car notices))))
+                (should (string-match-p "/root/reader .*Last tool: Read (still running)"
+                                        (cdr (car notices))))
+                ;; Fresh activity re-arms the report for the next quiet period.
+                (with-current-buffer (niwa-agent-record-conversation-buffer
+                                      (cdr (assoc "/root/reader" (niwa-session-agent-registry session))))
+                  (run-hooks 'gptel-post-stream-hook))
+                (niwa-agent-control--stall-check session)
+                (should (= 1 (length notices))))
+              (niwa-stranded-test--later 2700
+                (niwa-agent-control--stall-check session)
+                (should (= 2 (length notices))))
+              ;; Disabled: no report, and the watch stops re-arming.
+              (setq notices nil)
+              (let ((niwa-agent-stall-report-minutes nil))
+                (niwa-stranded-test--later 5000
+                  (niwa-agent-control--stall-check session)))
+              (should-not notices)
+              (should-not (assq session niwa-agent-control--stall-timers))))
         (niwa-agent-control-teardown-session session)))))
 
 (niwa-deftest niwa-agent-control/finished-agent-ends-descendants (:quiet t)
