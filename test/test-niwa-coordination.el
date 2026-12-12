@@ -1429,7 +1429,7 @@ Return the segment number it ends in."
         ;; collaboration modules are loaded, so only the next turn is asserted.
         (niwa-abort chat)
         (niwa-test--await 5 "The guest's turn never ended"
-          (not (buffer-local-value 'niwa--current-request chat)))
+          (not (niwa-turn-busy-p chat)))
         (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
           (niwa-view-composer-insert "Now run the tests.")
           (niwa-view-send))

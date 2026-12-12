@@ -159,7 +159,7 @@ With ALL, return all matching params, newest first."
                             (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
                        (observe marker model)
                        (niwa-test--await 10 "Destination turn did not settle"
-                         (not (buffer-local-value 'niwa--current-request task)))
+                         (not (niwa-turn-busy-p task)))
                        (when (equal marker "verifier marker") (setq verifier-task task))))
             (reset "verifier marker")
             (with-current-buffer (buffer-local-value 'niwa--view-buffer verifier-task)

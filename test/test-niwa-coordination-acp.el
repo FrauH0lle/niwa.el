@@ -1023,7 +1023,7 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
                                       "Tested SHA abc123: passed.")
             (funcall finish-sonnet)
             (niwa-test--await 10 "The ACP task never settled"
-              (null (buffer-local-value 'niwa--current-request task)))
+              (not (niwa-turn-busy-p task)))
             ;; A direct steer from the owner reaches the same engine session.
             (with-current-buffer (buffer-local-value 'niwa--view-buffer task)
               (niwa-view-composer-insert "Also check the flaky test.")
