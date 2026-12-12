@@ -199,10 +199,11 @@ possible; continuing does not replay the form or undo completed effects. Lisp
 runs with the editor's authority and is not sandboxed; Eval must not be used
 to work around a tool denial.
 
-Live and batch Eval print the result with `print-circle`, without truncating
-it: an object that occurs more than once prints once as `#1=` and later as
-`#1#`. This keeps a function or structure that shares parts from doubling
-its text at every level. Printing done by the form itself, such as
+Live and batch Eval print the result with `print-circle`: an object that
+occurs more than once prints once as `#1=` and later as `#1#`. This keeps a
+function or structure that shares parts from doubling its text at every
+level. The printer does not truncate the result; the ordinary tool-result
+limits still apply afterwards. Printing done by the form itself, such as
 `prin1-to-string`, uses the form's own `print-circle` binding.
 
 Live Eval cannot ask a minibuffer question. It runs in a worker thread, so a
