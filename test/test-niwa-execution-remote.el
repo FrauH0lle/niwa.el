@@ -588,7 +588,7 @@ connection charges for, so the program path is proved here too."
 
 (defun test-niwa-execution-remote--exercise-publication-recovery
     (session buffer)
-  "Retain a failed publication, retry it, and clear specialized recovery."
+  "Retain a failed publication, let admission retry it, and clear recovery."
   (with-current-buffer buffer
     (goto-char (point-max))
     (insert "publication failure recovery\n")
@@ -598,14 +598,10 @@ connection charges for, so the program path is proved here too."
          'niwa-session-publication--publish-critical-batches)
         (lambda (&rest _args)
           (error "Injected real remote publication failure"))))
-    (should-error (niwa-session-artifacts-save session buffer))
-    (should (niwa-session-pending-publication session))
-    ;; Admission retries the publication itself, and refuses while that fails.
-    (should-error
-     (niwa-session-artifacts-assert-mutation-authority session buffer)
-     :type 'user-error))
+    (should-error (niwa-session-artifacts-save session buffer)))
   (should (niwa-session-pending-publication session))
-  (should (niwa-session-publication-retry session))
+  ;; Admission alone retries the retained publication and commits it.
+  (should (niwa-session-artifacts-assert-mutation-authority session buffer))
   (should-not (niwa-session-pending-publication session))
   (let ((recovery-dir (make-temp-file "niwa-remote-incomplete-" t)))
     (unwind-protect
