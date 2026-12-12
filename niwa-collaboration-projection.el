@@ -511,6 +511,7 @@ are exported, with one shared text/structure budget across the entire tree."
              ;; Reserve structural JSON keys per node as well as its strings.
              (setq remaining (- remaining 256))
              (let* ((direct (niwa-tool-render-data-direct-call name data))
+                    (result (niwa-tool-render-data-direct-result name direct result))
                     (name (if direct (plist-get direct :tool) name))
                     (args (if direct (plist-get direct :args) args))
                     (data (if direct

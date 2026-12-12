@@ -698,7 +698,11 @@ changes."
                                    (niwa-tool-render-data-for-tool
                                     (current-buffer) parent-id))))))
                           (direct (niwa-tool-render-data-direct-call
-                                   "ToolCall" render-data)))
+                                   (if (eq type 'tool-child)
+                                       (plist-get child :tool)
+                                     (if (eq (plist-get render-data :kind) 'eval)
+                                         "Eval" "ToolCall"))
+                                   render-data)))
                      (and (equal (plist-get direct :tool) "Bash")
                           (equal (plist-get direct :id) tool-use-id))))
               ;; A direct ToolCall has no Bash child view row: its own

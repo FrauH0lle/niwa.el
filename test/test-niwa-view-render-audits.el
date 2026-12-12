@@ -1986,6 +1986,36 @@
                        (lambda () data)))
               (should (= 1 (niwa-view-audit--result-position
                             "outer/1/1"))))))
+      (kill-buffer data)))
+  :doc "an expanded direct Eval Bash resolves to its own summary row"
+  (let ((data (generate-new-buffer " *direct Eval source*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer data
+            (insert (propertize
+                     (concat "(:name \"Eval\")\n\nResult:\noutput"
+                             (niwa-tool-render-data-format
+                              '(:kind eval :direct-tool "Bash"
+                                :calls ((:id "outer/1" :tool "Bash"
+                                         :status success)))
+                              "outer"))
+                     'gptel '(tool . "outer"))))
+          (with-temp-buffer
+            (insert "Bash: command\n")
+            (add-text-properties
+             (point-min) (point-max)
+             `(niwa-view-type tool-child
+               niwa-view-source
+               ,(cons (with-current-buffer data (point-min))
+                      (with-current-buffer data (point-max)))
+               niwa-view-tool-child
+               (:id "outer" :tool "Eval"
+                :render-data (:kind eval :direct-tool "Bash"
+                              :calls ((:id "outer/1" :tool "Bash"
+                                       :status success))))))
+            (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
+                       (lambda () data)))
+              (should (= 1 (niwa-view-audit--result-position "outer/1"))))))
       (kill-buffer data))))
 
 (niwa-deftest niwa-view-audit-show-result/nested-group ()

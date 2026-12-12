@@ -498,10 +498,7 @@ straight off ARGS and RESULT without needing render-data.
 NAME is needed when no registered tool exists for a historical row."
   (setq name (or name (and tool (niwa-tool-name tool))))
   (if-let* ((child (niwa-tool-render-data-direct-call name render-data)))
-      (let* ((result (if (equal name "Eval")
-                         ;; Eval's own result carries a "Result:" envelope.
-                         (or (plist-get child :result) result)
-                       result))
+      (let* ((result (niwa-tool-render-data-direct-result name child result))
              (name (plist-get child :tool))
              (underlying (niwa-tool-for-call name))
              (data (plist-get child :render-data)))

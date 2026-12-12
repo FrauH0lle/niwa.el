@@ -69,6 +69,14 @@ provider's call identity."
                        (plist-put (copy-sequence facts)
                                   :status (plist-get child :status)))))))))
 
+(defun niwa-tool-render-data-direct-result (name child result)
+  "Return the result to display for CHILD, the direct child of tool NAME.
+RESULT is NAME's own result.  Eval wraps its child's value in a `Result:'
+envelope, so its child shows its own recorded result; other tools show RESULT."
+  (if (and child (equal name "Eval"))
+      (or (plist-get child :result) result)
+    result))
+
 (defun niwa-tool-render-data--plain (value)
   "Return VALUE with text properties stripped from all contained strings."
   (cond

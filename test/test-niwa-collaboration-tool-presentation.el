@@ -50,6 +50,26 @@
       (should (equal "markdown" (plist-get display :format)))
       (should (equal original parsed))))
 
+  :doc "direct Eval displays the child's body, not Eval's Result envelope"
+  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+    (niwa-tool-register
+     (niwa-tool--create
+      :name "DisplayProbe" :category "niwa"
+      :renderer (lambda (name args result data)
+                  (list :header (concat name ": " (plist-get args :value))
+                        :body result :status (plist-get data :status)))))
+    (let* ((parsed '(:name "Eval" :tool-use-id "call-2"
+                     :args (:expression "(niwa-call-tool \"DisplayProbe\" :value \"v\")")
+                     :result "Result:\nanswer"
+                     :render-data
+                     (:kind eval :direct-tool "DisplayProbe"
+                      :calls ((:id "call-2/1" :tool "DisplayProbe" :status success
+                               :args (:value "v") :result "answer")))))
+           (display (plist-get (niwa-collaboration--tool-record parsed "fixture")
+                               :presentation)))
+      (should (equal "DisplayProbe: v" (plist-get display :header)))
+      (should (equal "answer" (plist-get display :body)))))
+
   :doc "dependency bodies and composed children survive the JSON allowlist"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
