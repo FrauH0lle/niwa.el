@@ -467,7 +467,9 @@
                                           (plist-get (niwa-preset--resolved-metadata preset)
                                                      :tool-specs))
                                          :discoverable))))
-        (should (equal '("WriteStdin" "ListExecutions" "StopExecution") deferred))))
+        (should (equal (append (and (eq preset 'niwa-bash) '("Read"))
+                               '("WriteStdin" "ListExecutions" "StopExecution"))
+                       deferred))))
     ;; Negative control: the default preset offers the registered tools.
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-implement)
@@ -486,6 +488,21 @@
         (should-not (eq active again)))
       (niwa-tools-register)
       (should-not (eq first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))))
+
+  :doc "an extra naming a preset's described tool adds no duplicate"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil)
+        (niwa-preset-extra-tool-specs '((niwa-lean (:tool "Bash") (:tool "Glob")))))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (with-temp-buffer
+      (niwa-preset--refresh-tools 'niwa-lean)
+      (niwa-preset--setup-extras 'niwa-lean)
+      (should (equal '("Read" "Bash" "ApplyPatch" "Eval" "Glob")
+                     (mapcar #'gptel-tool-name gptel-tools)))
+      ;; The preset's short description wins over the extra's registered one.
+      (should (string-search "Manual: niwa://tools/execution.md"
+                             (gptel-tool-description (nth 1 gptel-tools))))))
 
   :doc "renders the lean presets' short prompts without niwa's policies"
   (let ((niwa-preset--registry nil)

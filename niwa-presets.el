@@ -99,6 +99,7 @@
 ;; `niwa-tool-registry'
 (declare-function niwa-tool-all "niwa-tool-registry" ())
 (declare-function niwa-tool-category "niwa-tool-registry" (cl-x) t)
+(declare-function niwa-tool-for-gptel "niwa-tool-registry" (provider))
 (declare-function niwa-tool-name "niwa-tool-registry" (cl-x) t)
 (declare-function niwa-tool-read-only-p
                   "niwa-tool-registry" (cl-x) t)
@@ -108,6 +109,7 @@
 (declare-function niwa-tool-summary "niwa-tool-registry" (cl-x) t)
 (autoload 'niwa-tool-all "niwa-tool-registry")
 (autoload 'niwa-tool-category "niwa-tool-registry")
+(autoload 'niwa-tool-for-gptel "niwa-tool-registry")
 (autoload 'niwa-tool-name "niwa-tool-registry")
 (autoload 'niwa-tool-read-only-p "niwa-tool-registry")
 (autoload 'niwa-tool-resolve "niwa-tool-registry")
@@ -505,7 +507,8 @@ new-path`. Manual: niwa://tools/applypatch.md."
   "Evaluate one Emacs Lisp form. `live` (default) runs in the running Emacs, \
 where `(niwa-call-tool \"NAME\" :ARG VALUE ...)` calls niwa's other tools and \
 returns their Lisp values, so one form can run several calls and keep only \
-what you need. Pass arrays as vectors, objects as keyword plists and booleans \
+what you need; `(niwa-call-tool \"Read\" :file_path \"niwa://tools/execution.md\")` \
+reads a manual. Pass arrays as vectors, objects as keyword plists and booleans \
 as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
 separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \
 authority; do not use Eval to work around a tool denial. Manual: \
@@ -567,6 +570,8 @@ niwa://tools/execution.md."
     :context-components '(workspace-config environment)
     :tools `((:tool "Bash" :description ,niwa-preset--lean-bash)
              (:tool "Eval" :description ,niwa-preset--lean-eval)
+             ;; Reads the niwa:// manuals the descriptions point to.
+             (:discoverable (:tool "Read"))
              ,@niwa-preset--lean-execution-tools)
     :agents nil
     :system (lambda ()
@@ -626,10 +631,12 @@ Has no effect when no extras are registered for PRESET-NAME."
            (gptel-resolved (niwa-tool-resolve-gptel extras))
            (active-gptel (plist-get gptel-resolved :active)))
       ;; Append active tools to buffer-local gptel-tools, avoiding
-      ;; duplicates by identity.
+      ;; duplicates by registered tool, so a preset's described copy stays.
       (when active-gptel
         (dolist (tool active-gptel)
-          (unless (memq tool gptel-tools)
+          (unless (if-let* ((native (niwa-tool-for-gptel tool)))
+                      (cl-find native gptel-tools :key #'niwa-tool-for-gptel)
+                    (memq tool gptel-tools))
             (setq-local gptel-tools (append gptel-tools (list tool))))))
       ;; Merge deferred entries into the session's tool-catalog.
       (when-let* ((session niwa--session)

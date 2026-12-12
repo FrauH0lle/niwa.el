@@ -30,6 +30,10 @@
 ;; `niwa-view'
 (declare-function niwa-view-rerender "niwa-view" (&optional buffer))
 
+;; `niwa-tools'
+(declare-function niwa-tools-offered-providers "niwa-tools" (tools))
+(autoload 'niwa-tools-offered-providers "niwa-tools")
+
 (autoload 'niwa-session-persistence-autosave-soon "niwa-session-persistence")
 
 (defconst niwa-acp-turn--lost-reply-limit 8
@@ -201,6 +205,10 @@ for it; duplicate or late continuations cannot start a cancelled turn."
          (scope (niwa-diagnostic-scope buffer))
          (calls (make-hash-table :test #'equal))
          (root-p (niwa-request-p request))
+         ;; Schemas show what the preset offers; calls still use TOOLS.
+         (providers (if (buffer-live-p buffer)
+                        (with-current-buffer buffer (niwa-tools-offered-providers tools))
+                      (mapcar #'niwa-tool-gptel-tool tools)))
          (admission (if root-p request (plist-get info :niwa-request)))
          (dispatch-key (list 'acp-prompt (if root-p (niwa-request-id request)
                                            (gensym "child"))))
@@ -230,7 +238,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                     (list :position (copy-marker (point-max))
                           :include-reasoning t
                           :callback #'gptel-curl--stream-insert-response
-                          :tools (mapcar #'niwa-tool-gptel-tool tools))))
+                          :tools providers)))
       (when root-p (niwa-goal-capture-request request)))
     (cl-labels
         ((owned ()
@@ -617,8 +625,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                             (progn
                               (setq server
                                     (niwa-mcp-start
-                                     (lambda () (niwa-mcp-tools-schemas
-                                                 (mapcar #'niwa-tool-gptel-tool tools)))
+                                     (lambda () (niwa-mcp-tools-schemas providers))
                                      #'dispatch
                                      (lambda (event complete)
                                        (let* ((held (hold complete))

@@ -12,9 +12,11 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "helpers"))
 (require 'niwa-agent-control)
+(require 'niwa-agents)
 (require 'niwa-execution)
 (require 'niwa-hooks)
 (require 'niwa-mcp-tools)
+(require 'niwa-presets)
 (require 'niwa-queue)
 (require 'niwa-tool-render-data)
 (require 'niwa-tools)
@@ -159,6 +161,30 @@
 
 (ert-deftest niwa-eval-bridge-claude-mcp-boundary ()
   (niwa-eval-test--exercise 'claude))
+
+(ert-deftest niwa-eval-bridge-bash-preset-reads-manuals ()
+  "The niwa-bash preset reads the niwa:// manuals it names through Eval."
+  (let* ((root (make-temp-file "niwa-eval-test-" t))
+         (session (niwa-skills-test--make-session "eval" root))
+         output)
+    (unwind-protect
+        (niwa-skills-test--with-chat-buffer session
+          (setq default-directory (file-name-as-directory root))
+          (niwa-tools-register)
+          (niwa--define-presets)
+          (cl-letf (((symbol-function 'niwa-agents--setup-for-request) #'ignore))
+            (niwa-preset-apply 'niwa-bash))
+          (should-not (member "Read" (mapcar #'gptel-tool-name gptel-tools)))
+          (setq-local niwa--current-request
+                      (niwa-request--create
+                       :origin "/root" :session niwa--session
+                       :context (list :buffer (current-buffer) :tools gptel-tools)))
+          (niwa-eval-test--send
+           'gptel "(niwa-call-tool \"Read\" :file_path \"niwa://tools/execution.md\")" "live"
+           (lambda (result &rest _) (setq output result)))
+          (niwa-eval-test--wait (lambda () output))
+          (should (string-search "Eval process and state" (format "%s" output))))
+      (delete-directory root t))))
 
 (defun niwa-eval-test--receipt (expression handler &rest args)
   "Run live EXPRESSION with a fixture tool using HANDLER and Eval ARGS."

@@ -432,6 +432,47 @@ BODY delivers the receipt and a Read call through `connection', `content' and
         (should row)
         (should (< text row))))))
 
+(niwa-deftest niwa-acp-turn-start/offered-schemas
+  (:quiet t :doc "MCP schemas show a preset's described copy while calls use the registered tool")
+  (niwa-engine-test--with-session
+    (let* ((path (file-name-concat root "source.txt"))
+           (start (symbol-function 'niwa-mcp-start))
+           (read (niwa-tool-ensure "Read"))
+           (registered (gptel-tool-description (niwa-tool-gptel-tool read)))
+           schemas dispatch result)
+      (write-region "evidence" nil path nil 'silent)
+      (with-current-buffer buffer
+        (setq-local gptel-tools
+                    (plist-get (niwa-tool-resolve-gptel
+                                '((:tool "Read" :description "Short read.")))
+                               :active)))
+      (cl-letf (((symbol-function 'niwa-mcp-start)
+                 (lambda (tools callback &rest rest)
+                   (setq schemas tools dispatch callback)
+                   (apply start tools callback rest))))
+        (niwa-acp-turn-start
+         request
+         (lambda (mcp _hook)
+           (list :command (executable-find "python3")
+                 :args (list niwa-test--acp-peer) :cwd root :mcp mcp
+                 :tool-id-field :fixtureToolId :announces-tool-calls nil))
+         [((type . "text") (text . "wait"))]
+         (list read)))
+      (niwa-test--await 5 "Turn did not start"
+        (string-search "waiting" (buffer-string)))
+      (let ((schema (aref (funcall schemas) 0)))
+        (should (equal "Read" (plist-get schema :name)))
+        (should (equal "Short read." (plist-get schema :description))))
+      ;; The registered tool keeps its description and still runs the call.
+      (should (equal registered (gptel-tool-description (niwa-tool-gptel-tool read))))
+      (funcall dispatch "Read" (list :file_path path) '(:fixtureToolId "read-1")
+               (lambda (value) (setq result value)))
+      (niwa-test--await 5 "Read was not answered" result)
+      (should (eq :json-false (plist-get result :isError)))
+      (niwa-abort buffer)
+      (niwa-test--await 5 "Turn did not settle"
+        (not (niwa-turn-busy-p buffer))))))
+
 (niwa-deftest niwa-acp-turn-start/announcement-timeout
   (:quiet t :doc "missing announcements are bounded and disconnected calls stay inert")
   (dolist (disconnect '(nil t))

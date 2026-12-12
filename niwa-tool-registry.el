@@ -441,7 +441,11 @@ An active (:tool NAME :description TEXT) spec yields a copy of NAME's
 provider tool that offers TEXT as its description; `niwa-tool-for-gptel'
 still maps the copy to the registered tool.  Copies share the
 `niwa-tool-resolve' memo table, so they keep their identity until a
-registration invalidates it; the returned lists are fresh."
+registration invalidates it; the returned lists are fresh.  The copies
+are shallow and read-only: they share argument structures with the
+registered provider and with later resolutions, so a consumer that needs
+to change one must copy it and every leaf it changes first, as
+`niwa-agents-install-agent-schema' does."
   (let ((resolved (niwa-tool-resolve specs))
         descriptions)
     (dolist (spec specs)

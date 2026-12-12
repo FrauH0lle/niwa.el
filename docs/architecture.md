@@ -612,13 +612,16 @@ Freehand: Bash and Eval with a short autonomous-task prompt
 (`prompts/system/bash.md`); it suits Delegate tasks and standing assignments
 through `niwa-launch-default-preset` and `niwa-launch-menu`. Both give their
 tools short descriptions that point to the `niwa://tools/` manuals, reach
-WriteStdin, ListExecutions and StopExecution only through Eval, register no
+WriteStdin, ListExecutions and StopExecution only through Eval (`niwa-bash`
+also Read, for those manuals), register no
 agents, and receive only workspace configuration and environment
 observations: no memory, journal, skills, tool listing, resources or Goal.
 Their prompts do not describe composing tools in Eval; Eval's description
 already does. A `(:tool NAME :description TEXT)` spec gives a preset a copy of
-the provider tool with TEXT as its description, and `:context-components`
-sets `niwa-context-components`, the observations a root receives (t for all).
+the provider tool with TEXT as its description; gptel requests and Claude
+Code's MCP schemas both offer that copy, while authorization and dispatch use
+the registered tool. `:context-components` sets `niwa-context-components`,
+the observations a root receives: t selects every retained component.
 Wording adapted from Pi and Freehand is MIT-licensed; its notices are in
 `prompts/system/THIRD-PARTY-NOTICES.md`.
 

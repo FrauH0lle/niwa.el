@@ -237,6 +237,15 @@ OWNER's Goal attribution first; UpdateGoal visibility depends on it."
              collect (or (niwa-tool-for-gptel tool)
                          (error "Tool %s is not registered with niwa" name)))))
 
+(defun niwa-tools-offered-providers (tools)
+  "Return the provider tools the current buffer offers for registered TOOLS.
+A preset may offer a copy with its own description; schemas should show
+that copy while authorization and dispatch keep using TOOLS."
+  (mapcar (lambda (tool)
+            (or (cl-find tool gptel-tools :key #'niwa-tool-for-gptel)
+                (niwa-tool-gptel-tool tool)))
+          tools))
+
 (defun niwa-tools--handle-plan-tool-filter (fsm)
   "Apply Plan and Goal request-time tool visibility to FSM."
   (let* ((info (gptel-fsm-info fsm))
