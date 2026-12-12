@@ -647,12 +647,15 @@ failures normally.  Every wait niwa code can make inside a scheduled job
 goes through this.  Residual risk: a wait inside code niwa does not own,
 such as TRAMP's, still exposes callbacks to the job's scope.
 
-A process named in ARGS is first released from the thread that created
+A process named in ARGS that another thread owns is first released from
 it: a timer can start one inside a worker thread's wait, and Emacs refuses
-a wait on a process locked to another thread."
+a wait on a process locked to another thread.  A process this thread
+owns stays locked, so its filter keeps running here."
   (let ((niwa-transport--try-locks nil)
         (niwa-transport-background-contended nil))
-    (when (processp (car args)) (set-process-thread (car args) nil))
+    (let ((owner (and (processp (car args)) (process-thread (car args)))))
+      (when (and owner (not (eq owner (current-thread))))
+        (set-process-thread (car args) nil)))
     (apply #'accept-process-output args)))
 
 (defun niwa-transport-contended (lock)

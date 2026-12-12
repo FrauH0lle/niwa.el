@@ -1130,10 +1130,10 @@
     (should (equal nil (cl-set-difference found allowed :test #'equal)))))
 
 (niwa-deftest niwa-transport-accept-process-output
-  (:doc "waits on a process that another live thread created")
+  (:doc "waits on another live thread's process and keeps its own locked")
   (let* ((mutex (make-mutex))
          (gate (make-condition-variable mutex))
-         released process worker)
+         released process worker own)
     (skip-unless (executable-find "cat"))
     (setq worker
           (make-thread
@@ -1150,12 +1150,18 @@
           (with-timeout (5 (ert-fail "Process never exited"))
             (while (process-live-p process)
               (niwa-transport-accept-process-output process 0.01)))
-          (should (eq (process-status process) 'exit)))
+          (should (eq (process-status process) 'exit))
+          ;; Its filter must not start running in other threads' waits.
+          (setq own (make-process :name "niwa-own-wait" :command '("cat")
+                                  :connection-type 'pipe :noquery t))
+          (niwa-transport-accept-process-output own 0.01)
+          (should (eq (process-thread own) (current-thread))))
       (with-mutex mutex
         (setq released t)
         (condition-notify gate))
       (thread-join worker)
-      (when (process-live-p process) (delete-process process)))))
+      (dolist (child (list process own))
+        (when (process-live-p child) (delete-process child))))))
 
 (niwa-deftest niwa-transport-accept-process-output/process-guard
   (:doc "production code waits on a specific process only through the wrapper")
