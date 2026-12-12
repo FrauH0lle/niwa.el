@@ -1027,6 +1027,7 @@ but it cannot grant authority."
            (let* ((reason
                    (format
                     "blocked by PreToolUse: %s"
+                    ;; Unlike the turn stop, the tool block falls back to the permission reason.
                     (or (and stopped-p (plist-get decision :stop-reason))
                         (plist-get decision :permission-reason)
                         (if stopped-p

@@ -2436,16 +2436,17 @@ input."
                      (setq decision
                            (niwa-hooks-sanitize-final-decision
                             'UserPromptSubmit decision scope))
-                     (pcase (niwa-hooks-stop-reason decision "no reason provided")
-                      ((and reason (pred identity))
-                       (niwa-prompt-submission-cancel submission)
-                       (niwa-hooks-record-session-context
-                        session decision 'UserPromptSubmit)
-                       (when blocked-callback
-                         (funcall blocked-callback))
-                       (niwa-diagnostic-message (niwa-diagnostic-scope session)
-                                                "prompt blocked by hook: %s" reason))
-                      (_
+                     (if-let* ((reason (niwa-hooks-stop-reason
+                                        decision "no reason provided")))
+                         (progn
+                           (niwa-prompt-submission-cancel submission)
+                           (niwa-hooks-record-session-context
+                            session decision 'UserPromptSubmit)
+                           (when blocked-callback
+                             (funcall blocked-callback))
+                           (niwa-diagnostic-message
+                            (niwa-diagnostic-scope session)
+                            "prompt blocked by hook: %s" reason))
                        (when-let* ((msg (plist-get decision :system-message)))
                          (message "niwa: %s" msg))
                        (let* ((submitted
@@ -2471,7 +2472,7 @@ input."
                          (niwa-prompt-submission-accept
                           submission submitted context
                           (and audit (list audit)) pending-entries)
-                         (funcall callback submission)))))))))
+                         (funcall callback submission))))))))
            session workspace nil nil))
       (error
        (when (eq niwa-view--prompt-hook-pending submission)
