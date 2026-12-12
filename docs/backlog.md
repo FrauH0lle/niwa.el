@@ -145,6 +145,23 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   row naming it; if it accumulates live data, memory still grows. If it
   never ends, capture a Lisp backtrace with SIGUSR2 (`debug-on-event`)
   and keep the watchdog log.
+  Later on 2026-12-12: in both kills the last telemetry record was the
+  start of the first command hook spawned while the prompt was pending.
+  That hook process was locked to the live Eval worker thread and never
+  finished; hook, Bash and other waited processes are now unlocked, live
+  Eval refuses minibuffer prompts and uses pinentry mode `error`, and
+  TRAMP operations from live Eval run on the main thread. Fenced
+  reproductions of that chain (TTY and GUI, real hook, redraw pressure)
+  stayed below 250 MB, so the allocating loop itself is still unidentified.
+  Unbounded printing (`%S` on shared structure) is now bounded in hook
+  payloads and diagnostics; printing inside an Eval form is not.
+- **Fresh worktree with an empty index.** Twice on 2026-12-12 a worktree
+  created for a sweep branch (`git worktree add`, then
+  `scripts/bootstrap-worktree.py`) had an empty index, so `git status`
+  showed every file as deleted and untracked; `git reset -q` in that
+  worktree repaired it. Other worktrees created the same way were fine.
+  Find whether the bootstrap script or a concurrent git command in the
+  main checkout empties it, and make the bootstrap verify the index.
 - **Tool row growing at the transcript end does not follow on its own.**
   After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
   refresh at the end without a turn start was not tested and its writer may
