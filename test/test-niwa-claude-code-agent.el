@@ -131,6 +131,63 @@
         (when (and record (buffer-live-p (niwa-agent-record-conversation-buffer record)))
           (kill-buffer (niwa-agent-record-conversation-buffer record))))))))
 
+(niwa-deftest niwa-agent-control-spawn/claude-bridge-timeout-stop (:quiet t)
+  ;; Emacs never decides this stop: the bridge answers continue:false when
+  ;; Emacs does not reply in time.  The CLI's hook_response receipt carries it.
+  (niwa-engine-test--with-claude-session
+    (let ((file (file-name-concat root "evidence.txt")) record invocation)
+      (write-region "Evidence" nil file nil 'silent)
+      (niwa-tool-ensure "Read")
+      (unwind-protect
+          (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                     (niwa-engine-test--claude-launch
+                      (lambda (&rest _)
+                        (list :meta `((hookCommand . "cat >/dev/null; printf '%s' '{\"continue\": false, \"stopReason\": \"The owning niwa turn is unavailable.\"}'")
+                                      (suppressResponseOnStop . t) (preToolHook . t)
+                                      (responseText . "Partial work")
+                                      (toolBatches . [[((name . "Read") (id . "read-1")
+                                                        (args . ((file_path . ,file))))]])))))))
+            (niwa-agent-control-spawn
+             session "bridged" "Read the evidence."
+             (lambda (value) (setq record (plist-get value :record)))
+             :agent (niwa-agent--create :name "bridged" :description "Read evidence"
+                                          :tools '(Read) :system-prompt "Read evidence")
+             :on-invocation (lambda (value) (setq invocation value)))
+            (niwa-test--await 10 "Bridge-stopped child did not settle"
+              (niwa-agent-invocation-runtime-settled-p invocation))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should (string-suffix-p
+                     "[Stopped before a final answer: PreToolUse hook stopped the turn: The owning niwa turn is unavailable.]"
+                     (niwa-agent-record-settled-result record))))
+        (when (and record (buffer-live-p (niwa-agent-record-conversation-buffer record)))
+          (kill-buffer (niwa-agent-record-conversation-buffer record)))))))
+
+(niwa-deftest niwa-claude-code-note-hook-stop/niwa-decisions-unlabelled (:quiet t)
+  ;; Niwa's own PreToolUse decisions, through the real control, reach the
+  ;; receipt too; none of them is a stop the agent's answer should report.
+  (niwa-engine-test--with-claude-session
+    (pcase-dolist (`(,case . ,info)
+                   '((allowed)
+                     (cancel :niwa-cancelled t)
+                     (end-turn :niwa-end-turn user)
+                     (pause :niwa-claude-context-pending (:route continuation :body "STEER"))))
+      (let* ((invocation (niwa-agent-invocation--create
+                          :buffer buffer :path "/root/negative" :description "Negative"
+                          :runtime-context (list :buffer buffer :niwa-request request)))
+             (_ (setf (niwa-engine-info invocation) (copy-tree info)))
+             (decision (niwa-claude-code--control
+                        invocation '(:hook_event_name "PreToolUse")))
+             (stdout (json-serialize decision :false-object :json-false)))
+        (ert-info ((format "%s: %s" case stdout))
+          (when (memq case '(cancel end-turn pause))
+            (should (eq :json-false (plist-get decision :continue))))
+          (niwa-claude-code--note-hook-stop
+           invocation
+           `((method . "_claude/sdkMessage")
+             (params . ((message . ((type . "system") (subtype . "hook_response")
+                                    (hook_event . "PreToolUse") (stdout . ,stdout)))))))
+          (should-not (plist-get (niwa-engine-info invocation) :niwa-agent-stop-note)))))))
+
 (niwa-deftest niwa-agent-control-send-message/claude-edited-history (:quiet t)
   (dolist (phase '(completed compacted active reopened))
     (niwa-engine-test--with-claude-session

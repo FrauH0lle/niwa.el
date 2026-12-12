@@ -482,8 +482,14 @@ for line in sys.stdin:
                                                                           "tool_name": tool["name"]}),
                                                         capture_output=True, text=True, timeout=5)
                                 decision = json.loads(output.stdout)
-                                if (decision.get("continue") is False
-                                        and decision.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"):
+                                # The real CLI reports each command hook's stdout in a
+                                # hook_response receipt before acting on it.
+                                print(json.dumps({"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {
+                                    "sessionId": session_id, "message": {
+                                        "type": "system", "subtype": "hook_response",
+                                        "hook_event": "PreToolUse", "outcome": "success",
+                                        "exit_code": 0, "stdout": output.stdout}}}), flush=True)
+                                if decision.get("continue") is False:
                                     stopped = True
                                     break
                             request = {"jsonrpc": "2.0", "id": next_id, "method": "tools/call",

@@ -405,8 +405,34 @@ The echo area reports a check already running and the result."
   (interactive)
   (niwa-claude-code-maintenance-check t))
 
+(defun niwa-claude-code--note-hook-stop (owner notification)
+  "Label agent OWNER's turn from a PreToolUse stop in NOTIFICATION.
+Claude reports each hook's stdout in a `hook_response' receipt.  The bridge
+answers `continue:false' itself when Emacs does not reply in time, a stop
+Emacs never decided; the receipt is the only place it is visible.  Niwa's own
+PreToolUse stops (pause for steering, cancel, end-turn) always carry a
+`permissionDecision' in `hookSpecificOutput' (see `niwa-claude-code--control'),
+which the bridge's fallback lacks, so that absence marks the undecided stop.
+The structure is sturdier than matching the fallback's stopReason text.
+Labelling changes nothing about the stop."
+  (when-let* (((niwa-agent-invocation-p owner))
+              (message (alist-get 'message (alist-get 'params notification)))
+              ((equal "hook_response" (alist-get 'subtype message)))
+              ((equal "PreToolUse" (alist-get 'hook_event message)))
+              (output (ignore-errors
+                        (json-parse-string (alist-get 'stdout message)
+                                           :object-type 'plist :false-object :json-false)))
+              ((eq :json-false (plist-get output :continue)))
+              ((null (plist-get output :hookSpecificOutput)))
+              ((not (plist-get (niwa-engine-info owner) :niwa-agent-stop-note))))
+    (setf (niwa-engine-info owner)
+          (plist-put (niwa-engine-info owner) :niwa-agent-stop-note
+                     (format "[Stopped before a final answer: PreToolUse hook stopped the turn: %s]"
+                             (or (plist-get output :stopReason) "no reason given"))))))
+
 (defun niwa-claude-code--observe (owner notification)
-  "Observe native usage and context receipts for admitted OWNER."
+  "Observe native usage, context and hook-stop receipts for admitted OWNER."
+  (niwa-claude-code--note-hook-stop owner notification)
   (niwa-claude-code-usage-observe owner notification)
   (when (niwa-agent-invocation-p owner)
     (niwa-goal-charge-agent-progress owner))

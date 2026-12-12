@@ -397,6 +397,12 @@ REASON]`, so the parent can tell the stop from an answer and send the agent a
 message to continue. A fail-closed handler's failure, including its timeout,
 is such a decision too. When several handlers run, any
 stop wins: a later `continue: true` does not cancel it.
+A Claude Code agent's stop that Emacs never decided gets the same note: when
+Emacs does not answer the native hook bridge in time, the bridge itself
+returns `continue: false` and Claude ends the turn. Claude reports that
+decision in its `hook_response` receipt (`includeHookEvents`), and niwa
+labels the agent's result from the receipt's `stopReason`. The bridge still
+stops whenever Emacs cannot answer; only the label is new.
 If the root is carrying out a delegated assignment, it sends the stop reason
 to the requester as that assignment's report. Retrying the turn does not
 send a second report for the same assignment.
