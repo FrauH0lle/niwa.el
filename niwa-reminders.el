@@ -1103,7 +1103,7 @@ Off by default until the harness benchmark shows it helps."
     (with-current-buffer buf
       (let ((base niwa-compact-estimation--known-token-baseline)
             (sum niwa-compact-estimation--usage-totals))
-        (when (and base sum (natnump (plist-get base :tokens)))
+        (when (and base sum (not (niwa-engine-external-p gptel-backend)) (natnump (plist-get base :tokens)))
           (let* ((input (plist-get sum :input))
                  (cached (plist-get sum :cached))
                  (window (plist-get base :model-context-window)))
@@ -1119,8 +1119,10 @@ Off by default until the harness benchmark shows it helps."
 
 (defun niwa-reminders--group (n)
   "Format N with thousands separators."
-  (replace-regexp-in-string "\\([0-9]\\)\\(\\([0-9][0-9][0-9]\\)+\\)\\'"
-                            "\\1,\\2" (number-to-string n)))
+  (let ((s (number-to-string n)))
+    (while (string-match "\\`\\([0-9]+\\)\\([0-9]\\{3\\}\\)" s)
+      (setq s (replace-match "\\1,\\2" nil nil s)))
+    s))
 
 (defun niwa-reminders-make-context-meter ()
   "Create the opt-in `context-meter' reminder (see `niwa-context-meter')."
@@ -1529,18 +1531,20 @@ Idempotent: a reminder whose type SESSION already carries is not added
 twice.  Each constructor is pure and zero-argument, and the constructed
 reminder names its own type, so the guard needs no second list."
   (let ((existing (mapcar #'niwa-reminder-type
-                          (niwa-session-reminders session))))
-    (dolist (make (list #'niwa-reminders-make-pending-events
+                          (niwa-session-reminders session)))
+        ;; Opt-in: a disabled meter installs nothing.
+        (makes (and niwa-context-meter
+                    (list #'niwa-reminders-make-context-meter))))
+    (dolist (make (append makes (list #'niwa-reminders-make-pending-events
                         #'niwa-reminders-make-compaction-available
                         #'niwa-reminders-make-token-usage
-                        #'niwa-reminders-make-context-meter
                         #'niwa-reminders-make-agent-listing-delta
                         #'niwa-reminders-make-plan-mode
                         #'niwa-reminders-make-edited-file
                         #'niwa-reminders-make-task-nudge
                         #'niwa-reminders-make-verification-suggestion
                         #'niwa-reminders-make-plan-reference
-                        #'niwa-reminders-make-fork-provenance))
+                        #'niwa-reminders-make-fork-provenance)))
       (let ((reminder (funcall make)))
         (unless (or (memq (niwa-reminder-type reminder) existing)
                     (and (niwa-session-note-conversation session)

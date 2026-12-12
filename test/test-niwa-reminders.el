@@ -10,6 +10,7 @@
 (require 'gptel-gemini)
 (require 'gptel-openai-responses)
 (require 'gptel-request)
+(require 'niwa-claude-code-backend)
 (require 'niwa-structs)
 (require 'niwa-workspace)
 (require 'niwa-workspace-identity)
@@ -2104,7 +2105,55 @@ this collapses both shapes to the delivered text."
                  line))
         (should (string-suffix-p " min elapsed" line)))
       (setq niwa-context-meter nil)
-      (should-not (niwa-reminders--should-fire-p r 2 nil)))))
+      (should-not (niwa-reminders--should-fire-p r 2 nil))))
+
+  :doc "disabled meter keeps no counters and installs no reminder"
+  (with-temp-buffer
+    (let ((gptel-model nil) (niwa-context-meter nil))
+      (niwa-compact-estimation-record-token-baseline
+       (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm
+                                   :tokens '(:input 10 :cached 0 :output 1))))
+      (should-not niwa-compact-estimation--usage-totals)
+      (let* ((ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
+             (off (niwa-session-create "off" ws))
+             (on (niwa-session-create "on" ws)))
+        (niwa-reminders-install-defaults off)
+        (should-not (memq 'context-meter (mapcar #'niwa-reminder-type
+                                                 (niwa-session-reminders off))))
+        (let ((niwa-context-meter t))
+          (niwa-reminders-install-defaults on))
+        (should (memq 'context-meter (mapcar #'niwa-reminder-type
+                                             (niwa-session-reminders on)))))))
+
+  :doc "one response recorded at TPRE and DONE counts once; agents never count"
+  (with-temp-buffer
+    (let* ((gptel-model nil) (niwa-context-meter t)
+           (fsm (gptel-make-fsm
+                 :info (list :buffer (current-buffer) :model 'm
+                             :tokens (list :input 100 :cached 0 :output 5)))))
+      (niwa-compact-estimation-record-token-baseline fsm)
+      (niwa-compact-estimation-record-token-baseline fsm)
+      (should (= 100 (plist-get niwa-compact-estimation--usage-totals :input)))
+      (should (string-match-p "total in 100 " (let ((niwa-reminders--current-chat-buffer (current-buffer))) (niwa-reminders--context-meter-line))))
+      (setq niwa-compact-estimation--usage-totals nil)
+      (let ((niwa--agent-invocation t))
+        (niwa-compact-estimation-record-token-baseline
+         (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm
+                                     :tokens (list :input 7 :cached 0 :output 1)))))
+      (should-not niwa-compact-estimation--usage-totals)))
+
+  :doc "no line under an external engine; digits group fully"
+  (with-temp-buffer
+    (let* ((gptel-model nil) (niwa-context-meter t))
+      (niwa-compact-estimation-record-token-baseline
+       (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm
+                                   :tokens (list :input 5 :cached 0 :output 1))))
+      (should (let ((niwa-reminders--current-chat-buffer (current-buffer))) (niwa-reminders--context-meter-line)))
+      (cl-letf (((symbol-function 'niwa-engine-external-p) (lambda (_) t)))
+        (should-not (let ((niwa-reminders--current-chat-buffer (current-buffer))) (niwa-reminders--context-meter-line))))
+      (should (equal "1,234,571" (niwa-reminders--group 1234571)))
+      (should (equal "999" (niwa-reminders--group 999)))
+      (should (equal "1,000" (niwa-reminders--group 1000))))))
 
 (niwa-deftest niwa-reminders-make-context-pressure
   ()

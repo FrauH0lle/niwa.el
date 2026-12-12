@@ -244,7 +244,11 @@ sees its own state without any earlier message being rewritten:
 
 Context size and window come from the compaction token baseline; totals sum
 each recorded response's usage (total in = input + cached); elapsed time counts from the first recorded response. Cost is
-omitted because niwa has no price table. gptel only: the Claude Code engine
+omitted because niwa has no price table. Root chats only; the reminder
+is installed, and the totals kept, only while the option is on when the
+session starts (toggling later needs a new session). The totals restart
+when a session is reopened, and the line is skipped right after compaction
+clears the baseline until the next response. gptel only: the Claude Code engine
 does not record this baseline, so no line is delivered there. The shape
 follows Freehand's status line; enable it only to measure it with the
 harness benchmark.

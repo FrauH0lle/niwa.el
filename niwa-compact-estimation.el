@@ -47,12 +47,28 @@ token usage remains authoritative once a request has completed."
 (defvar-local niwa-compact-estimation--known-token-baseline nil
   "Last known non-compaction request token baseline plist.")
 
+(defvar niwa-context-meter)
+(defvar niwa--agent-invocation)
+
 (defvar-local niwa-compact-estimation--usage-totals nil
   "Running plist (:input :cached :output :started) over recorded responses.
 Feeds the opt-in `niwa-context-meter'; :started is a `float-time'.")
 
+(defvar-local niwa-compact-estimation--counted-usage nil
+  "The provider usage plist last added to the totals, compared with `eq'.")
+
 (defun niwa-compact-estimation--accumulate-usage (usage)
-  "Add provider USAGE plist (:input :cached :output) to the running totals."
+  "Add provider USAGE plist (:input :cached :output) to the running totals.
+Only for root chats with `niwa-context-meter' on; the same USAGE object,
+recorded at both TPRE and DONE for one response, counts once."
+  (when (and (bound-and-true-p niwa-context-meter)
+             (not (bound-and-true-p niwa--agent-invocation))
+             usage (not (eq usage niwa-compact-estimation--counted-usage)))
+    (setq niwa-compact-estimation--counted-usage usage)
+    (niwa-compact-estimation--add-usage usage)))
+
+(defun niwa-compact-estimation--add-usage (usage)
+  "Add USAGE to the running totals."
   (let ((totals (or niwa-compact-estimation--usage-totals
                     (list :input 0 :cached 0 :output 0
                           :started (float-time)))))
