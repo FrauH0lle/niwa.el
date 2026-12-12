@@ -92,14 +92,23 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
-- **Emacs memory runaway under concurrent agents.** On 2026-12-12 the main
-  Emacs grew by about 3 GB a minute while unresponsive and was OOM-killed
-  twice (10:10 at 53.7 GB, 11:08 at about 11 GB), each time with 5-9
-  agents active. Telemetry has no rows for either window, and no agent sent
-  large output into Emacs or ran heavy live Eval. Cause unknown. On a
-  recurrence, capture a Lisp backtrace (`debug-on-event` is `sigusr2`; a
-  one-shot capture that writes the backtrace to a file worked in batch) and
-  keep the watchdog log.
+- **Work that stalls the main thread long enough to have caused OOMs.**
+  Since October the main Emacs was OOM-killed seven times: 10-24,
+  11-12 (twice), 11-23 (twice) and 12-12 (10:10 and 11:08, both about
+  51-54 GiB, growing about 3 GB a minute while unresponsive). The GC
+  suppression is fixed: since 8967bf88 the native lag heartbeat's timed
+  wait bound `gc-cons-threshold`, and Emacs swaps that binding at thread
+  switches without running its watcher, so any long non-yielding
+  main-thread work ran without GC while the heartbeat waited. A same-size
+  kill on 2026-09-02 (about 55-58 GiB) predates 8967bf88, so a second
+  growth source is not excluded. Both 2026-12-12 kills began as live Eval
+  opened a loopback GPG passphrase prompt, but that prompt is one trigger,
+  not the cause, and a fenced `emacs -Q` with niwa did not stall on it.
+  The non-yielding work itself is still unknown. If it makes only
+  garbage, it should now be a stall with flat memory that ends in a lag
+  row naming it; if it accumulates live data, memory still grows. If it
+  never ends, capture a Lisp backtrace with SIGUSR2 (`debug-on-event`)
+  and keep the watchdog log.
 - **Tool row growing at the transcript end does not follow on its own.**
   After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
   refresh at the end without a turn start was not tested and its writer may

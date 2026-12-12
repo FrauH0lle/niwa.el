@@ -75,17 +75,21 @@ void niwa_wait_init(emacs_env *env) {
     env->intern(env,"niwa-native--timed-wait-available-p"),
     env->make_function(env,0,0,available,"Enable safe timed condition waits; return non-nil when supported.",NULL)};
   env->funcall(env,env->intern(env,"fset"),2,available_args);
-  /* funcall performs GC before entering a primitive.  A GC hook/finalizer
+  /* funcall may collect before entering a primitive, and a post-gc-hook
      could wait on an unrelated condition and steal the one-shot deadline.
      Keep the guard inside this module's public function, before the native
-     function arms it.  Emacs restores each thread's dynamic bindings when
-     switching, so another thread can collect while this one waits. */
+     function arms it.  Do not bind gc-cons-threshold here: its watcher sets
+     the process-wide GC budget, and thread switches swap the binding
+     without running watchers, so other threads would never collect while
+     this one waits.  Finalizers still run during such a collection; one
+     that waits on a condition would leave this wait untimed until notified
+     or signaled. */
   const char wrapper[]=
     "(lambda (condition seconds) "
     "  \"Wait on CONDITION for at most SECONDS (a float, 0 through 3600).\\n"
     "Hold its mutex as for `condition-wait'.  Notifications, thread signals\\n"
     "and spurious wakeups may return earlier.  Dispatch no editor events.\" "
-    "  (let ((gc-cons-threshold most-positive-fixnum) "
+    "  (let ((post-gc-hook nil) "
     "        (debug-on-next-call nil) (inhibit-debugger t) (inhibit-quit t)) "
     "    (funcall primitive condition seconds)))";
   emacs_value source=env->make_string(env,wrapper,sizeof(wrapper)-1);

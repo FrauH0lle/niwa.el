@@ -62,6 +62,27 @@
           (should-not injected))
       (stop worker)))
 
+  ;; A parked waiter's guard must not stop other threads from collecting.
+  ;; Thread switches swap let bindings without running variable watchers, so
+  ;; a bound gc-cons-threshold left the process-wide GC budget unbounded.
+  (let* ((lock (make-mutex)) (condition (make-condition-variable lock))
+         waiter parked)
+    (unwind-protect
+        (progn
+          (setq waiter
+                (make-thread
+                 (lambda ()
+                   (with-mutex lock
+                     ;; Nothing yields before the wait, so PARKED means parked.
+                     (setq parked t)
+                     (niwa-native--condition-wait condition 60.0)))
+                 "native-wait-parked" 'silently))
+          (await (lambda () parked))
+          (let ((before gcs-done))
+            (dotimes (_ 40) (make-string 1000000 ?z))
+            (should (> gcs-done before))))
+      (stop waiter)))
+
   ;; Later advice cannot interpose a wait after the native deadline is
   ;; armed.  Ordinary callers still receive that advice.
   (let* ((mutex (make-mutex))
