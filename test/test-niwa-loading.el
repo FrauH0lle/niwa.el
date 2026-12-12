@@ -23,22 +23,65 @@ A child that outlives two minutes is killed and fails the test."
       (accept-process-output process 0)
       (list (process-exit-status process) (buffer-string)))))
 
+;; Independent children overlap; the first features run is otherwise ~48 serial Emacs starts.
+(defconst niwa-loading--concurrency 4 "Child Emacsen the features test runs at once.")
+
+(defun niwa-loading--run-chains (chains)
+  "Run CHAINS, lists of (LABEL FORM), and return the failures.
+Chains overlap; the entries of one chain run in order.  A failure is
+\\(LABEL STATUS OUTPUT) for a child that exited non-zero or printed anything."
+  (let (active failures
+        (pending (copy-sequence chains)))
+    (cl-flet ((start (chain)
+                (pcase-let* ((`((,label ,form) . ,_) chain)
+                             (buffer (generate-new-buffer " *niwa-loading*" t)))
+                  (list (make-process
+                         :name "niwa-loading" :buffer buffer :noquery t
+                         :connection-type 'pipe :sentinel #'ignore
+                         :command (list (expand-file-name invocation-name invocation-directory)
+                                        "--batch" "-Q" "--eval" (prin1-to-string form)))
+                        label (cdr chain)))))
+      (with-timeout (600 (dolist (entry active) (delete-process (car entry)))
+                         (ert-fail "Child Emacsen timed out"))
+        (while (or pending active)
+          (while (and pending (< (length active) niwa-loading--concurrency))
+            (push (start (pop pending)) active))
+          (accept-process-output nil 0.05)
+          (dolist (entry active)
+            (pcase-let ((`(,process ,label ,rest) entry))
+              (unless (process-live-p process)
+                (accept-process-output process 0)
+                (setq active (delq entry active))
+                (let ((output (with-current-buffer (process-buffer process) (buffer-string))))
+                  (kill-buffer (process-buffer process))
+                  (if (and (equal 0 (process-exit-status process)) (equal "" output))
+                      (when rest (push (start rest) active))
+                    (push (list label (process-exit-status process) output) failures)))))))))
+    failures))
+
 (ert-deftest niwa-loading/features ()
   (should (string-match-p "niwa-test-home-" (getenv "HOME")))
   (let* ((root (file-name-directory (locate-library "niwa")))
          (fixture (file-name-concat root "test/fixtures/loading.el"))
          (compiled (make-temp-file "niwa-loading-compiled-" t))
-         (state (make-temp-file "niwa-loading-session-" t)))
-    (cl-flet ((run (entry scenario &optional state)
-                (pcase-let ((`(,status ,output)
-                             (niwa-loading--emacs
-                              `(progn
-                                 (setq load-path ',(cons entry load-path))
-                                 (load ,fixture nil t)
-                                 (niwa-test-loading ',scenario ,state)))))
-                  (ert-info ((format "%s %s: %s" entry scenario output))
-                    (should (equal 0 status))
-                    (should (equal "" output))))))
+         (states (list (make-temp-file "niwa-loading-session-" t)
+                       (make-temp-file "niwa-loading-session-" t))))
+    (cl-flet ((chains (entry state)
+                ;; The first send saves a session that a second Emacs resumes,
+                ;; and a restored lobby then opens it for a guest.
+                (let ((run (lambda (scenario &optional state)
+                             (list (format "%s %s" entry scenario)
+                                   `(progn
+                                      (setq load-path ',(cons entry load-path))
+                                      (load ,fixture nil t)
+                                      (niwa-test-loading ',scenario ,state))))))
+                  (append (mapcar (lambda (scenario) (list (funcall run scenario)))
+                                  '(commands stop-shares installation handoff-progress
+                                    request-progress artifacts gptel chat chat-in-directory
+                                    tools renderers live-execution claude worker-teardown
+                                    native-btw lobby room notes note-lifecycle))
+                          (list (mapcar (lambda (scenario) (funcall run scenario state))
+                                        '(send resume lobby-open)))))))
       (unwind-protect
           (progn
             ;; Compile every file in one process, as package managers do, so
@@ -46,36 +89,23 @@ A child that outlives two minutes is killed and fails the test."
             ;; Source siblings preserve ordinary prompt and resource resolution.
             (dolist (file (directory-files root t "\\`niwa.*\\.el\\'"))
               (make-symbolic-link file (file-name-concat compiled (file-name-nondirectory file))))
-            (pcase-let ((`(,status ,output)
-                         (niwa-loading--emacs
-                          `(progn
-                             (setq load-path ',(cons compiled load-path))
-                             (require 'bytecomp)
-                             ;; Terminal-only Emacs builds lack this primitive.
-                             (fmakunbound 'font-info)
-                             (let ((byte-compile-error-on-warn t)
-                                   (byte-compile-verbose nil))
-                               (dolist (file (directory-files ,compiled t "\\.el\\'"))
-                                 (unless (byte-compile-file file)
-                                   (error "Compilation failed: %s" file))))))))
-              (ert-info (output)
-                (should (equal 0 status))
-                (should (equal "" output))))
-            (dolist (entry (list root compiled))
-              (dolist (scenario '(commands stop-shares installation handoff-progress request-progress
-                                  artifacts gptel chat chat-in-directory tools renderers
-                                  live-execution claude worker-teardown native-btw lobby room
-                                  notes note-lifecycle))
-                (run entry scenario))
-              ;; The first send saves a session that a second Emacs resumes.
-              (run entry 'send state)
-              (run entry 'resume state)
-              ;; A restored lobby opens that saved session for a guest.
-              (run entry 'lobby-open state)
-              (delete-directory state t)
-              (make-directory state)))
+            (should-not
+             (niwa-loading--run-chains
+              (cons (list (list "compile"
+                                `(progn
+                                   (setq load-path ',(cons compiled load-path))
+                                   (require 'bytecomp)
+                                   ;; Terminal-only Emacs builds lack this primitive.
+                                   (fmakunbound 'font-info)
+                                   (let ((byte-compile-error-on-warn t)
+                                         (byte-compile-verbose nil))
+                                     (dolist (file (directory-files ,compiled t "\\.el\\'"))
+                                       (unless (byte-compile-file file)
+                                         (error "Compilation failed: %s" file)))))))
+                    (chains root (car states)))))
+            (should-not (niwa-loading--run-chains (chains compiled (cadr states)))))
         (delete-directory compiled t)
-        (delete-directory state t)))))
+        (mapc (lambda (state) (delete-directory state t)) states)))))
 
 (ert-deftest niwa-loading/cold-inbox-mail ()
   "Restored source mail needs Inbox authority, even on cold engine entry."
