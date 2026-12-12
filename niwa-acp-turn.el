@@ -167,7 +167,10 @@ the admitted request and, for a child, its agent path."
                        (buffer-local-value 'niwa--session buffer))))
     (when (< (length lost) niwa-acp-turn--lost-reply-limit)
       (setf (niwa-engine-info request)
-            (plist-put info :niwa-mcp-lost (append lost (list diagnostic)))))
+            (plist-put info :niwa-mcp-lost
+                       ;; The carried batch is for release, not diagnostics.
+                       (append lost (list (list :kind (plist-get diagnostic :kind)
+                                                :id (plist-get diagnostic :id)))))))
     (when session
       (niwa-telemetry-record
        session 'mcp-reply-lost :kind (plist-get diagnostic :kind)
@@ -637,10 +640,13 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                                             ;; delivers what this control prepares.
                                             (unless abandoned
                                               (condition-case err
-                                                  (funcall complete
-                                                           (funcall (or (plist-get configuration :control)
-                                                                        (error "Agent has no native hook handler"))
-                                                                    request event))
+                                                  (let ((result (funcall (or (plist-get configuration :control)
+                                                                             (error "Agent has no native hook handler"))
+                                                                         request event)))
+                                                    ;; Only this reply can lose what the control staged.
+                                                    (funcall complete result nil
+                                                             (when-let* ((carry (plist-get configuration :hook-carried)))
+                                                               (funcall carry request))))
                                                 (error
                                                  (funcall complete nil (error-message-string err))
                                                  (finish (list :status 'error :message (error-message-string err)))))))
@@ -654,7 +660,10 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                                          (lambda () (setq abandoned t) (funcall (cdr held)))))
                                     nil
                                     (lambda (diagnostic)
-                                      (niwa-acp-turn--reply-lost request diagnostic))))
+                                      (niwa-acp-turn--reply-lost request diagnostic)
+                                      (when-let* (((eq 'hook (plist-get diagnostic :kind)))
+                                                  (release (plist-get configuration :release-lost-hook)))
+                                        (funcall release request diagnostic)))))
                               (setq configuration
                                     (funcall launch (vector (niwa-mcp-configuration server))
                                              (niwa-mcp-hook-command server)))

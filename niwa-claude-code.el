@@ -528,7 +528,30 @@ BOUNDARY returns reminder text, or nil, after each completed tool batch."
             (plist-put decision :hookSpecificOutput
                        (list :hookEventName "PreToolUse" :permissionDecision "deny"
                              :permissionDecisionReason (plist-get decision :stopReason)))))
+    ;; Only a reply carrying the pending batch can lose it with a failed write.
+    (setf (niwa-engine-info request)
+          (plist-put (niwa-engine-info request) :niwa-claude-hook-batch
+                     (and (equal "PostToolBatch" name) (plist-get decision :hookSpecificOutput)
+                          (plist-get (niwa-engine-info request) :niwa-claude-context-pending))))
     decision))
+
+(declare-function niwa-workspace-inbox-release-claim "niwa-workspace-inbox" (session message))
+
+(defun niwa-claude-code--hook-carried (request)
+  "Return the pending batch REQUEST's last hook decision delivers, or nil."
+  (plist-get (niwa-engine-info request) :niwa-claude-hook-batch))
+
+(defun niwa-claude-code--release-lost-hook (request diagnostic)
+  "Release Inbox claims in the batch a failed hook reply write carried.
+DIAGNOSTIC names that batch; REQUEST must still hold it pending.  The failed
+write proves Claude never received it, so its events redeliver once.  A batch
+Claude already acknowledged is no longer pending and stays delivered."
+  (when-let* ((batch (plist-get diagnostic :carried))
+              ((eq batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+              (session (plist-get batch :context))
+              ((niwa-session-p session)))
+    (dolist (message (plist-get batch :messages))
+      (niwa-workspace-inbox-release-claim session message))))
 
 (defun niwa-claude-code--complete-prompt (owner outcome)
   "Account for OWNER's native OUTCOME and prepare required context continuation."
@@ -696,6 +719,8 @@ Return the generic ACP launch plist; no model request is made here."
             :prompt-retry-delay #'niwa-claude-code--prompt-retry-delay
             :complete-prompt #'niwa-claude-code--complete-prompt
             :control #'niwa-claude-code--control
+            :release-lost-hook #'niwa-claude-code--release-lost-hook
+            :hook-carried #'niwa-claude-code--hook-carried
             :observe #'niwa-claude-code--observe
             :check-context #'niwa-claude-code-context-check
             :meta

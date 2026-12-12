@@ -12,6 +12,7 @@
 (require 'niwa-coordination)
 (require 'niwa-session-artifacts)
 (require 'niwa-claude-code-context)
+(require 'niwa-claude-code)
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
 (require 'niwa-tools)
@@ -2165,6 +2166,57 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
       (should (eq 'deliver (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-hook-fail") :phase)))
       (should (equal (list record) (niwa-agent-control-context-mailbox session))))))
 
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/lost-hook-reply-redelivers-once (:quiet t)
+  ;; A hook reply whose write failed proves Claude never saw its claimed event.
+  (niwa-inbox-test--with-workspace
+    (pcase-let* ((`(,session ,request ,record)
+                  (niwa-inbox-test--hook-request workspace connection '(100) "ev-lost"))
+                 (phase (lambda ()
+                          (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-lost") :phase))))
+      (should (plist-get (niwa-claude-code--control request '(:hook_event_name "PostToolBatch"))
+                         :hookSpecificOutput))
+      (should (eq 'claimed (funcall phase)))
+      ;; The reply write fails: release the claim, once.
+      (niwa-claude-code--release-lost-hook
+       request (list :kind 'hook :id 1 :carried (niwa-claude-code--hook-carried request)))
+      (should (eq 'deliver (funcall phase)))
+      (should-not (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-lost") :outcome))
+      ;; The next turn redelivers the same event exactly once.
+      (setf (niwa-engine-info request)
+            (plist-put (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil)
+                       :niwa-claude-hook-batch nil))
+      (should (niwa-claude-code-context-prepare request))
+      (should (equal (list record)
+                     (plist-get (plist-get (niwa-engine-info request) :niwa-claude-context-pending)
+                                :messages)))
+      (should (eq 'claimed (funcall phase)))
+      (niwa-agent-control-acknowledge-mail session (list record))
+      (setf (niwa-engine-info request)
+            (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
+      (niwa-claude-code-context-prepare request)
+      (should-not (plist-get (plist-get (niwa-engine-info request) :niwa-claude-context-pending)
+                             :messages))
+      (should (eq 'claimed (funcall phase))))))
+
+(niwa-deftest niwa-workspace-inbox-claim-dispatch/lost-hook-error-after-receipt-keeps-claim (:quiet t)
+  ;; A cancel or error reply carries no batch, and a batch Claude acknowledged
+  ;; is no longer pending: neither failed write may release a received event.
+  (niwa-inbox-test--with-workspace
+    (pcase-let* ((`(,session ,request ,record)
+                  (niwa-inbox-test--hook-request workspace connection '(100) "ev-seen"))
+                 (phase (lambda ()
+                          (plist-get (niwa-workspace-inbox-find-receipt workspace connection "ev-seen") :phase))))
+      (niwa-claude-code--control request '(:hook_event_name "PostToolBatch"))
+      (let ((batch (niwa-claude-code--hook-carried request)))
+        (should batch)
+        ;; Claude's receipt acknowledges the mail and retires the pending batch.
+        (niwa-agent-control-acknowledge-mail session (list record))
+        (setf (niwa-engine-info request)
+              (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
+        (niwa-claude-code--release-lost-hook request (list :kind 'hook :id 2 :carried batch))
+        (niwa-claude-code--release-lost-hook request (list :kind 'hook :id 3))
+        (should (eq 'claimed (funcall phase)))))))
+
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/mid-turn-hook-holds-released-mail (:quiet t)
   (niwa-inbox-test--with-workspace
     (pcase-let ((`(,session ,request ,first ,queued)
@@ -2206,7 +2258,8 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
         (niwa-inbox-test--await-mail workspace connection "event")
         (let* ((id (niwa-workspace-inbox-route workspace connection "thread"))
                (session (niwa-workspace-inbox--resolve-session workspace id)))
-          ;; ACP has formed its prompt but has not received the SDK echo.
+          ;; ACP has formed its prompt but has not received the SDK echo: that
+          ;; is ambiguous, so unlike a failed hook write it is never released.
           (should (string-search "UNRECEIVED-CLAIM" (niwa-inbox-test--uptake session 'acp t)))
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "event") :phase)))
           (should (niwa-inbox-test--mail session connection "event" 1))

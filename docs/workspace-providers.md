@@ -145,7 +145,7 @@ copy from an earlier owner or a corrected offer cannot stand in for new mail.
 | Held | Use the latest live facts and current rules until Inbox records a decision. A verdict for superseded facts cannot decide a corrected event. |
 | Router offered | The event has passed Inbox admission. Corrections refresh the routing mail but do not change the lead's authority in a turn that already took it up. |
 | Deliver | Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID until it has a saved head. Later events can be published, but neither session engine can take them up ahead of an earlier unclaimed event on that thread. |
-| Claimed | The responsible session's engine sees only the copy that matches the live offer, recipient, and epoch. A later close or release never cancels a claimed turn. |
+| Claimed | The responsible session's engine sees only the copy that matches the live offer, recipient, and epoch. A later close or release never cancels a claimed turn. A claim whose Claude hook reply failed to write is released for one redelivery, because Claude provably never received it; any other claim that never reached a receipt becomes `interrupted` and is not resent. |
 | Dropped | Acknowledge the durable outcome. A repeat offer does not restart work. |
 
 Inbox rules and the classifier decide an event once per epoch, while it is

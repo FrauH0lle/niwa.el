@@ -407,6 +407,25 @@ once `connect' returns."
     (close-unread)
     (should-not (complete 1 '(:continue t)))
     (should-not (process-live-p client))
+    (should (equal '((:kind hook :id 7)) lost)))
+
+    :doc "a lost hook reply names what it carried; an error reply carries nothing"
+    (niwa-mcp-test--with-peer
+    (connect)
+    (control 7 1)
+    (control 8 2)
+    (await 1 2)
+    (close-unread)
+    (should-not (complete 1 '(:continue t) nil 'batch))
+    (should (equal '((:kind hook :id 7 :carried batch)) lost)))
+
+    :doc "a lost hook error reply has no carried batch"
+    (niwa-mcp-test--with-peer
+    (connect)
+    (control 7 1)
+    (await 1)
+    (close-unread)
+    (should-not (complete 1 nil "boom"))
     (should (equal '((:kind hook :id 7)) lost)))))
 
 (niwa-deftest niwa-mcp--write ()

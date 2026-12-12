@@ -49,13 +49,14 @@ CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT default."
   (concat (json-serialize message :null-object :null :false-object :json-false)
           "\n"))
 
-(defun niwa-mcp--write (client line &optional reply)
+(defun niwa-mcp--write (client line &optional reply carried)
   "Write encoded LINE to live CLIENT; return non-nil when it was written.
 A peer can close after CLIENT was last read, which leaves CLIENT live until
 Emacs reads its end.  The write then fails and Emacs closes CLIENT; that
 lost client is retired like a disconnect.  When the line answered REPLY, a
 (KIND . ID) pair naming a tool call or hook request, the server's lost
-callback learns which reply was lost.  A failure that leaves CLIENT live
+callback learns which reply was lost, with CARRIED, the caller's token
+for what the reply delivered.  A failure that leaves CLIENT live
 is unexpected and still signals."
   (when (process-live-p client)
     (condition-case err
@@ -65,19 +66,20 @@ is unexpected and still signals."
        (let ((server (process-get client 'niwa-mcp-server)))
          (niwa-mcp--disconnect client)
          (when-let* ((lost (and reply server (niwa-mcp-lost server))))
-           (funcall lost (list :kind (car reply) :id (cdr reply)))))
+           (funcall lost (append (list :kind (car reply) :id (cdr reply))
+                                 (and carried (list :carried carried))))))
        nil))))
 
-(defun niwa-mcp--send (client message &optional reply)
-  "Send JSON MESSAGE to live CLIENT, answering REPLY; return non-nil if written."
-  (niwa-mcp--write client (niwa-mcp--encode message) reply))
+(defun niwa-mcp--send (client message &optional reply carried)
+  "Send JSON MESSAGE to live CLIENT, answering REPLY with CARRIED.\nReturn non-nil if written."
+  (niwa-mcp--write client (niwa-mcp--encode message) reply carried))
 
-(defun niwa-mcp--error (client id code message &optional reply)
-  "Reply to CLIENT request ID with error CODE and MESSAGE, answering REPLY."
+(defun niwa-mcp--error (client id code message &optional reply carried)
+  "Reply to CLIENT request ID with error CODE and MESSAGE.\nAnswer REPLY with CARRIED."
   (niwa-mcp--send
    client (list :jsonrpc "2.0" :id id
                 :error (list :code code :message message))
-   reply))
+   reply carried))
 
 ;; Calls and hook controls share one pending table, so cancellation and
 ;; disconnect retire whichever is still unanswered.
@@ -119,18 +121,18 @@ completion of a still-pending request answers it."
       (let* ((cell (cons nil 'pending))
              (reply (cons kind id))
              (complete
-              (lambda (result &optional failure)
+              (lambda (result &optional failure carried)
                 (when (eq (gethash id calls) cell)
                   (remhash id calls)
                   (setcdr cell 'completed)
-                  (if failure (niwa-mcp--error client id -32603 failure reply)
+                  (if failure (niwa-mcp--error client id -32603 failure reply carried)
                     ;; Raw-byte text cannot be serialized; the call must still end.
                     (if-let* ((line (ignore-errors
                                       (niwa-mcp--encode
                                        (list :jsonrpc "2.0" :id id :result result)))))
-                        (niwa-mcp--write client line reply)
+                        (niwa-mcp--write client line reply carried)
                       (niwa-mcp--error client id -32603
-                                          "Result is not valid JSON" reply)))))))
+                                          "Result is not valid JSON" reply carried)))))))
         (puthash id cell calls)
         (condition-case err
             (progn

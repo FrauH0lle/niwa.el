@@ -1142,6 +1142,18 @@ apart use `niwa-workspace-inbox-session-status' directly."
      (format "Connection %s: event %s was interrupted before its reply completed; not redispatched automatically"
              (plist-get thread :connection) (plist-get event :event-id)) :warning)))
 
+(defun niwa-workspace-inbox-release-claim (session message)
+  "Return SESSION's primary Inbox MESSAGE claim to delivery.
+Call only when its payload provably never reached the engine, such as a
+failed hook reply write.  Ambiguous claims stay interrupted."
+  (pcase (and (niwa-agent-control-inbox-source message)
+              (ignore-errors (niwa-workspace-inbox--mail-admission session message)))
+    (`(interrupted ,thread ,event . ,_)
+     (unless (plist-get event :outcome)
+       (niwa-workspace-inbox--change-event
+        (niwa-session-workspace session) thread
+        (plist-put (copy-sequence event) :phase 'deliver))))))
+
 (defun niwa-workspace-inbox--outbox-copy-current-p (session message)
   "Return non-nil while SESSION has the subscription for Outbox MESSAGE."
   (let ((meta (plist-get message :meta)))
