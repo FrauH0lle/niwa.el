@@ -1,0 +1,2288 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="User and architecture manual for niwa, for humans and agents.">
+      
+      
+      
+        <link rel="canonical" href="https://frauh0lle.github.io/niwa.el/workspace-providers/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Workspace provider connections - niwa docs</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#workspace-provider-connections" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="niwa docs" class="md-header__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            niwa docs
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Workspace provider connections
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="niwa docs" class="md-nav__button md-logo" aria-label="niwa docs" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    niwa docs
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/FrauH0lle/niwa.el" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using niwa
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using niwa
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conversation and workspace view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shared-editing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared whiteboards and documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plan-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plans
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../goals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Goals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents and tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mentions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mentions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills and plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../buddy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Buddy notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_11" id="__nav_2_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory and journal
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory and journal
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-curated/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curated memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review contract and cockpit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions, application and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-notes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shared working-note lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-journal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Journal capture and retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../permissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool execution and access
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../adr/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../module-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Module map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../address-to-resource/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addressing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compaction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context compaction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reminders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context delivery and reminders
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lifecycle hooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tool reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/files/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Files and search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/applypatch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ApplyPatch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/resources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eval specialists
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../telemetry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telemetry and diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../commits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commit conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/domain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Domain documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/issue-tracker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Local issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/triage-labels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Triage labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backlog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backlog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#set-up-a-connection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Set up a connection
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Set up a connection">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#credential-destinations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Credential destinations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#migrating-from-the-pinned-github-issue-adapter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migrating from the pinned GitHub issue adapter
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-and-reply-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read and reply authority
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Read and reply authority">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#optional-semantic-filter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional semantic filter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#admission-and-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Admission and recovery
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#route-new-threads-through-workspace-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Route new threads through workspace chat
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#look-up-an-inbox-event-or-thread" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Look up an Inbox event or thread
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reply-and-execution-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reply and execution boundaries
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connector-packages-and-wire-protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connector packages and wire protocol
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-delivering-emacs-per-workspace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One delivering Emacs per workspace
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/FrauH0lle/niwa.el/edit/master/docs/workspace-providers.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="workspace-provider-connections">Workspace provider connections<a class="headerlink" href="#workspace-provider-connections" title="Permanent link">&para;</a></h1>
+<p>Niwa connects the workspace Inbox and Outbox to code forges through separate
+connector processes. GitHub watches a repository for issues, pull requests,
+and optional Discussions. GitLab watches a project's issues and merge requests.
+See the <a href="https://github.com/FrauH0lle/niwa.el/blob/master/connectors/github/README.md">GitHub guide</a> or
+<a href="https://github.com/FrauH0lle/niwa.el/blob/master/connectors/gitlab/README.md">GitLab guide</a> for credentials and limitations.</p>
+<div class="highlight"><pre><span></span><code>forge -&gt; connector -&gt; Inbox receipt -&gt; responsible task
+forge &lt;- connector &lt;- Outbox send   &lt;- approved reply
+</code></pre></div>
+<h2 id="set-up-a-connection">Set up a connection<a class="headerlink" href="#set-up-a-connection" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Run <code>M-x niwa-connector-install</code> and supply <code>connectors/github/</code>,
+   <code>connectors/gitlab/</code>, or another connector package directory. Git URLs
+   are also supported when the package manifest is at the repository root.
+   Installation starts nothing and grants no Inbox or Outbox access.</li>
+<li>In your workspace, run <code>M-x niwa-connections</code>, choose <strong>Add connection</strong>,
+   and select the installed connector. Fill in the repository or project,
+   review the rules, and save. <strong>Test connection</strong> checks credentials and
+   repository or project metadata in a separate process. It does not read
+   event feeds, post, or take the writer claim. Its posting check is advisory.
+   An owner link offers the same form under <strong>Connections → + Add
+   connection</strong> in the workspace lobby, so no SSH or Emacs session is needed
+   once the package and credentials are on the host.</li>
+<li>Give <strong>Allowed users</strong> as provider account IDs, not usernames. A blocked
+   ID always wins. Automatic collaborator or member admission is optional;
+   an inconclusive membership check does not admit work. By default an
+   allowed user's <code>@mention</code> starts a task, and a follow-up that passes the
+   configured follow-up rule on a bound thread goes to the same task.</li>
+</ol>
+<p>The form saves only explicit overrides and the enabled flag to
+<code>.niwa/state/connections/&lt;name&gt;.json</code>. A changed default or out-of-form edit
+that might widen access is held on refresh. The connection keeps using the
+accepted values, and Niwa notifies the owner once per proposed change. Use
+<code>M-x niwa-workspace-outbox-show-notices</code> to read those notices later.
+<strong>Keep current</strong> pins the accepted values if the new description supports
+them. Saving a potentially wider connection asks once for acceptance.
+Pause disables polling and posting and keeps the existing cursor and drafts.
+Resume catches up; opening the workspace chat also activates accepted and
+enabled connections. Pause connections in all Emacsen sharing the install
+directory before <code>M-x niwa-connector-update</code>; an update replaces the package
+snapshot and may run different code on resume. Remove
+connections before removing their package. Removing a connection releases its
+routes, keeps its history and unsent drafts, and retires its name. Use a new
+name for a different source; Niwa never retargets old input or sends.</p>
+<p>Connection test status in Emacs and the browser says <strong>credential isolation:
+not verified; same-account tools may have access</strong>. Use a least-privilege
+token limited to the intended repositories and operations. A connector reads
+its own credential; Niwa does not read or store it. GitHub uses <code>GITHUB_TOKEN</code>
+or <code>gh auth token</code>; GitLab uses
+<code>GITLAB_TOKEN</code>. With an ordinary process on the same host, admitted work
+with shell access can still read <code>GITHUB_TOKEN</code>, the <code>gh</code> credential, or
+<code>GITLAB_TOKEN</code> if its account has access. For actual isolation, run the
+connector under a separate account or container using a wrapped manifest
+command, with only the connector credential and per-connection state mounted
+there. The wrapper must preserve stdin and stdout. Keep secrets out of
+connection JSON and manifest command arguments.</p>
+<h3 id="credential-destinations">Credential destinations<a class="headerlink" href="#credential-destinations" title="Permanent link">&para;</a></h3>
+<p>A setting marked <code>"destination": true</code> in a package's settings description,
+such as the GitLab origin, decides where the connector sends its credential.
+An HTTPS origin typed in the browser does not show that the token belongs to
+that server. Browser tests and saves therefore accept a destination only from
+<code>niwa-connections-browser-destinations</code>, or the connection's already accepted
+value. Without an entry for the connector, only the description's default is
+accepted; an entry with no values accepts none. A <code>destination</code> marker must be
+a JSON boolean, or Niwa refuses the description. Niwa checks this before
+starting the connector. To let owners add a
+self-hosted GitLab project from the browser, the host admin adds:</p>
+<div class="highlight"><pre><span></span><code><span class="p">(</span><span class="k">setq</span><span class="w"> </span><span class="nv">niwa-connections-browser-destinations</span>
+<span class="w">      </span><span class="o">'</span><span class="p">((</span><span class="s">"gitlab"</span><span class="w"> </span><span class="s">"https://gitlab.example.org"</span><span class="p">)))</span>
+</code></pre></div>
+<p>The browser then offers only the listed origins. The Emacs form is not limited.</p>
+<h3 id="migrating-from-the-pinned-github-issue-adapter">Migrating from the pinned GitHub issue adapter<a class="headerlink" href="#migrating-from-the-pinned-github-issue-adapter" title="Permanent link">&para;</a></h3>
+<p>Remove <code>niwa-github-connections</code> from your init file and replace the old
+<code>niwa-github-*</code> commands with the connector installation and connection above.
+Use a fresh name. The new connection watches from now; old receipts, bindings
+and drafts do not migrate or authorize new sends. Inspect old drafts before
+staging a new reply. A bound PR produces an owner notice when it merges.
+To watch one PR without binding a task, run <code>M-x niwa-connections-watch-notice</code>
+and choose the GitHub connection and PR number. The connector package declares
+the available watch. It works for private PRs when accepted settings enable
+pull request intake. It watches for a future merge, not past merges.</p>
+<h2 id="read-and-reply-authority">Read and reply authority<a class="headerlink" href="#read-and-reply-authority" title="Permanent link">&para;</a></h2>
+<p>In workspace chat, ask Niwa to investigate a thread already seen by the Inbox.
+Delegate can look up the thread by title or URL in recent receipts and pass
+its exact connection and thread ID. Later qualifying follow-ups go to that
+same task even without another mention. Niwa does not infer a binding from
+assignment text. For GitHub issue and PR comments, a known same-thread
+<code>#issuecomment-N</code> reference can add the referenced text and URL as context.</p>
+<p>To assign an existing thread yourself, open <strong>Inbox threads</strong> on the
+connection and choose <strong>Delegate this thread</strong> on an item without a task.
+If the thread has no receipt yet, choose <strong>Delegate for a thread</strong> and enter
+its connector ID: <code>issue:7</code>, <code>pr:7</code> or <code>discussion:7</code> on GitHub, and
+<code>issue:7</code> or <code>mr:7</code> on GitLab. The owner types the assignment; Niwa binds the
+saved task before dispatching it. The task's composer in Emacs and on browser
+owner links names the connection and thread, and labels what you type as
+private guidance, not a forge reply.
+Future matching follow-ups reach that task,
+including a later mention. Binding alone grants only <strong>Draft only</strong> replies.</p>
+<h3 id="optional-semantic-filter">Optional semantic filter<a class="headerlink" href="#optional-semantic-filter" title="Permanent link">&para;</a></h3>
+<p>In the connection form's <strong>Inbox</strong> JSON, add a <code>semantic</code> string, for example
+<code>"semantic": "The event reports a regression in search results."</code>. Niwa checks
+the author gate and any start or follow-up rules first. The model cannot admit
+events those checks reject. With <code>start_rules</code> absent, the semantic criterion
+can select new work on its own after the author check. An explicit empty
+<code>start_rules</code> array admits no starts. Close rules and owner notices do not use
+the model.</p>
+<p>The fast model resolved from the owner's default launch preset receives the
+criterion and bounded event facts, which can include private issue or comment
+text. It receives no chat history or Niwa tools. A match proceeds under the
+current admission rules; a non-match is recorded without starting work. If
+the classifier cannot decide, Niwa leaves the event unacknowledged and retries
+with backoff. After eight attempts it stops. <strong>Inbox threads</strong> shows stopped
+events and offers <strong>Retry filter</strong> to reset their budgets. Later events on the
+same thread wait in order. Niwa keeps live offer facts only in memory. After
+reconnect it waits for fresh offers because author admission may have changed.</p>
+<h3 id="admission-and-recovery">Admission and recovery<a class="headerlink" href="#admission-and-recovery" title="Permanent link">&para;</a></h3>
+<p>Niwa saves one record per connection and thread. It contains the owner,
+the routing decision, and the events in arrival order, without their bodies.
+Binding a task keeps the thread's epoch. Close, release, or loss of the owner
+ends that epoch. Mail IDs include the epoch and fact revision, so a saved
+copy from an earlier owner or a corrected offer cannot stand in for new mail.</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>What happens next</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Held</td>
+<td>Use the latest live facts and current rules until Inbox records a decision. A verdict for superseded facts cannot decide a corrected event.</td>
+</tr>
+<tr>
+<td>Router offered</td>
+<td>The event has passed Inbox admission. Corrections refresh the routing mail but do not change the lead's authority in a turn that already took it up.</td>
+</tr>
+<tr>
+<td>Deliver</td>
+<td>Save the recipient and start or follow-up decision together. Retry incomplete session creation with the same ID until it has a saved head. Later events can be published, but neither session engine can take them up ahead of an earlier unclaimed event on that thread.</td>
+</tr>
+<tr>
+<td>Claimed</td>
+<td>The responsible session's engine sees only the copy that matches the live offer, recipient, and epoch. A later close or release never cancels a claimed turn. A claim whose Claude hook reply failed to write is released for one redelivery, because Claude provably never received it; any other claim that never reached a receipt becomes <code>interrupted</code> and is not resent.</td>
+</tr>
+<tr>
+<td>Dropped</td>
+<td>Acknowledge the durable outcome. A repeat offer does not restart work.</td>
+</tr>
+</tbody>
+</table>
+<p>Inbox rules and the classifier decide an event once per epoch, while it is
+held. After delivery or routing is decided, body and title edits refresh the
+cached text and lookup facts without running those filters again. Changing a
+start or follow-up rule does not revoke a decision. An author veto, close, or
+release can still prevent an unclaimed event from reaching an engine.</p>
+<p>The connector is acknowledged after a claim or drop, not after publication.
+A later close can therefore revoke an unread copy without waiting for the
+worker. The claim step retires stale copies, including those left in a TRAMP
+mailbox; the text can remain on disk until then. A confirmed task that later
+disappears ends its epoch. An unreadable sessions directory is not evidence
+of deletion. Niwa refuses a retired Inbox store without modifying it. To
+reset offline, stop all Niwa instances serving the workspace, move
+<code>.niwa/state/inbox.eld</code> aside as a backup, write <code>(:threads nil)</code> to a new
+<code>inbox.eld</code> at that path, then restart. This starts an
+empty Inbox: old receipts and bindings do not carry over, and connectors
+may not replay events Niwa already acknowledged.</p>
+<p>Subscribers need a matching live offer before the responsible session claims
+the event. Afterward, they can read their committed copy without a live offer.
+Inbox waits to acknowledge the claim until still-subscribed sessions have
+their copies. If a subscriber missed publication, a corrected reoffer can
+supply the missing copy without replaying the responsible session's turn.
+A vetoed reoffer leaves committed copies alone and does not fill missing ones.
+Inbox remembers which subscribers saw that revision, so a replay cannot
+recreate a copy they already consumed.</p>
+<h3 id="route-new-threads-through-workspace-chat">Route new threads through workspace chat<a class="headerlink" href="#route-new-threads-through-workspace-chat" title="Permanent link">&para;</a></h3>
+<p>Add <code>"on_new_thread": "ask_router"</code> to the connection's <strong>Inbox</strong> JSON to
+send an admitted, unbound thread to the workspace chat instead of starting a
+task directly. The default, <code>start_task</code>, keeps direct routing. A pending
+thread gets one routing mail; later admitted events on it share that decision.
+If the lead event loses admission, another eligible event on that thread can
+take its place. Router mail stays pending without waking a Plan or capped chat.
+The chat can start or bind a task with <strong>Delegate</strong>, or leave the thread
+unassigned. For an event with no thread ID, the chat can start a one-off
+task using the connection and <code>event_ref</code>, or decline it. If a turn with
+Router authority completes without a decision, Niwa records <strong>Router declined</strong>.
+While that decline still applies, later events do not need a classifier verdict.
+It acknowledges the events only after
+recording a decision, and only records a start as routed once the assignment
+is durable. Workspace chat can show forge text to anyone you share it with.</p>
+<p>A responsible task can use <strong>Delegate hand_back</strong> to release its binding with
+a reason. Inbox saves the reason with the release and delivers it to
+workspace chat even if the client stops before sending it. The next qualifying
+event follows <code>on_new_thread</code> again. Neither routing nor handing back a thread
+authorizes a forge reply.</p>
+<p>To prepare a routing announcement, set an optional <code>routing_reply</code> string in
+the connection's <strong>Outbox</strong> JSON. After the Router starts or binds a task,
+Niwa fills <code>{status}</code> with <code>assigned for review</code> and drafts the result. It
+does not copy the assignment or any forge text. Even under <strong>Allow</strong>, only
+the owner's Outbox approval of the exact draft can post it. Removing or
+changing the accepted template invalidates a different draft. Inbox recovery
+retries a missing draft from the committed decision without making a second
+draft. The Router cannot supply public reply text.</p>
+<h3 id="look-up-an-inbox-event-or-thread">Look up an Inbox event or thread<a class="headerlink" href="#look-up-an-inbox-event-or-thread" title="Permanent link">&para;</a></h3>
+<p>Use the <strong>InboxLookup</strong> specialist with the connection name and an event or
+thread ID. The workspace chat can read all its receipts. Other sessions can
+read threads they are responsible for or subscribe to. A thread lookup shows
+its binding, subscribers and up to 50 recent events with one-line summaries.</p>
+<p>An event lookup shows the receipt status and stored facts. With <code>include_body</code>,
+the tool asks a capable, running connector for the current provider body. If
+the connector cannot fetch it, the tool still returns the stored facts. Lookup
+does not reuse bodies held for pending admission or cache a fetched body in the
+Inbox. A fetched body appears in the requesting conversation as a normal tool
+result. Lookup does not grant posting authority.</p>
+<h3 id="reply-and-execution-boundaries">Reply and execution boundaries<a class="headerlink" href="#reply-and-execution-boundaries" title="Permanent link">&para;</a></h3>
+<p>To follow a bound thread without taking responsibility, choose <strong>Subscribe a
+session</strong> in <strong>Inbox threads</strong>, or use Delegate's <code>subscribe</code> action from
+the session itself with the exact <code>connection</code> and <code>thread_id</code>. The session
+receives new admitted events as read-only context, not assignments. It can
+send a private finding with <code>SendMessage</code> to the responsible <code>session:</code> address
+in the mail, but cannot use <code>StageReply</code> for that event. Delegate's
+<code>unsubscribe</code> action stops delivery to the calling session. Releasing the
+binding ends its subscriptions; a later binding starts with none.
+The Router can also settle an offer with Delegate <code>subscribe</code>. It subscribes
+the Router chat, or the session named in <code>task_session</code>, without binding a
+task. Later events that pass the follow-up filter reach subscribers as
+read-only context. The last unsubscribe or a source close ends the
+settlement. Binding a task to the observed thread keeps its subscribers.
+If the new writer was a subscriber, it keeps its committed lead copy. If no
+copy was committed, the Inbox delivers the lead as a writer request.
+An attempted delivery does not consume unread context. Reconciliation and
+replay restore a missing wake for a current unread copy, including the
+lead kept by a promoted subscriber. Observer context, like
+session mail, is <a href="../adr/0097-store-durable-sessions-with-their-execution-target/">delivered at least once</a>:
+after a crash, an observer may see an event twice if the engine received it
+before the receipt was saved. If the saved-session catalog cannot be read,
+the Inbox keeps the subscription and waits for a source retry before
+acknowledging a pending copy.</p>
+<ul>
+<li>Admitted input runs like the owner's prompts. It has the deployment's
+  access to files, shell, network, and live Lisp. Connect only inputs you
+  trust with that access. See <a href="../permissions/">Tool execution and access</a>.</li>
+<li>Before an unread input is dispatched, the Inbox checks the original
+  recipient, binding epoch, latest offer, and any veto. It retires stale
+  copies rather than retargeting them. This does not cancel a running turn
+  or hold unrelated owner reports.
+  If the workspace writer claim is unavailable, the Inbox keeps the copy
+  and retries its wake without starting a turn for it.</li>
+<li>The reply ceiling starts at <strong>Draft only</strong>. <strong>Reviewed</strong> requires approval
+  of the exact text and thread. <strong>Allow</strong> is a standing grant to send staged
+  replies to their bound thread. A tool result or internal report does not
+  authorize a post. StageReply takes the connection and event ID shown in
+  Inbox mail. The forge controls who can see that thread. A task may use
+  StageReply's <code>keep_as_draft</code> to keep its text private even under <strong>Allow</strong>.</li>
+<li>After a confirmed send, workspace chat shows a one-line <strong>Outbox</strong> link
+  instead of the reply text, without starting a model turn. In the browser,
+  only an owner can open the exact send from that receipt; its text stays out
+  of the shared transcript. If the chat does not exist yet, the receipt waits
+  for its first open. Other thread observers receive the sent text as read-only
+  context because connector self-echo filtering hides it from the Inbox.
+  Resubscribing after an unsubscribe does not restore unread Inbox or Outbox
+  copies from the earlier subscription. Repeating Subscribe while already
+  subscribed leaves it unchanged. If the Inbox store cannot be read, unread
+  Inbox and Outbox copies and their wakes stay queued for retry.</li>
+<li><strong>Public reply guidance</strong> (<code>outbox.reply_guidance</code>, up to 4000 characters)
+  is owner text for every session that stages replies on the connection, such
+  as tone, signature, or topics to avoid. It reaches the responsible session
+  with its Inbox mail. If the transcript shows that the model has not yet
+  received the current guidance, StageReply stages nothing and supplies the
+  current text or a withdrawal notice as context for the next model response.
+  Calls from the same model response all remain blocked. The owner's own edit
+  in the Emacs form or browser settings applies directly. A chat
+  proposes a change by editing the connection file. It stays pending until the
+  owner accepts it and never rides along with a narrowing.
+  Guidance never changes the reply ceiling.</li>
+<li>An uncertain send is never retried automatically. The connector checks
+  the same thread for its hidden send marker; if delivery is still unknown,
+  inspect the original thread and Outbox before starting a new send. Use
+  <code>M-x niwa-workspace-outbox-review</code> to find revoked, unknown, and not-sent
+  records by status and destination and read the original text.</li>
+</ul>
+<h2 id="connector-packages-and-wire-protocol">Connector packages and wire protocol<a class="headerlink" href="#connector-packages-and-wire-protocol" title="Permanent link">&para;</a></h2>
+<p>A package has a <code>niwa-connector.json</code> with <code>name</code>, <code>version</code>, <code>protocol: 1</code>,
+<code>command</code> (an argument array), <code>settings</code> (a relative JSON description), and
+<code>provides</code> (<code>inbox</code>, <code>outbox</code>, or both). Packages live under the Niwa user
+directory in <code>connectors/</code>, separate from harness plugins. The shipped
+settings descriptions are examples of typed fields, defaults, source-identity
+fields, secret metadata, credential destinations, and the Inbox/Outbox policy
+fields. The connector does not receive the Niwa rules or reply ceiling.</p>
+<p>Run the command in the package directory. Exchange one JSON object per line
+on standard input/output; log diagnostics to stderr. Do not write credential
+values to the wire or logs. Closing stdin stops a process. After a process
+exit, Niwa starts a new process with backoff and configures it again.</p>
+<p>An Inbox package can declare one optional <code>notice_watch</code> object in its
+manifest. All four fields are nonempty strings: <code>label</code> names the numbered
+thread in the prompt, <code>enabled_setting</code> names a provider setting that must be
+<code>true</code> in the accepted connection, <code>thread_prefix</code> is prepended to the decimal
+thread number, and <code>event_kind</code> matches the event's <code>facts.kind</code> exactly. Niwa
+records a thread-local, one-shot owner notice; the watch does not admit work or
+grant reply authority.</p>
+<table>
+<thead>
+<tr>
+<th>Direction</th>
+<th>Message fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connector → Niwa</td>
+<td><code>ready</code></td>
+</tr>
+<tr>
+<td>Niwa → Connector</td>
+<td><code>configure {connection, values, state_dir, probe?}</code></td>
+</tr>
+<tr>
+<td>Connector → Niwa</td>
+<td><code>configured {ok, account?, can_read?, can_post?, can_fetch?, error?, retryable?, retry_in?}</code></td>
+</tr>
+<tr>
+<td>Connector → Niwa</td>
+<td><code>event {event_id, thread_id?, facts}</code></td>
+</tr>
+<tr>
+<td>Niwa → Connector</td>
+<td><code>ack {event_id}</code></td>
+</tr>
+<tr>
+<td>Niwa → Connector</td>
+<td>Optional <code>fetch {request_id, event_id}</code></td>
+</tr>
+<tr>
+<td>Connector → Niwa</td>
+<td>Optional <code>fetch_result {request_id, event_id, body?}</code></td>
+</tr>
+<tr>
+<td>Niwa → Connector</td>
+<td><code>send {send_id, thread_id, text, in_reply_to?}</code> or <code>status {send_id}</code></td>
+</tr>
+<tr>
+<td>Connector → Niwa</td>
+<td><code>send_result {send_id, state, remote_id?, url?, error?}</code></td>
+</tr>
+</tbody>
+</table>
+<p>Every object has a <code>type</code> property. Facts are flat scalars, for example
+<code>author_id</code>, <code>author_login</code>, <code>author_allowed</code>, <code>mentions_agent</code>, <code>kind</code>,
+<code>body</code>, <code>url</code>. The optional <code>referenced_comment_body</code> and
+<code>referenced_comment_url</code> strings add one same-thread quote to the recipient's
+context; they do not grant admission. Use stable IDs scoped to the
+connection; resend unacknowledged
+events with the same IDs. Niwa acknowledges durably decided events, including
+duplicates and no-matches. Persist outstanding events before advancing scan
+progress so one unacknowledged event cannot stall other intake.</p>
+<p>Advertise <code>can_fetch: true</code> only if the connector can look up an event body
+by its stable ID, including after ack. Echo both IDs in <code>fetch_result</code>; omit
+<code>body</code> if the event or body is unavailable. Fetch reads only from the
+configured source. It does not change the cursor, pending events, or sends.</p>
+<p>With <code>probe: true</code>, report fresh preflight in <code>configured</code> and exit without
+polling or posting. For preflight, set <code>can_read</code> to <code>true</code> only for verified feed access,
+<code>false</code> for a known refusal, and <code>null</code> or omit it when feed access was not
+verified. A successful account or repository check alone is not a feed read.
+A regular child may recover from <code>retryable: true</code> by
+sending another <code>configured</code>. Set <code>retry_in</code> to the delay in seconds if
+waiting for a provider limit; Niwa allows that delay before the usual
+30-second configuration timeout (up to 24 hours of delay).</p>
+<p>Use <code>sent</code>, <code>not_sent</code>, <code>gone</code>, or <code>unknown</code> for a send or status response.
+<code>not_sent</code> means the connector knows the provider did not accept the write;
+its <code>error</code> may be a fixed owner-facing reason, such as a locked thread.
+<code>gone</code> is permanent and requires confirmed deletion; <code>unknown</code> is not proof
+of failure.
+Persist send intent before posting. Embed a marker in the remote post, search
+the thread for it when reconciling, and never retry an uncertain intent.</p>
+<h2 id="one-delivering-emacs-per-workspace">One delivering Emacs per workspace<a class="headerlink" href="#one-delivering-emacs-per-workspace" title="Permanent link">&para;</a></h2>
+<p>Only the process that holds the workspace writer claim starts connectors,
+changes Inbox bindings, subscriptions or dispatch receipts, or delivers
+replies. A second Emacs leaves sends staged and Inbox mail unread. The claim
+lasts as long as the holder is alive; a paused host does not lose it. A
+proven-dead host can be replaced, but any send already started must be
+reconciled, not resent.</p>
+<p>Supported: every host uses one Linux kernel and PID namespace, the same
+user, and a local <code>.niwa/</code> store. A remote or inconclusive claim holds
+delivery. Niwa offers no override; only independent proof that the old
+sender cannot act could justify clearing its claim.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.top", "navigation.indexes", "content.code.copy", "content.action.edit", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
