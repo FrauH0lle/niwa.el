@@ -39,7 +39,8 @@
     "test-niwa-view-user-state.el" "test-niwa-view-zone-absent-graphical.el"
     "test-niwa-note-conversation.el" "test-niwa-view-composer-graphical.el"
     "test-niwa-view-pair-graphical.el"
-    "test-niwa-view-pair-surfaces-graphical.el")
+    "test-niwa-view-pair-surfaces-graphical.el"
+    "test-niwa-subscription-usage-graphical.el")
   "Default real-display ERT suites.")
 
 (defun niwa-graphical-check--options (arguments)

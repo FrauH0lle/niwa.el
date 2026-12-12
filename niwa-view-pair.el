@@ -370,6 +370,16 @@ Return nil for read-only views and when there is not room for a dock."
   "Remove orphan DOCK without killing or editing its draft."
   (let ((ignore-window-parameters t))
     (niwa-view-pair--unbind dock)
+    (when-let* ((above (window-prev-sibling dock))
+                ((window-live-p above)))
+      ;; Native quit would apply the height recorded beside DOCK to whichever
+      ;; dimension ABOVE is combined in afterwards, often its width.
+      (dolist (parameter '(quit-restore quit-restore-prev))
+        (let ((record (copy-sequence (window-parameter above parameter))))
+          (when (consp (nth 1 record))
+            (setf (nth 1 record) (copy-sequence (nth 1 record))
+                  (nth 3 (nth 1 record)) nil)
+            (set-window-parameter above parameter record)))))
     (if (memq dock (list (frame-root-window (window-frame dock))
                          (window-main-window (window-frame dock))))
         (let* ((buffer (window-buffer dock))
