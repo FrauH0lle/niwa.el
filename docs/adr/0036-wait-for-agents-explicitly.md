@@ -21,7 +21,11 @@ non-root caller may stay idle until its helpers' RESULTs wake it. A non-root
 agent has finished once its spawn parent consumes its terminal RESULT and no
 waking mail is queued for it. Its still-running descendants then end; their
 interrupted RESULTs are committed without waking, so the finished agent stays
-idle. The root is exempt.
+idle. The root is exempt. The cleanup is bound to that agent's latest
+settlement RESULT, and committed mail still awaiting its wake mark counts as
+waking. Both are runtime state: after a restart a RESULT consumed from before it,
+or restored unread mail, leaves descendants running, which session recovery
+already settles as interrupted ([ADR 0061](0061-recover-abandoned-agent-turns-as-interrupted.md)).
 
 The default timeout is 30,000 milliseconds. Numeric values are normalized within
 10,000–3,600,000 milliseconds; unrepairable values are rejected. A timeout is a

@@ -304,7 +304,10 @@ Code nested inside a settlement, timers included, sees the binding.")
   interrupt-requested
   ;; Transient: the finished ancestor path that ended this turn.  Its RESULT
   ;; is committed `:held', so it does not wake that finished tree again.
-  ended-by)
+  ended-by
+  ;; Transient: the message id of this agent's latest settlement RESULT.
+  ;; Descendant cleanup acts only for that RESULT, never a stale one.
+  result-id)
 
 (defun niwa-agent-control--capture-model-metadata (record)
   "Retain the provider metadata of RECORD's current invocation, if any."
@@ -1765,6 +1768,7 @@ longer runs INVOCATION."
                        :timestamp (current-time))))
           (when (niwa-agent-record-ended-by record)
             (setq result (append result (list :held t))))
+          (setf (niwa-agent-record-result-id record) (plist-get result :id))
           (when usage
             (setq result (append result (list :usage usage))))
           (setq staged-records
@@ -2228,27 +2232,20 @@ committed `:held', unread but not waking, so no finished ancestor restarts.
 The root is exempt; it never sends a RESULT.
 
 The deferred cleanup is bound to the consumed RESULT: it runs only while
-that turn's settled result is still the sender's latest, no newer RESULT
-from it is unread, and no mail is waking it or awaiting its wake mark."
+that RESULT is still the sender's latest settlement and no mail is waking
+the sender or awaiting its wake mark.  After a restart the runtime-only
+RESULT id is gone, so the cleanup does not run."
   (dolist (message consumed)
     (when-let* (((eq (plist-get message :type) 'RESULT))
                 (sender (plist-get message :sender))
                 ((not (equal sender "/root")))
-                (sent (cdr (assoc sender (niwa-session-agent-registry session))))
-                ((eq (niwa-agent-record-activity sent) 'idle))
-                ;; Settlement stores a fresh payload object per turn.
-                (settled (niwa-agent-record-settled-result sent)))
+                (id (plist-get message :id)))
       (niwa-agent-control-notify
-       session (list 'end-descendants sender (plist-get message :id))
+       session (list 'end-descendants sender id)
        (lambda ()
          (when-let* ((finished (cdr (assoc sender (niwa-session-agent-registry session))))
-                     ((eq finished sent))
                      ((eq (niwa-agent-record-activity finished) 'idle))
-                     ((eq (niwa-agent-record-settled-result finished) settled))
-                     ((not (cl-find sender (niwa-agent-control--mailbox-queue
-                                            session (niwa-agent-record-parent-path finished))
-                                    :key (lambda (unread) (plist-get unread :sender))
-                                    :test #'equal)))
+                     ((equal (niwa-agent-record-result-id finished) id))
                      ((not (niwa-agent-control--wake-pending-p finished))))
            (pcase-dolist (`(,path . ,record) (niwa-session-agent-registry session))
              (when (string-prefix-p (concat sender "/") path)
