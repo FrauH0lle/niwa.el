@@ -108,13 +108,17 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   dsh-superagent-prototype.
 - **Overridable, composable and versioned prompts** (decided 2026-12-12):
   prompts and their components, at least the system prompt, must be
-  overridable or composable. ADR 0070 profiles already compose named
-  components; first check whether a user can replace a built-in component's
-  text. If not, that lands together with versioned overrides: each override
-  records the built-in revision it was based on, a changed default shows a
-  "Default updated" diff, an override identical to the default is dropped,
-  and a save against a stale base is refused. Idea "versioned overrides" from
-  the same prototype.
+  overridable or composable. Today overrides exist only in Lisp (a preset's
+  `:system`, redefining a component or profile, per-preset tool `:description`
+  copies). There is no file-based override, no way to change one built-in
+  component without copying it, the effective-prompt inspector knows only
+  `niwa-implement`, and nothing records a base revision. Land file-based
+  overrides together with versioning: workspace `.niwa/prompts/`, then the
+  user directory, same relative path as the built-in; tool prompts resolved at
+  call time. Store the base hash; flag "Default updated" with a diff in the
+  component report and inspector for any preset; drop an override identical to
+  the default; key the prompt cache on the override hash. Needs an ADR
+  extending ADR 0070. Idea "versioned overrides" from the same prototype.
 - **Prompt-file and tool-surface hygiene** (agreed 2026-12-12): decide in
   CODING_STANDARDS whether `prompts/**` use one sentence per line, then apply
   it once; add a drift test over model-facing tool descriptions and prompts;
