@@ -86,6 +86,28 @@ rule they corrected, and deletes one they overruled.
     `delete-window` on a frame-filling view/composer pair quits the pair
     non-destructively instead of refusing. *Source: the user, 2026-11-27
     intake (2026-11-21 dispute).*
+21. **Hook consent lives in user storage.** Plugin activation stays in
+    `.niwa/state/`; hook consent lives in `plugin-consent.eld` under
+    `niwa-user-dir`, so a copied or restored workspace brings back no consent.
+    *Source: the user, 2026-11-28 (needs-user #10), commit `3c2826f0`.*
+22. **Security tightening may merge with a new confirmation, loudly.** A
+    security-tightening change that adds an interactive confirmation merges
+    without a user decision, but it heads "Review afterwards" and the close
+    report names it explicitly. Pick the lowest-friction form: ask once,
+    remember the answer, never repeat a routine prompt. *Source: the user,
+    2026-12-12 intake.*
+23. **Harness guidance follows Pi and Freehand; defaults follow data.** Write
+    prompts, reminders and tool descriptions after the Pi (`badlogic/pi-mono`)
+    and Freehand (`microsoft/FreeHand`) harnesses, copying their wording where
+    it fits; keep involved tools' detail in on-demand manuals. Change default
+    presets only when the harness benchmark shows a gain; new lean presets are
+    opt-in until then. Eval (with its code-mode tool building) stays available
+    in lean presets. *Source: the user, 2026-12-12 intake.*
+24. **Consumed results end descendants.** A non-root agent's still-running
+    descendants end once its parent has consumed its final result and it has
+    no pending wake. It may still settle and wait idle for helpers' results
+    (ADR 0035); root is exempt. *Source: the user, 2026-12-12 intake, informed
+    of ADR 0035/0036 (backlog "Stranded agents").*
 
 ## Tie-breaks
 
@@ -98,12 +120,3 @@ rule they corrected, and deletes one they overruled.
 ## Unsettled
 
 Ask the user at the next intake, then fold the answer into a rule.
-
-- Plugin hook consent location (needs-user #10, 2026-11-27): (A) keep it in
-  `.niwa/state/` with a per-user signing key, accepting that a restored
-  workspace can bring back old consent; or (B) keep activation in
-  `.niwa/state/` but store hook consent in user storage outside the workspace.
-- Merging a security-tightening change with a new interactive confirmation
-  (trust-scope's listing before `niwa-hooks-trust-project` records trust)
-  without a user decision: treated as within earlier decisions; confirm or
-  require escalation.

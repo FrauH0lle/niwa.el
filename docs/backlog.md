@@ -33,6 +33,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   target, and reconcile an uncertain write instead of resending it. GitLab's
   merge `sha` pins the source head but not the target, so test stale heads,
   retargeting and replay.
+- **Classify sessions by origin.** Mark each session as user-created or
+  auto-created (timers, schedules, workspace chat, Router workers, Delegate
+  tasks). The browser lobby groups or filters auto-created sessions to cut
+  clutter, and cleanup uses separate ages: short for routine automatic
+  sessions such as a Dependabot status check, long or never for user
+  sessions. `niwa-session-max-age-days` currently applies one age to all.
 - **Stranded agents: detect, recover and prevent.** In one session tree
   with about 20 retained agents (2026-12-01), turns repeatedly stopped
   without anyone noticing: a fail-closed PreToolUse hook timed out under
@@ -53,6 +59,21 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   descendants when the child's own turn completes.
   It recurred the next day with `/root/fidelity-a/gateway` (3 hours, after its
   parent had already reported); interrupting it woke the finished parent again.
+  The workspace watchdog (`niwa-watchdog.el`) now recovers stalled unattended
+  workspace sessions. Retained agents now show `quiet_seconds` in
+  `ListAgents`, and a child's descendants end once its parent consumes its
+  final result, and a turn quiet for `niwa-agent-stall-report-minutes` sends
+  its parent one notice, and an agent stopped by a niwa hook ends with a note
+  naming the stop so the parent can resume it (2026-12-12). Turns the Claude
+  Code hook bridge stops after its 30 s wait are now labelled from Claude's
+  `hook_response` receipt, and a workspace-wide lag gate (`niwa-admission.el`)
+  delays new agents, agent mail starts and background root turns while
+  Emacs lags (2026-12-12). Ask is no longer offered to unattended roots or
+  their agents until the owner sends a turn; blocked tasks report their
+  question instead (2026-12-12). Still open: Ask has no timeout, so a
+  Router-woken turn in the owner's own chat can still wait on an unwatched
+  Ask; and agent reports to a chat the user is watching wait behind the lag
+  gate like other background turns.
 - **Micro-VM execution for unattended tasks** (needs planning first): run
   Inbox, Router and scheduled sessions in a local micro-VM such as
   [Gondolin](https://github.com/earendil-works/gondolin) (libkrun/QEMU; see its
@@ -71,18 +92,39 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
+- **Emacs memory runaway under concurrent agents.** On 2026-12-12 the main
+  Emacs grew by about 3 GB a minute while unresponsive and was OOM-killed
+  twice (10:10 at 53.7 GB, 11:08 at about 11 GB), each time with 5-9
+  agents active. Telemetry has no rows for either window, and no agent sent
+  large output into Emacs or ran heavy live Eval. Cause unknown. On a
+  recurrence, capture a Lisp backtrace (`debug-on-event` is `sigusr2`; a
+  one-shot capture that writes the backtrace to a file worked in batch) and
+  keep the watchdog log.
+- **Tool row growing at the transcript end does not follow on its own.**
+  After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
+  refresh at the end without a turn start was not tested and its writer may
+  not keep the end visible.
 - **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
   fails with `(wrong-type-argument integer-or-marker-p nil)` in the
   partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,
   worker 4, failed twice in a row). It passes when its file runs alone, so a
   test that runs earlier in the same worker probably leaves state behind. Find
   the leaking test and make the case independent of order.
-- **Runtime adoption of legacy plugin state.** Niwa still moves an untracked
-  legacy `.niwa/plugins.eld` into `.niwa/state/` on first read
-  (`niwa-plugin-registry.el`). That is runtime compatibility code, against the
-  offline-migration rule. Move the conversion into the project-root command
-  of `scripts/migrate-sessions.el` and refuse the old path at runtime, as the
-  instruction store does. Found in the 2026-12-11 pre-merge review.
+  Not reproduced on 2026-12-12: 7 runs of all 1,110 cases at `1760d1c5`,
+  4 runs of all 983 cases at `dff7b191`, all 72 predecessor-target pairs of
+  the reconstructed worker 4 in fresh Emacs processes, and 2,093 instrumented
+  reruns after single predecessors passed. Removing the `Home` button
+  property yields the reported error, but no real predecessor does. Without
+  the original partition file and backtrace, wait for a recurrence and keep
+  its `N-partition.json`.
+- **Unidentified lock holder behind idle stalls.** On 2026-12-12 an
+  idle-scheduled task froze the event loop 29 times for up to 17 s while
+  another process held a control lock. Scheduled background work now tries
+  control locks instead of waiting and retries with backoff, so the freeze is
+  gone, but neither the task nor the holder is known. Lag rows now name the
+  deferred task (`niwa-transport--idle-attempt>...`) and count active turns.
+  When contended retries or a stall reappear in telemetry, identify the
+  holder and check whether it holds the lock longer than it needs to.
 
 ## Harness guidance and work-mode tool sets
 
@@ -138,6 +180,16 @@ run varied from 8 to 22 within one setup; separating presets needs more tasks
 and runs. Next: Bash only with niwa's prompt against the short prompt, and
 effort high against medium.
 
+Matrix results (2026-12-12, 8 Terminal-Bench tasks, six balanced rounds, 48
+trials per cell): 665 of 672 first attempts passed. Total list-price cost per
+cell, implement against Bash only: GPT-6.2 Sol high $5.78 against $3.11, Astra
+medium $12.24 against $5.66, Astra high $15.82 against $8.52, all 48/48. The
+lean preset lost one or two passes per model. With Bash only on Sol, the short
+prompt cost 12% less than niwa's core prompt at an equal score. Every preset
+scored near the ceiling, so these tasks show the cost gap but cannot establish
+that the lean presets are as capable. Next: harder tasks that separate pass
+rates.
+
 ### Context meter
 
 After each root turn, show the model its context size against the window, its
@@ -156,6 +208,19 @@ refusals of a benign task in 10 of 10 runs. Codex averages 11.6 terminal polls
 per task, against 0 for Freehand. Also count WriteStdin polls per task, to
 confirm that wake-on-completion keeps models from polling.
 
+Measured 2026-12-12 over 76 Terminal-Bench trials (single-turn tasks only):
+no reminder arrived after the first request, and only 3 WriteStdin polls
+occurred in 13 `implement` trials, all after the model chose a 1-second yield.
+So reminder cadence and polling guidance stay unchanged. The `implement`
+preset's first request is 9,997 tokens larger than the lean preset's, and that
+fixed prefix explains the whole cost gap. The cuts the data supported are
+applied (2026-12-12): empty first deliveries are skipped, the Skills roster
+uses aliases, the Tools list keeps names only and Resources detail moved to
+`niwa://tools/resources.md`; first-delivery reminder text fell from 5,041 to
+2,165 characters in a fixture session. Still open: cuts to task-policy or
+tone, and checking with interactive or skill-using tasks that models still
+find specialists and resources through ToolSearch and the manuals.
+
 ### Model-directed context pruning
 
 For the gptel engine, give the model a tool that removes or shortens
@@ -170,14 +235,6 @@ lot of output such as screenshots and simulator logs. In the paper, models
 edited their transcript 23-25 times per task on OSWorld but left history
 untouched on 99.8% of AutomationBench tasks.
 
-### Large documents in Read
-
-Read can deliver a whole PDF as a document, and that document is then resent
-with every later request. In the paper, OpenCode's PDF read cost 9.09M input
-tokens, while text extraction plus grep cost 1.16M for the same score. Check
-whether Read's guidance should point large documents to text extraction and
-targeted search.
-
 ### Work-mode tool sets
 
 Choose the tool selection by work mode instead of offering one catalog
@@ -185,6 +242,16 @@ everywhere. Test a minimal preset for unattended Delegate tasks against the
 interactive preset before changing the defaults.
 Keep the default interactive presets unchanged until the harness benchmark
 shows a gain.
+
+Decided 2026-12-12: new workspace schedules default to `niwa-bash` through
+`niwa-unattended-default-preset` (nil restores `niwa-implement`; an explicit
+preset wins). The watchdog stays on `niwa-implement`; interactive defaults
+and stored schedules are unchanged. Delegate and Router launches stay
+owner-configured through `niwa-launch-default-preset` and `niwa-launch-menu`,
+where the docs recommend `niwa-bash`. Open: a worker-chat default outside the
+launch menu, if one is needed. Next, consider `niwa-lean` as the new
+interactive default; first confirm on harder tasks and on other models (such
+as DeepSeek) that pass rates hold.
 
 Guidance should follow the work mode too. niwa's main prompt is written for
 interactive collaboration: updates before tool work, a final report, nested
@@ -205,7 +272,9 @@ already allow this without engine changes.
 Consider a task transition event when notifications or tracker synchronization
 need to observe every completion. A hook matching `TaskWrite` misses automatic
 completion by `niwa-tool-task-finalize-owner` in `niwa-tool-task.el`.
-Observe actual state transitions across both paths rather than tool calls alone.
+When that integration is needed, observe one completion transition in
+`niwa-tool-task.el` covering creation as completed, update to completed, and
+automatic owner finalization.
 Defer until a concrete integration needs that coverage.
 
 ### Deferred extensions
