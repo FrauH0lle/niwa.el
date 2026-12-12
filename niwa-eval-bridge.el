@@ -21,6 +21,7 @@
 (autoload 'niwa-view-capture-window-configuration "niwa-view-viewport")
 (declare-function niwa-view-stream-handle-tool-progress "niwa-view-stream" (event))
 (defvar niwa-tools--current-engine)
+(defvar read-eval)
 
 (defvar niwa-eval-bridge--call nil
   "Bridge entry bound only while evaluating a live Eval expression.")
@@ -43,11 +44,28 @@ Pending calls are cancellable."
   (let ((print-circle t))
     (if (stringp value) value (prin1-to-string value))))
 
-(defun niwa-eval-bridge-run (callback evaluate preserve-ui)
+(defun niwa-eval-bridge--direct-tool (expression)
+  "Return NAME when EXPRESSION is exactly one (niwa-call-tool \"NAME\" ...) form."
+  (condition-case nil
+      (let* ((read-eval nil)
+             (parsed (read-from-string expression))
+             (form (car parsed)))
+        (and (eq (car-safe form) 'niwa-call-tool)
+             (stringp (cadr form))
+             ;; Only whitespace or comments may follow the form.
+             (condition-case nil
+                 (ignore (read-from-string expression (cdr parsed)))
+               (end-of-file t))
+             (cadr form)))
+    (error nil)))
+
+(defun niwa-eval-bridge-run (callback evaluate preserve-ui &optional expression)
   "Run EVALUATE in this Emacs and deliver its result to CALLBACK.
 EVALUATE receives a predicate indicating whether any child was dispatched.
 When PRESERVE-UI is non-nil, restore the layout before each bridge wait
-and at the end of evaluation.  Return the pipeline cancellation registration."
+and at the end of evaluation.  EXPRESSION, when given, lets the row render as
+its tool when it is one direct call.  Return the pipeline cancellation
+registration."
   (let* ((buffer (current-buffer))
          (directory default-directory)
          (request niwa--current-request)
@@ -58,10 +76,13 @@ and at the end of evaluation.  Return the pipeline cancellation registration."
          (roster (niwa-tools--eval-roster (niwa-tools--current-context) :engine engine))
          (mutex (make-mutex "Niwa Eval"))
          (ready (make-condition-variable mutex))
+         (direct (and expression (niwa-eval-bridge--direct-tool expression)))
          (order 0) calls side-channel pending-cancel cancelled settled worker layout)
     (cl-labels
         ((facts ()
-           (list :kind 'eval :calls (niwa-pipeline--copy-display-value (reverse calls))))
+           (append (list :kind 'eval
+                         :calls (niwa-pipeline--copy-display-value (reverse calls)))
+                   (and direct (list :direct-tool direct))))
          (progress (event)
            (when (fboundp 'niwa-view-stream-handle-tool-progress)
              (ignore-errors

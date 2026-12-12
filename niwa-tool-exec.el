@@ -835,7 +835,8 @@ ARGS carries the original tool arguments, including the yield interval."
         (niwa-eval-bridge-run
          callback (lambda (used-bridge-p)
                     (niwa-tool-exec--eval-live used-bridge-p expression result-format))
-         (not (eq (plist-get args :preserve_ui) :json-false)))))))
+         (not (eq (plist-get args :preserve_ui) :json-false))
+         expression)))))
 
 
 ;;

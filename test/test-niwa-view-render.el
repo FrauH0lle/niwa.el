@@ -4713,6 +4713,24 @@
       (setq audit (plist-put (copy-sequence audit) :direct-tool nil))
       (should (string-prefix-p "ToolCall: 1 call"
                                (plist-get (niwa-view--invoke-renderer tool audit nil "answer") :header)))))
+  :doc "renders a direct Eval as its specialist without Eval's header, raw result or nested row"
+  (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+    (niwa-tool-register
+     (niwa-tool--create
+      :name "DisplayProbe" :category "niwa"
+      :renderer (lambda (name args result data)
+                  (list :header (concat name ": " (plist-get args :value))
+                        :body result :status (plist-get data :status)))))
+    (let* ((tool (niwa-tool--create :name "Eval" :renderer #'ignore))
+           (data '(:kind eval :direct-tool "DisplayProbe"
+                   :calls ((:id "e/1" :tool "DisplayProbe" :args (:value "input")
+                            :status success :result "answer"))))
+           (rendered (niwa-view--invoke-renderer
+                      tool data '(:expression "(niwa-call-tool \"DisplayProbe\")")
+                      "Result:\nanswer")))
+      (should (equal "DisplayProbe: input" (plist-get rendered :header)))
+      (should (equal "answer" (plist-get rendered :body)))
+      (should-not (plist-get rendered :child-calls))))
   :doc "returns the renderer's plist on success"
   (let* ((tool (niwa-tool--create
                 :name "R1"

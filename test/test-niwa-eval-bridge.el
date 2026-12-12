@@ -234,6 +234,30 @@
         (should (string-match-p "hook blocked" (plist-get blocked :result)))))
     (should (= calls 2))))
 
+(ert-deftest niwa-eval-bridge-marks-a-direct-call ()
+  (dolist (case '((" ; note\n(niwa-call-tool \"Agent\" :task_name \"x\")\n; end" . "Agent")
+                  ("(progn (niwa-call-tool \"A\"))" . nil)
+                  ("(niwa-call-tool \"A\") (niwa-call-tool \"B\")" . nil)
+                  ("(niwa-call-tool name)" . nil)
+                  ("(niwa-call-tool \"A\"" . nil)
+                  ("" . nil)
+                  ("(foo \"A\")" . nil)
+                  ("#.(niwa-call-tool \"A\")" . nil)))
+    (should (equal (cdr case) (niwa-eval-bridge--direct-tool (car case)))))
+  (let ((handler (lambda (_args) (list :result "done"))))
+    (should (equal "ReceiptFixture"
+                   (plist-get
+                    (plist-get (niwa-eval-test--receipt
+                                "(niwa-call-tool \"ReceiptFixture\" :value \"a\")" handler)
+                               :render-data)
+                    :direct-tool)))
+    (should-not (plist-get
+                 (plist-get (niwa-eval-test--receipt
+                             "(progn (niwa-call-tool \"ReceiptFixture\" :value \"a\") 1)"
+                             handler)
+                            :render-data)
+                 :direct-tool))))
+
 (ert-deftest niwa-eval-bridge-receipt-isolates-mutable-leaves ()
   (let* ((receipt (niwa-eval-test--receipt
                    "(let* ((arg (copy-sequence \"original\"))
