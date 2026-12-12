@@ -27,6 +27,20 @@
 (defvar niwa-eval-bridge--call nil
   "Bridge entry bound only while evaluating a live Eval expression.")
 
+(defun niwa-eval-bridge--refuse-question ()
+  "Refuse a minibuffer question asked in a live Eval thread.
+This runs from `minibuffer-setup-hook'.  The question would wait in that
+worker thread, which runs the editor's timers and process callbacks for as
+long as it stays open.  Signal `inhibited-interaction' with the prompt
+instead, so the form fails visibly.  `sit-for' and other event reads are
+untouched."
+  (when niwa-eval-bridge--call
+    (signal 'inhibited-interaction
+            (list (string-trim (substring-no-properties
+                                (or (minibuffer-prompt) "")))))))
+
+(add-hook 'minibuffer-setup-hook #'niwa-eval-bridge--refuse-question)
+
 (define-error 'niwa-tool-error "Niwa tool failed")
 
 (defun niwa-call-tool (name &rest args)
@@ -157,6 +171,11 @@ registration."
              (signal 'niwa-tool-error
                      (list (format "Tool %s is not available in this Eval; use ToolSearch" name))))
            (restore-layout)
+           ;; Emacs locks a process to the thread that created it.  The form
+           ;; may have started some; this wait cannot serve them.
+           (dolist (process (process-list))
+             (when (eq (process-thread process) (current-thread))
+               (set-process-thread process nil)))
            (let (outcome)
              (with-mutex mutex
                (niwa-transport-run-at-time
@@ -182,18 +201,16 @@ registration."
                         (unwind-protect
                             (condition-case err
                                 (with-current-buffer buffer
-                                  ;; A prompt here would wait in this thread,
-                                  ;; which then runs the editor's timers and
-                                  ;; sentinels; fail it instead.  A loopback
-                                  ;; pinentry is such a prompt, but epg leaves
-                                  ;; gpg waiting when it fails, so make gpg
-                                  ;; refuse an uncached passphrase itself.
+                                  ;; A loopback pinentry asks in the minibuffer,
+                                  ;; which this thread refuses, and epg leaves
+                                  ;; gpg waiting when that question fails.
+                                  ;; Make gpg refuse an uncached passphrase
+                                  ;; itself.
                                   (cl-progv (and (eq (bound-and-true-p epg-pinentry-mode)
                                                      'loopback)
                                                  '(epg-pinentry-mode))
                                       '(error)
                                     (let ((default-directory directory)
-                                          (inhibit-interaction t)
                                           (niwa-eval-bridge--call #'call))
                                       (when preserve-ui
                                         (setq layout (niwa-view-capture-window-configuration)))

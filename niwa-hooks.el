@@ -2383,21 +2383,24 @@ wrote, never hook output or an exception text: those stay in the hook log."
              ;; final bytes may still be pending when this sentinel runs.
              ;; A surviving writer must not monopolize this sentinel, even
              ;; when the user disabled output truncation.
-             ;; A failed drain must not keep the exit status from `finish'.
-             (let ((deadline (+ (float-time) 0.05)))
-               (while (and stderr-process (not stderr-truncated)
-                           (not settled) (not completion-requested)
-                           (< (float-time) deadline)
-                           (ignore-errors
-                             (accept-process-output stderr-process 0 nil t)))))
-             (let ((code (process-exit-status proc)))
-               (cond
-                ((eq (process-status proc) 'signal)
-                 (finish 'error (format "Hook terminated by signal %d" code)))
-                ((= code 0) (finish 'ok nil))
-                ((= code 2) (finish 'block nil))
-                (t (finish 'error
-                           (format "Hook exited with status %s" code)))))))
+             ;; A drain that fails, or that a quit sent to a waiting worker
+             ;; thread interrupts, must not keep the exit status from
+             ;; `finish'.
+             (unwind-protect
+                 (let ((deadline (+ (float-time) 0.05)))
+                   (while (and stderr-process (not stderr-truncated)
+                               (not settled) (not completion-requested)
+                               (< (float-time) deadline)
+                               (ignore-errors
+                                 (accept-process-output stderr-process 0 nil t)))))
+               (let ((code (process-exit-status proc)))
+                 (cond
+                  ((eq (process-status proc) 'signal)
+                   (finish 'error (format "Hook terminated by signal %d" code)))
+                  ((= code 0) (finish 'ok nil))
+                  ((= code 2) (finish 'block nil))
+                  (t (finish 'error
+                             (format "Hook exited with status %s" code))))))))
          (finish (status reason)
            (unless (or settled completion-requested)
              ;; Keep the first terminal result, including while deferred.

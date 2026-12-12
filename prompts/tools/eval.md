@@ -26,5 +26,5 @@ replay the expression or undo completed effects.
 Arbitrary Lisp is not mediated by tool hooks. Native Lisp runs with the
 process's authority; it is not sandboxed. Keep editor work short. Do not use
 Eval to work around a tool denial. For slow local Lisp computation use batch.
-Live Eval cannot prompt the user: minibuffer and passphrase prompts signal an
-error.
+Live Eval cannot ask minibuffer questions: they and passphrase prompts signal
+an error.

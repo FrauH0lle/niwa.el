@@ -23,6 +23,7 @@
 (require 'niwa-turn)
 
 (defvar-local niwa-eval-test--editor-state nil)
+(defvar niwa-eval-test--process nil)
 
 (defun niwa-eval-test--wait (predicate)
   "Wait up to five seconds for PREDICATE to become true."
@@ -299,21 +300,45 @@
     (should (eq 'success (plist-get receipt :status)))
     (should (string-match-p "Result:\n42" (plist-get receipt :result)))))
 
-(ert-deftest niwa-eval-live-refuses-prompts ()
+(ert-deftest niwa-eval-live-refuses-minibuffer-questions ()
   (require 'epg-config)
+  (should (memq #'niwa-eval-bridge--refuse-question minibuffer-setup-hook))
+  ;; Outside a live Eval thread, questions keep their usual course.
+  (should-not (niwa-eval-bridge--refuse-question))
   (let ((pinentry (default-value 'epg-pinentry-mode)))
     (unwind-protect
         (progn
           ;; The worker thread sees only global values, not a `let' here.
           (setq-default epg-pinentry-mode 'loopback)
-          (dolist (form '("(read-passwd \"Passphrase: \")" "(y-or-n-p \"Go on? \")"))
-            (let ((receipt (niwa-eval-test--receipt form #'ignore)))
+          ;; Batch Emacs reads questions from stdin without the setup hook.
+          (cl-letf (((symbol-function 'minibuffer-prompt)
+                     (lambda () (propertize "Passphrase: " 'face 'bold))))
+            (let ((receipt (niwa-eval-test--receipt
+                            "(niwa-eval-bridge--refuse-question)" #'ignore)))
               (should (eq 'error (plist-get receipt :status)))
-              (should (string-match-p "live Eval cannot prompt"
+              (should (string-match-p "live Eval cannot prompt the user (Passphrase:)"
                                       (plist-get receipt :result)))))
           (let ((receipt (niwa-eval-test--receipt "epg-pinentry-mode" #'ignore)))
             (should (string-match-p "Result:\nerror" (plist-get receipt :result)))))
       (setq-default epg-pinentry-mode pinentry))))
+
+(ert-deftest niwa-eval-bridge-unlocks-the-form-s-processes-before-parking ()
+  (skip-unless (executable-find "cat"))
+  (unwind-protect
+      (let ((receipt
+             (niwa-eval-test--receipt
+              "(progn (setq niwa-eval-test--process
+                            (make-process :name \"niwa-eval-child\" :command '(\"cat\")
+                                          :connection-type 'pipe :noquery t))
+                      (niwa-call-tool \"ReceiptFixture\" :value \"ok\"))"
+              ;; The handler runs on the main thread while the worker parks.
+              (lambda (_args)
+                (list :result (format "owner %S"
+                                      (process-thread niwa-eval-test--process)))))))
+        (should (eq 'success (plist-get receipt :status)))
+        (should (string-match-p "Result:\nowner nil" (plist-get receipt :result))))
+    (when (processp niwa-eval-test--process) (delete-process niwa-eval-test--process))
+    (setq niwa-eval-test--process nil)))
 
 (ert-deftest niwa-eval-batch-rejects-remote-target-at-execution ()
   (let* ((target (niwa-execution-target-create "/ssh:user@host:/srv/project/"))

@@ -199,11 +199,14 @@ possible; continuing does not replay the form or undo completed effects. Lisp
 runs with the editor's authority and is not sandboxed; Eval must not be used
 to work around a tool denial.
 
-Live Eval cannot prompt the user. It runs in a worker thread, so a minibuffer
-question, `y-or-n-p` or passphrase prompt signals `inhibited-interaction`
-instead of waiting there. When `epg-pinentry-mode` is `loopback`, GnuPG runs
-with pinentry mode `error` for the form: a cached passphrase still works and
-an uncached one fails at once.
+Live Eval cannot ask a minibuffer question. It runs in a worker thread, so a
+`minibuffer-setup-hook` refuses `read-string`, `y-or-n-p`, a passphrase
+prompt and any other minibuffer question there with `inhibited-interaction`
+and its prompt, instead of waiting; `sit-for` and other event reads are
+untouched. When `epg-pinentry-mode` is `loopback`, GnuPG runs with pinentry
+mode `error` for the form. A key passphrase cached by gpg-agent still works.
+A symmetric file, such as a symmetric `~/.authinfo.gpg`, always fails in live
+Eval, because loopback never caches symmetric passphrases.
 
 Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.

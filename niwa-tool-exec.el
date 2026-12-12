@@ -699,7 +699,8 @@ EVALUATE reports whether the form dispatched any tool calls."
                    backtrace
                    (and err
                         (if (eq (car err) 'inhibited-interaction)
-                            "inhibited-interaction: live Eval cannot prompt the user; supply the value in the expression"
+                            (format "inhibited-interaction: live Eval cannot prompt the user%s; supply the value in the expression"
+                                    (if (stringp (cadr err)) (format " (%s)" (cadr err)) ""))
                           (format "%S: %S" (car err) (cdr err))))))))
       (kill-buffer standard-output))))
 
