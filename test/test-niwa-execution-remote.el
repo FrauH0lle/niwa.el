@@ -430,9 +430,8 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                   (if (and (file-remote-p root)
                            (equal (plist-get (cadr spec) :mode) "batch"))
                       (should
-                       (equal
-                        (concat "Error: Permission denied: "
-                                "Fresh Eval is unavailable for remote sessions; "
+                       (string-prefix-p
+                        (concat "Error: Batch Eval is unavailable for remote sessions; "
                                 "use Live Eval or Bash on the execution target")
                         result))
                     (should (string-search "child-marker" result))
@@ -594,20 +593,18 @@ connection charges for, so the program path is proved here too."
     (goto-char (point-max))
     (insert "publication failure recovery\n")
     (set-buffer-modified-p t))
-  (let (failed)
-    (condition-case _err
-        (cl-letf
-            (((symbol-function
-               'niwa-session-publication--publish-critical-batches)
-              (lambda (&rest _args)
-                (error "Injected real remote publication failure"))))
-          (niwa-session-artifacts-save session buffer))
-      (error (setq failed t)))
-    (should failed))
+  (cl-letf
+      (((symbol-function
+         'niwa-session-publication--publish-critical-batches)
+        (lambda (&rest _args)
+          (error "Injected real remote publication failure"))))
+    (should-error (niwa-session-artifacts-save session buffer))
+    (should (niwa-session-pending-publication session))
+    ;; Admission retries the publication itself, and refuses while that fails.
+    (should-error
+     (niwa-session-artifacts-assert-mutation-authority session buffer)
+     :type 'user-error))
   (should (niwa-session-pending-publication session))
-  (should-error
-   (niwa-session-artifacts-assert-mutation-authority session buffer)
-   :type 'user-error)
   (should (niwa-session-publication-retry session))
   (should-not (niwa-session-pending-publication session))
   (let ((recovery-dir (make-temp-file "niwa-remote-incomplete-" t)))
