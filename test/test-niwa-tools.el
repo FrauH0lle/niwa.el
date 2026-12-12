@@ -1302,7 +1302,35 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
             (let ((visible (niwa-tools-visibility turn-owner)))
               (should-not (funcall visible "Monitor"))
               (should (funcall visible "Bash")))))
-      (kill-buffer (car owner)))))
+      (kill-buffer (car owner))))
+
+  :doc "hides Ask from an unattended root and its agents until the owner takes over"
+  (let* ((session (niwa-tools-test--make-session))
+         (buffer (car (niwa-tools-test--native-owner session)))
+         (wake (list :buffer buffer :context (list :turn-trigger 'background-event)))
+         (child (lambda ()
+                  (niwa-tools-visibility
+                   (gptel-make-fsm :info (list :buffer buffer :niwa-agent-invocation
+                                               (niwa-agent-invocation--create
+                                                :parent-session session))))))
+         (niwa-turn-settled-functions nil))
+    (unwind-protect
+        (progn
+          (setf (niwa-session-root-buffer session) buffer)
+          ;; An interactive turn keeps Ask.
+          (should (funcall (niwa-tools-visibility (gptel-make-fsm :info (list :buffer buffer)))
+                           "Ask"))
+          ;; A mail-, Router- or schedule-started turn has no one to answer.
+          (let ((visible (niwa-tools-visibility (gptel-make-fsm :info wake))))
+            (should-not (funcall visible "Ask"))
+            (should (funcall visible "Bash")))
+          (with-current-buffer buffer (niwa--turn-publish-outcome wake 'success nil))
+          (should-not (funcall (funcall child) "Ask"))
+          ;; The owner's own turn takes the task over, also for later wakes.
+          (with-current-buffer buffer (niwa--turn-publish-outcome (list :buffer buffer) 'success nil))
+          (should (funcall (niwa-tools-visibility (gptel-make-fsm :info wake)) "Ask"))
+          (should (funcall (funcall child) "Ask")))
+      (kill-buffer buffer))))
 
 (niwa-deftest niwa-tools-native-roster
   (:before-each (progn (niwa-tool-clear-registry)

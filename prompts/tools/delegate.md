@@ -29,6 +29,8 @@ its one report, or report on work another session assigned to you.
   done, blocked or failed. Report once, with the revision you actually
   tested, the result and where any change is. The report goes to whoever
   asked; it is not a push, a public reply or permission to act further.
+  When Ask is unavailable and a decision blocks you, report blocked with
+  your one question in `text` and stop; don't guess.
 - `status`: see the state of requests you made or received.
 - `subscribe` / `unsubscribe`: start or stop receiving read-only context in
   this session for an exact `connection` and `thread_id` with a responsible

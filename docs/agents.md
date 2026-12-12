@@ -807,6 +807,11 @@ as the root session. Interactions such as Ask are attributed with the requester'
 canonical path and rendered in the root view; child transcript views remain
 inspection-only. A turn blocked on an interaction remains active and consumes
 tree capacity. Interrupting the turn cancels only its own queued entries.
+Ask has no timeout, so it is not offered to an unattended root or its agents:
+a root whose current or last turn was not started by the user (mail, Router,
+Inbox, schedule or background wake) and whose owner has never sent it a turn.
+The owner's first turn in the session takes it over and restores Ask. A
+delegated task without Ask reports blocked with its one question instead.
 
 The retained-agent tree shares the root session's `work://` namespace,
 with session-owned `work://plans/` and workspace-owned `work://shared/`

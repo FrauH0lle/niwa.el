@@ -178,6 +178,8 @@ requests carrying inherited Plan limits hide editing tools except ApplyPatch;
 Goal tools follow availability.
 Monitor, Notify and Schedule are visible only to the root, never to an agent
 invocation.
+Ask is hidden from an unattended root and its agents: one whose turn was not
+started by the user and whose owner has never taken it over with a turn.
 Without OWNER, use the current conversation, including before admission."
   (let* ((info (and owner (niwa-engine-info owner)))
          (buffer (or (plist-get info :buffer) (current-buffer)))
@@ -199,9 +201,18 @@ Without OWNER, use the current conversation, including before admission."
                    (and (niwa-request-p request)
                         (niwa-request-plan-read-only request))
                    (and invocation
-                        (niwa-agent-invocation-plan-read-only invocation))))))
+                        (niwa-agent-invocation-plan-read-only invocation)))))
+         ;; Nobody may answer: an Ask would block the turn with no timeout.
+         (unattended-p
+          (and session (null (niwa-session-last-user-turn-at session))
+               (not (memq (cond ((and info (not invocation)) (niwa-turn-trigger info))
+                                ((buffer-live-p (niwa-session-root-buffer session))
+                                 (niwa-tool-ui-root-trigger session))
+                                (t (niwa-session-last-turn-trigger session)))
+                          '(nil user))))))
     (lambda (name)
       (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate"))))
+           (not (and unattended-p (equal name "Ask")))
            (or (not (equal name "Delegate"))
                (and session
                     (or (not (niwa-coordination-delegate-denial session))
