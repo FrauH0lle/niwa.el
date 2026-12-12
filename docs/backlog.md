@@ -97,6 +97,26 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   "needs you" for an open question. Old free-text reports need a default
   state. Adopted from DeepSeek's dsh-superagent-prototype
   (`orchestrator_report`); check ADR 0035 and ADR 0127 for fit.
+- **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
+  ADR): let a task hand back or drop one Inbox message while it keeps the
+  thread binding. Today `Delegate hand_back` releases the whole thread
+  binding. This changes the per-thread epoch and binding routing in the Inbox
+  (see [Workspace provider connections](workspace-providers.md)). Idea
+  "per-message hand-back" from DeepSeek's dsh-superagent-prototype.
+- **Overridable, composable and versioned prompts** (decided 2026-12-12):
+  prompts and their components, at least the system prompt, must be
+  overridable or composable. ADR 0070 profiles already compose named
+  components; first check whether a user can replace a built-in component's
+  text. If not, that lands together with versioned overrides: each override
+  records the built-in revision it was based on, a changed default shows a
+  "Default updated" diff, an override identical to the default is dropped,
+  and a save against a stale base is refused. Idea "versioned overrides" from
+  the same prototype.
+- **Prompt-file and tool-surface hygiene** (agreed 2026-12-12): decide in
+  CODING_STANDARDS and apply once one sentence per line in `prompts/**`; add a
+  drift test over model-facing tool descriptions and prompts; have tool
+  descriptions cross-reference prompt sections instead of repeating rules.
+  Idea "prompt-file and tool-surface hygiene" from the same prototype.
 
 ## Defects
 
