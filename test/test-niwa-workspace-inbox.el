@@ -130,7 +130,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                        (lambda (ok) (when ok (push id acks)))
                        (let ((offer-source source)) (lambda () (eq source offer-source)))))
                     (receipt (id) (niwa-workspace-inbox-find-receipt workspace connection id))
-                    (thread () (niwa-workspace-inbox--thread-record workspace connection "thread"))
+                    (thread () (niwa-workspace-inbox-thread-record workspace connection "thread"))
                     (reconcile () (niwa-workspace-inbox-reconcile workspace connection "thread")))
           (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
                     ((symbol-function 'niwa-workspace-inbox-semantic-request)
@@ -304,7 +304,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                        (list :thread-id thread :event-id id :facts (append extra (list :author "alice" :body body)))
                        (lambda (ok) (when ok (push id acks) (when after (funcall after))))
                        (lambda () (eq source active)))))
-                  (record () (niwa-workspace-inbox--thread-record workspace connection thread))
+                  (record () (niwa-workspace-inbox-thread-record workspace connection thread))
                   (receipt (id) (niwa-workspace-inbox-find-receipt workspace connection id))
                   (session () (niwa-workspace-inbox--resolve-session
                                workspace (plist-get (plist-get (record) :owner) :session)))
@@ -319,7 +319,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                   ((symbol-function 'niwa-workspace-inbox-semantic-request)
                    (lambda (_criterion facts callback) (push (cons (plist-get facts :body) callback) verdicts))))
           (when (memq scenario '(semantic-before semantic-after budget router-bounded router-threadless
-                                 router-assignment-unknown router-assignment-released matcher-changed author-veto
+                                 router-resume router-revoke-launching router-assignment-unknown router-assignment-released matcher-changed author-veto
                                  router-correction router-declined observer-veto
                                  router-observed router-observed-other router-observed-close
                                  router-observed-correction router-observed-promoted
@@ -329,14 +329,14 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
               (when (memq scenario '(semantic-before semantic-after budget router-correction router-declined))
                 (setf (plist-get inbox :semantic) "Match a regression"))
               (when (memq scenario '(router-bounded router-threadless router-correction router-declined
-                                     router-assignment-unknown router-assignment-released
+                                     router-resume router-revoke-launching router-assignment-unknown router-assignment-released
                                      router-observed router-observed-other router-observed-close
                                      router-observed-correction router-observed-promoted
                                      router-observed-promoted-unpublished
                                      router-observed-lost-wake router-promoted-lost-wake))
                 (setf (plist-get inbox :on_new_thread) 'ask-router))
               (when (memq scenario '(router-correction observer-veto router-observed-other router-observed-promoted
-                                     router-assignment-unknown router-assignment-released matcher-changed author-veto
+                                     router-resume router-revoke-launching router-assignment-unknown router-assignment-released matcher-changed author-veto
                                      router-promoted-lost-wake
                                      router-observed-promoted-unpublished))
                 (setq settings (plist-put settings :source '("recording"))))
@@ -619,6 +619,34 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (should (eq (eq scenario 'matcher-changed)
                              (and (string-search "FROZEN-ADMISSION" text) t)))
                  (should-not (string-search "VETOED-ADMISSION" text)))))
+            ((or 'router-resume 'router-revoke-launching)
+             (offer "a" "ROUTER-LEAD")
+             (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
+                   (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
+                   (attempts 0) id)
+               (niwa-inbox-test--take-router chat engine 1)
+               (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                          (lambda (target message &rest args)
+                            (when-let* ((request (plist-get (plist-get message :meta) :request-id)))
+                              (when (= 1 (cl-incf attempts))
+                                (setq id request)
+                                (niwa-workspace-router-reconcile-assignment workspace (record))
+                                (throw 'before-mail t)))
+                            (apply enqueue target message args))))
+                 (should (catch 'before-mail
+                           (niwa-coordination-delegate chat "Resume" nil nil (cons connection thread)) nil))
+                 (should (= attempts 1))
+                 (let ((request (niwa-coordination-inbox-assignment workspace id)))
+                   (should (eq 'launching (plist-get request :status)))
+                   (if (eq scenario 'router-revoke-launching)
+                       (should (eq 'aborted (plist-get (niwa-coordination-revoke-inbox-assignment
+                                                        workspace id (plist-get request :recipient-id)
+                                                        (plist-get (plist-get request :origin) :inbox-route) 'released)
+                                                       :status)))
+                     (niwa-workspace-router-reconcile-assignment workspace (record))
+                     (should (= attempts 2))
+                     (niwa-test--await 5 "Resumed assignment was not delivered"
+                       (eq 'awaiting (plist-get (niwa-coordination-inbox-assignment workspace id) :status))))))))
             ((or 'router-assignment-unknown 'router-assignment-released)
              (offer "a" "ROUTER-LEAD")
              (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
@@ -634,6 +662,13 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (niwa-test--await 5 "Assignment was not committed"
                    (and (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))
                         (plist-get (niwa-agent-control-session-mail-record target mail-id) :wake)))
+                 (let* ((before (niwa-coordination-inbox-assignment workspace id))
+                        (recipient (plist-get before :recipient-id))
+                        (route (plist-get (plist-get before :origin) :inbox-route)))
+                   (should route)
+                   (should-not (niwa-coordination-revoke-inbox-assignment workspace id "other" route 'released))
+                   (should-not (niwa-coordination-revoke-inbox-assignment workspace id recipient nil 'released))
+                   (should (equal before (niwa-coordination-inbox-assignment workspace id))))
                  (should-not (niwa-workspace-inbox-prune-wakes target))
                  (let ((record (niwa-agent-control-session-mail-record target mail-id)))
                    (should (plist-get record :wake))
@@ -644,6 +679,10 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                        (should-not (string-search text (uptake target)))
                        (let ((settled (niwa-coordination--get workspace id)))
                          (should (eq 'aborted (plist-get settled :status)))
+                         (should-not (niwa-coordination-revoke-inbox-assignment
+                                      workspace id (plist-get settled :recipient-id)
+                                      (plist-get (plist-get settled :origin) :inbox-route) 'expired))
+                         (should (equal settled (niwa-coordination-inbox-assignment workspace id)))
                          (should (eq 'released (plist-get settled :inbox-reason)))))
                    (rename-file file backup)
                    (unwind-protect
@@ -671,8 +710,14 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                           (niwa-agent-control-context-mailbox chat)))
                (niwa-inbox-test--take-router chat engine 1)
                (should (niwa-workspace-router-authorized-p chat destination))
-               (offer "b" "ORIGINAL-FOLLOWER")
-               (funcall (cdar verdicts) '(match . "B matched"))
+               (let* ((old (record)) (lead (niwa-workspace-inbox-router-lead workspace old)))
+                 (offer "b" "ORIGINAL-FOLLOWER")
+                 (funcall (cdar verdicts) '(match . "B matched"))
+                 (let ((fresh (record)))
+                   (should (< (plist-get old :rev) (plist-get fresh :rev)))
+                   (should (equal lead (niwa-workspace-inbox-router-lead workspace fresh)))
+                   (should-not (niwa-workspace-inbox-route-to-task workspace old lead id))
+                   (should (equal fresh (record)))))
                (offer "a" "EDITED-AFTER-UPTAKE")
                (offer "b" "EDITED-FOLLOWER")
                (should (= 2 (length verdicts)))
@@ -808,9 +853,9 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                                 (if (and observer (eq target subscriber))
                                     (setq attempted t)
                                   (funcall publish scope record event target facts observer)))))
-                     (should (niwa-workspace-router--decide
-                              workspace (record) (niwa-workspace-router--offered-lead workspace (record))
-                              nil nil (list id other-id)))
+                     (should (niwa-workspace-inbox-route-to-observers
+                              workspace (record) (niwa-workspace-inbox-router-lead workspace (record))
+                              (list id other-id)))
                      (niwa-workspace-inbox-reconcile workspace connection thread)
                      (niwa-test--await 5 "Lead copy publication was not attempted" attempted)
                      (setq other-mail (plist-get (mail other "a") :id))
@@ -916,7 +961,25 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                  (should (eq 'cut (catch 'hand-back
                                     (niwa-workspace-router-hand-back target connection thread "HAND-BACK-REASON" #'ignore)))))
                (should-not (niwa-workspace-inbox-route workspace connection thread))
-               (dotimes (_ 2) (niwa-workspace-inbox-replay workspace connection))
+               (let* ((pending (record)) (rev (plist-get pending :rev))
+                      (pop (symbol-function 'niwa-workspace-inbox-pop-hand-back)) delivered retried)
+                 (cl-letf (((symbol-function 'niwa-workspace-inbox-pop-hand-back)
+                            (lambda (scope conn key current)
+                              (should (= rev current))
+                              (setq delivered (cl-find-if (lambda (msg) (string-prefix-p "hand-back:" (plist-get msg :id)))
+                                                          (niwa-agent-control-context-mailbox chat)))
+                              (funcall pop scope conn key (1- current)))))
+                   (should (niwa-workspace-router-reconcile-hand-back workspace pending)))
+                 (should delivered)
+                 (should (equal pending (record)))
+                 (cl-letf (((symbol-function 'niwa-agent-control-enqueue-session-mail)
+                            (lambda (recipient message &rest args)
+                              (when (string-prefix-p "hand-back:" (plist-get message :id)) (setq retried t))
+                              (apply enqueue recipient message args))))
+                   (dotimes (_ 2) (niwa-workspace-inbox-replay workspace connection)))
+                 (should-not retried)
+                 (should-not (plist-get (record) :hand-backs))
+                 (should (niwa-agent-control-mail-committed-p chat (plist-get delivered :id))))
                (niwa-test--await 5 "Release reason was lost"
                  (= 1 (cl-count-if (lambda (msg) (string-search "HAND-BACK-REASON" (plist-get msg :payload)))
                                    (niwa-agent-control-context-mailbox chat))))))))))))
@@ -944,6 +1007,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
   'semantic-after 'gptel 'semantic-after 'acp
   'budget 'gptel 'budget 'acp
   'router-correction 'gptel 'router-correction 'acp
+  'router-resume 'gptel 'router-revoke-launching 'gptel
   'router-assignment-unknown 'gptel 'router-assignment-unknown 'acp
   'router-assignment-released 'gptel 'router-assignment-released 'acp
   'matcher-changed 'gptel 'matcher-changed 'acp
@@ -1399,7 +1463,7 @@ granted StageReply merely because its own session once was responsible --
 
 (defun niwa-inbox-test--backdate (workspace connection thread-id seconds)
   "Set WORKSPACE's CONNECTION owner on THREAD-ID to SECONDS of inactivity."
-  (let ((thread (niwa-workspace-inbox--thread-record workspace connection thread-id)))
+  (let ((thread (niwa-workspace-inbox-thread-record workspace connection thread-id)))
     (should (niwa-workspace-inbox--tx
              workspace connection thread-id (plist-get thread :rev)
              (lambda (current)
@@ -1954,7 +2018,7 @@ receipt or touches routing: only the connection's own settings are read.")
         (let ((print-length 2) (print-level 2))
           (niwa-workspace-inbox--tx workspace "c" "thread" nil
                                    (lambda (thread) (plist-put thread :events events)))
-          (should (equal events (plist-get (niwa-workspace-inbox--thread-record workspace "c" "thread") :events)))
+          (should (equal events (plist-get (niwa-workspace-inbox-thread-record workspace "c" "thread") :events)))
           (niwa-workspace-inbox--settings-write-all
            workspace (list (list :connection "c" :settings settings)))
           (should (equal settings

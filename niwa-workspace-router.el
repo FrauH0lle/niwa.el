@@ -40,7 +40,7 @@
 (defun niwa-workspace-router--offered-lead (workspace thread)
   "Find THREAD's current offered lead in WORKSPACE."
   (when (niwa-workspace-router--offered-p thread)
-    (niwa-workspace-inbox--router-lead workspace thread)))
+    (niwa-workspace-inbox-router-lead workspace thread)))
 
 (defun niwa-workspace-router--mail-thread (workspace message &optional require-store)
   "Read Router MESSAGE's thread in WORKSPACE.
@@ -53,8 +53,7 @@ With REQUIRE-STORE, refuse missing storage."
                (eq 'REQUEST (plist-get message :type))
                (equal "/root" (plist-get message :recipient))
                (equal (concat "/router/" connection) (plist-get message :sender)))
-      (niwa-workspace-inbox--thread-in (niwa-workspace-inbox--read workspace require-store)
-                                      connection thread-id))))
+      (niwa-workspace-inbox-thread-record workspace connection thread-id require-store))))
 
 (defun niwa-workspace-router-mail-state (session message)
   "Return Router MESSAGE's admission status for SESSION's current offered lead.
@@ -65,18 +64,16 @@ Return `unknown' when its authority cannot be read."
              (meta (plist-get message :meta))
              (epoch (plist-get meta :epoch)))
         (if (and thread (integerp epoch)
-                 (equal (niwa-session-session-id session) (plist-get (niwa-coordination--read workspace) :chat-id)))
+                 (equal (niwa-session-session-id session) (niwa-coordination-workspace-chat-id workspace)))
             (cond
              ((or (not (equal epoch (plist-get thread :epoch)))
                   (not (niwa-workspace-router--offered-p thread)))
               'stale)
              ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread))
-                         (id (plist-get lead :event-id))
-                         (offer (niwa-workspace-inbox--live-offer workspace (plist-get thread :connection) id)))
+                          (id (plist-get lead :event-id)))
                 (and (equal (plist-get meta :event-id) id)
                      (equal (plist-get message :id) (niwa-workspace-router--mail-id thread lead))
-                     (equal (plist-get lead :facts-proof) (niwa-workspace-inbox--facts-proof thread (nth 2 offer)))
-                     (niwa-workspace-inbox--thread-current-p workspace thread)))
+                     (niwa-workspace-inbox-router-lead-current-p workspace thread lead)))
               'deliver)
              (t 'waiting))
           'hold))
@@ -104,7 +101,7 @@ Return `unknown' when its authority cannot be read."
          (thread-id (plist-get thread :thread-id))
          (mail-id (niwa-workspace-router--mail-id thread event))
          (id (plist-get event :event-id))
-         (bounded (niwa-workspace-inbox--event id (plist-get thread :epoch) facts)))
+         (bounded (niwa-workspace-inbox-bounded-event id (plist-get thread :epoch) facts)))
     (cond
      ((niwa-agent-control-session-mail-record session mail-id)
       (niwa-workspace-router--wake session mail-id))
@@ -147,53 +144,7 @@ Return `unknown' when its authority cannot be read."
       (and (eq 'owner (niwa-coordination-turn-kind session))
            (not (niwa-plan-read-only-p session))
            (equal (niwa-session-session-id session)
-                  (plist-get (niwa-coordination--read (niwa-session-workspace session)) :chat-id))))))
-
-(defun niwa-workspace-router--decide (workspace thread lead &optional task assignment observers seen)
-  "Commit THREAD's Router decision for LEAD in WORKSPACE.
-With TASK, bind it and optionally reserve ASSIGNMENT.  With OBSERVERS,
-subscribe them without binding a task; SEEN already read LEAD's current
-revision.  Otherwise decline."
-  (when (and task (not assignment)
-             (not (memq (car (niwa-workspace-inbox-session-status workspace task nil t)) '(:live :resumed))))
-    (user-error "The Router can only bind a saved, available task"))
-  (when (equal lead (niwa-workspace-router--offered-lead workspace thread))
-    (let* ((outcome (if task 'router-routed 'router-declined))
-           (epoch (plist-get thread :epoch))
-           (subscriptions (mapcar (lambda (id) (cons id (1+ (plist-get thread :rev)))) observers))
-           (now (float-time))
-           (template (and task (stringp (plist-get thread :thread-id))
-                          (plist-get (plist-get (niwa-workspace-inbox-connection-settings
-                                                workspace (plist-get thread :connection)) :outbox)
-                                     :routing_reply))))
-      (niwa-workspace-inbox--tx
-       workspace (plist-get thread :connection) (plist-get thread :thread-id) (plist-get thread :rev)
-       (lambda (fresh)
-         (when (niwa-workspace-router--offered-p fresh)
-           (setf (plist-get fresh :events)
-                 (mapcar (lambda (event)
-                           (cond
-                            ((not (and (eq 'held (plist-get event :phase))
-                                       (eq 'router (plist-get event :role))
-                                       (equal epoch (plist-get event :epoch))))
-                             event)
-                            (observers
-                             (niwa-workspace-inbox--observed-event
-                              event subscriptions
-                              (and (equal (plist-get event :event-id) (plist-get lead :event-id)) seen)))
-                            (t (plist-put (plist-put event :phase 'dropped) :outcome outcome))))
-                         (plist-get fresh :events)))
-           (when task
-             (setf (plist-get fresh :owner)
-                   (list :session task :rule nil :kind 'router :lead (plist-get lead :event-id)
-                         :created (not assignment) :last-activity now)))
-           (setf (plist-get fresh :router)
-                 (if observers
-                     (list :state 'observed :subscriptions subscriptions)
-                   (append (list :state (if task 'routed 'declined) :assignment assignment)
-                           (when (and (stringp template) (not (string-blank-p template)))
-                             (list :reply-template template)))))
-           fresh))))))
+                  (niwa-coordination-workspace-chat-id (niwa-session-workspace session)))))))
 
 (defun niwa-workspace-router-complete-turn (fsm)
   "Decline only undecided Router mail actually taken up by successful FSM."
@@ -213,7 +164,7 @@ revision.  Otherwise decline."
             (niwa-agent-control-acknowledge-mail session (list message)))
            ((when-let* ((lead (niwa-workspace-router--offered-lead workspace thread))
                         ((string-prefix-p (niwa-workspace-router--lead-prefix thread lead) (plist-get message :id)))
-                        ((niwa-workspace-router--decide workspace thread lead)))
+                        ((niwa-workspace-inbox-decline-route workspace thread lead)))
               (niwa-agent-control-acknowledge-mail session (list message))
               (niwa-workspace-inbox-reconcile workspace (plist-get thread :connection) (plist-get thread :thread-id))))))))))
 
@@ -235,13 +186,13 @@ revision.  Otherwise decline."
 (defun niwa-workspace-router-authorized-p (session destination)
   "Can SESSION route DESTINATION using mail received in its active turn?"
   (niwa-workspace-router--authorized-lead
-   session (niwa-workspace-inbox--thread-record (niwa-session-workspace session) (car destination) (cdr destination))))
+   session (niwa-workspace-inbox-thread-record (niwa-session-workspace session) (car destination) (cdr destination))))
 
 (defun niwa-workspace-router--tool-offer (session destination)
   "Return SESSION's authorized Router thread and lead for DESTINATION.
 Return nil for an ordinary owner bind, never for a stale Router offer."
   (let* ((prefix (niwa-workspace-router--mail-prefix (car destination) (cdr destination)))
-         (thread (niwa-workspace-inbox--thread-record
+         (thread (niwa-workspace-inbox-thread-record
                   (niwa-session-workspace session) (car destination) (cdr destination))))
     (when (or (niwa-workspace-router--offered-p thread)
               (cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session)))
@@ -254,7 +205,9 @@ Return nil when there is no Router offer for the tool to decide."
   (when-let* ((offer (niwa-workspace-router--tool-offer session destination)))
     (let ((workspace (niwa-session-workspace session)))
       (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination))
-      (unless (niwa-workspace-router--decide workspace (car offer) (cadr offer) task)
+      (unless (memq (car (niwa-workspace-inbox-session-status workspace task nil t)) '(:live :resumed))
+        (user-error "The Router can only bind a saved, available task"))
+      (unless (niwa-workspace-inbox-route-to-task workspace (car offer) (cadr offer) task)
         (user-error "This Router offer changed; no task was bound"))
       (niwa-workspace-inbox-reconcile workspace (car destination) (cdr destination))
       t)))
@@ -264,9 +217,8 @@ Return nil when there is no Router offer for the tool to decide."
 Bind no task.  Return nil when there is no Router offer for the tool to decide."
   (when-let* ((offer (niwa-workspace-router--tool-offer session destination)))
     (let ((workspace (niwa-session-workspace session)))
-      (niwa-workspace-inbox--prepare-observer workspace id (niwa-session-execution-target session))
-      (unless (niwa-workspace-router--decide
-               workspace (car offer) (cadr offer) nil nil (list id)
+      (unless (niwa-workspace-inbox-route-to-observers
+               workspace (car offer) (cadr offer) (list id)
                ;; Authority spans revisions, but only the exact copy taken up counts as read.
                (and (equal id (niwa-session-session-id session))
                     (member (niwa-workspace-router--mail-id (car offer) (cadr offer))
@@ -284,18 +236,17 @@ Store ASSIGNMENT, resolved LAUNCH-REQUEST and ORIGIN before creating a task."
            (launch (niwa-launch-resolve launch-request))
            (task (niwa-session-persistence-allocate-session-id
                   (niwa-session-artifacts-sessions-dir workspace))))
-      (unless (niwa-workspace-router--decide
+      (unless (niwa-workspace-inbox-route-to-task
                workspace (car offer) (cadr offer) task (list :id id :launch launch :assignment assignment :origin origin))
         (user-error "This Router offer changed; no task was started"))
       (niwa-workspace-inbox-reconcile workspace (car destination) (cdr destination))
-      (or (niwa-coordination--get workspace id)
-          (user-error "Router start is reserved; the assignment is not yet available")))))
+      (niwa-coordination-inbox-assignment workspace id))))
 
 (defun niwa-workspace-router-create-task (workspace thread)
   "Create WORKSPACE's reserved Router task for THREAD using its saved launch."
   (let* ((intent (plist-get (plist-get thread :router) :assignment))
          (id (plist-get intent :id)))
-    (niwa-coordination--launch-resolved-task
+    (niwa-coordination-launch-resolved-task
      workspace (format "Task %s" (substring id 2 8)) (plist-get intent :launch)
      (plist-get (plist-get thread :owner) :session) t)))
 
@@ -305,20 +256,11 @@ Store ASSIGNMENT, resolved LAUNCH-REQUEST and ORIGIN before creating a task."
               ((plist-get owner :created))
               (intent (plist-get (plist-get thread :router) :assignment))
               (id (plist-get intent :id)))
-    (let ((request (niwa-coordination--get workspace id)))
-      (pcase (niwa-coordination--phase request)
-        ('launching
-         ;; A crash after the request write can leave no mailbox copy.
-         (unless (member id niwa-coordination--sending)
-           (niwa-coordination--dispatch-assignment workspace request)))
-        ((or 'nil 'failed)
-         (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
-           (when (memq (plist-get (niwa-coordination--get workspace id) :status) '(nil failed))
-             (niwa-coordination--request
-              workspace chat id (plist-get owner :session) (plist-get intent :assignment) (plist-get intent :launch)
-              (plist-put (copy-sequence (plist-get intent :origin)) :inbox-route
-                         (list (plist-get thread :connection) (plist-get thread :thread-id)
-                               (plist-get owner :lead) (plist-get thread :epoch)))))))))))
+    (niwa-coordination-resume-assignment
+     workspace id (plist-get owner :session) (plist-get intent :assignment) (plist-get intent :launch)
+     (plist-put (copy-sequence (plist-get intent :origin)) :inbox-route
+                (list (plist-get thread :connection) (plist-get thread :thread-id)
+                      (plist-get owner :lead) (plist-get thread :epoch))))))
 
 (defun niwa-workspace-router-assignment-state (session message)
   "Check Router MESSAGE for SESSION, returning `current', `stale' or `unknown'.
@@ -329,46 +271,16 @@ Settle a proven revocation before allowing the mailbox to retire it."
              (route (plist-get (plist-get meta :origin) :inbox-route))
              (workspace (niwa-session-workspace session))
              (recipient (niwa-session-session-id session))
-             (thread (niwa-workspace-inbox--thread-in (niwa-workspace-inbox--read workspace t)
-                                                     (nth 0 route) (nth 1 route)))
-             (owner (plist-get thread :owner))
-             (router (plist-get thread :router))
-             (lead (niwa-workspace-inbox--event-in thread (nth 2 route)))
-             (settings (niwa-workspace-inbox-connection-settings workspace (car route))))
+             (reason (niwa-workspace-inbox-assignment-revocation workspace id recipient route)))
         (cond
          ((not (and (stringp id) (eq 'REQUEST (plist-get message :type))
                     (equal "/root" (plist-get message :recipient))
                     (equal (concat "request:" id) (plist-get message :id)))) 'stale)
-         ((and (eq 'routed (plist-get router :state))
-               (plist-get owner :created)
-               (eq 'router-routed (plist-get lead :outcome))
-               (not (niwa-workspace-inbox--inactive-p owner settings))
-               (not (plist-get settings :removed))
-               (equal route (list (plist-get thread :connection) (plist-get thread :thread-id)
-                                  (plist-get owner :lead) (plist-get thread :epoch)))
-               (equal id (plist-get (plist-get router :assignment) :id))
-               (equal (plist-get owner :session) recipient)) 'current)
+         ((not reason) 'current)
          (t
-          (let ((reason (or (and (equal (nth 3 route) (plist-get lead :epoch))
-                                 (or (plist-get lead :assignment-revocation)
-                                     (and (not (eq 'router-routed (plist-get lead :outcome)))
-                                          (plist-get lead :outcome))))
-                            (and (plist-get settings :removed) 'connection-removed)
-                            (and (niwa-workspace-inbox--inactive-p owner settings) 'expired)
-                            'stale)))
-            (when (niwa-coordination--update
-                   workspace id
-                   (lambda (request)
-                     (if (and (memq (niwa-coordination--phase request) '(launching awaiting))
-                              (equal recipient (plist-get request :recipient-id))
-                              (equal route (plist-get (plist-get request :origin) :inbox-route)))
-                         (let ((next (copy-sequence request)))
-                           (cl-remf next :unknown-from)
-                           (plist-put (plist-put (plist-put next :status 'aborted) :inbox-reason reason)
-                                      :assignment-acknowledged t))
-                       request)))
-              (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
-                                       "Router assignment %s stopped by Inbox: %s" id reason)))
+          (when (niwa-coordination-revoke-inbox-assignment workspace id recipient route reason)
+            (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
+                                     "Router assignment %s stopped by Inbox: %s" id reason))
           'stale)))
     (error 'unknown)))
 
@@ -378,27 +290,21 @@ Call CALLBACK after the chat notice and release are durable."
   (unless (and (stringp reason) (<= 1 (length (string-trim reason)) 240))
     (user-error "Hand-back needs a short reason (up to 240 characters)"))
   (let* ((workspace (niwa-session-workspace session))
-         (record (niwa-workspace-inbox--thread-record workspace connection thread))
+         (record (niwa-workspace-inbox-thread-record workspace connection thread))
          (owner (plist-get record :owner))
          (assignment (plist-get (plist-get record :router) :assignment))
          (id (niwa-session-session-id session)))
     (unless (and owner (eq 'owner (niwa-coordination-turn-kind session))
                  (equal id (plist-get owner :session)))
       (user-error "Only the responsible session can hand back this thread"))
-    (when (and assignment
-               (not (plist-get (niwa-coordination--get workspace (plist-get assignment :id))
-                               :assignment-acknowledged)))
-      (user-error "The Router assignment has not reached this task yet"))
+    (when assignment
+      (niwa-coordination-inbox-assignment workspace (plist-get assignment :id) t))
     (let ((notice (list (plist-get record :epoch) id reason)))
-      (unless (niwa-workspace-inbox--tx
-               workspace connection thread (plist-get record :rev)
-               (lambda (current)
-                 (plist-put (niwa-workspace-inbox--end-thread current) :hand-backs
-                            (append (plist-get current :hand-backs) (list notice)))))
+      (unless (niwa-workspace-inbox-hand-back workspace connection thread (plist-get record :rev) notice)
         (user-error "This Inbox binding changed; the thread was not handed back"))
       (niwa-workspace-inbox-reconcile workspace connection thread)
       (funcall callback
-               (if (member notice (plist-get (niwa-workspace-inbox--thread-record workspace connection thread) :hand-backs))
+               (if (member notice (plist-get (niwa-workspace-inbox-thread-record workspace connection thread) :hand-backs))
                    (list :status 'error :result "Thread released; chat notice is saved for retry")
                  (list :result "Thread handed back"))))))
 
@@ -416,8 +322,7 @@ Call CALLBACK after the chat notice and release are durable."
              chat (list :type 'REPORT :id mail-id :sender sender :recipient "/root" :timestamp (current-time)
                         :payload (format "Task handed back Inbox thread %s / %s: %s" connection key reason))
              nil))
-          (niwa-workspace-inbox--tx workspace connection key (plist-get thread :rev)
-                                    (lambda (current) (plist-put current :hand-backs (cdr (plist-get current :hand-backs)))))
+          (niwa-workspace-inbox-pop-hand-back workspace connection key (plist-get thread :rev))
           t)
       (error
        (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa

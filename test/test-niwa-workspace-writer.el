@@ -303,7 +303,7 @@
             (should-not (file-exists-p (file-name-concat root "dispatched")))
             ;; Re-subscribing the same recipient cannot revive its old copy.
             (niwa-workspace-inbox--bind workspace connection "thread" "primary" "alice-rule")
-            (should (= 2 (plist-get (niwa-workspace-inbox--thread-record workspace connection "thread") :epoch)))
+            (should (= 2 (plist-get (niwa-workspace-inbox-thread-record workspace connection "thread") :epoch)))
             (niwa-workspace-inbox--change-observer workspace connection "thread" "observer" t)
             (should (niwa-workspace-inbox-claim-dispatch
                      (niwa-session-create "Observer" workspace root "observer") message)))

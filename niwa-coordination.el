@@ -176,6 +176,10 @@ Keep mailbox and session operations outside FUNCTION."
                       (niwa-coordination--mark-initialized-op workspace))))))
   store)
 
+(defun niwa-coordination-workspace-chat-id (workspace)
+  "Return WORKSPACE's chat ID or nil, propagating store read failures."
+  (plist-get (niwa-coordination--read workspace) :chat-id))
+
 (defun niwa-coordination-requests (workspace)
   "Return WORKSPACE's request records, oldest first."
   (plist-get (niwa-coordination--read workspace) :requests))
@@ -584,6 +588,42 @@ Notify SETTLED of the outcome if supplied."
       (user-error "Request %s could not be delivered to task session %s" id task-id)))
   (niwa-coordination--get workspace id))
 
+(defun niwa-coordination-inbox-assignment (workspace id &optional require-ack)
+  "Return WORKSPACE's request ID or signal if the reservation is pending.
+With REQUIRE-ACK, require delivery to the task before hand-back."
+  (let ((request (niwa-coordination--get workspace id)))
+    (when (and require-ack (not (plist-get request :assignment-acknowledged)))
+      (user-error "The Router assignment has not reached this task yet"))
+    (or request (user-error "Router start is reserved; the assignment is not yet available"))))
+
+(defun niwa-coordination-resume-assignment (workspace id recipient assignment launch origin)
+  "Resume WORKSPACE request ID to RECIPIENT with ASSIGNMENT, LAUNCH and ORIGIN."
+  (let ((request (niwa-coordination--get workspace id)))
+    (pcase (niwa-coordination--phase request)
+      ('launching
+       ;; A crash after the request write can leave no mailbox copy.
+       (unless (member id niwa-coordination--sending)
+         (niwa-coordination--dispatch-assignment workspace request)))
+      ((or 'nil 'failed)
+       (let ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace))))
+         (when (memq (plist-get (niwa-coordination--get workspace id) :status) '(nil failed))
+           (niwa-coordination--request workspace chat id recipient assignment launch origin)))))))
+
+(defun niwa-coordination-revoke-inbox-assignment (workspace id recipient route reason)
+  "Abort WORKSPACE request ID for REASON only while RECIPIENT and ROUTE match.
+Return the aborted record or nil if the request is no longer revocable."
+  (niwa-coordination--update
+   workspace id
+   (lambda (request)
+     (if (and (memq (niwa-coordination--phase request) '(launching awaiting))
+              (equal recipient (plist-get request :recipient-id))
+              (equal route (plist-get (plist-get request :origin) :inbox-route)))
+         (let ((next (copy-sequence request)))
+           (cl-remf next :unknown-from)
+           (plist-put (plist-put (plist-put next :status 'aborted) :inbox-reason reason)
+                      :assignment-acknowledged t))
+       request))))
+
 (defun niwa-coordination--hold-for-model (session request message invalid-model)
   "Keep REQUEST's unread MESSAGE in SESSION after an INVALID-MODEL value.
 Notify the owner once, and leave an unwaking note for a live requester."
@@ -730,10 +770,10 @@ Save its resolved preset, provider and effort before dispatch.  Return the
 resolved launch paired with the task id.  SESSION-ID is an optional
 identity already reserved by the caller.  Record EXTERNALLY-TRIGGERED origin
 before setting up the session's prompt."
-  (niwa-coordination--launch-resolved-task
+  (niwa-coordination-launch-resolved-task
    workspace name (niwa-launch-resolve launch-request) session-id externally-triggered))
 
-(defun niwa-coordination--launch-resolved-task
+(defun niwa-coordination-launch-resolved-task
     (workspace name launch session-id &optional externally-triggered)
   "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH.
 Register EXTERNALLY-TRIGGERED origin before creating its buffer."

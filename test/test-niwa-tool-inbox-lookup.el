@@ -58,7 +58,7 @@
                         answer)
                       (parsed () (json-parse-string (answer) :object-type 'plist))
                       (subscribers (ids)
-                        (let ((thread (niwa-workspace-inbox--thread-record workspace "route" "issue:2")))
+                        (let ((thread (niwa-workspace-inbox-thread-record workspace "route" "issue:2")))
                           (niwa-workspace-inbox--tx
                            workspace "route" "issue:2" (plist-get thread :rev)
                            (lambda (record)

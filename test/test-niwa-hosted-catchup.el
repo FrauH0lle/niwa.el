@@ -88,7 +88,7 @@ Configured reply guidance rides the task's first Inbox mail."
   (niwa-catchup-test--with-workspace
     (let* ((source (file-name-concat root "source"))
            (connection "recording-01")
-           (events (lambda () (plist-get (niwa-workspace-inbox--thread-record
+           (events (lambda () (plist-get (niwa-workspace-inbox-thread-record
                                           workspace connection niwa-catchup-test--thread) :events))))
       (make-directory source)
       (niwa-catchup-test--settings workspace connection)
@@ -254,7 +254,7 @@ Skip unless the parent test provided a store."
                 (niwa-test--await 10 "Restarted adapter did not acknowledge both events"
                   (equal '("c1" "c2") (niwa-catchup-test--received adapter)))
                 (prin1 (list
-                        :events (plist-get (niwa-workspace-inbox--thread-record
+                        :events (plist-get (niwa-workspace-inbox-thread-record
                                             workspace connection niwa-catchup-test--thread) :events)
                         :turns-one (niwa-catchup-test--turns "CATCHUP-ONE")
                         :turns-two (niwa-catchup-test--turns "CATCHUP-TWO")

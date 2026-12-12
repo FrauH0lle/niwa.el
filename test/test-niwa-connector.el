@@ -638,7 +638,7 @@ Return its exit status; a connector refusal exits with 73."
           (should task)
           (should (eq 'owner (plist-get route :kind)))
           (should-not (plist-get route :rule))
-          (should (= 1 (plist-get (niwa-workspace-inbox--thread-record workspace connection thread) :epoch)))
+          (should (= 1 (plist-get (niwa-workspace-inbox-thread-record workspace connection thread) :epoch)))
           (should (eq 'draft-only (niwa-workspace-inbox-effective-permission workspace connection thread)))
           (should-error (niwa-coordination-delegate chat "Replace" nil nil (cons connection thread))
                         :type 'user-error)
@@ -807,7 +807,7 @@ Return its exit status; a connector refusal exits with 73."
                 (eq 'deliver (plist-get (stored "later") :phase)))
               (should (member "close" acknowledged))
               (should (eq 'closed (plist-get (stored "close") :outcome)))
-              (should (= 1 (cl-count "close" (plist-get (niwa-workspace-inbox--thread-record
+              (should (= 1 (cl-count "close" (plist-get (niwa-workspace-inbox-thread-record
                                                    workspace connection "issue:3") :events)
                                      :key (lambda (item) (plist-get item :event-id)) :test #'equal))))))))))
 

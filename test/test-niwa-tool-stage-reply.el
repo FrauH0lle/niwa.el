@@ -238,7 +238,7 @@ current.")
     (niwa-stage-reply-test--await-claim workspace connection "ev-nogen")
     (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-nogen"))
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
-      (let ((thread (niwa-workspace-inbox--thread-record workspace connection "th-nogen")))
+      (let ((thread (niwa-workspace-inbox-thread-record workspace connection "th-nogen")))
         (niwa-workspace-inbox--tx
          workspace connection "th-nogen" (plist-get thread :rev)
          (lambda (record)

@@ -57,7 +57,7 @@
 (require 'niwa-workspace-writer)
 (require 'niwa-utilities)
 
-(declare-function niwa-coordination--read "niwa-coordination" (workspace))
+(declare-function niwa-coordination-workspace-chat-id "niwa-coordination" (workspace))
 (declare-function niwa-coordination--session-buffer "niwa-coordination" (workspace id))
 (declare-function niwa-coordination-mail-seen-p "niwa-coordination" (buffer mail-id))
 (declare-function niwa-collaboration-notify-history-changed
@@ -364,7 +364,7 @@ session and is copied to no chat."
   "Publish SEND's one-line receipt to WORKSPACE chat without waking it."
   (when (eq 'pending (plist-get send :chat-receipt))
     (condition-case err
-        (when-let* ((chat-id (plist-get (niwa-coordination--read workspace) :chat-id))
+        (when-let* ((chat-id (niwa-coordination-workspace-chat-id workspace))
                     (buffer (niwa-coordination--session-buffer workspace chat-id)))
           (niwa-workspace-outbox--publish-receipt workspace buffer (plist-get send :id)))
       (error
@@ -410,7 +410,7 @@ session and is copied to no chat."
                (eligible (and (equal (plist-get binding :epoch) (plist-get send :thread-epoch))
                               (plist-get binding :subscriptions)))
                (_ (require 'niwa-coordination))
-               (chat (plist-get (niwa-coordination--read workspace) :chat-id))
+               (chat (niwa-coordination-workspace-chat-id workspace))
                (writer (and eligible (niwa-workspace-inbox--resolve-session workspace (plist-get send :session-id))))
                (target (and writer (niwa-session-execution-target writer)))
                (left (cl-remove-if (lambda (subscription)
