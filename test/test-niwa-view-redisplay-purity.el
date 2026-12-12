@@ -74,7 +74,16 @@ A command in a header runs on a click, not while the header is formatted."
     (when (eq (car-safe (car-safe body)) 'declare) (setq body (cdr body)))
     (eq (car-safe (car-safe body)) 'interactive)))
 
+(defvar test-niwa-redisplay-purity--scan-cache nil
+  "The (DEFINITIONS . PRODUCERS) result of the first scan in this process.")
+
 (defun test-niwa-redisplay-purity--scan ()
+  "Return the cached `test-niwa-redisplay-purity--scan-1' result."
+  (or test-niwa-redisplay-purity--scan-cache
+      (setq test-niwa-redisplay-purity--scan-cache
+            (test-niwa-redisplay-purity--scan-1))))
+
+(defun test-niwa-redisplay-purity--scan-1 ()
   "Return (DEFINITIONS . PRODUCERS) for the repository's root libraries.
 DEFINITIONS maps a function name to its bodies.  PRODUCERS maps a label
 to the forms a header, tab or mode line evaluates: each `:eval' form and
