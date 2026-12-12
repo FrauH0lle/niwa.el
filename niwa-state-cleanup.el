@@ -51,17 +51,7 @@ NOW is target time.  Keep symlinks, unknown names, and files over 32 MiB."
   (dolist (directory (niwa-session-control-fs-list-directory
                       (file-name-concat root "sessions") "\\`[^.]"))
     (when (file-directory-p directory)
-      (niwa-session-durability--assert-no-pid-lock directory)
-      (when (file-directory-p (file-name-concat directory ".lease"))
-        (let ((records (niwa-session-durability--read-records
-                        (niwa-session-durability--generation-paths
-                         (file-name-concat directory ".lease")))))
-          (unless (cl-every #'niwa-session-durability-valid-lease-p records)
-            (error "Unreadable session ownership prevents artifact cleanup: %s" directory))
-          (unless (memq (niwa-session-durability--lease-state-of
-                         directory (niwa-session-durability--head-of-records records))
-                        '(owned available expired))
-            (error "Foreign session owner prevents artifact cleanup: %s" directory)))))))
+      (niwa-session-durability-assert-cleanup-safe directory))))
 
 (defun niwa-state-cleanup--references (root names)
   "Return referenced NAMES after a complete target-side search under ROOT.

@@ -673,25 +673,17 @@ attempting to rewrite an existing decision fails."
              (directory
               (and session-dir
                    (niwa-session-durability--lease-path session-dir)))
-             (current
-              (and directory
-                   ;; The owner's authority to decide: never past a
-                   ;; generation it cannot read.
-                   (niwa-session-durability--strict-lease-head directory)))
-             (now
-              (and current
-                   (niwa-session-durability-target-time directory)))
+             (authority (and directory
+                             (niwa-session-durability-lease-authority directory)))
+             (current (plist-get authority :head))
+             (now (plist-get authority :now))
              (request
               (and directory
                    (niwa-session-durability-valid-lease-p current)
                    (niwa-session-transfer--current-request
                     directory current session-id now))))
         (unless (and session-dir session-id
-                     (niwa-session-durability-valid-lease-p current)
-                     (equal niwa-session-durability--client-id
-                            (plist-get current :client-id))
-                     (memq (plist-get current :status) '(active publishing))
-                     (> (plist-get current :expires-at) now)
+                     (plist-get authority :owned)
                      request)
           (error "No current control-transfer request"))
         (niwa-session-transfer--directory directory "requests")
@@ -763,10 +755,12 @@ acceptance alone never changes the lease owner."
          (session-dir (niwa-session-save-path session))
          (directory (and session-dir
                          (niwa-session-durability--lease-path session-dir)))
-         (current (and directory
-                       (niwa-session-durability--strict-lease-head directory)))
-         (now (and directory
-                   (niwa-session-durability-target-time directory)))
+         (authority (and directory
+                         (niwa-session-durability-lease-authority directory)))
+         (current (plist-get authority :head))
+         ;; Release requires a working target clock even without a head.
+         (now (or (plist-get authority :now)
+                  (and directory (niwa-session-durability-target-time directory))))
          (release-generation
           (or (plist-get transfer :release-generation)
               (and (niwa-session-durability-valid-lease-p current)
@@ -804,9 +798,7 @@ acceptance alone never changes the lease owner."
                      (eq (plist-get transfer :state) 'quiescing)
                      request
                      (eq (plist-get decision :decision) 'grant)
-                     (niwa-session-durability-valid-lease-p current)
-                     (niwa-session-durability--owned-lease-record-p
-                      current directory now)
+                     (plist-get authority :owned)
                      (equal (plist-get bound :generation)
                             (plist-get current :generation))
                      (natnump (plist-get request :generation))

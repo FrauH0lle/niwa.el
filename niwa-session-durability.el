@@ -1356,6 +1356,15 @@ already taken for the surrounding operation."
                 (plist-get lease :client-id))
          (> (plist-get lease :expires-at) now))))
 
+(defun niwa-session-durability-lease-authority (directory)
+  "Return the strict lease :head, target :now and :owned verdict for DIRECTORY.
+An empty head needs no clock reading.  A claim is not authority to act."
+  (let* ((head (niwa-session-durability--strict-lease-head directory))
+         (now (and head (niwa-session-durability-target-time directory))))
+    (list :head head :now now
+          :owned (and head (niwa-session-durability--owned-lease-record-p
+                            head directory now)))))
+
 (defun niwa-session-durability-lease-acquire
     (session-dir buffer-name &optional session token force no-prompt)
   "Acquire SESSION-DIR's portable lease for BUFFER-NAME.
@@ -2273,6 +2282,23 @@ remote target each extra read is a round trip the user waits through."
            (plist-get lease :client-id))
     'owned)
    (t 'foreign)))
+
+(defun niwa-session-durability-assert-cleanup-safe (session-dir)
+  "Signal if SESSION-DIR has unreadable or foreign ownership.
+Cleanup uses display state: even our pending claim counts as owned."
+  (niwa-session-durability--assert-no-pid-lock session-dir)
+  (let ((directory (file-name-concat session-dir ".lease")))
+    (when (file-directory-p directory)
+      (let ((records (niwa-session-durability--read-records
+                      (niwa-session-durability--generation-paths directory))))
+        (unless (cl-every #'niwa-session-durability-valid-lease-p records)
+          (error "Unreadable session ownership prevents artifact cleanup: %s"
+                 session-dir))
+        (unless (memq (niwa-session-durability--lease-state-of
+                       session-dir (niwa-session-durability--head-of-records records))
+                      '(owned available expired))
+          (error "Foreign session owner prevents artifact cleanup: %s"
+                 session-dir))))))
 
 (defun niwa-session-durability-lease-release (session-dir &optional session token)
   "Release this client's portable lease for SESSION-DIR.
