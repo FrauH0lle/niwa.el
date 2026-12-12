@@ -232,6 +232,23 @@ Ordinary Read/Grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.
 
+### Context meter (opt-in)
+
+With `niwa-context-meter` non-nil (default nil) the `context-meter`
+reminder fires at every root request after the first response, so the model
+sees its own state without any earlier message being rewritten:
+
+```
+[meter] context 3,030 / 200,000 tokens | total in 4,500 (cached 1,500) out 50 | 2.3 min elapsed
+```
+
+Context size and window come from the compaction token baseline; totals sum
+each recorded response's usage (total in = input + cached); elapsed time counts from the first recorded response. Cost is
+omitted because niwa has no price table. gptel only: the Claude Code engine
+does not record this baseline, so no line is delivered there. The shape
+follows Freehand's status line; enable it only to measure it with the
+harness benchmark.
+
 ### Changing prompt observations
 
 Named workspace guidance, environment/date, memory indexes, compact skill

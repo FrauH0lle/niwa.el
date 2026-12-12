@@ -47,6 +47,21 @@ token usage remains authoritative once a request has completed."
 (defvar-local niwa-compact-estimation--known-token-baseline nil
   "Last known non-compaction request token baseline plist.")
 
+(defvar-local niwa-compact-estimation--usage-totals nil
+  "Running plist (:input :cached :output :started) over recorded responses.
+Feeds the opt-in `niwa-context-meter'; :started is a `float-time'.")
+
+(defun niwa-compact-estimation--accumulate-usage (usage)
+  "Add provider USAGE plist (:input :cached :output) to the running totals."
+  (let ((totals (or niwa-compact-estimation--usage-totals
+                    (list :input 0 :cached 0 :output 0
+                          :started (float-time)))))
+    (dolist (key '(:input :cached :output))
+      (let ((n (plist-get usage key)))
+        (when (natnump n)
+          (setq totals (plist-put totals key (+ n (plist-get totals key)))))))
+    (setq niwa-compact-estimation--usage-totals totals)))
+
 (defun niwa-compact-estimation--file-local-variables-start ()
   "Return position where file-local variables block begins, or nil.
 Searches forward from beginning of buffer for the first Local Variables
@@ -191,6 +206,7 @@ count never becomes the baseline for the chat buffer."
                          provider-count
                        fresh-estimate))
              (request-id (plist-get info :niwa-request-id)))
+        (niwa-compact-estimation--accumulate-usage provider-usage)
         (setq niwa-compact-estimation--known-token-baseline
               (list :tokens chosen
                     :source source

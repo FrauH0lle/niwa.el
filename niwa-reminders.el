@@ -207,6 +207,7 @@ only when a frozen agent template must survive a cold session resume."
     (compaction-available
      niwa-reminders-make-compaction-available ratio)
     (token-usage niwa-reminders-make-token-usage token-usage)
+    (context-meter niwa-reminders-make-context-meter no-args)
     (agent-listing-delta
      niwa-reminders-make-agent-listing-delta no-args)
     (max-turns-warning niwa-reminders-make-max-turns-warning ratio)
@@ -1088,6 +1089,49 @@ context and INTERVAL defaults to 4 turns."
                           pct tokens threshold-tokens)))
      :interval (or interval 4))))
 
+(defcustom niwa-context-meter nil
+  "When non-nil, tell the model its own context size, usage and elapsed time.
+One compact line is delivered at each root request after the first, as
+a `context-meter' reminder (appended, so earlier messages stay cached).
+Off by default until the harness benchmark shows it helps."
+  :type 'boolean
+  :group 'niwa)
+
+(defun niwa-reminders--context-meter-line ()
+  "Return the meter line for the current chat buffer, or nil before a response."
+  (when-let* ((buf (niwa-reminders--current-buffer)))
+    (with-current-buffer buf
+      (let ((base niwa-compact-estimation--known-token-baseline)
+            (sum niwa-compact-estimation--usage-totals))
+        (when (and base sum (natnump (plist-get base :tokens)))
+          (let* ((input (plist-get sum :input))
+                 (cached (plist-get sum :cached))
+                 (window (plist-get base :model-context-window)))
+            ;; Cost is omitted: niwa keeps no price table, so it is never known.
+            (format "[meter] context %s%s tokens | total in %s (cached %s) out %s | %.1f min elapsed"
+                    (niwa-reminders--group (plist-get base :tokens))
+                    (if (natnump window)
+                        (concat " / " (niwa-reminders--group window)) "")
+                    (niwa-reminders--group (+ input cached))
+                    (niwa-reminders--group cached)
+                    (niwa-reminders--group (plist-get sum :output))
+                    (/ (- (float-time) (plist-get sum :started)) 60))))))))
+
+(defun niwa-reminders--group (n)
+  "Format N with thousands separators."
+  (replace-regexp-in-string "\\([0-9]\\)\\(\\([0-9][0-9][0-9]\\)+\\)\\'"
+                            "\\1,\\2" (number-to-string n)))
+
+(defun niwa-reminders-make-context-meter ()
+  "Create the opt-in `context-meter' reminder (see `niwa-context-meter')."
+  (niwa-reminder-create
+   :type 'context-meter
+   :recipe '(context-meter)
+   :trigger (lambda (_session)
+              (and niwa-context-meter (niwa-reminders--context-meter-line) t))
+   :content (lambda (_session) (niwa-reminders--context-meter-line))
+   :interval nil))
+
 (defun niwa-reminders-make-agent-listing-delta ()
   "Create the `agent-listing-delta' reminder.
 
@@ -1489,6 +1533,7 @@ reminder names its own type, so the guard needs no second list."
     (dolist (make (list #'niwa-reminders-make-pending-events
                         #'niwa-reminders-make-compaction-available
                         #'niwa-reminders-make-token-usage
+                        #'niwa-reminders-make-context-meter
                         #'niwa-reminders-make-agent-listing-delta
                         #'niwa-reminders-make-plan-mode
                         #'niwa-reminders-make-edited-file

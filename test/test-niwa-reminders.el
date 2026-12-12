@@ -2076,6 +2076,36 @@ this collapses both shapes to the delivered text."
     (should (equal today (niwa-session-last-observed-date session)))
     (should-not (niwa-reminders--should-fire-p r 1 session))))
 
+(niwa-deftest niwa-reminders-context-meter ()
+  ,test
+  (test)
+  :doc "meter line uses the real counters; off by default; nothing before a response"
+  (with-temp-buffer
+    (let* ((gptel-model nil)
+           (niwa-reminders--current-chat-buffer (current-buffer))
+           (r (niwa-reminders-make-context-meter))
+           (niwa-context-meter nil)
+           (mk (lambda (in cached out)
+                 (gptel-make-fsm
+                  :info (list :buffer (current-buffer) :model 'm
+                              :tokens (list :input in :cached cached :output out))))))
+      (should-not (default-value 'niwa-context-meter))
+      (should-not (niwa-reminders--context-meter-line))
+      (setq niwa-context-meter t)
+      (should-not (niwa-reminders--should-fire-p r 0 nil)) ; negative control
+      (niwa-compact-estimation-record-token-baseline (funcall mk 1000 500 20))
+      (niwa-compact-estimation-record-token-baseline (funcall mk 2000 1000 30))
+      (should (niwa-reminders--should-fire-p r 1 nil))
+      (let ((line (funcall (niwa-reminder-content r) nil))
+            (window (niwa-model-effective-context-window 'm)))
+        (should (string-prefix-p
+                 (format "[meter] context 3,030 / %s tokens | total in 4,500 (cached 1,500) out 50 | "
+                         (niwa-reminders--group window))
+                 line))
+        (should (string-suffix-p " min elapsed" line)))
+      (setq niwa-context-meter nil)
+      (should-not (niwa-reminders--should-fire-p r 2 nil)))))
+
 (niwa-deftest niwa-reminders-make-context-pressure
   ()
   ,test
