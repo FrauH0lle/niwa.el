@@ -431,6 +431,27 @@
                   :message "Inspect only."
                   :role role)))))))
 
+  :doc "keeps an offered Agent description when installing the roster schema"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (with-temp-buffer
+      ;; A preset offers Agent with a short description.
+      (setq-local gptel-tools
+                  (plist-get (niwa-tool-resolve-gptel
+                              '((:tool "Agent" :description "Short agent.")))
+                             :active))
+      (dotimes (_ 2)
+        (niwa-agents--setup-for-request 'niwa-implement))
+      (let* ((tool (car gptel-tools))
+             (role-arg (cl-find "role" (gptel-tool-args tool)
+                                :key (lambda (arg) (plist-get arg :name)) :test #'equal)))
+        (should (= 1 (length gptel-tools)))
+        (should (equal "Short agent." (gptel-tool-description tool)))
+        ;; The contextual schema is still installed.
+        (should (member "worker" (append (plist-get role-arg :enum) nil))))))
+
   :doc "selects the main prompt with no revision preset"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil))

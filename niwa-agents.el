@@ -792,8 +792,9 @@ elements are kept and the trailing keys, such as `:enum', are copied."
   "Give the current buffer its own Agent schema for its role roster.
 When `gptel-tools' offers the native Agent tool directly, replace it with a
 copy of the registered schema whose role and model enums list this buffer's
-roles and model tiers.  The registered tool is shared by every buffer, so it
-is never edited.  A copy from an earlier call still resolves to the native
+roles and model tiers, keeping the offered tool's description, which a
+preset may have shortened.  The registered tool is shared by every buffer,
+so it is never edited.  A copy from an earlier call still resolves to the native
 tool, so it is replaced rather than duplicated; a foreign tool of the same
 name is left alone.  Other tools keep their order and identity.  Call this
 once the buffer's `gptel-tools' are final; a discoverable Agent needs no
@@ -802,9 +803,10 @@ schema here."
               (registered (niwa-tool-gptel-tool native))
               (agent-p (lambda (tool)
                          (eq native (niwa-tool-for-gptel tool))))
-              ((cl-some agent-p gptel-tools)))
+              (offered (cl-find-if agent-p gptel-tools)))
     (let ((local (gptel--copy-tool registered))
           installed)
+      (setf (gptel-tool-description local) (gptel-tool-description offered))
       (setf (gptel-tool-args local)
             ;; Only description and enum differ from the registered schema.
             (cl-mapcar
